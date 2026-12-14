@@ -414,12 +414,16 @@ class TestUsOvernightSession:
         def judged(**kw):
             return series_clock("AAPL", False, **kw).regular_only
 
-        assert judged(intraday=True, publisher="fmp", head=None) is True
-        assert judged(intraday=True, publisher="fmp", head="fmp") is True
-        assert judged(intraday=True, publisher="fmp", head="yfinance") is True
+        assert judged(intraday=True, publisher="fmp", head=None, entry="fmp") is True
+        assert judged(intraday=True, publisher="fmp", head="fmp", entry="fmp") is True
+        assert judged(intraday=True, publisher="fmp", head="yfinance", entry="fmp") is True
         # Standing in for a head that serves extended hours.
-        assert judged(intraday=True, publisher="fmp", head="langalpha-data") is False
-        assert judged(intraday=True, publisher="langalpha-data", head="langalpha-data") is False
-        assert judged(intraday=False, publisher="fmp", head="fmp") is False
+        assert judged(intraday=True, publisher="fmp", head="langalpha-data", entry="fmp") is False
+        assert judged(intraday=True, publisher="langalpha-data", head="langalpha-data", entry="langalpha-data") is False
+        assert judged(intraday=False, publisher="fmp", head="fmp", entry="fmp") is False
+        # Carried under another chain name, the entry it came through heading
+        # the chain is its publisher heading it.
+        assert judged(intraday=True, publisher="fmp", head="carrier", entry="carrier") is True
+        assert judged(intraday=True, publisher="fmp", head="carrier", entry="other") is False
         assert clock_for("AAPL", False, regular_only=True).phase_reading("overnight") == "closed"
         assert clock_for("AAPL").phase_reading("overnight") == "overnight"

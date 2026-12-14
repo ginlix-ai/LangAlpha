@@ -35,6 +35,7 @@ from market_protocol import (
 from market_protocol.intervals import is_intraday_schema, legacy_for_schema
 from src.data_client.freshness import measure_bars, measure_daily
 from src.data_client.instrument_clock import clock_for
+from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
 from src.server.dependencies.principal import DataReadUserId
@@ -142,12 +143,12 @@ def _series_header(ref, schema: str, env_header: dict[str, Any], result) -> Seri
     ``display_unit`` and ``display_decimals`` describe the served (major-unit)
     values, as ``build_series`` stamps them.
     """
-    treatment, tier = series_lineage(env_header.get("publisher"), ref)
+    treatment, tier = series_lineage(series_publisher(env_header), ref)
     return SeriesHeader(
         instrument_key=ref.instrument_key,
         schema_id=schema,
         price_treatment=env_header.get("price_treatment") or treatment,
-        publisher=env_header.get("publisher"),
+        publisher=series_publisher(env_header),
         tier=env_header.get("tier") or tier,
         feed_scope=env_header.get("feed_scope", "composite"),
         price_currency=listing_currency(ref),
@@ -311,7 +312,7 @@ async def get_bars(
     # history page says nothing about how current the chart is, so it has none.
     freshness = None
     if mode != "before":
-        source = env_header.get("publisher") or None
+        source = series_publisher(env_header) or None
         measured = (
             measure_bars(
                 legacy_symbol, interval, result.data or [], is_index=is_index,

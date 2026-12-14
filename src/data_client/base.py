@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, TypedDict
 
-from .normalize import StatedLineage
+from .normalize import StatedLineage, publisher_of
 
 
 class IntervalNotSupported(ValueError):
@@ -60,7 +60,11 @@ class FetchResult:
     """
 
     bars: list[dict[str, Any]]
+    # A size cap cut an end of the window.
     truncated: bool = False
+    # Sessions inside the window are missing (a refetch that failed, a hole
+    # the source names); not a cap, and names no end.
+    incomplete: bool = False
     # What the series' own header stated about it; None for a source whose
     # answer states nothing, which its publisher's declaration then labels.
     lineage: StatedLineage | None = None
@@ -89,6 +93,12 @@ class SeriesFetch(tuple):
 def stated_of(fetched: tuple) -> StatedLineage | None:
     """The lineage a chain answer's series stated; None for a plain tuple."""
     return getattr(fetched, "lineage", None)
+
+
+def credited_to(fetched: tuple) -> str | None:
+    """Who published a chain answer's series: the publisher it stated, else
+    the chain entry that served it."""
+    return publisher_of(fetched[1], stated_of(fetched))
 
 
 class MarketDataSource(Protocol):

@@ -27,6 +27,7 @@ from src.server.services.cache._ohlcv_envelope import (
     bars_in_window,
     hole_due,
     is_watermark_stale,
+    series_publisher,
     window_covers,
 )
 from src.server.services.cache._series_cache_core import (
@@ -125,7 +126,12 @@ logger = logging.getLogger(__name__)
 
 
 def _publisher(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
-    """The publisher a stored series names; None for no series."""
+    """Who published a stored series (:func:`series_publisher`); None for no series."""
+    return series_publisher((envelope or {}).get("header"))
+
+
+def _entry(envelope: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The chain entry a stored series came through; None for no series."""
     return ((envelope or {}).get("header") or {}).get("publisher")
 
 
@@ -320,7 +326,7 @@ class IntradayCacheService(_SeriesCacheCore):
         cache_key, envelope = await self._find_cached(
             normalized, interval, from_date, to_date, is_index, live=live,
         )
-        clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
+        clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope), _entry(envelope))
         is_live = IntradayCacheKeyBuilder._is_live(to_date) if live is None else live
         if envelope is not None and is_live and not window_covers(envelope, from_date, clock):
             logger.info(
@@ -367,7 +373,7 @@ class IntradayCacheService(_SeriesCacheCore):
                     )
                     # Judged on its own publisher's clock: another source may have filled it.
                     fresh_clock = (
-                        await self._series_clock(normalized, interval, is_index, _publisher(fresh))
+                        await self._series_clock(normalized, interval, is_index, _publisher(fresh), _entry(fresh))
                         if fresh is not None else None
                     )
                     if fresh_clock is not None and (not is_live or window_covers(fresh, from_date, fresh_clock)):
@@ -572,7 +578,7 @@ class IntradayCacheService(_SeriesCacheCore):
 
             if envelope is not None:
                 env_elapsed = time.time() - envelope.get("fetched_at", 0)
-                clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope))
+                clock = await self._series_clock(normalized, interval, is_index, _publisher(envelope), _entry(envelope))
                 if (
                     (is_live and not window_covers(envelope, from_date, clock))
                     or _should_discard_envelope(envelope, interval=interval, elapsed=env_elapsed, gap_grace_s=_COVERAGE_GAP_GRACE_S, is_live=is_live, clock=clock)

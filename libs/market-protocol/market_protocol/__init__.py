@@ -69,6 +69,7 @@ from .symbology import (
     us_class_share,
     vendor_spelling,
     vendor_symbol,
+    venue_markets,
     venue_suffixes,
 )
 
@@ -129,5 +130,6 @@ __all__ = [
     "us_class_share",
     "vendor_spelling",
     "vendor_symbol",
+    "venue_markets",
     "venue_suffixes",
 ]

@@ -1520,6 +1520,195 @@ def test_a_delta_splices_only_onto_the_series_it_continues():
     # Every bar of an end-of-day series is final, its newest too.
     assert delta(stored_on(held, _DAYS[:4]), moved, live) == (Act.REFETCH, Why.HISTORY_MOVED)
     assert held.changes_from(live) == "tier eod, cached realtime"
+    # The same chain entry carrying another publisher's series is another
+    # basis, whatever it states or its bars say.
+    beta = _basis("acme", stated=held.stated._replace(publisher="beta"))
+    assert delta(stored, agreeing, beta) == (Act.REFETCH, Why.BASIS_MOVED)
+    assert delta(stored, [], beta) == (Act.SPLICE, None)
+
+
+class TestStatedPublisher:
+    """A source carrying several publishers' series under one chain name: the
+    series refills from the chain entry, and is credited to who published it."""
+
+    @pytest.mark.asyncio
+    async def test_the_chain_entry_refills_and_the_stated_publisher_is_credited(
+        self, _daily_svc, monkeypatch,
+    ):
+        from src.data_client.normalize import StatedLineage
+        from src.server.services.cache._ohlcv_envelope import header_statement, series_publisher
+
+        svc, cache = _daily_svc
+        stated = _stated()._replace(publisher="acme")
+
+        async def _fetch_chain(*_a, **_k):
+            return _fetch([_bar(t, 100.0) for t in _DAYS], "carrier", stated)
+
+        monkeypatch.setattr(svc, "_fetch_chain", _fetch_chain)
+        _, _, env = await _cold_fill(svc, "AAPL")
+
+        header = env["header"]
+        assert (header["publisher"], header["stated_publisher"], series_publisher(header)) == (
+            "carrier", "acme", "acme",
+        )
+        assert header_statement(header).publisher == "acme"
+        assert cache.store["pin:AAPL.XNAS:ohlcv-1d"]["publisher"] == "carrier"
+
+        # A publisher stated as the chain entry's own name is not repeated.
+        async def _own(*_a, **_k):
+            return _fetch([_bar(t, 100.0) for t in _DAYS], "carrier", StatedLineage(publisher="carrier"))
+
+        monkeypatch.setattr(svc, "_fetch_chain", _own)
+        cache.store.clear()
+        _, _, env = await _cold_fill(svc, "AAPL")
+        assert "stated_publisher" not in env["header"]
+
+    @pytest.mark.asyncio
+    async def test_a_refill_after_a_lapse_is_the_same_publisher_s_series(
+        self, _daily_svc, monkeypatch,
+    ):
+        # The data key lapsed; the record of the last series names who
+        # published it, so the same publisher's refill keeps the revision and
+        # another's moves it.
+        svc, cache = _daily_svc
+        answers = ["acme", "acme", "beta"]
+
+        async def _fetch_chain(*_a, **_k):
+            return _fetch([_bar(t, 100.0) for t in _DAYS], "carrier", _stated()._replace(publisher=answers.pop(0)))
+
+        monkeypatch.setattr(svc, "_fetch_chain", _fetch_chain)
+        monkeypatch.setattr(svc, "_fetch_from", _fetch_chain)
+        revisions = []
+        for _ in range(3):
+            cache.store.pop(self._KEY, None)
+            revisions.append((await _cold_fill(svc, "AAPL"))[2]["header"]["revision"])
+        assert revisions == [0, 0, 1]
+
+    _KEY = "ohlcv:AAPL.XNAS:ohlcv-1d"
+
+    def _seed_acme(self, cache):
+        cached = [_bar(t, 100.0 + i) for i, t in enumerate(_DAYS)]
+        return _seed_envelope(
+            cache, self._KEY, cached, publisher="carrier", stated=_stated()._replace(publisher="acme"),
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_delta_from_another_publisher_replaces_the_series_whole(
+        self, _daily_svc, monkeypatch,
+    ):
+        svc, cache = _daily_svc
+        self._seed_acme(cache)
+        beta = _stated()._replace(publisher="beta")
+        calls = []
+
+        async def _fetch_from(provider, publisher, symbol, interval, from_date, *a, **k):
+            calls.append(from_date)
+            if from_date is None:
+                return _fetch([_bar(t, 200.0 + i) for i, t in enumerate(_DAYS)], "carrier", beta)
+            # Agrees with the stored history at the seam; only its publisher differs.
+            return _fetch([_bar(_DAYS[3], 103.0), _bar(_DAYS[4], 104.5)], "carrier", beta)
+
+        monkeypatch.setattr(svc, "_fetch_from", _fetch_from)
+        await svc._delta_refresh(self._KEY, "AAPL", "1day")
+
+        assert calls == ["2026-06-25", None]
+        stored = cache.store[self._KEY]
+        assert (stored["header"]["stated_publisher"], stored["header"]["revision"]) == ("beta", 1)
+        assert [b["close"] for b in stored["records"]] == [200.0, 201.0, 202.0, 203.0, 204.0]
+
+    @pytest.mark.asyncio
+    async def test_a_publisher_credited_only_to_the_delta_window_is_held(self, _daily_svc, monkeypatch):
+        # The route credits the delta's window to beta and the whole series to
+        # acme: one whole fetch, no revision bump, then the hold stops the loop.
+        svc, cache = _daily_svc
+        self._seed_acme(cache)
+        beta = _stated()._replace(publisher="beta")
+        acme = _stated()._replace(publisher="acme")
+        calls = []
+
+        async def _fetch_from(provider, publisher, symbol, interval, from_date, *a, **k):
+            calls.append(from_date)
+            if from_date is None:
+                return _fetch([_bar(t, 100.0 + i) for i, t in enumerate(_DAYS)], "carrier", acme)
+            return _fetch([_bar(_DAYS[3], 103.0), _bar(_DAYS[4], 104.5)], "carrier", beta)
+
+        monkeypatch.setattr(svc, "_fetch_from", _fetch_from)
+        for _ in range(3):
+            await svc._delta_refresh(self._KEY, "AAPL", "1day")
+
+        assert calls == ["2026-06-25", None, "2026-06-25", "2026-06-25"]
+        header = cache.store[self._KEY]["header"]
+        assert (header["stated_publisher"], header["revision"]) == ("acme", 0)
+        assert f"basis-hold:{self._KEY}" in cache.store
+
+    @pytest.mark.asyncio
+    async def test_a_new_treatment_refetched_as_another_publishers_series_bumps_the_revision(
+        self, _daily_svc, monkeypatch,
+    ):
+        # The delta states raw; the whole series comes back in the cached
+        # treatment but as beta's. That replaces the series: a rebuild, not
+        # the source disagreeing with itself.
+        svc, cache = _daily_svc
+        self._seed_acme(cache)
+
+        async def _fetch_from(provider, publisher, symbol, interval, from_date, *a, **k):
+            if from_date is None:
+                return _fetch(
+                    [_bar(t, 100.0 + i) for i, t in enumerate(_DAYS)], "carrier",
+                    _stated()._replace(publisher="beta"),
+                )
+            return _fetch([_bar(_DAYS[3], 103.0)], "carrier", _stated("split_adjusted")._replace(publisher="acme"))
+
+        monkeypatch.setattr(svc, "_fetch_from", _fetch_from)
+        await svc._delta_refresh(self._KEY, "AAPL", "1day")
+
+        header = cache.store[self._KEY]["header"]
+        assert (header["stated_publisher"], header["revision"]) == ("beta", 1)
+        assert f"basis-hold:{self._KEY}" not in cache.store
+
+    def test_another_publishers_window_never_extends_the_series(self, _daily_svc):
+        from src.data_client.instrument_clock import clock_for
+        from src.server.services.cache._ohlcv_envelope import _parse_envelope, extend_series
+
+        _, cache = _daily_svc
+        stored = _parse_envelope(self._seed_acme(cache))
+        window = [_bar(_DAYS[3], 103.0), _bar(_DAYS[4], 104.5)]
+
+        def extended(publisher):
+            basis = _basis("carrier", stated=_stated()._replace(publisher=publisher))
+            return extend_series(stored, window, basis, "2026-06-25", clock=clock_for("AAPL"))[0]
+
+        assert len(extended("acme")) == 5
+        assert extended("beta") == window
+
+    @pytest.mark.asyncio
+    async def test_a_paged_fill_from_another_publisher_replaces_the_series(
+        self, _daily_svc, monkeypatch,
+    ):
+        from src.data_client.instrument_clock import clock_for
+
+        svc, cache = _daily_svc
+        short = [_bar(_DAYS[3], 103.0), _bar(_DAYS[4], 104.0)]
+
+        async def fill(publisher):
+            self._seed_acme(cache)
+
+            async def _fetch_chain(*_a, **_k):
+                return _fetch(short, "carrier", _stated()._replace(publisher=publisher))
+
+            monkeypatch.setattr(svc, "_fetch_chain", _fetch_chain)
+            await svc._fetch_and_store(
+                self._KEY, "AAPL", "1day", "2026-06-25", None, False, None,
+                phase="closed", clock=clock_for("AAPL"), base_ttl=600,
+            )
+            return cache.store[self._KEY]
+
+        # Its own publisher's shorter answer keeps the longer series.
+        kept = await fill("acme")
+        assert (len(kept["records"]), kept["header"]["revision"]) == (5, 0)
+        moved = await fill("beta")
+        assert [b["close"] for b in moved["records"]] == [103.0, 104.0]
+        assert (moved["header"]["stated_publisher"], moved["header"]["revision"]) == ("beta", 1)
 
 
 class TestEndOfDaySettle:
@@ -1655,7 +1844,7 @@ class TestOvernightSeries:
         assert cache.ttls["k"] == int(11.5 * 3600)  # Tuesday's 09:30
         parsed = _parse_envelope(env)
         parsed["fetched_at"] -= 3600
-        read_clock = await svc._series_clock("AAPL", "1min", False, "fmp")
+        read_clock = await svc._series_clock("AAPL", "1min", False, "fmp", "fmp")
         assert _needs_refresh(parsed, 90, interval="1min", symbol="AAPL", clock=read_clock) is False
         assert _should_discard_envelope(parsed, interval="1min", clock=read_clock) is False
         # Read on the listing's own clock it would refetch on every read.
@@ -1690,7 +1879,7 @@ class TestOvernightSeries:
             phase=clock.market_phase(), base_ttl=90,
         )
         assert env["complete"] is complete
-        judged = await svc._series_clock("AAPL", "1min", False, "fmp")
+        judged = await svc._series_clock("AAPL", "1min", False, "fmp", "fmp")
         assert judged.regular_only is complete
 
     @pytest.mark.asyncio
@@ -1738,7 +1927,7 @@ class TestOvernightSeries:
     @pytest.mark.asyncio
     async def test_daily_keeps_the_listing_clock(self, _daily_svc):
         svc, _ = _daily_svc
-        clock = await svc._series_clock("AAPL", "1day", False, "fmp")
+        clock = await svc._series_clock("AAPL", "1day", False, "fmp", "fmp")
         assert clock.regular_only is False
 
     def test_the_delta_starts_at_the_last_bars_trading_date(self):

@@ -130,6 +130,10 @@ async def test_a_series_short_of_its_window_reaches_the_chain_as_truncated():
     bars, source, truncated = await chain.get_daily_with_source("600519.SH")
 
     assert (len(bars), source, truncated) == (2, "tushare", True)
+    # The CN route's flag names sessions missing inside the window (a
+    # refetch that failed), not a cap.
+    result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+    assert (result.truncated, result.incomplete) == (False, True)
 
 
 @pytest.mark.asyncio
@@ -184,6 +188,15 @@ async def test_a_tushare_series_states_its_own_treatment_and_tier():
         del wire["header"][field]
     result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
     assert len(result.bars) == 2 and result.lineage is None
+
+    # Naming no publisher, or only its own, is tushare's series stating nothing.
+    for publisher in ("", "tushare", None, 0):
+        wire = _bars_wire()
+        for field in ("price_treatment", "tier", "feed_scope"):
+            del wire["header"][field]
+        wire["header"]["publisher"] = publisher
+        result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+        assert len(result.bars) == 2 and result.lineage is None
 
 
 @pytest.mark.asyncio

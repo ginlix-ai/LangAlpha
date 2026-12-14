@@ -46,6 +46,7 @@ from src.server.services.cache._ohlcv_envelope import (
     pin_key,
     refill_from,
     series_identity,
+    series_publisher,
     stored_basis,
     union_window,
 )
@@ -220,9 +221,11 @@ class _SeriesCacheCore:
 
     async def _series_clock(
         self, symbol: str, interval: str, is_index: bool, publisher: Optional[str],
+        entry: Optional[str],
     ) -> InstrumentClock:
-        """:func:`series_clock` for a series *publisher* filled, against this
-        family's chain head. The chain is read only when the answer can turn on it."""
+        """:func:`series_clock` for a series *publisher* filled through chain
+        *entry*, against this family's chain head. The chain is read only when
+        the answer can turn on it."""
         intraday = self._capability == "intraday"
         head = None
         if intraday and bars_regular_only(publisher):
@@ -230,14 +233,17 @@ class _SeriesCacheCore:
                 symbol, self._capability, interval=interval, is_index=is_index,
             )
             head = chain[0] if chain else None
-        return series_clock(symbol, is_index, intraday=intraday, publisher=publisher, head=head)
+        return series_clock(
+            symbol, is_index, intraday=intraday, publisher=publisher, head=head, entry=entry,
+        )
 
     def _sessions(
-        self, symbol: str, interval: str, is_index: bool, source: Optional[str],
+        self, symbol: str, interval: str, is_index: bool, publisher: Optional[str],
     ) -> Optional[Tuple[InstrumentClock, str]]:
-        """The sessions *source*'s whole answer covers, as :func:`hole_left`
-        reads them; None for a source serving every session of the listing."""
-        if self._capability != "intraday" or not bars_regular_only(source):
+        """The sessions a whole answer *publisher* published covers, as
+        :func:`hole_left` reads them; None for a publisher serving every
+        session of the listing."""
+        if self._capability != "intraday" or not bars_regular_only(publisher):
             return None
         return clock_for(symbol, is_index, regular_only=True), interval
 
@@ -514,9 +520,11 @@ class _SeriesCacheCore:
                     head_answered or (head and source == head)
                 ):
                     window = union_window(window, fetch_window(from_date))
+                # The series kept is the stored one: only its own publisher's
+                # sessions say a hole in it has nothing to fill.
                 hole = hole_left(
                     stored, bars, stored["bars"], tried=True,
-                    sessions=self._sessions(symbol, interval, is_index, source),
+                    sessions=self._sessions(symbol, interval, is_index, series_publisher(stored["header"])),
                 )
                 kept_raw = {k: v for k, v in raw.items() if k != "refetch"}
                 if hole:
@@ -588,7 +596,7 @@ class _SeriesCacheCore:
         prior = stored_basis(stored)
         if not fill.source and prior is not None:
             basis = SeriesBasis.of(prior.source, ref, fill.stated)
-        clock = await self._series_clock(symbol, interval, is_index, basis.source)
+        clock = await self._series_clock(symbol, interval, is_index, basis.publisher, basis.source)
         series_phase = clock.phase_reading(phase)
         complete = is_settled_complete(series_phase, bars, clock, basis.tier)
         ttl = self._effective_ttl(base_ttl, complete, clock)
@@ -631,7 +639,7 @@ class _SeriesCacheCore:
                 revision=generation, window=window, basis=basis,
                 refetch=hole_left(
                     stored, bars if fetched is None else fetched, bars, tried=whole,
-                    sessions=self._sessions(symbol, interval, is_index, fill.source) if whole else None,
+                    sessions=self._sessions(symbol, interval, is_index, basis.publisher) if whole else None,
                 ),
             )
 
@@ -736,8 +744,9 @@ class _SeriesCacheCore:
         over it and decided as a refill.
 
         Final history moved upstream (an adjustment or correction), or the
-        delta states another basis (a treatment or feed scope, or end of day
-        over a live series): never splice across either. A whole series that
+        delta states another basis (a treatment or feed scope, end of day
+        over a live series, or another publisher's series its chain entry now
+        carries): never splice across either. A whole series that
         still continues the cached basis, where only the delta's window said
         otherwise, is the source disagreeing with itself, not a change: it is
         stored as any refill is, and with it a hold off deltas on *fill* for
@@ -792,7 +801,9 @@ class _SeriesCacheCore:
                 publisher = header.get("publisher")
                 held = stored_basis(envelope)
                 phase = clock_for(symbol, is_index).market_phase()
-                clock = await self._series_clock(symbol, interval, is_index, publisher)
+                clock = await self._series_clock(
+                    symbol, interval, is_index, series_publisher(header), publisher,
+                )
                 closed = clock.phase_reading(phase) == "closed"
 
                 if envelope and envelope.get("complete") and closed and not envelope.get("truncated"):

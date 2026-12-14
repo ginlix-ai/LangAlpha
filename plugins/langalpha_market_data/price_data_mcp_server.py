@@ -33,8 +33,11 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 import asyncio
 import logging
+import os
+import re
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone as _tz
-from typing import Any, Literal, Optional
+from typing import Any, Literal, NamedTuple, Optional
 
 import httpx
 
@@ -45,16 +48,20 @@ from data_client.langalpha_data import (
     close_langalpha_data_mcp_client,
     get_langalpha_data_mcp_client,
 )
-from data_client.market_data_provider import symbol_market
+from data_client.base import IntervalNotSupported
+from data_client.market_data_provider import market_matches, symbol_market
 from data_client.normalize import (
     StatedLineage,
     listing_currency,
     minor_unit_places,
     normalize_bars,
     populated,
+    publisher_of,
     scale_price,
     series_labels,
 )
+from data_client.langalpha_data.bars_source import NAME as BARS_SOURCE_NAME
+from data_client.langalpha_data.bars_source import LangAlphaDataBarsSource
 from data_client.langalpha_data.cn_source import LangAlphaDataCnSource
 from data_client.langalpha_data.directory import NameDirectory
 from market_protocol import (
@@ -65,6 +72,7 @@ from market_protocol import (
     to_canonical,
     to_legacy_api,
     to_request_spelling,
+    venue_markets,
 )
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import FUTURES_MIC
@@ -223,6 +231,105 @@ def _labelled(env: dict, ref: Optional[InstrumentRef], stated: Optional[StatedLi
 _names = NameDirectory(_langalpha_data.get_instruments_v2, deadline=2.0)
 _cn = LangAlphaDataCnSource(_langalpha_data)
 
+#: Markets the protocol bars leg never takes, which another path here reads
+#: (the US tier; CN daily, and CN intraday on the usual order). The one
+#: place they are left out: the finance pack forwards the chain's markets
+#: as they are.
+_NOT_BARS_MARKETS = frozenset({"us", "cn"})
+
+
+def _bars_markets(value: Optional[str], name: str = "LANGALPHA_DATA_BARS_*_MARKETS") -> frozenset[str]:
+    """Market codes from a comma-separated list; none from an unset value,
+    which the plugin's ``${VAR}`` leaves unexpanded. ``all`` and ``non-us``
+    read as the venue markets they cover, the markets another path here
+    reads are left out, and a token no listing routes to is refused."""
+    if not value or value.startswith("${"):
+        return frozenset()
+    tokens = {t for t in re.split(r"[,\s]+", value.strip().lower()) if t}
+    venues = venue_markets()
+    groups = {t for t in tokens if t in {"all", "non-us"}}
+    refused = tokens - groups - venues
+    if refused:
+        logger.warning("%s: ignoring %s, which name no venue market", name, ", ".join(sorted(refused)))
+    markets = {m for m in venues if m in tokens or market_matches(groups, m)}
+    return frozenset(markets - _NOT_BARS_MARKETS)
+
+
+_DailyBounds = Callable[[Optional[str], Optional[str], Bounds], tuple[Optional[str], Optional[str]]]
+
+
+class _Leg(NamedTuple):
+    """A LangAlpha Data protocol source read ahead of the usual order, which
+    answers when it has no rows or fails."""
+
+    #: Its chain name: credited when its series names no publisher, and
+    #: named in ``fallback_from`` and in an error.
+    name: str
+    source: LangAlphaDataBarsSource
+    #: Whether it reads a listing ``(resolved, intraday)``. It reads one by
+    #: the market the backend's chain reads its spelling as, so both send a
+    #: listing to the same source (a family index, spelled bare, is the US
+    #: chain's there too).
+    takes: Callable[[_Resolved, bool], bool]
+    #: A daily read's ``(start, end)`` from the caller's bounds, refusing bad
+    #: ones before the source is asked so they never read as its failure.
+    daily_bounds: _DailyBounds
+    #: How its log lines name it.
+    label: str
+
+
+def _cn_daily_bounds(
+    start_date: Optional[str], end_date: Optional[str], names: Bounds,
+) -> tuple[Optional[str], Optional[str]]:
+    """The caller's window, else one running back from the end it gave (or today)."""
+    daily_days(start_date, end_date, names)
+    if start_date:
+        return start_date, end_date
+    try:
+        end = datetime.strptime((end_date or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        end = datetime.now(_tz.utc)
+    return (end - timedelta(days=_CN_DEFAULT_DAILY_DAYS)).strftime("%Y-%m-%d"), end_date
+
+
+def _legs(
+    bars: Optional[LangAlphaDataBarsSource],
+    daily_markets: frozenset[str],
+    intraday_markets: frozenset[str],
+) -> tuple[_Leg, ...]:
+    """The protocol bars source for the markets it is given daily and
+    intraday, then CN A-share daily bars (the CN minute history is short, so
+    CN intraday stays on the usual order)."""
+    legs = []
+    if bars is not None:
+        legs.append(_Leg(
+            BARS_SOURCE_NAME, bars,
+            lambda r, intraday: r[4] is not None
+            and symbol_market(r[1]) in (intraday_markets if intraday else daily_markets),
+            whole_daily_days, "Protocol bars",
+        ))
+    legs.append(_Leg(
+        "tushare", _cn,
+        lambda r, intraday: not intraday and symbol_market(r[1]) == "cn",
+        _cn_daily_bounds, "LangAlpha Data CN daily",
+    ))
+    return tuple(legs)
+
+
+def _configured_legs() -> tuple[_Leg, ...]:
+    """The legs for the markets the deployment's chain reads from the protocol
+    bars source first, which the finance pack sets from that chain per
+    capability; unset, every read takes its usual path."""
+    daily, intraday = (
+        _bars_markets(os.environ.get(name), name)
+        for name in ("LANGALPHA_DATA_BARS_DAILY_MARKETS", "LANGALPHA_DATA_BARS_INTRADAY_MARKETS")
+    )
+    bars = LangAlphaDataBarsSource(_langalpha_data, markets=daily | intraday) if daily | intraday else None
+    return _legs(bars, daily, intraday)
+
+
+_LEGS = _configured_legs()
+
 
 def _http_miss(exc: httpx.HTTPError) -> str:
     """The error class, and the status when there was one; never the URL."""
@@ -281,60 +388,75 @@ async def _fetch_stock_bars(
             interval=canonical,
         )
 
-    # CN A-shares, daily bars only: LangAlpha Data's minute history is short, so
-    # CN intraday stays on the existing fallbacks.
-    if intraday or symbol_market(legacy) != "cn":
+    leg = next((leg for leg in _LEGS if leg.takes(resolved, intraday)), None)
+    if leg is None:
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
+    return await _fetch_leg_bars(leg, resolved, canonical, start_date, end_date, names)
 
-    # A caller's bad bounds are refused here, before tushare is asked, so they
-    # never read as a tushare failure.
+
+async def _fetch_leg_bars(
+    leg: _Leg,
+    resolved: _Resolved,
+    canonical: str,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    names: Bounds,
+) -> tuple[Optional[dict], Optional[dict]]:
+    """Bars from *leg*, credited to the publisher the series states; no data
+    or an interval it has no schema for goes to the usual order unnamed, and
+    a failure (a treatment it cannot serve included) goes there named."""
+    display, legacy, currency, timezone, ref = resolved
+    is_index = ref is not None and ref.asset_class is AssetClass.INDEX
+    window = None
     try:
-        daily_days(start_date, end_date, names)
+        if canonical in DAILY_INTERVALS:
+            lo, hi = leg.daily_bounds(start_date, end_date, names)
+            fetched = await leg.source.get_daily(legacy, lo, hi, is_index=is_index)
+        else:
+            window = intraday_window(start_date, end_date, timezone, names=names)
+            fetched = await leg.source.get_intraday(
+                legacy, canonical, window.from_day, window.to_day, is_index=is_index,
+            )
     except DateBoundError as e:
         return None, error_from_exception(e, "FMP fetch failed.", symbol=display, interval=canonical)
-
-    # The window runs back from the end the caller gave, else from today.
-    cn_start = start_date
-    if not start_date:
-        try:
-            end = datetime.strptime((end_date or "")[:10], "%Y-%m-%d")
-        except ValueError:
-            end = datetime.now(_tz.utc)
-        cn_start = (end - timedelta(days=_CN_DEFAULT_DAILY_DAYS)).strftime("%Y-%m-%d")
-    try:
-        fetched = await _cn.get_daily(legacy, cn_start, end_date)
+    except IntervalNotSupported:
+        return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
     except httpx.HTTPError as exc:
         # An upstream miss (a 503, a 429, a dropped connection) is expected and
-        # the chain answers instead, so one line is enough.
+        # the usual order answers instead, so one line is enough.
         failed = _http_miss(exc)
-        logger.warning("LangAlpha Data CN daily unavailable for %s: %s", display, failed)
-    except Exception as exc:  # noqa: BLE001 - the chain answers instead
+        logger.warning("%s unavailable for %s: %s", leg.label, display, failed)
+    except Exception as exc:  # noqa: BLE001 - the usual order answers instead
         failed = type(exc).__name__
-        logger.warning("LangAlpha Data CN daily failed for %s", display, exc_info=True)
+        logger.warning("%s failed for %s", leg.label, display, exc_info=True)
     else:
-        if fetched.bars:
+        rows = fetched.bars
+        if window is not None:
+            rows = [r for r in rows if window.start_ms <= r["time"] <= window.end_ms]
+        if rows:
             return _labelled({
-                "data": _display_rows(fetched.bars, legacy, intraday=False),
-                "source": "tushare",
+                "data": _display_rows(rows, legacy, intraday=window is not None),
+                "source": publisher_of(leg.name, fetched.lineage),
                 "symbol": display,
                 "interval": canonical,
                 "currency": currency,
                 "timezone": timezone,
-                # The series' coverage flag marks sessions missing inside the
-                # window (a refetch that failed), not a cap cutting either end.
-                "incomplete": fetched.truncated,
+                # A cap cutting an end and sessions missing inside the window
+                # are two facts (``AGENT_CONTRACT.md``), each named as such.
+                "truncated": fetched.truncated,
+                "incomplete": fetched.incomplete,
             }, ref, fetched.lineage), None
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
-    # A failed tushare read is not a miss: the chain's rows name it, and with
+    # A failed read is not a miss: the usual order's rows name it, and with
     # none the read is an error.
     ok, err = await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
     if ok is not None and ok["data"]:
-        return {**ok, "fallback_from": "tushare"}, None
+        return {**ok, "fallback_from": leg.name}, None
     if err is not None:
-        return None, {**err, "detail": f"tushare failed ({failed}) and {err['detail']}"}
+        return None, {**err, "detail": f"{leg.name} failed ({failed}) and {err['detail']}"}
     return None, make_error(
         "upstream_error",
-        f"tushare failed ({failed}) and FMP has no rows for this listing",
+        f"{leg.name} failed ({failed}) and FMP has no rows for this listing",
         symbol=display,
         interval=canonical,
     )

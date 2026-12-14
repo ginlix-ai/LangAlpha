@@ -39,7 +39,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("LangAlpha", "You are LangAlpha Agent, created by Ginlix AI."),
         "the default name and first sentence themselves",
     ),
-    "src/data_client/langalpha_data/cn_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
+    "src/data_client/langalpha_data/bars_source.py": (("LangAlpha Data served",), _DATA_SERVICE),
     "src/data_client/langalpha_data/mcp_client.py": (
         (
             "LangAlpha Data client not initialized",
@@ -74,8 +74,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
             "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).",
             "Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``.",
             "LangAlpha Data refused the credential for %s: %s",
-            "LangAlpha Data CN daily unavailable for %s: %s",
-            "LangAlpha Data CN daily failed for %s",
+            "LangAlpha Data CN daily",
         ),
         _DATA_SERVICE,
     ),

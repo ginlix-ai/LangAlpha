@@ -346,6 +346,7 @@ def series_clock(
     intraday: bool,
     publisher: str | None,
     head: str | None = None,
+    entry: str | None,
 ) -> InstrumentClock:
     """The clock a stored series is judged on.
 
@@ -359,10 +360,13 @@ def series_clock(
     extended hours keeps the full clock, so the series stays incomplete and
     the retry that hands it back to the head runs every soft TTL. Daily bars
     keep the listing's clock (a US daily aggregate settles at 20:00).
+    *entry* is the chain entry the series came through, which names its
+    publisher unless the series stated another: that entry heading the chain
+    is its publisher heading it.
     """
     regular_only = (
         intraday
         and bars_regular_only(publisher)
-        and (head is None or bars_regular_only(head))
+        and (head is None or head == entry or bars_regular_only(head))
     )
     return clock_for(symbol, is_index, regular_only=regular_only)

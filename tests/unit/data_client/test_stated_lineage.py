@@ -36,20 +36,32 @@ def _freeze(monkeypatch, moment: datetime) -> None:
 def test_a_header_states_what_it_carries_and_nothing_else():
     assert stated_lineage(
         {"publisher": "acme", "price_treatment": "raw", "tier": "eod", "feed_scope": "venue"}
-    ) == RAW_EOD_VENUE
+    ) == RAW_EOD_VENUE._replace(publisher="acme")
     assert stated_lineage({"price_treatment": "raw", "tier": None}) == StatedLineage(PriceTreatment.RAW)
-    for silent in (None, {}, {"publisher": "acme"}, {"tier": None}, "raw"):
+    assert stated_lineage({"publisher": "acme"}) == StatedLineage(publisher="acme")
+    for silent in (None, {}, {"publisher": None}, {"tier": None}, "raw"):
         assert stated_lineage(silent) is None
 
 
 @pytest.mark.parametrize(
     "header",
-    [{"tier": "delayed_30m"}, {"tier": "EOD"}, {"price_treatment": "adjusted"}, {"feed_scope": ""}],
+    [
+        {"tier": "delayed_30m"}, {"tier": "EOD"}, {"price_treatment": "adjusted"},
+        {"feed_scope": ""}, {"publisher": ""}, {"publisher": 7},
+        # A name reaches labels and agent-facing text: plain tokens only.
+        {"publisher": "Acme"}, {"publisher": "acme\n**Prices:** x"}, {"publisher": "-acme"},
+        {"publisher": "a" * 65},
+    ],
 )
 def test_a_value_the_protocol_does_not_know_refuses_the_series(header):
     # Read as unsaid, the table would fill it: realtime for an unlisted publisher.
     with pytest.raises(ValueError, match="unknown"):
         stated_lineage(header)
+
+
+def test_a_publisher_token_is_a_name():
+    for name in ("acme", "acme-2.hk_x", "9x", "a" * 64):
+        assert stated_lineage({"publisher": name}).publisher == name
 
 
 def test_what_a_series_states_wins_over_its_publishers_row():
@@ -126,3 +138,29 @@ def test_a_chain_answer_survives_a_copy_with_its_lineage(how):
         "pickle": lambda f: pickle.loads(pickle.dumps(f)),
     }[how](fetched)
     assert twin == fetched and twin.lineage == RAW_EOD_VENUE
+
+
+def test_a_publishers_rules_go_by_the_publisher_it_states(monkeypatch):
+    # 16:30 New York: carried under a chain name with no rules of its own, an
+    # extended-hours day still forms; stating a regular-session publisher, it is done.
+    _freeze(monkeypatch, datetime(2026, 11, 4, 16, 30, tzinfo=ZoneInfo("America/New_York")))
+    assert series_in_progress("carrier", AAPL, "2026-11-04", "1day") is True
+    assert series_in_progress("carrier", AAPL, "2026-11-04", "1day", StatedLineage(publisher="fmp")) is False
+
+
+def test_a_publishers_table_row_fills_what_its_series_leaves_unsaid():
+    # A delayed index feed and a venue-limited realtime grant are the stated
+    # publisher's, not the chain name's.
+    stated = StatedLineage(publisher="yfinance")
+    assert series_lineage("carrier", AAPL, stated) == series_lineage("yfinance", AAPL)
+    assert series_lineage("carrier", to_canonical("0700.HK"), StatedLineage(publisher="fmp"))[1] is Tier.DELAYED_15M
+    assert series_lineage("carrier", to_canonical("0700.HK"))[1] is Tier.REALTIME
+
+
+@pytest.mark.asyncio
+async def test_a_chain_answer_is_credited_to_the_publisher_it_states():
+    from src.data_client.base import SeriesFetch, credited_to
+
+    assert credited_to(SeriesFetch([], "carrier", False, StatedLineage(publisher="acme"))) == "acme"
+    assert credited_to(SeriesFetch([], "carrier", False, RAW_EOD_VENUE)) == "carrier"
+    assert credited_to(([], "fmp", False)) == "fmp"

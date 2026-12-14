@@ -17,7 +17,7 @@ from src.data_client import get_market_data_provider
 from src.data_client.freshness import measure_daily
 from src.data_client.instrument_clock import clock_for
 from src.data_client.market_data_provider import MarketNotCovered, snapshot_key
-from src.data_client.base import stated_of
+from src.data_client.base import credited_to, stated_of
 from src.data_client.normalize import bar_in_progress, change_from, series_in_progress, series_lineage
 from market_protocol import (
     CARET_INDEX_REGIONS,
@@ -139,7 +139,7 @@ async def fetch_sector_performance(
         fetched = await provider.get_daily_with_source(
             symbol, from_date=start, to_date=end, is_index=False, user_id=user_id,
         )
-        raw, source, _ = fetched
+        raw, source = fetched[0], credited_to(fetched)
         bars = _normalize_market_bars(raw, symbol)
         if not bars:
             return None
@@ -337,7 +337,7 @@ async def _fetch_index_day_snapshot(
                 symbol, from_date=fetch_start, to_date=target_date,
                 is_index=True, user_id=user_id,
             )
-            raw, source, _ = fetched
+            raw, source = fetched[0], credited_to(fetched)
             # Measured off the bars just returned — the same rows the artifact
             # carries, so describing them costs no second call.
             freshness = (

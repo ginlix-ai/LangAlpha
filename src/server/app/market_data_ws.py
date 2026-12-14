@@ -477,7 +477,7 @@ async def _backfill_from_rest(
                 # cached series had stays until it ends (``hole_left``).
                 sessions = (
                     (clock_for(symbol, is_index, regular_only=True), cache_interval)
-                    if cache_interval != "1day" and bars_regular_only(fill.source) else None
+                    if cache_interval != "1day" and bars_regular_only(fill.publisher) else None
                 )
                 hole = hole_left(envelope, data, merged, sessions=sessions)
                 if newer_ws and not kept:
@@ -567,7 +567,8 @@ async def _flush_to_redis(
                 else:
                     merged = fresh
                 # A series ticks do not compare with (end of day, another feed
-                # scope or treatment) takes none of them (decide).
+                # scope or treatment, or naming a publisher other than its chain
+                # entry, which the feed is no part of) takes none of them (decide).
                 decision = decide(Kind.TICKS, envelope, lineage, fresh, ticks, merged)
                 if not decision.writes:
                     return

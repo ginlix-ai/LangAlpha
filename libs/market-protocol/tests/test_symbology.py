@@ -24,6 +24,7 @@ from market_protocol import (
     to_legacy_api,
     vendor_spelling,
     vendor_symbol,
+    venue_markets,
     venue_suffixes,
 )
 from market_protocol import symbology
@@ -870,6 +871,13 @@ class TestVenueHelpers:
     )
     def test_market_home(self, market, home):
         assert market_home(market) == home
+
+    def test_venue_markets_are_what_a_venue_listing_routes_to(self):
+        markets = venue_markets()
+        assert {"us", "cn", "hk", "jp", "eu", "futures"} <= markets
+        # Tokens naming no venue are not among them.
+        assert not markets & {"other", "crypto", "fx", "all", "non-us"}
+        assert market_of(to_canonical("0700.HK")) in markets
 
     def test_venue_suffixes(self):
         assert venue_suffixes("cn") == {"SH", "SS", "SZ", "BJ"}

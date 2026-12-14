@@ -79,13 +79,17 @@ def lineage_key(cache_key: str) -> str:
 
 
 def basis_record(basis: SeriesBasis) -> Dict[str, Any]:
-    """*basis* resolved, as the lineage record and a hold keep it."""
-    return {
+    """*basis* resolved, as the lineage record and a hold keep it: its chain
+    entry as ``publisher``, and who published it where that is another name."""
+    record = {
         "publisher": basis.source,
         "price_treatment": basis.treatment.value,
         "tier": basis.tier.value,
         "feed_scope": basis.feed_scope.value,
     }
+    if basis.publisher != basis.source:
+        record["stated_publisher"] = basis.publisher
+    return record
 
 
 def _basis_from_record(record: Dict[str, Any], cache_key: str) -> SeriesBasis:
@@ -93,7 +97,7 @@ def _basis_from_record(record: Dict[str, Any], cache_key: str) -> SeriesBasis:
     cannot read (a value its protocol does not know, a field missing)."""
     stated = StatedLineage(
         PriceTreatment(record["price_treatment"]), Tier(record["tier"]),
-        FeedScope(record["feed_scope"]),
+        FeedScope(record["feed_scope"]), record.get("stated_publisher"),
     )
     return SeriesBasis.of(record["publisher"], ref_for_key(cache_key.split(":")[1]), stated)
 

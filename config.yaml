@@ -293,6 +293,37 @@ redis:
 # A provider may appear twice to hold different chain positions per
 # capability — its entries share one underlying client and are only tried
 # once per request.
+#
+# langalpha-data-bars (not in the chain below; add it to use it) serves daily
+# and intraday bars from LangAlpha Data's protocol bars route for the markets
+# its entry names, and nothing outside them. Name each market (hk, jp): all or
+# non-us would also take markets other entries serve. Equities are asked for
+# split-adjusted bars; a series is labelled, cached and credited by the
+# publisher, price treatment and tier its header states. A 404 is no data; any
+# other failure, a 422 for a treatment it cannot serve included, falls through
+# to the next provider, as does an interval the route has no schema for, so
+# each such request records a fallback. It serves no quotes, so
+# snapshot_markets: [] keeps quotes on the rest of the chain.
+#
+# Put it first: below the yfinance slot that holds non-US intraday, a market's
+# intraday bars stay on yfinance and only its daily bars reach this source. An
+# index reaches it only where the chain routes the index to that market; a
+# family index on the index routes (HSI) is read by its US spelling and keeps
+# its present sources. A market configured here takes no live ticks into its
+# cached series, so one the live feed covers loses the tick merge. For
+# example, as the first entry under providers:
+#
+#   - name: langalpha-data-bars
+#     markets: [hk]
+#     snapshot_markets: []
+#
+# The agent's sandbox price tool reads a market's daily or intraday bars from
+# the same route wherever this list reads them from this entry first, and
+# reads a symbol's market as the chain does. It reads us and cn on its other
+# paths. The server's LANGALPHA_DATA_BARS_DAILY_MARKETS or
+# LANGALPHA_DATA_BARS_INTRADAY_MARKETS, when set, replaces what the sandbox
+# is given for that kind of bar. A routing ruleset reorders the chain for the
+# cells it measured; the sandbox follows this list.
 market_data:
   providers:
     - name: langalpha-data

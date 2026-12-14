@@ -234,7 +234,7 @@ class TestTickLineage:
 
         assert cache.sets == []
 
-    async def _backfill(self, monkeypatch, tier, scope=None, stored=None):
+    async def _backfill(self, monkeypatch, tier, scope=None, publisher=None, stored=None):
         import src.data_client as data_client
         from src.data_client.base import SeriesFetch
         from src.data_client.normalize import stated_lineage
@@ -249,7 +249,8 @@ class TestTickLineage:
         self._wire(monkeypatch, cache)
         provider = Mock()
         provider.get_intraday_with_source = AsyncMock(return_value=SeriesFetch(
-            [_flush_bar(1000), _flush_bar(2000)], "acme", False, stated_lineage({"tier": tier, "feed_scope": scope}),
+            [_flush_bar(1000), _flush_bar(2000)], "acme", False,
+            stated_lineage({"tier": tier, "feed_scope": scope, "publisher": publisher}),
         ))
 
         async def _provider():
@@ -301,10 +302,52 @@ class TestTickLineage:
 
     @pytest.mark.asyncio
     async def test_a_live_backfill_keeps_the_ticks_and_the_revision(self, monkeypatch):
-        written = await self._backfill(monkeypatch, "realtime")
+        # The ticks joined acme's series after its data key lapsed.
+        ticks = mod._build_envelope(
+            [_flush_bar(5000)], "open", complete=False, stored_ttl=30, truncated=False,
+            instrument_key="AAPL.XNAS", schema="ohlcv-1m", publisher="acme", revision=2,
+        )
+        written = await self._backfill(monkeypatch, "realtime", stored=ticks)
 
         assert [b["time"] for b in written["bars"]] == [1000, 2000, 5000]
         assert written["header"]["revision"] == 2
+
+    @pytest.mark.asyncio
+    async def test_a_backfill_under_the_feeds_own_series_is_another_publishers(self, monkeypatch):
+        # A key that only ever held the live feed's ticks: the REST base keeps
+        # them, and moves the revision once, as the publisher moved.
+        written = await self._backfill(monkeypatch, "realtime")
+
+        assert [b["time"] for b in written["bars"]] == [1000, 2000, 5000]
+        assert (written["header"]["publisher"], written["header"]["revision"]) == ("acme", 3)
+
+    @pytest.mark.asyncio
+    async def test_a_backfill_naming_another_publisher_drops_the_ticks_with_a_revision(
+        self, monkeypatch,
+    ):
+        written = await self._backfill(monkeypatch, "realtime", publisher="other")
+
+        assert [b["time"] for b in written["bars"]] == [1000, 2000]
+        assert written["header"]["revision"] == 3
+
+    @pytest.mark.asyncio
+    async def test_no_live_tick_lands_on_another_publishers_series(self, monkeypatch):
+        """The tick feed states no publisher; a series that names one other
+        than the chain entry that filled it takes none of its ticks."""
+        from src.data_client.normalize import SeriesBasis, StatedLineage, ref_for_key
+
+        key = "ohlcv:AAPL.XNAS:ohlcv-1m"
+        existing = mod._build_envelope(
+            [_flush_bar(1000)], "open", complete=False, stored_ttl=30, truncated=False,
+            instrument_key="AAPL.XNAS", schema="ohlcv-1m",
+            basis=SeriesBasis.of("carrier", ref_for_key("AAPL.XNAS"), StatedLineage(publisher="acme")),
+        )
+        cache = _FlushStubCache({key: existing})
+        self._wire(monkeypatch, cache)
+
+        await mod._flush_to_redis(key, [_flush_bar(2000, close=101.0)])
+
+        assert cache.sets == []
 
 
     @pytest.mark.asyncio
@@ -417,10 +460,11 @@ class TestUntilRestCoversIt:
         assert cache.written(self._KEY)["refetch"][:2] == (times[1], times[3])
         return cache
 
-    def _reading(self, monkeypatch, cache, answer, source=_ALL_HOURS):
+    def _reading(self, monkeypatch, cache, answer, source=_ALL_HOURS, stated=None):
         """The intraday service over *cache*, every whole fetch answering
-        *answer* from *source*, with nothing but a hole asking for a fetch;
-        returns it and the list of its fetches."""
+        *answer* from *source* (stating *stated*), with nothing but a hole
+        asking for a fetch; returns it and the list of its fetches."""
+        from src.data_client.base import SeriesFetch
         from src.server.services.cache import intraday_cache_service as ics
 
         ics.IntradayCacheService._instance = None
@@ -430,7 +474,7 @@ class TestUntilRestCoversIt:
 
         async def _answer(*_a, **_k):
             calls.append(1)
-            return ([dict(b) for b in answer], source, False)
+            return SeriesFetch([dict(b) for b in answer], source, False, stated)
 
         monkeypatch.setattr(svc, "_fetch_chain", _answer)
         monkeypatch.setattr(svc, "_fetch_from", _answer)
@@ -733,3 +777,64 @@ class TestUntilRestCoversIt:
         assert len(calls) == 1
         hole = mod._parse_envelope(cache.store[self._KEY])["refetch"]
         assert hole is not None and hole.tried > 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("entry", "publisher"), [("langalpha-data-bars", "fmp"), ("fmp", None)])
+    async def test_a_kept_series_keeps_a_hole_the_shorter_answer_has_no_session_in(
+        self, monkeypatch, entry, publisher,
+    ):
+        """A shorter whole answer from a publisher stopping at the regular
+        session leaves the stored all-hours series in place, so the hole
+        after the close is still that series' to fill: it stays marked, its
+        cooldown restarted."""
+        import datetime as dt
+
+        from src.data_client.normalize import stated_lineage
+        from src.server.services.cache import intraday_cache_service as ics
+
+        first = int(dt.datetime.fromisoformat("2026-03-10T19:58:00+00:00").timestamp() * 1000)
+        times = tuple(first + i * 60_000 for i in range(5))
+        cache = await self._holed(monkeypatch, wire=False, times=times)
+        svc, calls = self._reading(
+            monkeypatch, cache, [_flush_bar(times[1], 50.0)], source=entry,
+            stated=stated_lineage({"publisher": publisher}) if publisher else None,
+        )
+        try:
+            await svc.get_stock_intraday("AAPL", "1min")
+        finally:
+            ics.IntradayCacheService._instance = None
+
+        stored = mod._parse_envelope(cache.store[self._KEY])
+        assert len(calls) == 1
+        assert [b["time"] for b in stored["bars"]] == [times[0], times[1], times[4]]
+        assert stored["refetch"] is not None and stored["refetch"].tried > 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("entry", "publisher", "ended"), [
+        ("langalpha-data", "fmp", True), ("fmp", "acme", False),
+    ])
+    async def test_whether_a_source_has_a_session_goes_by_the_publisher_it_states(
+        self, monkeypatch, entry, publisher, ended,
+    ):
+        """A whole answer without the bars a backfill dropped after the close
+        ends the hole when the publisher it states stops at the regular
+        session, whichever chain entry carried it, and only then."""
+        import datetime as dt
+
+        from src.data_client.normalize import stated_lineage
+        from src.server.services.cache import intraday_cache_service as ics
+
+        first = int(dt.datetime.fromisoformat("2026-03-10T19:58:00+00:00").timestamp() * 1000)
+        times = tuple(first + i * 60_000 for i in range(5))
+        cache = await self._holed(monkeypatch, wire=False, times=times, source=entry)
+        svc, calls = self._reading(
+            monkeypatch, cache, [_flush_bar(times[0], 50.0), _flush_bar(times[1], 50.0)],
+            source=entry, stated=stated_lineage({"publisher": publisher}),
+        )
+        try:
+            await svc.get_stock_intraday("AAPL", "1min")
+        finally:
+            ics.IntradayCacheService._instance = None
+
+        assert len(calls) == 1
+        assert bool(cache.written(self._KEY)["refetch"]) is not ended

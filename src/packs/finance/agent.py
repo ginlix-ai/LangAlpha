@@ -317,7 +317,35 @@ def _bundles() -> tuple[str, ...]:
 def _sandbox_env() -> dict[str, str | None]:
     from src.packs.finance.edgar_identity import sandbox_edgar_identity
 
-    return {"EDGAR_IDENTITY": sandbox_edgar_identity()}
+    daily, intraday = _sandbox_bars_markets()
+    return {
+        "EDGAR_IDENTITY": sandbox_edgar_identity(),
+        "LANGALPHA_DATA_BARS_DAILY_MARKETS": daily,
+        "LANGALPHA_DATA_BARS_INTRADAY_MARKETS": intraday,
+    }
+
+
+def _sandbox_bars_markets() -> tuple[str | None, str | None]:
+    """The markets the sandbox price tool reads daily and intraday bars of
+    from the protocol bars route: where the market_data chain reads them from
+    langalpha-data-bars first, so the sandbox and the backend send a listing
+    to the same source. The server's own value for either, when set, wins,
+    and set empty it names no markets. The price tool reads us and cn on its
+    other paths whatever is set."""
+    import os
+
+    from src.data_client.registry import protocol_bars_markets
+
+    daily, intraday = (
+        os.environ.get(f"LANGALPHA_DATA_BARS_{c}_MARKETS") for c in ("DAILY", "INTRADAY")
+    )
+    if daily is None or intraday is None:
+        derived = protocol_bars_markets()
+        if daily is None:
+            daily = ",".join(sorted(derived["daily"]))
+        if intraday is None:
+            intraday = ",".join(sorted(derived["intraday"]))
+    return daily.strip() or None, intraday.strip() or None
 
 
 AGENT = AgentPart(

@@ -725,6 +725,21 @@ class TestChartSeriesProvenance:
             assert f"**Prices:** unadjusted, from {source}" in content
 
 
+    @pytest.mark.asyncio
+    async def test_the_rows_are_credited_to_the_publisher_their_series_stated(self):
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import StatedLineage
+
+        provider = _make_fake_market_provider(daily_bars=_make_provider_bars(5), source="carrier")
+        provider.get_daily_with_source.return_value = SeriesFetch(
+            _make_provider_bars(5), "carrier", False, StatedLineage(publisher="acme"),
+        )
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_daily_prices("AAPL", limit=5)
+        assert "from acme" in content and "carrier" not in content
+        assert artifact["source"] == "acme"
+
+
 class TestFreshnessStamp:
     @pytest.mark.asyncio
     async def test_daily_prices_stamped_when_live(self):

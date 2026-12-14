@@ -92,7 +92,7 @@ class TestCnDailyBranch:
     async def test_sessions_missing_inside_the_window_say_incomplete_not_truncated(self, gap):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        fetched = FetchResult(bars=_CN_BARS, truncated=gap)
+        fetched = FetchResult(bars=_CN_BARS, incomplete=gap)
         with patch.object(mod._cn, "get_daily", return_value=fetched):
             result = await mod.get_stock_data("600519.SS", interval="1day")
 
