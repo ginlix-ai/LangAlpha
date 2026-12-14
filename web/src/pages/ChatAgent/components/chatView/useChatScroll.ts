@@ -99,6 +99,21 @@ interface ShownPlace {
 const REPLAYED_TURN_ID = /^history-(?:(?:user|assistant)-\d+|steering-user-\d+-\d+-\d+|assistant-steering-\d+-\d+)$/;
 
 /**
+ * How many messages from `from` on the jump pill counts as new: each one, or,
+ * where the list says which messages its rows count (a bot's chat, which
+ * leaves a turn that posted nothing out), each of those.
+ */
+export function newRowCount(messages: readonly unknown[], from: number, counted: ReadonlySet<string> | null): number {
+  if (!counted) return messages.length - from;
+  let n = 0;
+  for (let at = Math.max(from, 0); at < messages.length; at++) {
+    const id = (messages[at] as { id?: unknown } | null)?.id;
+    if (typeof id === 'string' && counted.has(id)) n++;
+  }
+  return n;
+}
+
+/**
  * The main transcript's scroll controller, over the follow both chat surfaces
  * share (transcriptFollow): a send's message pinned under the top (turnPin), a
  * thread opening where the reader left it (scrollMemory) or at its end, older
@@ -146,6 +161,7 @@ export function useChatScroll({
   const resolvedTid = currentThreadId || threadId;
   const memoryTidRef = useLatestRef(resolvedTid && resolvedTid !== '__default__' ? resolvedTid : null);
   const messagesLenRef = useLatestRef(messages.length);
+  const messagesRef = useLatestRef(messages);
   const stayPutRef = useLatestRef(stayPut);
 
   const getScrollContainer = useCallback(
@@ -736,17 +752,31 @@ export function useChatScroll({
 
   // New messages for a reader who is not following: the ResizeObserver above
   // keeps a following reader at the bottom, so all that is left here is the
-  // "N new" count on the jump pill. Held until the thread-entry decision
-  // (below) has landed, as messages render while history is still hydrating.
-  useEffect(() => {
+  // "N new" count on the jump pill, which goes back to none when what it
+  // counted is gone. Held until the thread-entry decision (below) has
+  // landed, as messages render while history is still hydrating.
+  const countedRowsRef = useRef<ReadonlySet<string> | null>(null);
+  const countNew = useCallback(() => {
     if (pinTargetRef.current) return; // a held place owns the scroll during settle
     if (!entryRestoreSettled()) return;
     if (isNearBottomRef.current) return;
-    const delta = messagesLenRef.current - pillBaselineLenRef.current;
-    if (delta > 0) {
-      setJumpPill((prev) => (prev.visible ? { visible: true, hasNew: true, newCount: delta } : prev));
-    }
-  }, [messages, entryRestoreSettled, messagesLenRef]);
+    const delta = newRowCount(messagesRef.current, pillBaselineLenRef.current, countedRowsRef.current);
+    setJumpPill((prev) => {
+      if (!prev.visible) return prev;
+      const newCount = Math.max(delta, 0);
+      return prev.newCount === newCount && prev.hasNew === newCount > 0 ? prev : { visible: true, hasNew: newCount > 0, newCount };
+    });
+  }, [entryRestoreSettled, messagesRef]);
+  // Where every message counts, a new one is counted here. Where the list
+  // says which messages its rows count (`setCountedRows`), it says so for
+  // every change to them, from its own effect, which runs before this one.
+  useEffect(() => {
+    if (!countedRowsRef.current) countNew();
+  }, [messages, countNew]);
+  const setCountedRows = useCallback((ids: ReadonlySet<string> | null) => {
+    countedRowsRef.current = ids;
+    countNew();
+  }, [countNew]);
 
   // A thread switched to, or a history load replaying this one, starts with no
   // floor. A new thread taking its id from the send that created it keeps the
@@ -863,6 +893,7 @@ export function useChatScroll({
     pinTargetRef,
     saveScrollPosition,
     jumpPill,
+    setCountedRows,
     parked,
     jumping,
     activeAgentIdRef,

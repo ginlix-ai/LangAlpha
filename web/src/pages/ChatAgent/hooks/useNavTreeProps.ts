@@ -17,6 +17,7 @@ import { useNavPrefs } from '../utils/navPrefs';
 import { useLocale } from '@/hooks/useLocale';
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
 import { useRemoveThread } from './useRemoveThread';
+import { useBotChatLookup } from '../components/bots/useBotChat';
 
 export interface UseNavTreePropsOptions {
   currentWorkspaceId?: string | null;
@@ -55,13 +56,20 @@ function useSharedOrder(entries: SharedWorkspaceEntry[] | undefined): SharedWork
 }
 
 export function useNavTreeProps({
-  currentWorkspaceId,
+  currentWorkspaceId: routeWorkspaceId,
   currentThreadId,
   onNewThread: openNewThread,
   fallbackWorkspaceName,
 }: UseNavTreePropsOptions) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  // A bot's conversation is the bot's row (the sidebar's Bots section), not
+  // its workspace's: while one is open no workspace row is current, so Home,
+  // where an all-workspaces bot's conversation lives, neither opens itself
+  // nor reads as selected. The workspace waits until that is known, since a
+  // folder the panel opens stays open.
+  const botLookup = useBotChatLookup(currentThreadId);
+  const currentWorkspaceId = botLookup.chat || !botLookup.settled ? null : routeWorkspaceId;
   const {
     workspaces,
     workspaceThreads,

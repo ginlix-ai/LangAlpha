@@ -19,21 +19,24 @@ export function messageSourceCount(message: MessageRecord, isSubagentView?: bool
  * taken away a bubble can have nothing left to draw. The list reads it too, so
  * rows on either side of such a bubble count as adjacent.
  */
-export function isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount }: {
+export function isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot }: {
   fold: FoldState;
   message: MessageRecord;
   projection: ContentProjection;
   isTurnTail: boolean;
   endsReply: boolean;
-  /** `messageSourceCount` of the message. */
+  /** `messageSourceCount` of the message: a Sources pill keeps its bubble. */
   sourceCount: number;
+  /** A bot's chat, whose bubbles draw no pill: it counts the sources on the
+   *  turn's line instead. */
+  bot: boolean;
 }): boolean {
-  return fold === 'collapsed'
+  return (fold === 'collapsed' || fold === 'quiet')
     && message.role === 'assistant'
     && !isTurnTail
     && !holdsAnswerText(projection, endsReply)
     && !message.error
     && !message.stopped
-    && sourceCount === 0
+    && (bot || sourceCount === 0)
     && !projection.hasRetained;
 }

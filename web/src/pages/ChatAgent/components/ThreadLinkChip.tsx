@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { MessagesSquare } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useOpenLinkedThread } from '../hooks/useOpenLinkedThread';
+import { useThreadHandleLookup } from '../hooks/useThreadHandles';
+import { threadPath } from '../utils/chatRoutes';
 
 /** The thread mark and the link's words, in the ink of the text around them. */
 // A finger's width under a coarse pointer, and one line tall, so the box
@@ -27,12 +29,15 @@ const CHIP = cn(
  */
 export function ThreadLinkChip({
   threadId,
+  workspaceId,
   route,
   pasted,
   plain,
   children,
 }: {
   threadId: string;
+  /** The thread's workspace, where the link already knows it. */
+  workspaceId?: string;
   /** The route the link opens, for a new tab. */
   route: string;
   /** The link's words are its address, as a pasted link's are. */
@@ -56,11 +61,36 @@ export function ThreadLinkChip({
         // A link that also names a file or a place in the thread carries them
         // to it, linked back to this chat and past the leave guard as any open is.
         const { search, hash } = new URL(route, window.location.origin);
-        openThread(threadId, undefined, undefined, search || hash ? { search, hash } : undefined);
+        openThread(threadId, workspaceId, undefined, search || hash ? { search, hash } : undefined);
       }}
     >
       <MessagesSquare aria-hidden className="h-[0.85em] w-[0.85em] shrink-0 text-(--color-text-tertiary)" />
       <span className="min-w-0">{words}</span>
     </Link>
   );
+}
+
+/**
+ * A link to a thread by its handle (`/chat/t/launch-plan-4821`), drawn as the
+ * thread's chip. The handle is read as the handle links read it, so a click
+ * opens the thread by its id, linked back like any thread link. Until the
+ * read answers, the click takes the handle's route, which the chat reads in
+ * place. A handle known to name no thread the person reaches is the link's
+ * words alone, as a bare handle is.
+ */
+export function ThreadHandleLinkChip({
+  handle,
+  route,
+  ...chip
+}: {
+  handle: string;
+  route: string;
+  pasted: boolean;
+  plain: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const { hit, missing } = useThreadHandleLookup(chip.plain ? null : handle);
+  if (!hit) return <ThreadLinkChip threadId={handle} route={route} {...chip} plain={chip.plain || missing} />;
+  const place = route.slice(route.split(/[?#]/, 1)[0].length);
+  return <ThreadLinkChip threadId={hit.thread_id} workspaceId={hit.workspace_id} route={threadPath(hit.thread_id) + place} {...chip} />;
 }

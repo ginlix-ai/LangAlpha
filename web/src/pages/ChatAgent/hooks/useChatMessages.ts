@@ -2946,7 +2946,7 @@ export function useChatMessages(
     beginRun();
 
     // A resume is a turn of its own on the backend, with no user bubble.
-    const assistantMessage = createAssistantMessage(assistantMessageId, newestKnownTurn() + 1);
+    const assistantMessage: AssistantMessage = { ...createAssistantMessage(assistantMessageId, newestKnownTurn() + 1), resumesPause: true };
     setMessages((prev) => appendMessage(prev, assistantMessage));
     currentMessageRef.current = assistantMessageId;
 

@@ -1,5 +1,6 @@
 import { registerAuthReset } from '@/lib/authResets';
-import type { PendingToolCallChunk, WidgetDraft } from '@/types/chat';
+import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
+import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
 import { isRetainedCard } from '../charts/InlineArtifactCards';
 import { packBlockKind, type LeftToReports } from './blockKinds';
 import { buildRenderBlocks, groupSegments, HIDDEN_TOOL_CALL_NAMES, textBlockKey, type NotificationRenderBlock, type RenderBlock } from './buildRenderBlocks';
@@ -16,7 +17,9 @@ export interface ContentInput {
   reasoningProcesses: Record<string, Record<string, unknown>>;
   toolCallProcesses: Record<string, ToolCallProcessRecord>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
-  widgetDrafts?: Record<string, WidgetDraft>;
+  callDrafts?: Record<string, CallDraft>;
+  /** See `buildRenderBlocks`: the thread is a bot's own conversation. */
+  conversation?: boolean;
   isStreaming?: boolean;
   isSubagentView?: boolean;
   /** See `buildRenderBlocks`; the current time when omitted. */
@@ -25,6 +28,9 @@ export interface ContentInput {
   root?: string | null;
   /** See `buildRenderBlocks`. */
   leftToReports?: LeftToReports;
+  /** In a bot's conversation, its prose is work whatever it posted
+   *  (`conversationVoice`). */
+  proseIsWork?: boolean;
 }
 
 type FoldRole = 'retain' | 'text' | 'process';
@@ -42,23 +48,25 @@ export interface ContentProjection {
   textsFollowed: ReadonlyMap<string, TextFollow>;
   hasRetained: boolean;
   hasProcess: boolean;
+  /** Every text is work, none a reply: the reply posted a message, or its
+   *  turn's prose is work (`ContentInput.proseIsWork`). */
+  proseIsWork: boolean;
   /** A background task is still running under a turn whose stream has ended. */
   hasPinnedLive: boolean;
   /** When the last such task stopped, once none is running. The turn was live
    *  until then, so this is what its fold measures to. */
   pinnedSettledAt: number | null;
-  /** What it was built leaving to a report row, so a rebuild for the clock
-   *  leaves out the same. */
-  leftToReports?: LeftToReports;
-  /** How many of the message's leading segments it was built without (the
-   *  notices `contextHead` draws above the turn), so a rebuild for the clock
-   *  leaves out the same. */
-  skipSegments?: number;
+  /** What it was built from, its scope included, so a rebuild for the clock
+   *  (`refreshProjection`) builds from the same. A projection
+   *  `shareProjection` hands back keeps the input it was first built from,
+   *  which built the same. */
+  input: ContentInput;
 }
 
 const RETAINED_TYPES = new Set<RenderBlock['type']>([
   'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'delegate_to_analyst',
   'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan', 'agent_message',
+  'conversation_message',
 ]);
 
 /** Outcomes stay; lookups fold. A collapsed turn shows the answer and what the
@@ -155,7 +163,9 @@ function shareProjection(next: ContentProjection, prev: ContentProjection | unde
     && samePreparing(next.preparingToolCall, prev.preparingToolCall) ? prev.preparingToolCall : next.preparingToolCall;
   if (unchanged && preparingToolCall === prev.preparingToolCall && next.nextExpiry === prev.nextExpiry
     && next.hasPinnedLive === prev.hasPinnedLive && next.pinnedSettledAt === prev.pinnedSettledAt
-    && sameLeft(next.leftToReports, prev.leftToReports)
+    && sameLeft(next.input.leftToReports, prev.input.leftToReports)
+    // Turns every text's role with no block changing.
+    && next.proseIsWork === prev.proseIsWork
     // A hidden call after a text changes how it folds and no block with it.
     && sameFollows(next.textsFollowed, prev.textsFollowed)) return prev;
   return { ...next, blocks: unchanged ? prev.blocks : blocks, preparingToolCall };
@@ -221,8 +231,10 @@ function sameFollows(a: ReadonlyMap<string, TextFollow>, b: ReadonlyMap<string, 
  * change (see `shareProjection`). */
 export function projectContent(input: ContentInput, prev?: ContentProjection): ContentProjection {
   // A hidden tool is dropped here too, or it would show as preparing until
-  // it landed and vanished.
-  const preparingToolCall = preparingCallsOf(input.pendingToolCallChunks, input.toolCallProcesses, HIDDEN_TOOL_CALL_NAMES);
+  // it landed and vanished. In a bot's conversation a message being written
+  // is drawn as the message.
+  const preparingToolCall = preparingCallsOf(input.pendingToolCallChunks, input.toolCallProcesses,
+    input.conversation ? HIDDEN_IN_CONVERSATION : HIDDEN_TOOL_CALL_NAMES);
   const groups = groupSegments(input.segments);
   const { blocks, nextExpiry, pinnedLive, pinnedSettledAt } = buildRenderBlocks(groups, {
     ...input, preparing: preparingToolCall !== null,
@@ -232,11 +244,17 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   let textCount = 0;
   let hasRetained = false;
   let hasProcess = false;
+  // A reply that posted messages said what it had to say in them: the person
+  // reads a bot's messages, not its prose, so every text of it, the one it
+  // ends on included, is working the fold puts away. So is all of a reply
+  // whose turn's prose is work: one nobody sent, or one carrying on a turn
+  // that posted.
+  const proseIsWork = input.proseIsWork === true || blocks.some((block) => block.type === 'conversation_message');
   for (const block of blocks) {
-    const role = foldRole(block);
+    const role = proseIsWork && block.type === 'text' ? 'process' : foldRole(block);
     roles.set(block.key, role);
     if (block.type === 'text' && hasText(block.segment.content)) {
-      lastTextKey = block.key;
+      if (!proseIsWork) lastTextKey = block.key;
       textCount++;
     }
     if (role === 'retain') hasRetained = true;
@@ -244,9 +262,18 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   }
   return shareProjection({
     blocks, roles, nextExpiry, preparingToolCall, lastTextKey, textCount, textsFollowed: readFollows(groups, input.toolCallProcesses),
-    hasRetained, hasProcess, hasPinnedLive: pinnedLive, pinnedSettledAt, leftToReports: input.leftToReports,
+    hasRetained, hasProcess, proseIsWork, hasPinnedLive: pinnedLive, pinnedSettledAt, input,
   }, prev);
 }
+
+/** `projection` as of `now`: rebuilt from what it was built from once a live
+ *  row it holds is due to settle, else itself. */
+export function refreshProjection(projection: ContentProjection, now: number): ContentProjection {
+  if (projection.nextExpiry === null || projection.nextExpiry > now) return projection;
+  return projectContent({ ...projection.input, now }, projection);
+}
+
+const HIDDEN_IN_CONVERSATION: ReadonlySet<string> = new Set([...HIDDEN_TOOL_CALL_NAMES, MESSAGE_TOOL]);
 
 /** A turn's first reply split at its context head: the compaction and
  *  offload notices it opens with, ahead of any work. */
@@ -286,7 +313,11 @@ export function contextHead(projection: ContentProjection, leading: number): Con
     const kept = rest.map((block) => projection.roles.get(block.key));
     split = {
       head: blocks.slice(0, n).filter(isHeadBlock),
-      rest: { ...projection, blocks: rest, hasProcess: kept.includes('process'), hasRetained: kept.includes('retain'), skipSegments: n },
+      rest: {
+        ...projection, blocks: rest, hasProcess: kept.includes('process'), hasRetained: kept.includes('retain'),
+        // Built again for the clock, it leaves the head out as it was built.
+        input: { ...projection.input, segments: projection.input.segments.slice(n) },
+      },
     };
   }
   contextHeads.set(projection, split);
@@ -308,9 +339,11 @@ interface CacheEntry {
   tools: unknown;
   pending: unknown;
   drafts: unknown;
+  conversation: boolean;
   streaming: boolean;
   root: string | null | undefined;
   left: LeftToReports | undefined;
+  work: boolean;
   projection: ContentProjection;
 }
 
@@ -325,39 +358,58 @@ const latestById = new Map<string, ContentProjection>();
 const LATEST_MAX = 32;
 registerAuthReset(() => latestById.clear());
 
+/** Where a message is drawn, which decides what its projection holds. Part
+ *  of the projection cache's key, so a bubble and the list must pass the
+ *  same scope or each render rebuilds it. */
+export interface ProjectionScope {
+  /** A subagent's transcript. */
+  subagent?: boolean;
+  /** The workspace's folder, which paths are read against. */
+  root?: string | null;
+  /** A bot's conversation, which draws a message from the moment it is
+   *  written. */
+  conversation?: boolean;
+}
+
 /** `leftToReports` is the list's (`planReportBlocks`), rebuilt on every
- *  frame, so a hit compares it by content. */
+ *  frame, so a hit compares it by content. `proseIsWork` is the list's too
+ *  (`conversationVoice`). */
 export function projectMessageContent(
   message: MessageRecord,
-  isSubagentView = false,
-  root?: string | null,
+  { subagent: isSubagentView = false, root, conversation = false }: ProjectionScope = {},
   leftToReports?: LeftToReports,
+  proseIsWork = false,
 ): ContentProjection {
   const hit = cache.get(message);
   if (hit && hit.subagent === isSubagentView
+    && hit.conversation === conversation
+    && hit.work === proseIsWork
     && hit.root === root
     && sameLeft(hit.left, leftToReports)
     && hit.segments === message.contentSegments
     && hit.reasoning === message.reasoningProcesses
     && hit.tools === message.toolCallProcesses
     && hit.pending === message.pendingToolCallChunks
-    && hit.drafts === message.widgetDrafts
+    && hit.drafts === message.callDrafts
     && hit.streaming === (message.isStreaming === true)
     && (hit.projection.nextExpiry === null || hit.projection.nextExpiry > Date.now())) return hit.projection;
   const segments = message.contentSegments as ContentSegmentRecord[] | undefined;
   const id = typeof message.id === 'string' ? `${isSubagentView ? 'subagent' : 'main'}:${message.id}` : null;
-  const prev = hit?.subagent === isSubagentView ? hit.projection : id ? latestById.get(id) : undefined;
+  const prev = hit?.subagent === isSubagentView && hit.conversation === conversation
+    ? hit.projection : id ? latestById.get(id) : undefined;
   const projection = projectContent({
     segments: segments?.length ? segments : typeof message.content === 'string'
       ? [{ type: 'text', content: message.content, order: 0 }] : [],
     reasoningProcesses: (message.reasoningProcesses ?? EMPTY_OBJ) as ContentInput['reasoningProcesses'],
     toolCallProcesses: (message.toolCallProcesses ?? EMPTY_OBJ) as ContentInput['toolCallProcesses'],
     pendingToolCallChunks: (message.pendingToolCallChunks ?? EMPTY_OBJ) as ContentInput['pendingToolCallChunks'],
-    widgetDrafts: (message.widgetDrafts ?? EMPTY_OBJ) as ContentInput['widgetDrafts'],
+    callDrafts: (message.callDrafts ?? EMPTY_OBJ) as ContentInput['callDrafts'],
+    conversation,
     isStreaming: message.isStreaming === true,
     isSubagentView,
     root,
     leftToReports,
+    proseIsWork,
   }, prev);
   if (id) {
     latestById.delete(id);
@@ -370,10 +422,12 @@ export function projectMessageContent(
     reasoning: message.reasoningProcesses,
     tools: message.toolCallProcesses,
     pending: message.pendingToolCallChunks,
-    drafts: message.widgetDrafts,
+    drafts: message.callDrafts,
+    conversation,
     streaming: message.isStreaming === true,
     root,
     left: leftToReports,
+    work: proseIsWork,
     projection,
   });
   return projection;
@@ -398,17 +452,17 @@ export function projectMessageContent(
  * its content projection / provenanceRecords / error / stopped / isStreaming.
  * A future assistant field that renders OUTSIDE those (e.g. assistant-side
  * attachments) must be added to this guard or its bubbles will be hidden.
- * `isSubagentView`, `root` and `leftToReports` only key the projection cache the
- * bubble itself reads, so they must be the ones the bubble passes or each
+ * The scope, `leftToReports` and `proseIsWork` only key the projection cache
+ * the bubble itself reads, so they must be the ones the bubble passes or each
  * render rebuilds it.
  */
 export function isOrphanAssistantMessage(
   message: MessageRecord,
-  isSubagentView = false,
-  root?: string | null,
+  scope: ProjectionScope = {},
   leftToReports?: LeftToReports,
+  proseIsWork = false,
 ): boolean {
-  return !message.error && isBareAssistantMessage(message, isSubagentView, root, leftToReports);
+  return !message.error && isBareAssistantMessage(message, scope, leftToReports, proseIsWork);
 }
 
 /** Whether a projection holds nothing to draw: no text, and no block but
@@ -423,29 +477,29 @@ export const isEmptyProjection = (projection: ContentProjection): boolean =>
  */
 export function isBareAssistantMessage(
   message: MessageRecord,
-  isSubagentView = false,
-  root?: string | null,
+  scope: ProjectionScope = {},
   leftToReports?: LeftToReports,
+  proseIsWork = false,
 ): boolean {
   if (message.role !== 'assistant' || message.isStreaming || message.stopped) return false;
   const provenance = message.provenanceRecords as Record<string, unknown> | undefined;
   if (provenance && Object.keys(provenance).length > 0) return false;
-  return isEmptyProjection(projectMessageContent(message, isSubagentView, root, leftToReports));
+  return isEmptyProjection(projectMessageContent(message, scope, leftToReports, proseIsWork));
 }
 
 /** Drop bubbles the list must not paint (see `isOrphanAssistantMessage`). */
 export function visibleProjection(
   projected: ProjectedMessage[],
-  isSubagentView = false,
-  root?: string | null,
+  scope: ProjectionScope = {},
   leftOf?: (message: MessageRecord) => LeftToReports | undefined,
+  workOf?: (message: MessageRecord) => boolean,
 ): ProjectedMessage[] {
-  return projected.filter((p) => !isOrphanAssistantMessage(p.message, isSubagentView, root, leftOf?.(p.message)));
+  return projected.filter((p) => !isOrphanAssistantMessage(p.message, scope, leftOf?.(p.message), workOf?.(p.message)));
 }
 
 /** Calls drawn as a card of their own rather than in the activity timeline,
  *  which end the prose before them as an activity block does. */
-const CALL_CARDS = new Set<RenderBlock['type']>(['agent_message', 'delegate_to_analyst', 'create_workspace']);
+const CALL_CARDS = new Set<RenderBlock['type']>(['agent_message', 'conversation_message', 'delegate_to_analyst', 'create_workspace']);
 
 /**
  * The text block still being written, or -1. Only the last one is, and only
@@ -487,7 +541,7 @@ function shownTexts(projection: ContentProjection, endsReply: boolean): Readonly
   const closing = closingTextKey(projection, endsReply);
   const shown = new Set<string>();
   for (const block of projection.blocks) {
-    if (block.type !== 'text') continue;
+    if (block.type !== 'text' || projection.roles.get(block.key) !== 'text') continue;
     const follow = projection.textsFollowed.get(block.key);
     if (follow === undefined) continue;
     if (block.key === closing || follow === 'ask') {
@@ -514,9 +568,24 @@ export function blockIsProcess(projection: ContentProjection, block: RenderBlock
 }
 
 export function blockVisible(projection: ContentProjection, block: RenderBlock, fold: FoldState, endsReply: boolean): boolean {
-  if (fold !== 'collapsed') return true;
+  if (fold !== 'collapsed' && fold !== 'quiet') return true;
   const role = projection.roles.get(block.key);
-  return role === 'retain' || (role === 'text' && shownTexts(projection, endsReply).has(block.key));
+  if (role === 'retain') return true;
+  if (role !== 'text') return false;
+  // A running turn in a bot's chat also shows a text nothing has followed
+  // yet: it may still be the answer, and it goes once work follows it.
+  return shownTexts(projection, endsReply).has(block.key)
+    || (fold === 'quiet' && projection.textsFollowed.get(block.key) === 'nothing');
+}
+
+/** Whether a block draws in a fold that can shut it. A bot's chat
+ *  (`botChat`) folds everything but what it keeps whole, by role alone, so a
+ *  text keeps its wrapper from its first word to the turn's end and after:
+ *  what shows is decided by `blockVisible`, not by where the text sits. */
+export function blockFolds(projection: ContentProjection, block: RenderBlock, fold: FoldState, endsReply: boolean, botChat: boolean): boolean {
+  if (fold === 'unfolded') return false;
+  if (botChat) return projection.roles.get(block.key) !== 'retain';
+  return blockIsProcess(projection, block, endsReply);
 }
 
 /** Where a turn-end landing puts the viewport top: the first text a collapsed

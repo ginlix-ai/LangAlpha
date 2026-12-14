@@ -3,7 +3,8 @@
  */
 import { api, type RequestConfig } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
-import type { Thread, ThreadsResponse } from '@/types/api';
+import { apiErrorStatus } from '@/api/errors';
+import type { Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
 import type { CommandStopResponse, CommandsResponse } from '@/types/commands';
 import type { Automation } from '@/types/automation';
@@ -94,6 +95,21 @@ export async function getThread(threadId: string): Promise<Thread> {
   if (!threadId) throw new Error('Thread ID is required');
   const { data } = await api.get<Thread>(`/api/v1/threads/${threadId}`);
   return data;
+}
+
+/**
+ * The thread a handle names, or null when none the caller may read does:
+ * the server answers 404 for both. Case-insensitive, and a handle a thread
+ * was given before its title keeps resolving.
+ */
+export async function getThreadByHandle(handle: string, signal?: AbortSignal): Promise<ThreadHandleHit | null> {
+  try {
+    const { data } = await api.get<ThreadHandleHit>(`/api/v1/threads/by-handle/${encodeURIComponent(handle)}`, { signal });
+    return data;
+  } catch (err) {
+    if (apiErrorStatus(err) === 404) return null;
+    throw err;
+  }
 }
 
 export interface ThreadForkResult {

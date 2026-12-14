@@ -8,7 +8,8 @@ import { inChunkOrder } from '../../session/stream/textChunks';
 import { preapprovedCardOf, type PreapprovedCard } from '../../utils/preapprovedCards';
 import { isPlanTool, readPastPlan, type PastPlanOutcome } from './pastPlan';
 import { readArtifactCommentReply, type ArtifactCommentReply } from '../artifactComments/artifactCommentReply';
-import type { AnalystProposalState, WidgetDraft } from '@/types/chat';
+import type { AnalystProposalState, CallDraft, WidgetDraft } from '@/types/chat';
+import { readPosts } from './conversationMessage';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
 import { planPackBlocks, type LeftToReports } from './blockKinds';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
@@ -115,6 +116,21 @@ export interface AgentMessageRenderBlock {
   toolCallId: string;
   proc: ToolCallProcessRecord;
 }
+/** One of a bot's messages in its own conversation: a send the reply posted,
+ *  or in a bot's conversation one still on its way (`ReplyPost`). Keyed by
+ *  the call, so a send being written hands over in place. */
+export interface ConversationMessageRenderBlock {
+  type: 'conversation_message';
+  key: string;
+  text: string;
+  /** The text is still arriving. */
+  writing: boolean;
+}
+
+/** A conversation message's block key, by its call (or its draft's key). */
+function conversationMessageKey(callKey: string): string {
+  return `said-${callKey}`;
+}
 export interface SecretaryActionRenderBlock {
   type: 'delete_workspace' | 'stop_workspace' | 'delete_thread';
   key: string;
@@ -165,6 +181,7 @@ export type RenderBlock =
   | StartQuestionRenderBlock
   | AnalystRenderBlock
   | AgentMessageRenderBlock
+  | ConversationMessageRenderBlock
   | SecretaryActionRenderBlock
   | CreditPauseRenderBlock
   | ToolApprovalRenderBlock
@@ -240,7 +257,8 @@ export function buildRenderBlocks(
     now = Date.now(),
     root,
     leftToReports,
-    widgetDrafts,
+    callDrafts,
+    conversation = false,
   }: {
     reasoningProcesses: Record<string, Record<string, unknown>>;
     toolCallProcesses: Record<string, ToolCallProcessRecord>;
@@ -259,15 +277,24 @@ export function buildRenderBlocks(
     /** What this turn's report rows draw in the message's place, by block
      *  kind: the message draws none of it (`planReportBlocks`). */
     leftToReports?: LeftToReports;
-    /** ShowWidget calls whose widget is drawn from their arguments (`placeWidgets`). */
-    widgetDrafts?: Record<string, WidgetDraft>;
+    /** Calls drawn from their arguments (`feedCallDraft`): ShowWidget calls'
+     *  widgets (`placeWidgets`) and send_message calls still being written. */
+    callDrafts?: Record<string, CallDraft>;
+    /** The thread is a bot's own conversation, where an untargeted
+     *  send_message is a message from its first argument on. */
+    conversation?: boolean;
   },
 ): { blocks: RenderBlock[]; nextExpiry: number | null; pinnedLive: boolean; pinnedSettledAt: number | null } {
     // A hidden secretary call the user approved in advance has no proposal
     // segment, so it draws its card where the call sits, as does a workspace
     // `la` created, which leaves its Bash row for that card.
     const preapproved = new Map<string, PreapprovedCard>();
-    const widgets = placeWidgets(groupedSegments, toolCallProcesses, widgetDrafts);
+    // What the reply posted, by call. A bot's conversation draws a send from
+    // its first argument on; anywhere else only once the server posted it.
+    const sends = readPosts(groupedSegments, toolCallProcesses, callDrafts).sends
+      .filter((send) => send.state === 'confirmed' || (conversation && (send.state === 'provisional' || !isSubagentView)));
+    const sendByCall = new Map(sends.map((send) => [send.key, send]));
+    const widgets = placeWidgets(groupedSegments, toolCallProcesses, callDrafts);
     const filtered = groupedSegments.filter((s) => {
         if (s.type === 'text' || s.type === 'reasoning') return true;
         if (s.type === 'notification') return true;
@@ -400,6 +427,13 @@ export function buildRenderBlocks(
             continue;
           }
 
+          const send = sendByCall.get(seg.toolCallId!);
+          if (send) {
+            flushActivity();
+            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false });
+            continue;
+          }
+
           if (proc.toolName === MESSAGE_AGENT_TOOL) {
             flushActivity();
             blocks.push({ type: 'agent_message', key: `message-${seg.toolCallId}`, toolCallId: seg.toolCallId!, proc });
@@ -508,6 +542,10 @@ export function buildRenderBlocks(
       // Flush trailing activity items
       flushActivity();
       blocks.push(...widgets.trailing);
+      // A message still being written draws where its call will land.
+      for (const send of sends) {
+        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true });
+      }
       if (preparing && blocks[blocks.length - 1]?.type !== 'activity') {
         blocks.push({ type: 'activity', key: `activity-${activityCounter++}`, items: [] });
       }

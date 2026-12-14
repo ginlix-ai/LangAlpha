@@ -10,7 +10,10 @@ import React from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Bot, Clock, CornerDownRight, Merge, MessageCircle, type LucideIcon } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
+import { conversationBotOf } from '@/lib/bots';
+import { botsQuery } from '@/hooks/useBots';
 import type { DispatchingAgent } from '@/types/api';
 import type { MessageProvenance } from '@/types/chat';
 import { useRouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
@@ -48,6 +51,11 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
   const navigate = useNavigate();
   const guardLeave = useRouteLeaveGuard();
   const { onOpenDispatcher } = useMessageActions();
+  // A hand-off from a bot's conversation is the bot's. Read from what the app
+  // already holds (the sidebar and the tray read the list), so a share, which
+  // has no bots, asks the server for nothing.
+  const { data: bots } = useQuery({ ...botsQuery, enabled: false });
+  const bot = provenance.kind === 'agent' ? conversationBotOf(bots, provenance.threadId) : undefined;
 
   let Icon: LucideIcon | null = null;
   let logo: React.ReactNode = null;
@@ -63,7 +71,9 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
       Icon = Bot;
       // A row recorded before the dispatcher was named is the Chief of Staff's,
       // as the thread's back button reads it.
-      label = t(AGENT_LABEL[provenance.agent ?? 'chief_of_staff']);
+      label = bot
+        ? t('chat.provenance.fromBot', { name: bot.name })
+        : t(AGENT_LABEL[provenance.agent ?? 'chief_of_staff']);
       const { threadId } = provenance;
       if (threadId && onOpenDispatcher) open = () => guardLeave(() => onOpenDispatcher(threadId));
       break;

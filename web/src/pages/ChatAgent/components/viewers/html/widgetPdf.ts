@@ -59,10 +59,6 @@ function measureHeight(frame: HTMLIFrameElement): Promise<number> {
  * iframe rather than the one on screen because the print reflow unmounts the
  * modal around it, and its box has to be as tall as the content: Chromium
  * paginates what is inside an iframe, but not past the bottom of the box.
- *
- * Takes the inline srcDoc, never the fullscreen one. The fullscreen variant is
- * sized and magnified for the dialog it is displayed in (HtmlFullscreenModal.css);
- * on paper that box is 680px wide and neither number means anything.
  */
 export function saveWidgetPdf(srcDoc: string, fileName: string): Promise<SavePdfResult | null> {
   return renderToPdf(async (root) => {

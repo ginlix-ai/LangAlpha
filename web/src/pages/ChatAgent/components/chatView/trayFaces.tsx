@@ -26,7 +26,7 @@ import { RunGlyph } from '../messageList/runCard';
 import { planHeading, planProgress, stepTitle } from '../messageList/requestPlans';
 import { chipLabel, chipShortLabel, nearestChipNote } from '../wakeupLabels';
 import { CHIP, CHIP_BUTTON } from './chipStyle';
-import { linkedThreadFallback, type LinkedItem } from './linkedThreads';
+import { linkedThreadFallback, starterName, type LinkedItem } from './linkedThreads';
 import { useThreadReadings, type ThreadReadings } from './threadReadings';
 import { PlanTicks, TaskGlyph } from './trayGlyphs';
 import type { TrayDensity } from './trayDensity';
@@ -369,7 +369,8 @@ function linkedLabel(item: LinkedItem, t: TFunction): { glyph: ReactNode; label:
   switch (item.kind) {
     case 'startedBy': {
       const glyph = <CornerUpLeft aria-hidden="true" className={GLYPH} />;
-      if (item.chief) return { glyph, label: t('chat.tray.linkedFrom', { name: t('agents.chiefOfStaff') }) };
+      const starter = starterName(item, t);
+      if (starter) return { glyph, label: t('chat.tray.linkedFrom', { name: starter }) };
       return { glyph, label: item.title ?? linkedThreadFallback(item, t) };
     }
     case 'messaged':

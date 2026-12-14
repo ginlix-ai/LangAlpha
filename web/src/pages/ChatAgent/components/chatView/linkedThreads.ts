@@ -88,7 +88,11 @@ export function withoutAnalysts(rows: LinkedThread[], analystIds: ReadonlySet<st
  */
 export type LinkedItem =
   /** The thread that started this one; `exchange` holds the counts of any messages with it. */
-  | { kind: 'startedBy'; threadId: string; title: string | null; chief: boolean; exchange: LinkedThread | null }
+  | {
+      kind: 'startedBy'; threadId: string; title: string | null; chief: boolean; exchange: LinkedThread | null;
+      /** The bot whose conversation started it, by name; absent for any other starter, a bot since deleted included. */
+      bot?: string;
+    }
   | { kind: 'startedByAutomation'; automationId: string; name: string | null }
   | { kind: 'messaged'; row: LinkedThread; title: string | null }
   /** An automation saved from this thread, which reports here. */
@@ -110,9 +114,11 @@ export function linkedItemKey(item: LinkedItem): string {
  * twice, and an automation that started the thread is not listed again as
  * one that reports here.
  */
-export function linkedItemsOf({ ownId, origin, linked, saved }: {
+export function linkedItemsOf({ ownId, origin, linked, saved, bot }: {
   ownId: string | null;
   origin: ThreadOrigin | undefined;
+  /** The name of the bot whose conversation `origin` names, where it is one. */
+  bot?: string;
   linked: readonly LinkedThread[];
   saved: readonly { automation_id: string; name: string }[];
 }): LinkedItem[] {
@@ -121,7 +127,10 @@ export function linkedItemsOf({ ownId, origin, linked, saved }: {
   const items: LinkedItem[] = [];
   if (startedById) {
     const exchange = linked.find((row) => row.threadId === startedById) ?? null;
-    items.push({ kind: 'startedBy', threadId: startedById, title: exchange?.title ?? null, chief: origin?.agent !== 'cli', exchange });
+    items.push({
+      kind: 'startedBy', threadId: startedById, title: exchange?.title ?? null, chief: origin?.agent !== 'cli', exchange,
+      ...(bot ? { bot } : {}),
+    });
   } else if (startedByAutomation) {
     items.push({ kind: 'startedByAutomation', automationId: startedByAutomation, name: origin?.name ?? null });
   }
@@ -134,9 +143,18 @@ export function linkedItemsOf({ ownId, origin, linked, saved }: {
   return items;
 }
 
+/**
+ * Who started the thread, by name: a bot by its own (it hands work off as a
+ * Chief of Staff does, so the origin says `chief_of_staff`), else the Chief of
+ * Staff; null for another thread's agent through the CLI.
+ */
+export function starterName(item: Extract<LinkedItem, { kind: 'startedBy' }>, t: TFn): string | null {
+  return item.bot ?? (item.chief ? t('agents.chiefOfStaff') : null);
+}
+
 /** The title a link goes by when no read named it: who sent from there, or "a conversation". */
 export function linkedThreadFallback(item: LinkedItem, t: TFn): string {
-  if (item.kind === 'startedBy') return item.chief ? t('agents.chiefOfStaff') : t('chat.status.aConversation');
+  if (item.kind === 'startedBy') return starterName(item, t) ?? t('chat.status.aConversation');
   if (item.kind !== 'messaged') return t('chat.status.aConversation');
   const { row } = item;
   const sender = row.senderKind

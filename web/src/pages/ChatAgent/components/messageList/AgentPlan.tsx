@@ -8,7 +8,7 @@ import type { PlanStep } from '@/types/chat';
 import { planHeading, stepTitle, type PlanState } from './requestPlans';
 
 interface AgentPlanProps {
-  steps: PlanStep[];
+  steps: readonly PlanStep[];
   /** Live, the running step shimmers and its glyph turns. Waiting, it says
    *  so, since work the agent handed off will bring it back. Ended, every
    *  step left says it was not done. */

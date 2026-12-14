@@ -28,6 +28,9 @@ interface ThreadStatusInputs extends TrayWorkInputs {
   onOpenCommand: (toolCallId: string) => void;
   onOpenStatusPanel: () => void;
   onJumpToLatest: () => void;
+  /** The tray carries the running plan's chip. A bot's chat keeps the plan
+   *  in its live bubble instead, so its tray goes without. */
+  planInTray?: boolean;
 }
 
 /**
@@ -39,8 +42,8 @@ interface ThreadStatusInputs extends TrayWorkInputs {
  */
 export function useThreadStatusValue({
   threadId, isActive, awaitingAnswer, reportBackOwed, owedKinds, from, onOpenSubagentTask, onOpenCommand,
-  onOpenStatusPanel, onJumpToLatest, ...trayInputs
-}: ThreadStatusInputs): { status: ThreadStatus; plansUnderMessages: ThreadPlans['underMessages'] } {
+  onOpenStatusPanel, onJumpToLatest, planInTray = true, ...trayInputs
+}: ThreadStatusInputs): { status: ThreadStatus; plansUnderMessages: ThreadPlans['underMessages']; currentSteps: ThreadPlans['current'] } {
   const { t } = useTranslation();
   const { messages, isLoading, isHome } = trayInputs;
   const allWakeups = useThreadWakeups(threadId, isActive);
@@ -69,7 +72,7 @@ export function useThreadStatusValue({
   const began = useMemo(() => requestBegan(messages), [messages]);
   const waiting = awaitsReport(work, { wakeups: chips.wakeups, reportBack }, began);
   const plans = useMemo(() => threadPlans(messages, !!isLoading, waiting), [messages, isLoading, waiting]);
-  const trayPlan = plans.tray;
+  const trayPlan = planInTray ? plans.tray : null;
   const contents = useMemo(() => trayContentsOf({ ...chips, reportBack, linked: linkedItems }, trayPlan), [chips, reportBack, linkedItems, trayPlan]);
   // The plans are read again with every transcript change; the latest one
   // holds while its steps and state do.
@@ -105,5 +108,5 @@ export function useThreadStatusValue({
     onJumpToLatest: jumpToLatest,
     onOpenStatus,
   }), [contents, work, latestPlan, allWakeups, focus, from, threadId, onOpenTask, openCommand, jumpToLatest, onOpenStatus]);
-  return { status, plansUnderMessages: plans.underMessages };
+  return { status, plansUnderMessages: plans.underMessages, currentSteps: plans.current };
 }

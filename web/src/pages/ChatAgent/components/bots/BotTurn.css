@@ -1,0 +1,78 @@
+/* What a bot's chat draws around its words (BotTurnFoot): the live bubble
+   while a turn runs, the line its failure leaves, and the small line under a
+   finished turn. The live bubble and the failure line take the bot bubble's
+   corner and outline (botSurface.css) with no fill, so neither reads as
+   something the bot said. Every state is one row tall, so a turn ending swaps
+   one for the next in place and nothing under it moves. */
+.bot-live {
+  width: fit-content;
+  max-width: min(100%, var(--bot-cap));
+  color: var(--color-text-tertiary);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* One row: 1px edges, 6px padding, a 16px line. The turn's line holds the
+   same height, so the swap at a turn's end keeps the transcript's height. */
+.bot-live-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0.375rem 0.75rem;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+}
+button.bot-live-head {
+  cursor: pointer;
+  width: 100%;
+}
+.bot-live-meta {
+  flex: none;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 0.65625rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-quaternary);
+}
+.bot-live-list {
+  margin: 0 0.75rem;
+  padding: 0.25rem 0 0.375rem;
+  border-top: 1px solid var(--color-border-muted);
+}
+
+.bot-turn-line {
+  min-height: 1.875rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--color-text-tertiary);
+}
+.bot-turn-link {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-default);
+  text-underline-offset: 3px;
+  transition: color var(--motion-quick) var(--ease-out), text-decoration-color var(--motion-quick) var(--ease-out);
+}
+.bot-turn-link:hover {
+  color: var(--color-text-secondary);
+  text-decoration-color: currentColor;
+}
+
+/* Between two days of the conversation. */
+.bot-day {
+  display: flex;
+  justify-content: center;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  color: var(--color-text-tertiary);
+}

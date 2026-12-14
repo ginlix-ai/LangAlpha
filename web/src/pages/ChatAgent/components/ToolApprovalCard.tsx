@@ -3,6 +3,7 @@ import { Check, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import chatParts from 'virtual:packs/chat';
 import { Loader } from '@/components/ui/loader';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { mergeLookup } from '@/packs/merge';
 import type { ApprovalCardProps } from '@/packs/slots/chat';
 import type { ToolApprovalState } from '@/types/chat';
@@ -12,6 +13,7 @@ import { useDirectToolVendorLabel } from './mcp/useDirectToolVendor';
 import { SettledStep } from './SettledStep';
 import { ResolveSwap } from './decisionCardMotion';
 import { humanizeKey } from '../utils/structuredResult';
+import { BotCardFrame } from './bots/botDeliverables';
 
 /** The packs' cards, by the field of a call's state that claims it, in pack order. */
 const APPROVAL_CARDS = mergeLookup(
@@ -47,13 +49,16 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
   const vendorLabel = useDirectToolVendorLabel(data?.server || '');
+  // A bot's chat holds the card to a bubble's width, and boxes it unless a
+  // pack's card draws a box of its own.
+  const { bot } = useBotChatMode();
 
   if (!data) return null;
 
   const field = claimingField(data);
   if (field) {
     const Claimed = APPROVAL_CARDS[field];
-    return (
+    const card = (
       <Claimed
         data={data}
         onApprove={onApprove}
@@ -62,6 +67,7 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
         resultLost={resultLost}
       />
     );
+    return bot ? <BotCardFrame bare>{card}</BotCardFrame> : card;
   }
 
   const { status, server, tool, args } = data;
@@ -77,7 +83,7 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
 
   const canAct = !!onApprove || !!onReject;
 
-  return (
+  const card = (
     <ResolveSwap
       resolved={isApproved || isRejected}
       settled={
@@ -151,6 +157,7 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
       </div>
     </ResolveSwap>
   );
+  return bot ? <BotCardFrame>{card}</BotCardFrame> : card;
 }
 
 export default ToolApprovalCard;

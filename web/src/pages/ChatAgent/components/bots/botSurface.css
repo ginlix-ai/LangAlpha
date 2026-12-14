@@ -1,0 +1,38 @@
+/* The one surface a bot's chat draws in: its words (below), what
+   it hands over (BotAttachment.css) and the line around a turn (BotTurn.css).
+   One cap, a bubble's, and one corner and outline, so the three read as one
+   hand. The words and what is handed over are filled; the turn's line is not,
+   so it never reads as something the bot said. */
+:root {
+  --bot-cap: 36rem;
+}
+.bot-bubble,
+.bot-att,
+.bot-live {
+  min-width: 0;
+  border-radius: var(--cs-radius-box, 0.75rem);
+  border: 1px solid var(--color-border-default);
+}
+.bot-bubble,
+.bot-att {
+  background-color: var(--color-bg-card);
+  color: var(--color-text-primary);
+}
+:root:not([data-card-style='balanced']) :is(.bot-bubble, .bot-att) {
+  background-color: var(--color-shell-fill);
+}
+:root:not([data-card-style='balanced']) :is(.bot-bubble, .bot-att, .bot-live) {
+  border-color: var(--color-shell-rule, var(--color-border-default));
+}
+
+/* A bot's words in its conversation (BotReplyBubble): a bubble at the start
+   of the column, hugging what it holds, on this surface: the quieter outline
+   a shared workspace's other member writes in (UserBubble.css), so the
+   person's filled bubble and the bot's never read as one hand. A wide table
+   scrolls inside it. */
+.bot-bubble {
+  width: fit-content;
+  max-width: min(100%, var(--bot-cap));
+  overflow-x: auto;
+  overflow-wrap: break-word;
+}

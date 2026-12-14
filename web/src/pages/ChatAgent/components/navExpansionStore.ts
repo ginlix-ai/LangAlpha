@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 // Workspace folders stay expanded across cached panels and route changes.
 //
 // It lives in its own module (not in NavigationPanel.tsx) for two reasons:
@@ -10,11 +12,29 @@
 //
 // State resets only on a real page reload (globalThis is fresh then). That
 // matches the product rule: a manually expanded folder stays open all session.
+//
+// The one exception is the bots a person folded. A bot's threads start open,
+// so a fold forgotten at reload would undo the person's choice each time,
+// where a folder forgotten at reload only goes back to its compact default.
+// That set is also kept on this device, as the panel's display options are.
 
 interface NavExpansionState {
   workspaces: Set<string>;
+  /** Bots whose handed-off threads are folded away; every other bot shows them. */
+  foldedBots?: Set<string>;
   version: number;
   listeners: Set<() => void>;
+}
+
+const FOLDED_BOTS_KEY = 'nav.foldedBots';
+
+function loadFoldedBots(): Set<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(FOLDED_BOTS_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
 }
 
 const KEY = '__langalpha_nav_expansion__';
@@ -26,6 +46,17 @@ const state: NavExpansionState =
 
 // Live set — read directly in render; mutate then call notifyNavExpansion().
 export const expandedWorkspaces = state.workspaces;
+// A state an older copy of this module made has none.
+const foldedBots = (state.foldedBots ??= loadFoldedBots());
+
+function saveFoldedBots(): void {
+  try {
+    if (foldedBots.size) localStorage.setItem(FOLDED_BOTS_KEY, JSON.stringify([...foldedBots]));
+    else localStorage.removeItem(FOLDED_BOTS_KEY);
+  } catch {
+    // Storage unavailable (private mode): the fold still holds for the session.
+  }
+}
 
 // Live external store: bump a version and ping every subscribed panel so cached
 // ChatViews re-render on any toggle and never show stale folder state.
@@ -55,6 +86,40 @@ export function toggleWorkspaceExpansion(workspaceId: string): void {
   notifyNavExpansion();
 }
 
+/** Whether a bot's threads are folded, as a snapshot that changes with it. */
+export function useBotFolded(botId: string): boolean {
+  return useSyncExternalStore(subscribeNavExpansion, () => foldedBots.has(botId));
+}
+
+/** Folds a bot's threads away, or shows them again. */
+export function toggleBotFold(botId: string): void {
+  if (!foldedBots.delete(botId)) foldedBots.add(botId);
+  saveFoldedBots();
+  notifyNavExpansion();
+}
+
+/** Shows a bot's threads, as opening one of them does. */
+export function unfoldBot(botId: string): void {
+  if (!foldedBots.delete(botId)) return;
+  saveFoldedBots();
+  notifyNavExpansion();
+}
+
+/**
+ * Forgets folds of bots no longer listed. Unlike the workspace list, the bot
+ * list is whole, so a bot missing from it is gone.
+ */
+export function keepFoldedBots(listed: Iterable<string>): void {
+  const keep = new Set(listed);
+  let dropped = false;
+  for (const id of foldedBots) {
+    if (!keep.has(id)) dropped = foldedBots.delete(id) || dropped;
+  }
+  if (!dropped) return;
+  saveFoldedBots();
+  notifyNavExpansion();
+}
+
 // Reset on logout/teardown. Bumps the version via notifyNavExpansion() like
 // every other mutator, so the store API stays uniform and no future caller has
 // to know this path is special. On logout the panel is already unmounted, so
@@ -64,6 +129,10 @@ export function toggleWorkspaceExpansion(workspaceId: string): void {
 // repaints the affected row.
 export function resetNavPanelExpansion(): void {
   state.workspaces.clear();
+  // The folds name the account's bots, which the next account on this
+  // device does not have.
+  foldedBots.clear();
+  saveFoldedBots();
   notifyNavExpansion();
 }
 

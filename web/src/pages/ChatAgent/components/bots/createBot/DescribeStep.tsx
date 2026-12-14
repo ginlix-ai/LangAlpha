@@ -1,0 +1,92 @@
+/**
+ * The New bot dialog's first step: what the bot should do, or "Not sure yet",
+ * which goes on with no description and lets the bot work it out.
+ */
+import { useId } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ArrowRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Loader } from '@/components/ui/loader';
+import { isImeComposing } from '@/lib/ime';
+import { BOT_DESCRIPTION_MAX } from '@/lib/bots';
+import { FIELD_LABEL, StickyFooter } from './layout';
+
+export function DescribeStep({ description, onDescription, asking, onContinue, onNotSure, onCancel }: {
+  description: string;
+  onDescription: (description: string) => void;
+  /** The first names being asked for, and for which path. */
+  asking: 'described' | 'learns' | null;
+  onContinue: () => void;
+  onNotSure: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const ids = { description: useId(), learnNote: useId() };
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => { e.preventDefault(); onContinue(); }}
+    >
+      <label htmlFor={ids.description} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
+        {t('bots:create.whatLabel')}
+      </label>
+      <Textarea
+        id={ids.description}
+        autoFocus
+        rows={5}
+        value={description}
+        maxLength={BOT_DESCRIPTION_MAX}
+        placeholder={t('bots:create.whatPlaceholder')}
+        disabled={!!asking}
+        onChange={(e) => onDescription(e.target.value)}
+        onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onContinue();
+          }
+        }}
+        className="resize-y text-sm leading-relaxed"
+      />
+      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} aria-live="polite">
+        {asking === 'described' ? (
+          <span className="inline-flex items-center gap-1.5">
+            <Loader size={12} className="text-(--color-accent-primary)" />
+            {t('bots:create.suggesting')}
+          </span>
+        ) : t('bots:create.whatHint')}
+      </p>
+      <button
+        type="button"
+        onClick={onNotSure}
+        disabled={!!asking}
+        aria-describedby={ids.learnNote}
+        className="press group mt-2 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
+        style={{ borderColor: 'var(--color-border-muted)' }}
+      >
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-[0.8125rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
+            {t('bots:create.learnChoice')}
+          </span>
+          <span id={ids.learnNote} className="text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('bots:create.learnNote')}
+          </span>
+        </span>
+        <ArrowRight
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+          style={{ color: 'var(--color-text-tertiary)' }}
+        />
+      </button>
+      <StickyFooter>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={!!asking}>
+          {t('common.cancel')}
+        </Button>
+        <Button type="submit" disabled={!description.trim() || !!asking} aria-busy={asking === 'described'}>
+          {t('bots:create.continue')}
+        </Button>
+      </StickyFooter>
+    </form>
+  );
+}

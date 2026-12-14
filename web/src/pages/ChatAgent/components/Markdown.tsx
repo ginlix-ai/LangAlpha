@@ -20,8 +20,8 @@ import WorkspaceImage from './WorkspaceImage';
 import { isFilePath, isImagePath, normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { useLinkActions } from '../contexts/LinkActionsContext';
-import { threadIdOfRoute } from '../utils/threadLinks';
-import { ThreadLinkChip } from './ThreadLinkChip';
+import { threadHandleOfRoute, threadIdOfRoute } from '../utils/threadLinks';
+import { ThreadHandleLinkChip, ThreadLinkChip } from './ThreadLinkChip';
 import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
 import { DriveLinkMenu } from './DriveLinkMenu';
 import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
@@ -33,10 +33,12 @@ import { splitMarkdownBlocks, scanStreamingBlock } from '../utils/markdownBlocks
 import { repairStreamingTail } from '../utils/streamingTail';
 import { blockFreshKeys, rehypeFreshText, useRevealFade } from '../utils/revealFade';
 import CitationBubble from './CitationBubble';
+import { ThreadHandleLink } from './markdown/ThreadHandleLink';
+import { THREAD_HANDLE_TAG } from '../utils/threadHandles';
 import { FootnoteLink, isFootnoteLink } from './markdown/FootnoteLink';
 import MermaidDiagram from './markdown/MermaidDiagram';
 import TableScroller from './markdown/TableScroller';
-import { InPlaceSwap } from '@/components/ui/crossfade';
+import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 
 // Sanitize schema: GitHub-style defaults plus the cite-bubble custom element
 // and <mark>. Raw HTML in a reply or a file keeps no `style` or `class`, so it
@@ -390,6 +392,15 @@ function MarkdownLink({ href, ...props }: MarkdownComponentProps) {
       </ThreadLinkChip>
     );
   }
+  // Agents link a thread they know by its handle as `/chat/t/<handle>`.
+  const handle = threadHandleOfRoute(route);
+  if (handle !== null && route !== null) {
+    return (
+      <ThreadHandleLinkChip handle={handle} route={route} pasted={textOf(props.children).trim() === href} plain={!threads}>
+        {props.children}
+      </ThreadHandleLinkChip>
+    );
+  }
   if (route !== null) {
     const driveRoute = driveRouteLocation(route) !== null;
     // The link's own styling stays with the link: text here reads as text.
@@ -554,6 +565,8 @@ const CHAT_COMPONENTS = {
   blockquote: chatBlockquote, a: chatA, hr: chatHr,
   table: chatTable, thead: chatThead, tbody: chatTbody, tr: chatTr, th: chatTh, td: chatTd,
   'cite-bubble': CitationBubble,
+  // Marked only in an agent's words (`rehypeThreadHandles`, via TextMessageContent's `linkHandles`).
+  [THREAD_HANDLE_TAG]: ThreadHandleLink,
 };
 
 const PANEL_COMPONENTS = {

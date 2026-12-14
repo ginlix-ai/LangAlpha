@@ -67,6 +67,9 @@ interface NavigationPanelProps {
   onDeleteThread?: (wsId: string, threadId: string) => Promise<unknown>;
   /** Right-aligned controls (pin, minimize) rendered in a header row above the list. */
   headerActions?: React.ReactNode;
+  /** What scrolls above the workspaces in a host with no header of its own
+   *  for them (the phone's drawer: the Bots section). */
+  lead?: React.ReactNode;
   /** The organization's workspaces the person is in, drawn as a second group
    *  after their own; absent with shared workspaces off or none to show. */
   sharedWorkspaces?: SharedWorkspaceEntry[];
@@ -150,6 +153,7 @@ function NavigationPanel({
   onRenameThread,
   onDeleteThread,
   headerActions,
+  lead,
   sharedWorkspaces,
 }: NavigationPanelProps) {
   const { t } = useTranslation();
@@ -433,6 +437,7 @@ function NavigationPanel({
           past the panel. The row cut off at the bottom says there is more. */}
       <div className="flex-1 overflow-y-auto scrollbar-none">
         <div className="py-2">
+          {lead}
           <NavTreeContext value={navTree}>
           <TreeRoot
             ids={sortableIds}

@@ -2,7 +2,8 @@ import { registerAuthReset } from '@/lib/authResets';
 import { clip, flattenMarkdown } from '@/lib/plainLine';
 import type { Attachment } from '@/types/sse';
 import type { MessageRecord } from './messageList/types';
-import { assistantText, userMessageText } from './messageList/messageText';
+import { replyText, userMessageText } from './messageList/messageText';
+import { ownSaid, type ReplySaid } from './messageList/conversationMessage';
 import { isReportRow } from './messageList/messagePredicates';
 import { sentMessageWords } from './messageList/sentMessage';
 
@@ -26,6 +27,9 @@ const RAW_SLACK = 4;
 // identity across streamed chunks (the store maps untouched entries through),
 // so a thread's history is flattened once, not once per token.
 const flatCache = new WeakMap<object, string>();
+// The same for a reply read by what it posted (`ReplySaid`), which a bot's
+// conversation can read off a message the cache above holds as prose.
+const postsFlatCache = new WeakMap<object, string>();
 
 // The last flattening, keyed by its input. A streaming reply is a new object
 // on every chunk, so the per-message cache below cannot hold it; but the
@@ -53,14 +57,14 @@ export function plainText(markdown: unknown): string {
 // cache hit, and building the raw text at the call site would sort and join
 // every prior message's segments once per streamed chunk. It takes the length
 // the preview reads, so a streaming reply is read to its head, not in full.
-function flatOf(message: MessageRecord, raw: (limit: number) => string, max: number): string {
+function flatOf(message: MessageRecord, raw: (limit: number) => string, max: number, cache = flatCache): string {
   const settled = !message.isStreaming;
   if (settled) {
-    const hit = flatCache.get(message);
+    const hit = cache.get(message);
     if (hit !== undefined) return hit;
   }
   const flat = plainText(raw(max * RAW_SLACK).slice(0, max * RAW_SLACK));
-  if (settled) flatCache.set(message, flat);
+  if (settled) cache.set(message, flat);
   return flat;
 }
 
@@ -99,7 +103,9 @@ const failedSend = (m: MessageRecord): boolean => !!(m as { queueError?: unknown
 
 type Draft = { id: string; prompts: string[]; reply: string; answered: boolean; failed: boolean };
 
-export function buildEntries(messages: MessageRecord[], turnInFlight: boolean): TurnEntry[] {
+/** A reply's preview is what it said (`said`): in a bot's conversation, often
+ *  what it posted alone. */
+export function buildEntries(messages: MessageRecord[], turnInFlight: boolean, said: ReplySaid = ownSaid): TurnEntry[] {
   const drafts: Draft[] = [];
   // The delivered entry replies attach to, which a failed send in between does
   // not displace.
@@ -124,7 +130,8 @@ export function buildEntries(messages: MessageRecord[], turnInFlight: boolean): 
       drafts.push(open);
     } else if (m.role === 'assistant' && open) {
       open.answered = true;
-      open.reply += flatOf(m, (limit) => assistantText(m, limit), REPLY_MAX) + ' ';
+      const cache = said(m) ? postsFlatCache : flatCache;
+      open.reply += flatOf(m, (limit) => replyText(m, said, limit), REPLY_MAX, cache) + ' ';
     }
   }
 

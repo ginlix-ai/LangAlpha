@@ -1,29 +1,34 @@
 /**
- * The `html` and `title` of a ShowWidget call read off its arguments while
- * the model is still writing them, so the transcript can draw the widget as
- * it is written. The arguments arrive as raw deltas of one JSON object; this
- * keeps just enough of a JSON scanner to know when it is inside the top-level
- * `"html"` or `"title"` string and decodes those strings as they arrive.
+ * The top-level string arguments of a call read off its arguments while the
+ * model is still writing them: a ShowWidget call's `html` and `title`, so the
+ * transcript draws the widget as it is written, and a send_message call's
+ * `text` and `target`, so a bot's conversation draws its message. The
+ * arguments arrive as raw deltas of one JSON object; this keeps just enough
+ * of a JSON scanner to know when it is inside one of those top-level strings
+ * and decodes it as it arrives.
  *
  * Each feed costs the delta, not the arguments so far: the scanner's position
  * is carried in the returned state, which is a new object every time (the
  * stream updaters it runs in may be replayed, so nothing is changed in place).
  */
 
-import type { WidgetArgsStream } from '@/types/chat';
+import type { CallArgsScan, StreamedArg } from '@/types/chat';
 
-export type { WidgetArgsStream };
+export type { CallArgsScan };
 
-export const EMPTY_WIDGET_ARGS: WidgetArgsStream = {
+export const EMPTY_CALL_ARGS: CallArgsScan = {
   depth: 0,
   string: null,
   escape: null,
   highSurrogate: '',
   key: '',
   expectValue: false,
-  html: null,
-  title: null,
+  values: {},
 };
+
+/** The top-level string arguments the scanner keeps. */
+const KEPT: ReadonlySet<string> = new Set<StreamedArg>(['html', 'title', 'text', 'target']);
+const isKept = (key: string): key is StreamedArg => KEPT.has(key);
 
 const SIMPLE_ESCAPES: Record<string, string> = {
   '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t',
@@ -34,20 +39,20 @@ const isHigh = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
 const isLow = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
 
 /** `state` with `delta`, the next piece of the arguments' JSON text, read. */
-export function feedWidgetArgs(state: WidgetArgsStream, delta: string): WidgetArgsStream {
+export function feedCallArgs(state: CallArgsScan, delta: string): CallArgsScan {
   if (!delta) return state;
-  let { depth, string, escape, highSurrogate, key, expectValue, html, title } = state;
+  let { depth, string, escape, highSurrogate, key, expectValue, values } = state;
 
   // Decoded text for the string being read, joined once per feed.
   let out = '';
-  const emit = (text: string) => {
-    if (!text) return;
+  const emit = (decoded: string) => {
+    if (!decoded) return;
     if (highSurrogate) {
       // A lone high half stays as it was written; a pair joins as one character.
       out += highSurrogate;
       highSurrogate = '';
     }
-    out += text;
+    out += decoded;
   };
   const emitUnit = (unit: number) => {
     if (isHigh(unit)) {
@@ -62,8 +67,8 @@ export function feedWidgetArgs(state: WidgetArgsStream, delta: string): WidgetAr
   };
   const flush = () => {
     if (!out) return;
-    if (string === 'html') html = (html ?? '') + out;
-    else if (string === 'title') title = (title ?? '') + out;
+    // While a value is read, `key` names its argument.
+    if (string === 'value' && isKept(key)) values = { ...values, [key]: (values[key] ?? '') + out };
     else if (string === 'key') key += out;
     out = '';
   };
@@ -124,12 +129,9 @@ export function feedWidgetArgs(state: WidgetArgsStream, delta: string): WidgetAr
         key = '';
       } else if (depth === 1 && expectValue) {
         expectValue = false;
-        if (key === 'html') {
-          string = 'html';
-          html = '';
-        } else if (key === 'title') {
-          string = 'title';
-          title = '';
+        if (isKept(key)) {
+          string = 'value';
+          values = { ...values, [key]: '' };
         } else {
           string = 'skip';
         }
@@ -148,5 +150,5 @@ export function feedWidgetArgs(state: WidgetArgsStream, delta: string): WidgetAr
     }
   }
   flush();
-  return { depth, string, escape, highSurrogate, key, expectValue, html, title };
+  return { depth, string, escape, highSurrogate, key, expectValue, values };
 }

@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { LangAlphaMark } from '@/components/brand/LangAlphaMark';
 import { Button } from '@/components/ui/button';
-import { InPlaceSwap, SwapCell } from '@/components/ui/crossfade';
+import { SwapCell } from '@/components/ui/crossfade';
+import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 import { Disclosure, PresenceFold } from '@/components/ui/Disclosure';
 import {
   DropdownMenu,

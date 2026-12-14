@@ -7,7 +7,8 @@
  * reach a file the reply forgot to mention and carry what the edit changed.
  */
 
-import { assistantText } from '../components/messageList/messageText';
+import { replyText } from '../components/messageList/messageText';
+import { ownSaid, type ReplySaid } from '../components/messageList/conversationMessage';
 import type { MessageRecord } from '../components/messageList/types';
 import { fileKind, isFilePath, isImagePath, parseWsPath } from './filePaths';
 import { AGENT_PATH_TRAITS } from './agentPathTraits';
@@ -155,13 +156,13 @@ interface MessageFiles {
   embedded: string[];
 }
 
-function filesInMessage(message: TurnMessage, folders?: ComputerFolders | null): MessageFiles {
+function filesInMessage(message: TurnMessage, folders: ComputerFolders | null | undefined, said: ReplySaid): MessageFiles {
   const cited: TurnFile[] = [];
   const written: TurnFile[] = [];
   const embedded: string[] = [];
 
   if (message.role === 'assistant') {
-    const text = assistantText(message);
+    const text = replyText(message, said);
     // Only prose is read. A link inside code is syntax the reply is showing,
     // not a file it produced: a fenced `[report](never-made.pdf)` would mint a
     // card for something nothing wrote, and a fenced `![chart](chart.png)`
@@ -221,13 +222,16 @@ function filesInMessage(message: TurnMessage, folders?: ComputerFolders | null):
 /**
  * The files a turn produced: the ones the reply names, in its order, then the
  * ones only a write tool names. An image the reply embeds is left out, since a
- * card for it would point at what the reader is already looking at.
+ * card for it would point at what the reader is already looking at. A reply
+ * names files in what it said (`said`): in a bot's conversation, often only
+ * in what it posted.
  */
 export function collectTurnFiles(
   messages: readonly TurnMessage[],
   folders?: ComputerFolders | null,
+  said: ReplySaid = ownSaid,
 ): TurnFile[] {
-  const parsed = messages.filter(Boolean).map((m) => filesInMessage(m, folders));
+  const parsed = messages.filter(Boolean).map((m) => filesInMessage(m, folders, said));
 
   const embedded = new Set(parsed.flatMap((p) => p.embedded));
   const byRef = new Map<string, TurnFile>();
@@ -259,10 +263,12 @@ export function collectTurnFiles(
 // transcript, and the entry built without them hides the wrong `agent.md`; so
 // do the list of every workspace and the computers' roots, which the paths are
 // read against. They are compared by value (`foldersKey`), so the same folders
-// from another copy of the record still hit.
+// from another copy of the record still hit. So is what each member said
+// (`ReplySaid`), which is the same array for as long as its reply is.
 const turnCache = new WeakMap<object, {
   members: readonly TurnMessage[];
   folders: string;
+  said: (readonly string[] | null)[];
   files: TurnFile[];
 }>();
 
@@ -270,20 +276,22 @@ function cachedTurnFiles(
   members: readonly TurnMessage[],
   folders: ComputerFolders | null,
   foldersKey: string,
+  said: ReplySaid,
 ): TurnFile[] {
   const key = members[members.length - 1] as object | undefined;
   if (!key) return [];
   const hit = turnCache.get(key);
+  const saidBy = members.map(said);
   if (
     hit
     && hit.folders === foldersKey
     && hit.members.length === members.length
-    && hit.members.every((m, i) => m === members[i])
+    && hit.members.every((m, i) => m === members[i] && hit.said[i] === saidBy[i])
   ) {
     return hit.files;
   }
-  const files = collectTurnFiles(members, folders);
-  turnCache.set(key, { members: [...members], folders: foldersKey, files });
+  const files = collectTurnFiles(members, folders, said);
+  turnCache.set(key, { members: [...members], folders: foldersKey, said: saidBy, files });
   return files;
 }
 
@@ -302,6 +310,7 @@ function cachedTurnFiles(
 export function turnFilesByTurn(
   projected: readonly { message: MessageRecord; turnIndex: number }[],
   folders?: ComputerFolders | null,
+  said: ReplySaid = ownSaid,
 ): Map<number, TurnFile[]> {
   const byTurn = new Map<number, TurnMessage[]>();
   const streaming = new Set<number>();
@@ -322,7 +331,7 @@ export function turnFilesByTurn(
   const files = new Map<number, TurnFile[]>();
   for (const [turnIndex, members] of byTurn) {
     if (streaming.has(turnIndex)) continue;
-    const collected = cachedTurnFiles(members, folders ?? null, foldersKey);
+    const collected = cachedTurnFiles(members, folders ?? null, foldersKey, said);
     if (collected.length > 0) files.set(turnIndex, collected);
   }
   return files;

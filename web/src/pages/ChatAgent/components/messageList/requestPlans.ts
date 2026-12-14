@@ -87,6 +87,8 @@ function plansByRequest(messages: readonly PlanMessage[]): RequestPlan[] {
   return plans;
 }
 
+const NO_STEPS: readonly PlanStep[] = [];
+
 function hasStepLeft(steps: readonly PlanStep[]): boolean {
   return steps.some((step) => step.status !== 'completed');
 }
@@ -103,6 +105,9 @@ export interface ThreadPlans {
   /** The plans drawn under the messages that asked for them, by message id:
    *  all but the one in the tray, and one whose message is not loaded. */
   underMessages: ReadonlyMap<string, ShownPlan>;
+  /** The steps of the request being worked now, empty when it set none,
+   *  whatever its state: a bot's live bubble follows these. */
+  current: readonly PlanStep[];
 }
 
 /**
@@ -123,7 +128,7 @@ export function threadPlans(messages: readonly PlanMessage[], isLoading: boolean
     latest = shown;
     if (plan !== tray && plan.openerId !== null) underMessages.set(plan.openerId, shown);
   }
-  return { tray: tray?.steps ?? null, latest, underMessages };
+  return { tray: tray?.steps ?? null, latest, underMessages, current: last?.steps.length ? last.steps : NO_STEPS };
 }
 
 /** How far along a plan is: steps done, steps in all, and the step being

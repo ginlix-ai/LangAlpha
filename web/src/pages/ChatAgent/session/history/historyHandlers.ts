@@ -252,6 +252,14 @@ export function handleHistoryUserMessage({
       return entry?.type === 'skills' && entry.name === 'onboarding';
     });
 
+  // An answer to a pause (an approval, a question) runs as a turn with no
+  // words of its own, which names the pauses it answered.
+  const resumesPause = !messageContent && !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
+
+  // Whether a bot's chat draws nothing of the settled turn, as the server
+  // decided it (`conversationVoice`); absent from a server before the key.
+  const postedNothing = typeof event.posted_nothing === 'boolean' ? event.posted_nothing : undefined;
+
   // A send of file comments stores the block the agent read as its query,
   // and the note and comments the chat shows beside it. Its row shows the
   // note, and the tracker knows a view's own copy by its comments and note.
@@ -399,6 +407,8 @@ export function handleHistoryUserMessage({
       reasoningProcesses: {},
       toolCallProcesses: {},
       ...(opensHidden ? { hiddenOpener: true } : {}),
+      ...(resumesPause ? { resumesPause: true } : {}),
+      ...(postedNothing !== undefined ? { postedNothing } : {}),
     };
 
     setMessages((prev: MessageRecord[]) => {

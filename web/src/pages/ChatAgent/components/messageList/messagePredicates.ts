@@ -95,6 +95,13 @@ export function isReportRow(message: ReportMessage): boolean {
   return reportShape(message) !== null;
 }
 
+/** Whether the person sent the turn `message` opens: an opener
+ *  (`opensTurn`) that is no report-back's row. A turn the server posts opens
+ *  with a report's row, a wakeup's notice or nothing at all. */
+export function personOpens(message: ReportMessage): boolean {
+  return opensTurn(message) && !isReportRow(message);
+}
+
 /** The message another agent sent, when a run already going took it in. */
 export function steeredAgentMessage(message: ReportMessage): AgentMessage | null {
   const report = reportOf(message);

@@ -98,6 +98,9 @@ interface ThreadSharePanelProps {
   workspaceId?: string | null;
   /** What the heading renders as: a dialog passes its title so the dialog is named by it. */
   Heading?: ElementType;
+  /** A bot's own conversation, which the server refuses to publish to a
+   *  knowledge base: its replies are messages a page would not hold. */
+  botConversation?: boolean;
 }
 
 /**
@@ -110,6 +113,7 @@ export function ThreadSharePanel({
   threadId,
   workspaceId = null,
   Heading = 'span',
+  botConversation = false,
 }: ThreadSharePanelProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -332,7 +336,7 @@ export function ThreadSharePanel({
         </>
       )}
       {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
-      <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />
+      {!botConversation && <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />}
       {workspaceId && <SharedInWorkspace workspaceId={workspaceId} />}
     </div>
   );

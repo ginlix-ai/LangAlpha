@@ -63,7 +63,7 @@ import type { StreamRuntime } from '../runtime';
 import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
 import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
-import { pinCapturedImages } from './capturedImages';
+import { pinCapturedImages, stampPostedNothing } from './capturedImages';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
@@ -347,6 +347,12 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       const images = event.images;
       if (images && Object.keys(images).length) {
         queueMessagesForHandlers((prev) => pinCapturedImages(prev, assistantMessageId, images));
+      }
+      // Whether a bot's chat draws the run's turn, as the server decided it
+      // and a reload will read it, so the turn draws now what it draws then.
+      const postedNothing = event.posted_nothing;
+      if (typeof postedNothing === 'boolean') {
+        queueMessagesForHandlers((prev) => stampPostedNothing(prev, assistantMessageId, postedNothing));
       }
       if (event.outcome === 'cancelled') {
         // Stopped by the account's suspension rather than by its user: the

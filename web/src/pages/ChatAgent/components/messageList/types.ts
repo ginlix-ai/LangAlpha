@@ -10,8 +10,10 @@ export type { MessageRecord } from '../../hooks/utils/types';
 
 /** A turn without foldable work is `unfolded`. Both preferences use `live`
  * while running, `collapsed` for a settled answer, and `expanded` on request.
- * `process` keeps cards and activity summaries visible when there is no answer. */
-export type FoldState = 'unfolded' | 'live' | 'collapsed' | 'process' | 'expanded';
+ * `process` keeps cards and activity summaries visible when there is no answer.
+ * `quiet` is a bot's chat while the turn runs: what a collapsed turn would
+ * keep shows as it arrives, and the work stays shut. */
+export type FoldState = 'unfolded' | 'live' | 'quiet' | 'collapsed' | 'process' | 'expanded';
 
 export type { ToolCallProcessRecord } from '../ToolCallDetailView';
 
