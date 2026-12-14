@@ -67,7 +67,7 @@ export function ApprovalFrame({
     <Dialog open onOpenChange={(open) => { if (!open) onDismiss(); }}>
       <DialogContent
         data-cli-approval={approval.approval_id}
-        className="border sm:max-w-md"
+        className={approval.action === 'workspace_create' ? 'border sm:max-w-lg' : 'border sm:max-w-md'}
         style={{
           backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
           borderColor: 'var(--color-shell-edge, var(--color-border-elevated))',
@@ -90,7 +90,7 @@ export function ApprovalFrame({
               {approvalTitle(t, approval)}
             </DialogTitle>
           </div>
-          <DialogDescription className="leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+          <DialogDescription className="leading-relaxed break-words" style={{ color: 'var(--color-text-secondary)' }}>
             <Trans
               i18nKey={sentence.key}
               values={sentence.values}
@@ -168,9 +168,9 @@ function Footer({
   const { t } = useTranslation();
   const left = Date.parse(approval.expires_at) - now;
   return (
-    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:items-center">
       <p className="text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
-        <span data-testid="cli-approval-expiry">{t('cliApproval.expiresIn', { time: formatCountdown(left) })}</span>
+        <span className="whitespace-nowrap" data-testid="cli-approval-expiry">{t('cliApproval.expiresIn', { time: formatCountdown(left) })}</span>
         {more > 0 && (
           <>
             <span aria-hidden> · </span>
@@ -178,7 +178,7 @@ function Footer({
           </>
         )}
       </p>
-      <DialogFooter className="gap-2 sm:gap-0">{children}</DialogFooter>
+      <DialogFooter className="flex-wrap gap-2 whitespace-nowrap sm:ml-auto sm:space-x-0">{children}</DialogFooter>
     </div>
   );
 }
