@@ -8,6 +8,8 @@ import { SkeletonBar } from '@/components/ui/skeleton';
 import { useNow } from '@/hooks/useNow';
 import { useLocale } from '@/hooks/useLocale';
 import { clockTime, relativeTime, shortMonthDay } from '@/lib/format';
+import { useDashboardNews } from '../../hooks/useDashboardData';
+import { useTickerNews } from '../../hooks/useTickerNews';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { NewsFeedConfigSchema } from '../framework/configSchemas';
@@ -18,7 +20,7 @@ import {
 } from '../framework/snapshotSerializers';
 import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { buildNewsArticleSnapshot } from '../../utils/newsArticleFetch';
-import { isWithinDateRange, type NewsDateRange, type NewsSentimentItem } from '../../utils/newsItem';
+import { isWithinDateRange, type NewsDateRange, type DashboardNewsItem } from '../../utils/newsItem';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import { FaviconImg } from '@/pages/ChatAgent/components/charts/FaviconImg';
 import { hostOf } from '@/pages/ChatAgent/components/charts/cardReaders';
@@ -45,22 +47,6 @@ const DATE_RANGES: { key: NewsDateRange; labelKey: string }[] = [
   { key: '7d', labelKey: 'dashboard:widgets.newsFeed.range_7d' },
 ];
 
-interface NewsItem {
-  id?: string | number;
-  title: string;
-  source?: string;
-  publishedAt?: string | null;
-  image?: string | null;
-  favicon?: string | null;
-  tickers?: string[];
-  isHot?: boolean;
-  articleUrl?: string | null;
-  author?: string | null;
-  description?: string | null;
-  keywords?: string[];
-  sentiments?: NewsSentimentItem[] | null;
-}
-
 /** When a story ran: its clock time today, its date before that. */
 function storyTime(publishedAt: string | null | undefined, locale: string, now: number): string {
   if (!publishedAt) return '';
@@ -78,7 +64,7 @@ function NewsRow({
   onClick,
   attach,
 }: {
-  item: NewsItem;
+  item: DashboardNewsItem;
   onClick: () => void;
   attach: ReactNode;
 }) {
@@ -115,7 +101,11 @@ function NewsRow({
 
 function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedConfig>) {
   const { t } = useTranslation();
-  const { dashboard, portfolioNews, watchlistNews, modals } = useDashboardContext();
+  const { portfolio, watchlist, modals } = useDashboardContext();
+  // Keep all four tabs warm, but only while a News widget is mounted.
+  const { market, top } = useDashboardNews();
+  const portfolioNews = useTickerNews(portfolio.rows, 'portfolio', 'tickertick');
+  const watchlistNews = useTickerNews(watchlist.rows, 'watchlist', 'tickertick');
   const initialSource: NewsFeedSource = instance.config.source ?? 'market';
   const [activeTab, setActiveTab] = useState<NewsFeedSource>(initialSource);
   const [tickerFilter, setTickerFilter] = useState('');
@@ -123,40 +113,16 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
   const [sourceFilter, setSourceFilter] = useState('all');
   const now = useNow();
 
-  const sources: Record<NewsFeedSource, { items: NewsItem[]; loading: boolean }> = {
-    top: { items: dashboard.curatedItems as NewsItem[], loading: dashboard.curatedLoading },
-    market: { items: dashboard.newsItems as NewsItem[], loading: dashboard.newsLoading },
-    portfolio: { items: portfolioNews.items as NewsItem[], loading: portfolioNews.loading },
-    watchlist: { items: watchlistNews.items as NewsItem[], loading: watchlistNews.loading },
-  };
+  const sources = { top, market, portfolio: portfolioNews, watchlist: watchlistNews };
   const { items, loading } = sources[activeTab];
-
-  // Infinite scroll — the Top (TickerTick) and Market feeds are cursor-
-  // paginated; portfolio/watchlist are single-page. As the user nears the end
-  // (rootMargin below), prefetch the next page. The Market chain feed (non-CN
-  // users) never serves a cursor, so hasNextPage stays false there.
-  const paging =
-    activeTab === 'top'
-      ? {
-          hasNextPage: !!dashboard.curatedHasNextPage,
-          isFetchingNextPage: !!dashboard.curatedIsFetchingNextPage,
-          fetchNextPage: dashboard.curatedFetchNextPage,
-        }
-      : activeTab === 'market'
-        ? {
-            hasNextPage: !!dashboard.newsHasNextPage,
-            isFetchingNextPage: !!dashboard.newsIsFetchingNextPage,
-            fetchNextPage: dashboard.newsFetchNextPage,
-          }
-        : { hasNextPage: false, isFetchingNextPage: false, fetchNextPage: undefined };
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = paging;
+  const paging = activeTab === 'top' || activeTab === 'market' ? sources[activeTab] : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   // Read the latest paging state inside the observer without re-creating it on
   // every page (which would re-fire on an already-visible sentinel and cascade).
   const loadNextPageIfIdle = useEffectEvent(() => {
-    if (hasNextPage && !isFetchingNextPage && fetchNextPage) fetchNextPage();
+    if (paging?.hasNextPage && !paging.isFetchingNextPage) paging.fetchNextPage();
   });
 
   useEffect(() => {
@@ -421,7 +387,7 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
         {/* Infinite-scroll trigger (Top + Market feeds). Sits below the list so
             the observer fires as the user nears the end and prefetches the next page. */}
         <div ref={sentinelRef} aria-hidden className="h-px w-full" />
-        {isFetchingNextPage ? (
+        {paging?.isFetchingNextPage ? (
           <div className="flex justify-center py-2">
             <Loader size={14} className="text-(--color-accent-primary)" />
           </div>

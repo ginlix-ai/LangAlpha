@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 
 // i18n passthrough — assert on raw keys / publisher strings, not translations.
@@ -19,32 +19,31 @@ vi.mock('@/pages/Dashboard/components/RowAttachButton', () => ({
 }));
 
 const openNews = vi.fn();
-let ctx: Record<string, unknown>;
 vi.mock('@/pages/Dashboard/widgets/framework/DashboardDataContext', () => ({
-  useDashboardContext: () => ctx,
+  useDashboardContext: () => ({ portfolio: { rows: [] }, watchlist: { rows: [] }, modals: { openNews } }),
+}));
+vi.mock('@/pages/Dashboard/hooks/useTickerNews', () => ({
+  useTickerNews: () => ({ items: [], loading: false }),
+}));
+vi.mock('@/pages/Dashboard/hooks/useDashboardData', () => ({
+  useDashboardNews: () => feeds,
 }));
 
 import '../../index'; // populate widget registry
 import { getWidget } from '../../framework/WidgetRegistry';
 
-function makeItem(id: string, title: string, source: string) {
-  return { id, title, source, publishedAt: null, tickers: [], favicon: null, image: null, isHot: false, articleUrl: 'https://x' };
+function makeItem(id: string, title: string, source: string, publishedAt: string | null = null) {
+  return { id, title, source, publishedAt, tickers: [], favicon: null, image: null, isHot: false, articleUrl: 'https://x' };
 }
 
-function baseCtx(overrides: Record<string, unknown> = {}) {
+function baseFeeds() {
   return {
-    dashboard: {
-      curatedItems: [makeItem('c1', 'Curated headline one', 'Bloomberg'), makeItem('c2', 'Curated headline two', 'Reuters')],
-      curatedLoading: false,
-      newsItems: [makeItem('m1', 'Market headline', 'CNBC')],
-      newsLoading: false,
-    },
-    portfolioNews: { items: [], loading: false },
-    watchlistNews: { items: [], loading: false },
-    modals: { openNews },
-    ...overrides,
+    top: { items: [makeItem('c1', 'Curated headline one', 'Bloomberg'), makeItem('c2', 'Curated headline two', 'Reuters')], loading: false, isFetchingNextPage: false },
+    market: { items: [makeItem('m1', 'Market headline', 'CNBC')], loading: false, isFetchingNextPage: false },
   };
 }
+
+let feeds: ReturnType<typeof baseFeeds>;
 
 function renderWidget(config: { source?: string }) {
   const def = getWidget('news.feed');
@@ -56,20 +55,18 @@ function renderWidget(config: { source?: string }) {
 }
 
 describe('NewsFeedWidget', () => {
-  afterEach(() => {
+  beforeEach(() => {
     vi.clearAllMocks();
-    ctx = baseCtx();
+    feeds = baseFeeds();
   });
 
   it('Top tab renders TickerTick curated items', () => {
-    ctx = baseCtx();
     renderWidget({ source: 'top' });
     expect(screen.getByText('Curated headline one')).toBeInTheDocument();
     expect(screen.getByText('Curated headline two')).toBeInTheDocument();
   });
 
   it('by-source dropdown filters the active feed to a publisher', () => {
-    ctx = baseCtx();
     renderWidget({ source: 'top' });
 
     const select = screen.getByRole('combobox') as HTMLSelectElement;
@@ -94,9 +91,7 @@ describe('NewsFeedWidget', () => {
       publishedAt: new Date(now - 3 * 86400 * 1000).toISOString(),
       tickers: [], favicon: null, image: null, isHot: false, articleUrl: 'https://x',
     };
-    ctx = baseCtx({
-      dashboard: { curatedItems: [recent, old], curatedLoading: false, newsItems: [], newsLoading: false },
-    });
+    feeds.top.items = [recent, old];
     renderWidget({ source: 'top' });
 
     // Both visible under ALL.
@@ -110,14 +105,7 @@ describe('NewsFeedWidget', () => {
 
   it('hands the agent the publish timestamp, not the reader\'s "5m ago"', () => {
     const publishedAt = '2026-09-30T13:55:00.000Z';
-    ctx = baseCtx({
-      dashboard: {
-        curatedItems: [],
-        curatedLoading: false,
-        newsItems: [{ ...makeItem('m1', 'Market headline', 'CNBC'), publishedAt }],
-        newsLoading: false,
-      },
-    });
+    feeds.market.items[0].publishedAt = publishedAt;
     renderWidget({ source: 'market' });
 
     const snapshot = exporter!.full();
@@ -126,30 +114,14 @@ describe('NewsFeedWidget', () => {
   });
 
   it('Market tab reads its own paging state (spinner while fetching next page)', () => {
-    ctx = baseCtx({
-      dashboard: {
-        curatedItems: [],
-        curatedLoading: false,
-        newsItems: [makeItem('m1', 'Market headline', 'CNBC')],
-        newsLoading: false,
-        newsIsFetchingNextPage: true,
-      },
-    });
+    feeds.market.isFetchingNextPage = true;
     renderWidget({ source: 'market' });
     expect(screen.getByRole('status')).toBeInTheDocument();
   });
 
   it('portfolio tab never pages (no spinner even with paging flags set)', () => {
-    ctx = baseCtx({
-      dashboard: {
-        curatedItems: [],
-        curatedLoading: false,
-        curatedIsFetchingNextPage: true,
-        newsItems: [],
-        newsLoading: false,
-        newsIsFetchingNextPage: true,
-      },
-    });
+    feeds.top.isFetchingNextPage = true;
+    feeds.market.isFetchingNextPage = true;
     renderWidget({ source: 'portfolio' });
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });

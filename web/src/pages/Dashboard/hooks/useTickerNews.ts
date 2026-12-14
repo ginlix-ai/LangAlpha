@@ -18,8 +18,7 @@ interface TickerRow {
 }
 
 /**
- * Fetches news for a list of ticker rows via React Query — same cache/poll
- * mechanism as useDashboardData (no hand-rolled module cache or setInterval).
+ * Fetches news for a list of ticker rows.
  * @param rows - Array of objects with a `symbol` property
  * @param cacheKey - Distinguishes feeds that share tickers (e.g. 'portfolio', 'watchlist')
  * @param provider - The news provider to target (e.g. 'tickertick')

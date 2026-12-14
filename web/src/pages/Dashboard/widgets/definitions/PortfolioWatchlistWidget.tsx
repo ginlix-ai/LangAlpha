@@ -53,7 +53,7 @@ function PortfolioWatchlistWidget({
     portfolioHandlers,
     watchlist,
     watchlistHandlers,
-    dashboard,
+    marketStatus,
   } = useDashboardContext();
 
   const [activeTab, setActiveTab] = useState<PWTabKey>(instance.config.defaultTab ?? 'watchlist');
@@ -230,7 +230,7 @@ function PortfolioWatchlistWidget({
                       <WatchlistRowItem
                         key={row.watchlist_item_id ?? row.symbol}
                         item={row}
-                        marketStatus={dashboard.marketStatus}
+                        marketStatus={marketStatus}
                         onDelete={watchlistHandlers.onDelete}
                         attach={
                           <RowAttachButton
@@ -263,7 +263,7 @@ function PortfolioWatchlistWidget({
                       <PortfolioRowItem
                         key={row.user_portfolio_id ?? row.symbol}
                         item={row}
-                        marketStatus={dashboard.marketStatus}
+                        marketStatus={marketStatus}
                         valuesHidden={valuesHidden}
                         onEdit={portfolioHandlers.onEdit}
                         onDelete={portfolioHandlers.onDelete}

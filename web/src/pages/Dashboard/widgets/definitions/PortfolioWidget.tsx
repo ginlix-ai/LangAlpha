@@ -33,7 +33,7 @@ type PortfolioConfig = { valuesHidden?: boolean };
 function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<PortfolioConfig>) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { portfolio, portfolioHandlers, dashboard } = useDashboardContext();
+  const { portfolio, portfolioHandlers, marketStatus } = useDashboardContext();
 
   useWidgetContextExport(instance.id, {
     full: () => {
@@ -112,7 +112,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
                     <PortfolioRowItem
                       key={row.user_portfolio_id ?? row.symbol}
                       item={row}
-                      marketStatus={dashboard.marketStatus}
+                      marketStatus={marketStatus}
                       valuesHidden={valuesHidden}
                       onEdit={portfolioHandlers.onEdit}
                       onDelete={portfolioHandlers.onDelete}

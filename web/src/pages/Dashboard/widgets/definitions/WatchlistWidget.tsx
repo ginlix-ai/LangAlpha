@@ -27,7 +27,7 @@ type WatchlistConfig = Record<string, never>;
 
 function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   const { t } = useTranslation();
-  const { watchlist, watchlistHandlers, dashboard } = useDashboardContext();
+  const { watchlist, watchlistHandlers, marketStatus } = useDashboardContext();
   const showSkeleton = watchlist.loading && watchlist.rows.length === 0;
   const skeletonRows = useHoldingsSkeletonRows('watchlist', watchlist.loaded ? watchlist.rows.length : null);
 
@@ -94,7 +94,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
                     <WatchlistRowItem
                       key={row.watchlist_item_id ?? row.symbol}
                       item={row}
-                      marketStatus={dashboard.marketStatus}
+                      marketStatus={marketStatus}
                       onDelete={watchlistHandlers.onDelete}
                       attach={
                         <RowAttachButton

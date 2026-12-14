@@ -1,9 +1,8 @@
 import { createContext, useContext, useMemo, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useDashboardData } from '../../hooks/useDashboardData';
+import { useDashboardMarketStatus } from '../../hooks/useDashboardData';
 import { useWatchlistData } from '../../hooks/useWatchlistData';
 import { usePortfolioData } from '../../hooks/usePortfolioData';
-import { useTickerNews } from '../../hooks/useTickerNews';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
 
 export interface DeleteConfirmState {
@@ -13,10 +12,8 @@ export interface DeleteConfirmState {
   onConfirm: (() => Promise<void>) | null;
 }
 
-type DashboardData = ReturnType<typeof useDashboardData>;
 type WatchlistData = ReturnType<typeof useWatchlistData>;
 type PortfolioData = ReturnType<typeof usePortfolioData>;
-type TickerNews = ReturnType<typeof useTickerNews>;
 
 interface NewsModalSentiment {
   ticker: string;
@@ -60,11 +57,9 @@ interface ModalActions {
 }
 
 export interface DashboardDataContextValue {
-  dashboard: DashboardData;
+  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
   watchlist: WatchlistData;
   portfolio: PortfolioData;
-  portfolioNews: TickerNews;
-  watchlistNews: TickerNews;
   portfolioHandlers: {
     onAdd: () => void;
     onDelete: (id: string) => void;
@@ -80,11 +75,9 @@ export interface DashboardDataContextValue {
 const Ctx = createContext<DashboardDataContextValue | null>(null);
 
 export function DashboardDataProvider({ children }: { children: ReactNode }) {
-  const dashboard = useDashboardData();
+  const marketStatus = useDashboardMarketStatus();
   const watchlist = useWatchlistData();
   const portfolio = usePortfolioData();
-  const portfolioNews = useTickerNews(portfolio.rows, 'portfolio', 'tickertick');
-  const watchlistNews = useTickerNews(watchlist.rows, 'watchlist', 'tickertick');
 
   const [addDialog, setAddDialog] = useState<AddDialog>(null);
   const closeAddDialog = useCallback(() => setAddDialog(null), []);
@@ -177,21 +170,17 @@ export function DashboardDataProvider({ children }: { children: ReactNode }) {
   // invalidate every consuming widget.
   const value = useMemo<DashboardDataContextValue>(
     () => ({
-      dashboard,
+      marketStatus,
       watchlist,
       portfolio,
-      portfolioNews,
-      watchlistNews,
       portfolioHandlers,
       watchlistHandlers,
       modals,
     }),
     [
-      dashboard,
+      marketStatus,
       watchlist,
       portfolio,
-      portfolioNews,
-      watchlistNews,
       portfolioHandlers,
       watchlistHandlers,
       modals,
