@@ -24,14 +24,18 @@ export function marketViewAnnotationContext(sym: string, tf: string): string {
   return `The user is viewing the ${sym} chart on the ${tf} timeframe in MarketView. "The chart" is ${sym}:${tf}, built on bars("${sym}", "${tf}"), unless they name another ticker or interval.`;
 }
 
-export function buildMarketSendContexts(symbol: string, interval: string, chartViews: ChartView[]): MarketSendContexts {
+export function buildMarketSendContexts(symbol: string, interval: string, chartViews: ChartView[], layout?: string | null): MarketSendContexts {
+  // null means a requested layout is still loading or unavailable. Only
+  // undefined means the single chart is actually on screen.
   const sym = symbol.toUpperCase();
   const tf = normalizeTimeframe(interval);
   return {
     skill: {
       type: 'skills',
       name: 'chart-annotation',
-      instruction: sym ? marketViewAnnotationContext(sym, tf) : undefined,
+      instruction: layout
+        ? `MarketView daily layout for ${sym}. Use la layouts inspect --current for a visual check. Read chart-annotation/references/layouts.md for capabilities, custom panels and selection behavior. Visible data: ${layout}`
+        : layout === undefined && sym ? marketViewAnnotationContext(sym, tf) : undefined,
     },
     chartViews,
   };

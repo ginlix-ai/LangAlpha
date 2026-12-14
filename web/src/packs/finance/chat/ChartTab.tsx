@@ -26,25 +26,30 @@ const MarketChartSurface = React.lazy(() =>
  */
 export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, onAddContext, onOpenPage, commentUi, active }: PackTabProps<ChartSpec>): React.ReactElement {
   const { t } = useTranslation();
-  const { symbol, timeframe } = spec;
+  const { symbol, timeframe, layoutId } = spec;
+  // A chip stays tied to the surface it was added from, even if the tab is retargeted.
+  const layoutContext = useMemo(() => ({ symbol, layoutId, current: null as (() => string) | null }), [symbol, layoutId]);
+  const selectLayout = useCallback((id?: string) => onChange({ ...spec, layoutId: id }), [onChange, spec]);
   // An artifact from another workspace opens on that workspace's drawings.
   const chartWorkspaceId = spec.workspaceId ?? workspaceId;
 
   // The chart is a live view, so the context it hands over is a pointer to
   // what the user is looking at, not a copy of the data behind it.
   const addToContext = useCallback(() => {
+    const added = layoutContext.current?.() ?? t('filePanel:chartContextHint', { symbol, timeframe: layoutId ? '1day' : timeframe });
     onAddContext?.({
       kind: 'chip',
       source: 'chart',
-      label: `${symbol} · ${timeframe}`,
-      snippet: t('filePanel:chartContextHint', { symbol, timeframe }),
+      label: `${symbol} · ${layoutId ? '1day' : timeframe}`,
+      // The composer reads this when sending. Keep the original if the tab closed.
+      get snippet() { return layoutContext.current?.() ?? added; },
     });
-  }, [onAddContext, symbol, timeframe, t]);
+  }, [onAddContext, symbol, timeframe, layoutId, layoutContext, t]);
 
   // The toolbar's interval switch is remembered on the tab, so coming back to
   // the chart finds it where it was left.
   const rememberInterval = useCallback((interval: string) => {
-    onChange({ ...spec, timeframe: interval });
+    onChange({ ...spec, layoutId: undefined, timeframe: interval });
   }, [onChange, spec]);
 
   // The tab keeps its interval and the drawings it was showing, even where it
@@ -56,8 +61,8 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
 
   // The page opens on the same drawings the tab shows.
   const openInMarketView = useCallback(
-    () => onOpenPage?.({ symbol, timeframe, workspaceId: spec.workspaceId }),
-    [onOpenPage, symbol, timeframe, spec.workspaceId],
+    () => onOpenPage?.({ symbol, timeframe, workspaceId: spec.workspaceId, layoutId }),
+    [onOpenPage, symbol, timeframe, spec.workspaceId, layoutId],
   );
 
   // A comment on another of the chart's timeframes, from its list, comes
@@ -101,6 +106,7 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
           onSwitchSymbol={onSwitchSymbol}
           headerActions={headerActions}
           comments={comments}
+          layoutTab={{ spec, select: selectLayout, contextRef: layoutContext }}
         />
       </div>
     </Suspense>

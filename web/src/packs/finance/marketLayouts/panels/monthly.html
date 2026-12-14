@@ -1,0 +1,118 @@
+<style>
+  #scale { display:flex; gap:2px; align-items:center; color:var(--muted); font-size:11px }
+  #scale i { width:10px; height:10px; border-radius:2px }
+  #scale i:first-child { margin-left:5px }
+  #scale i:last-child { margin-right:5px }
+  #months {
+    --gap:3px; display:grid; grid-template-columns:32px repeat(12,minmax(0,1fr)); align-items:stretch;
+    grid-template-rows:14px; grid-auto-rows:minmax(16px,1fr); gap:var(--gap); flex:1;
+  }
+  #months span { display:flex; align-items:center; justify-content:center; font-size:10px; color:var(--muted) }
+  #months .year { font-size:11px; justify-content:flex-start }
+  #months button { font-size:clamp(9px,2.45vw,11px); color:var(--fg); border-radius:3px }
+  #months button:hover, #months button[aria-pressed=true] { outline:1.5px solid var(--fg); outline-offset:1px }
+  footer { justify-content:space-between; min-height:16px; flex-wrap:wrap; gap:3px }
+  #value { color:var(--fg); font-weight:500 }
+  /* Split the gutters with adjacent months. The twelve columns stay visible. */
+  @media (pointer:coarse) {
+    /* Borrow only the padding needed to fit twelve 24px columns at 320px. */
+    #months { margin-inline:clamp(-6px, (100% - 316px) / 2, 0px) }
+    #months .tap-target { position:relative }
+    #months .tap-target:not(:disabled)::after {
+      content:''; position:absolute; inset:calc(var(--gap) / -2)
+    }
+  }
+  @media (max-width:400px) {
+    #months { --gap:2px; grid-template-columns:28px repeat(12,minmax(0,1fr)) }
+    #months .year { font-size:10px }
+  }
+</style>
+<header><h2></h2><div id="scale"></div></header>
+<div id="months"></div>
+<footer><span id="value"></span><span id="asof"></span></footer>
+<script>
+  init(labels.monthlyHint);
+  const grid = document.getElementById('months');
+  const scale = document.getElementById('scale');
+  const output = document.getElementById('value');
+  const asof = document.getElementById('asof');
+  const tint = r => {
+    const strength = Math.min(88, 10 + Math.abs(r) * 5);
+    const color = r >= 0 ? 'var(--color-up)' : 'var(--color-down)';
+    return 'color-mix(in srgb,' + color + ' ' + strength + '%,var(--color-bg-card))';
+  };
+  scale.append('−15%');
+  for (const change of [-15, -8, -3, 3, 8, 15]) {
+    const tile = document.createElement('i');
+    tile.style.background = tint(change);
+    scale.append(tile);
+  }
+  scale.append('+15%');
+
+  const months = new Map();
+  for (let i = 0; i <= last; i++) {
+    const key = date(i).slice(0, 7);
+    if (!months.has(key)) months.set(key, { start: i, end: i });
+    months.get(key).end = i;
+  }
+  const text = (label, cls = '') => {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = label;
+    grid.append(span);
+  };
+  text('');
+  for (const month of labels.months) text(month);
+  let chosen = null;
+  function readout() {
+    const tile = grid.querySelector('button:hover') ?? grid.querySelector('button:focus') ?? chosen;
+    output.textContent = tile?.title ?? labels.choose;
+  }
+  function highlight(button) {
+    chosen?.setAttribute('aria-pressed', 'false');
+    chosen = button;
+    chosen?.setAttribute('aria-pressed', 'true');
+    readout();
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== parent) return;
+    if (event.data?.type === 'market:reset') highlight(null);
+    if (event.data?.type === 'market:restore') {
+      const key = date(event.data.start).slice(0, 7);
+      highlight(grid.querySelector('[data-choice="' + key + '"]'));
+    }
+  });
+  const endYear = Number(date(last).slice(0, 4));
+  const startYear = Math.max(endYear - 6, Number(date(0).slice(0, 4)));
+  for (let year = endYear; year >= startYear; year--) {
+    text(year, 'year');
+    for (let month = 1; month <= 12; month++) {
+      const key = year + '-' + String(month).padStart(2, '0');
+      const range = months.get(key);
+      // Without a preceding close the first partial month has no return.
+      if (!range?.start || !price(range.start - 1)) { text(''); continue; }
+      const { start, end } = range;
+      const b = document.createElement('button');
+      b.className = 'tap-target';
+      b.dataset.choice = key;
+      b.setAttribute('aria-pressed', 'false');
+      function render() {
+        const change = (price(end) / price(start - 1) - 1) * 100;
+        b.style.background = tint(change);
+        b.textContent = Math.round(change);
+        b.title = key + '   ' + pct(change);
+        b.setAttribute('aria-label', b.title);
+      }
+      render();
+      if (end === last) window.addEventListener('headchange', () => { render(); readout(); });
+      b.onfocus = b.onmouseenter = b.onblur = b.onmouseleave = readout;
+      b.onclick = () => {
+        highlight(b);
+        select(start, end);
+      };
+      grid.append(b);
+    }
+  }
+  output.textContent = labels.choose;
+  asof.textContent = labels.through;
+</script>

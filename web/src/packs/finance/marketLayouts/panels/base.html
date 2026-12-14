@@ -1,0 +1,180 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; worker-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+  * { box-sizing: border-box }
+  /* The html element sits under an SVG foreignObject during capture. */
+  html {
+    --fg: var(--color-text-primary);
+    --muted: var(--color-text-secondary);
+    --edge: var(--color-border-muted);
+    --active: var(--color-bg-hover);
+    --blue: var(--color-chart-1);
+    --orange: var(--color-accent-primary);
+    font: 12px/1.35 var(--font-ui, system-ui);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg);
+    background: var(--color-bg-card);
+  }
+  body { display:flex; flex-direction:column; height:100vh; margin:0; padding:10px 13px 12px; gap:9px }
+  header, nav, footer, .legend { display:flex; align-items:center; gap:8px }
+  header { justify-content:space-between; flex:none; min-height:24px }
+  h2 { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; font-weight:600 }
+  h2 span { display:inline-grid; place-items:center; font:10px Georgia,serif; width:14px; height:14px;
+    border:1px solid var(--edge); border-radius:50%; color:var(--muted); cursor:help }
+  button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; border-radius:4px }
+  button:focus-visible { outline:2px solid var(--color-focus-ring); outline-offset:1px }
+  .legend, footer { font-size:11px; color:var(--muted) }
+  .empty { margin:auto; color:var(--muted); text-align:center }
+  @media(max-width:360px) {
+    body { padding:8px; gap:7px }
+    h2 { font-size:12px }
+    .legend, footer { font-size:10px }
+  }
+</style>
+<script>
+  const context = /*CONTEXT*/;
+  const { rows, theme, locale, labels } = context;
+  const root = document.documentElement;
+  root.lang = locale;
+  function applyTheme(next) {
+    Object.assign(theme, next);
+    root.dataset.theme = theme.mode;
+    root.style.colorScheme = theme.mode;
+    for (const [key, value] of Object.entries(theme.vars)) root.style.setProperty(key, value);
+  }
+  applyTheme(theme);
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.type !== 'market:theme' || event.data.theme.mode === theme.mode) return;
+    applyTheme(event.data.theme);
+    window.dispatchEvent(new Event('themechange'));
+  });
+  let last = rows.length - 1;
+  let version = 0;
+  const price = i => rows[i][1];
+  const date = i => rows[i][0];
+  function matchChoice(buttons, key, title) {
+    const matches = buttons.filter(b => b.dataset.focus === key);
+    if (matches.length === 1) return matches[0];
+    const named = matches.filter(b => b.title === title);
+    return named.length === 1 ? named[0] : null;
+  }
+  // A removed or ambiguous action returns focus to the panel heading.
+  function replaceChoices(container, buttons) {
+    const active = document.activeElement;
+    const key = document.hasFocus() && container.contains(active) && active.dataset.focus;
+    container.replaceChildren(...buttons);
+    if (key) {
+      const heading = document.querySelector('h2');
+      heading.tabIndex = -1;
+      const same = matchChoice(buttons, key, active.title);
+      (same ?? heading).focus({preventScroll:true});
+    }
+  }
+  let captureTail;
+  let deferredHead;
+  function updateHead(bar) {
+    if (context.bars) {
+      if (Object.keys(bar).every(key => bar[key] === context.bars[last][key])) return;
+      context.bars[last] = bar;
+    } else if (price(last) === bar.close) return;
+    rows[last][1] = bar.close;
+    window.dispatchEvent(new Event('headchange'));
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.type !== 'market:head') return;
+    const bar = event.data.bar;
+    if (bar.date !== date(last)) return;
+    if (captureTail) deferredHead = { bar, version };
+    else updateHead(bar);
+  });
+  const pct = value => (value > 0 ? '+' : '') + value.toFixed(1) + '%';
+  const select = (start, end, head) => parent.postMessage({ type: 'market:select', start, end, version, head }, '*');
+  function init(hint) {
+    const info = document.createElement('span');
+    info.textContent = 'i';
+    info.title = hint;
+    info.setAttribute('aria-label', hint);
+    document.querySelector('h2').append(labels.title, info);
+  }
+</script>
+</head>
+<body>
+<!--PANEL-->
+<script>
+  async function snapshot(canvas, request) {
+    let turn, release;
+    try {
+      if (context.program) {
+        // A cancelled attachment may still own the canvas. Pin the quote
+        // received for this request, and count queue time against its budget.
+        const target = deferredHead?.version === version ? deferredHead.bar : context.bars[last];
+        if (version !== request.version || request.head !== JSON.stringify(target)) return null;
+        const deadline = performance.now() + context.renderMs + 100;
+        const previous = captureTail;
+        turn = new Promise(resolve => { release = resolve; });
+        captureTail = turn;
+        if (previous) await previous;
+        if (version !== request.version || performance.now() >= deadline) return null;
+        updateHead(target);
+        // If the worker is still on an older tick, spend the render budget
+        // on this one. Coalesce newer quotes until the snapshot is complete.
+        if (pendingHead) draw(true);
+        if (root.dataset.ready !== 'true') await new Promise(resolve => {
+          function done() {
+            clearTimeout(timer);
+            window.removeEventListener('panelpaint', done);
+            resolve();
+          }
+          const timer = setTimeout(done, deadline - performance.now());
+          window.addEventListener('panelpaint', done);
+        });
+        if (version !== request.version || request.head !== JSON.stringify(context.bars[last]) ||
+            root.dataset.ready !== 'true' || root.dataset.error) return null;
+      }
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+      const copy = document.documentElement.cloneNode(true);
+      copy.querySelectorAll('script,meta').forEach(el => el.remove());
+      const plot = document.querySelector('#custom-plot');
+      if (plot) {
+        const image = document.createElement('img');
+        image.src = plot.toDataURL();
+        image.id = plot.id;
+        copy.querySelector('#custom-plot').replaceWith(image);
+      }
+      const html = new XMLSerializer().serializeToString(copy);
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + innerWidth + '" height="' + innerHeight +
+        '"><foreignObject width="100%" height="100%">' + html + '</foreignObject></svg>';
+      const image = new Image();
+      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      return image;
+    } finally {
+      // Once the pixels are copied, live drawing can resume even if the
+      // browser stalls decoding the image.
+      release?.();
+      if (turn && captureTail === turn) {
+        captureTail = null;
+        if (deferredHead?.version === version) updateHead(deferredHead.bar);
+        deferredHead = null;
+      }
+    }
+  }
+  window.addEventListener('message', async event => {
+    if (event.source !== parent || event.data?.type !== 'market:capture') return;
+    const { id } = event.data;
+    const canvas = document.createElement('canvas');
+    try {
+      const image = await snapshot(canvas, event.data);
+      if (!image) return parent.postMessage({ id, png: null }, '*');
+      await image.decode();
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      parent.postMessage({ id, png: canvas.toDataURL('image/png') }, '*');
+    } catch { parent.postMessage({ id, png: null }, '*'); }
+  });
+  if (!context.program) document.documentElement.dataset.ready = 'true';
+</script>
+</body>
+</html>

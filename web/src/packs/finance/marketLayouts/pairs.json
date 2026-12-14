@@ -1,0 +1,24 @@
+{
+  "name": "Peer divergence",
+  "arrangement": "stack",
+  "sessions": 63,
+  "panes": [
+    {
+      "study": "index",
+      "symbol": "$symbol",
+      "benchmark": "MSFT"
+    },
+    {
+      "study": "strength",
+      "symbol": "$symbol",
+      "benchmark": "MSFT",
+      "period": 10
+    },
+    {
+      "study": "correlation",
+      "symbol": "$symbol",
+      "period": 21,
+      "benchmark": "MSFT"
+    }
+  ]
+}

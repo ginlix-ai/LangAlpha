@@ -9,10 +9,10 @@
  */
 
 import { dateStrInTz } from '@/lib/utils';
-import { BarsNotAvailableError, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
+import { BarsNotAvailableError, dailyCalendar, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
 import { timezoneForSymbol, US_MARKET_TZ } from './exchanges';
 import { intervalToSchema } from './marketProtocol';
-import { onUSTradeCalendar, venueTradeDate, venueTradeDateOfChartSec } from './marketSession';
+import { onUSTradeCalendar, onUTCTradeCalendar, venueTradeDate, venueTradeDateOfChartSec } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import {
   BARS_PER_DAY,
@@ -276,14 +276,18 @@ export async function fetchBarsDelta(
 ): Promise<BarsDeltaResult> {
   const schema = intervalToSchema(interval);
   const tz = timezoneForSymbol(instrument);
+  const calendar = schema === 'ohlcv-1d' ? dailyCalendar(instrument) : undefined;
   try {
     const res = await fetchBarsSeries(instrument, schema, {
       after: watermark ?? undefined,
       assetClass,
       signal,
     });
+    // The server resolves bare pairs (BTCUSD, EURUSD) to a venue key.
+    const key = res.series.header.instrument_key;
+    const utcPair = key && onUTCTradeCalendar(key);
     return {
-      bars: toChartBars(res.series.records, tz, { usTradeDate: schema === 'ohlcv-1d' && onUSTradeCalendar(instrument) }),
+      bars: toChartBars(res.series.records, tz, calendar && utcPair ? dailyCalendar(key) : calendar),
       meta: headerToMeta(res.series.header, res.cache),
       source: 'protocol',
     };
@@ -291,14 +295,15 @@ export async function fetchBarsDelta(
     if (!(err instanceof BarsNotAvailableError)) throw err;
     // Legacy fallback — one full re-fetch.
     const usTradeDate = onUSTradeCalendar(instrument);
-    const toStr = venueTradeDate(Date.now(), tz, usTradeDate);
+    const calendarTz = calendar?.utcTradeDate ? 'UTC' : tz;
+    const toStr = venueTradeDate(Date.now(), calendarTz, usTradeDate);
     let fromStr: string;
     if (watermark != null) {
-      fromStr = venueTradeDate(watermark, tz, usTradeDate);
+      fromStr = venueTradeDate(watermark, calendarTz, usTradeDate);
     } else {
       const d = new Date();
       d.setDate(d.getDate() - 3);
-      fromStr = dateStrInTz(d, tz);
+      fromStr = dateStrInTz(d, calendarTz);
     }
     const result = await fetchStockData(instrument, interval, fromStr, toStr, { signal });
     return { bars: result.data ?? [], meta: result.meta ?? EMPTY_META, source: 'legacy' };

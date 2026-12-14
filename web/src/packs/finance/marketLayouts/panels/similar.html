@@ -1,0 +1,181 @@
+<style>
+  nav { gap:2px; background:var(--color-bg-surface); padding:2px; border-radius:6px }
+  nav button { font-size:11px; padding:3px 8px; color:var(--muted) }
+  /* The frame can't inherit the app's tap targets. Split each gap evenly. */
+  @media (pointer:coarse) {
+    header { min-height:28px }
+    nav .tap-target { min-width:42px }
+    .tap-target { position:relative }
+    .tap-target:not(:disabled)::after {
+      content:''; position:absolute; inset-inline:-1px; top:50%; height:max(100%,44px); transform:translateY(-50%)
+    }
+    /* One pixel of border plus half the 4px gap between matches. */
+    #cases .tap-target::after { inset-inline:-3px }
+  }
+  nav button:disabled { opacity:.5; cursor:default }
+  nav button[aria-pressed=true] { background:var(--color-bg-card); color:var(--fg); box-shadow:0 0 0 1px var(--edge) }
+  .legend { gap:12px }
+  .legend span:first-child { color:var(--blue) }
+  .legend span:nth-child(2) { color:var(--orange) }
+  .legend span:before { content:''; display:inline-block; width:12px; height:2px; background:currentColor; margin:0 4px 3px 0 }
+  .legend div { margin-left:auto }
+  svg { flex:1; width:100%; min-height:90px; overflow:visible }
+  footer { color:var(--muted); font-size:11px }
+  #cases { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:4px }
+  #cases button { padding:5px 1px; border:1px solid var(--edge); background:var(--color-bg-surface) }
+  #cases button:hover { background:var(--active) }
+  #cases button[aria-pressed=true] { border-color:var(--muted); background:var(--active) }
+  #cases small { display:block; color:var(--muted); font-size:clamp(9px,2.6vw,11px) }
+  #cases b { font-size:12px; font-weight:600 }
+</style>
+<header><h2></h2><nav>
+  <button class="tap-target">10</button>
+  <button class="tap-target">20</button>
+  <button class="tap-target">40</button>
+</nav></header>
+<div class="legend"><span></span><span></span><div></div></div>
+<svg role="img"></svg>
+<div id="cases"></div>
+<footer></footer>
+<script>
+  init(labels.method);
+  const svg = document.querySelector('svg');
+  const cases = document.getElementById('cases');
+  const options = [...document.querySelectorAll('nav button')];
+  const legend = document.querySelector('.legend').children;
+  legend[0].textContent = labels.recent;
+  legend[1].textContent = labels.match;
+  legend[2].textContent = labels.next + ' →';
+  svg.setAttribute('aria-label', labels.method);
+  let n, matches, chosen, pendingRestore;
+  const change = (i, j) => 100 * (price(i + j) / price(i) - 1);
+
+  function validPath(i, start, end) {
+    for (let j = start; j <= end; j++) if (!Number.isFinite(change(i, j))) return false;
+    return true;
+  }
+
+  // Rank by distance to the latest price path. Reserve the following ten
+  // sessions for inspection only, and keep the comparison windows disjoint.
+  function median(values) {
+    values.sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+  }
+  function updateMedians() {
+    const typical = median(rows.slice(10).map((_, i) => change(i, 10)).filter(Number.isFinite));
+    const outcomes = matches.map(i => change(i, 10));
+    document.querySelector('footer').textContent = outcomes.length ? labels.medians + ' ' + pct(median(outcomes))
+      + ' · ' + labels.all + ' ' + pct(typical) : '';
+  }
+  function search(length, restore) {
+    n = length;
+    options.forEach(button => button.setAttribute('aria-pressed', +button.textContent === n));
+    // A valid historical interval survives a temporarily unusable live close.
+    const ready = last >= n && validPath(last, -n, 0);
+    pendingRestore = !ready && restore != null && validPath(restore, -n, 10) ? restore : undefined;
+    const ranked = [];
+    for (let i = n; ready && i + 10 < last - n; i++) {
+      let gap = 0;
+      for (let j = -n; j < 0; j++) gap += (change(i, j) - change(last, j)) ** 2;
+      if (Number.isFinite(gap) && validPath(i, 1, 10)) ranked.push({ i, gap });
+    }
+    chosen = 0;
+    // A refreshed head can displace the match still shown on the chart.
+    // Reserve its interval before filling the remaining disjoint cases.
+    matches = restore != null && ranked.some(row => row.i === restore) ? [restore] : [];
+    if (restore != null) inspecting = pendingRestore != null || matches.length > 0;
+    else if (!ranked.length) inspecting = false;
+    for (const { i } of ranked.sort((a, b) => a.gap - b.gap)) {
+      if (matches.every(prev => Math.abs(prev - i) > n + 10)) matches.push(i);
+      if (matches.length === 5) break;
+    }
+    updateMedians();
+    replaceChoices(cases, matches.map((i, k) => {
+      const button = document.createElement('button');
+      button.className = 'tap-target';
+      const label = document.createElement('small');
+      label.textContent = date(i);
+      const value = document.createElement('b');
+      value.textContent = pct(change(i, 10));
+      button.dataset.choice = String(k + 1);
+      button.dataset.focus = date(i);
+      button.title = date(i - n) + ' → ' + date(i + 10);
+      button.append(label, value);
+      button.onclick = () => { inspecting = true; chosen = k; paint(); select(i - n, i + 10); };
+      button.onmouseenter = () => paint(k);
+      button.onmouseleave = () => paint();
+      return button;
+    }));
+    paint();
+  }
+
+  function paint(k = chosen) {
+    const w = svg.clientWidth, h = svg.clientHeight;
+    if (!w || !h) return;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    // A live zero close makes normalization undefined even during inspection.
+    const unavailable = !matches.length || !validPath(last, -n, 0);
+    cases.style.display = unavailable ? 'none' : '';
+    document.querySelector('footer').style.display = unavailable ? 'none' : '';
+    if (unavailable) {
+      svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="var(--muted)"></text>';
+      svg.firstChild.textContent = labels.short;
+      return;
+    }
+    const left = 36, right = w - 4, join = left + (right - left) * .65;
+    const x = j => join + j * (j < 0 ? (join - left) / n : (right - join) / 10);
+    const paths = [...matches, last].map(i =>
+      Array.from({ length: n + 1 + (i === last ? 0 : 10) }, (_, j) => change(i, j - n)));
+    const bound = Math.max(2, Math.ceil(Math.max(...paths.flat().map(Math.abs)) / 2) * 2);
+    const y = v => h / 2 - v * (h / 2 - 9) / bound;
+    const plot = (values, color, width, opacity) => {
+      const points = values.map((v, j) => x(j - n) + ',' + y(v)).join(' ');
+      return '<polyline fill="none" stroke-linejoin="round" stroke="' + color + '" stroke-width="' + width +
+        '" opacity="' + opacity + '" points="' + points + '"/>';
+    };
+    const ticks = h < 135 ? [-bound, 0, bound] : [-bound, -bound/2, 0, bound/2, bound];
+    svg.innerHTML = '<rect x="' + join + '" width="' + (w - join) + '" height="' + h + '" fill="var(--color-bg-surface)"/>' +
+      ticks.map(v => '<path d="M36 ' + y(v) + 'H' + right + '" stroke="var(--edge)" stroke-dasharray="3 3"/>' +
+        '<text x="30" y="' + (y(v)+3) + '" text-anchor="end" font-size="10" fill="var(--muted)">' + v + '%</text>').join('') +
+      '<path d="M' + join + ' 0V' + h + '" stroke="var(--muted)" stroke-dasharray="3 4" opacity=".65"/>' +
+      matches.map((_, i) => i === k ? '' : plot(paths[i], 'var(--muted)', 1, .35)).join('') +
+      plot(paths[k], 'var(--orange)', 2, 1) + plot(paths.at(-1), 'var(--blue)', 2.25, 1) +
+      '<circle cx="' + right + '" cy="' + y(paths[k].at(-1)) + '" r="3" fill="var(--orange)"/>';
+    [...cases.children].forEach((b, i) => b.setAttribute('aria-pressed', inspecting && i === chosen));
+  }
+  // Reserve two disjoint windows and the ten following sessions.
+  options.forEach(b => { b.disabled = 2 * Number(b.textContent) + 10 >= last; });
+  options.forEach(b => b.onclick = () => {
+    search(+b.textContent);
+    parent.postMessage({ type: 'market:lookback', length: n }, '*');
+    if (inspecting && matches.length) cases.firstChild.click();
+  });
+  let inspecting = false;
+  window.addEventListener('message', e => {
+    if (e.source !== parent) return;
+    if (e.data?.type === 'market:lookback') {
+      const length = e.data.length;
+      if (length !== n && options.some(b => !b.disabled && +b.textContent === length)) search(length);
+    }
+    if (e.data?.type === 'market:reset' && inspecting) {
+      inspecting = false;
+      search(n);
+    }
+    if (e.data?.type === 'market:restore') {
+      const {start, end} = e.data;
+      const length = end - start - 10;
+      if (![10,20,40].includes(length) || start < 0 || end >= last - length) return;
+      inspecting = true;
+      search(length, end - 10);
+    }
+  });
+  search(options[1].disabled && !options[0].disabled ? 10 : 20);
+  // Keep the selected comparison in place while inspecting a past period.
+  window.addEventListener('headchange', () => {
+    if (!inspecting || pendingRestore != null) return search(n, pendingRestore);
+    updateMedians();
+    paint();
+  });
+  new ResizeObserver(() => paint()).observe(svg);
+</script>

@@ -32,3 +32,10 @@
 .file-panel-chart-pane .chart-subrow {
   padding-inline: 10px;
 }
+
+/* Keep room for the quote and the tab actions when the divider is narrow. */
+.file-panel-chart-pane .layout-switch span { max-width: 92px; }
+.file-panel-chart-pane { container-type: inline-size; }
+@container (max-width: 730px) {
+  .file-panel-chart-pane .chart-tools .layout-switch span { display: none; }
+}

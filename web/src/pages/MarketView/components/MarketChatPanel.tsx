@@ -89,6 +89,7 @@ interface ActionCommandLike {
 }
 
 interface MarketChatPanelProps {
+  readLayout?: () => string | null | undefined;
   symbol: string;
   /** Current chart interval — tells the agent which timeframe to annotate. */
   interval: string;
@@ -103,6 +104,8 @@ interface MarketChatPanelProps {
    *  `selectedWorkspaceId` is held back as null until it is. */
   workspacePending?: boolean;
   onWorkspaceChange: (id: string) => void;
+  captureStatus?: React.ReactNode;
+  layoutActive?: boolean;
   chartImage: string | null;
   chartImageDesc: string | null;
   onCaptureChart: () => Promise<void> | void;
@@ -212,12 +215,15 @@ interface ChatBodyProps extends MarketChatPanelProps {
 function ChatBody(props: ChatBodyProps): React.ReactElement {
   const {
     symbol,
+    readLayout,
     interval,
     scope,
     onScopeChange,
     workspaces,
     selectedWorkspaceId,
     onWorkspaceChange,
+    captureStatus,
+    layoutActive,
     chartImage,
     chartImageDesc,
     onCaptureChart,
@@ -275,7 +281,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const chartSurface = useMemo<ChartSurface>(
     () => ({
       chartPresent: true,
-      activeSymbol: symbol ? symbol.toUpperCase() : undefined,
+      // Layouts don't paint annotation layers. Offer a jump even on the same ticker.
+      activeSymbol: layoutActive ? undefined : symbol?.toUpperCase(),
       // Raw interval, not normalized: the chip compares this against a
       // layer's timeframe to decide "shown vs jump". A view-only interval
       // like 1s (which collapses to 1day) must NOT read as active for a 1day
@@ -283,7 +290,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       activeTimeframe: interval,
       onJumpToChart,
     }),
-    [symbol, interval, onJumpToChart],
+    [symbol, interval, layoutActive, onJumpToChart],
   );
 
   // Open the served-HTML preview. The SSE artifact carries only a port, so —
@@ -440,7 +447,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     running: isLoading,
     watch: chat.watchCommentSends,
     sendToChat: (artifactComments) => whenTaken((onTaken) => {
-      const market = buildMarketSendContexts(symbol, interval, collectViews());
+      const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
       return handleSendMessage('', [market.skill], null, {
         ...readComposerOptions(),
         artifactComments,
@@ -459,7 +466,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const handleSend = useCallback(
     ({ message, files, commands, modelOptions }: ComposerSend) => {
       const slashCommands = commands as SlashCommandLike[];
-      const send = buildMarketSendContexts(symbol, interval, collectViews());
+      const send = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
       const contexts: Record<string, unknown>[] = [send.skill];
 
       // Skill contexts from typed slash commands (mirrors ChatView). Skip a
@@ -476,7 +483,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
       if (chartImage) {
         contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
-        metaItems.push({ name: chartImageDesc || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
+        metaItems.push({ name: chartImageDesc?.split('\n')[0] || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
       }
       const attached = attachmentSendParts(files);
       contexts.push(...attached.contexts);
@@ -496,7 +503,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       });
       onClearChartImage();
     },
-    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, takeQueuedComments],
+    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, readLayout, takeQueuedComments],
   );
 
   // Stop the running turn (the input's Stop button). Mirrors ChatView: the hook's
@@ -587,7 +594,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // A widget's prompt calls send as the box's send would, with the chart's
   // skill and views; a new chat opens in the panel, as its "new chat" does.
   const sendFromWidget = (text: string, parts: WidgetSendParts, options: SendOptions) => {
-    const market = buildMarketSendContexts(symbol, interval, collectViews());
+    const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
     return handleSendMessage(text, [market.skill, ...parts.contexts], null, {
       ...options, ...parts.options, ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
     });
@@ -851,8 +858,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         </div>
       )}
 
-      {/* Input */}
+      {captureStatus}
       <ChatInput
+        sendHeld={!!captureStatus}
         ref={chatInputRef}
         onSend={handleSend}
         draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}

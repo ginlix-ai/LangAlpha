@@ -10,9 +10,8 @@
  */
 import { api } from '@/api/client';
 
-import { coerceWatermark, rowsToChartBars } from './barsClient';
+import { coerceWatermark, dailyCalendar, rowsToChartBars } from './barsClient';
 import { isIndexFamilySpelling, timezoneForSymbol } from './exchanges';
-import { onUSTradeCalendar } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 
 export interface StockDataResult {
@@ -92,12 +91,18 @@ export async function fetchStockData(
     }
     // No bars is an answer, not a failure: each caller words its own empty state.
     if (dataPoints.length === 0) {
-      return { data: [] };
+      // Even an empty delta can announce a replacement series.
+      if (!data.cache && data.revision == null && data.price_treatment == null) return { data: [] };
+      const meta = parseLoaderMeta(data);
+      // An empty window's zero sentinel must not rewind the live cursor.
+      if (meta.watermark === 0) meta.watermark = null;
+      return { data: [], meta };
     }
 
     // Backend returns { time: <unix_ms>, open, high, low, close, volume } →
     // chart bars in the symbol's venue wall clock.
-    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper), { usTradeDate: isDaily && onUSTradeCalendar(symbolUpper) });
+    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper),
+      isDaily ? dailyCalendar(symbolUpper, data.timezone) : undefined);
 
     if (chartData.length === 0) {
       return { data: [], error: 'Data conversion failed' };

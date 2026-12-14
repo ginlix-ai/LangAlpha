@@ -104,8 +104,10 @@ export function tradeDayChartSec(timeSec: number, tz: string): number {
   return Date.parse(`${venueTradeDateOfChartSec(timeSec, tz)}T00:00:00Z`) / 1000;
 }
 
-/** The providers' FX, futures and crypto forms (`EURUSD=X`, `ES=F`, `X:BTCUSD`, `BTC-USD`). */
-const NON_EQUITY_FORM = /[=:]|^[A-Z0-9]+-(?:USDT?|USDC|EUR|GBP|JPY|BTC|ETH)$/;
+/** FX and crypto bars use UTC dates even when the display clock falls back to New York. */
+export function onUTCTradeCalendar(symbol: string): boolean {
+  return /^(?:X:|C:)|(?:=X|\.CRYPTO|\.FX)$|^[A-Z0-9]+-(?:USDT?|USDC|EUR|GBP|JPY|BTC|ETH)$/.test(symbol.trim().toUpperCase());
+}
 
 /**
  * Whether a symbol's daily bars are dated by the US trade date (a US-listed
@@ -113,7 +115,7 @@ const NON_EQUITY_FORM = /[=:]|^[A-Z0-9]+-(?:USDT?|USDC|EUR|GBP|JPY|BTC|ETH)$/;
  * or crypto pair, whose clock only falls back to New York, keep their stamps.
  */
 export function onUSTradeCalendar(symbol: string | null | undefined): boolean {
-  return !!symbol && isUSEquity(symbol) && !NON_EQUITY_FORM.test(symbol.trim().toUpperCase());
+  return !!symbol && isUSEquity(symbol) && !/[=:]/.test(symbol) && !onUTCTradeCalendar(symbol);
 }
 
 /** {@link venueTradeDate} on `symbol`'s own clock and calendar. */
@@ -199,6 +201,8 @@ export interface MarketSessionInputs {
   phase: string | null;
   /** Chart fake-UTC seconds of the series head bar; null = empty series. */
   headBarTime: number | null;
+  /** UTC trading day for a daily series plotted on a different clock. */
+  headTradeDay?: number;
   /** WS currently delivering ticks for this symbol. */
   wsLive?: boolean;
   /** Injection point for tests. */
@@ -249,7 +253,7 @@ export function deriveMarketSession({
   symbol,
   interval,
   phase: venuePhase,
-  headBarTime,
+  headBarTime, headTradeDay,
   wsLive = false,
   now = new Date(),
 }: MarketSessionInputs): MarketSession {
@@ -257,7 +261,9 @@ export function deriveMarketSession({
   const daily = interval === '1day';
   const extInterval = !daily && isUSEquity(symbol) && EXTENDED_HOURS_INTERVALS.has(interval);
   const extType = extInterval && headBarTime != null ? getExtendedHoursType(headBarTime) : null;
-  const settledDailyHead = daily && headBarTime != null && isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol));
+  const settledDailyHead = daily && headBarTime != null && (headTradeDay != null
+    ? isSettledDailyHeadTime(headTradeDay, 'UTC', now, false)
+    : isSettledDailyHeadTime(headBarTime, timezoneForSymbol(symbol), now, onUSTradeCalendar(symbol)));
   const head: HeadSession = daily ? 'day' : extType ?? 'regular';
 
   let priceMark: PriceMark = null;

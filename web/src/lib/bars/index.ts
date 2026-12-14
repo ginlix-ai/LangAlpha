@@ -105,6 +105,7 @@ export {
   isSettledDailyHead,
   isSettledDailyHeadTime,
   onUSTradeCalendar,
+  onUTCTradeCalendar,
   symbolTradeDate,
   symbolTradeDateOfChartSec,
   tradeDayChartSec,

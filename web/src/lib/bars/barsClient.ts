@@ -8,7 +8,7 @@
  */
 import { api } from '@/api/client';
 import { utcMsToChartSec } from '@/lib/utils';
-import { tradeDayChartSec } from './marketSession';
+import { onUSTradeCalendar, onUTCTradeCalendar, tradeDayChartSec } from './marketSession';
 
 import type {
   BarsCache,
@@ -132,14 +132,16 @@ export function coerceWatermark(raw: unknown): number | null {
 export function rowsToChartBars(
   rows: ReadonlyArray<RawBarRow> | undefined | null,
   tz: string,
-  { usTradeDate = false }: { usTradeDate?: boolean } = {},
+  { usTradeDate = false, utcTradeDate = false }: { usTradeDate?: boolean; utcTradeDate?: boolean } = {},
 ): ChartBar[] {
   if (!Array.isArray(rows)) return [];
   return rows
     .map((r) => {
-      const time = utcMsToChartSec(r.time ?? r.ts_event, tz);
+      const stamp = r.time ?? r.ts_event;
+      const time = utcMsToChartSec(stamp, tz);
       return {
         time: usTradeDate && time > 0 ? tradeDayChartSec(time, tz) : time,
+        ...(utcTradeDate && stamp != null && { tradeDay: Math.floor(stamp / 86400000) * 86400 }),
         open: Number(r.open) || 0,
         high: Number(r.high) || 0,
         low: Number(r.low) || 0,
@@ -152,10 +154,13 @@ export function rowsToChartBars(
     .filter((b, i, arr) => i === 0 || b.time !== arr[i - 1].time);
 }
 
-/**
- * Map protocol records to the chart's native bar shape. See {@link rowsToChartBars}.
- */
-export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string, opts?: { usTradeDate?: boolean }): ChartBar[] {
+// Both loaders must stamp the same daily candle, including on a delta poll.
+export function dailyCalendar(symbol: string, timezone?: string) {
+  const utcTradeDate = timezone === 'UTC' || onUTCTradeCalendar(symbol);
+  return { usTradeDate: !utcTradeDate && onUSTradeCalendar(symbol), utcTradeDate };
+}
+
+export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string, opts?: Parameters<typeof rowsToChartBars>[2]): ChartBar[] {
   return rowsToChartBars(records, tz, opts);
 }
 

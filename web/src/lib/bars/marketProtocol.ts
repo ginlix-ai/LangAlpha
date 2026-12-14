@@ -138,6 +138,8 @@ export interface BarsResponse {
  */
 export interface ChartBar {
   time: number;
+  /** UTC midnight in seconds when the trading date differs from the chart clock. */
+  tradeDay?: number;
   open: number;
   high: number;
   low: number;
