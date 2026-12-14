@@ -1,13 +1,11 @@
 ---
 name: chart-annotation
-description: Build or revise MarketView layouts, set up MA and RSI on the user's chart, answer chart comments, or draw a chart layer with chartkit (levels, lines, zones, indicators, channels, fibs, projections, trade setups).
+description: Mark up a single ticker and timeframe with ChartKit levels, zones, indicators or projections, answer chart comments, or explain the MA and RSI controls.
 ---
 
-# MarketView layouts and chart annotations
+# Annotate a single chart
 
-To explore, inspect or build MarketView layouts, candle types, volume overlays, programmable price drawings, interactive panels and chart selection behavior, read `.agents/skills/chart-annotation/references/layouts.md`. Check the rendered draft before publishing with `la layouts publish`. Use a layout pane’s `draw` for reusable rules that follow the ticker. ChartKit layers and chart comments open the single chart.
-
-For live moving averages or RSI, point to the horizontal sliders above the candle chart, or the three-line menu on narrow charts. Click a value above the chart to hide that indicator. The eye beside MA or RSI in the menu hides or restores the group. Choose any of 5, 10, 20, 50, 100, 200 for MA and one of 7, 14, 21 for RSI. Only the user can change these settings, saved across symbols in their browser.
+For moving averages or RSI, point the user to the horizontal sliders above the candle chart. If the sliders are hidden, open the three-line menu and look for the MA and RSI controls. Toggle an MA period to hide or restore that line. Where values appear above the chart, click a value to hide that indicator. The eye beside MA or RSI in the menu hides or restores the group. Choose any of 5, 10, 20, 50, 100, 200 for MA and one of 7, 14, 21 for RSI. Only the user can change these settings, saved across symbols in their browser.
 
 A **layer** is one analysis drawn onto a stock's chart: its levels, lines, zones, markers, alerts and anything you compute. You build it with `chartkit` in the ExecuteCode run where you compute the analysis, so the numbers and the drawing come from the same DataFrame. Every element carries a **note**, your reason for it, which the user reads on hover and can send back to you as a question.
 

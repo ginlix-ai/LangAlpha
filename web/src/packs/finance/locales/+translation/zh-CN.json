@@ -286,6 +286,9 @@
     "signInForChart": "登录后可打开实时图表。"
   },
   "chat": {
+    "slashCommand": {
+      "chart-layoutDesc": "创建或调整行情布局，组合多张图表、自定义 K 线和交互面板"
+    },
     "chartLayerCard": {
       "name": "{{symbol}} {{interval}} 图层",
       "showMore": "展开",

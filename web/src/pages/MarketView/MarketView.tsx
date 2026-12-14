@@ -14,7 +14,7 @@ import MarketChart from './components/MarketChart';
 import { ChartToolButton } from './components/ChartToolButton';
 import type { MarketChartHandle } from './components/MarketChart';
 import ChatInput from '../../components/ui/chat-input';
-import type { ComposerScope, ComposerSend, ReadyAttachment } from '../../components/ui/chat-input.types';
+import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
 import { QuoteList } from './components/quoteList/QuoteList';
 import { QuoteListDrawer } from './components/quoteList/QuoteListDrawer';
@@ -585,15 +585,15 @@ function MarketViewInner() {
     }
   }, [captureChart]);
 
-  const handleSendMessage = useCallback(async (message: string, attachments: ReadyAttachment[] = [], _slashCommands: string[] = [], { model, reasoningEffort, fastMode }: { model?: string | null; reasoningEffort?: string | null; fastMode?: boolean | null } = {}) => {
-    const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout());
-    const contexts: unknown[] = [send.skill];
+  const handleSendMessage = useCallback(async ({ message, files, commands, modelOptions }: ComposerSend) => {
+    const { model, reasoningEffort, fastMode } = modelOptions;
+    const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout(), commands);
+    const { contexts } = send;
     if (chartImage) {
       contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
     }
-    const attached = attachmentSendParts(attachments);
+    const attached = attachmentSendParts(files);
     contexts.push(...attached.contexts);
-    const imageContext = contexts.length > 0 ? contexts : null;
 
     // Build attachment metadata for display in user message bubble
     const metaItems: AttachmentMeta[] = [];
@@ -621,10 +621,7 @@ function MarketViewInner() {
           workspaceId,
           initialMessage: message,
           ...(subagents.toSend !== undefined ? { subagentsAllowed: subagents.toSend } : {}),
-          additionalContext: imageContext,
-          // Carry the chart-annotation skill over so the agent starts with
-          // the drawing guide (the tools themselves are always bound).
-          skills: ['chart-annotation'],
+          additionalContext: contexts,
           ...(send.chartViews.length > 0 ? { packContext: { chart_views: send.chartViews } } : {}),
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
@@ -800,7 +797,7 @@ function MarketViewInner() {
             )}
             {captureStatus}
             <ChatInput
-              onSend={(send: ComposerSend) => { void handleSendMessage(send.message, send.files, [], send.modelOptions); setChatExpanded(false); }}
+              onSend={(send: ComposerSend) => { void handleSendMessage(send); setChatExpanded(false); }}
               draftKey={draftKeys.market}
               scope={scope}
               onScopeChange={pickScope}

@@ -957,6 +957,9 @@ test('only the sending layout replies with a chart and sandboxed panels', async 
     return (await sent).postDataJSON();
   }
   const [payload, second] = await Promise.all([openLayout(page), openLayout(other)]);
+  expect(payload.additional_context.filter(c => c.type === 'skills')).toEqual([
+    { type: 'skills', name: 'chart-layout', instruction: expect.stringContaining('Live inspection available') },
+  ]);
   const instruction = payload.additional_context.find(c => c.type === 'skills').instruction;
   const context = JSON.parse(instruction.split('Visible data: ')[1]);
   expect(context.panes[0]).toMatchObject({ value: 0.0000005, price: { low: 0.0000004 } });

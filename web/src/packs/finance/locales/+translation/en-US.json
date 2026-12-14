@@ -286,6 +286,9 @@
     "signInForChart": "Sign in to open the live chart."
   },
   "chat": {
+    "slashCommand": {
+      "chart-layoutDesc": "Build or refine a MarketView layout with multiple charts, custom candles and interactive panels"
+    },
     "chartLayerCard": {
       "name": "{{symbol}} {{interval}} layers",
       "showMore": "Show more",

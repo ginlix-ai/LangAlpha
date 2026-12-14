@@ -32,9 +32,9 @@ SKILLS: tuple[PlacedSkill, ...] = (
             # frontmatter drives the sandbox skill manifest), so they must not
             # drift.
             description=(
-                "Build or revise MarketView layouts, set up MA and RSI on the user's chart, answer chart comments, "
-                "or draw a chart layer with chartkit (levels, lines, zones, "
-                "indicators, channels, fibs, projections, trade setups)."
+                "Mark up a single ticker and timeframe with ChartKit levels, zones, "
+                "indicators or projections, answer chart comments, or explain the MA and RSI "
+                "controls."
             ),
             switched_tools=("manage_chart_layers",),
             skill_md_path="skills/chart-annotation/SKILL.md",
@@ -42,13 +42,23 @@ SKILLS: tuple[PlacedSkill, ...] = (
             # lands on (MarketView's, or the chart tab a chat card opens), so the
             # main agent binds manage_chart_layers without loading this, and
             # drops it when this skill is switched off.
-            # MarketView still injects it each turn, because its per-turn
-            # instruction carries the active chart's symbol and timeframe.
             command="chart-annotation",
         ),
         after=None,
-        # The chart guide covers annotation tools that only the main agent
-        # binds.
+        subagents=False,
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="chart-layout",
+            description=(
+                "Design, inspect or revise a reusable MarketView layout with chart panes, "
+                "candle styles, volume overlays, live drawing rules and interactive panels."
+            ),
+            skill_md_path="skills/chart-layout/SKILL.md",
+            command="chart-layout",
+        ),
+        after=None,
+        # The main agent receives the user's chart view and proposes previews.
         subagents=False,
     ),
     PlacedSkill(

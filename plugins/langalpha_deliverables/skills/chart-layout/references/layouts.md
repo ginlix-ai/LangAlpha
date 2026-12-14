@@ -1,13 +1,8 @@
-# Personal MarketView layouts
+# Build and revise a layout
 
-A layout follows the user's account across workspaces and computers. A preview is private. The user chooses whether to save it or apply an update.
-
-When asked what is possible, suggest two or three concrete changes tailored to the current view. Explain what a click would reveal. For a request outside the built-ins, consider a pane drawing, custom panel or selection rule before declaring it unsupported. Describe the result in the user's terms. Keep file formats and validator errors out of the reply unless asked.
-
-1. Write a JSON file like the example below. For a saved layout or a preview, start with `la layouts get ID --json` and edit its `layout` object. Find IDs with `la layouts list`. For a built-in example or a browser import, use the visible pane settings to make a new layout. Leave out readouts, dates, IDs and revision metadata.
+1. Write a JSON file like the example below. For a saved layout or preview, edit the returned `layout` object. Find missing IDs with `la layouts list`. Leave out readouts, dates, IDs and revision metadata.
 2. Render privately with `la layouts snapshot layout.json --symbol NVDA`. Open the returned PNG with Read. Check candle spacing, legibility and whether the panels fit without scrolling. Simplify the draft if needed and check it again before publishing.
    - By default the draft uses the user's chart size and theme when available. Use `--view user` to replay visible dates and the selected period when the draft contains the same panel. Test other sizes with `--view mobile`, `--view desktop` or `--width 820 --height 560`. Use `--theme light` or `--theme dark` to override the theme.
-   - For questions about what the user sees right now, run `la layouts inspect --current` and open its PNG. This captures the visible layout in the tab that sent the message while it stays open. After revising a preview, compare the report’s `updated_at` with the publish result. An older timestamp means the user still sees the previous version. If live inspection is unavailable, label the image as a draft rendering.
    - For interactive layouts, also snapshot with `--select PANEL:CHOICE` and open that PNG. This clicks the real panel. Use a month (`monthly-returns:2025-03`), a ranked match (`similar-periods:1`) or a custom panel's 1-based hit number. The report lists available choices.
    - Check candle bodies and wicks at the user's size and after a click. If the report flags stretched or crowded candles, adjust the context and render again. Keep explicit user ranges and manual zoom. For short selections, check a wide screen too (`--width 1800 --height 900`).
 3. Publish with `la layouts publish layout.json --symbol NVDA --json`, using the ticker the user is viewing.
@@ -42,7 +37,6 @@ When asked what is possible, suggest two or three concrete changes tailored to t
 - `panels` optionally lists one or two items. Mix `"monthly-returns"`, `"similar-periods"` and custom objects. Include a price or breakout pane on `$symbol`. Historical matches show past outcomes.
 - For panel clicks, set top-level `onSelect` keyed by panel ID. Prefer `{"before":"auto","after":0}` for each rule. Auto adds dimmed earlier sessions as the pane widens, keeping the selection and its endpoint intact. Use a numeric `before` for an exact lead-in. Both counts accept 0–252 sessions. Only increase `after` when the user wants later outcomes visible.
 - Optional `opacity` sets candle and wick strength for `before`, `selected` and `after` (0.1–1, default 1 except 0.4 for automatic earlier context). Moving averages stay solid. Without a rule the chart ends at the selection. Keep clicked dates out of saved JSON. `selectedPeriod.close` is the selection's close when later sessions are visible.
-- For a new calculation, visualization or control, author a panel using `.agents/skills/chart-annotation/references/custom-panels.md`.
 - Give the layout a short name (1–38 characters starting with a letter or digit) and optionally a one-line description up to 160 characters.
 - Each instrument keeps its own sessions. Comparisons use dates shared by their two symbols. Read pane values and moving averages at `asOf`. The visible window can continue through later dimmed candles. When Sync is off, check each pane's visible dates before comparing values. The quote above the layout stays current even when the user inspects a historical period.
 

@@ -382,6 +382,7 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
     assert list(builtin_skills()) == [
         "onboarding",
         "chart-annotation",
+        "chart-layout",
         "market-watch",
         "run-workflow",
         "langalpha-doc",
@@ -419,7 +420,11 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "html-report",
         "ui-design",
     ]
-    assert subagent_withheld_skills() == {"chart-annotation", "order-execution"}
+    assert subagent_withheld_skills() == {
+        "chart-annotation",
+        "chart-layout",
+        "order-execution",
+    }
 
 
 def test_with_no_part_installed_the_skills_are_the_agents_own(installing):

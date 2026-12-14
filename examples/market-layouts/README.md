@@ -6,7 +6,7 @@ A layout belongs to a personal library. The viewer uses simulated daily bars off
 
 Open `/market?symbol=GOOGL&layout=trend-vs-market` or use **Layouts** in the chart toolbar. **Import layout JSON** saves a personal copy. Older browser imports stay local until you save them. Personal layouts and private previews are stored by the finance pack (migration 0002).
 
-Use `la layouts publish regime.json --symbol GOOGL --json` for a preview. Open the returned path in the app and choose **Save layout**. The [agent guide](../../plugins/langalpha_deliverables/skills/chart-annotation/references/layouts.md) covers the full schema and revision flow. **Edit layout** loads an earlier revision into the form. Saving creates a new revision. The last ten revisions and their accepted preview links are retained. Each user can keep 50 layouts and 50 previews.
+Use `la layouts publish regime.json --symbol GOOGL --json` for a preview. Open the returned path in the app and choose **Save layout**. The [agent guide](../../plugins/langalpha_deliverables/skills/chart-layout/SKILL.md) links to the schema, panel API and revision flow. To restore an earlier version, choose **Edit layout**, then **Load revision** for the version you want. Saving creates a new revision. The last ten revisions and their accepted preview links are retained. Each user can keep 50 layouts and 50 previews.
 
 The page requests daily bars for only the selected and pinned symbols used by the layout. It checks recent sessions once a minute while visible and loads earlier years as you pan left. Charts keep each symbol’s sessions and leave gaps on missing dates. Only pair studies use shared dates. A price pane can include moving averages and a drawing program. RSI runs in its own pane. The single chart keeps its manual drawing and annotation tools.
 
@@ -35,7 +35,7 @@ node --test model.test.mjs
 
 ## Offline viewer commands
 
-The example command accepts the same JSON as the viewer. The working directory can be anywhere when passing the absolute path to `layouts.mjs`. Each command below uses a local prototype library, separate from the demo.
+The example command accepts the same JSON as the viewer. Run the examples from this folder. From another directory, pass absolute paths to both `layouts.mjs` and the input JSON file. Relative paths start in your working directory. Each command below uses a local prototype library, separate from the demo.
 
 ```sh
 node layouts.mjs preview pairs.json
@@ -60,7 +60,7 @@ node layouts.mjs publish regime.json --stack
 
 Open `/.local/market-test/market-view.html` on the local frontend, or `/.local/market-test/demo.html` for the editor walkthrough. These pages need the Vite server. Each page load fetches daily bars for the seven US tickers through the app's bar loader. Replay starts at the newest common session. Missing data or fewer than 230 common sessions stops rendering. There is no intraday streaming. Keep passing `--stack` when publishing revisions.
 
-For a sandbox test, copy this example folder and `web/src/packs/finance/marketLayouts/model.mjs` to the agent's computer, preserving their relative paths. Have the agent run the publish command there. Transfer the JSON from `node layouts.mjs get "Market regime"` to the development machine and publish it with the local CLI and `--stack`. Only transfer the data. The local viewer supplies its own executable code.
+For a sandbox test, copy this example folder and `web/src/packs/finance/marketLayouts/model.mjs` to the agent's computer, preserving their relative paths. Have the agent run the publish command there. Transfer the JSON from `node layouts.mjs get "Market regime"` to the development machine as `transferred.json`. Run `node layouts.mjs update transferred.json --stack` there to revise the copy you published above. Only transfer the data. The local viewer supplies its own executable code.
 
 ## Offline layout contract
 

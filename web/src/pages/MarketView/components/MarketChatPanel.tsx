@@ -77,12 +77,6 @@ function bannerStyle(background: string): React.CSSProperties {
   };
 }
 
-/** Slash-command shapes emitted by ChatInput (skill/subagent pills, action verbs). */
-interface SlashCommandLike {
-  type: string;
-  name: string;
-  skillName?: string;
-}
 interface ActionCommandLike {
   name: string;
   type?: string;
@@ -448,7 +442,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     watch: chat.watchCommentSends,
     sendToChat: (artifactComments) => whenTaken((onTaken) => {
       const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
-      return handleSendMessage('', [market.skill], null, {
+      return handleSendMessage('', market.contexts, null, {
         ...readComposerOptions(),
         artifactComments,
         onTaken,
@@ -465,20 +459,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // Send: shape attachments + chart screenshot like ChatAgent does.
   const handleSend = useCallback(
     ({ message, files, commands, modelOptions }: ComposerSend) => {
-      const slashCommands = commands as SlashCommandLike[];
-      const send = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
-      const contexts: Record<string, unknown>[] = [send.skill];
-
-      // Skill contexts from typed slash commands (mirrors ChatView). Skip a
-      // second chart-annotation context — it's always injected above.
-      for (const cmd of slashCommands) {
-        if (cmd.type === 'skill' && cmd.skillName && cmd.skillName !== 'chart-annotation') {
-          contexts.push({ type: 'skills', name: cmd.skillName });
-        } else if (cmd.type === 'subagent') {
-          contexts.push({ type: 'directive', content: 'User wishes you to complete this task using subagents.' });
-        }
-      }
-
+      const send = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.(), commands);
+      const { contexts } = send;
       const metaItems: AttachmentMeta[] = [];
 
       if (chartImage) {
@@ -595,7 +577,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // skill and views; a new chat opens in the panel, as its "new chat" does.
   const sendFromWidget = (text: string, parts: WidgetSendParts, options: SendOptions) => {
     const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
-    return handleSendMessage(text, [market.skill, ...parts.contexts], null, {
+    return handleSendMessage(text, [...market.contexts, ...parts.contexts], null, {
       ...options, ...parts.options, ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
     });
   };

@@ -16,8 +16,7 @@ from src.server.utils import api
 
 ROOT = Path(__file__).resolve().parents[4]
 GUIDE = (
-    ROOT
-    / "plugins/langalpha_deliverables/skills/chart-annotation/references/layouts.md"
+    ROOT / "plugins/langalpha_deliverables/skills/chart-layout/references/layouts.md"
 )
 EXAMPLE = json.loads(GUIDE.read_text().split("```json\n")[1].split("```")[0])
 
