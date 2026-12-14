@@ -64,15 +64,16 @@ registerAuthReset(() => {
  */
 export const watchlistItemsQuery = queryOptions({
   queryKey: ['watchlistData'],
-  queryFn: async (): Promise<WatchlistItemsData> => {
+  queryFn: async ({ client }): Promise<WatchlistItemsData> => {
     const speculativeId = readLastWatchlistId();
     const speculative = speculativeId
       ? (listWatchlistItems(speculativeId) as Promise<{ items?: WatchlistItem[] }>).catch(() => null)
       : null;
 
-    const { watchlists } = await listWatchlists() as { watchlists?: Array<{ watchlist_id: string; [key: string]: unknown }> };
-    const firstWatchlist = watchlists?.[0];
-    const watchlistId = firstWatchlist?.watchlist_id || 'default';
+    // Recheck the first list on each membership refresh. A save during
+    // startup shares this request without waiting for the items.
+    const [first] = await client.fetchQuery({ ...watchlistsQuery(), staleTime: 0 });
+    const watchlistId = first?.id || 'default';
     storeLastWatchlistId(watchlistId);
 
     let items: WatchlistItem[] | undefined;

@@ -15,22 +15,13 @@ vi.mock('../../utils/api', () => ({
   updatePortfolioHolding: vi.fn(),
 }));
 
-// Quotes flow through the shared quote layer, whose batcher hits the snapshot
-// primitives in lib/quotes — mock those (not getStockPrices) to feed useQuotes.
-vi.mock('@/lib/quotes/snapshotApi', () => {
-  const getSnapshotStocks = vi.fn();
-  const getSnapshotIndexes = vi.fn();
-  // The batcher reads the throwing primitive; route it to the two mocks.
-  const fetchSnapshotBatch = (kind: 'stocks' | 'indexes', symbols: string[]) =>
-    (kind === 'stocks' ? getSnapshotStocks : getSnapshotIndexes)(symbols);
-  return { getSnapshotStocks, getSnapshotIndexes, fetchSnapshotBatch };
-});
+vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: vi.fn() }));
 
 import { getPortfolio } from '../../utils/api';
-import { getSnapshotStocks } from '@/lib/quotes/snapshotApi';
+import { fetchSnapshotBatch } from '@/lib/quotes/snapshotApi';
 
 const mockGetPortfolio = getPortfolio as Mock;
-const mockGetSnapshotStocks = getSnapshotStocks as Mock;
+const mockFetchSnapshotBatch = fetchSnapshotBatch as Mock;
 
 describe('usePortfolioData', () => {
   beforeEach(() => {
@@ -56,9 +47,9 @@ describe('usePortfolioData', () => {
         },
       ],
     });
-    // Raw snapshot rows — the quote layer's batcher hits getSnapshotStocks and
+    // Raw snapshot rows — the quote layer's batcher hits fetchSnapshotBatch and
     // adapts rows via snapshotToStockPrice. MSFT is absent (dropped upstream).
-    mockGetSnapshotStocks.mockResolvedValue({
+    mockFetchSnapshotBatch.mockResolvedValue({
       snapshots: [
         { symbol: 'AAPL', price: 12, change: 0.5, change_percent: 1.5 },
       ],
@@ -95,7 +86,7 @@ describe('usePortfolioData', () => {
         { user_portfolio_id: '2', symbol: 'VOD.L', quantity: 100, average_cost: 1 },
       ],
     });
-    mockGetSnapshotStocks.mockResolvedValue({
+    mockFetchSnapshotBatch.mockResolvedValue({
       snapshots: [
         { symbol: '510300.SH', price: 4.092, change: 0.012, change_percent: 0.29, currency: 'CNY', asset_class: 'fund' },
         { symbol: 'VOD.L', price: 1.172, change: 0.0035, change_percent: 0.3, currency: 'GBP', asset_class: 'stock' },
@@ -113,7 +104,7 @@ describe('usePortfolioData', () => {
     mockGetPortfolio.mockResolvedValue({
       holdings: [{ user_portfolio_id: '1', symbol: '0700.HK', quantity: 100, average_cost: 50, currency: 'USD' }],
     });
-    mockGetSnapshotStocks.mockResolvedValue({
+    mockFetchSnapshotBatch.mockResolvedValue({
       snapshots: [{ symbol: '0700.HK', price: 401.4, change: 4.2, change_percent: 1.06, currency: 'HKD' }],
     });
 

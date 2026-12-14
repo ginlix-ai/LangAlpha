@@ -144,6 +144,31 @@ test.beforeEach(async ({ page }) => {
   await suppressOnboarding(page);
 });
 
+for (const width of [390, 1280]) {
+  test(`navigation removes dashboard actions while the next section loads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockAPI(page, dashboardOverrides());
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    // Hold the lazy page module on the dev server or its production chunk.
+    await page.route(/\/MarketView\/MarketView\.tsx(\?|$)|\/assets\/MarketView-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto('/dashboard');
+      const add = page.getByRole('button', { name: 'Add Symbol', exact: true });
+      await expect(add).toBeVisible({ timeout: 15000 });
+      await page.getByRole('button', { name: 'Market View', exact: true }).click();
+      await expect(page.locator('.page-loading--pane')).toBeVisible();
+      await expect(add).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.locator('.page-loading--pane')).toHaveCount(0);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Market Indices & News
 // ---------------------------------------------------------------------------
@@ -320,23 +345,12 @@ test.describe('Watchlist CRUD', () => {
   });
 
   test('add watchlist item', async ({ page }) => {
-    let addCaptured = null;
-
     await mockAPI(page, dashboardOverrides({
-      'POST /users/me/watchlists/*/items': (route) => {
-        const req = route.request();
-        addCaptured = req.postDataJSON();
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            watchlist_item_id: 'wi-new',
-            symbol: addCaptured?.symbol || 'AAPL',
-            name: 'Apple Inc.',
-          }),
-        });
+      'POST /users/me/watchlists/*/items': {
+        watchlist_item_id: 'wi-new',
+        symbol: 'AAPL',
+        name: 'Apple Inc.',
       },
-      // After add, the refetch of watchlist items returns the new item
       'GET /users/me/watchlists/*/items': {
         items: [],
         total: 0,
@@ -379,15 +393,31 @@ test.describe('Watchlist CRUD', () => {
       .first()
       .click();
 
-    // On page 2 now: click "Add to Watchlist" and wait for the POST to complete
-    await Promise.all([
+    await expect(dialog.getByText('$180.00')).toBeVisible();
+    await dialog.getByLabel('Notes').fill('Earnings');
+    await dialog.getByLabel('Above').fill('200');
+    await dialog.getByLabel('Below').fill('150');
+
+    // Switching between the desktop dialog and phone sheet must preserve the draft.
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog).toHaveAttribute('data-sheet', '');
+    await expect(dialog.getByLabel('Notes')).toHaveValue('Earnings');
+    await page.setViewportSize(desktop);
+    await expect(dialog).not.toHaveAttribute('data-sheet', '');
+
+    const [response] = await Promise.all([
       page.waitForResponse((r) => r.url().includes('/watchlists/') && r.request().method() === 'POST'),
-      page.getByRole('button', { name: 'Add to Watchlist' }).click(),
+      dialog.getByRole('button', { name: 'Add to Watchlist' }).click(),
     ]);
 
-    // Verify the POST was made with the correct symbol
-    expect(addCaptured).toBeTruthy();
-    expect(addCaptured.symbol).toBe('AAPL');
+    expect(new URL(response.url()).pathname).toBe('/api/v1/users/me/watchlists/wl-1/items');
+    expect(response.request().postDataJSON()).toMatchObject({
+      symbol: 'AAPL',
+      notes: 'Earnings',
+      alert_settings: { price_above: 200, price_below: 150 },
+    });
+    await expect(dialog).toBeHidden();
   });
 
   test('delete watchlist item', async ({ page }) => {
@@ -584,8 +614,8 @@ test.describe('Portfolio CRUD', () => {
     // Verify the POST payload
     expect(addCaptured).toBeTruthy();
     expect(addCaptured.symbol).toBe('AAPL');
-    expect(addCaptured.quantity).toBe('25');
-    expect(addCaptured.average_cost).toBe('150');
+    expect(addCaptured.quantity).toBe(25);
+    expect(addCaptured.average_cost).toBe(150);
   });
 
   test('edit portfolio holding', async ({ page }) => {

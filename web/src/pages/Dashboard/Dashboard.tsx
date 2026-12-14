@@ -426,15 +426,14 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
       </Dialog>
 
       <AddWatchlistItemDialog
-        open={watchlist.modalOpen}
-        onClose={() => watchlist.setModalOpen(false)}
-        onAdd={watchlist.handleAdd as (...args: unknown[]) => void}
-        watchlistId={watchlist.currentWatchlistId ?? undefined}
+        open={modals.addDialog === 'watchlist'}
+        onClose={modals.closeAddDialog}
+        onAdd={watchlist.handleAdd}
       />
       <AddPortfolioHoldingDialog
-        open={portfolio.modalOpen}
-        onClose={() => portfolio.setModalOpen(false)}
-        onAdd={portfolio.handleAdd as (...args: unknown[]) => void}
+        open={modals.addDialog === 'portfolio'}
+        onClose={modals.closeAddDialog}
+        onAdd={portfolio.handleAdd}
       />
     </div>
   );

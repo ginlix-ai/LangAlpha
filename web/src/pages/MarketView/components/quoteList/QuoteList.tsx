@@ -169,10 +169,9 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
           key={q.tab}
           tab={q.tab}
           watching={watchlist.rows.map((r) => r.symbol)}
-          addToWatchlist={(hit) => watchlist.handleAdd(
-            { symbol: hit.symbol, instrument_type: 'stock', exchange: hit.exchangeShortName || '', name: hit.name || '' },
-            watchlist.currentWatchlistId,
-          )}
+          addToWatchlist={(hit) => watchlist.handleAdd({
+            symbol: hit.symbol, instrument_type: 'stock', exchange: hit.exchangeShortName || '', name: hit.name || '',
+          })}
           addHolding={portfolio.handleAdd}
           onAdded={(symbol) => {
             setFresh(symbol);

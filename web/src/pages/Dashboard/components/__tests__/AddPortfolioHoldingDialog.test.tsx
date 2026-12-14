@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StockSearchHit } from '@/lib/marketUtils';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '../../../../test/utils';
 import AddPortfolioHoldingDialog from '../AddPortfolioHoldingDialog';
 
@@ -12,6 +12,64 @@ vi.mock('@/hooks/useSymbolSearch', () => ({
 describe('AddPortfolioHoldingDialog', () => {
   beforeEach(() => {
     hits = [{ symbol: 'VOD.L', name: 'Vodafone Group Plc', currency: 'GBp', exchangeShortName: 'LSE' }];
+  });
+
+  it('blocks a second save while pending and permits a retry with the same values', async () => {
+    let finish!: (saved: boolean) => void;
+    const onAdd = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const onClose = vi.fn();
+    renderWithProviders(<AddPortfolioHoldingDialog open onAdd={onAdd} onClose={onClose} />);
+    fireEvent.click(await screen.findByText('VOD.L'));
+    const [quantity, cost] = screen.getAllByRole('spinbutton');
+    fireEvent.change(quantity, { target: { value: '1000' } });
+    fireEvent.change(cost, { target: { value: '1.10' } });
+    const add = screen.getByRole('button', { name: 'Add to Portfolio' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(add).toBeDisabled();
+    expect(quantity).toBeDisabled();
+    expect(cost).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+
+    await act(async () => finish(false));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(add).toBeEnabled();
+    expect(quantity).toBeEnabled();
+    expect(cost).toBeEnabled();
+    fireEvent.click(add);
+    expect(onAdd).toHaveBeenCalledTimes(2);
+    expect(onAdd).toHaveBeenLastCalledWith(expect.objectContaining({ quantity: 1000, average_cost: 1.1 }));
+    await act(async () => finish(true));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a new draft alone when an earlier save for the same symbol succeeds', async () => {
+    let finish!: (saved: boolean) => void;
+    const onAdd = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    const onClose = vi.fn();
+    renderWithProviders(<AddPortfolioHoldingDialog open onAdd={onAdd} onClose={onClose} />);
+    fireEvent.click(await screen.findByText('VOD.L'));
+    const [quantity, cost] = screen.getAllByRole('spinbutton');
+    fireEvent.change(quantity, { target: { value: '2.5' } });
+    fireEvent.change(cost, { target: { value: '1.25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Portfolio' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByText('VOD.L'));
+    const [nextQuantity, nextCost] = screen.getAllByRole('spinbutton');
+    expect(nextCost).toHaveValue(null);
+    expect(nextQuantity).toBeEnabled();
+    fireEvent.change(nextQuantity, { target: { value: '50' } });
+    fireEvent.change(nextCost, { target: { value: '1.25' } });
+    const add = screen.getByRole('button', { name: 'Add to Portfolio' });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish(true));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(nextQuantity).toHaveValue(50);
+    expect(add).toBeEnabled();
   });
 
   it('enters a London cost in pounds, the unit the app quotes it in, though search names pence', async () => {
@@ -26,7 +84,7 @@ describe('AddPortfolioHoldingDialog', () => {
     fireEvent.change(cost, { target: { value: '1.10' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add to Portfolio' }));
 
-    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'VOD.L', average_cost: '1.1', currency: 'GBP' }));
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'VOD.L', average_cost: 1.1, currency: 'GBP' }));
   });
 
   it('keeps the dollars of a London line that trades in dollars', async () => {

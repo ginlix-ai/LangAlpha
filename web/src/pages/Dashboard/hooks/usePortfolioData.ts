@@ -71,7 +71,6 @@ export function usePortfolioData() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [modalOpen, setModalOpen] = useState(false);
   const [editRow, setEditRow] = useState<PortfolioRow | null>(null);
   const [editForm, setEditForm] = useState<PortfolioEditForm>({ quantity: '', averageCost: '', notes: '' });
 
@@ -139,7 +138,6 @@ export function usePortfolioData() {
     async (payload: PortfolioHoldingPayload): Promise<boolean> => {
       try {
         await addPortfolioHolding(payload);
-        setModalOpen(false);
         queryClient.invalidateQueries({ queryKey: ['portfolioData'] });
 
         toast({
@@ -250,8 +248,6 @@ export function usePortfolioData() {
     /** The holdings arrived, as opposed to a read that failed or never ran. */
     loaded,
     hasRealHoldings,
-    modalOpen,
-    setModalOpen,
     editRow,
     editForm,
     setEditForm,

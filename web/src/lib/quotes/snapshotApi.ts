@@ -1,13 +1,3 @@
-/**
- * Batch snapshot API primitives for the quote layer.
- *
- * Live in lib/quotes so nothing in lib/ imports a page — `quoteBatcher` calls
- * these directly and Dashboard/utils/api re-exports them for back-compat. Both
- * hit the shared API client and return the raw batch envelope
- * (`snapshots | results | data`), swallowing network errors to `{}`. The
- * batcher reads `fetchSnapshotBatch` instead, which throws: a refresh that
- * failed must not land in the cache as one that answered.
- */
 import { api } from '@/api/client';
 import { INDEX_SYMBOLS } from '@/lib/indices';
 import { normalizeIndexKey } from '@/lib/marketUtils';
@@ -33,20 +23,6 @@ export async function getSnapshotIndexes(symbols: readonly string[] = INDEX_SYMB
   } catch (e: unknown) {
     const err = e as { message?: string };
     console.error('[API] getSnapshotIndexes failed:', err?.message);
-    return {};
-  }
-}
-
-/**
- * GET /api/v1/market-data/snapshots/stocks?symbols=AAPL,TSLA,...
- * Batch snapshot for stock symbols (trimmed, uppercased).
- */
-export async function getSnapshotStocks(symbols: string[]): Promise<SnapshotResponse> {
-  try {
-    return await fetchSnapshotBatch('stocks', [...(symbols || [])].map((s) => String(s).trim().toUpperCase()).filter(Boolean));
-  } catch (e: unknown) {
-    const err = e as { message?: string };
-    console.error('[API] getSnapshotStocks failed:', err?.message);
     return {};
   }
 }
