@@ -58,6 +58,7 @@ function DialogContent({
   className,
   children,
   variant = 'default',
+  closeDisabled = false,
   onFocusCapture,
   onCloseAutoFocus,
   ref,
@@ -67,6 +68,9 @@ function DialogContent({
   /** 'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered.
    *  'command' = pinned near the top on every screen, with no close button: Escape closes it. */
   variant?: 'default' | 'centered' | 'command';
+  /** Disable the close button and swipe while the owner refuses dismissal.
+   * A completed swipe would otherwise leave the still-open sheet offscreen. */
+  closeDisabled?: boolean;
   /** The backdrop, for a dialog that animates it itself. */
   overlayRef?: React.Ref<HTMLDivElement>;
 }) {
@@ -161,14 +165,16 @@ function DialogContent({
           {/* Hidden close button for swipe dismiss */}
           <DialogPrimitive.Close ref={closeRef} className="hidden" aria-hidden />
           {/* Content renders only while open, so this loads on first open. */}
-          <React.Suspense fallback={null}>
-            <DialogSwipe
-              container={containerNode}
-              content={contentNode}
-              handle={handleNode}
-              onDismiss={dismiss}
-            />
-          </React.Suspense>
+          {!closeDisabled && (
+            <React.Suspense fallback={null}>
+              <DialogSwipe
+                container={containerNode}
+                content={contentNode}
+                handle={handleNode}
+                onDismiss={dismiss}
+              />
+            </React.Suspense>
+          )}
         </DialogPrimitive.Content>
       </DialogPortal>
     );
@@ -191,7 +197,7 @@ function DialogContent({
         {...props}>
         {children}
         <ModalOverlay />
-        {variant !== 'command' && <DialogPrimitive.Close
+        {variant !== 'command' && <DialogPrimitive.Close disabled={closeDisabled}
           className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
           <X className="h-4 w-4" />
           <span className="sr-only">{t('common.close')}</span>

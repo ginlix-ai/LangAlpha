@@ -328,6 +328,7 @@
     "loadingWorkspaces": "Loading workspaces...",
     "backToThreads": "Back to threads",
     "updated": "Updated {{time}}",
+    "createAndSelect": "Create and select",
     "createNewWorkspace": "Create New Workspace",
     "workspaceName": "Workspace Name",
     "enterWorkspaceName": "Enter workspace name",
