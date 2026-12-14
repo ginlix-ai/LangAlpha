@@ -365,6 +365,18 @@ class TestRangeWalk:
         return get_mock, _client_with_mocked_http(get_mock)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("start", "calls"), [("2016-01-01", 41), ("1996-01-01", 122)])
+    async def test_long_treasury_range_is_complete_and_cached(self, start, calls):
+        get_mock, client = self._client(lambda p: [{"date": p["to"]}, {"date": p["from"]}])
+        try:
+            rates = await client.get_treasury_rates(start, "2025-12-31")
+            assert not rates.truncated and rates[-1]["date"] == start
+            assert await client.get_treasury_rates(start, "2025-12-31") == rates
+            assert get_mock.await_count == calls
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
     async def test_earnings_are_read_in_fortnights_oldest_first_and_a_row_read_twice_is_kept_once(
         self, monkeypatch
     ):
@@ -415,14 +427,15 @@ class TestRangeWalk:
 
         get_mock, client = self._client(lambda p: [{"date": p["to"]}, {"date": p["from"]}])
         try:
-            rates = await client.get_treasury_rates("2020-01-01", "2026-10-16")
+            rates = await client.get_treasury_rates("1980-01-01", "2026-10-16")
             # A calendar is read for its nearest dates, so it keeps its start.
             events = await client.get_economic_calendar("2020-01-01", "2026-10-16")
         finally:
             await client.close()
 
-        assert get_mock.await_count == 2 * walk.RANGE_MAX_CALLS
+        assert get_mock.await_count == walk.TREASURY_MAX_WINDOWS + walk.RANGE_MAX_CALLS
         assert rates.truncated and rates[0]["date"] == "2026-10-16"
+        assert rates[-1]["date"] == "1995-04-03"
         dates = [r["date"] for r in events]
         assert events.truncated and dates == sorted(dates) and dates[0] == "2020-01-01"
 
@@ -469,7 +482,7 @@ class TestRangeWalk:
             # The newest window answers and the next is refused: ``truncated``
             # means a size cap, so the read fails rather than coming back cut.
             with pytest.raises(FMPRequestError):
-                await client.get_treasury_rates("2026-01-01", "2026-10-16")
+                await client.get_treasury_rates("2026-07-01", "2026-10-16")
         finally:
             await client.close()
 

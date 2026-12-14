@@ -774,21 +774,21 @@
   },
   "mcp:macro:get_treasury_rates": {
     "doc_lines": [
-      "Fetch US Treasury rates across the yield curve (1M to 30Y): the risk-free",
-      "rate for DCF/WACC (typically 10Y), the curve shape, or rate trends.",
-      "",
-      "Reads about two years at most.",
+      "US Treasury yields for a risk-free rate or yield curve.",
+      "Up to 128 windows of 90 days, four at a time. One request per uncached",
+      "window, up to nine attempts including transient errors and 429 retries.",
       "",
       "Args:",
-      "    from_date: Start date \"YYYY-MM-DD\" (default: recent data).",
-      "    to_date: End date \"YYYY-MM-DD\" (default: today).",
+      "    from_date: Inclusive YYYY-MM-DD (default recent rates).",
+      "    to_date: Inclusive YYYY-MM-DD (default today).",
       "",
       "Returns:",
-      "    dict: {count, data, source, data_type, from_date, to_date, truncated?}.",
-      "    data: list of daily {date, month1, month2, month3, month6, year1, year2,",
-      "    year3, year5, year7, year10, year20, year30}, newest first; rates in",
-      "    percent (4.5 = 4.5%); date \"YYYY-MM-DD\". truncated: true if a size cap",
-      "    cut the oldest rows. On error: {error: <code>, detail}."
+      "    dict: {count, data, source, data_type, from_date, to_date}. Daily",
+      "    {date, month1, month2, month3, month6, year1, year2, year3, year5, year7,",
+      "    year10, year20, year30}, newest first, YYYY-MM-DD, percent (4.5 = 4.5%).",
+      "    truncated means the newest 11,520 days fit. timed_out means the 100s",
+      "    budget kept fewer windows. For either, keep from_date and repeat with",
+      "    to_date=next_to_date. On error: {error, detail}."
     ],
     "params": [
       "from_date",

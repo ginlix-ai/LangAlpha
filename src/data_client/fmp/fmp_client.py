@@ -959,7 +959,7 @@ class FMPClient:
         """
         if from_date and to_date:
             return await self._range(
-                "economic-calendar", from_date, to_date, from_start=True
+                "economic-calendar", from_date, to_date
             )
         params: Dict[str, Any] = {}
         if from_date:
@@ -978,7 +978,7 @@ class FMPClient:
         """
         if from_date:
             to_date = to_date or _today_utc().isoformat()
-            return await self._range("treasury-rates", from_date, to_date)
+            return await walk.read_rates(self._make_request, from_date, to_date)
         params: Dict[str, Any] = {}
         if to_date:
             params["to"] = to_date
@@ -1001,7 +1001,6 @@ class FMPClient:
                 to_date,
                 page_rows=walk.EARNINGS_PAGE_ROWS,
                 window_days=walk.EARNINGS_WINDOW_DAYS,
-                from_start=True,
             )
         params: Dict[str, Any] = {}
         if from_date:
