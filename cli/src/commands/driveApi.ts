@@ -16,6 +16,13 @@ export interface Who {
   user_name?: string | null;
   agent?: string | null;
   thread_id?: string | null;
+  /** The thread's handle, which `la threads` commands take for its id. */
+  thread_handle?: string | null;
+}
+
+/** The thread ``who`` acted from, by its handle where it has one. */
+export function threadOf(who: Who | null | undefined): string | null | undefined {
+  return who?.thread_handle ?? who?.thread_id;
 }
 
 export interface Memo {

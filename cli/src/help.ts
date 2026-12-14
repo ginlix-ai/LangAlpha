@@ -27,7 +27,7 @@ Usage: ${CLI_NAME} <command> [options]          ${CLI_NAME} <command> --help sho
 
 ${groups.join("\n\n")}
 
-  WS is a workspace id, its exact name, or "home".
+  WS is a workspace id, its exact name, or "home". A thread's id may be its handle.
 
 Options:
 ${flagList(GLOBAL)}

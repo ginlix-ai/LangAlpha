@@ -166,6 +166,8 @@ langalpha vault delete <name>
 langalpha models list
 ```
 
+A thread's `<id>` may be its handle (`nvda-margins-4821`, the one `threads list` shows).
+
 `vault` is the user's encrypted store of secrets. `vault request` asks the user to type
 the value into a dialog in the app and waits; the value goes straight to the vault, so it
 never passes through the command, its output or the agent. Read it afterwards in code with
