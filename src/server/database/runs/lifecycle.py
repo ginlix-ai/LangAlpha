@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database import conversation as qr_db
+from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
 from src.server.database import thread_transcripts as tt_db
 from src.server.database.runs import subagent_repair
@@ -56,7 +57,7 @@ from src.server.database.conversation.shared_thread_reads import (
 )
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
-from src.server.database.runs.hook_jobs import SHARED_ORG_META, is_unchanged_quiet
+from src.server.database.runs.hook_jobs import SHARED_ORG_META, is_news_to_nobody
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -646,8 +647,10 @@ class _AlreadyTerminal(Exception):
 async def _keep_seen_over_quiet(
     conn, thread_id: str, run_seq: Optional[int]
 ) -> Optional[int]:
-    """Carry the thread's seen pointer over a quiet check that changed nothing,
-    and return where it now stands, or None when it stayed.
+    """Carry the thread's seen pointer over a settle that is news to nobody
+    (``is_news_to_nobody``): a quiet check that changed nothing, or a bot's
+    server-posted turn that posted nothing. Return where the pointer now
+    stands, or None when it stayed.
 
     Every settled run past the pointer marks the thread unseen, so without
     this each quiet check of a series would badge it. Only a thread the user
@@ -825,7 +828,7 @@ async def finalize_run(
                     )
 
                 seen_run_seq = None
-                if final_status == "completed" and is_unchanged_quiet(run_meta):
+                if final_status == "completed" and is_news_to_nobody(run_meta):
                     if run_meta.get(SHARED_ORG_META):
                         # A shared thread's seen pointer is each member's.
                         if run_row["run_seq"] is not None:
@@ -1055,16 +1058,18 @@ async def get_run(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_run_replay_facts(run_id: str) -> Optional[Dict[str, Any]]:
+async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status, metadata and replay facts: what its ``run_end`` reads
+    off the row the finalize wrote, in one read."""
     async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT replay_facts FROM conversation_responses "
+                "SELECT status, metadata, replay_facts FROM conversation_responses "
                 "WHERE conversation_response_id = %s",
                 (run_id,),
             )
             row = await cur.fetchone()
-            return row[0] if row else None
+            return dict(row) if row else None
 
 
 async def cancel_requested_runs(run_ids: list[str]) -> set[str]:
@@ -1484,8 +1489,10 @@ async def get_latest_attempts_for_threads(
                         )
                     ) AS last_activity_at,
                     NULLIF(ct.title, '') AS title,
-                    w.name AS workspace_name
+                    w.name AS workspace_name,
+                    h.handle
                 {_OWNED_RUNS_FROM}
+                {current_handle_join("h", "ct")}
                 WHERE cr.conversation_thread_id = ANY(%s)
                   AND w.user_id = %s
                 ORDER BY cr.conversation_thread_id, cr.run_seq DESC

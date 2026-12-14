@@ -30,6 +30,7 @@ from src.server.models.conversation import (
     ThreadCreateRequest,
     ThreadCreateResponse,
 )
+from src.server.services.thread_handles import issue_new
 from src.server.services.thread_title import schedule_title_generation
 from src.server.dependencies.principal import (
     SHARED_WORKSPACE_REFUSAL,
@@ -163,6 +164,9 @@ async def create_thread_endpoint(
         expected_title=title_stamp,
         timezone=request.timezone,
     )
+    if named_title is not None:
+        # No title call will name it, so its handle comes from its title now.
+        await issue_new(thread_id, named_title)
 
     payload = ThreadCreateResponse(
         thread_id=thread_id,

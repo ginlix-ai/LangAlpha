@@ -33,6 +33,7 @@ from src.server.database.agent_messages import (
     read_thread,
 )
 from src.server.models.chat import AgentMessageReport, AutomationStoppedReport
+from src.server.services.thread_handles import shown_one
 from src.server.services.report_back.notify_turn import (
     NotOwed,
     ReportPipeline,
@@ -73,8 +74,10 @@ def sender_words(report: AgentMessageReport) -> str:
     return where
 
 
-def agent_message_text(report: AgentMessageReport) -> str:
-    sender = report.thread_id
+def agent_message_text(report: AgentMessageReport, sender: str | None = None) -> str:
+    """``sender`` is how the sending thread is shown to the reader
+    (``thread_handles.shown``); its id when not given."""
+    sender = sender or report.thread_id
     return (
         "<system>\n"
         f"Message from another agent, in thread {sender} ({sender_words(report)}). "
@@ -112,6 +115,8 @@ class OwedNotice:
     report: AgentMessageReport | AutomationStoppedReport
     user_id: str
     workspace_id: str
+    #: The sending thread as the reader is told it: its handle.
+    sender: str | None = None
 
     @property
     def report_source(self) -> dict:
@@ -121,7 +126,7 @@ class OwedNotice:
         # ``steered`` is the ``Owed`` protocol's: the text is the same either
         # way, since a message reads the same mid-turn as in a turn of its own.
         if isinstance(self.report, AgentMessageReport):
-            return agent_message_text(self.report)
+            return agent_message_text(self.report, self.sender)
         return automation_stopped_text(self.report)
 
 
@@ -160,7 +165,12 @@ async def agent_message_verdict(job: Mapping[str, Any]) -> OwedNotice | NotOwed:
     thread = await _receiver(job)
     if isinstance(thread, NotOwed):
         return thread
-    return OwedNotice(report, str(thread["user_id"]), str(thread["workspace_id"]))
+    return OwedNotice(
+        report,
+        str(thread["user_id"]),
+        str(thread["workspace_id"]),
+        sender=await shown_one(report.thread_id),
+    )
 
 
 async def automation_stopped_verdict(job: Mapping[str, Any]) -> OwedNotice | NotOwed:

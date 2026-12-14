@@ -19,7 +19,12 @@ vi.mock('../useServerSearch', () => ({
   useSearchPreview: () => ({ preview, loading: false, failure: null }),
 }));
 vi.mock('../useVerbs', () => ({
-  useNames: () => ({ workspaceName: (_id: string, given = '') => given, isHome: () => false, when: () => 'today' }),
+  useNames: () => ({
+    workspaceName: (_id: string, given = '') => given,
+    isHome: () => false,
+    when: () => 'today',
+    botName: (id: string) => (id === 'b1' ? 'Scout' : undefined),
+  }),
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 
@@ -155,5 +160,26 @@ describe('PreviewMarkdown', () => {
     expect(container.querySelector('.command-palette-pane-alt')).toHaveTextContent('margin chart');
     expect(container.querySelector('.command-palette-pane-alt mark')).toHaveTextContent('margin');
     expect(container.querySelectorAll('.command-palette-pane-alt')).toHaveLength(1);
+  });
+});
+
+// Last: the Markdown body has loaded by now, which the tests above must not see.
+describe("the preview pane's names", () => {
+  it("names a bot's conversation as the rows do: Bot for its place, the bot for its replies", () => {
+    const { container, unmount } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'thread', threadId: 't1', conversationOf: 'b1' }} words={[]} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('.command-palette-pane-meta')).toHaveTextContent('Bot · today');
+    expect(container.querySelector('[data-side="agent"] .command-palette-pane-kicker')).toHaveTextContent('Scout');
+    unmount();
+    const other = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'thread', threadId: 't1' }} words={[]} />
+      </MemoryRouter>,
+    );
+    expect(other.container.querySelector('.command-palette-pane-meta')).toHaveTextContent('Semis · today');
+    expect(other.container.querySelector('[data-side="agent"] .command-palette-pane-kicker')).toHaveTextContent('Analyst');
   });
 });

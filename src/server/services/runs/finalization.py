@@ -24,13 +24,18 @@ from src.server.contracts.status import (
     RESTART_REASON_META,
     bills_subagents,
     classify_interrupts,
+    drew_nothing,
     run_end_stopper,
 )
-from src.server.database.runs.hook_jobs import IDLE_COMPACTION_META, WAKEUP_QUIET_META
+from src.server.database.runs.hook_jobs import (
+    IDLE_COMPACTION_META,
+    POSTED_NOTHING_META,
+    WAKEUP_QUIET_META,
+)
 from src.server.database.runs.lifecycle import (
     ProducerRecord,
     RunOutcome,
-    get_run_replay_facts,
+    get_run_settled,
 )
 from src.server.services.runs.stream_errors import (
     COMPUTER_UNREACHABLE,
@@ -202,11 +207,7 @@ async def assemble_finalize_artifacts(
     # nothing to relay.
     if interrupt_reason == INTERRUPT_REASON_CREDIT_PAUSE:
         persist_metadata["credit_pause_message"] = pause_message
-    # A wake turn the agent ended quietly, which the settle keeps the thread
-    # seen over when it changed nothing.
-    quiet = getattr(handler, "quiet", None)
-    if quiet is not None:
-        persist_metadata[WAKEUP_QUIET_META] = {"changed": quiet["changed"]}
+    persist_metadata.update(_silence(handler, status))
     # Whether the completed turn owes the idle compaction job: only for a
     # user who opted in, so no one else's turn writes or reads anything for it.
     agent_config = getattr(handler, "agent_config", None)
@@ -237,6 +238,31 @@ async def assemble_finalize_artifacts(
     )
 
 
+def _silence(handler, status: str) -> dict:
+    """The stamps that make a settled turn news to nobody, from the stream
+    handler's record. A turn that posted in its bot's conversation is news
+    whatever else it did, a quiet ending included. A settle with no handler
+    has no such record and announces the turn."""
+    if handler is None or getattr(handler, "posted", False):
+        return {}
+    stamps: dict = {}
+    # A wake turn the agent ended quietly, which the settle keeps the thread
+    # seen over when it changed nothing.
+    quiet = getattr(handler, "quiet", None)
+    if quiet is not None:
+        stamps[WAKEUP_QUIET_META] = {"changed": quiet["changed"]}
+    # A turn the server posted in a bot's conversation shows only what it
+    # posts, so one that completed posting nothing draws nothing. A quiet
+    # ending that changed the plan is shown, so it is not stamped.
+    if (
+        status == "completed"
+        and getattr(handler, "posted_nothing", False)
+        and (quiet is None or not quiet["changed"])
+    ):
+        stamps[POSTED_NOTHING_META] = True
+    return stamps
+
+
 async def _delivered_steering_inputs(key: tuple) -> list[str]:
     """The steers this run read, oldest first. Empty on a read fault: the
     archive is a record, and the run must still settle."""
@@ -264,18 +290,23 @@ async def _turn_images(key: tuple, metadata: dict, handler) -> dict[str, str]:
     }
 
 
-async def settled_images(run_id: str) -> dict[str, str]:
-    """The image URLs the finalize recorded on the run's row, for its
-    ``run_end``. Empty on a failed read, which costs the live view its
-    pinned images rather than the frame they ride on."""
+async def settled_run(run_id: str) -> tuple[dict[str, str], Optional[bool]]:
+    """What the finalize recorded on the run's row that its ``run_end``
+    carries: the image URLs, and whether the chat draws nothing of the run.
+    The verdict is ``_silence``'s stamp read back by ``drew_nothing``, as a
+    replay of the turn reads it, so the view the turn ended in and a reload
+    draw it alike. A failed read sends neither, which costs the live view its
+    pinned images and verdict rather than the frame they ride on."""
     from src.server.services.history.replay.facts import images_of
 
     try:
-        facts = await get_run_replay_facts(run_id)
+        row = await get_run_settled(run_id)
     except Exception:
-        logger.warning(f"[Finalize] images of run {run_id} unreadable", exc_info=True)
-        return {}
-    return images_of(facts)
+        logger.warning(f"[Finalize] settled row of run {run_id} unreadable", exc_info=True)
+        return {}, None
+    if row is None:
+        return {}, None
+    return images_of(row.get("replay_facts")), drew_nothing(row)
 
 
 async def _late_images(key: tuple, metadata: dict, handler) -> dict[str, str]:

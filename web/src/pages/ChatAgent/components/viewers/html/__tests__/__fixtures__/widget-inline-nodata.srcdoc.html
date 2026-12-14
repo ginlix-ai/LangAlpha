@@ -383,6 +383,20 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
         else if(v&&typeof v==='object'&&!Array.isArray(v))recolor(v,swap,depth+1);
       });
     }
+    function watchRatio(){
+      var mq;
+      try{mq=W.matchMedia('(resolution: '+W.devicePixelRatio+'dppx)');}catch(e){return;}
+      if(!mq||typeof mq.addEventListener!=='function')return;
+      mq.addEventListener('change',function(){
+        watchRatio();
+        var all=lib&&lib.instances||{};
+        Object.keys(all).forEach(function(k){try{
+          var c=all[k];
+          if(c.options&&c.options.responsive!==false){c.update('none');c.resize();}
+        }catch(e){}});
+      },{once:true});
+    }
+    watchRatio();
     W.addEventListener('themechange',function(){
       pal=null;
       try{

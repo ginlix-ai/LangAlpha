@@ -115,7 +115,7 @@ def _sends_for(config: RunnableConfig | None, target: str | None) -> str | None:
 # -- results ------------------------------------------------------------------
 
 
-def _result(status: str, code: str | None, message: str) -> str:
+def status_text(status: str, code: str | None, message: str) -> str:
     lines = [f"status: {status}"]
     if code:
         lines.append(f"code: {code}")
@@ -157,6 +157,14 @@ def send_artifact(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def text_too_long(text: str) -> str:
+    """The refusal of a message past ``MAX_TEXT_CHARS``, wherever it posts."""
+    return (
+        f"The text is {len(text)} characters; the limit is {MAX_TEXT_CHARS}. "
+        "Split it across messages."
+    )
+
+
 def _refusal(
     status: str, code: str | None, message: str, *, shown: str | None = None
 ) -> tuple[str, dict[str, Any]]:
@@ -168,7 +176,7 @@ def _refusal(
     artifact = send_artifact(
         {"status": status, "code": code, "message": shown or message}
     )
-    return _result(status, code, message), artifact
+    return status_text(status, code, message), artifact
 
 
 def send_result(data: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -233,8 +241,11 @@ def _age(epoch: Any) -> str | None:
     return f"{seconds // 86400}d ago"
 
 
-def format_targets_result(data: dict[str, Any]) -> str:
-    """The gateway's list of reachable addresses, as the model reads it."""
+def format_targets_result(data: dict[str, Any], *, here: bool = False) -> str:
+    """The gateway's list of reachable addresses, as the model reads it.
+    ``here`` is a web turn in a bot's own conversation, which ``send_message``
+    posts in with no target, where the gateway, which knows only the apps,
+    says the turn is in no conversation."""
     if _listing_failed(data):
         return (
             "The messaging service could not list the targets. "
@@ -246,6 +257,8 @@ def format_targets_result(data: dict[str, Any]) -> str:
         lines.append(
             f"This conversation: {current['address']}. Omit target to send here."
         )
+    elif here:
+        lines.append("This conversation: omit target to post here.")
     else:
         lines.append(
             "This turn is not in a messaging conversation, so every send needs a target."
@@ -483,7 +496,7 @@ async def _in_shared_workspace(turn: dict[str, Any]) -> bool:
         return True
 
 
-async def _send(
+async def send(
     *,
     text: str,
     files: list[str] | None,
@@ -511,12 +524,7 @@ async def _send(
             "failed", "invalid_request", "Nothing to send: pass text, files, or both."
         )
     if len(text) > MAX_TEXT_CHARS:
-        return _refusal(
-            "failed",
-            "invalid_request",
-            f"The text is {len(text)} characters; the limit is {MAX_TEXT_CHARS}. "
-            "Split it across messages.",
-        )
+        return _refusal("failed", "invalid_request", text_too_long(text))
     if len(paths) > MAX_FILES:
         return _refusal(
             "failed",
@@ -612,7 +620,7 @@ _REPLY_ARG = Annotated[
     "True to reply to the user's message that started this turn, where the app "
     "supports it. Applies only to the conversation this turn is in.",
 ]
-_NEW_THREAD_ARG = Annotated[
+NEW_THREAD_ARG = Annotated[
     bool,
     "True to start a new thread in that chat (a new topic on Telegram and Feishu) instead of "
     "continuing this conversation's thread there; it then becomes this conversation's "
@@ -631,10 +639,10 @@ async def _send_from_workspace(
     ] = None,
     target: _TARGET_ARG = None,
     reply: _REPLY_ARG = False,
-    new_thread: _NEW_THREAD_ARG = False,
+    new_thread: NEW_THREAD_ARG = False,
     tool_call_id: Annotated[str, InjectedToolCallId] = "",
 ) -> tuple[str, dict[str, Any]]:
-    return await _send(
+    return await send(
         text=text,
         files=files,
         target=target,
@@ -646,12 +654,12 @@ async def _send_from_workspace(
     )
 
 
-_FILES_FROM_HOME = (
+FILES_FROM_HOME = (
     f"Up to {MAX_FILES} file paths to attach: in Home, such as nvda_amd/digest.md, "
     "or inside the folder of the workspace named in workspace_id, such as "
     "dcf/report.md. Each file can be up to 20 MB, and a send's files hold 50 MB in all."
 )
-_FILES_ANYWHERE = (
+FILES_ANYWHERE = (
     f"Up to {MAX_FILES} file paths to attach: in Home, such as nvda_amd/digest.md, or "
     "inside the folder of the workspace named in workspace_id, such as dcf/report.md. "
     "A file on one of the user's computers goes as that computer's name, a colon and "
@@ -670,7 +678,7 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
         text: _TEXT_ARG,
         config: RunnableConfig,
         files: Annotated[
-            list[str] | None, _FILES_ANYWHERE if computers is not None else _FILES_FROM_HOME
+            list[str] | None, FILES_ANYWHERE if computers is not None else FILES_FROM_HOME
         ] = None,
         workspace_id: Annotated[
             str | None,
@@ -679,10 +687,10 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
         ] = None,
         target: _TARGET_ARG = None,
         reply: _REPLY_ARG = False,
-        new_thread: _NEW_THREAD_ARG = False,
+        new_thread: NEW_THREAD_ARG = False,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
     ) -> tuple[str, dict[str, Any]]:
-        return await _send(
+        return await send(
             text=text,
             files=files,
             target=target,
@@ -704,6 +712,10 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
 
 
 async def _list_message_targets(config: RunnableConfig) -> str:
+    return await targets_listing(config, here=False)
+
+
+async def targets_listing(config: RunnableConfig, *, here: bool) -> str:
     turn = _turn(config)
     if not turn["user_id"]:
         return "This turn has no user attached, so there is no one to message."
@@ -728,7 +740,7 @@ async def _list_message_targets(config: RunnableConfig) -> str:
         )
     except GatewayError as e:
         return f"{e.message} Where you can send is unknown right now."
-    return format_targets_result(data)
+    return format_targets_result(data, here=here)
 
 
 SEND_MESSAGE_DESCRIPTION = """Send a message to the user on a messaging app connected to their account, with files attached if needed. Use it when the user asks for something to be sent to them or to a chat, or when this conversation's delivery rules say to reply through it.

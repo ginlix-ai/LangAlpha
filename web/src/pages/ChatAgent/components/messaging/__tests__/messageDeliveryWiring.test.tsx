@@ -13,7 +13,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
-import { MessageContentSegments } from '../../MessageList';
+import { ProjectedSegments } from '../../messageList/__tests__/projected';
 import { MessageActionsProvider } from '../../messageList/MessageActionsContext';
 import ActivityBlock from '../../ActivityBlock';
 import {
@@ -52,7 +52,7 @@ function proc(artifact?: Record<string, unknown>) {
 function renderTranscript(onToolCallDetailClick: (id: string) => void, artifact?: Record<string, unknown>) {
   return renderWithProviders(
     <MessageActionsProvider actions={{ onToolCallDetailClick }}>
-      <MessageContentSegments
+      <ProjectedSegments
         segments={[{ type: 'tool_call', toolCallId: CALL_ID }] as never}
         reasoningProcesses={{}}
         toolCallProcesses={{ [CALL_ID]: proc(artifact) } as never}

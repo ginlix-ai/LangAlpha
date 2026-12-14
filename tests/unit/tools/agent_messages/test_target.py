@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.tools.agent_messages.target import parse_thread_target
+from src.tools.agent_messages.target import thread_ref
 
 ID = "3f2b8c1e-9a4d-4e57-8b6c-1d2e3f4a5b6c"
 DASHLESS = ID.replace("-", "")
@@ -37,4 +37,4 @@ DASHLESS = ID.replace("-", "")
     ],
 )
 def test_the_thread_a_target_names(text, expected):
-    assert parse_thread_target(text) == expected
+    assert thread_ref(text) == expected

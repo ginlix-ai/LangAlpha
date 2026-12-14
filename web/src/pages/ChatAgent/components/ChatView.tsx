@@ -181,6 +181,12 @@ import { ThreadPrivacyRow } from './chatView/threadPrivacy';
 import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { withCopy } from '@/i18n';
 import { draftKeys } from '@/lib/composerDrafts';
+import { useBotChat } from './bots/useBotChat';
+import { composerPlaceholder } from './chatView/composerPlaceholder';
+import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
+import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
+import { ThreadHandle } from './chatView/ThreadHandle';
+import { BotChatEmpty } from './bots/BotChatEmpty';
 
 // Clears the composer floating over the transcript's bottom edge (its height
 // is published as --composer-h), plus a small gap above it. The content
@@ -512,14 +518,24 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const compaction = compactionOf(isCompacting, compactionTokens, displayTurnStatus.turnHeld);
   const compactionAbove = heldBeforeWork ? compaction : null;
 
-  const chatPlaceholder = useMemo(() => {
-    if (wasStopped && !isLoading && !pendingInterrupt)
-      return t('chat.placeholderStopped');
-    if (isLoading) return t('chat.placeholderLoading');
-    if (hasActiveSubagents) return t('chat.placeholderSubagentsRunning');
-    // The input's own default, which knows a shared workspace has no skills.
-    return undefined;
-  }, [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, t]);
+  // A bot's conversation (bots/useBotChat): its header, its words in bubbles,
+  // the composer's placeholder and its empty state all follow this one value.
+  const botChat = useBotChat(currentThreadId || threadId);
+  // A bot that keeps its own description says so once it writes one.
+  useBotDescriptionNotice(botChat, !!isLoading);
+  const botName = botChat?.name || null;
+  // Opened from a bot's conversation (its hand-off), the way back names the bot.
+  const fromBotName = useBotChat(state?.fromThreadId)?.name || null;
+  // Who answers here, for the quote reply's "Reply to …".
+  const agentName = botName || (isHome ? t('agents.chiefOfStaff') : t('agents.analyst'));
+
+  const chatPlaceholder = useMemo(() => composerPlaceholder({
+    stopped: !!wasStopped,
+    running: !!isLoading,
+    awaitingAnswer: !!pendingInterrupt,
+    subagentsRunning: !!hasActiveSubagents,
+    botName,
+  }, t), [wasStopped, isLoading, pendingInterrupt, hasActiveSubagents, botName, t]);
 
   // A market watch is running, so a watch call's row opens the watch's live
   // Status tab (useRightPanel). The tray reads the same snapshot for its chip.
@@ -557,6 +573,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     pinToBottom,
     saveScrollPosition,
     jumpPill,
+    setCountedRows,
     activeAgentIdRef,
     isNearBottomRef,
     restoredForThreadRef,
@@ -610,8 +627,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       turnDisplay: readTurnDisplay(preferences),
       streamingMode: readStreamingMode(preferences),
       toolCallLayout: readToolCallLayout(preferences),
+      bot: botChat ? { sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
     }),
-    [preferences],
+    [preferences, botChat],
   );
 
   // Right-panel controller (chatView/useRightPanel).
@@ -1130,12 +1148,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
     pinToBottom('smooth');
   };
-  const { status: threadStatus, plansUnderMessages } = useThreadStatusValue({
+  const { status: threadStatus, plansUnderMessages, currentSteps } = useThreadStatusValue({
     marketWatch, commands, threadId: panelThreadId ?? null, isActive, cards, taskHistory: subagentHistoryEntries,
     getTaskRuns, messages, isLoading: !!isLoading, hasActiveSubagents, reportBackOwed, owedThreads: reportBackOwedThreads,
     owedKinds: reportBackOwedKinds, isHome, awaitingAnswer: !!pendingInterrupt, from: dispatcherContext,
     onOpenSubagentTask: handleOpenSubagentTask, onOpenCommand: handleToolCallDetailClick,
     onOpenStatusPanel: handleOpenStatusFromChat, onJumpToLatest: jumpToLatest,
+    // A bot's live bubble is where its plan shows while it works.
+    planInTray: !transcriptDisplay.bot,
   });
   const trayContents = threadStatus.contents;
   // The composer tray, and its fold: while the reader is up in the history the
@@ -1725,7 +1745,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     ? t('chat.backToWorkflow', 'Back to workflow')
                     : t('chat.backToMain', 'Back to main')
                   : state?.fromThreadId
-                    ? (state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
+                    ? (fromBotName
+                      ? t('agents.backToBot', { name: fromBotName })
+                      : state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
                     : t('workspace.backToThreads')
               }
             >
@@ -1741,7 +1763,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 <Menu className="h-5 w-5" />
               </button>
             )}
-            <h1 className="min-w-0 title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate" style={{ color: 'var(--color-text-primary)' }}>
+            {botChat ? (
+              <BotChatTitle bot={botChat.bot} name={botChat.name} isMobile={isMobile} onScrollToTop={scrollThreadToTop} />
+            ) : (
+            <div className="flex min-w-0 flex-col items-start">
+            <h1 className={cn('max-w-full min-w-0 title-font text-[length:var(--cs-text-heading,1rem)] font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate', isMobile ? 'leading-5' : 'leading-6')} style={{ color: 'var(--color-text-primary)' }}>
               {/* The bar's tap is a pointer's shortcut, and a bar holding buttons
                   cannot be one. The title is the same action as a real control,
                   named by the words on it, with what it does as its description. */}
@@ -1751,6 +1777,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 </button>
               ) : <ChatBreadcrumb crumbs={crumbs} />}
             </h1>
+            {isMobile && activeAgentId === 'main' && <ThreadHandle threadId={currentThreadId} className="py-0" />}
+            </div>
+            )}
+            {/* The thread's handle, to copy and hand to an agent. On a
+                phone it is the title's second line, so the bar keeps its
+                height and the workspace keeps its width. */}
+            {!botChat && !isMobile && activeAgentId === 'main' && (
+              <ThreadHandle threadId={currentThreadId} />
+            )}
             {activeAgentId === 'main' && (
               <ForkedFromLink threadId={currentThreadId} onOpen={leaveToThread} />
             )}
@@ -1764,8 +1799,20 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           <div className="flex items-center gap-2">
             {/* A phone has no sidebar search row and, mostly, no ⌘K. */}
             {isMobile && <PaletteSearchButton />}
-            {currentThreadId && currentThreadId !== '__default__' && (
-              <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} />
+            {botChat && isMobile ? (
+              <BotHeaderMenu
+                botId={botChat.botId}
+                name={botChat.name}
+                threadId={currentThreadId && currentThreadId !== '__default__' ? currentThreadId : null}
+                workspaceId={workspaceId}
+              />
+            ) : (
+              <>
+                {botChat && <BotSettingsButton botId={botChat.botId} />}
+                {currentThreadId && currentThreadId !== '__default__' && (
+                  <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} />
+                )}
+              </>
             )}
             {/* On desktop the open panel carries this toggle in the same
                 corner, so it is sized and placed as the panel's own buttons
@@ -1822,7 +1869,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 key={`${threadId}:${activeAgentId}:${isActive}`}
                 surfaceRef={msgAreaRef}
                 active={!!isActive && activeAgentId === 'main'}
-                agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
+                agentName={agentName}
                 onAddContext={handleAddContext}
               />
               {/* Keyed so the main transcript and a subagent's never share elements:
@@ -1878,6 +1925,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               store={liveMessages}
                               isLoading={isLoading}
                               plans={plansUnderMessages}
+                              currentSteps={currentSteps}
+                              waitingOnReader={!!pendingInterrupt}
                               isLoadingHistory={isLoadingHistory}
                               starting={awaitingKickoff}
                               feedbackByTurn={feedbackByTurn}
@@ -1886,6 +1935,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               holding={heldBeforeWork}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
+                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
+                              onCountedRows={setCountedRows}
                             />
                             </TurnEndContext>
                           </DispatchStatusProvider>
@@ -2191,7 +2242,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
                   onAddContext={activeAgentId === 'main' ? handleAddContext : null}
-                  agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
+                  agentName={agentName}
                   showSystemFiles={showSystemFiles}
                   onToggleSystemFiles={() => {
                     setShowSystemFiles((v) => {
@@ -2267,7 +2318,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
                       onAddContext={activeAgentId === 'main' ? handleAddContext : null}
-                      agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
+                      agentName={agentName}
                       showSystemFiles={showSystemFiles}
                       onToggleSystemFiles={() => {
                         setShowSystemFiles((v) => {

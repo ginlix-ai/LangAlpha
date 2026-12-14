@@ -13,6 +13,7 @@ import { STREAM_RECEIVER_SCRIPT } from '../buildHtmlSrcDoc';
 import { resetInlineWidgetHeightCache } from '../../InlineWidget';
 import { DURATION } from '@/lib/motion';
 import { WorkspaceProvider } from '../../../../contexts/WorkspaceContext';
+import { DEFAULT_TRANSCRIPT_DISPLAY, TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 
 // The grant is a server round trip; each test says what it holds. With no
 // workspace the base is decided (none) at once.
@@ -150,5 +151,31 @@ describe('WidgetBlock — workspace files', () => {
     grant.current = { data: { prefix: '/api/v1/wsfiles/g/tok-2' }, isError: false };
     rerender(inWorkspace(whole('<div>hi</div>')));
     expect(iframe.getAttribute('srcdoc')).toBe(before);
+  });
+
+  it('opens and closes the widget expanded from its own action bar', () => {
+    const { container, getByLabelText } = render(whole('<div>hi</div>'));
+    fireEvent.click(getByLabelText('filePanel:fullscreen'));
+    expect(document.querySelector('.html-fullscreen-modal')).toBeTruthy();
+    // Kept, hidden with the widget once the view shows, as where focus returns after a key.
+    expect(container.querySelector('.html-action-bar-overlay')).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(document.querySelector('.html-fullscreen-modal')).toBeNull();
+    expect(getByLabelText('filePanel:fullscreen')).toBeTruthy();
+  });
+
+  // A bot's chat names the widget under it, with a way into the same view.
+  it("opens the widget expanded from a bot's caption, which stays outside the widget it hides", () => {
+    const { container, getByLabelText } = render(
+      <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } }}>
+        {whole('<div>hi</div>')}
+      </TranscriptDisplayContext>,
+    );
+    const block = container.querySelector('.widget-block') as HTMLElement;
+    expect([...block.children].map((el) => el.className)).toEqual(['inline-widget-container', 'bot-media-caption']);
+    fireEvent.click(getByLabelText('bots:deliverables.widget.expandLabel'));
+    expect(document.querySelector('.html-fullscreen-modal')).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(document.querySelector('.html-fullscreen-modal')).toBeNull();
   });
 });

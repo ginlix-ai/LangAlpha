@@ -99,7 +99,7 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
           workspaceId={null}
           knownTitle={item.title}
           fallback={linkedThreadFallback(item, t)}
-          detail={joined(t('chat.status.startedBy'), item.chief ? t('agents.home') : null, exchanged(item.exchange, t))}
+          detail={joined(t('chat.status.startedBy'), item.chief && !item.bot ? t('agents.home') : null, exchanged(item.exchange, t))}
           agent="agent"
         />
       );

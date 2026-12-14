@@ -21,6 +21,8 @@ import ChatView from './components/ChatView';
 import ComputersDialogHost from './components/ComputersDialogHost';
 import { useCloseComputersOnLeave } from './hooks/computerPanelStore';
 import { ThreadGallery, WorkspaceGallery } from './galleries';
+import { ThreadHandleRoute } from './ThreadHandleRoute';
+import { isThreadHandle } from './utils/threadHandleShape';
 import './ChatAgent.css';
 
 // Cache key format used by useChatViewCache — `${workspaceId}-${threadId}`.
@@ -46,10 +48,16 @@ interface LocationState {
  * - /chat/:workspaceId -> Shows thread gallery for specific workspace
  * - /chat/t/:threadId -> Shows chat interface for specific thread
  *
- * Uses React Router to determine which view to display.
+ * Uses React Router to determine which view to display. One component for
+ * every chat route, so moving between them keeps the chat mounted.
  */
 function ChatAgent(): React.ReactElement | null {
-  const { workspaceId: rawUrlWorkspaceId, threadId, taskId } = useParams<{ workspaceId?: string; threadId?: string; taskId?: string }>();
+  const { workspaceId: rawUrlWorkspaceId, threadId: routeThreadId, taskId } = useParams<{ workspaceId?: string; threadId?: string; taskId?: string }>();
+  // A thread named by its handle is read here (`ThreadHandleRoute`) and then
+  // shown under its id, so everything below reads only ids, and the open
+  // chats stay mounted while it is read.
+  const handle = routeThreadId && isThreadHandle(routeThreadId) ? routeThreadId : null;
+  const threadId = handle ? undefined : routeThreadId;
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
@@ -75,7 +83,7 @@ function ChatAgent(): React.ReactElement | null {
   // Read session synchronously (before WorkspaceGallery mounts and clears it).
   const pendingSessionRef = useRef<ReturnType<typeof getChatSession>>(undefined as any);
   if (pendingSessionRef.current === undefined) {
-    pendingSessionRef.current = (!urlWorkspaceId && !threadId && asksToResume(state)) ? getChatSession() : null;
+    pendingSessionRef.current = (!urlWorkspaceId && !routeThreadId && asksToResume(state)) ? getChatSession() : null;
   }
   useEffect(() => {
     const session = pendingSessionRef.current;
@@ -270,7 +278,7 @@ function ChatAgent(): React.ReactElement | null {
 
   // Gallery content (workspace gallery or thread gallery)
   let galleryContent: React.ReactNode = null;
-  if (!threadId) {
+  if (!routeThreadId) {
     if (urlWorkspaceId) {
       galleryContent = (
         <Suspense fallback={null}>
@@ -363,8 +371,9 @@ function ChatAgent(): React.ReactElement | null {
   if (isMobile) {
     return (
       <div style={{ height: '100%', position: 'relative' }}>
-        {!threadId && galleryContent}
+        {!routeThreadId && galleryContent}
         {chatViews}
+        {handle && <ThreadHandleRoute handle={handle} />}
         {accessDeniedContent}
         <ComputersDialogHost currentWorkspaceId={shownWorkspaceId} />
       </div>
@@ -383,15 +392,15 @@ function ChatAgent(): React.ReactElement | null {
           app sidebar however high its own layer. */}
       <div
         style={{
-          position: threadId ? 'absolute' : 'relative',
-          height: threadId ? 0 : '100%',
+          position: routeThreadId ? 'absolute' : 'relative',
+          height: routeThreadId ? 0 : '100%',
           width: '100%',
           overflow: 'hidden',
         }}
       >
         <SwapCell
           as="div"
-          swapKey={threadId ? null : viewKey}
+          swapKey={routeThreadId ? null : viewKey}
           className="h-full min-h-0 grid-rows-[minmax(0,1fr)]"
           layerClassName="h-full min-h-0"
         >
@@ -400,6 +409,7 @@ function ChatAgent(): React.ReactElement | null {
       </div>
       {/* Cached ChatViews — visibility toggled, never unmounted on thread switch */}
       {chatViews}
+      {handle && <ThreadHandleRoute handle={handle} />}
       {accessDeniedContent}
       {/* Computer management and change-spec, opened from the gallery, a
           card's machine line, or a disk warning in any chat. */}

@@ -2,7 +2,7 @@ import { usage } from "../errors.js";
 import type { Flag } from "../args.js";
 import { print, table } from "../output.js";
 import type { Command, Ctx, Row } from "./command.js";
-import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, spaceFlag, type Version, versionNote, type Who, when } from "./driveApi.js";
+import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, spaceFlag, threadOf, type Version, versionNote, type Who, when } from "./driveApi.js";
 
 type Status = "draft" | "final";
 const STATUSES = ["draft", "final"] as const;
@@ -211,7 +211,7 @@ export const driveMemo: Command[] = [
           tickers: m?.tickers?.length ? tickerText(m.tickers) : "-",
           revised: when(e.modified_at),
           by: by(e.modified_by),
-          thread: e.modified_by?.thread_id,
+          thread: threadOf(e.modified_by),
           versions,
         };
       });
@@ -239,7 +239,7 @@ export const driveMemo: Command[] = [
       for (let n = 0; n < items.length; n++) {
         const i = items[n]!;
         if (i.type !== "version") {
-          rows.push({ version: "--", when: when(i.created_at), who: by(i.actor), thread: i.actor.thread_id, change: eventText(i), note: i.note });
+          rows.push({ version: "--", when: when(i.created_at), who: by(i.actor), thread: threadOf(i.actor), change: eventText(i), note: i.note });
           continue;
         }
         // Consecutive versions of one change are one entry, its versions listed under it.
@@ -247,7 +247,7 @@ export const driveMemo: Command[] = [
         while (i.change_id && end < items.length && (items[end] as VersionItem).type === "version" && (items[end] as VersionItem).change_id === i.change_id) end++;
         const group = items.slice(n, end) as VersionItem[];
         if (group.length === 1) {
-          rows.push({ version: `v${i.seq}`, when: when(i.created_at), who: by(i.actor), thread: i.actor.thread_id, change: lines(i), note: versionNote(i) });
+          rows.push({ version: `v${i.seq}`, when: when(i.created_at), who: by(i.actor), thread: threadOf(i.actor), change: lines(i), note: versionNote(i) });
           continue;
         }
         const oldest = group[group.length - 1]!;
@@ -257,7 +257,7 @@ export const driveMemo: Command[] = [
           version: `v${oldest.seq} to v${i.seq}`,
           when: day(oldest) === day(i) ? when(i.created_at) : `${when(oldest.created_at)} to ${when(i.created_at)}`,
           who: by(i.actor),
-          thread: i.actor.thread_id,
+          thread: threadOf(i.actor),
           // A total is of the whole change: none where a version lacks its counts or older ones were not read.
           change: known.length === group.length && !(cut && end === items.length) ? `+${known.reduce((x, v) => x + v.added!, 0)} -${known.reduce((x, v) => x + v.removed!, 0)}` : "-",
           note: i.note,
@@ -269,7 +269,7 @@ export const driveMemo: Command[] = [
             version: `  v${v.seq}`,
             when: when(v.created_at),
             who: by(v.actor) === by(i.actor) ? "" : by(v.actor),
-            thread: v.actor.thread_id === i.actor.thread_id ? "" : v.actor.thread_id,
+            thread: v.actor.thread_id === i.actor.thread_id ? "" : threadOf(v.actor),
             change: lines(v),
             note: versionNote({ note: null, restored_from: v.restored_from }),
           });

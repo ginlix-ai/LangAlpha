@@ -18,7 +18,7 @@ import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
 // The gallery also loads the file panel, without the chat message tree.
-const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', ...__PACK_COPY_CHAT__]));
+const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', ...__PACK_COPY_CHAT__]));
 // Tool results draw market-data cards, and those carry the chart stack, so
 // they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation']));

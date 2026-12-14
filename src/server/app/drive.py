@@ -183,6 +183,12 @@ async def _named(
             a.thread_id = None
         if isinstance(a, VersionActorOut):
             a.run_id = a.workspace_id = None
+    if titled:
+        from src.server.services.thread_handles import handles
+
+        found = await handles(a.thread_id for a in actors if a.thread_id)
+        for a in actors:
+            a.thread_handle = found.get(a.thread_id) if a.thread_id else None
 
 
 async def _thread_titles(user_id: str, actors: list[ModifiedByOut]) -> dict[str, str | None]:

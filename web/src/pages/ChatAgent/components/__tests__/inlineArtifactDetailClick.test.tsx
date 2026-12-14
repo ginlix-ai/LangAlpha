@@ -16,7 +16,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
-import { MessageContentSegments } from '../MessageList';
+import { ProjectedSegments } from '../messageList/__tests__/projected';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 
 vi.mock('react-i18next', () => ({
@@ -86,7 +86,7 @@ function proc(toolName: string, toolCallId: string, artifact: Record<string, unk
 function renderTranscript(onToolCallDetailClick: () => void) {
   return renderWithProviders(
     <MessageActionsProvider actions={{ onToolCallDetailClick }}>
-      <MessageContentSegments
+      <ProjectedSegments
         segments={[
           { type: 'tool_call', toolCallId: RECEIPT_ID },
           { type: 'tool_call', toolCallId: SEARCH_ID },

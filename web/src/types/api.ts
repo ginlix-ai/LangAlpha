@@ -475,8 +475,27 @@ export interface Thread {
   /** Who started a shared workspace's thread and wrote in it last; absent
    *  on any other thread. */
   shared?: SharedThreadInfo;
+  /** The bot the thread belongs to: its conversation, or work it handed off.
+   *  Null (or absent, from an older server) on every other thread. */
+  bot_id?: string | null;
+  bot_role?: ThreadBotRole | null;
+  /** The thread's handle (`nvda-margins-4821`), which an agent calls it
+   *  by. Null where a deployment has handles off, and absent from an older
+   *  server. */
+  handle?: string | null;
   [key: string]: unknown;
 }
+
+/** A thread a handle resolves to (`GET /threads/by-handle/{handle}`). */
+export interface ThreadHandleHit {
+  thread_id: string;
+  workspace_id: string;
+  handle: string;
+  title: string | null;
+}
+
+/** A bot's own conversation, or a thread it handed work to. */
+export type ThreadBotRole = 'conversation' | 'work';
 
 export interface ThreadsResponse {
   threads: Thread[];

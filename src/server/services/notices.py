@@ -22,7 +22,7 @@ from src.server.database import push_devices as push_db
 from src.server.database.runs.hook_jobs import (
     SURFACE_META,
     USER_NOTIFICATION_HOOK,
-    is_unchanged_quiet,
+    is_news_to_nobody,
 )
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
 from src.server.ports.thread_lifecycle_feed import (
@@ -70,11 +70,12 @@ def push_title(title: Optional[str]) -> str:
 
 def push_owed(status: str, thread_id: str, run_meta: Mapping[str, Any]) -> bool:
     """Whether a settle is news to the user. Not a quiet check that changed
-    nothing. Not a dispatched analyst's ending: the report-back on the
+    nothing, nor a turn the server posted in a bot's conversation that posted
+    nothing there (``is_news_to_nobody``). Not a dispatched analyst's ending: the report-back on the
     watching thread is the one that tells, though an analyst waiting on the
     user has no report coming and does tell. Not a turn on a chat app, which
     answers the user there."""
-    if status == "completed" and is_unchanged_quiet(run_meta):
+    if status == "completed" and is_news_to_nobody(run_meta):
         return False
     dispatcher = run_meta.get(ORIGIN_THREAD_META)
     reports_elsewhere = (

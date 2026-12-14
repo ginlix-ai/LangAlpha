@@ -234,4 +234,20 @@ describe('an older page landing above the reader', () => {
 
     expect(scroll.jumpPill).toEqual({ visible: true, hasNew: true, newCount: 1 });
   });
+
+  it('counts only the rows the list says it draws, and none once they are gone', async () => {
+    const { rerender } = await mountAt(1050);
+    act(() => { scroll.setCountedRows(new Set(PAGE)); });
+    expect(scroll.jumpPill).toEqual({ visible: true, hasNew: false, newCount: 0 });
+
+    // Two arrive, and the list draws one of them; it says so after they land.
+    layout = { ...layout, 'user-live': 2700, 'assistant-live': 2800 };
+    rerender(<Harness bubbles={[...PAGE, 'user-live', 'assistant-live']} />);
+    act(() => { scroll.setCountedRows(new Set([...PAGE, 'user-live'])); });
+    expect(scroll.jumpPill).toEqual({ visible: true, hasNew: true, newCount: 1 });
+
+    // The row it drew is gone again, so nothing is new.
+    act(() => { scroll.setCountedRows(new Set(PAGE)); });
+    expect(scroll.jumpPill).toEqual({ visible: true, hasNew: false, newCount: 0 });
+  });
 });

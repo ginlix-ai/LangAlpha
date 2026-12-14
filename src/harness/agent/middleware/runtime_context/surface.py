@@ -46,6 +46,11 @@ KNOWN_SURFACES: frozenset[str] = frozenset(
 #: line for. Every other named surface is a chat app, drawn by its gateway.
 BUILT_IN_SURFACES: frozenset[str] = frozenset({"web", "market_view"})
 
+#: The surface of a turn an agent sent with the ``la`` CLI. No gateway draws
+#: it, so caller text on it describes a chat langalpha draws, not a chat
+#: app's delivery rules.
+AGENT_SURFACES: frozenset[str] = frozenset({"cli"})
+
 #: The surfaces whose built-in line reads the device the turn was sent from.
 #: The market_view chat is a narrow panel on any device, so only web's does.
 DEVICE_SURFACES: frozenset[str] = frozenset({"web"})
@@ -114,6 +119,12 @@ def is_chat_app(platform: str | None) -> bool:
     automation, the phone app) is not one."""
     name = parse_surface(platform).name
     return name is not None and name not in BUILT_IN_SURFACES
+
+
+def names_chat_app(name: str | None) -> bool:
+    """Whether a surface name is a chat app's: named, not one langalpha draws,
+    and not an agent's. Caller text on it is that app's delivery rules."""
+    return name is not None and name not in BUILT_IN_SURFACES and name not in AGENT_SURFACES
 
 
 def chat_app_name(platform: str | None) -> str | None:

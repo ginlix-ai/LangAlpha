@@ -230,18 +230,18 @@ WEB_LINES = {
         "HTML reports and file deliverables are all available. The chat column "
         "is about 350 px wide, so shape tables, widgets and charts for a phone "
         "first."
-        " Link a conversation you name as [its title](/chat/t/<thread_id>), which opens it in the app."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
     "desktop": (
         "Surface web, on a desktop: full markdown, no length cap; widgets, "
         "charts, HTML reports and file deliverables are all available. The chat "
         "column is up to 768 px wide."
-        " Link a conversation you name as [its title](/chat/t/<thread_id>), which opens it in the app."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
     None: (
         "Surface web: full markdown, no length cap; widgets, charts, HTML "
         "reports and file deliverables are all available."
-        " Link a conversation you name as [its title](/chat/t/<thread_id>), which opens it in the app."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
 }
 

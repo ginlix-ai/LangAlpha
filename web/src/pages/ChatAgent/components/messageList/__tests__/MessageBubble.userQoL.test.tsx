@@ -6,10 +6,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { MessageBubble } from '../MessageBubble';
+import { ProjectedBubble } from './projected';
 import { MessageActionsProvider, type MessageActions } from '../MessageActionsContext';
 import type { MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({
   useUser: () => ({ user: null }),
 }));
@@ -42,7 +43,7 @@ function makeMessage(overrides: Partial<Record<string, unknown>> = {}): MessageR
 function renderBubble(message: MessageRecord, actions: MessageActions = { onEditMessage: vi.fn() }) {
   return render(
     <MessageActionsProvider actions={actions}>
-      <MessageBubble message={message} turnIndex={0} isTurnTail={false} />
+      <ProjectedBubble message={message} turnIndex={0} isTurnTail={false} />
     </MessageActionsProvider>,
   );
 }
@@ -79,7 +80,7 @@ describe('MessageBubble — user copy action', () => {
   it('renders no actions at all in read-only hosts', () => {
     render(
       <MessageActionsProvider actions={{}}>
-        <MessageBubble message={makeMessage()} turnIndex={0} isTurnTail={false} readOnly />
+        <ProjectedBubble message={makeMessage()} turnIndex={0} isTurnTail={false} readOnly />
       </MessageActionsProvider>,
     );
     expect(screen.queryByTitle('Copy message')).toBeNull();
@@ -131,7 +132,7 @@ describe('MessageBubble — Sources pill while streaming', () => {
     expect(pill.closest('[inert]')).not.toBeNull();
     rerender(
       <MessageActionsProvider actions={{ onEditMessage: vi.fn() }}>
-        <MessageBubble message={assistant(false)} turnIndex={0} isTurnTail={false} />
+        <ProjectedBubble message={assistant(false)} turnIndex={0} isTurnTail={false} />
       </MessageActionsProvider>,
     );
     expect(screen.getByTitle('Sources').closest('[inert]')).toBeNull();

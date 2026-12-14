@@ -2031,7 +2031,7 @@ async function blockTables() {
   const { projectMessageContent, blockVisible, visibleProjection } = await import('@/pages/ChatAgent/components/messageList/contentProjection');
   const { projectTurns } = await import('@/pages/ChatAgent/components/messageList/turnProjection');
   const projectOf = (message: Record_, omit?: unknown) => {
-    const projection = projectMessageContent(message, false, null, omit as never);
+    const projection = projectMessageContent(message, { root: null }, omit as never);
     return {
       ...projectionShape(projection),
       collapsed: projection.blocks.filter((b) => blockVisible(projection, b, 'collapsed', true)).map((b) => b.key),
@@ -2053,7 +2053,7 @@ async function blockTables() {
     const history = {
       records: replayed.map((m) => recordShape(m)),
       reports: { byReport: reports.byReport, omit: reports.omit },
-      visible: visibleProjection(projected as never, false, null, reports.omitOf as never).map((p) => (p as unknown as { message: Record_ }).message.id),
+      visible: visibleProjection(projected as never, { root: null }, reports.omitOf as never).map((p) => (p as unknown as { message: Record_ }).message.id),
       messages: projected.filter(({ message }) => message.role === 'assistant').map(({ message }) => projectOf(message, reports.omitOf(message))),
     };
     const drawn = await drawnLayers(replayed);
@@ -2856,7 +2856,7 @@ async function toolClickTable() {
 
 /** A user message's chart selections as its bubble draws them, and the preview one opens. */
 async function selectionTables() {
-  const { MessageBubble } = await import('@/pages/ChatAgent/components/messageList/MessageBubble');
+  const { ProjectedBubble } = await import('@/pages/ChatAgent/components/messageList/__tests__/projected');
   const { MessageActionsProvider } = await import('@/pages/ChatAgent/components/messageList/MessageActionsContext');
   const selection = (over: Record<string, unknown>) => ({
     selectionType: 'region', symbol: 'NVDA', timeframe: '1day', priceLow: 180.5, priceHigh: 205.25, decimals: 2,
@@ -2877,7 +2877,7 @@ async function selectionTables() {
       isStreaming: false, chartSelections,
     };
     const { container } = render(withShell(
-      createElement(MessageActionsProvider, { actions: {} } as never, createElement(MessageBubble, { message: message as never, turnIndex: 0, isTurnTail: false })),
+      createElement(MessageActionsProvider, { actions: {} } as never, createElement(ProjectedBubble, { message: message as never, turnIndex: 0, isTurnTail: false })),
       '/chat/t/t1',
     ));
     const cards = [...container.querySelectorAll('button[title]')].filter((b) => b.textContent && /NVDA|GSPC|0700/.test(b.textContent));

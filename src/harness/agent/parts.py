@@ -77,7 +77,8 @@ class ToolBuild:
     without the file mounts ``filesystem_backend`` adds, ``workspace_id`` its
     workspace, empty where it has none, and ``on_signed_url`` whatever the
     caller of the build handed it to hear of a started preview, None where
-    nothing listens.
+    nothing listens. ``inputs`` is the part's own entry of the build's
+    ``part_inputs``, as ``DirectToolBuild`` hands it.
     """
 
     feature_enabled: FeatureEnabled
@@ -92,6 +93,7 @@ class ToolBuild:
     sandbox: SandboxBackend
     workspace_id: str
     on_signed_url: Any
+    inputs: Any = None
 
 
 #: The named places a tool set may take in the main agent's tool list, for a

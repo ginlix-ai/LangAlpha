@@ -19,10 +19,11 @@ interface UseThreadFieldSaveOptions<F extends ThreadField> {
   /** The live thread; null until a send creates one, when there is no row to save on. */
   threadId: string | null;
   field: F;
-  /** What the toast says when the latest save on a thread fails. */
-  failedMessage: string;
+  /** What the toast says when the latest save on a thread fails; null for a
+   *  caller that says it itself, from `onFailed`'s error. */
+  failedMessage: string | null;
   /** Puts the composer back after that failure, called only while it still shows the thread. */
-  onFailed: (save: ThreadFieldSave<FieldValue<F>>) => void;
+  onFailed: (save: ThreadFieldSave<FieldValue<F>>, error: unknown) => void;
   /** Hears the server's answer to each save that lands. */
   onSaved?: (saved: Thread) => void;
 }
@@ -96,7 +97,7 @@ export function useThreadFieldSave<F extends ThreadField>({
       confirmedRef.current.set(id, { value: answered(saved, value) });
       if (saved) onSaved?.(saved);
     },
-    onError: (_error, save, context) => {
+    onError: (error, save, context) => {
       if (queryClient.isMutating({ mutationKey: threadFieldMutationKey(save.threadId, field) }) !== 1) return;
       // Only this field rolls back; anything else a read brought in since the
       // optimistic write is newer than the snapshot. The save's own snapshot
@@ -104,8 +105,8 @@ export function useThreadFieldSave<F extends ThreadField>({
       const confirmed = confirmedRef.current;
       const restored = confirmed.has(save.threadId) ? confirmed.get(save.threadId) : context?.previous;
       if (restored) writeField(save.threadId, restored.value);
-      if (shownThreadRef.current === save.threadId) onFailed(save);
-      toast({ description: failedMessage, variant: 'destructive' });
+      if (shownThreadRef.current === save.threadId) onFailed(save, error);
+      if (failedMessage) toast({ description: failedMessage, variant: 'destructive' });
     },
     onSettled: (saved, error, { threadId: id, value }) => {
       if (queryClient.isMutating({ mutationKey: threadFieldMutationKey(id, field) }) !== 1) return;

@@ -2,6 +2,7 @@ import { PencilLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DraftMark } from '@/components/ui/draft-mark';
 import { draftKeys, useWaitingDraft } from '@/lib/composerDrafts';
+import { THREAD_INDENT } from './navRowMarks';
 
 /** A new thread written in a workspace and not sent, listed atop its threads
  *  by its first line; opening it opens the composer that holds it. */
@@ -13,7 +14,7 @@ export function NewThreadDraftRow({ preview, onOpen }: { preview: string; onOpen
       tabIndex={0}
       data-nav-key="new-draft"
       className="nav-panel-row group relative"
-      style={{ paddingLeft: 28 }}
+      style={{ paddingLeft: THREAD_INDENT }}
       onClick={onOpen}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;

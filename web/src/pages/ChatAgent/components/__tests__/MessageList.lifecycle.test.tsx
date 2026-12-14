@@ -25,7 +25,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MessageContentSegments } from '../MessageList';
+import { ProjectedSegments } from '../messageList/__tests__/projected';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -129,7 +129,7 @@ vi.mock('../charts/InlinePreviewCard', () => ({
 // Helpers
 // ---------------------------------------------------------------------------
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const baseProps = {
   reasoningProcesses: {},
@@ -179,14 +179,14 @@ describe('MessageContentSegments, immediate fold on stream end', () => {
       isStreaming: true,
     };
 
-    const view = render(<MessageContentSegments {...props} />);
+    const view = render(<ProjectedSegments {...props} />);
 
     // Both items just completed → inside the exposure window → live zone.
     expect(view.container.querySelector('.nrow')).not.toBeNull();
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
 
     // Stream ends. No timers advanced, the fold must be immediate.
-    view.rerender(<MessageContentSegments {...props} isStreaming={false} />);
+    view.rerender(<ProjectedSegments {...props} isStreaming={false} />);
 
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeInTheDocument();
     expect(view.container.querySelector('.nrow')).toBeNull();
@@ -219,7 +219,7 @@ describe('MessageContentSegments, always-live in-progress tools', () => {
       isStreaming: true,
     };
 
-    const view = render(<MessageContentSegments {...props} />);
+    const view = render(<ProjectedSegments {...props} />);
 
     // Streaming: live row present, no accordion.
     expect(view.container.querySelector('.nrow')).not.toBeNull();
@@ -227,7 +227,7 @@ describe('MessageContentSegments, always-live in-progress tools', () => {
 
     // Main stream ends but the tool is still in progress (subagent running).
     // It must STAY in the live zone, not fold into the accordion.
-    view.rerender(<MessageContentSegments {...props} isStreaming={false} />);
+    view.rerender(<ProjectedSegments {...props} isStreaming={false} />);
 
     expect(view.container.querySelector('.nrow')).not.toBeNull();
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
@@ -243,7 +243,7 @@ describe('MessageContentSegments, always-live in-progress tools', () => {
         },
       },
     };
-    view.rerender(<MessageContentSegments {...completedProps} />);
+    view.rerender(<ProjectedSegments {...completedProps} />);
 
     expect(view.container.querySelector('.nrow')).toBeNull();
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeInTheDocument();
@@ -268,7 +268,7 @@ describe('MessageContentSegments, live-zone cooldown while streaming', () => {
       isStreaming: true,
     };
 
-    const view = render(<MessageContentSegments {...props} />);
+    const view = render(<ProjectedSegments {...props} />);
 
     // Inside the window: live row, no accordion.
     expect(view.container.querySelector('.nrow')).not.toBeNull();
@@ -308,14 +308,14 @@ describe('MessageContentSegments, inline-artifact tools', () => {
       isStreaming: true,
     };
 
-    const view = render(<MessageContentSegments {...props} />);
+    const view = render(<ProjectedSegments {...props} />);
 
     expect(screen.getByTestId('inline-chart')).toBeInTheDocument();
     expect(view.container.querySelector('.nrow')).toBeNull();
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
 
     // Same invariants after the stream ends.
-    view.rerender(<MessageContentSegments {...props} isStreaming={false} />);
+    view.rerender(<ProjectedSegments {...props} isStreaming={false} />);
 
     expect(screen.getByTestId('inline-chart')).toBeInTheDocument();
     expect(view.container.querySelector('.nrow')).toBeNull();

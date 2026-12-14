@@ -135,3 +135,42 @@ describe('early script submit guard', () => {
     expect(submit({ target: '_blank' }, undefined, base)).toBe(false);
   });
 });
+
+// Enlarged into the expanded view and back, the frame's pixel ratio changes
+// with its viewport the same size: the browser fires `resize`, but a chart
+// sizes its canvas from the ratio it resolved into its options.
+describe('early script Chart.js pixel ratio', () => {
+  it('re-resolves each responsive chart, then resizes it, whenever the ratio changes', () => {
+    const queries: { media: string; change: () => void }[] = [];
+    const win: Record<string, unknown> = {
+      parent: { postMessage() {} },
+      devicePixelRatio: 2,
+      addEventListener() {},
+      dispatchEvent() {},
+      matchMedia: (media: string) => ({
+        media,
+        addEventListener: (_type: string, change: () => void) => queries.push({ media, change }),
+      }),
+    };
+    runInNewContext(`${EARLY_SCRIPT}({},"");`, {
+      URL,
+      window: win,
+      document: { addEventListener() {}, baseURI: 'about:srcdoc', documentElement: {} },
+      getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: '' }),
+    });
+    const calls: string[] = [];
+    const chart = (responsive: boolean) => ({
+      options: { responsive },
+      update: (mode: string) => calls.push(`update:${mode}`),
+      resize: () => calls.push('resize'),
+    });
+    win.Chart = { register() {}, defaults: { font: {} }, instances: { 0: chart(true), 1: chart(false) } };
+
+    expect(queries.map((q) => q.media)).toEqual(['(resolution: 2dppx)']);
+    win.devicePixelRatio = 3;
+    queries[0].change();
+    expect(calls).toEqual(['update:none', 'resize']);
+    // Watched again at the new ratio, for the way back.
+    expect(queries.map((q) => q.media)).toEqual(['(resolution: 2dppx)', '(resolution: 3dppx)']);
+  });
+});

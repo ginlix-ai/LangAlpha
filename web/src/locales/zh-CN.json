@@ -192,7 +192,19 @@
     "forkPreparingHint": "正在把对话复制到新会话，较长的对话需要一点时间。",
     "onComputer": "位于 {{name}} · {{kind}}",
     "noConversations": "暂无会话",
-    "workspaceFallback": "工作区"
+    "workspaceFallback": "工作区",
+    "bots": {
+      "title": "Bot",
+      "new": "新建 Bot",
+      "loadFailed": "无法加载 Bot，点此重试",
+      "options": "{{name}} 的选项",
+      "settings": "设置",
+      "showMore_one": "再显示 {{count}} 个",
+      "showMore_other": "再显示 {{count}} 个",
+      "groupThreads": "把 Bot 的对话归到它下面",
+      "hideThreads": "收起 {{name}} 的对话",
+      "showThreads": "展开 {{name}} 的对话"
+    }
   },
   "workspace": {
     "workspaces": "工作区",
@@ -1199,6 +1211,12 @@
     "scrollToTop": "滚动到对话顶部",
     "forkedFrom": "分叉自 {{title}}",
     "forkedFromDeleted": "分叉自已删除的对话",
+    "threadHandle": {
+      "copy": "复制对话代号",
+      "copied": "对话代号已复制",
+      "copyFailed": "无法复制对话代号",
+      "untitled": "未命名对话"
+    },
     "forkFailed": "没能从这里开启新对话，请重试。",
     "requestFailed": "请求处理失败",
     "steeringNotEditable": "引导消息无法编辑",
@@ -1493,6 +1511,7 @@
     },
     "provenance": {
       "fromChiefOfStaff": "来自 CoS Agent",
+      "fromBot": "来自 {{name}}",
       "fromAnotherThread": "来自另一个对话",
       "automation": "自动化",
       "automationNamed": "自动化 · {{name}}",
@@ -2294,6 +2313,7 @@
     "analyst": "分析师",
     "pickWhere": "选择 Agent 的工作范围",
     "backToChiefOfStaff": "返回 CoS Agent",
+    "backToBot": "返回 {{name}}",
     "reportBackPending": "等待分析师汇报结果",
     "tray": {
       "waitingOn": "等待 {{name}}",
@@ -2996,7 +3016,8 @@
     },
     "kind": {
       "workspace": "工作区",
-      "page": "页面"
+      "page": "页面",
+      "bot": "Bot"
     },
     "do": {
       "open": "打开",

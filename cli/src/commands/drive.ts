@@ -7,7 +7,7 @@ import { CliError, Exit, usage } from "../errors.js";
 import { print, printable, table } from "../output.js";
 import type { Parsed } from "../grammar.js";
 import { command, type Command, type Ctx, type Row } from "./command.js";
-import { base, by, destination, driveCommand, reword, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spaceFlagFor, spacesOf, stat, TO_SPACE, type Version, versionNote, when } from "./driveApi.js";
+import { base, by, destination, driveCommand, reword, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spaceFlagFor, spacesOf, stat, threadOf, TO_SPACE, type Version, versionNote, when } from "./driveApi.js";
 import { bytesOf, getFile, localName, maxUpload, putFile, refusalText } from "./driveTransfer.js";
 
 interface TrashItem {
@@ -324,7 +324,7 @@ export const drive: Command[] = [
         version: v.seq,
         when: when(v.created_at),
         who: by(v.actor),
-        thread: v.actor.thread_id,
+        thread: threadOf(v.actor),
         size: bytesOf(v.size),
         goes: i === 0 ? "current" : v.expires_at ? when(v.expires_at) : "kept",
         note: versionNote(v),

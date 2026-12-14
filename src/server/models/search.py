@@ -29,6 +29,12 @@ class ThreadHit(BaseModel):
     has_title: bool
     #: Where the terms are in ``title``.
     match: List[List[int]]
+    #: The thread's handle, None where threads have no handles.
+    handle: Optional[str] = None
+    #: The bot the thread belongs to, as the thread lists say it: its own
+    #: conversation, or work it handed off. None on every other thread.
+    bot_id: Optional[str] = None
+    bot_role: Optional[Literal["conversation", "work"]] = None
 
 
 class TurnHit(BaseModel):
@@ -51,6 +57,9 @@ class TurnHit(BaseModel):
     #: Whether the turn's thread has a title of its own; ``thread_title`` is
     #: otherwise its first message.
     has_title: bool
+    #: The turn's thread's bot, as on ``ThreadHit``.
+    bot_id: Optional[str] = None
+    bot_role: Optional[Literal["conversation", "work"]] = None
 
 
 class FileHit(BaseModel):

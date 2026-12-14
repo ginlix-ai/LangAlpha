@@ -181,6 +181,7 @@ async def append_run_end_event(
     token_totals: Optional[Dict[str, int]] = None,
     next_summary: Optional[Dict[str, Any]] | object = UNREAD,
     images: Optional[Dict[str, str]] = None,
+    posted_nothing: Optional[bool] = None,
     closing_frames: Sequence[str] = (),
     stopped_by: Optional[str] = None,
     redis_event_ttl: int,
@@ -271,6 +272,11 @@ async def append_run_end_event(
         # live view swaps them in, as a reload of the turn would show it.
         if images:
             frame_data["images"] = images
+        # Whether the chat draws nothing of the run, said either way as a
+        # replay's ``user_message`` says it, so the view it ended in draws
+        # what a reload will.
+        if posted_nothing is not None:
+            frame_data["posted_nothing"] = posted_nothing
         # Who stopped a cancelled run when it was not its user: a reader
         # shows the account's suspension as that, not as a stop they made.
         if stopped_by:

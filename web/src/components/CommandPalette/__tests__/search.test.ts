@@ -37,6 +37,28 @@ describe('findItems', () => {
   });
 });
 
+describe('findItems by a thread\'s handle', () => {
+  const handled = (id: string, title: string, code: string): PaletteItem => ({ ...item(id, title), code });
+
+  it('finds a thread by its whole handle or its start, the handle leading the row', () => {
+    const items = [handled('a', 'NVDA margins deep dive', 'nvda-margins-4821'), handled('b', 'Rates outlook', 'rates-outlook-1033')];
+    const whole = findItems(items, ['nvda-margins-4821'], 5);
+    expect(whole.map((h) => [h.item.id, h.rank, h.item.lead])).toEqual([['a', 0, 'nvda-margins-4821']]);
+    expect(findItems(items, ['rates-out'], 5).map((h) => [h.item.id, h.rank, h.item.lead])).toEqual([['b', 1, 'rates-outlook-1033']]);
+  });
+
+  it('keeps the title\'s match, and no lead, where the title answers as well', () => {
+    const hits = findItems([handled('a', 'NVDA margins deep dive', 'nvda-margins-4821')], ['nvda'], 5);
+    expect(hits.map((h) => [h.item.id, h.rank, h.item.lead])).toEqual([['a', 0, undefined]]);
+  });
+
+  it('finds a placeholder handle whole only', () => {
+    const items = [handled('a', 'Untitled', 'thread-4821'), handled('b', 'Other', 'thread-9001')];
+    expect(findItems(items, ['thread-'], 5)).toEqual([]);
+    expect(findItems(items, ['thread-9001'], 5).map((h) => h.item.id)).toEqual(['b']);
+  });
+});
+
 describe('arrangeSearch', () => {
   const hit = (id: string, rank: number): Hit => ({ item: item(id, id), rank });
 
@@ -97,6 +119,15 @@ describe('mergeThreads', () => {
     expect(mergeThreads([], [thread('z', 'other')], ['semis'], 5).hits[0].rank).toBe(3);
   });
 
+  it('ranks a server find by its handle, the handle leading, so a handle typed whole is the top hit', () => {
+    const handled = (id: string, title: string, code: string) => ({ ...thread(id, title), code });
+    const whole = mergeThreads([], [handled('h', 'NVDA margins deep dive', 'nvda-margins-4821')], ['nvda-margins-4821'], 5).hits;
+    expect(whole.map((hit) => [hit.item.id, hit.rank, hit.item.lead])).toEqual([['thread:h', 0, 'nvda-margins-4821']]);
+    expect(shape({ threads: whole })[0]).toEqual(['top', ['thread:h']]);
+    const start = mergeThreads([], [handled('h', 'NVDA margins deep dive', 'nvda-margins-4821')], ['nvda-mar'], 5).hits;
+    expect(start.map((hit) => [hit.rank, hit.item.lead])).toEqual([[1, 'nvda-margins-4821']]);
+  });
+
   it('caps the group and says it holds more', () => {
     const { hits, more } = mergeThreads([local('l', 'l')], ['a', 'b', 'c'].map((id) => thread(id, id)), ['x'], 3);
     expect(ids(hits)).toEqual(['thread:l', 'thread:a', 'thread:b']);
@@ -145,6 +176,12 @@ describe('narrowAnswer', () => {
     next_cursor: { threads: null, turns: 'c2', files: null },
     failed: [],
   };
+
+  it('keeps a thread found by its handle while the handle still matches', () => {
+    const byHandle: SearchResponse = { ...answer, threads: [{ ...threadHit('h', 'Untitled'), handle: 'rates-outlook-1033' }] };
+    expect(narrowAnswer(byHandle, ['rates-outl']).threads.map((hit) => hit.thread_id)).toEqual(['h']);
+    expect(narrowAnswer(byHandle, ['rates-x']).threads).toEqual([]);
+  });
 
   it('keeps only the rows the extended query still matches, spans redrawn', () => {
     const narrowed = narrowAnswer(answer, ['nvda', 'marg']);

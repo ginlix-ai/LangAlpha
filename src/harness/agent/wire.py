@@ -22,7 +22,9 @@ class TurnOrigin:
     ``saved_from`` the automation and the thread it was saved from, for an
     ``automation``. ``reports_back`` is the clause the run line adds when the
     thread that handed the turn off is told when it ends: the caller words
-    it, and supplies it only where that holds.
+    it, and supplies it only where that holds. ``thread_handle`` and
+    ``saved_from_handle`` are those threads' handles, which the line
+    shows them by where they have one.
     """
 
     kind: str
@@ -31,6 +33,8 @@ class TurnOrigin:
     name: str | None = None
     saved_from: str | None = None
     reports_back: str | None = None
+    thread_handle: str | None = None
+    saved_from_handle: str | None = None
 
 
 #: What the agent's guidance for a send of comments says beyond how to answer

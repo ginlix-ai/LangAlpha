@@ -292,9 +292,15 @@ class TestMarketWatchTargets:
         owner, _ = _owner_and_feature()
         with (
             owner,
+            patch(
+                f"{THREADS_MOD}.get_thread_auth_meta",
+                new=AsyncMock(return_value={"user_id": OWNER_ID, "workspace_id": "ws-1"}),
+            ),
             patch(f"{THREADS_MOD}.update_thread_fields", new=AsyncMock(return_value=updated)),
-            patch(f"{THREADS_MOD}.publish_thread_archived", new=AsyncMock()),
-            patch(f"{THREADS_MOD}.prune_thread_dirs_soon"),
+            patch(
+                "src.server.services.thread_feed.publish_thread_archived", new=AsyncMock()
+            ),
+            patch("src.server.services.workspace_manager.prune_thread_dirs_soon"),
             patch(
                 "src.server.services.wakeups.cancel.cancel_on_archive", new=AsyncMock()
             ) as cancel_on_archive,

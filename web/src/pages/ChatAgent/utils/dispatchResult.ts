@@ -9,7 +9,7 @@ import { parseRunModel } from './runModel';
 
 export type DispatchResultFields = Pick<
   AnalystProposalState,
-  'thread_id' | 'workspace_id' | 'run_id' | 'steer_id' | 'runs_on' | 'report_back' | 'dispatch_failed' | 'dispatch_unknown'
+  'thread_id' | 'workspace_id' | 'handle' | 'handle_placeholder' | 'run_id' | 'steer_id' | 'runs_on' | 'report_back' | 'dispatch_failed' | 'dispatch_unknown'
 >;
 
 /** The JSON object a tool result is, else null. The leading-brace test keeps
@@ -52,6 +52,8 @@ export function dispatchResultFields(tool: ToolResultLike): DispatchResultFields
   const failed = result.success !== true;
   const threadId = id(result.thread_id);
   const workspaceId = id(result.workspace_id);
+  // A placeholder's result says so (`handle_note`); its title replaces it.
+  const handle = id(result.handle);
   const runId = failed ? undefined : id(result.run_id);
   const artifact = tool.artifact && typeof tool.artifact === 'object'
     ? (tool.artifact as { steer_id?: unknown; runs_on?: unknown })
@@ -61,6 +63,8 @@ export function dispatchResultFields(tool: ToolResultLike): DispatchResultFields
   return {
     ...(threadId ? { thread_id: threadId } : {}),
     ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    ...(handle ? { handle } : {}),
+    ...(handle && result.handle_note !== undefined ? { handle_placeholder: true } : {}),
     ...(runId ? { run_id: runId } : {}),
     ...(steerId ? { steer_id: steerId } : {}),
     ...(runsOn ? { runs_on: runsOn } : {}),

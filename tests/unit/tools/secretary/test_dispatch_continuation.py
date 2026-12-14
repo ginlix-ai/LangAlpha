@@ -7,8 +7,9 @@ ownership lives on ``workspaces.user_id`` via the FK), so the value was always
 ``None`` and every continuation errored with "thread not found" before any
 dispatch could happen.
 
-The fix reuses ``verify_thread_owner`` (which JOINs ``workspaces``). These
-tests pin that a legitimate owner reaches dispatch and a non-owner is rejected.
+The fix reads the owner through ``get_thread_auth_meta`` (which JOINs
+``workspaces``). These tests pin that a legitimate owner reaches dispatch and
+a non-owner is rejected.
 """
 
 from __future__ import annotations
@@ -78,16 +79,10 @@ class _FakeSession:
 @pytest.mark.asyncio
 async def test_continuation_owner_match_reaches_dispatch():
     """A thread the user owns proceeds past the ownership check to dispatch."""
-    owner = AsyncMock(return_value=USER_ID)
-    by_id = AsyncMock(return_value={
-        "conversation_thread_id": ANALYST_THREAD_ID,
-        "workspace_id": WORKSPACE_ID,
-    })
+    owner = AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID})
 
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id", owner
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id", by_id
+        "src.server.database.conversation.threads_read.get_thread_auth_meta", owner
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch(
@@ -122,11 +117,8 @@ async def test_the_dispatched_thread_names_the_agent_that_sent_it():
     """History labels a handed-off thread by the agent that dispatched it."""
     session = _RecordingSession(_FakeResp())
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
-        AsyncMock(return_value={"workspace_id": WORKSPACE_ID}),
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID}),
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=session):
@@ -150,11 +142,8 @@ async def _bodies_and_result(
 ):
     session = _RecordingSession(resp or _FakeResp())
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
-        AsyncMock(return_value={"workspace_id": WORKSPACE_ID, "llm_model": thread_model}),
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID, "llm_model": thread_model}),
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=session):
@@ -208,11 +197,8 @@ async def test_a_busy_thread_refuses_a_named_model_with_its_own_reason():
 async def _continue_into(body: dict):
     """The ToolMessage a continuation gets when the endpoint answers ``body``."""
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
-        AsyncMock(return_value={"workspace_id": WORKSPACE_ID}),
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID}),
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=_FakeSession(_FakeResp(body=body))):
@@ -242,19 +228,13 @@ async def test_a_steered_hand_off_carries_its_steer_only_in_the_artifact():
 @pytest.mark.asyncio
 async def test_continuation_owner_mismatch_returns_thread_not_found():
     """A thread owned by someone else is rejected before dispatch."""
-    owner = AsyncMock(return_value="someone-else")
-    by_id = AsyncMock(return_value={
-        "conversation_thread_id": ANALYST_THREAD_ID,
-        "workspace_id": WORKSPACE_ID,
-    })
+    owner = AsyncMock(return_value={"user_id": "someone-else", "workspace_id": WORKSPACE_ID})
     # If ownership were (wrongly) accepted, this would blow up — proving the
     # guard returned before any dispatch attempt.
     dispatch = MagicMock(side_effect=AssertionError("dispatch must not run"))
 
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id", owner
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id", by_id
+        "src.server.database.conversation.threads_read.get_thread_auth_meta", owner
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch(
@@ -272,21 +252,43 @@ async def test_continuation_owner_mismatch_returns_thread_not_found():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("meta", "error"),
+    [
+        # Gone, or deleted since its handle resolved: no row to read.
+        (None, "thread not found or not owned by user"),
+        (
+            {
+                "user_id": USER_ID, "workspace_id": WORKSPACE_ID,
+                "bot_id": "b-1", "bot_role": "conversation",
+            },
+            "That thread is a bot's own conversation",
+        ),
+    ],
+)
+async def test_continuation_refuses_a_missing_thread_and_a_bots_own(meta, error):
+    dispatch = MagicMock(side_effect=AssertionError("dispatch must not run"))
+    with patch(
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value=meta),
+    ), patch("aiohttp.ClientSession", dispatch):
+        result = await delegate_to_analyst.ainvoke(
+            _tool_call({"question": "follow up please", "thread_id": ANALYST_THREAD_ID}),
+            config=_config(),
+        )
+
+    assert _payload(result)["error"].startswith(error)
+
+
+@pytest.mark.asyncio
 async def test_continuation_normalizes_noncanonical_thread_id():
-    """A non-canonical id (urn:uuid:) is normalized once so the owner check and
-    the fetch bind the same canonical form — the fetch can't 22P02 after the
-    owner check (which normalizes internally) has already passed."""
+    """A non-canonical id (urn:uuid:) is normalized once, so the owner check
+    and every bind after it take the canonical form."""
     raw = f"urn:uuid:{ANALYST_THREAD_ID}"
-    owner = AsyncMock(return_value=USER_ID)
-    by_id = AsyncMock(return_value={
-        "conversation_thread_id": ANALYST_THREAD_ID,
-        "workspace_id": WORKSPACE_ID,
-    })
+    owner = AsyncMock(return_value={"user_id": USER_ID, "workspace_id": WORKSPACE_ID})
 
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id", owner
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id", by_id
+        "src.server.database.conversation.threads_read.get_thread_auth_meta", owner
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch(
@@ -299,9 +301,8 @@ async def test_continuation_normalizes_noncanonical_thread_id():
 
     payload = _payload(result)
     assert payload.get("success") is True, payload
-    # Both lookups receive the canonical form, not the urn:uuid: input.
+    # The one lookup receives the canonical form, not the urn:uuid: input.
     owner.assert_awaited_once_with(ANALYST_THREAD_ID)
-    by_id.assert_awaited_once_with(ANALYST_THREAD_ID)
 
 
 def _f1_origin() -> dict:
@@ -324,11 +325,9 @@ def _dispatch_env(store: dict, *, resp: _FakeResp | None = None):
     cache = _FakeCache()
     cache.kv.update(store)
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
         AsyncMock(return_value={
+            "user_id": USER_ID,
             "conversation_thread_id": ANALYST_THREAD_ID,
             "workspace_id": WORKSPACE_ID,
         }),
@@ -424,14 +423,11 @@ async def test_unwired_reserve_reports_back_false_but_still_dispatches():
 @pytest.mark.asyncio
 async def test_continuation_non_uuid_thread_id_short_circuits():
     """A non-UUID id (e.g. an agent file/dir name) is rejected before any DB
-    lookup, so it can't reach get_thread_by_id and raise."""
-    owner = AsyncMock(return_value=USER_ID)
-    by_id = AsyncMock(return_value={})
+    lookup."""
+    owner = AsyncMock(return_value={"user_id": USER_ID})
 
     with patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id", owner
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id", by_id
+        "src.server.database.conversation.threads_read.get_thread_auth_meta", owner
     ), patch(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ):
@@ -442,9 +438,8 @@ async def test_continuation_non_uuid_thread_id_short_circuits():
 
     payload = _payload(result)
     assert payload.get("success") is False, payload
-    assert "thread not found" in payload.get("error", ""), payload
+    assert payload.get("error", "").startswith('No thread has the handle "results"'), payload
     owner.assert_not_awaited()
-    by_id.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -477,3 +472,77 @@ async def test_a_started_hand_off_names_what_its_turn_runs_on_only_in_the_artifa
     assert named.artifact == {"runs_on": runs_on}
     assert named.content == unnamed.content
     assert unnamed.artifact is None and adopted.artifact is None
+
+
+@pytest.mark.asyncio
+async def test_a_handle_continues_its_thread_and_the_result_carries_it():
+    from src.server.services.thread_handles import HandledThread
+
+    found = HandledThread(ANALYST_THREAD_ID, WORKSPACE_ID, "nvda-margins-4821", "T")
+    with patch(
+        "src.server.services.thread_handles.resolve", AsyncMock(return_value=found)
+    ) as resolve, patch(
+        "src.server.services.thread_handles.handle_now",
+        AsyncMock(return_value="nvda-margins-4821"),
+    ) as handle_now:
+        bodies, payload = await _bodies_and_result({"thread_id": "NVDA-Margins-4821"})
+
+    resolve.assert_awaited_once_with(USER_ID, "NVDA-Margins-4821")
+    assert payload["thread_id"] == ANALYST_THREAD_ID
+    assert payload["handle"] == "nvda-margins-4821"
+    assert "handle_note" not in payload
+    # A continuation's thread has its handle: nothing to wait for.
+    handle_now.assert_awaited_once_with(ANALYST_THREAD_ID, wait=0.0)
+    assert len(bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_placeholder_handle_says_it_will_change():
+    """The words replace a placeholder later, and a report-back then shows
+    the thread by them: the result says so, and that the id is what stays."""
+    from src.tools.secretary.dispatch import PLACEHOLDER_NOTE
+
+    with patch(
+        "src.server.services.thread_handles.handle_now", AsyncMock(return_value="thread-4821")
+    ):
+        _, payload = await _bodies_and_result({"thread_id": ANALYST_THREAD_ID})
+
+    assert payload["handle"] == "thread-4821"
+    assert payload["handle_note"] == PLACEHOLDER_NOTE
+    assert "thread_id stays the same" in PLACEHOLDER_NOTE
+
+
+@pytest.mark.asyncio
+async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
+    with patch("src.server.services.thread_handles.resolve", AsyncMock(return_value=None)):
+        result = await delegate_to_analyst.ainvoke(
+            _tool_call({"question": "follow up", "thread_id": "ghost-thread-9999"}),
+            config=_config(),
+        )
+
+    assert _payload(result)["error"] == (
+        'No thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_handle_to_a_thread_not_the_users_reads_as_one_that_names_nothing():
+    """A handle resolves across the shared workspaces the user reaches; one
+    on another member's thread gives away nothing an unknown one does not."""
+    from src.server.services.thread_handles import HandledThread
+
+    found = HandledThread(ANALYST_THREAD_ID, WORKSPACE_ID, "ghost-thread-9999", "T")
+    with patch(
+        "src.server.services.thread_handles.resolve", AsyncMock(return_value=found)
+    ), patch(
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": "someone-else", "workspace_id": WORKSPACE_ID}),
+    ):
+        result = await delegate_to_analyst.ainvoke(
+            _tool_call({"question": "follow up", "thread_id": "ghost-thread-9999"}),
+            config=_config(),
+        )
+
+    assert _payload(result)["error"] == (
+        'No thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
+    )

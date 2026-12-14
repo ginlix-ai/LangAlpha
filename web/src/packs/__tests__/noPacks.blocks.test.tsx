@@ -35,7 +35,7 @@ vi.mock('react-router', async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
-import { MessageContentSegments } from '@/pages/ChatAgent/components/messageList/MessageContentSegments';
+import { ProjectedSegments } from '@/pages/ChatAgent/components/messageList/__tests__/projected';
 import { projectMessageContent } from '@/pages/ChatAgent/components/messageList/contentProjection';
 import { planReportBlocks, packBlockKind } from '@/pages/ChatAgent/components/messageList/blockKinds';
 import { projectTurns } from '@/pages/ChatAgent/components/messageList/turnProjection';
@@ -89,7 +89,7 @@ function drawn(proc: ToolCallProcessRecord): string {
       createElement(
         MemoryRouter,
         null,
-        createElement(MessageContentSegments, {
+        createElement(ProjectedSegments, {
           segments, reasoningProcesses: {}, toolCallProcesses: { t1: proc }, subagentTasks: {}, isStreaming: false,
         }),
       ),

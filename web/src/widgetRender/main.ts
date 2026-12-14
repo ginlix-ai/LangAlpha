@@ -232,7 +232,7 @@ function inspect(channel: FrameChannel, timeoutMs = INSPECT_TIMEOUT_MS): Promise
  * screenshot.
  */
 async function run(payload: WidgetRenderPayload): Promise<WidgetRenderResult> {
-  const { doc, htmlLine } = buildWidgetSrcDoc('widget-inline', {
+  const { doc, htmlLine } = buildWidgetSrcDoc({
     html: payload.html,
     data: payload.data ?? undefined,
     base: payload.base ?? undefined,

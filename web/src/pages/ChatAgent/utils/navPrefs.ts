@@ -16,6 +16,8 @@ export interface NavDisplayPrefs {
   /** Workspace order: recency ('activity'), alphabetical ('name'), or the
    *  manual/pinned arrangement ('custom', synced with the gallery). */
   orderBy: NavOrderBy;
+  /** Under each bot, the threads it handed work to; off, a bot is one row. */
+  groupBotThreads: boolean;
 }
 
 const STORAGE_KEY = 'nav.display';
@@ -27,12 +29,13 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   workspaceLimit: 'all',
   threadPageSize: 10,
   orderBy: 'custom',
+  groupBotThreads: true,
 };
 
 function sanitize(raw: unknown): NavDisplayPrefs {
   const prefs = { ...NAV_PREFS_DEFAULTS };
   if (raw && typeof raw === 'object') {
-    const { workspaceLimit, threadPageSize, orderBy } = raw as Record<string, unknown>;
+    const { workspaceLimit, threadPageSize, orderBy, groupBotThreads } = raw as Record<string, unknown>;
     if (workspaceLimit === 'all' || (typeof workspaceLimit === 'number' && Number.isInteger(workspaceLimit) && workspaceLimit > 0)) {
       prefs.workspaceLimit = workspaceLimit;
     }
@@ -42,6 +45,7 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     if (orderBy === 'activity' || orderBy === 'name' || orderBy === 'custom') {
       prefs.orderBy = orderBy;
     }
+    if (typeof groupBotThreads === 'boolean') prefs.groupBotThreads = groupBotThreads;
   }
   return prefs;
 }

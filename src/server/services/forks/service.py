@@ -35,6 +35,7 @@ from src.server.database.conversation import create_thread, threads_read
 from src.server.database.pool import get_db_connection
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import writer_guard
+from src.server.services.thread_handles import issue_new
 from src.server.services.forks import materialize
 from src.server.services.forks.model import (
     BorrowedSegment,
@@ -293,6 +294,9 @@ async def _write_thread(
         created_by=created_by,
         conn=conn,
     )
+    # A placeholder its first message's title call replaces; until then, or
+    # if it is renamed first, the fork still has a handle.
+    await issue_new(thread_id, lineage.title, fork_title=lineage.title, conn=conn)
     await thread_fork.write_tasks(conn, plan, thread_id)
     await thread_fork.finish_thread(
         conn, thread_id, checkpoint_id=lineage.checkpoint_id, llm_model=source.get("llm_model")

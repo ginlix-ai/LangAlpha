@@ -1,7 +1,8 @@
-import { p } from "../http.js";
+import { type Api, p } from "../http.js";
+import { CLI_NAME } from "../name.js";
 import { print, table } from "../output.js";
 import { CliError, Exit, usage } from "../errors.js";
-import { isOrder, pendingInterrupt, turn } from "../turn.js";
+import { isOrder, pendingInterrupt, shownAs, turn, type ThreadRef } from "../turn.js";
 import { type Command, command, MODEL, remove, type Row, WORKSPACE, YES } from "./command.js";
 import { resolveWorkspace } from "./workspaces.js";
 
@@ -14,6 +15,32 @@ const DETACH = { type: "bool", help: "return once the turn has started, with its
  *  (``LA_STILL_RUNNING`` in src/harness/agent/limits.py, held to this line
  *  by a test): reword both together. */
 export const STILL_RUNNING = "is still running; this is its text so far.";
+
+/** A thread's handle, as the server draws it (``nvda-margins-4821``). */
+const HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{4,}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The thread ``ref`` names: a thread's handle (any case) as the
+ *  server resolves it, with its current handle, else ``ref`` as given,
+ *  which the server reads as an id. */
+export async function threadRef(api: Api, ref: string): Promise<ThreadRef> {
+  const given = ref.trim();
+  if (UUID.test(given) || !HANDLE.test(given)) return { id: ref };
+  try {
+    const found = await api.json<{ thread_id: string; handle?: string | null }>("GET", p`/api/v1/threads/by-handle/${given}`);
+    return { id: found.thread_id, handle: found.handle ?? undefined };
+  } catch (e) {
+    if (e instanceof CliError && e.status === 404) {
+      throw new CliError(`No thread has the handle "${given}"; \`${CLI_NAME} threads list\` shows each thread's handle.`, Exit.notFound);
+    }
+    throw e;
+  }
+}
+
+/** The id of the thread ``ref`` names, as :func:`threadRef` reads it. */
+export async function resolveThread(api: Api, ref: string): Promise<string> {
+  return (await threadRef(api, ref)).id;
+}
 
 const answer = (verdict: "approve" | "reject") =>
   command({
@@ -31,17 +58,17 @@ const answer = (verdict: "approve" | "reject") =>
     },
     async run(ctx) {
       const { api, args } = ctx;
-      const thread = args.op("id");
-      const interrupt = await pendingInterrupt(api, thread, args.str("interrupt"));
+      const ref = await threadRef(api, args.op("id"));
+      const interrupt = await pendingInterrupt(api, ref, args.str("interrupt"));
       if (isOrder(interrupt)) {
-        throw new CliError(`Thread ${thread} is waiting on an order, which only the LangAlpha app approves or rejects`, Exit.auth);
+        throw new CliError(`Thread ${shownAs(ref)} is waiting on an order, which only the LangAlpha app approves or rejects`, Exit.auth);
       }
       const decision = { type: verdict, message: args.str("message") };
       const decisions = interrupt.action_requests.map(() => decision);
       return turn(ctx, {
         method: "POST",
-        path: p`/api/v1/threads/${thread}/messages`,
-        thread,
+        path: p`/api/v1/threads/${ref.id}/messages`,
+        thread: ref,
         body: { messages: [], hitl_response: { [interrupt.interrupt_id]: { decisions } } },
       });
     },
@@ -71,10 +98,13 @@ export const threads: Command[] = [
         },
       });
       // The thread's own llm_model is empty while it follows the account
-      // default, so the model shown is the one its latest turn ran on.
-      const rows = page.threads.map((t) => ({ ...t, model: t.latest_run_model }));
+      // default, so the model shown is the one its latest turn ran on. A
+      // thread is shown by its handle where the server gives one, which
+      // every command here takes in place of its id.
+      const rows = page.threads.map((t) => ({ ...t, model: t.latest_run_model, handle: t.handle ?? t.thread_id }));
+      const handled = page.threads.some((t) => t.handle);
       print(json, page.threads, () =>
-        table(rows, ["thread_id", "title", "current_status", "model", "workspace_id", "updated_at"]),
+        table(rows, [handled ? "handle" : "thread_id", "title", "current_status", "model", "workspace_id", "updated_at"]),
       );
       // On stderr, so --json stays the rows: a page is not every thread, and
       // a thread looked for and not on it may be on the next.
@@ -91,7 +121,7 @@ export const threads: Command[] = [
     summary: "a thread's details",
     operands: ["id"],
     async run({ api, args, json }) {
-      const thread = await api.json<Row>("GET", p`/api/v1/threads/${args.op("id")}`);
+      const thread = await api.json<Row>("GET", p`/api/v1/threads/${await resolveThread(api, args.op("id"))}`);
       print(json, thread, () =>
         Object.entries(thread)
           .filter(([, v]) => v !== null && typeof v !== "object")
@@ -111,7 +141,7 @@ export const threads: Command[] = [
       const id = args.op("id");
       const out = await api.json<{ thread_id: string; workspace_id: string | null; status: string; text: string }>(
         "GET",
-        p`/api/v1/threads/${id}/output`,
+        p`/api/v1/threads/${await resolveThread(api, id)}/output`,
         { query: { turns: args.int("turns") } },
       );
       if (out.status === "running") process.stderr.write(`Thread ${id} ${STILL_RUNNING}\n`);
@@ -140,10 +170,10 @@ export const threads: Command[] = [
     operands: ["id", "message..."],
     flags: { model: MODEL, wait: WAIT, detach: DETACH },
     async run(ctx) {
-      const { args } = ctx;
-      const thread = args.op("id");
+      const { api, args } = ctx;
+      const ref = await threadRef(api, args.op("id"));
       const body = { messages: [{ role: "user", content: args.op("message") }], platform: "cli", llm_model: args.str("model") };
-      return turn(ctx, { method: "POST", path: p`/api/v1/threads/${thread}/messages`, thread, body });
+      return turn(ctx, { method: "POST", path: p`/api/v1/threads/${ref.id}/messages`, thread: ref, body });
     },
   }),
   command({
@@ -151,8 +181,8 @@ export const threads: Command[] = [
     summary: "stream the turn a thread is running",
     operands: ["id"],
     async run(ctx) {
-      const thread = ctx.args.op("id");
-      return turn(ctx, { method: "GET", path: p`/api/v1/threads/${thread}/messages/stream`, thread });
+      const ref = await threadRef(ctx.api, ctx.args.op("id"));
+      return turn(ctx, { method: "GET", path: p`/api/v1/threads/${ref.id}/messages/stream`, thread: ref });
     },
   }),
   command({
@@ -162,14 +192,14 @@ export const threads: Command[] = [
     flags: { model: MODEL, wait: WAIT, detach: DETACH },
     async run(ctx) {
       const { api, args } = ctx;
-      const thread = args.op("id");
+      const ref = await threadRef(api, args.op("id"));
       const model = args.str("model");
       // Without a body the server finds the workspace itself; with one it
       // wants the workspace named, so a model takes a read of the thread.
       const body = model
-        ? { workspace_id: (await api.json<Row>("GET", p`/api/v1/threads/${thread}`)).workspace_id, llm_model: model }
+        ? { workspace_id: (await api.json<Row>("GET", p`/api/v1/threads/${ref.id}`)).workspace_id, llm_model: model }
         : undefined;
-      return turn(ctx, { method: "POST", path: p`/api/v1/threads/${thread}/retry`, thread, body });
+      return turn(ctx, { method: "POST", path: p`/api/v1/threads/${ref.id}/retry`, thread: ref, body });
     },
   }),
   answer("approve"),
@@ -185,7 +215,7 @@ export const threads: Command[] = [
       const run = args.str("run");
       // The server reads an empty id as none named, which stops whatever runs.
       if (run === "") throw usage("--run needs a run id");
-      const result = await api.json<Row>("POST", p`/api/v1/threads/${args.op("id")}/cancel`, {
+      const result = await api.json<Row>("POST", p`/api/v1/threads/${await resolveThread(api, args.op("id"))}/cancel`, {
         query: { run_id: run },
       });
       // Said here, not only in the prompt: an agent told to wait for the report
@@ -202,7 +232,9 @@ export const threads: Command[] = [
     summary: "archive a thread",
     operands: ["id"],
     async run({ api, args, json }) {
-      const thread = await api.json<Row>("PATCH", p`/api/v1/threads/${args.op("id")}`, { body: { archived: true } });
+      const thread = await api.json<Row>("PATCH", p`/api/v1/threads/${await resolveThread(api, args.op("id"))}`, {
+        body: { archived: true },
+      });
       print(json, thread, () => "Thread archived.");
     },
   }),
@@ -212,7 +244,7 @@ export const threads: Command[] = [
     operands: ["id"],
     flags: { yes: YES },
     async run(ctx) {
-      const id = ctx.args.op("id");
+      const id = await resolveThread(ctx.api, ctx.args.op("id"));
       await remove(ctx, {
         path: p`/api/v1/threads/${id}`,
         key: { thread_id: id },

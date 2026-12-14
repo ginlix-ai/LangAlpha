@@ -31,7 +31,7 @@ la knowledge publish playbooks/initiation-playbook.md --to kb-team-equity-resear
 
 - The path is one inside `personal/`, a path under `.agents/drive/`, or a path inside another space with `--space <folder>`.
 - The entry takes the source's name, or `--path <name>`: one name, with no `/`. `--title` defaults to the source's name.
-- `--thread <thread_id>` publishes a conversation instead of a path, as a Markdown page of its finished turns, named after its title or `--title`. `../.agents/threads.jsonl` lists the thread ids on this computer.
+- `--thread <id>` publishes a conversation instead of a path, as a Markdown page of its finished turns, named after its title or `--title`. `../.agents/threads.jsonl` lists the thread ids on this computer.
 
 **An update.** An entry stays as published while its source changes. `la knowledge ls <kb folder>` marks an entry whose source changed since you published it. Publish the source again with `--update` and the entry's path as `la knowledge ls` shows it, or its id:
 

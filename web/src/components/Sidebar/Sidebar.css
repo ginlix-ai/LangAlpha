@@ -333,6 +333,24 @@ html.desktop-mac .sidebar-history {
   cursor: pointer;
 }
 
+/* A section title that only names its section (Bots): no pointer, no hover. */
+.sidebar-section-title.is-static,
+.sidebar-section-title.is-static:hover {
+  cursor: default;
+  color: var(--color-text-quaternary);
+}
+
+/* The Workspaces header where it follows the Bots section in one scroll:
+   while it is below the fold it stays on the list's bottom edge, so however
+   many bots there are, the workspaces read as the list going on, one click
+   (or a scroll) away. In view, it scrolls as any row does. */
+.sidebar-section-header.is-sticky-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--nav-panel-surface);
+}
+
 .sidebar-tree {
   flex: 1;
   min-height: 0;

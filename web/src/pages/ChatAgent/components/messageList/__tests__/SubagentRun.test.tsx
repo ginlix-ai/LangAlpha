@@ -15,7 +15,7 @@ import type { SubagentTaskRecord } from '@/types/chat';
 import { SubagentTelemetryContext } from '../../SubagentTelemetryContext';
 import type { SubagentTelemetry } from '../../../session/subagents/resolveSubagentTelemetry';
 import { SubagentRun, type SubagentRunMember } from '../SubagentRun';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 import { MessageActionsProvider } from '../MessageActionsContext';
 import type { ToolCallProcessRecord } from '../types';
 import { applyLiveProgress, resetJobProgress } from '@/lib/jobProgress/store';
@@ -528,7 +528,7 @@ describe('a group of subagents', () => {
 });
 
 describe('in the transcript', () => {
-  type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+  type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
   const props = (ids: string[]): SegmentsProps => ({
     segments: ids.map((id, i) => ({ type: 'subagent_task', order: i, subagentId: id })) as SegmentsProps['segments'],
     reasoningProcesses: {},
@@ -539,7 +539,7 @@ describe('in the transcript', () => {
   const actions = { onOpenSubagentTask: vi.fn() };
   const segments = (p: SegmentsProps): React.ReactElement => (
     <MessageActionsProvider actions={actions}>
-      <MessageContentSegments {...p} />
+      <ProjectedSegments {...p} />
     </MessageActionsProvider>
   );
 

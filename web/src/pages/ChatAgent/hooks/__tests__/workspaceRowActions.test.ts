@@ -5,7 +5,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import type { SharedWorkspaceList } from '@/types/sharedWorkspaces';
 import { updateWorkspace } from '../../utils/api';
 import {
-  invalidateNewWorkspace, invalidateWorkspaceMembership, removeCachedWorkspace, renameWorkspaceRow,
+  forgetDeletedWorkspace, invalidateNewWorkspace, invalidateWorkspaceMembership, removeCachedWorkspace, renameWorkspaceRow,
 } from '../workspaceRowActions';
 
 vi.mock('../../utils/api', () => ({ updateWorkspace: vi.fn() }));
@@ -47,6 +47,17 @@ it('also refreshes the MCP switches after a workspace is created or duplicated',
   expect(client.getQueryState(builtins)?.isInvalidated).toBe(true);
   // Another workspace's own view: nothing there changed.
   expect(client.getQueryState(tools)?.isInvalidated).toBe(false);
+  client.clear();
+});
+
+it("reads the bots again after a workspace is deleted, since its bots went with it", () => {
+  const client = new QueryClient();
+  const bots = queryKeys.bots.list();
+  client.setQueryData(bots, []);
+
+  forgetDeletedWorkspace(client, 'ws-1');
+
+  expect(client.getQueryState(bots)?.isInvalidated).toBe(true);
   client.clear();
 });
 

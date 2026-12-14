@@ -8,19 +8,20 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
 import type React from 'react';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useClaudeCodePlan', () => ({
   usePlanClock: () => ({ locale: 'en-US', zone: 'America/New_York', now: Date.parse('2026-11-06T19:05:00Z') }),
 }));
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 describe('MessageContentSegments: a reply billed to usage credits', () => {
   it('draws the notice line after the prose', () => {
     render(
       <MemoryRouter>
-        <MessageContentSegments
+        <ProjectedSegments
           segments={[
             { type: 'text', order: 1, content: 'Here is the summary.' },
             { type: 'notification', order: 2, notice: { kind: 'planBilled', window: 'five_hour', until: '2026-11-06T20:40:00Z' } },

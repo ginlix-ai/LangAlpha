@@ -1,0 +1,306 @@
+/* What a bot hands the person in its chat: files, the threads it handed work
+   to, a widget, a card asking for a decision. A bot's words are bubbles at the
+   start of the column, so what it hands over keeps their
+   left edge and never runs wider than one, on the same surface
+   (botSurface.css). Rows of files and threads take a little less than a
+   bubble's cap, as an attachment under a message does; a card or a widget
+   takes the whole cap, since it carries controls or a picture. */
+.bot-att {
+  width: min(100%, 30rem);
+  overflow: hidden;
+  container: bot-att / inline-size;
+}
+.bot-att-wide {
+  width: min(100%, var(--bot-cap));
+}
+.bot-att-card {
+  padding: 12px 14px;
+}
+
+/* Under the message it follows, close enough to read as part of it. */
+.bot-att-tuck {
+  margin-top: 4px;
+}
+
+/* A row: lead | name over a line of detail | what trails it. The row's way in
+   is a button stretched over it by its own ::after, so a second action can
+   sit above it as a button of its own. */
+.bot-att-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 10px 8px 12px;
+  transition: background-color var(--motion-quick) var(--ease-out);
+}
+.bot-att-row + .bot-att-row,
+.bot-att-rest > .bot-att-row:first-child,
+.bot-att-more {
+  border-top: 1px solid var(--color-border-subtle);
+}
+:root:not([data-card-style='balanced']) .bot-att-row + .bot-att-row,
+:root:not([data-card-style='balanced']) .bot-att-rest > .bot-att-row:first-child,
+:root:not([data-card-style='balanced']) .bot-att-more {
+  border-top-color: var(--color-shell-rule);
+}
+@media (hover: hover) {
+  .bot-att-row[data-opens]:hover {
+    background-color: var(--color-bg-hover);
+  }
+}
+
+/* A row that holds focus itself: a hand-off answered a moment ago, before
+   its thread can be opened, takes focus from the card it replaced. */
+.bot-att-row:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
+}
+
+/* The lead column: a file's type, or where a thread stands. */
+.bot-att-lead {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+}
+.bot-att-icon {
+  border: 1px solid var(--color-border-muted);
+  border-radius: 6px;
+  background: var(--color-bg-page);
+  color: var(--color-text-secondary);
+}
+
+.bot-att-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bot-att-name {
+  overflow: hidden;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-att-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.bot-att-meta > .bot-att-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A thread's handle, which the bot calls it by, in the data face. The
+   workspace after it gives way first, and on a card as narrow as a phone's
+   is left out, taking the dot before it along; the handle gives way last. */
+.bot-att-handle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+.bot-att-handle + .bot-att-cut {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 1000;
+  text-overflow: clip;
+}
+.bot-att-handle + .bot-att-cut > :last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container bot-att (max-width: 22rem) {
+  .bot-att-handle + .bot-att-cut {
+    display: none;
+  }
+}
+
+.bot-att-hit {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-att-hit::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: calc(var(--cs-radius-box, 0.75rem) - 3px);
+}
+/* The ring is drawn on the stretched box, inside the row, since the block
+   clips whatever passes its rounded edge. Transparent rather than none, so
+   forced colors still paints the outline. */
+.bot-att-hit:focus-visible {
+  outline: 2px solid transparent;
+}
+.bot-att-hit:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
+}
+
+.bot-att-chevron {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-tertiary);
+}
+
+/* A row's other actions, behind one button above the stretched one: shown
+   while the row is pointed at or holds focus, and always where there is no
+   hover to find it by. */
+.bot-att-overflow {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition:
+    opacity var(--motion-quick) var(--ease-out),
+    color var(--motion-quick) var(--ease-out),
+    background-color var(--motion-quick) var(--ease-out);
+}
+.bot-att-overflow:hover,
+.bot-att-overflow[data-state='open'] {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.bot-att-overflow:focus-visible {
+  outline: 2px solid transparent;
+}
+:root:not([data-pointer-focus]) .bot-att-overflow:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-focus-ring);
+}
+@media (hover: hover) {
+  .bot-att-row:not(:hover):not(:focus-within) .bot-att-overflow:not([data-state='open']) {
+    opacity: 0;
+  }
+}
+
+/* "N more files": a row of its own, its words in the name column. */
+.bot-att-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px 6px 50px;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
+}
+.bot-att-more:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.bot-att-more:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
+}
+.bot-att-more > span {
+  flex: 1;
+}
+
+/* A widget the bot shows: a bubble of its own at the bubble's cap, in the
+   turn's order between its messages, with the widget inside and a caption
+   line under it. The gap above and below is the transcript's, as between two
+   bubbles, so the frame's own margin goes. */
+.bot-media {
+  padding: 6px;
+}
+.bot-media .inline-widget-container {
+  margin: 0;
+  border-radius: 6px;
+}
+/* The preview lying under the widget it hands over to sits where the widget
+   does, inside the padding. */
+.bot-media .widget-stream-container[data-overlay] {
+  top: 6px;
+  left: 6px;
+  right: 6px;
+}
+.bot-media-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 4px 0 6px;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+}
+.bot-media-caption > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-media-expand {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color var(--motion-quick) var(--ease-out), background-color var(--motion-quick) var(--ease-out);
+}
+.bot-media-expand:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.bot-media-expand:focus-visible {
+  outline: 2px solid transparent;
+}
+:root:not([data-pointer-focus]) .bot-media-expand:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-att-row,
+  .bot-att-overflow,
+  .bot-att-more,
+  .bot-media-expand {
+    transition: none;
+  }
+}

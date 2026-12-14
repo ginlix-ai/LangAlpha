@@ -346,15 +346,21 @@ export interface PendingToolCallChunk {
   firstSeenAt: number;
 }
 
+/** The top-level string arguments a streaming call's draft reads: a
+ *  ShowWidget call's `html` and `title`, a send_message call's `text` and
+ *  `target`. */
+export type StreamedArg = 'html' | 'title' | 'text' | 'target';
+
 /**
- * Where the scanner in `session/stream/widgetArgs.ts` stands in a ShowWidget
- * call's arguments, and the `html` and `title` it has decoded so far.
+ * Where the scanner in `session/stream/callArgs.ts` stands in a call's
+ * arguments, and the strings it has decoded so far.
  */
-export interface WidgetArgsStream {
+export interface CallArgsScan {
   /** Nesting depth: 1 inside the arguments object. */
   depth: number;
-  /** Inside a string, and which: a top-level key, a value kept, or one skipped. */
-  string: 'key' | 'html' | 'title' | 'skip' | null;
+  /** Inside a string, and which: a top-level key, the value of a kept
+   *  argument (`key` names it), or one skipped. */
+  string: 'key' | 'value' | 'skip' | null;
   /** An escape begun and not finished: `''` right after the backslash, else
    *  the characters after it (`u12`). Null outside one. */
   escape: string | null;
@@ -364,9 +370,8 @@ export interface WidgetArgsStream {
   key: string;
   /** A top-level `:` was read and its value has not started. */
   expectValue: boolean;
-  /** Null until the `html` string opens. */
-  html: string | null;
-  title: string | null;
+  /** Each kept argument decoded so far, present once its string opens. */
+  values: Partial<Record<StreamedArg, string>>;
 }
 
 /**
@@ -382,8 +387,26 @@ export interface WidgetDraft {
   /** The arguments' length so far, for the line shown before anything draws. */
   argsLength: number;
   /** The scanner, while the arguments are still being written. */
-  scan?: WidgetArgsStream;
+  scan?: CallArgsScan;
 }
+
+/**
+ * A main-agent send_message call's text while its arguments stream, so a
+ * bot's conversation can draw the message as it is written. Gone once the
+ * call lands: the message then draws from the call's own arguments.
+ */
+export interface MessageDraft {
+  tool: 'send_message';
+  /** The text so far; null before the `text` argument opens. */
+  text: string | null;
+  /** Set once a `target` argument opens: the message goes to a chat app,
+   *  not into this conversation. */
+  target: string | null;
+  scan: CallArgsScan;
+}
+
+/** A call drawn from its arguments as they stream, by its tool. */
+export type CallDraft = ({ tool: 'ShowWidget' } & WidgetDraft) | MessageDraft;
 
 // --- HITL Interrupt State Records ---
 
@@ -473,6 +496,11 @@ export interface AnalystProposalState {
   workspace_id?: string;
   workspace_name?: string;
   thread_id?: string;
+  /** The thread's handle as the dispatch's result gave it; absent on older
+   *  hand-offs and where the deployment has handles off. */
+  handle?: string;
+  /** `handle` is a placeholder (`thread-NNNN`) the thread's title replaces. */
+  handle_placeholder?: boolean;
   question: string;
   interruptId?: string;
   /** The call that made the hand-off, which names it in the transcript. */
@@ -720,9 +748,10 @@ export type AssistantMessage = {
   planSnapshots?: PlanSnapshot[];
   subagentTasks?: Record<string, SubagentTaskRecord>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
-  /** ShowWidget calls whose widget is still drawn from their arguments, by
-   *  tool call id (`widgetDraftKey`, until a call streamed with no id has one). */
-  widgetDrafts?: Record<string, WidgetDraft>;
+  /** Calls drawn from their arguments: ShowWidget calls whose widget has not
+   *  landed, and send_message calls still being written. By tool call id
+   *  (`callDraftKey`, until a call streamed with no id has one). */
+  callDrafts?: Record<string, CallDraft>;
   // HITL interrupt state
   userQuestions?: Record<string, UserQuestionState>;
   workspaceProposals?: Record<string, WorkspaceProposalState>;
@@ -759,6 +788,14 @@ export type AssistantMessage = {
    *  flags its own copy too, and a turn with it offers no Regenerate
    *  (`hiddenOpenerTurns`). */
   hiddenOpener?: boolean;
+  /** The reply to the person's answer to a pause (an approval, a question):
+   *  a turn of its own on the server, with no message, that carries on the
+   *  turn before it (`conversationVoice`). */
+  resumesPause?: boolean;
+  /** The server's verdict that a bot's chat draws nothing of the settled
+   *  turn, said either way, from its replay or its run's `run_end`
+   *  (`conversationVoice`). */
+  postedNothing?: boolean;
   /** Server settlement instant supplied by historical replay. */
   completedAt?: number;
   /** Local observation of completion, stop, or failure. Not set on transport

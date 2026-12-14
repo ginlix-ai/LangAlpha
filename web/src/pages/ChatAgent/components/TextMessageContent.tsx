@@ -1,7 +1,11 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import Markdown from './Markdown';
+import type { TFunction } from 'i18next';
+import Markdown, { type RehypePlugins } from './Markdown';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { useLinkActions } from '../contexts/LinkActionsContext';
+import { hasThreadHandleToken, rehypeThreadHandles } from '../utils/threadHandles';
 import { useModelName } from '@/hooks/useModelName';
 import { useAnimatedText } from '@/components/ui/animated-text';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
@@ -28,7 +32,14 @@ interface TextMessageContentProps {
    *  Called from a layout effect, so a reader deciding in a layout effect of
    *  its own (a turn settling, see `ProseTyping`) has this commit's answer. */
   onRevealed?: (done: boolean) => void;
+  /** Set where these are the agent's own words: a handle in them may open
+   *  its thread. The person's own words never set it. */
+  linkHandles?: boolean;
 }
+
+// The pass an agent's settled words take when they hold a handle-shaped
+// token. Hoisted: Markdown memoizes every block on it.
+const THREAD_HANDLES: RehypePlugins = [rehypeThreadHandles];
 
 /**
  * TextMessageContent Component
@@ -38,7 +49,7 @@ interface TextMessageContentProps {
  * A failed turn's text renders here as text too: its failure is not part of
  * the content, and the bubble shows it once as a `TurnErrorCard`.
  */
-function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: TextMessageContentProps): React.ReactElement | null {
+function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed, linkHandles }: TextMessageContentProps): React.ReactElement | null {
   const { streamingMode } = useTranscriptDisplay();
   // Paragraph mode holds the sentence being written, so the typewriter has
   // nothing left to animate: a paragraph lands whole or not at all.
@@ -62,6 +73,7 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
   // activity block overtake the prose it belongs under.
   const revealed = !content || displayText === text;
   useLayoutEffect(() => { onRevealed?.(revealed); }, [onRevealed, revealed]);
+  const streaming = isStreaming || displayText !== text;
 
   if (!content) {
     return null;
@@ -73,10 +85,32 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
     return null;
   }
 
-  return (
-    // The typewriter still writes after the stream ends, until it catches up.
-    <Markdown variant="chat" content={displayText} className={revealed && !isStreaming ? 'message-quotable text-base' : 'text-base'} onOpenFile={onOpenFile} streaming={isStreaming || displayText !== text} />
-  );
+  // The typewriter still writes after the stream ends, until it catches up.
+  const className = revealed && !isStreaming ? 'message-quotable text-base' : 'text-base';
+  return linkHandles
+    ? <AgentWords text={text} content={displayText} className={className} onOpenFile={onOpenFile} streaming={streaming} />
+    : <Markdown variant="chat" content={displayText} className={className} onOpenFile={onOpenFile} streaming={streaming} />;
+}
+
+/**
+ * An agent's words, where a thread's handle opens the thread once the text
+ * has settled (a handle still typing may grow): where the deployment has
+ * handles on and the page may open threads (not a share), and only for text
+ * a raw scan finds a handle-shaped token in. The pass walks the tree already
+ * parsed, never parsing again. A component of its own, so words that never
+ * link (the person's) read no feature.
+ */
+function AgentWords({ text, content, className, onOpenFile, streaming }: {
+  text: string;
+  content: string;
+  className: string;
+  onOpenFile?: OpenFileHandler;
+  streaming: boolean;
+}): React.ReactElement {
+  const handlesOn = useFeatureEnabled('thread_handles');
+  const { threads: canOpenThreads } = useLinkActions();
+  const handleLinks = handlesOn && canOpenThreads && !streaming && hasThreadHandleToken(text) ? THREAD_HANDLES : undefined;
+  return <Markdown variant="chat" content={content} className={className} onOpenFile={onOpenFile} streaming={streaming} rehypeAfter={handleLinks} />;
 }
 
 /**
@@ -100,6 +134,23 @@ function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions
     return <ErrorDisplay parsed={{ title: t('chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
   return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
+}
+
+/** A failure's headline alone, read as its card reads it (`TurnErrorCard`),
+ *  for the one line a bot's chat keeps of it; the card with the rest is
+ *  under the turn's work. */
+function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (model: string) => string): string {
+  return err.kind === 'notice' || err.ruleStop ? err.message
+    : err.kind === 'upstream' ? upstreamFailureCopy(err, t, modelName).headline
+      : err.kind === 'internal' ? t('chat.errorInternalHeadline')
+        : parseErrorMessage(err.message).title;
+}
+
+/** Failures a bot's chat keeps as their card rather than a line: a plan's
+ *  limit, which offers a choice, and a computer that did not answer, which
+ *  says what to do. */
+function failureKeepsCard(err: StructuredError): boolean {
+  return !!planStopOf(err) || err.kind === 'computer_unreachable';
 }
 
 /** A turn a machine did not answer, worded for the computer the failure
@@ -262,4 +313,4 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
 // later must be referentially stable or memoization becomes a no-op.
 export default React.memo(TextMessageContent);
 // eslint-disable-next-line react-refresh/only-export-components
-export { parseErrorMessage, ErrorDisplay, StructuredErrorDisplay, TurnErrorCard };
+export { parseErrorMessage, ErrorDisplay, StructuredErrorDisplay, TurnErrorCard, turnFailureHeadline, failureKeepsCard };

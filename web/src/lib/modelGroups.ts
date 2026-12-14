@@ -11,6 +11,7 @@
  * region of it) under that plan, so `brandOf` folds such a group into its
  * brand's: one rail tab per brand, the plan a connection inside it.
  */
+import type { ProviderCatalogEntry } from '@/components/model/types';
 import { isSubscription, type Payer } from '@/lib/modelPayer';
 
 export interface ModelConnection {
@@ -46,6 +47,22 @@ function rankOf(models: string[], payers: Record<string, Payer>): number {
 
 /** The brand a group of the models map belongs to, when it is not its own. */
 export type BrandOf = (group: string) => { id: string; label: string } | undefined;
+
+/**
+ * `brandOf` read from the provider catalog: a group the catalog files as a
+ * plan or region of another belongs to that one's brand, named as the models
+ * map names it, else as the catalog does.
+ */
+export function catalogBrandOf(
+  entryFor: (group: string) => Pick<ProviderCatalogEntry, 'group' | 'group_display_name' | 'display_name'> | null | undefined,
+  models: Record<string, { display_name?: string } | undefined>,
+): BrandOf {
+  return (group) => {
+    const entry = entryFor(group);
+    if (!entry?.group || entry.group === group) return undefined;
+    return { id: entry.group, label: models[entry.group]?.display_name ?? entry.group_display_name ?? entry.display_name };
+  };
+}
 
 export function modelGroups({ models, payers, brandOf }: {
   models: Record<string, { models?: string[]; display_name?: string }>;

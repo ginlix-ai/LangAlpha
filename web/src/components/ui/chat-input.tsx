@@ -45,7 +45,7 @@ import { useMediumHold } from '@/pages/ChatAgent/hooks/useMediumAction';
 import { usePlanReader } from '@/hooks/useClaudeCodePlan';
 import { creditsRefused, pickerPlanHold, planOutOf } from '@/lib/claudeCodePlan';
 import { deriveRecentModels } from './chat-input.models';
-import { modelGroups } from '@/lib/modelGroups';
+import { catalogBrandOf, modelGroups } from '@/lib/modelGroups';
 import { useToolbarItems } from './chat-input.toolbar';
 import {
   useToolbarFold, CONTAINER_BORDER, CONTAINER_PX, GROUP_GAP, ICON_BUTTON_W, TOOLBAR_GAP,
@@ -990,14 +990,7 @@ function ChatInput({
   const modelGroupList = useMemo(() => modelGroups({
     models: turn.models,
     payers,
-    brandOf: (group) => {
-      const entry = entryFor(group);
-      if (!entry?.group || entry.group === group) return undefined;
-      return {
-        id: entry.group,
-        label: visibleModels[entry.group]?.display_name ?? entry.group_display_name ?? entry.display_name,
-      };
-    },
+    brandOf: catalogBrandOf(entryFor, visibleModels),
   }), [turn.models, visibleModels, payers, entryFor]);
   const recentModels = deriveRecentModels({ selectedModel: pillModel, threadModels: threadModelsProp, validModelNames })
     .filter((m) => !favorites.models.includes(m));

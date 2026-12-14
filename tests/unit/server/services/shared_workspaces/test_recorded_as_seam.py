@@ -393,7 +393,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
         stack.enter_context(patch("src.server.database.conversation.get_thread_auth_meta",
                                   new=AsyncMock(return_value={"workspace_id": "ws-1", "user_id": HOLDER})))
         stack.enter_context(patch("src.server.database.workspace.get_workspace", new=AsyncMock(return_value=_workspace(HOLDER))))
-        stack.enter_context(patch("src.server.database.conversation.get_thread_with_summary",
+        stack.enter_context(patch("src.server.database.conversation.get_thread_by_id",
                                   new=AsyncMock(return_value={"workspace_id": "ws-1"})))
         stack.enter_context(patch("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                                   return_value=MagicMock(get_session_for_workspace=AsyncMock(return_value=MagicMock(sandbox=None)))))

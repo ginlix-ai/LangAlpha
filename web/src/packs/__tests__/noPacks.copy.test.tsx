@@ -51,6 +51,7 @@ describe('the base strings finance rewords', () => {
     expect(named).toEqual([
       'automation:namePlaceholder',
       'automation:tagline',
+      'bots:create.whatPlaceholder',
       'settings:desktop.menubarIconDesc',
       'settings:desktop.notifyStartedDesc',
       'settings:desktop.notifyWakeup',

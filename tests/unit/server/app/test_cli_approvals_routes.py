@@ -614,6 +614,10 @@ def gated_app(monkeypatch):
     monkeypatch.setattr("src.server.utils.api.require_thread_owner", AsyncMock())
     monkeypatch.setattr("src.server.app.threads.crud.thread_access", owner_access(USER))
     monkeypatch.setattr(
+        "src.server.app.threads.crud.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER, "workspace_id": OTHER_WORKSPACE}),
+    )
+    monkeypatch.setattr(
         "src.server.app.threads.crud.get_thread_by_id",
         AsyncMock(return_value={"workspace_id": OTHER_WORKSPACE, "title": "Old notes"}),
     )

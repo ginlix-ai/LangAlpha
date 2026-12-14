@@ -365,11 +365,8 @@ async def _handoff_that_fails(
         "src.server.database.workspace.get_workspace",
         AsyncMock(return_value={"user_id": USER_ID, "name": "Research"}),
     ), patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
-        AsyncMock(return_value={"workspace_id": _WORKSPACE}),
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER_ID, "workspace_id": _WORKSPACE}),
     ), patch(
         "src.server.database.runs.lifecycle.get_latest_attempt",
         AsyncMock(return_value=None),

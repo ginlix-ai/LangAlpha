@@ -1,6 +1,6 @@
 /**
- * srcDoc builder for sandboxed HTML widget iframes: the chat's inline and
- * fullscreen frames, the print copy, the exported copies, the preview drawn
+ * srcDoc builder for sandboxed HTML widget iframes: the chat's inline frame
+ * and its expanded copy, the print copy, the exported copies, the preview drawn
  * while a call streams, and the headless render page the server runs after a
  * ShowWidget call (`src/widgetRender/`). That page is built apart from the
  * app, so this module and what it imports stay pure string building: no
@@ -14,13 +14,11 @@
  */
 import { escapeAttr, scriptJson } from './docUtils';
 import { BRIDGE_SCRIPT, EARLY_SCRIPT, STREAM_RECEIVER_SCRIPT } from './frameScripts';
-import { frameStyles, ownsScrollbar, type FrameLayout } from './frameStyles';
+import { frameStyles, ownsScrollbar } from './frameStyles';
 import { paletteCss, readThemePalette, type ThemePalette } from './frameTheme';
 import { SEND_PROMPT_DATA_MAX_BYTES } from './widgetProtocol';
 
 export { STREAM_RECEIVER_SCRIPT } from './frameScripts';
-
-export type HtmlSrcDocVariant = 'widget-inline' | 'widget-fullscreen';
 
 export interface BuildHtmlSrcDocOptions {
   html: string;
@@ -57,11 +55,6 @@ export interface BuildStreamSrcDocOptions {
  */
 export const WIDGET_CSP = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'";
 
-const LAYOUT: Record<HtmlSrcDocVariant, FrameLayout> = {
-  'widget-inline': 'inline',
-  'widget-fullscreen': 'fullscreen',
-};
-
 /**
  * The theme's own element. A `widget:themeUpdate` push rewrites it whole
  * (frameScripts/bridge.js writes this same text), then fires `themechange` on
@@ -69,7 +62,7 @@ const LAYOUT: Record<HtmlSrcDocVariant, FrameLayout> = {
  * canvas keeps the colors it was painted with). The first theme fires
  * nothing: it is parsed before any widget script runs, and the template never
  * applies it later, so there is nothing a listener could miss. A frame that
- * needs another theme after load (the fullscreen dialog, the print copy) gets
+ * needs another theme after load (the expanded view, the print copy) gets
  * it as a push, which does fire.
  */
 function themeStyle(css: string): string {
@@ -80,12 +73,11 @@ interface FrameHeadOptions {
   base?: string;
   theme?: ThemePalette;
   csp: string;
-  layout: FrameLayout;
   scrollbars: boolean;
 }
 
 /** The start of either document, up to where their scripts differ. */
-function frameHead({ base, theme, csp, layout, scrollbars }: FrameHeadOptions): string {
+function frameHead({ base, theme, csp, scrollbars }: FrameHeadOptions): string {
   const themeCss = paletteCss(theme ?? readThemePalette());
   // First in <head>: a <base> applies only to URLs resolved after it.
   const baseTag = base ? `<base href="${escapeAttr(base)}">\n` : '';
@@ -93,7 +85,7 @@ function frameHead({ base, theme, csp, layout, scrollbars }: FrameHeadOptions): 
 ${baseTag}<meta http-equiv="Content-Security-Policy" content="${csp}">
 ${themeStyle(themeCss)}
 <style>
-${frameStyles(layout, scrollbars)}
+${frameStyles(scrollbars)}
 </style>
 `;
 }
@@ -104,13 +96,12 @@ ${frameStyles(layout, scrollbars)}
  * the widget's author knows the lines of its own html.
  */
 export function buildWidgetSrcDoc(
-  variant: HtmlSrcDocVariant,
   { html, data: widgetData, base, storageSeed, theme }: BuildHtmlSrcDocOptions,
 ): { doc: string; htmlLine: number } {
   const dataScript = widgetData && Object.keys(widgetData).length > 0
     ? `<script>window.__WIDGET_DATA__ = ${scriptJson(widgetData)};</script>\n`
     : '';
-  const head = `${frameHead({ base, theme, csp: WIDGET_CSP, layout: LAYOUT[variant], scrollbars: !ownsScrollbar(html) })}<script>
+  const head = `${frameHead({ base, theme, csp: WIDGET_CSP, scrollbars: !ownsScrollbar(html) })}<script>
 ${EARLY_SCRIPT}(${scriptJson(storageSeed ?? {})},${scriptJson(base ?? '')});
 </script>
 ${dataScript}<script>
@@ -137,7 +128,7 @@ function scriptNonce(): string {
  */
 export function buildStreamSrcDoc({ base, theme }: BuildStreamSrcDocOptions = {}): string {
   const nonce = scriptNonce();
-  return `${frameHead({ base, theme, csp: `${WIDGET_CSP}; script-src 'nonce-${nonce}'`, layout: 'inline', scrollbars: true })}<script nonce="${nonce}">
+  return `${frameHead({ base, theme, csp: `${WIDGET_CSP}; script-src 'nonce-${nonce}'`, scrollbars: true })}<script nonce="${nonce}">
 ${BRIDGE_SCRIPT}(${SEND_PROMPT_DATA_MAX_BYTES});
 </script>
 <script nonce="${nonce}">
@@ -146,6 +137,6 @@ ${STREAM_RECEIVER_SCRIPT}();
 </head><body></body></html>`;
 }
 
-export function buildHtmlSrcDoc(variant: HtmlSrcDocVariant, options: BuildHtmlSrcDocOptions): string {
-  return buildWidgetSrcDoc(variant, options).doc;
+export function buildHtmlSrcDoc(options: BuildHtmlSrcDocOptions): string {
+  return buildWidgetSrcDoc(options).doc;
 }

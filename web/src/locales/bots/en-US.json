@@ -1,0 +1,176 @@
+{
+  "chat": {
+    "placeholder": "Message {{name}}",
+    "placeholderLoading": "Type a follow-up to steer {{name}}...",
+    "emptyHint": "Say hello, or ask {{name}} for something.",
+    "emptyLearns": "Just start. {{name}} works out what it's for from your first few messages.",
+    "wroteDescription": "{{name}} wrote down what it's for",
+    "review": "Review"
+  },
+  "create": {
+    "title": "New bot",
+    "description": "Say what the bot should do, then pick its name.",
+    "whatLabel": "What should it do for you?",
+    "whatPlaceholder": "Every morning, tell me what changed in the projects I follow, and why.",
+    "whatHint": "A few sentences is plenty. You can change it later.",
+    "suggesting": "Thinking of names…",
+    "continue": "Continue",
+    "editDescription": "Edit",
+    "pickName": "Pick a name",
+    "newNames": "New names",
+    "nameOptions": "Choose a style or add a note",
+    "styleLabel": "Style",
+    "styles": {
+      "person": "Person",
+      "role": "Role",
+      "playful": "Playful",
+      "mythic": "Mythic"
+    },
+    "noteLabel": "What you want in a name",
+    "notePlaceholder": "Anything else? Like Greek gods",
+    "noteSend": "Suggest names",
+    "newNamesFailed": "Couldn't get new names. Try again.",
+    "newNamesRanOut": "You've seen every name on this list. Try a style or a note.",
+    "handleTaken": "@{{handle}} is taken. Try another.",
+    "startsIntro": "It starts out like this. You can change it later in its settings.",
+    "startsHandsTo": "Hands deep work to a thread in {{workspace}}",
+    "startsHandsToAny": "Hands deep work to a thread in one of your workspaces",
+    "startsReplies": "Answers in short messages",
+    "submit": "Create bot",
+    "creating": "Creating…",
+    "failed": "Couldn't create the bot. Try again.",
+    "learnChoice": "Not sure yet. Let it work this out as you talk.",
+    "learnNote": "After your first few messages it writes down what it's for and keeps that up to date. You can read or change it in its settings.",
+    "learnsSummary": "No description yet. It writes one after your first few messages.",
+    "writeOne": "Write one",
+    "optionsIntro": "You can change these later in its settings.",
+    "customize": "Customize",
+    "startsInChat": "Does deep work right in its chat",
+    "startsInChatTo": "Does deep work right in its chat; what it hands off goes to {{workspace}}",
+    "startsAuto": "Decides each time whether to hand deep work to a thread",
+    "startsAutoTo": "Decides each time whether to hand deep work to a thread in {{workspace}}",
+    "startsOneAnswer": "Answers once, when it's done",
+    "whereLabel": "Where it works",
+    "whereAll": "All workspaces",
+    "shortNote": "Where it works can't be changed later. Work it hands off runs on your default model.",
+    "shortNoteInWorkspace": "Where it works can't be changed later.",
+    "whereAllHint": "Works across all your workspaces and hands work to the one that fits."
+  },
+  "fields": {
+    "name": "Name",
+    "namePlaceholder": "Give it a name",
+    "handle": "Handle",
+    "handleRule": "2 to 24 characters: lowercase letters, numbers and hyphens, starting with a letter or number.",
+    "description": "What it does"
+  },
+  "model": {
+    "label": "Model",
+    "default": "Your default",
+    "settingsDesc": "For its own conversation, the same setting as the model in its chat. Work it hands off runs on your default.",
+    "settingsDescInWorkspace": "For its own conversation, the same setting as the model in its chat."
+  },
+  "reach": {
+    "all": "All workspaces",
+    "allHandsTo": "All workspaces · hands work to {{workspace}}",
+    "inWorkspace": "Works in {{workspace}}"
+  },
+  "settings": {
+    "open": "Bot settings",
+    "backToChat": "Back to {{name}}",
+    "about": "About",
+    "handleDesc": "How you mention it.",
+    "descriptionDesc": "What it does for you. It works from this.",
+    "where": "Where it works",
+    "reach": "Reach",
+    "reachDesc": "Set when it was created, and can't be changed.",
+    "reachAll": "All your workspaces",
+    "reachWorkspace": "One workspace",
+    "handsTo": "Hands work to",
+    "handsToDesc": "Where it starts a thread for deep work.",
+    "handsToAny": "Whichever fits",
+    "handsToCurrent": "Its current workspace",
+    "experiments": "Experiments",
+    "experimentsDesc": "Still being worked out, so these may change.",
+    "workStyle": {
+      "label": "Work style",
+      "desc": "What it does with a request that takes real work.",
+      "handOff": "Hand off deep work",
+      "handOffDesc": "Answers quick questions itself and starts a thread for anything bigger.",
+      "inChat": "Work in its chat",
+      "inChatDesc": "Does the work right here in the conversation.",
+      "auto": "Let it decide",
+      "autoDesc": "Chooses for each request."
+    },
+    "replyStyle": {
+      "label": "Replies",
+      "desc": "How it talks to you in its chat.",
+      "messages": "Send messages as it works",
+      "messagesDesc": "Says what it is on, then sends the result, each as its own message.",
+      "oneAnswer": "One answer",
+      "oneAnswerDesc": "Works quietly and replies once at the end."
+    },
+    "delete": "Delete bot",
+    "deleteDesc": "Removes the bot and its conversation.",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteMessage": "Its conversation goes away. Threads it handed work to stay in their workspaces.",
+    "deleteFailed": "Couldn't delete the bot. Try again.",
+    "saveFailed": "Couldn't save that. The earlier value is back.",
+    "notFound": "This bot no longer exists.",
+    "loadFailed": "Couldn't load this bot.",
+    "reachIn": "In {{workspace}}",
+    "runs": "How it runs",
+    "descriptionKept": "{{name}} keeps this up to date from your conversation.",
+    "descriptionEmpty": "Nothing yet. {{name}} will write this after your first few messages.",
+    "descriptionTakeOver": "Saving makes this yours. {{name}} stops changing it.",
+    "keepsLabel": "Let {{name}} keep this up to date",
+    "keepsDesc": "It rewrites this from your conversation as it learns what you need.",
+    "valueBack": "The earlier value is back."
+  },
+  "deliverables": {
+    "files": {
+      "updated": "updated",
+      "more_one": "{{count}} more file",
+      "more_other": "{{count}} more files",
+      "fewer": "Show fewer",
+      "actions": "More actions for {{name}}"
+    },
+    "widget": {
+      "untitled": "Widget",
+      "expand": "Expand",
+      "expandLabel": "Expand {{title}}"
+    },
+    "thread": {
+      "starting": "starting",
+      "working": "working",
+      "needsAnswer": "needs your answer",
+      "done": "done",
+      "doneIn": "done in {{duration}}",
+      "couldntFinish": "couldn't finish",
+      "stopped": "stopped",
+      "stoppedAfter": "stopped after {{duration}}",
+      "couldntStart": "couldn't start"
+    },
+    "handOff": {
+      "title": "Hand off to a thread <ws>in {{name}}</ws>",
+      "titleAny": "Hand off to a thread",
+      "moreAnswers": "More ways to answer"
+    }
+  },
+  "live": {
+    "working": "Working",
+    "waiting": "Waiting for your OK",
+    "plan": "Plan",
+    "planToggle": "Plan, step {{current}} of {{total}}: {{step}}"
+  },
+  "turn": {
+    "steps_one": "{{count}} step",
+    "steps_other": "{{count}} steps",
+    "sources_one": "{{count}} source",
+    "sources_other": "{{count}} sources",
+    "seeWork": "See the work",
+    "hideWork": "Hide the work",
+    "retry": "Retry",
+    "today": "Today",
+    "yesterday": "Yesterday"
+  }
+}

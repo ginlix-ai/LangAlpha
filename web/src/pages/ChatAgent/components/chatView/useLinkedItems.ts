@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useConversationBot } from '@/hooks/useBots';
 import { automationsSavedFromQuery, threadDetailQuery, useLiveThread } from '../../utils/threadQueries';
 import { linkedItemsOf, type LinkedItem, type LinkedThread } from './linkedThreads';
 
@@ -14,8 +15,13 @@ import { linkedItemsOf, type LinkedItem, type LinkedThread } from './linkedThrea
 export function useLinkedItems(threadId: string | null, linked: readonly LinkedThread[]): LinkedItem[] | null {
   const ownId = threadId && threadId !== '__default__' ? threadId : null;
   const origin = useLiveThread(ownId)?.metadata?.origin;
+  // A bot hands work off from its conversation: the thread it started names it.
+  const bot = useConversationBot(origin?.type === 'agent' ? origin.id : null)?.name;
   const { data: saved } = useQuery({ ...automationsSavedFromQuery(ownId ?? ''), enabled: !!ownId });
-  const items = useMemo(() => linkedItemsOf({ ownId, origin, linked, saved: saved ?? [] }), [ownId, origin, linked, saved]);
+  const items = useMemo(
+    () => linkedItemsOf({ ownId, origin, linked, saved: saved ?? [], bot }),
+    [ownId, origin, linked, saved, bot],
+  );
   const lone = items.length === 1 && (items[0].kind === 'startedBy' || items[0].kind === 'messaged') && !items[0].title
     ? (items[0].kind === 'startedBy' ? items[0].threadId : items[0].row.threadId)
     : null;

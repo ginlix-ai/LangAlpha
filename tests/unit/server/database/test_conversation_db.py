@@ -845,6 +845,7 @@ async def test_thread_labels_drop_non_uuids_and_scope_to_the_owner(
             "workspace_id": uuid.UUID(workspace),
             "workspace_name": "Semis",
             "title": "NVDA margins",
+            "handle": "nvda-margins",
         }
     ]
 
@@ -861,6 +862,7 @@ async def test_thread_labels_drop_non_uuids_and_scope_to_the_owner(
             "workspace_id": workspace,
             "workspace_name": "Semis",
             "title": "NVDA margins",
+            "handle": "nvda-margins",
         }
     ]
 

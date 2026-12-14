@@ -39,9 +39,10 @@ const OPEN_MATH_MAX = 64;
 const DISPLAY_MATH_RE = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(\$\$|\\\[(?=[ \t]*$))/;
 // A line that is still only block markers: a list item or quote with nothing
 // in it, a heading's hashes, a setext underline or thematic break, the digits
-// of an ordered marker before its dot. Rendered, each changes the line above
-// it or draws an empty box for a tick.
-const MARKER_ONLY_RE = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(?:\[[ xX]\][ \t]*)?(?:#{1,6}|\d{1,9}|=+)?[ \t]*$/;
+// of an ordered marker before its dot, or that marker escaped to text
+// (`markdownSource` keeps a lone `42.` from opening an empty list). Rendered,
+// each changes the line above it or draws an empty box for a tick.
+const MARKER_ONLY_RE = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(?:\[[ xX]\][ \t]*)?(?:#{1,6}|\d{1,9}\\?[.)]?|=+)?[ \t]*$/;
 // Where a line's inline content starts: past its quote and list markers, a
 // heading's hashes, a task box.
 const LINE_PREFIX_RE = /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*(?:#{1,6}(?=[ \t]|$)[ \t]*)?(?:\[[ xX]\](?=[ \t]))?/;

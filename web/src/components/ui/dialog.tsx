@@ -61,11 +61,14 @@ function DialogContent({
   onFocusCapture,
   onCloseAutoFocus,
   ref,
+  overlayRef,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   /** 'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered.
    *  'command' = pinned near the top on every screen, with no close button: Escape closes it. */
   variant?: 'default' | 'centered' | 'command';
+  /** The backdrop, for a dialog that animates it itself. */
+  overlayRef?: React.Ref<HTMLDivElement>;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -122,7 +125,7 @@ function DialogContent({
   if (swipeEnabled) {
     return (
       <DialogPortal>
-        <DialogOverlay />
+        <DialogOverlay ref={overlayRef} />
         <DialogPrimitive.Content
           data-slot="dialog"
           data-sheet=""
@@ -174,7 +177,7 @@ function DialogContent({
   // Desktop bottom-sheet, centered or command: single-element, native scroll
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay ref={overlayRef} />
       <DialogPrimitive.Content
         data-slot="dialog"
         aria-describedby={undefined}

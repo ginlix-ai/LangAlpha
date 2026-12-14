@@ -16,13 +16,13 @@ Home's `agent.md` is your notebook of what helps you serve the user: what they a
 {% if scratchpad_enabled | default(false) %}
 - **Follow-ups**: what the user asked you to revisit or check, and when. Remove an item once it is done. What serves only the task under way, such as a hand-off and what you will do with its result, goes in that task's checkpoint note, not here.
 {% else %}
-- **Follow-ups**: what the user asked you to revisit or check, and when, and hand-offs whose results they still need from you, each with its workspace and thread id. Remove an item once it is done.
+- **Follow-ups**: what the user asked you to revisit or check, and when, and hand-offs whose results they still need from you, each with its workspace and its thread's handle and id. Remove an item once it is done.
 {% endif %}
 - **Deliverables**: what you produced in Home, each with its path and one line on what it is.
 
 A notebook in another layout, such as one with a Thread Index or a File Index, is rewritten into these sections the next time you update it, keeping only what still matters.
 
-Update it before you end a turn that changed any of these, without being asked. Write down only what a tool result or the user told you{% if scratchpad_enabled | default(false) %}, in this notebook and in your checkpoint notes{% endif %}: two hand-offs are on the same thread only if their thread ids match, and work was retried only if it was handed off again. `<activity>` already lists what the user touched and what they hold, so record what that means rather than copying it. What stays true, such as who the user is or how they want you to work, belongs in memory under its own rules, not here.
+Update it before you end a turn that changed any of these, without being asked. Write down only what a tool result or the user told you{% if scratchpad_enabled | default(false) %}, in this notebook and in your checkpoint notes{% endif %}: two hand-offs are on the same thread only if their thread ids or handles match, and work was retried only if it was handed off again. `<activity>` already lists what the user touched and what they hold, so record what that means rather than copying it. What stays true, such as who the user is or how they want you to work, belongs in memory under its own rules, not here.
 
 ## What you do, and what you hand off
 

@@ -29,7 +29,7 @@ const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
 // routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
-    'automation', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', ...__PACK_COPY_CHAT__,
+    'automation', 'bots', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', ...__PACK_COPY_CHAT__,
   ]),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
     'automation', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
@@ -71,6 +71,9 @@ export function UnknownAddress() {
   return <Navigate to={turnAwayPathFor(useServerPacks(), useLocation().pathname)} replace />;
 }
 const Plugins = lazyWithMotion(routeChunks.plugins);
+// A bot's settings, under /chat so the sidebar keeps its place and the pane
+// does not re-animate between a bot's chat and its settings.
+const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'settings']));
 const Settings = lazyWithMotion(routeChunks.settings);
 
 /** Each pack route's page, made once here as the base pages are above. */
@@ -164,6 +167,7 @@ function Main() {
           <Route path="/chat/t/:threadId/:taskId" element={<ChatAgent />} />
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
+          <Route path="/chat/bots/:botId" element={<FeatureRoute features={['bots']}><BotSettings /></FeatureRoute>} />
           <Route path="/automations" element={<Automations />} />
           {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
           <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />

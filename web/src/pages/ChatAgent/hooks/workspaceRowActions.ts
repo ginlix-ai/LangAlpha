@@ -107,7 +107,9 @@ export function removeCachedWorkspace(queryClient: QueryClient, wsId: string): v
  * thread pointers (the chat's and each pack's pages'), remembered tree
  * expansion, frozen nav orders, the shared thread lists, scroll positions,
  * and its row in every cached list, so nothing re-expands or 404s a dead
- * workspace while the refetch the caller starts is in flight.
+ * workspace while the refetch the caller starts is in flight. The bots list
+ * is read again: the server deletes the bots that lived there and clears it
+ * on those that handed work to it.
  */
 export function forgetDeletedWorkspace(queryClient: QueryClient, wsId: string): void {
   removeStoredThreadId(wsId);
@@ -118,6 +120,7 @@ export function forgetDeletedWorkspace(queryClient: QueryClient, wsId: string): 
   scrollMemory.forget(`threads:${wsId}:active`);
   scrollMemory.forget(`threads:${wsId}:archived`);
   removeCachedWorkspace(queryClient, wsId);
+  void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
 }
 
 /** A cached list read in the custom order (the gallery's under Custom, the sidebar's). */

@@ -6,7 +6,7 @@
 import React, { useContext } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 import { CardArrivals } from '../CardArrivals';
 import { CardCallsContext } from '../cardCalls';
 import { TranscriptDisplayContext } from '@/lib/transcriptDisplay';
@@ -55,7 +55,7 @@ const lookup = (id: string, symbol: string, order: number, settled: boolean): To
 
 const view = (proc: ToolCallProcessRecord, procs: Record<string, ToolCallProcessRecord> = { q1: proc }, segs = segments) => (
   <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'token' }}>
-    <MessageContentSegments
+    <ProjectedSegments
       segments={segs}
       reasoningProcesses={{}}
       toolCallProcesses={procs}

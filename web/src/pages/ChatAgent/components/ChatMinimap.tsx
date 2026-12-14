@@ -8,6 +8,9 @@ import type { MessageRecord } from './messageList/types';
 import { useLiveMessages, type LiveMessages } from '../session/stream/liveMessages';
 import type { ChatMessage } from '@/types/chat';
 import { buildEntries, entriesEqual } from './minimapEntries';
+import { conversationVoice } from './messageList/conversationMessage';
+import { projectTurns } from './messageList/turnProjection';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
 import type { PinTarget } from './chatView/useChatScroll';
 import './ChatMinimap.css';
 import { prefersReducedMotion } from '@/lib/reducedMotion';
@@ -103,8 +106,16 @@ export default function ChatMinimap({ store, scrollAreaRef, turnInFlight, pinToM
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
 
+  // A bot's conversation previews what its replies said as the chat shows
+  // them (`conversationVoice`). Read off the live messages, where the list
+  // reads the transcript it holds through a history load, so each reads its
+  // own.
+  const { conversation } = useBotChatMode();
   const entries = useStableArray(
-    useMemo(() => buildEntries(messages ?? [], turnInFlight), [messages, turnInFlight]),
+    useMemo(() => {
+      const all = messages ?? [];
+      return buildEntries(all, turnInFlight, conversation ? conversationVoice(projectTurns(all)).said : undefined);
+    }, [messages, turnInFlight, conversation]),
     entriesEqual,
   );
   // Ids alone drive the observers: the reply text changes on every streamed

@@ -5,6 +5,7 @@ import { type Api, p } from "../http.js";
 import { print, table } from "../output.js";
 import { command, type Command, type Ctx } from "./command.js";
 import { driveCommand, isFolderName, noteOf, paged, reword, SPACE, spacesOf, when } from "./driveApi.js";
+import { resolveThread } from "./threads.js";
 
 interface KbEntry {
   root_entry_id: string;
@@ -147,7 +148,7 @@ export const knowledge: Command[] = [
       const body = {
         source:
           thread !== undefined
-            ? { kind: "thread", thread_id: thread }
+            ? { kind: "thread", thread_id: await resolveThread(ctx.api, thread) }
             : path !== undefined
               ? { kind: "drive", space: args.str("space") ?? "personal", path }
               : undefined,

@@ -26,7 +26,7 @@ const textOnly = (): MessageRecord => ({
 describe('projectMessageContent cache', () => {
   it('re-projects when a handler assigns new segments onto the same record', () => {
     const message = textOnly();
-    const first = projectMessageContent(message, true);
+    const first = projectMessageContent(message, { subagent: true });
     expect(first.blocks.map((b) => b.type)).toEqual(['text']);
     // Permanent by itself: nothing about a settled projection expires.
     expect(first.nextExpiry).toBeNull();
@@ -43,14 +43,14 @@ describe('projectMessageContent cache', () => {
       },
     };
 
-    const second = projectMessageContent(message, true);
+    const second = projectMessageContent(message, { subagent: true });
     expect(second).not.toBe(first);
     expect(second.blocks.some((b) => b.type === 'activity')).toBe(true);
   });
 
   it('still returns the cached projection when nothing about the record moved', () => {
     const message = textOnly();
-    expect(projectMessageContent(message, true)).toBe(projectMessageContent(message, true));
+    expect(projectMessageContent(message, { subagent: true })).toBe(projectMessageContent(message, { subagent: true }));
   });
 
   it('re-projects when the record stops streaming', () => {
@@ -65,9 +65,9 @@ describe('projectMessageContent cache', () => {
       },
     };
     const liveState = (p: ReturnType<typeof projectMessageContent>) => (p.blocks[0] as ActivityRenderBlock).items[0]._liveState;
-    expect(liveState(projectMessageContent(message, true))).toBe('completing');
+    expect(liveState(projectMessageContent(message, { subagent: true }))).toBe('completing');
     message.isStreaming = false;
-    expect(liveState(projectMessageContent(message, true))).toBe('completed');
+    expect(liveState(projectMessageContent(message, { subagent: true }))).toBe('completed');
   });
 
   it('judges an orphan on the root the bubble projects with', () => {
@@ -88,10 +88,10 @@ describe('projectMessageContent cache', () => {
         },
       },
     };
-    expect(isOrphanAssistantMessage(message, false, root)).toBe(true);
-    const checked = projectMessageContent(message, false, root);
-    expect(isOrphanAssistantMessage(message, false, root)).toBe(true);
-    expect(projectMessageContent(message, false, root)).toBe(checked);
+    expect(isOrphanAssistantMessage(message, { root })).toBe(true);
+    const checked = projectMessageContent(message, { root });
+    expect(isOrphanAssistantMessage(message, { root })).toBe(true);
+    expect(projectMessageContent(message, { root })).toBe(checked);
   });
 });
 

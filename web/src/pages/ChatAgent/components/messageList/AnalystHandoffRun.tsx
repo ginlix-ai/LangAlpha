@@ -4,6 +4,10 @@ import type { AnalystProposalState } from '@/types/chat';
 import { useDispatchStatuses } from '../../hooks/useAnalystDispatchStatus';
 import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/useOpenDispatchedThread';
 import { ResolveSwap, TOGETHER } from '../decisionCardMotion';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
+import '../bots/botSurface.css';
+import '../bots/BotAttachment.css';
+import { BotHandoffBlock } from '../analystHandoff/BotHandoff';
 import { HandoffApproval } from '../analystHandoff/HandoffApproval';
 import { HandoffDeclined } from '../analystHandoff/HandoffDeclined';
 import { HandoffGroup } from '../analystHandoff/HandoffGroup';
@@ -116,7 +120,11 @@ function focusAnswered(root: HTMLElement, key: string): void {
  * tweening on `TOGETHER` in step with the card that joined it leaving.
  */
 function HandoffStack({ views }: { views: HandoffView[] }): React.ReactElement {
+  const { bot } = useBotChatMode();
   const grouped = views.length > 1;
+  // A bot's chat draws them as one block of rows however many there are, so
+  // a second joining grows the block rather than swapping it for a group.
+  if (bot) return <BotHandoffBlock views={views} />;
   return (
     <ResolveSwap resolved={grouped} settled={grouped && <HandoffGroup views={views} />} enter={false} leg={TOGETHER}>
       {!grouped && <HandoffSlip view={views[0]} />}
@@ -206,7 +214,9 @@ export function AnalystHandoffRun({
       // The report may not be drawn (a list still paging it in), or the host
       // may have no way to reach it; the thread holds it either way.
       const onSeeReport = reportId ? () => { if (!onRevealMessage?.(reportId)) onOpen?.(); } : undefined;
-      return { ...state, id: m.key, onOpen, onSeeReport };
+      return {
+        ...state, id: m.key, threadId, handle: proposal.handle, handlePlaceholder: proposal.handle_placeholder, onOpen, onSeeReport,
+      };
     });
   };
 

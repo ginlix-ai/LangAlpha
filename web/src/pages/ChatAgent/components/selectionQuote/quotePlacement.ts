@@ -28,7 +28,9 @@ export const placeAtCorner: Place<ImageAnchor> = ({ image }, { width }) => {
 export const placeOnEdge: Place<BlockAnchor> = ({ block }, size, bounds) => {
   const box = boxOf(block);
   return box && {
-    left: leftWithin(box.right - size.width, size, bounds),
+    // At the block's far corner. A block narrower than the menu (a short line in
+    // a bubble) starts it instead, so the menu never hangs off the near side.
+    left: leftWithin(Math.max(box.left, box.right - size.width), size, bounds),
     // A block taller than the view keeps its menu at the top of what shows.
     top: Math.max(box.top - size.height + EDGE_OVERLAP, bounds.top + EDGE / 2),
     span: box,

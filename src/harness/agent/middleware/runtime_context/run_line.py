@@ -27,14 +27,16 @@ def started_by(origin: TurnOrigin | None) -> str | None:
     if origin is None:
         return None
     who = _hand_off(origin)
+    thread = origin.thread_handle or origin.thread_id
     if who:
-        return f"{who}, from thread {origin.thread_id}" if origin.thread_id else who
+        return f"{who}, from thread {thread}" if origin.thread_id else who
     if origin.kind == "agent" and origin.agent == "cli" and origin.thread_id:
-        return f"the agent in thread {origin.thread_id}"
+        return f"the agent in thread {thread}"
     if origin.kind == "automation":
         label = _one_line(origin.name)
         who = f'the automation "{label}"' if label else origin.kind
-        return f"{who}, saved from thread {origin.saved_from}" if origin.saved_from else who
+        saved_from = origin.saved_from_handle or origin.saved_from
+        return f"{who}, saved from thread {saved_from}" if origin.saved_from else who
     return origin.kind
 
 

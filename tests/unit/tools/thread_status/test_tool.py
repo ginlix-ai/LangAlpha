@@ -203,6 +203,17 @@ class TestTheListing:
         assert done.content.startswith("No 00000000-0000-4000-8000-0000000000a2 in this conversation.")
 
     @pytest.mark.asyncio
+    async def test_an_analyst_with_a_handle_is_shown_by_it(self, db):
+        analyst = "00000000-0000-4000-8000-0000000000a1"
+        db.read_owed_analysts.return_value = [
+            {"thread_id": analyst, "workspace_name": "Semis", "title": "NVDA margins", "handle": "nvda-margins"}
+        ]
+
+        listed = await _call(_tool(analysts=True))
+
+        assert "nvda-margins" in listed.content and analyst not in listed.content
+
+    @pytest.mark.asyncio
     async def test_an_analyst_detail_whose_registry_cannot_be_read_says_so(self, db):
         db.read_owed_analysts.side_effect = RuntimeError("redis down")
 

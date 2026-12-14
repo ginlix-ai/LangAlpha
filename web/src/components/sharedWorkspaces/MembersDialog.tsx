@@ -104,6 +104,8 @@ export function MembersDialog({ workspaceId, workspaceName, open, onClose }: Pro
       setDeleting(false);
       if (ok) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.all });
+        // Its bots went with it.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
         goneFromHere();
       }
     }

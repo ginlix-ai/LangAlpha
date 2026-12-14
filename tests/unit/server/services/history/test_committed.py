@@ -76,7 +76,7 @@ async def test_a_turn_reads_its_text_from_the_slice_replay_would_serve(_rows):
     refresh = AsyncMock()
     pointer, reader, rows = _branch({"r-1": _row("from the slice")})
     with pointer, reader, rows, patch(_REFRESH, refresh):
-        texts = await committed.committed_texts("t-1", {"r-1": 1})
+        texts = (await committed.read_committed_texts("t-1", {"r-1": 1})).replies
     assert texts == {"r-1": "from the slice"}
     refresh.assert_not_awaited()
     _rows.assert_not_awaited()
@@ -88,7 +88,7 @@ async def test_a_slice_cut_on_another_branch_is_projected_again_first():
         [{"r-1": _row("old branch", tail="tail-0")}, {"r-1": _row("this branch")}]
     )
     with pointer, reader, rows, patch(_REFRESH, refresh):
-        texts = await committed.committed_texts("t-1", {"r-1": 1})
+        texts = (await committed.read_committed_texts("t-1", {"r-1": 1})).replies
     assert texts == {"r-1": "this branch"}
     refresh.assert_awaited_once_with(
         "t-1", {"r-1"}, claims_pass=False, schedule_claims_pass=True
@@ -106,14 +106,14 @@ async def test_a_turn_still_without_a_slice_is_read_from_its_checkpoints():
     )
     pointer, reader, rows = _branch([{}, {}], turns=[turn])
     with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
-        texts = await committed.committed_texts("t-1", {"r-1": 1})
+        texts = (await committed.read_committed_texts("t-1", {"r-1": 1})).replies
     assert texts == {"r-1": "from the checkpoints"}
 
 
 async def test_a_turn_whose_checkpoints_cannot_be_read_is_left_to_the_caller():
     pointer, reader, rows = _branch([{}, {}], read_error=RuntimeError("pool closed"))
     with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
-        assert await committed.committed_texts("t-1", {"r-1": 1}) == {}
+        assert (await committed.read_committed_texts("t-1", {"r-1": 1})).replies == {}
 
 
 async def test_an_unreadable_turn_is_told_apart_from_one_that_said_nothing():
@@ -122,7 +122,7 @@ async def test_an_unreadable_turn_is_told_apart_from_one_that_said_nothing():
     pointer, reader, rows = _branch([{}, {}], read_error=RuntimeError("pool closed"))
     with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
         read = await committed.read_committed_texts("t-1", {"r-1": 1, "r-2": 2})
-    assert read.texts == {}
+    assert read.replies == {}
     assert read.unread == {"r-1"}
 
 
@@ -131,7 +131,7 @@ async def test_a_branch_that_cannot_be_read_leaves_every_unarchived_turn_unread(
         committed, "get_branch_pointer", AsyncMock(side_effect=RuntimeError("boom"))
     ):
         read = await committed.read_committed_texts("t-1", {"r-1": 1})
-    assert read.texts == {} and read.unread == {"r-1"}
+    assert read.replies == {} and read.unread == {"r-1"}
 
 
 async def test_a_backfill_read_passes_on_not_scheduling_the_claims_pass():
@@ -141,7 +141,7 @@ async def test_a_backfill_read_passes_on_not_scheduling_the_claims_pass():
         read = await committed.read_committed_texts(
             "t-1", {"r-1": 1}, schedule_claims_pass=False
         )
-    assert read.texts == {"r-1": "projected"} and not read.unread
+    assert read.replies == {"r-1": "projected"} and not read.unread
     refresh.assert_awaited_once_with(
         "t-1", {"r-1"}, claims_pass=False, schedule_claims_pass=False
     )
@@ -153,7 +153,7 @@ async def test_a_database_fault_raises_rather_than_read_as_no_text():
     pointer, reader, rows = _branch([{}, {}], read_error=fault)
     with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
         with pytest.raises(psycopg.OperationalError):
-            await committed.committed_texts("t-1", {"r-1": 1})
+            (await committed.read_committed_texts("t-1", {"r-1": 1})).replies
 
     pointer, reader, rows = _branch({})
     with (
@@ -162,7 +162,7 @@ async def test_a_database_fault_raises_rather_than_read_as_no_text():
         rows,
     ):
         with pytest.raises(psycopg.OperationalError):
-            await committed.committed_texts("t-1", {"r-1": 1})
+            (await committed.read_committed_texts("t-1", {"r-1": 1})).replies
 
 
 async def test_a_branch_that_does_not_pair_reads_and_projects_nothing():
@@ -172,7 +172,7 @@ async def test_a_branch_that_does_not_pair_reads_and_projects_nothing():
     )
     pointer, reader, rows = _branch({}, anchors=(stamped_elsewhere,))
     with pointer, reader, rows as read, patch(_REFRESH, refresh):
-        assert await committed.committed_texts("t-1", {"r-1": 1}) == {}
+        assert (await committed.read_committed_texts("t-1", {"r-1": 1})).replies == {}
     read.assert_not_awaited()
     refresh.assert_not_awaited()
 
@@ -200,6 +200,54 @@ async def test_a_legacy_turn_its_checkpoints_never_covered_reads_its_archive(_ro
         "r-2": {"replay_facts": {}},
     }
     with patch.object(committed, "get_branch_pointer", AsyncMock(return_value=None)):
-        texts = await committed.committed_texts("t-1", {"r-1": 0, "r-2": 1})
+        texts = (await committed.read_committed_texts("t-1", {"r-1": 0, "r-2": 1})).replies
     assert texts == {"r-1": "the answer, in full"}
     _rows.assert_awaited_once_with(["r-1", "r-2"])
+
+
+def _bot_row(messages) -> StoredSlice:
+    codec, data = _SERDE.dumps_typed({"messages": [HumanMessage(content="q", id="h1"), *messages]})
+    return StoredSlice("in-1", "tail-1", slices.SLICE_KEY, codec, data)
+
+
+def _send(call_id: str, text: str, target: str | None = None) -> dict:
+    args = {"text": text} if target is None else {"text": text, "target": target}
+    return {"name": "send_message", "args": args, "id": call_id, "type": "tool_call"}
+
+
+_POSTED = {"type": "conversation_message"}
+
+
+async def test_a_bot_turn_that_posted_replies_with_its_messages_in_order():
+    """Its closing prose stays its text; search reads the reply, the chat's
+    answer. A refused send and one to a chat app are no posted message."""
+    from langchain_core.messages import ToolMessage
+
+    messages = [
+        AIMessage(content="", id="a1", tool_calls=[_send("c1", "On it.")]),
+        ToolMessage(content="status: sent", tool_call_id="c1", artifact=_POSTED, id="t1"),
+        AIMessage(
+            content="",
+            id="a2",
+            tool_calls=[
+                _send("c2", "x" * 3),
+                _send("c3", "To Slack.", target="slack"),
+                _send("c4", "Revenue rose 12%."),
+            ],
+        ),
+        ToolMessage(content="status: failed", tool_call_id="c2", id="t2"),
+        ToolMessage(content="status: sent", tool_call_id="c3", id="t3"),
+        ToolMessage(content="status: sent", tool_call_id="c4", artifact=_POSTED, id="t4"),
+        AIMessage(content="Sent.", id="a3"),
+    ]
+    pointer, reader, rows = _branch({"r-1": _bot_row(messages)})
+    with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
+        read = await committed.read_committed_texts("t-1", {"r-1": 1})
+    assert read.replies == {"r-1": "On it.\n\nRevenue rose 12%."}
+
+
+async def test_a_turn_that_posted_nothing_replies_with_its_text():
+    pointer, reader, rows = _branch({"r-1": _row("The answer in prose.")})
+    with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
+        read = await committed.read_committed_texts("t-1", {"r-1": 1})
+    assert read.replies == {"r-1": "The answer in prose."}

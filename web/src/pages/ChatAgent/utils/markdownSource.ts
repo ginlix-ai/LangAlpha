@@ -78,6 +78,44 @@ function fixMarkdownTables(content: string): string {
   return result.join('\n');
 }
 
+// A line that is only an ordered-list marker: `123.`, `4)`.
+const LONE_ORDERED_MARKER_RE = /^( {0,3})(\d{1,9})([.)])([ \t]*\r?)$/;
+// A line of an ordered list already open, or indented under one of its items.
+const IN_ORDERED_LIST_RE = /^(?: {0,3}\d{1,9}[.)](?:[ \t]|$)|[ \t]{2,}\S)/;
+
+/**
+ * Keep a line that is only a number and a dot (`42.`, a short answer) as text.
+ *
+ * Markdown reads it as an ordered list starting at that number with one empty
+ * item, which draws the number as a list marker beside nothing, and outside a
+ * narrow box's left edge once it is wide. Only a line that would open a list
+ * is escaped: one inside an open list stays its empty item, since streaming
+ * that item's text moments later must not reflow the item above it, and one
+ * under a paragraph is already text. A marker whose item text follows on an
+ * indented next line opens a real item and stays too.
+ */
+function escapeLoneOrderedMarkers(content: string, startsLine: boolean): string {
+  if (!content || typeof content !== 'string' || !/\d[.)]/.test(content)) return content;
+  const lines = content.split('\n');
+  let prevBlank = startsLine;
+  let lastFilled = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const blank = !line.trim();
+    const match = i === 0 && !startsLine ? null : LONE_ORDERED_MARKER_RE.exec(line);
+    if (match && prevBlank && !IN_ORDERED_LIST_RE.test(lastFilled)) {
+      const next = lines[i + 1] ?? '';
+      const contentIndent = match[1].length + match[2].length + 2;
+      if (!(next.trim() && next.length - next.trimStart().length >= contentIndent)) {
+        lines[i] = `${match[1]}${match[2]}\\${match[3]}${match[4]}`;
+      }
+    }
+    prevBlank = blank;
+    if (!blank) lastFilled = line;
+  }
+  return lines.join('\n');
+}
+
 /**
  * Strip YAML front matter (--- delimited block at start of content).
  * Without this, `---` renders as <hr> and YAML fields as plain text.
@@ -256,7 +294,9 @@ export function prepareMarkdownSource(content: string, rootDir: Parameters<typeo
   const base = normalizeFileRefs(stripped, rootDir, otherRoots);
   // Table repair is line-structural, so it reads whole lines and has to stay
   // out of the code spans that own one: fenced, or inline across a break.
-  const tables = mapOutsideMultilineCode(base, fixMarkdownTables);
+  // A lone list marker after a code span that crosses lines sits mid-line.
+  const tables = mapOutsideMultilineCode(base, (segment, at) =>
+    escapeLoneOrderedMarkers(fixMarkdownTables(segment), at === 0 || base[at - 1] === '\n'));
   // These inject characters and tags, which is corruption inside any code.
   const joins: LineEdit[] = [];
   const prose = mapOutsideCode(tables, (text, at) => {

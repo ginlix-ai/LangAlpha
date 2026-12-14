@@ -1,0 +1,175 @@
+{
+  "chat": {
+    "placeholder": "给 {{name}} 发消息",
+    "placeholderLoading": "可以继续给 {{name}} 发消息，消息会排队发送...",
+    "emptyHint": "打个招呼，或者请 {{name}} 帮你做点什么。",
+    "emptyLearns": "直接开始吧。{{name}} 会从你最初的几条消息里弄清楚自己要做什么。",
+    "wroteDescription": "{{name}} 写下了自己要做的事",
+    "review": "查看"
+  },
+  "create": {
+    "title": "新建 Bot",
+    "description": "说说这个 Bot 要做什么，再给它挑个名字。",
+    "whatLabel": "你想让它帮你做什么？",
+    "whatPlaceholder": "每天早上告诉我，我关注的项目有哪些变化，原因是什么。",
+    "whatHint": "几句话就够了，之后还能修改。",
+    "suggesting": "正在想名字…",
+    "continue": "继续",
+    "editDescription": "修改",
+    "pickName": "选一个名字",
+    "newNames": "换一批",
+    "nameOptions": "选个风格或提个要求",
+    "styleLabel": "风格",
+    "styles": {
+      "person": "人名",
+      "role": "职能",
+      "playful": "俏皮",
+      "mythic": "神话"
+    },
+    "noteLabel": "你想要什么样的名字",
+    "notePlaceholder": "还有别的要求？比如中文名",
+    "noteSend": "按这个要求换一批",
+    "newNamesFailed": "没换成，再试一次。",
+    "newNamesRanOut": "这一类的名字都看过了，换个风格或提个要求试试。",
+    "handleTaken": "@{{handle}} 已被占用，换一个试试。",
+    "startsIntro": "它一开始是这样工作的。之后都可以在它的设置里修改。",
+    "startsHandsTo": "较深入的工作交给 {{workspace}} 里的对话",
+    "startsHandsToAny": "较深入的工作交给你某个工作区里的对话",
+    "startsReplies": "用简短的消息回复",
+    "submit": "创建 Bot",
+    "creating": "正在创建…",
+    "failed": "创建失败，请重试。",
+    "learnChoice": "还没想好，让它在聊天中慢慢弄清楚。",
+    "learnNote": "聊过几条消息后，它会写下自己要做什么，并随时更新。你可以在它的设置里查看或修改。",
+    "learnsSummary": "还没有描述。聊过几条消息后，它会自己写一段。",
+    "writeOne": "自己写",
+    "optionsIntro": "这些之后都可以在它的设置里修改。",
+    "customize": "自定义",
+    "startsInChat": "深入的工作直接在聊天里完成",
+    "startsInChatTo": "深入的工作直接在聊天里完成；交出去的工作放在 {{workspace}}",
+    "startsAuto": "每次由它决定是否把深入的工作交给一个对话",
+    "startsAutoTo": "每次由它决定是否把深入的工作交给 {{workspace}} 里的对话",
+    "startsOneAnswer": "做完后回复一次",
+    "whereLabel": "工作范围",
+    "whereAll": "所有工作区",
+    "shortNote": "工作范围创建后无法更改。它交出去的工作使用你的默认模型。",
+    "shortNoteInWorkspace": "工作范围创建后无法更改。",
+    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。"
+  },
+  "fields": {
+    "name": "名称",
+    "namePlaceholder": "给它起个名字",
+    "handle": "用户名",
+    "handleRule": "2 到 24 个字符，只能用小写字母、数字和连字符，并以字母或数字开头。",
+    "description": "它做什么"
+  },
+  "model": {
+    "label": "模型",
+    "default": "你的默认",
+    "settingsDesc": "只用于它自己的聊天，和它聊天框里的模型是同一个设置。它交出去的工作使用你的默认设置。",
+    "settingsDescInWorkspace": "只用于它自己的聊天，和它聊天框里的模型是同一个设置。"
+  },
+  "reach": {
+    "all": "所有工作区",
+    "allHandsTo": "所有工作区 · 工作交给 {{workspace}}",
+    "inWorkspace": "在 {{workspace}} 中工作"
+  },
+  "settings": {
+    "open": "Bot 设置",
+    "backToChat": "返回 {{name}}",
+    "about": "基本信息",
+    "handleDesc": "你提到它时用的名字。",
+    "descriptionDesc": "它为你做的事，它会照此工作。",
+    "where": "工作范围",
+    "reach": "范围",
+    "reachDesc": "创建时设定，之后无法更改。",
+    "reachAll": "你所有的工作区",
+    "reachWorkspace": "一个工作区",
+    "handsTo": "工作交给",
+    "handsToDesc": "需要深入处理时，它在哪里新建对话。",
+    "handsToAny": "哪个合适用哪个",
+    "handsToCurrent": "它当前的工作区",
+    "experiments": "实验功能",
+    "experimentsDesc": "仍在调整中，之后可能会变。",
+    "workStyle": {
+      "label": "工作方式",
+      "desc": "遇到需要真正动手的请求时，它怎么做。",
+      "handOff": "深入的工作另开对话",
+      "handOffDesc": "简单的问题直接回答，更大的任务新建一个对话来做。",
+      "inChat": "在聊天里完成",
+      "inChatDesc": "就在这个对话里把事情做完。",
+      "auto": "由它决定",
+      "autoDesc": "每个请求由它自己选择。"
+    },
+    "replyStyle": {
+      "label": "回复方式",
+      "desc": "它在聊天里怎么和你说话。",
+      "messages": "边做边发消息",
+      "messagesDesc": "先说一声在做什么，做完再发结果，每条都是单独的消息。",
+      "oneAnswer": "一次回复",
+      "oneAnswerDesc": "安静做完，最后回复一次。"
+    },
+    "delete": "删除 Bot",
+    "deleteDesc": "删除这个 Bot 和它的聊天。",
+    "deleteTitle": "删除 {{name}}？",
+    "deleteMessage": "它的聊天会被删除。它交出去的对话仍留在各自的工作区里。",
+    "deleteFailed": "删除失败，请重试。",
+    "saveFailed": "没能保存，已恢复为原来的值。",
+    "notFound": "这个 Bot 已不存在。",
+    "loadFailed": "无法加载这个 Bot。",
+    "reachIn": "在 {{workspace}} 中",
+    "runs": "运行方式",
+    "descriptionKept": "{{name}} 会根据你们的聊天随时更新这段内容。",
+    "descriptionEmpty": "还没有内容。聊过几条消息后，{{name}} 会写下来。",
+    "descriptionTakeOver": "保存后这段内容由你来写，{{name}} 不会再改动它。",
+    "keepsLabel": "让 {{name}} 随时更新",
+    "keepsDesc": "随着它更了解你的需要，它会根据聊天重写这段内容。",
+    "valueBack": "已恢复为原来的值。"
+  },
+  "deliverables": {
+    "files": {
+      "updated": "已更新",
+      "more_other": "还有 {{count}} 个文件",
+      "fewer": "收起",
+      "actions": "{{name}} 的更多操作"
+    },
+    "widget": {
+      "untitled": "组件",
+      "expand": "展开",
+      "expandLabel": "展开 {{title}}"
+    },
+    "thread": {
+      "starting": "正在启动",
+      "working": "工作中",
+      "needsAnswer": "等待你回答",
+      "done": "已完成",
+      "doneIn": "已完成，用时 {{duration}}",
+      "couldntFinish": "未能完成",
+      "stopped": "已停止",
+      "stoppedAfter": "已停止，用时 {{duration}}",
+      "couldntStart": "未能启动"
+    },
+    "handOff": {
+      "title": "交给<ws> {{name}} 中的</ws>新对话",
+      "titleAny": "交给一个新对话",
+      "moreAnswers": "更多选项"
+    }
+  },
+  "live": {
+    "working": "处理中",
+    "waiting": "等你确认",
+    "plan": "计划",
+    "planToggle": "计划，第 {{current}}/{{total}} 步：{{step}}"
+  },
+  "turn": {
+    "steps_one": "{{count}} 步",
+    "steps_other": "{{count}} 步",
+    "sources_one": "{{count}} 个来源",
+    "sources_other": "{{count}} 个来源",
+    "seeWork": "查看过程",
+    "hideWork": "收起过程",
+    "retry": "重试",
+    "today": "今天",
+    "yesterday": "昨天"
+  }
+}

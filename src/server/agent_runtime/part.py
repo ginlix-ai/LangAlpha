@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from harness.agent.parts import (
     LAST,
     LEAD,
     AgentPart,
+    ProfilePart,
     RouteBuild,
     ToolBuild,
     ToolSet,
@@ -67,6 +69,18 @@ def default_engine(config_data: Mapping[str, Any], *, autodetect: bool = True) -
     )
 
 
+@dataclass(frozen=True)
+class RuntimeInputs:
+    """This part's entry of a build's ``part_inputs`` (``ToolBuild.inputs``).
+
+    ``speaks_in_messages`` is whether the agent talks to the user in its
+    thread by the messages it posts there rather than by its prose, so it is
+    given the tool that posts them.
+    """
+
+    speaks_in_messages: bool = False
+
+
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     """What the user sees of the agent's work, and the main agent's own reach
     to the user, its thread and the user's other conversations. A preview and a widget are shown whoever
@@ -74,7 +88,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     a subagent reports to its parent, never to a person, and has no thread
     of its own to come back to or report to."""
     from src.tools.comments.reply import create_reply_to_comment_tool
-    from src.tools.messaging import build_messaging_tools
+    from src.tools.messaging import build_conversation_tools, build_messaging_tools
     from src.tools.preview.tool import create_preview_url_tool
     from src.tools.thread_status.tool import build_thread_status_tool
     from src.tools.wakeups.tool import build_schedule_wakeup_tool
@@ -99,18 +113,26 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     # Messaging the user (send_message, list_message_targets), present only
     # when a channel gateway is configured. Never without the sender's own
     # data: the tools act as the sender on their own chats, and in a shared
-    # workspace other members write what steers this agent.
-    if build.own_data:
+    # workspace other members write what steers this agent. In a bot's own
+    # conversation whose bot answers in messages, send_message posts there
+    # whatever is configured, and reaches the chat apps on the same terms.
+    # Listing where a message can go asks only the gateway; sending one
+    # attaches files from the computer.
+    messaging = None
+    inputs = build.inputs if isinstance(build.inputs, RuntimeInputs) else RuntimeInputs()
+    if inputs.speaks_in_messages:
+        messaging, free = build_conversation_tools(
+            build.role, computers=build.computers, apps=build.own_data
+        )
+    elif build.own_data:
         messaging = build_messaging_tools(build.role, computers=build.computers)
+        free = tuple(tool.name for tool in messaging if tool.name == "list_message_targets")
+    if messaging is not None:
         sets.append(
             ToolSet(
                 name="messaging",
                 tools=tuple(messaging),
-                # Listing where a message can go asks only the gateway;
-                # sending one attaches files from the computer.
-                free_of_computer=tuple(
-                    tool.name for tool in messaging if tool.name == "list_message_targets"
-                ),
+                free_of_computer=free,
                 main_only=True,
                 place=BEFORE_PLAN,
             )
@@ -220,13 +242,29 @@ def _prompt_defaults() -> Mapping[str, Any]:
     }
 
 
+_PROMPTS = Path(__file__).parent / "prompts"
+
+
+def _prompt_sources() -> tuple[Path, ...]:
+    return (*sorted(_PROMPTS.rglob("*.j2")), Path(__file__))
+
+
+def _profile() -> ProfilePart:
+    """Who the agent is in a bot's own conversation."""
+    from src.server.services.bots.profile import PROFILE
+
+    return PROFILE
+
+
 RUNTIME = AgentPart(
     name="runtime",
     tool_sets=_tool_sets,
     main_middleware=_main_middleware,
     file_routes=_file_routes,
     prompt_defaults=_prompt_defaults,
-    prompt_sources=lambda: (Path(__file__),),
+    prompt_templates=lambda: _PROMPTS,
+    prompt_sources=_prompt_sources,
+    profile=_profile,
     web=WebTools(
         search=_search,
         fetch=_fetch,

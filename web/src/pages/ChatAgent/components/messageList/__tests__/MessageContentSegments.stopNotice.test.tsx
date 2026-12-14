@@ -13,7 +13,7 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
 import type { SubagentTaskRecord } from '@/types/chat';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 import { SubagentTelemetryContext } from '../../SubagentTelemetryContext';
 import type { SubagentTelemetry } from '../../../session/subagents/resolveSubagentTelemetry';
 
@@ -21,6 +21,7 @@ import type { SubagentTelemetry } from '../../../session/subagents/resolveSubage
 // run rows that also read are stubbed below, so this is a render count of the
 // notices.
 const telemetryReads: string[] = [];
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('../../SubagentTelemetryContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../SubagentTelemetryContext')>();
   return {
@@ -36,7 +37,7 @@ vi.mock('../SubagentRun', () => {
   return { SubagentRun, default: SubagentRun };
 });
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const PROSE = "I'll surface the summary as soon as it completes.";
 
@@ -74,7 +75,7 @@ function renderWith(telemetry: Partial<SubagentTelemetry> | undefined) {
           followsRuns: true,
         }}
       >
-        <MessageContentSegments {...props} />
+        <ProjectedSegments {...props} />
       </SubagentTelemetryContext.Provider>
     </MemoryRouter>,
   );
@@ -117,7 +118,7 @@ describe('MessageContentSegments: credit-stop notice while prose streams', () =>
     const at = (text: string) => (
       <MemoryRouter>
         <SubagentTelemetryContext.Provider value={source}>
-          <MessageContentSegments
+          <ProjectedSegments
             {...props}
             isStreaming
             subagentTasks={{}}

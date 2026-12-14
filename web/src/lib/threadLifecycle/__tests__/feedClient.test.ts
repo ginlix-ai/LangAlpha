@@ -22,6 +22,7 @@ import {
 import {
   applyFeedEvent,
   getEffectiveObservation,
+  getThreadAttention,
   resetThreadLifecycle,
 } from '../store';
 import { isThreadRemoved } from '@/lib/deletedThreads';
@@ -1163,5 +1164,46 @@ describe('threadLifecycleFeed: computer status', () => {
     conns[0].emit({ event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, live: [], unseen: [] });
     await flush(400);
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("threadLifecycleFeed — a bot's conversation", () => {
+  const conversation = {
+    thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', bot_role: 'conversation', handle: 'ada-9976',
+    run_status: 'completed', latest_run_seq: 3, latest_run_id: 'r3', last_seen_run_seq: 2,
+  };
+  const key = queryKeys.threads.botConversations();
+  const bots = () => ({ threads: [conversation] });
+
+  it("seeds its run state from the bots' conversations", async () => {
+    queryClient.setQueryData(key, bots());
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+  });
+
+  it('seeds a bots list read after the feed started', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(key, bots());
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+  });
+
+  it('keeps it live from the feed, and writes a new handle onto its row there', async () => {
+    queryClient.setQueryData(key, bots());
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_started', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'running' });
+    await flush();
+    expect(getThreadAttention().running.has('t-bot')).toBe(true);
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'completed' });
+    await flush();
+    expect(getThreadAttention().running.has('t-bot')).toBe(false);
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'thread_title', thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', handle: 'ada-ops-2210' });
+    await flush();
+    const list = queryClient.getQueryData(key) as { threads: Array<{ handle: string }> };
+    expect(list.threads[0].handle).toBe('ada-ops-2210');
   });
 });

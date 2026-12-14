@@ -7,7 +7,8 @@
 import { describe, it, expect } from 'vitest';
 import type { AnalystProposalState } from '@/types/chat';
 import type { DispatchReadStatus, DispatchStatusView } from '../../../hooks/useAnalystDispatchStatus';
-import { columnGlyph, describeHandoff, HANDOFF_PHASES, type HandoffPhase } from '../handoffModel';
+import { BOT_PHASE_WORDS } from '../botPhaseWords';
+import { columnGlyph, describeHandoff, HANDOFF_PHASES, phaseWords, type HandoffPhase } from '../handoffModel';
 
 describe('columnGlyph', () => {
   it.each<[HandoffPhase, string]>([
@@ -31,6 +32,22 @@ describe('columnGlyph', () => {
     for (const phase of Object.keys(HANDOFF_PHASES) as HandoffPhase[]) {
       expect(columnGlyph(phase)).toBeTruthy();
     }
+  });
+});
+
+describe('phaseWords with the bot keys', () => {
+  const t = ((key: string) => key) as never;
+  it.each<[HandoffPhase, string, string]>([
+    ['starting', 'bots:deliverables.thread.starting', 'bots:deliverables.thread.starting'],
+    ['working', 'bots:deliverables.thread.working', 'bots:deliverables.thread.working'],
+    ['needs_input', 'bots:deliverables.thread.needsAnswer', 'bots:deliverables.thread.needsAnswer'],
+    ['finished', 'bots:deliverables.thread.done', 'bots:deliverables.thread.doneIn'],
+    ['failed', 'bots:deliverables.thread.couldntFinish', 'bots:deliverables.thread.couldntFinish'],
+    ['stopped', 'bots:deliverables.thread.stopped', 'bots:deliverables.thread.stoppedAfter'],
+    ['not_started', 'bots:deliverables.thread.couldntStart', 'bots:deliverables.thread.couldntStart'],
+  ])('words %s with its bot key, and its duration key where it has one', (phase, plain, timed) => {
+    expect(phaseWords(phase, undefined, undefined, t, BOT_PHASE_WORDS)).toBe(plain);
+    expect(phaseWords(phase, 1000, 66000, t, BOT_PHASE_WORDS)).toBe(timed);
   });
 });
 

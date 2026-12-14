@@ -43,6 +43,10 @@
 //    again, and only what this set (a default the widget has not changed since,
 //    a dataset still wearing the colour this gave it) is repainted. An ESM
 //    import never assigns the global, so it keeps the library's defaults.
+//    The charts also redraw for a new pixel ratio, as when the frame is
+//    enlarged into the expanded view and back: the browser fires `resize`
+//    then, but a chart keeps the ratio it resolved into its options, so it
+//    is resolved again (an update with no animation) before the resize.
 //
 // Everything from the first line opening `(function` on is the program the
 // document carries, byte for byte (frameScripts.ts), so these notes stay out of
@@ -383,6 +387,20 @@
         else if(v&&typeof v==='object'&&!Array.isArray(v))recolor(v,swap,depth+1);
       });
     }
+    function watchRatio(){
+      var mq;
+      try{mq=W.matchMedia('(resolution: '+W.devicePixelRatio+'dppx)');}catch(e){return;}
+      if(!mq||typeof mq.addEventListener!=='function')return;
+      mq.addEventListener('change',function(){
+        watchRatio();
+        var all=lib&&lib.instances||{};
+        Object.keys(all).forEach(function(k){try{
+          var c=all[k];
+          if(c.options&&c.options.responsive!==false){c.update('none');c.resize();}
+        }catch(e){}});
+      },{once:true});
+    }
+    watchRatio();
     W.addEventListener('themechange',function(){
       pal=null;
       try{

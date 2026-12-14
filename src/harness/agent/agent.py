@@ -707,7 +707,12 @@ class AgentBuilder:
             on_signed_url=on_signed_url,
         )
         given_tool_sets = [
-            (part.name, part.tool_sets(part_build))
+            (
+                part.name,
+                part.tool_sets(
+                    replace(part_build, inputs=(part_inputs or {}).get(part.name))
+                ),
+            )
             for part in installed_parts()
             if part.tool_sets is not None
         ]

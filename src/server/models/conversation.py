@@ -113,6 +113,23 @@ class WorkspaceThreadListItem(BaseModel):
         description="The thread's own fast mode, picked in its composer. "
         "NULL = follows the user's Settings.",
     )
+    bot_id: Optional[str] = Field(
+        None,
+        description="The bot this thread belongs to: its conversation, or "
+        "work it handed off. Null for every other thread.",
+    )
+    bot_role: Optional[Literal["conversation", "work"]] = Field(
+        None,
+        description="conversation: the bot's own conversation; work: a "
+        "thread the bot handed work to; null: no bot's.",
+    )
+    handle: Optional[str] = Field(
+        None,
+        description="The thread's handle (``launch-plan-4821``), which "
+        "resolves to it through ``GET /threads/by-handle/{handle}``. Null where "
+        "the deployment gives threads no handles, or for a thread too new to "
+        "have one yet.",
+    )
     turn_count: Optional[int] = Field(
         None,
         description="Number of turns (user queries) in the thread; only the "
@@ -204,6 +221,15 @@ class WorkspaceThreadListItem(BaseModel):
             "updated_at": "2025-10-15T14:45:00Z",
         },
     })
+
+
+class ThreadByHandleResponse(BaseModel):
+    """A thread a handle (or an id) resolves to."""
+
+    thread_id: str
+    workspace_id: str
+    handle: Optional[str] = None
+    title: Optional[str] = None
 
 
 class WorkspaceThreadsListResponse(BaseModel):

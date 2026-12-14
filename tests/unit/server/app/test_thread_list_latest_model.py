@@ -23,3 +23,13 @@ async def test_list_items_name_the_model_the_latest_turn_ran_on():
     assert resp.status_code == 200
     by_id = {t["thread_id"]: t["latest_run_model"] for t in resp.json()["threads"]}
     assert by_id == {"t-ran": "claude-opus-5-5", "t-new": None}
+
+
+@pytest.mark.asyncio
+async def test_list_never_offers_a_bots_conversation():
+    mock = AsyncMock(return_value=([], 0))
+    with patch(f"{THREADS_MOD}.get_threads_for_user", new=mock):
+        resp = await _request("GET", "/api/v1/threads?limit=5&bot_conversations=true")
+
+    assert resp.status_code == 200
+    assert "bot_conversations" not in mock.await_args.kwargs

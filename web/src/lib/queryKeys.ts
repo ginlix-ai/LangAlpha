@@ -71,6 +71,20 @@ export const queryKeys = {
     /** A custom endpoint not yet saved: what it lists for this key. */
     endpoint:  (format: string, baseUrl: string, apiKey: string) => [...queryKeys.providerModels.all, 'endpoint', format, baseUrl, apiKey],
   },
+  // The person's bots (`/api/v1/bots`). Their handed-off threads are under
+  // `threads.byBot`.
+  bots: {
+    all:  ['bots'],
+    list: () => [...queryKeys.bots.all, 'list'],
+  },
+  // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
+  // handle lowercased. Not under `threads`: a handle keeps naming its thread,
+  // so the prefix invalidations a rename or an archive sends would only ask
+  // again.
+  threadHandles: {
+    all: ['threadHandles'],
+    one: (handle: string) => [...queryKeys.threadHandles.all, handle],
+  },
   workspaces: {
     all:    ['workspaces'],
     lists:  () => [...queryKeys.workspaces.all, 'list'],
@@ -240,6 +254,15 @@ export const queryKeys = {
     // entry holds exactly that many rows, so a new size must miss the cache.
     page:        (wsId: string, limit: number) => [...queryKeys.threads.byWorkspace(wsId), limit, 0],
     detail:      (threadId: string) => [...queryKeys.threads.all, 'detail', threadId],
+    // The threads a bot handed work to, newest `limit` first. Under the
+    // threads prefix, so the rows seed the lifecycle store and take the
+    // title and archive patches every other list takes.
+    byBotAll:    () => [...queryKeys.threads.all, 'bot'],
+    byBot:       (botId: string) => [...queryKeys.threads.byBotAll(), botId],
+    botPage:     (botId: string, limit: number) => [...queryKeys.threads.byBot(botId), limit],
+    // The bots' own conversations, in no thread list: the bots list carries
+    // them, and its read writes them here as a `{threads}` list (`botsQuery`).
+    botConversations: () => [...queryKeys.threads.all, 'bot-conversations'],
     // Base for every recent-list variant — invalidation targets this prefix.
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],

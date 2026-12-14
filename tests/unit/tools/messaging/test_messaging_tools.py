@@ -153,7 +153,9 @@ class TestTheToolsExistOnlyWithAGateway:
 
 
 class TestBothRolesBindThem:
-    def _agent_build(self, role: str = "analyst", own_data: bool = True):
+    def _agent_build(
+        self, role: str = "analyst", own_data: bool = True, speaks_in_messages: bool = False
+    ):
         """Build the agent far enough to see the tools it binds, and the
         tools its subagents inherit."""
         from unittest.mock import MagicMock, patch
@@ -161,6 +163,7 @@ class TestBothRolesBindThem:
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
         from harness.agent.agent import AgentBuilder
+        from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
         from harness.config import AgentConfig, LLMConfig
         from harness.config.core import (
             DaytonaConfig,
@@ -208,6 +211,7 @@ class TestBothRolesBindThem:
                 owner_id="u",
                 own_data=own_data,
                 role=role,
+                part_inputs={RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages)},
             )
         self.captured = captured
         main = {getattr(t, "name", None): t for t in captured["tools"]}
@@ -269,6 +273,24 @@ class TestBothRolesBindThem:
             if isinstance(m, FrozenPromptMiddleware)
         ]
         assert "## Over Chat" in frozen._render(not frozen._built)
+
+    @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
+    def test_a_bot_that_answers_in_messages_posts_with_no_gateway(self, monkeypatch, role):
+        monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
+        main, inherited = self._agent_build(role, speaks_in_messages=True)
+
+        assert set(main["send_message"].args) == {"text"}
+        assert "list_message_targets" not in main
+        # Its subagents report to it, never to the person.
+        assert "send_message" not in inherited
+        # The chat-app section stays the gateway's.
+        assert "## Over Chat" not in self.captured["system_prompt"]
+
+    def test_a_bots_shared_workspace_turn_still_posts_here(self, configured):
+        main, _ = self._agent_build(own_data=False, speaks_in_messages=True)
+
+        assert set(main["send_message"].args) == {"text"}
+        assert "list_message_targets" not in main
 
     def test_the_prompt_has_no_chat_section_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
@@ -822,7 +844,7 @@ class TestNoAnswerIsStillAResult:
         """The messaging service answers a repeat by the call's id, so a send
         without one would go out again if replayed."""
         with caplog.at_level(logging.WARNING, logger=messaging.__name__):
-            await messaging._send(
+            await messaging.send(
                 text="hi",
                 files=None,
                 target=None,

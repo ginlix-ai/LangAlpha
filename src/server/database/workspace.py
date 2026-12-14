@@ -1840,6 +1840,9 @@ async def delete_workspace(
                     await owe_takedown_of_workspace(
                         owned, workspace_id, by=owner["user_id"], reason="workspace_deleted"
                     )
+                    from src.server.database.bots import retire_for_workspace
+
+                    await retire_for_workspace(cur, workspace_id)
 
         if result:
             logger.info(f"Deleted workspace: {workspace_id}")

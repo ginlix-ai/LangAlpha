@@ -219,6 +219,23 @@ def is_restart_interrupted(row: Optional[Mapping[str, Any]]) -> bool:
     return isinstance(metadata, dict) and bool(metadata.get(RESTART_INTERRUPTED_META))
 
 
+#: Run metadata key, true when a turn the server posted in the conversation
+#: of a bot that answers in messages completed posting no message there and
+#: taking in none of the person's: the chat draws nothing of it but what it
+#: keeps whole, so it is news to nobody.
+POSTED_NOTHING_META = "posted_nothing"
+
+
+def drew_nothing(row: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the chat draws nothing of a settled run (``POSTED_NOTHING_META``
+    on a completed row), so no reader takes its prose for its reply. Read off
+    the row's status too, since a stop the finalize adopts keeps the stamp."""
+    if not row or row.get("status") != "completed":
+        return False
+    metadata = row.get("metadata")
+    return isinstance(metadata, Mapping) and metadata.get(POSTED_NOTHING_META) is True
+
+
 def is_computer_lost_stop(row: Optional[Mapping[str, Any]]) -> bool:
     """True iff a run row was stopped because its Claude Code computer
     stopped answering, and by nothing anyone asked for. The reason stays on

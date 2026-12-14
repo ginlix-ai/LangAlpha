@@ -38,6 +38,7 @@ export function SentMessageBody({ content, ...text }: { content: string } & Omit
     }
     return split;
   }, [content]);
+  // The person's own words stay as typed: a handle they wrote is theirs to read.
   return (
     <div className="flex flex-col gap-1">
       {rows.map((row, r) => (

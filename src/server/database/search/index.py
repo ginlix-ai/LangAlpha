@@ -34,6 +34,7 @@ from uuid import UUID
 
 from psycopg.rows import class_row
 
+from src.server.contracts.status import POSTED_NOTHING_META
 from src.server.database import pool
 from src.server.database.conversation import _sql
 from src.server.database.search.sql import Keyset
@@ -41,7 +42,7 @@ from src.server.utils.pg_sanitize import normalize_uuid
 
 # The current response of each settled turn of a thread, as history reads it.
 _CURRENT_ATTEMPTS = _sql.settled_attempts(
-    "conversation_response_id, turn_index, created_at"
+    "conversation_response_id, turn_index, created_at, status, metadata"
 )
 
 # A response ``r`` that is its turn's current one, joined to its turn's row
@@ -103,6 +104,10 @@ class TurnSource:
     user_text: str | None
     query_type: str | None
     turn_at: datetime
+    #: The response's status, and of its metadata the stamp that says the
+    #: chat draws nothing of it (``drew_nothing``).
+    status: str = "completed"
+    stamps: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -165,7 +170,11 @@ async def turns_to_index(
                 f"""
                 SELECT r.turn_index, r.conversation_response_id::text AS response_id,
                        q.content AS user_text, q.type AS query_type,
-                       COALESCE(q.created_at, r.created_at) AS turn_at
+                       COALESCE(q.created_at, r.created_at) AS turn_at,
+                       r.status,
+                       jsonb_build_object(
+                           '{POSTED_NOTHING_META}', r.metadata -> '{POSTED_NOTHING_META}'
+                       ) AS stamps
                 FROM ({_CURRENT_ATTEMPTS}) r
                 LEFT JOIN conversation_queries q
                   ON q.conversation_thread_id = %s AND q.turn_index = r.turn_index

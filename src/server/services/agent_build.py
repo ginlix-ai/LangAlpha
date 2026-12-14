@@ -21,7 +21,7 @@ from harness.config import AgentConfig
 from harness.core.project_context import ProjectContext
 from harness.core.session import Session
 
-from src.server.agent_runtime.part import RUNTIME
+from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +180,7 @@ async def build_agent_graph_with_session(
     thread_history: Any | None = None,
     transcript_borrowed: tuple[Any, ...] = (),
     member_context: Any | None = None,
+    speaks_in_messages: bool = False,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -209,8 +210,9 @@ async def build_agent_graph_with_session(
     says where a Claude Code turn's CLI runs (``AgentBuilder.build``), and
     ``thread_history`` serves the thread's own transcript to the file tools,
     ``transcript_borrowed`` names a snapshot fork's borrowed transcript files,
-    and ``member_context`` names the member whose own context a shared
-    workspace's turn carries (``AgentBuilder.build``).
+    ``member_context`` names the member whose own context a shared
+    workspace's turn carries, and ``speaks_in_messages`` says the agent talks
+    in its thread by the messages it posts (``RuntimeInputs``).
     """
     if not any(part is RUNTIME for part in parts.installed()):
         # Without it the build still succeeds, as the agent alone, so a
@@ -299,7 +301,11 @@ async def build_agent_graph_with_session(
         # byte-stable. None → build computes from the registry.
         tool_summary=tool_summary,
         direct_mcp=direct_mcp,
-        part_inputs=part_inputs,
+        # The server's own part reads its input where a pack's part reads one.
+        part_inputs={
+            **(part_inputs or {}),
+            RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages),
+        },
         turn_context=turn_context,
         project=project,
         role=role,

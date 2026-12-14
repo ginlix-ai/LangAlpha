@@ -7,6 +7,7 @@ which names the threads an origin makes reachable and who the message is from.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -74,22 +75,60 @@ async def read_saved_from_thread(request: ChatRequest, user_id: str) -> str | No
     return saved_from if isinstance(saved_from, str) and saved_from else None
 
 
+async def origin_thread_handles(
+    request: ChatRequest, saved_from: str | None, user_id: str
+) -> dict[str, str]:
+    """The handles of the threads a turn's run line names: the one an
+    agent sent it from, or the one its automation was saved from. Empty for
+    none; one without a handle shows by its id.
+
+    Only a thread ``user_id`` may see shows by its handle: a session states
+    its own turn's origin, so the thread it names may be anyone's, and a
+    handle's words come from its title."""
+    origin = request.origin
+    agent_thread = origin.id if origin is not None and origin.type == "agent" else None
+    ids = [str(t) for t in (agent_thread, saved_from) if t]
+    found = await asyncio.gather(*(_visible_handle(user_id, t) for t in ids))
+    return {t: handle for t, handle in zip(ids, found) if handle}
+
+
+async def _visible_handle(user_id: str, thread_id: str) -> str | None:
+    """The handle of ``thread_id`` if ``user_id`` may see it; None when not,
+    and when the read fails, which shows the thread by its id."""
+    from src.server.services.thread_handles import resolve
+
+    try:
+        found = await resolve(user_id, thread_id)
+    except Exception:
+        logger.warning("[TURN] origin thread handle read failed", exc_info=True)
+        return None
+    return found.handle if found is not None else None
+
+
 def turn_origin(
-    request: ChatRequest, *, saved_from: str | None = None, own_data: bool = True
+    request: ChatRequest,
+    *,
+    saved_from: str | None = None,
+    own_data: bool = True,
+    handles: dict[str, str] | None = None,
 ) -> TurnOrigin | None:
     """The origin of the turn ``request`` starts; None for a person's turn.
-    ``saved_from`` is :func:`read_saved_from_thread`'s answer."""
+    ``saved_from`` is :func:`read_saved_from_thread`'s answer, ``handles``
+    :func:`origin_thread_handles`'."""
     origin = request.origin
     if origin is None:
         return None
     agent = origin.type == "agent"
     automation = origin.type == "automation"
+    handles = handles or {}
     return TurnOrigin(
         kind=origin.type,
         agent=origin.agent,
         thread_id=origin.id if agent else None,
+        thread_handle=handles.get(str(origin.id)) if agent and origin.id else None,
         name=origin.name if automation else None,
         saved_from=saved_from if automation else None,
+        saved_from_handle=handles.get(str(saved_from)) if automation and saved_from else None,
         reports_back=(
             REPORTS_BACK_CLAUSE
             if reports_back_wired(request) and message_agent_bound(own_data=own_data)

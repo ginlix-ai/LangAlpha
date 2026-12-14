@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { MatchRange, SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
 import type { SlashCommand } from '@/components/ui/chat-input.types';
+import { answererName, conversationBotId } from '@/lib/bots';
 import { fileGlyph } from '@/pages/ChatAgent/components/filePanel/fileMeta';
 import { sentMessageWords, threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
 import type { Thread } from '@/types/api';
@@ -27,6 +28,22 @@ export interface Names {
   /** Whether the agent that answers in this workspace is the Chief of Staff. */
   isHome: (workspaceId: string) => boolean;
   when: (iso: string | null | undefined) => string;
+  /** A bot's name, where the app already holds its bots; nothing is asked of the server for it. */
+  botName?: (botId: string) => string | undefined;
+}
+
+/**
+ * Where a row says a thread is. A bot's conversation lives in Home, but it is
+ * the bot's and not the Chief of Staff's, so it says Bot, as a workspace's row
+ * says Workspace, beside the bot's name in its lead.
+ */
+export function threadWhere(
+  conversationOfBot: string | undefined,
+  workspaceId: string,
+  given: string | undefined,
+  names: Names & { t: T },
+): string {
+  return conversationOfBot ? names.t('palette.kind.bot') : names.workspaceName(workspaceId, given);
 }
 
 /**
@@ -99,6 +116,11 @@ export interface ThreadRef {
   at: string | null | undefined;
   /** Pinned to the top of its workspace. */
   pinned: boolean;
+  /** Its handle, which finds it too; absent where none is known. */
+  handle?: string;
+  /** The bot whose conversation it is (`conversationBotId`), which keeps
+   *  the thread's changes to itself. */
+  conversationOf?: string;
 }
 
 /**
@@ -109,6 +131,7 @@ export interface ThreadRef {
  * action is), and whether it is archived.
  */
 function threadChanges(ref: ThreadRef, v: Verbs): PaletteAction[] {
+  if (ref.conversationOf) return [];
   return [
     {
       id: 'rename',
@@ -134,34 +157,55 @@ export function threadOfList(thread: Thread, names: Names): ThreadRef {
     where: names.workspaceName(thread.workspace_id),
     at: thread.updated_at,
     pinned: !!thread.is_pinned,
+    handle: thread.handle || undefined,
+    conversationOf: conversationBotId(thread),
   };
 }
 
-export function threadOfHit(hit: SearchThreadHit, names: Names): ThreadRef {
+/**
+ * What a row calls a thread a search found: a bot's conversation by its
+ * bot's name, as the sidebar's bot row does, where the app holds its bots.
+ * The title's matched spans do not mark a name they were not found in.
+ */
+function hitTitle(
+  title: string,
+  spans: MatchRange[] | undefined,
+  botId: string | undefined,
+  names: Names,
+): { title: string; spans: MatchRange[] | undefined } {
+  const name = botId ? names.botName?.(botId) : undefined;
+  return !name || name === title ? { title, spans } : { title: name, spans: undefined };
+}
+
+export function threadOfHit(hit: SearchThreadHit, names: Names & { t: T }): ThreadRef {
+  const botId = conversationBotId(hit);
   return {
     threadId: hit.thread_id,
     workspaceId: hit.workspace_id,
-    title: hit.title,
+    ...hitTitle(hit.title, hit.title ? hit.match : undefined, botId, names),
     savedTitle: hit.has_title ? hit.title : '',
-    spans: hit.title ? hit.match : undefined,
     // An automation's thread says which automation runs in it: its title is
     // usually the automation's own words, the same on every run.
-    where: hit.automation_name ?? names.workspaceName(hit.workspace_id, hit.workspace_name),
+    where: hit.automation_name ?? threadWhere(botId, hit.workspace_id, hit.workspace_name, names),
     at: hit.updated_at,
     pinned: hit.is_pinned,
+    handle: hit.handle || undefined,
+    conversationOf: botId,
   };
 }
 
 /** The thread a conversation match is in. When it was last active the hit does not say. */
-function threadOfTurn(hit: SearchTurnHit, names: Names): ThreadRef {
+function threadOfTurn(hit: SearchTurnHit, names: Names & { t: T }): ThreadRef {
+  const botId = conversationBotId(hit);
   return {
     threadId: hit.thread_id,
     workspaceId: hit.workspace_id,
-    title: hit.thread_title,
+    title: hitTitle(hit.thread_title, undefined, botId, names).title,
     savedTitle: hit.has_title ? hit.thread_title : '',
-    where: names.workspaceName(hit.workspace_id, hit.workspace_name),
+    where: threadWhere(botId, hit.workspace_id, hit.workspace_name, names),
     at: null,
     pinned: hit.is_pinned,
+    conversationOf: botId,
   };
 }
 
@@ -176,14 +220,15 @@ function threadFace(ref: ThreadRef, v: Verbs) {
 }
 
 export function threadRow(ref: ThreadRef, v: Verbs): PaletteItem {
-  const { threadId, workspaceId } = ref;
+  const { threadId, workspaceId, conversationOf: botId } = ref;
   const face = threadFace(ref, v);
   return {
     id: `thread:${threadId}`,
     ...face,
+    code: ref.handle,
     spans: ref.spans,
-    preview: { kind: 'thread', threadId },
-    place: { kind: 'thread', threadId, workspaceId, title: face.title },
+    preview: { kind: 'thread', threadId, conversationOf: botId },
+    place: { kind: 'thread', threadId, workspaceId, title: face.title, conversationOf: botId },
     actions: [
       runs('open', v.t('palette.do.open'), MessageSquare, () => v.openThread(threadId, workspaceId)),
       ...threadElsewhere(threadId, v),
@@ -201,7 +246,11 @@ export function threadRow(ref: ThreadRef, v: Verbs): PaletteItem {
 export function turnRow(hit: SearchTurnHit, v: Verbs, { inThread = false } = {}): PaletteItem {
   const { thread_id: threadId, workspace_id: workspaceId, turn_index: turnIndex } = hit;
   const thread = threadOfTurn(hit, v);
-  const speaker = hit.side === 'user' ? v.t('palette.you') : v.isHome(workspaceId) ? v.t('agents.chiefOfStaff') : v.t('agents.analyst');
+  // A bot's conversation lives in Home, but its replies are the bot's.
+  const botId = thread.conversationOf;
+  const speaker = hit.side === 'user'
+    ? v.t('palette.you')
+    : answererName(botId && v.botName?.(botId), v.isHome(workspaceId), v.t);
   const actions: Actions = [
     runs('open-at-turn', v.t('palette.do.openAtTurn'), MessageSquareQuote, () => v.openThread(threadId, workspaceId, { focusTurn: turnIndex })),
     runs('open-thread', v.t('palette.do.openThread'), MessageSquare, () => v.openThread(threadId, workspaceId)),
@@ -211,7 +260,7 @@ export function turnRow(hit: SearchTurnHit, v: Verbs, { inThread = false } = {})
   const row = {
     id: `turn:${threadId}:${turnIndex}:${hit.side}`,
     icon: MessageSquareQuote,
-    preview: { kind: 'turn', threadId, turnIndex, side: hit.side },
+    preview: { kind: 'turn', threadId, turnIndex, side: hit.side, conversationOf: botId },
     actions,
   } as const;
   if (inThread) {
@@ -222,9 +271,9 @@ export function turnRow(hit: SearchTurnHit, v: Verbs, { inThread = false } = {})
     ...row,
     title,
     pinned,
-    meta: [v.workspaceName(workspaceId, hit.workspace_name), v.when(hit.turn_at)].filter(Boolean).join(' · '),
+    meta: [thread.where, v.when(hit.turn_at)].filter(Boolean).join(' · '),
     detail: { label: speaker, text: hit.snippet, spans: hit.matches },
-    place: { kind: 'thread', threadId, workspaceId, title },
+    place: { kind: 'thread', threadId, workspaceId, title, conversationOf: botId },
   };
 }
 

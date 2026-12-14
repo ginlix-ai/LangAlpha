@@ -84,9 +84,7 @@ function renderSegments(types: string[]) {
   return render(
     <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'paragraph' }}>
       <MessageContentSegments
-        segments={segments}
         contentProjection={projectMessageContent(message)}
-        reasoningProcesses={{}}
         toolCallProcesses={toolCallProcesses as never}
         subagentTasks={{}}
       />

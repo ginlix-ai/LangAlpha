@@ -117,9 +117,22 @@ export function columnGlyph(phase: HandoffPhase): RunGlyphKind {
   return HANDOFF_PHASES[phase].glyph ?? 'done';
 }
 
+/** The keys a surface words a phase with: its label, and where it says how
+ *  long the run took, the same words with a `{{duration}}`. */
+export interface PhaseWordKeys {
+  labelKey: string;
+  afterKey?: string;
+}
+
 /** A phase's words, with how long the run took where they say it. */
-export function phaseWords(phase: HandoffPhase, startedAt: number | undefined, finishedAt: number | undefined, t: TFn): string {
-  const look = HANDOFF_PHASES[phase];
+export function phaseWords(
+  phase: HandoffPhase,
+  startedAt: number | undefined,
+  finishedAt: number | undefined,
+  t: TFn,
+  words: Readonly<Record<HandoffPhase, PhaseWordKeys>> = HANDOFF_PHASES,
+): string {
+  const look = words[phase];
   const durationMs = runLengthMs(startedAt, finishedAt);
   return look.afterKey && durationMs !== undefined
     ? t(look.afterKey, { duration: formatRunLength(durationMs, t) })
@@ -197,6 +210,12 @@ export interface HandoffState {
 export interface HandoffView extends HandoffState {
   /** The hand-off's key in its run of hand-offs. */
   id: string;
+  /** The thread it went to, once known; a bot's row shows its handle. */
+  threadId?: string;
+  /** The thread's handle as the hand-off's result gave it. */
+  handle?: string;
+  /** `handle` is a placeholder the thread's title replaces. */
+  handlePlaceholder?: boolean;
   /** Opens the analyst's thread. Absent while no thread is known. */
   onOpen?: () => void;
   /** Goes down to this run's report, or opens the thread when the report

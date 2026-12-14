@@ -1592,7 +1592,8 @@ def test_finance_gives_the_profile_its_lines_and_its_turn_keys():
         "Watchlists",
         "Preferences set",
     }
-    assert turn_keys() == TRADING_KEYS
+    # After the server's own part's, in part order.
+    assert turn_keys() == (*RUNTIME.profile().turn_keys, *TRADING_KEYS)
 
 
 @pytest.mark.parametrize(("taken", "label"), [((), "Name"), ((FINANCE,), "Watchlists")])

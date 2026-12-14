@@ -9,6 +9,7 @@ turns read those inputs here, and an input added for one reaches the other.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage
+    from src.server.services.bots.profile import BotTurn
     from src.server.services.livefs.history_files import ThreadHistory
     from src.server.services.turn_runtime import TurnRoute
 
@@ -153,6 +155,9 @@ class AgentInputs:
     #: (``shared_workspaces_member_context``); None for a call between
     #: turns and for every other turn.
     member_context: MemberContext | None = None
+    #: The bot whose own conversation the thread is, read once here: its
+    #: profile key, its messaging and where its hand-offs go follow from it.
+    bot: BotTurn | None = None
 
     @classmethod
     async def read(
@@ -167,13 +172,17 @@ class AgentInputs:
         acting_for: str | None = None,
         member_context: MemberContext | None = None,
         fork: ForkLineage | None = None,
+        bot_id: str | None = None,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
-        stand-in). ``fork`` is the thread's lineage, which the caller read
-        with its row."""
+        stand-in). ``fork`` is the thread's lineage, and ``bot_id`` the bot
+        whose own conversation the thread is, both read by the caller with
+        its row. A failed read of that bot raises: the turn is refused
+        rather than run as an ordinary agent."""
         from dataclasses import replace
 
+        from src.server.services.bots.profile import read_bot_turn
         from src.server.services.egress.direct_tools import direct_tools_for_turn
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
@@ -181,10 +190,23 @@ class AgentInputs:
         from src.server.services.workspace_manager import WorkspaceManager
 
         tool_view = WorkspaceManager.get_instance().tool_view(session, workspace_id)
-        project = await resolve_project_context(session, workspace_id)
+        # Three independent reads; a failed one raises out of the gather.
+        project, bot, direct_mcp = await asyncio.gather(
+            resolve_project_context(session, workspace_id),
+            read_bot_turn(bot_id, user_id=identity.owner),
+            # The connectors are the workspace owner's, as on the computer.
+            direct_tools_for_turn(
+                session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
+            ),
+        )
         if project is not None and acting_for and acting_for != workspace_id:
             project = replace(project, acting_for=acting_for)
         borrowed = ThreadStart.of(fork).borrowed
+        # Off the resolve, not the bind, so it moves only when a setting does.
+        user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
+        if bot is not None:
+            # A new dict: the profile read may be the cached one, shared.
+            user_profile = {**(user_profile or {}), **bot.profile(role)}
         return cls(
             identity=identity,
             thread_id=thread_id,
@@ -192,12 +214,8 @@ class AgentInputs:
             role=role,
             project=project,
             tool_view=tool_view,
-            # Off the resolve, not the bind, so it moves only when a setting does.
-            user_profile=with_pack_profile(user_profile, tool_view.turn_profile),
-            # The connectors are the workspace owner's, as on the computer.
-            direct_mcp=await direct_tools_for_turn(
-                session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
-            ),
+            user_profile=user_profile,
+            direct_mcp=direct_mcp,
             computer_id=session.computer_id,
             thread_history=(
                 await private_thread_history(
@@ -212,6 +230,7 @@ class AgentInputs:
             ),
             transcript_borrowed=borrowed,
             member_context=member_context,
+            bot=bot,
         )
 
     def build_kwargs(self) -> dict[str, Any]:
@@ -235,6 +254,9 @@ class AgentInputs:
             "thread_history": self.thread_history,
             "transcript_borrowed": self.transcript_borrowed,
             "member_context": self.member_context,
+            # A bot that answers in messages talks in its conversation by
+            # what it posts there.
+            "speaks_in_messages": self.bot is not None and self.bot.reply_style == "messages",
         }
 
     def claude_code_launcher(

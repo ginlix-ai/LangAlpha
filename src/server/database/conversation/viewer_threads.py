@@ -174,12 +174,13 @@ async def workspace_threads_for_member(
         "t.workspace_id = %(ws)s AND t.archived_at IS "
         + ("NOT NULL" if archived else "NULL")
         + _platform(params, platform_prefix)
+        + f" AND {_sql.listed()}"
     )
     pinned = "" if archived else "t.is_pinned DESC, "
     return await _page(
         f"SELECT COUNT(*) AS total FROM {viewer_threads('%(member)s')} t WHERE {where}",
         f"""
-        SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+        SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
         FROM (
             SELECT * FROM {viewer_threads("%(member)s")} t
             WHERE {where}
@@ -188,6 +189,7 @@ async def workspace_threads_for_member(
         ) t
         {TURN_COUNT_LATERAL}
         {LATEST_ATTEMPT_LATERAL}
+        {_sql.CURRENT_HANDLE_JOIN}
         ORDER BY {pinned}t.{sort_by} {sort_order}, t.conversation_thread_id DESC
         """,
         params,
@@ -217,13 +219,13 @@ async def threads_with_shared(
         FROM {viewer_threads("%(user)s")} t
         WHERE (t.owner_id = %(user)s OR t.workspace_id = ANY(%(shared)s::uuid[]))
           AND t.workspace_status != 'deleted'
-          AND t.archived_at IS NULL{_platform(params, platform_prefix)}
+          AND t.archived_at IS NULL AND {_sql.listed()}{_platform(params, platform_prefix)}
     """
     return await _page(
         f"SELECT COUNT(*) AS total {reach}",
         f"""
         SELECT t.*, fq.content AS first_query_content,
-               tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+               tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
         FROM (
             SELECT t.* {reach}
             ORDER BY t.{sort_by} {sort_order}, t.conversation_thread_id DESC
@@ -238,6 +240,7 @@ async def threads_with_shared(
         ) fq ON TRUE
         {TURN_COUNT_LATERAL}
         {LATEST_ATTEMPT_LATERAL}
+        {_sql.CURRENT_HANDLE_JOIN}
         ORDER BY t.{sort_by} {sort_order}, t.conversation_thread_id DESC
         """,
         params,
@@ -251,7 +254,8 @@ async def get_thread_for_viewer(thread_id: str, viewer: str) -> Optional[dict[st
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT * FROM {viewer_threads('%(viewer)s')} t"
+                f"SELECT t.*, {_sql.current_handle('t')} AS handle"
+                f" FROM {viewer_threads('%(viewer)s')} t"
                 " WHERE t.conversation_thread_id = %(thread)s",
                 {"viewer": viewer, "thread": thread_id},
             )

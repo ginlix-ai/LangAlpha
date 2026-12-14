@@ -18,7 +18,7 @@ vi.mock('virtual:packs/chatTools', () => ({ default: [] }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 
-import { MessageContentSegments } from '@/pages/ChatAgent/components/messageList/MessageContentSegments';
+import { ProjectedSegments } from '@/pages/ChatAgent/components/messageList/__tests__/projected';
 import { projectMessageContent } from '@/pages/ChatAgent/components/messageList/contentProjection';
 import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import {
@@ -65,7 +65,7 @@ function drawn(proc: ToolCallProcessRecord): string {
       createElement(
         MemoryRouter,
         null,
-        createElement(MessageContentSegments, {
+        createElement(ProjectedSegments, {
           segments,
           reasoningProcesses: {},
           toolCallProcesses: { t1: proc },
