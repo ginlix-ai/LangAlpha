@@ -125,7 +125,8 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
             await YFinanceDataSource().get_snapshots(["EUR/USD"])
 
     assert [r["symbol"] for r in result] == ["AAPL", "MSFT"]
-    assert [c.args[0] for c in fetch.call_args_list] == ["AAPL", "MSFT"]
+    # Fetches run on worker threads, so only the set of symbols is stable.
+    assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]
 
 
 @pytest.mark.asyncio
