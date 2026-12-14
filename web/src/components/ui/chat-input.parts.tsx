@@ -218,7 +218,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
         aria-label={t('chat.composer.attachment.preview', { name: file.file.name })}
         className="absolute inset-x-0 top-0 bottom-10 cursor-zoom-in"
       />
-      {src && <ImageLightbox src={src} alt={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
+      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
     </TileShell>
   );
 }

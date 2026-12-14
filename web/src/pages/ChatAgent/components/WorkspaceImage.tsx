@@ -61,7 +61,13 @@ function isExternalUrl(src: string): boolean {
   return /^(https?:\/\/|data:|blob:)/i.test(src);
 }
 
-type LoadState = 'loading' | 'loaded' | 'error';
+// Replayed markdown can already contain the storage URL. Only our
+// response-images keys carry a known filename after the content hash.
+function capturedFileName(url: string): string | undefined {
+  if (!/^https?:\/\//i.test(url)) return undefined;
+  const match = url.split(/[?#]/, 1)[0].match(/\/response-images\/(?:[^/]+\/)?[a-f0-9]{16}\/([^/]+)$/);
+  return match ? parseAgentHref(match[1]).path.split('/').pop() : undefined;
+}
 
 interface WorkspaceImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string;
@@ -83,8 +89,6 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
   // then the path, which reads the file as it is now.
   const src = useCapturedImageUrl(written, folders) ?? written;
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  // Safari draws a broken image as a small question mark and drops its alt text.
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const contextWorkspaceId = useWorkspaceId();
   const downloadFileFn = useWorkspaceDownloadFile();
   const imageScope = useWorkspaceImageScope();
@@ -116,7 +120,9 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
   // decode is part of it and happens exactly once, so a name an LLM emitted
   // encoded (`.../%E5%9B%BE%E8%A1%A8.png`) reaches the API as raw Unicode;
   // callers hand over the raw destination for that reason.
-  const normalizedPath = canFetch ? other?.path ?? normalizeFilePath(src!, folders) : '';
+  const normalizedPath = written && !isExternalUrl(written)
+    ? other?.path ?? normalizeFilePath(written, folders) : '';
+  const fileName = normalizedPath ? normalizedPath.split('/').pop() : written && capturedFileName(written);
   const cacheKey = canFetch ? `${imageScope || workspaceId || 'shared'}:${normalizedPath}` : '';
 
   const readCached = () => (cacheKey ? blobCache.get(cacheKey) ?? null : null);
@@ -140,36 +146,14 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
     return () => { cancelled = true; };
   }, [canFetch, cacheKey, workspaceId, normalizedPath, effectiveDownloadFn]);
 
-  const state: LoadState = failed?.key === cacheKey && failed.url === blobUrl
-    ? 'error'
-    : blobUrl ? 'loaded' : 'loading';
+  if (!src) return null;
+  if (elsewhere) return <span>{alt || src.split('/').pop()}</span>;
 
-  if (elsewhere) return <span>{alt || src!.split('/').pop()}</span>;
-
-  // Pass through: no context, no src, or external URL
-  if (!canFetch) {
-    // Don't render an empty src — browsers re-fetch the page
-    if (!src) return null;
-    if (src === brokenSrc) {
-      return <ImageLoadFailed name={alt || src.split('/').pop()} />;
-    }
-    return (
-      <>
-        <img
-          className="rounded-lg my-2 cursor-pointer"
-          style={{ maxWidth: '100%', height: 'auto' }}
-          src={src}
-          alt={alt}
-          onClick={() => src && setLightboxOpen(true)}
-          onError={() => setBrokenSrc(src)}
-          {...props}
-        />
-        {src && <ImageLightbox src={src} alt={alt} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />}
-      </>
-    );
+  const imageUrl = canFetch ? blobUrl : src;
+  if (failed?.key === cacheKey && failed.url === imageUrl) {
+    return <ImageLoadFailed name={fileName || alt || src.split('/').pop()} />;
   }
-
-  if (state === 'loading') {
+  if (!imageUrl) {
     return (
       <span
         className="rounded-lg my-2 animate-pulse"
@@ -184,24 +168,20 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
     );
   }
 
-  if (state === 'error') {
-    return <ImageLoadFailed name={normalizedPath.split('/').pop()} />;
-  }
-
   return (
     <>
       <img
         className="rounded-lg my-2 cursor-pointer"
         style={{ maxWidth: '100%', height: 'auto' }}
-        src={blobUrl!}
+        src={imageUrl}
         alt={alt}
         onClick={() => setLightboxOpen(true)}
         // The copy stays cached for the other images of the file, each of
         // which fails on its own; the next mount reads the file again.
-        onError={() => setFailed({ key: cacheKey, url: blobUrl })}
+        onError={() => setFailed({ key: cacheKey, url: imageUrl })}
         {...props}
       />
-      <ImageLightbox src={blobUrl!} alt={alt} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
+      <ImageLightbox src={imageUrl} alt={alt} fileName={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
     </>
   );
 }

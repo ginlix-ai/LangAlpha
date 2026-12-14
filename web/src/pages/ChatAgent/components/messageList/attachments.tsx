@@ -112,7 +112,7 @@ export function AttachmentCard({ attachment }: AttachmentCardProps): React.React
           {src && <img src={src} alt={att.name} className="w-full h-full object-cover" />}
           <div className="absolute inset-0 bg-black/20 transition-colors group-hover:bg-black/0" />
         </button>
-        {src && <ImageLightbox src={src} alt={att.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
+        {src && <ImageLightbox src={src} fileName={att.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
       </>
     );
   }

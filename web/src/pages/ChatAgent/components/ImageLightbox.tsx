@@ -3,15 +3,17 @@ import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { useBackdropDismiss } from '@/hooks/useDialogA11y';
+import { cn } from '@/lib/utils';
 
 interface ImageLightboxProps {
   src: string;
   alt?: string;
+  fileName?: string;
   open: boolean;
   onClose: () => void;
 }
 
-function ImageLightbox({ src, alt, open, onClose }: ImageLightboxProps) {
+function ImageLightbox({ src, alt, fileName, open, onClose }: ImageLightboxProps) {
   const { t } = useTranslation();
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -37,20 +39,25 @@ function ImageLightbox({ src, alt, open, onClose }: ImageLightboxProps) {
   return (
     <OverlayPortal everywhere>
       <div
-        className="fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in"
+        className={cn('fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in', fileName && 'pt-12 pb-4')}
         {...backdrop}
       >
+        {fileName && (
+          <span className="absolute inset-x-16 top-3.5 truncate text-center text-sm leading-5 font-medium text-white/90" title={fileName}>
+            {fileName}
+          </span>
+        )}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 rounded-full p-2 text-white/70 hover:text-white hover:bg-white/10 transition-colors"
+          className={cn('tap-target absolute right-4 z-10 rounded-full p-2 text-white/70 hover:text-white hover:bg-white/10 transition-colors', fileName ? 'top-1' : 'top-4')}
           aria-label={t('common.close')}
         >
           <X className="h-6 w-6" />
         </button>
         <img
           src={src}
-          alt={alt}
-          className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg"
+          alt={alt ?? fileName}
+          className="max-w-[90vw] max-h-[min(90vh,100%)] object-contain rounded-lg"
           // Not for the backdrop, which checks its own target: the lightbox is a
           // portal, so a click on the image would otherwise bubble up the React
           // tree into the chat message that rendered it.
