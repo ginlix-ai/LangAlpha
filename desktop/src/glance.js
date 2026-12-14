@@ -195,6 +195,7 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     reloadIfFailed: menubar.reloadIfFailed,
     registerIpc,
     watchPower,
+    isMenubar: menubar.isMenubar,
     isMaterial: (w) => menubar.isMaterial(w),
     keepRunningInTray,
     isOpenAsWindow: menubar.isOpenAsWindow,

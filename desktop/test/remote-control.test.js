@@ -900,6 +900,23 @@ describe('the menu', () => {
     assert.equal(remote.menuView(), null)
   })
 
+  test('lifecycle observers see a key replacement even when the menu stays On', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    loginItems.status = 'enabled'
+    const remote = onMac()
+    const events = []
+    remote.onStatus(status => events.push([status.service, status.fingerprint]))
+    writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1', fingerprint: 'SHA256:a' })
+    remote.watch(1000)
+    t.after(remote.unwatch)
+    writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_2', fingerprint: 'SHA256:b' })
+    t.mock.timers.tick(1000)
+    remote.pause()
+    assert.deepEqual(events, [['on', 'SHA256:a'], ['on', 'SHA256:b'], ['off', 'SHA256:b']])
+    await remote.disable()
+    assert.deepEqual(events.at(-1), ['off', null])
+  })
+
   test('watching hears what the helper changed on its own, until it stops', (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] })
     loginItems.status = 'enabled'

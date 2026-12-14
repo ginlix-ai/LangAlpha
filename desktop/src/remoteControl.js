@@ -313,8 +313,16 @@ function createRemoteControl({
     return shown
   }
 
+  const observers = new Set()
+  function onStatus(listener) {
+    observers.add(listener)
+    return () => observers.delete(listener)
+  }
+
   function notify() {
-    const next = menuView(status())
+    const currentStatus = status()
+    for (const listener of observers) listener(currentStatus)
+    const next = menuView(currentStatus)
     if (next?.line === shown?.line && next?.paused === shown?.paused) return
     shown = next
     onMenuChange()
@@ -581,7 +589,7 @@ function createRemoteControl({
     timer = null
   }
 
-  return { dir, status, enable, disable, pause, resume, menuView: view, watch, unwatch }
+  return { dir, status, enable, disable, pause, resume, menuView: view, watch, unwatch, onStatus }
 }
 
 /**

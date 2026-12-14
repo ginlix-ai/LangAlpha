@@ -472,6 +472,27 @@ async def count_naming_team(org_id: str, team_id: str) -> int:
         return int((await cur.fetchone())[0])
 
 
+async def transcript_folders(
+    user_id: str, org_id: str, team_ids: Collection[str]
+) -> list[tuple[str, str]]:
+    """The names Finder needs, under the same audience as list_for_member."""
+    reach = reach_sql("s", "m.user_id IS NOT NULL", "%s")
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT s.workspace_id::text, w.name
+              FROM shared_workspaces s
+              JOIN workspaces w ON w.workspace_id = s.workspace_id AND w.user_id = s.holder_id
+              LEFT JOIN shared_workspace_members m
+                ON m.workspace_id = s.workspace_id AND m.user_id = %s
+             WHERE s.org_id = %s AND w.status <> 'deleted' AND {reach}
+             ORDER BY s.workspace_id
+            """,
+            (user_id, org_id, sorted(team_ids)),
+        )
+        return list(await cur.fetchall())
+
+
 async def list_for_member(
     user_id: str, org_id: str, team_ids: Collection[str] = ()
 ) -> list[tuple[SharedRow, Optional[Role]]]:

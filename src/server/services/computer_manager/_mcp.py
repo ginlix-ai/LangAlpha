@@ -289,8 +289,13 @@ class McpSecretsMixin:
 
     async def _revoke_computer_tokens(self, computer_id: Any) -> None:
         from src.server.services import cli_tokens
+        from src.server.services.finder import leases
 
-        await _each(self._revoke_data_token(computer_id), cli_tokens.revoke(computer_id))
+        await _each(
+            self._revoke_data_token(computer_id),
+            cli_tokens.revoke(computer_id),
+            leases.retire(str(computer_id)),
+        )
 
     # Cache resolution on the session so the agent's build performs no per-turn DB
     # resolution. Check mcp_config_version on the post-cooldown read; discovery

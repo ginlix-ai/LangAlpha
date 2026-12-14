@@ -504,6 +504,14 @@ class Tx:
 
     # --- changes -----------------------------------------------------------
 
+    async def check_parent(self, path: str, expected_id: str) -> None:
+        # A Finder create must never recreate a moved parent or land in
+        # its replacement. Check under the space lock before any mutation.
+        parent, _ = split_path(path)
+        folder = await self.live(parent) if parent else None
+        if folder is None or folder.kind != "folder" or folder.entry_id != expected_id:
+            raise DriveError("changed", "This path no longer names the folder you opened")
+
     async def save(
         self,
         path: str,
@@ -512,13 +520,21 @@ class Tx:
         *,
         data: bytes | None = None,
         blob_user_id: str | None = None,
+        expected_entry_id: str | None = None,
+        expected_parent_id: str | None = None,
         if_match: str | None = None,
         if_none_match: bool = False,
         note: str | None = None,
     ) -> Entry:
         """Save newly supplied bytes (``data``, or a blob ``blob_user_id``
         holds) as the file at ``path``."""
+        if expected_parent_id is not None:
+            await self.check_parent(path, expected_parent_id)
         found = await self.live(path)
+        # A move can leave an identical copy at the old path. Check identity
+        # under the same space lock as the content precondition.
+        if expected_entry_id is not None and (found is None or found.entry_id != expected_entry_id):
+            raise DriveError("changed", "This path no longer names the file you edited")
         refuse_conflict(found, if_match, if_none_match)
         if found is None and await aside.reclaim(self, path, actor):
             found = await self.live(path)
@@ -527,7 +543,9 @@ class Tx:
         await self.retain(content, data=data, blob_user_id=blob_user_id)
         return await self.write(found, path, content, actor, note=note)
 
-    async def mkdir(self, path: str) -> Entry:
+    async def mkdir(self, path: str, *, expected_parent_id: str | None = None) -> Entry:
+        if expected_parent_id is not None:
+            await self.check_parent(path, expected_parent_id)
         found = await self.live(path)
         if found is not None:
             if found.kind != "folder":

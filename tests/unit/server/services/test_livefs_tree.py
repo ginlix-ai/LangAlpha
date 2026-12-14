@@ -273,6 +273,24 @@ async def test_the_root_holds_user_workflows_workspaces_and_computer(tree):
 
 
 @pytest.mark.asyncio
+async def test_finder_separates_automation_state_from_the_edit_precondition(tree, store, automations):
+    from src.server.services.finder.tree import FinderTree
+
+    finder = FinderTree(LivefsIdentity(COMPUTER, USER, ROOT), store)
+
+    async def listed(count):
+        automations.content = SERVED.replace("}\n", ', "state": {"failure_count": %d}}\n' % count)
+        listing = await finder.list("user/automations")
+        return next(e for e in listing.entries if e["name"] == FILE_NAME)
+
+    before, after = await listed(1), await listed(2)
+    assert before["version"] == after["version"] == ROWS_VERSION
+    assert before["size"] == after["size"]
+    assert "content" not in after
+    assert before["content_hash"] != after["content_hash"]
+
+
+@pytest.mark.asyncio
 async def test_user_holds_the_automations_folder_which_takes_new_files(tree, automations):
     entries = (await tree.list("user")).entries
     assert [e["name"] for e in entries] == ["memory", "profile", "automations", "agents"]
@@ -311,6 +329,33 @@ async def test_the_users_workspace_on_another_computer_is_not_found(tree, store,
     ):
         assert (await _refusal(attempt)).code == "not_found"
     history.workspace_transcripts.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_finder_scopes_shared_transcripts_and_rechecks_membership_on_read(tree, store, history, monkeypatch):
+    from src.server.database import shared_workspaces as db
+    from src.server.services.finder.tree import FinderTree
+    from src.server.services.shared_workspaces import access
+
+    row = db.SharedRow(HERE, "shared-holder", "org", False, USER, "members")
+    monkeypatch.setitem(WORKSPACES, HERE, dict(WORKSPACES[HERE], user_id=row.holder_id, computer_id="remote"))
+    monkeypatch.setattr(db, "get_shared_workspace", AsyncMock(return_value=row))
+    role = AsyncMock(return_value="member")
+    monkeypatch.setattr(db, "get_member_role", role)
+    monkeypatch.setattr(access, "caller_seat", AsyncMock(return_value=access.Seat("org")))
+    finder = FinderTree(LivefsIdentity(COMPUTER, USER, ROOT), store)
+    path = f"workspaces/{HERE}"
+    turn = f"{path}/transcripts/{SHORT}/turn-0001.jsonl"
+    assert (await _refusal(lambda: tree.read(turn))).code == "not_found"
+    assert [e["name"] for e in (await finder.list(path)).entries] == ["transcripts"]
+    assert (await _refusal(lambda: finder.list(f"{path}/memory"))).code == "not_found"
+    assert [e["name"] for e in (await finder.list(f"{path}/transcripts")).entries] == [SHORT]
+    await finder.read(turn)
+    for query in (history.workspace_transcripts, history.load_transcript_file):
+        assert query.await_args.kwargs["scope"].params == (USER,)
+    role.return_value = None
+    assert (await _refusal(lambda: finder.read(turn))).code == "not_found"
+    history.load_transcript_file.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -888,6 +933,7 @@ async def test_a_save_over_the_rows_version_lands_and_returns_its_report(
     assert (saved.path, saved.report) == (f"{ROOT}/.agents/{AUTOMATIONS}", REPORT)
     # Stored as the server renders it, which the sender has to read back.
     assert saved.size == len(SERVED.encode())
+    assert saved.content_hash == hashlib.sha256(SERVED.encode()).hexdigest()
     assert not saved.as_sent
     automations.commit.assert_awaited_once()
 

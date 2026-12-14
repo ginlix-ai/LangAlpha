@@ -83,7 +83,7 @@ def table(monkeypatch) -> _TokenTable:
     monkeypatch.setattr(tokens, "db", fake)
     # The row alone, as with Redis down.
     monkeypatch.setattr(
-        cache, "get_cache_client", lambda: SimpleNamespace(enabled=False, client=None)
+        cache, "get_cache_client", lambda: SimpleNamespace(configured=False, enabled=False, client=None)
     )
     return fake
 
@@ -286,7 +286,8 @@ async def test_a_mirror_the_revoke_could_not_drop_is_dropped_once_redis_answers(
     monkeypatch.setattr(core, "_DROP_RETRY_S", 0)
     monkeypatch.setattr(core, "_REVOKE_ATTEMPTS", 3)
 
-    await revoke(COMPUTER)
+    with pytest.raises(core.RevocationPending):
+        await revoke(COMPUTER)
     (pending,) = core._dropping
     await pending
 
@@ -338,3 +339,40 @@ def test_a_token_of_unknown_expiry_is_due_for_refresh():
 def test_only_a_token_under_a_minute_is_as_good_as_gone(minutes_left, gone):
     """Anything above that still carries a command while a renewal runs."""
     assert tokens.lapsed(datetime.now(UTC) + timedelta(minutes=minutes_left)) is gone
+
+
+@pytest.mark.asyncio
+async def test_finder_and_daemon_credentials_rotate_and_revoke_independently(table, monkeypatch):
+    from src.server.services.finder import leases
+
+    separate = _TokenTable()
+    monkeypatch.setattr(leases.db, "save", separate.save_token)
+    monkeypatch.setattr(leases.db, "load", separate.load_token)
+    monkeypatch.setattr(leases.db, "delete", separate.delete_token)
+    daemon = await mint_token(COMPUTER, USER)
+    mac = await leases.mint(COMPUTER, USER)
+    assert mac.expires_at - mac.issued_at == timedelta(minutes=15)
+    assert (await leases.authenticate(_bearer(mac.token))).user_id == USER
+    assert leases.KIND.keys(COMPUTER)[0] != tokens.KIND.keys(COMPUTER)[0]
+    assert await _rejects(_bearer(mac.token))
+    assert await _rejects(_bearer(mac.token.replace("finder1.", "lfs1.")))
+    for token in (daemon.token, daemon.token.replace("lfs1.", "finder1.")):
+        with pytest.raises(core.Refused):
+            await leases.authenticate(_bearer(token))
+    await leases.revoke(COMPUTER)
+    with pytest.raises(core.Refused):
+        await leases.authenticate(_bearer(mac.token))
+    assert (await authenticate(_bearer(daemon.token))).user_id == USER
+
+
+@pytest.mark.asyncio
+async def test_finder_cleanup_does_not_block_stop_but_disconnect_reports_failure(table, monkeypatch):
+    from src.server.services.finder import leases
+
+    async def unavailable(_computer):
+        raise OSError("database offline")
+
+    monkeypatch.setattr(leases.db, "delete", unavailable)
+    await leases.retire(COMPUTER)
+    with pytest.raises(OSError):
+        await leases.revoke(COMPUTER)

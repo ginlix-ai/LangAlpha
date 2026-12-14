@@ -1956,7 +1956,7 @@ describe('the bridge says what the shell can do', () => {
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
-      'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',

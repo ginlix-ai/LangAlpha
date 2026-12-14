@@ -237,7 +237,18 @@ export type DesktopMenuCommand =
   | 'go-orders'
   | 'open';
 
+export type FinderStatus =
+  | { state: 'off'; fingerprint: string }
+  | { state: 'approval' | 'on'; fingerprint: string; computer: string; expires: number; failed?: boolean };
+
+export type FinderRequest = { account: string | null; origin: string } & (
+  | { action: 'account' | 'refresh' | 'disconnect' | 'open' }
+  | { action: 'authorize'; computer: string }
+  | { action: 'connect'; computer: string; fingerprint: string; token: string; expires: number }
+);
+
 export interface DesktopBridge {
+  finder?(request: FinderRequest): Promise<FinderStatus | null>;
   readonly version: string;
   /**
    * Which of the shell's windows this page is in. `menubar` is the hidden

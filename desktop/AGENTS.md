@@ -489,6 +489,69 @@ its login item.
 - **IPC** answers only a window showing the app's own origin, like the connector
   OAuth channels.
 
+## LangAlpha Files in Finder
+
+On macOS 13 and later, Settings → Computers offers Finder on a paired Mac.
+The main window requests a native confirmation before requesting a lease.
+The server checks ownership, the helper and the host key on every lease.
+The main window renews a 15-minute lease. The menu bar takes over when the
+main window closes. On sign-out, pause or a change
+of pairing the desktop retires the domain. macOS can leave downloaded files
+in a dated folder beside it when preserving outstanding edits.
+
+`file-provider/` contains a sandboxed Swift host and a replicated File Provider
+extension. `scripts/sign-mac.mjs` builds both into Contents/Helpers on signed
+Mac builds with the helper and APPLE_TEAM_ID. Each edition has its own
+bundle identifiers and app group. Keep this tree out of the Electron signing
+walk so its sandbox and group entitlements survive. The host takes credentials
+over stdin. Only the extension needs network access.
+
+The Finder router serves `/api/v1/livefs/finder/`. The Mac uses a `finder1`
+lease with its own database table (migration 171) and Redis keys. A sandbox
+mount credential cannot open these routes. Finder uses the same file tools'
+backends as LiveFS. Drive edits check both the entry ID and the content hash
+inside the space lock so a replacement at the old path cannot receive an edit.
+Nested Finder creates also require the parent entry ID under that lock.
+Nested listings check the same ID and read the children in one database
+snapshot. The space root has no parent ID. Deploy the server before distributing
+the matching extension. If revocation cannot clear the Redis mirror, the server returns 503
+and retries until the mirror expires. Local disconnect still removes the domain.
+Writes from the Finder folder carry the account and computer as a person
+using the mount. Any local process with write access, including the agent,
+can make these changes. The attribution does not prove a human made them.
+
+The extension lists one folder at a time. Drive includes personal,
+organization and team files plus read-only knowledge bases. Shared spaces use
+stable IDs so a reused team name cannot redirect an edit. The signed-in user's
+profile files come from the active routes under `user/profile`. Personal
+workspaces are limited to this Mac. A shared workspace exposes only transcripts
+the member can read, including their own private threads.
+
+An organization can set `finder_sync` to false in its account features.
+Deployments can set `features.finder_sync.enabled` to false in `config.yaml`.
+The server checks policy on each lease and file request. Membership follows
+the account cache. Refresh reconciles Drive and workspace membership before
+rotating through opened folders. Removing a folder cannot recall local copies.
+
+The extension stores metadata in a per-domain SQLite catalog. Directory
+updates and their journal entries commit together. The working set reads
+changes since a persisted sequence number, including deletions discovered
+between refreshes. When a Drive entry disappears from a folder, the extension
+checks up to 64 pending IDs in one space per refresh through `drive/locations`.
+It follows the returned paths to find moves into unopened folders. Only an
+explicit null confirms removal. Losing access to the space removes it immediately.
+A failed listing leaves that folder intact and does not
+prevent publishing confirmed removals elsewhere.
+
+Remote Control publishes status independently of its menu. Finder retires a
+stale binding in its own queue. A failed account transition leaves the folder
+unavailable until the native host reconciles it.
+
+The extension checks a version when saving and reports upload failures in
+Settings. Keep agent writes on the file tools and CLI. A local
+write can return before the extension sees it and a Finder upload carries no
+command identity. See [the live check](file-provider/README.md).
+
 ## The agent's browser on this Mac
 
 On a Mac that is one of the person's computers (remote control, above), the app hosts

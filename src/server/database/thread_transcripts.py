@@ -188,6 +188,11 @@ class Scope:
 ON_COMPUTER = Scope(f" AND {served_on_computer_sql('t')}")
 
 
+def visible_to_member(user_id: str) -> Scope:
+    """Only after checking workspace membership, including on direct file reads."""
+    return Scope(f" AND {reaches_sql('t', '%s')}", (user_id,))
+
+
 def own_thread(thread_id: str, sender: str) -> Scope:
     """One thread, for a turn whose sender keeps it private, while they still
     reach it."""

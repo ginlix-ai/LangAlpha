@@ -80,6 +80,7 @@ class _Tokens:
 
 
 class _NoCache:
+    configured = False
     enabled = False
     client = None
 
@@ -780,6 +781,7 @@ async def test_the_endpoint_never_looks_up_the_user(client, parse, monkeypatch):
 
 
 class _DownRedis:
+    configured = True
     enabled = True
 
     def __init__(self) -> None:

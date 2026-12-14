@@ -439,6 +439,16 @@
     "unavailable": "The desktop app did not answer. Restart it and try again."
   },
   "computers": {
+    "finder": "{{brand}} Files in Finder",
+    "finderDescription": "Browse your Drive, shared spaces and conversations. Keep the desktop app running to sync edits. macOS may keep downloaded copies after you disconnect.",
+    "finderApproval": "Allow {{brand}} Files under File Providers in System Settings, then return here.",
+    "finderEnable": "Turn on",
+    "finderDisable": "Turn off",
+    "finderOpen": "Open Finder",
+    "finderSettings": "Open Settings",
+    "finderUnsynced": "Some edits have not synced. Save a copy outside Finder’s {{brand}} folder before reconnecting.",
+    "finderRevokePending": "Finder is off on this Mac. The server couldn’t confirm that access has ended.",
+    "finderError": "Finder couldn’t sync. Check your connection and try again.",
     "list": "Your computers",
     "loadFailed": "Couldn't load your computers."
   },

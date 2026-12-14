@@ -169,7 +169,8 @@ class RedisCacheClient:
 
         # Check if caching is enabled (config.yaml and env var)
         cache_enabled_env = os.getenv("REDIS_CACHE_ENABLED", "true").lower() in ["true", "1", "yes"]
-        self.enabled = is_redis_cache_enabled() and cache_enabled_env
+        self.configured = is_redis_cache_enabled() and cache_enabled_env
+        self.enabled = self.configured
 
         self.pool: Optional[ConnectionPool] = None
         self.client: Optional[redis.Redis] = None

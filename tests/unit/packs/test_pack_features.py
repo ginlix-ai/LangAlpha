@@ -37,6 +37,7 @@ WITH_FINANCE = (
     "market_watch",
     "browser",
     "site_crawl",
+    "finder_sync",
     "drive",
     "wakeups",
     "order_wakeups",

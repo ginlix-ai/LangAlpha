@@ -52,6 +52,7 @@ KIND = core.Kind(
     burst=400,
     ttl=timedelta(hours=1),
     client=lambda: cache.client(),
+    invalidation_client=cache.invalidation_client,
 )
 
 
