@@ -1595,7 +1595,7 @@
     "tools": [
       {
         "name": "get_economic_indicator",
-        "description": "Fetch a US economic indicator series: GDP, CPI, unemployment, Fed funds.\n\nReads about 16 years at most.\n\nArgs:\n    name: \"GDP\", \"CPI\", \"unemploymentRate\", \"federalFundsRate\", \"inflationRate\"\n        (10Y breakeven, not CPI), \"retailSales\", \"consumerSentiment\",\n        \"nonFarmPayrolls\".\n    limit: Observation count (default 50).\n\nReturns:\n    dict: {count, data, source, data_type, indicator, series?, missing_periods?,\n    truncated?}. data is {date, value} levels, newest-first; date is the period\n    start; CPI is an index (YoY %: 100 * (value / same month a year ago - 1),\n    matched by date). series: country, unit, frequency, adjustment;\n    missing_periods: absent months or quarters. truncated: true if a size\n    cap cut the oldest rows. On error: {error: <code>, detail, indicator}.\n",
+        "description": "US economic indicator levels. Without from_date, four empty years end the search.\n\nArgs:\n    name: GDP, CPI, unemploymentRate, federalFundsRate, inflationRate\n        (10Y breakeven), retailSales, consumerSentiment, nonFarmPayrolls.\n    limit: Positive observation count (default 50). Years depend on frequency.\n    from_date: Inclusive YYYY-MM-DD period start.\n    to_date: Inclusive YYYY-MM-DD (default today).\n\nReturns:\n    dict: {count, data, source, data_type, indicator, series?, missing_periods?}.\n    data: {date, value} newest first. CPI YoY % = 100 * (index / same month\n    last year - 1). If limit_reached, increase limit for older rows.\n    If truncated, 64 windows fell short. Repeat with to_date=next_to_date.\n    On error: {error, detail, indicator}.\n",
         "inputSchema": {
           "properties": {
             "name": {
@@ -1606,6 +1606,30 @@
               "default": 50,
               "title": "Limit",
               "type": "integer"
+            },
+            "from_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "From Date"
+            },
+            "to_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "To Date"
             }
           },
           "required": [
@@ -1653,9 +1677,17 @@
               "description": "Echoed indicator name.",
               "type": "string"
             },
-            "truncated": {
-              "description": "Present and true if a size cap cut the oldest rows.",
+            "limit_reached": {
+              "description": "Returned the requested count. Older data may exist.",
               "type": "boolean"
+            },
+            "truncated": {
+              "description": "The 64-window cap stopped the search before limit.",
+              "type": "boolean"
+            },
+            "next_to_date": {
+              "description": "Inclusive end for the next older range.",
+              "type": "string"
             },
             "series": {
               "description": "What the series is: description, country, unit, frequency, adjustment. Absent for a series not described here.",
@@ -1784,7 +1816,7 @@
       },
       {
         "name": "get_treasury_rates",
-        "description": "Fetch US Treasury rates across the yield curve (1M to 30Y): the risk-free\nrate for DCF/WACC (typically 10Y), the curve shape, or rate trends.\n\nReads about two years at most.\n\nArgs:\n    from_date: Start date \"YYYY-MM-DD\" (default: recent data).\n    to_date: End date \"YYYY-MM-DD\" (default: today).\n\nReturns:\n    dict: {count, data, source, data_type, from_date, to_date, truncated?}.\n    data: list of daily {date, month1, month2, month3, month6, year1, year2,\n    year3, year5, year7, year10, year20, year30}, newest first; rates in\n    percent (4.5 = 4.5%); date \"YYYY-MM-DD\". truncated: true if a size cap\n    cut the oldest rows. On error: {error: <code>, detail}.\n",
+        "description": "US Treasury yields for a risk-free rate or yield curve.\nUp to 128 windows of 90 days, four at a time. One request per uncached\nwindow, up to nine attempts including transient errors and 429 retries.\n\nArgs:\n    from_date: Inclusive YYYY-MM-DD (default recent rates).\n    to_date: Inclusive YYYY-MM-DD (default today).\n\nReturns:\n    dict: {count, data, source, data_type, from_date, to_date}. Daily\n    {date, month1, month2, month3, month6, year1, year2, year3, year5, year7,\n    year10, year20, year30}, newest first, YYYY-MM-DD, percent (4.5 = 4.5%).\n    truncated means the newest 11,520 days fit. timed_out means the 100s\n    budget kept fewer windows. For either, keep from_date and repeat with\n    to_date=next_to_date. On error: {error, detail}.\n",
         "inputSchema": {
           "properties": {
             "from_date": {
@@ -1865,6 +1897,14 @@
             "truncated": {
               "description": "Present and true if a size cap cut the oldest rows.",
               "type": "boolean"
+            },
+            "timed_out": {
+              "description": "The time budget ended the read after complete windows.",
+              "type": "boolean"
+            },
+            "next_to_date": {
+              "description": "Inclusive end for the next older range.",
+              "type": "string"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",

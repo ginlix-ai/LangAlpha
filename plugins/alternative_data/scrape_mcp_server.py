@@ -17,6 +17,7 @@ Tools: scrape_page, scrape_pages.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
 import sys
@@ -36,6 +37,7 @@ from mcp_servers._browser import (
 )
 from mcp_servers._extract import to_markdown, to_text
 from mcp_servers._schemas import (
+    BOOL,
     ERROR_PROPS,
     INT,
     STR,
@@ -63,6 +65,9 @@ _CALL_BUDGET_S = 110.0
 _BROWSER_GRACE_S = 15.0
 _FAST_GRACE_S = 5.0
 _MAX_CONTENT_CHARS = 400_000
+# The 16 MiB reply carries both structured JSON and an escaped text copy.
+# Bulk pages share this allowance so multibyte content cannot sink the batch.
+_BULK_CONTENT_BYTES = 5 * 1024 * 1024
 _MAX_DETAIL_CHARS = 300
 # How the launcher a user's own machine has in place of Playwright's Chromium
 # (``_ssh_bootstrap.NO_OWN_BROWSER``) reports that the machine has no browser
@@ -109,7 +114,10 @@ _PAGE_FIELDS = {
     "url": STR,
     "status": described(INT, "HTTP status of the final response."),
     "title": STR,
-    "content": described(STR, "Extracted content, truncated to 400k chars."),
+    "content": STR,
+    "truncated": described(BOOL, "True when more characters follow this excerpt."),
+    "full_length": described(INT, "Characters in the full extraction before slicing."),
+    "next_offset": described(INT, "Pass as offset to scrape_page for the next excerpt."),
     "extraction": {**STR, "enum": list(_EXTRACTIONS)},
     "mode": {**STR, "enum": list(_MODES)},
 }
@@ -230,6 +238,27 @@ async def _fetch_html(
     return html, status
 
 
+def _excerpt(content: str, offset: int, batch_size: int) -> dict:
+    text = content[offset:offset + _MAX_CONTENT_CHARS]
+    if batch_size > 1:
+        allowance = _BULK_CONTENT_BYTES // batch_size
+        while len(json.dumps(text, ensure_ascii=False).encode()) > allowance:
+            text = text[:len(text) // 2]
+    end = offset + len(text)
+    if end >= len(content):
+        return {"content": text}
+    notice = (
+        f"[truncated: characters {offset + 1}-{end} of {len(content)}. "
+        f"Call scrape_page with the same URL, mode and extraction, offset={end}.]"
+    )
+    return {
+        "truncated": True,
+        "full_length": len(content),
+        "next_offset": end,
+        "content": f"{notice}\n{text}",
+    }
+
+
 async def _scrape_one(
     url: str,
     mode: str,
@@ -237,6 +266,8 @@ async def _scrape_one(
     timeout_s: float,
     solve_cloudflare: bool,
     close_deadline: float | None = None,
+    offset: int = 0,
+    batch_size: int = 1,
 ) -> dict:
     blocked = url_block_reason(url)
     if blocked:
@@ -282,10 +313,10 @@ async def _scrape_one(
         )
 
     return {
+        **_excerpt(content, offset, batch_size),
         "url": url,
         "status": status,
         "title": _extract_title(html),
-        "content": content[:_MAX_CONTENT_CHARS],
         "extraction": extraction,
         "mode": mode,
     }
@@ -334,26 +365,27 @@ async def scrape_page(
     extraction: str = "markdown",
     timeout: float = _DEFAULT_TIMEOUT_S,
     solve_cloudflare: bool = False,
+    offset: int = 0,
 ) -> _OUT_PAGE:
-    """Scrape one web page and extract its content.
-
-    Start with mode='fast' (plain HTTP). Use 'browser' when the page needs
-    JavaScript rendering, 'stealth' for bot-protected sites; add
-    solve_cloudflare=true only when 'stealth' still returns a challenge page.
+    """Fetch one web page. Use browser for JavaScript and stealth for bot checks.
 
     Args:
-        url: Full http(s) URL. Localhost and private addresses are rejected.
-        mode: fast|browser|stealth.
-        extraction: markdown (default) | html (raw) | text (plain).
-        timeout: Per-fetch seconds, 1-60.
-        solve_cloudflare: Solve Cloudflare challenges (stealth mode only).
+        url: Public HTTP(S) URL.
+        mode: fast (default), browser or stealth.
+        extraction: markdown (default), html or text.
+        timeout: Fetch seconds, 1-60.
+        solve_cloudflare: Solve a challenge in stealth mode.
+        offset: Characters to skip on a fresh fetch (default 0).
 
     Returns:
-        dict: {url, status, title, content, extraction, mode}. content is
-        truncated to 400k chars.
-        On error: {error, detail} — invalid_url|invalid_mode|
-        invalid_extraction|invalid_timeout|fetch_failed|extract_failed.
+        dict: {url, status, title, content, extraction, mode}. Up to 400k
+        characters. If truncated, strip the first notice line. Repeat the same
+        request with offset=next_offset until truncated is absent. full_length
+        counts characters before slicing. The page can change between fetches.
+        On error: {error, detail}.
     """
+    if offset < 0:
+        return _error("invalid_offset", "offset must be nonnegative")
     bad = _validate_args(mode, extraction, timeout) or _check_budget(mode, timeout, 1)
     if bad:
         return bad
@@ -361,7 +393,7 @@ async def scrape_page(
     # fetch's close wait may only spend what is left of the call budget.
     close_deadline = time.monotonic() + _CALL_BUDGET_S
     return await _scrape_one(
-        url, mode, extraction, timeout, solve_cloudflare, close_deadline
+        url, mode, extraction, timeout, solve_cloudflare, close_deadline, offset
     )
 
 
@@ -373,26 +405,23 @@ async def scrape_pages(
     timeout: float = _DEFAULT_TIMEOUT_S,
     solve_cloudflare: bool = False,
 ) -> _OUT_PAGES:
-    """Scrape up to 10 web pages concurrently.
-
-    Same modes as scrape_page; per-URL failures come back as {error, detail}
-    entries in results instead of failing the batch. browser and stealth fetch
-    2 URLs at a time, so a batch that could not finish in time is refused with
-    invalid_timeout — at the default timeout they take 4 URLs per call.
+    """Fetch up to 10 pages concurrently. At the default timeout, browser and
+    stealth take 4 URLs per call.
 
     Args:
-        urls: Full http(s) URLs, max 10 per call (4 in browser/stealth).
-        mode: fast|browser|stealth.
-        extraction: markdown (default) | html (raw) | text (plain).
-        timeout: Per-fetch seconds, 1-60.
-        solve_cloudflare: Solve Cloudflare challenges (stealth mode only).
+        urls: Public HTTP(S) URLs.
+        mode: fast (default), browser for JavaScript or stealth for bot checks.
+        extraction: markdown (default), html or text.
+        timeout: Seconds per fetch, 1-60.
+        solve_cloudflare: Solve a challenge in stealth mode.
 
     Returns:
-        dict: {results, count}. results holds one entry per input URL in
-        input order — {url, status, title, content, extraction, mode} or a
-        per-URL {error, detail, url}.
-        On error: {error, detail} — invalid_urls|invalid_mode|
-        invalid_extraction|invalid_timeout.
+        dict: {count, results} in input order. Each page has {url, status,
+        title, content, extraction, mode} or {url, error, detail}. Pages share
+        a byte budget, up to 400k characters each. If truncated, strip the
+        notice line and call scrape_page with the same URL, mode and extraction
+        and offset=next_offset. full_length counts all characters.
+        On error: {error, detail}.
     """
     bad = _validate_args(mode, extraction, timeout)
     if bad:
@@ -414,7 +443,10 @@ async def scrape_pages(
     close_deadline = time.monotonic() + _CALL_BUDGET_S
     results = await asyncio.gather(
         *(
-            _scrape_one(u, mode, extraction, timeout, solve_cloudflare, close_deadline)
+            _scrape_one(
+                u, mode, extraction, timeout, solve_cloudflare, close_deadline,
+                batch_size=len(urls),
+            )
             for u in urls
         ),
         return_exceptions=True,

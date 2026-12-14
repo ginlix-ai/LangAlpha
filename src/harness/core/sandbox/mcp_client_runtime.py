@@ -1026,13 +1026,11 @@ def _read_reply(
                 proc.mcp_outstanding[0] -= len(line)
         if line is _STDIO_OVERSIZE:
             _kill_server(server_name, proc)
-            error_msg = (
+            raise _ReplyError(
                 f"MCP server {server_name}: unconsumed stdout exceeded "
-                f"{_REPLY_MAX_BYTES} bytes without a matching reply "
-                "[reply_too_large]"
+                f"{_REPLY_MAX_BYTES} bytes without a matching reply",
+                "reply_too_large",
             )
-            print(f"ERROR: {error_msg}", file=sys.stderr)  # noqa: T201
-            raise RuntimeError(error_msg)
         if line is None:  # EOF sentinel from the pump thread
             _kill_server(server_name, proc)
             error_msg = f"MCP server {server_name} closed connection"
@@ -1439,7 +1437,7 @@ def _phase_deadline(
 
 
 class _ReplyError(RuntimeError):
-    """An http reply this client refused to read: too slow, too large or malformed.
+    """A reply this client refused to read: too slow, too large or malformed.
 
     The server answered, so the request is never resent: the deadline or size
     cap that stopped this read would stop the next one too.
@@ -2711,6 +2709,11 @@ def _supervisor_reply(
             if code in _SUPERVISOR_ERR_FATAL:
                 raise RuntimeError(message)
             if code == "transport":
+                if frame.get("reason") == "reply_too_large":
+                    raise _ReplyError(
+                        f"MCP reply exceeded {_REPLY_MAX_BYTES} bytes. The call may have run.",
+                        "reply_too_large",
+                    )
                 # Sent only after the ack, for a backend that raised mid-call.
                 # The tool may have run, so this is the same shape as an acked
                 # broken socket: a failed call, not a fallback.

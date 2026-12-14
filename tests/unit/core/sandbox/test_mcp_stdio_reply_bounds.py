@@ -287,12 +287,13 @@ class TestReaderRefusal:
         proc = _FakeProc()
         proc.mcp_stdout_queue = queue.Queue()
         proc.mcp_stdout_queue.put(m._STDIO_OVERSIZE)
-        with pytest.raises(RuntimeError) as stdio_err:
+        with pytest.raises(m._ReplyError) as stdio_err:
             m._read_reply("srv", proc, 1, 5.0)
 
-        with pytest.raises(RuntimeError) as http_err:
+        with pytest.raises(m._ReplyError) as http_err:
             m._parse_http_reply(_OversizeBody(), 1, "srv")
 
+        assert stdio_err.value.reason == http_err.value.reason == "reply_too_large"
         assert "[reply_too_large]" in str(stdio_err.value)
         assert "[reply_too_large]" in str(http_err.value)
 

@@ -32,6 +32,7 @@ from data_client.fmp import get_fmp_client, fmp_lifespan
 from mcp_servers._dates import calendar_days, rates_days, upcoming_days
 from mcp_servers._envelope import error_from_exception, make_error, make_response
 from mcp_servers._schemas import (
+    BOOL,
     NULLABLE_STR,
     OBJECT,
     RECORDS,
@@ -139,7 +140,9 @@ _OUT_GET_ECONOMIC_INDICATOR = output_model(
         echo={
             "data_type": STR,
             "indicator": described(STR, "Echoed indicator name."),
-            "truncated": TRUNCATED,
+            "limit_reached": described(BOOL, "Returned the requested count. Older data may exist."),
+            "truncated": described(BOOL, "The 64-window cap stopped the search before limit."),
+            "next_to_date": described(STR, "Inclusive end for the next older range."),
             "series": described(
                 OBJECT,
                 "What the series is: description, country, unit, frequency, adjustment. "
@@ -159,25 +162,27 @@ _OUT_GET_ECONOMIC_INDICATOR = output_model(
 async def get_economic_indicator(
     name: str,
     limit: int = 50,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
 ) -> _OUT_GET_ECONOMIC_INDICATOR:
-    """Fetch a US economic indicator series: GDP, CPI, unemployment, Fed funds.
-
-    Reads about 16 years at most.
+    """US economic indicator levels. Without from_date, four empty years end the search.
 
     Args:
-        name: "GDP", "CPI", "unemploymentRate", "federalFundsRate", "inflationRate"
-            (10Y breakeven, not CPI), "retailSales", "consumerSentiment",
-            "nonFarmPayrolls".
-        limit: Observation count (default 50).
+        name: GDP, CPI, unemploymentRate, federalFundsRate, inflationRate
+            (10Y breakeven), retailSales, consumerSentiment, nonFarmPayrolls.
+        limit: Positive observation count (default 50). Years depend on frequency.
+        from_date: Inclusive YYYY-MM-DD period start.
+        to_date: Inclusive YYYY-MM-DD (default today).
 
     Returns:
-        dict: {count, data, source, data_type, indicator, series?, missing_periods?,
-        truncated?}. data is {date, value} levels, newest-first; date is the period
-        start; CPI is an index (YoY %: 100 * (value / same month a year ago - 1),
-        matched by date). series: country, unit, frequency, adjustment;
-        missing_periods: absent months or quarters. truncated: true if a size
-        cap cut the oldest rows. On error: {error: <code>, detail, indicator}.
+        dict: {count, data, source, data_type, indicator, series?, missing_periods?}.
+        data: {date, value} newest first. CPI YoY % = 100 * (index / same month
+        last year - 1). If limit_reached, increase limit for older rows.
+        If truncated, 64 windows fell short. Repeat with to_date=next_to_date.
+        On error: {error, detail, indicator}.
     """
+    if limit < 1:
+        return make_error("invalid_argument", "limit must be at least 1.", indicator=name)
     try:
         client = await get_fmp_client()
     except Exception:  # noqa: BLE001
@@ -185,22 +190,28 @@ async def get_economic_indicator(
 
     try:
         fmp_name = _FMP_INDICATOR_NAMES.get(name, name)
-        data = await client.get_economic_indicators(fmp_name, limit=limit)
+        bounds = {}
+        if from_date or to_date:
+            lo, hi = rates_days(from_date, to_date)
+            bounds = {"from_date": lo, "to_date": hi}
+        data = await client.get_economic_indicators(fmp_name, limit=limit, **bounds)
+        if not isinstance(data, list):
+            return make_error("upstream_error", _UPSTREAM_FAILED, indicator=name)
+
         extra: dict = {}
+        if len(data) == limit:
+            extra["limit_reached"] = True
+        if next_day := getattr(data, "next_to_date", None):
+            extra["next_to_date"] = next_day
         series = _SERIES.get(fmp_name)
         if series:
             extra["series"] = {"country": "US", **series}
             months = _PERIOD_MONTHS.get(series["frequency"])
-            missing = _missing_periods(data, months) if months and isinstance(data, list) else []
-            if missing:
+            if months and (missing := _missing_periods(data, months)):
                 extra["missing_periods"] = missing
 
-        if not isinstance(data or [], list):
-            # FMP answers some refusals with a 200 and an error object, not rows.
-            return make_error("upstream_error", _UPSTREAM_FAILED, indicator=name)
-
         return make_response(
-            data or [],
+            data,
             source=_SOURCE,
             data_type="economic_indicator",
             truncated=getattr(data, "truncated", False),
@@ -295,6 +306,8 @@ _OUT_GET_TREASURY_RATES = output_model(
             "from_date": NULLABLE_STR,
             "to_date": NULLABLE_STR,
             "truncated": TRUNCATED,
+            "timed_out": described(BOOL, "The time budget ended the read after complete windows."),
+            "next_to_date": described(STR, "Inclusive end for the next older range."),
         },
     ),
 )
@@ -305,21 +318,21 @@ async def get_treasury_rates(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
 ) -> _OUT_GET_TREASURY_RATES:
-    """Fetch US Treasury rates across the yield curve (1M to 30Y): the risk-free
-    rate for DCF/WACC (typically 10Y), the curve shape, or rate trends.
-
-    Reads about two years at most.
+    """US Treasury yields for a risk-free rate or yield curve.
+    Up to 128 windows of 90 days, four at a time. One request per uncached
+    window, up to nine attempts including transient errors and 429 retries.
 
     Args:
-        from_date: Start date "YYYY-MM-DD" (default: recent data).
-        to_date: End date "YYYY-MM-DD" (default: today).
+        from_date: Inclusive YYYY-MM-DD (default recent rates).
+        to_date: Inclusive YYYY-MM-DD (default today).
 
     Returns:
-        dict: {count, data, source, data_type, from_date, to_date, truncated?}.
-        data: list of daily {date, month1, month2, month3, month6, year1, year2,
-        year3, year5, year7, year10, year20, year30}, newest first; rates in
-        percent (4.5 = 4.5%); date "YYYY-MM-DD". truncated: true if a size cap
-        cut the oldest rows. On error: {error: <code>, detail}.
+        dict: {count, data, source, data_type, from_date, to_date}. Daily
+        {date, month1, month2, month3, month6, year1, year2, year3, year5, year7,
+        year10, year20, year30}, newest first, YYYY-MM-DD, percent (4.5 = 4.5%).
+        truncated means the newest 11,520 days fit. timed_out means the 100s
+        budget kept fewer windows. For either, keep from_date and repeat with
+        to_date=next_to_date. On error: {error, detail}.
     """
     try:
         client = await get_fmp_client()
@@ -334,6 +347,11 @@ async def get_treasury_rates(
             # FMP answers some refusals with a 200 and an error object, not rows.
             return make_error("upstream_error", _UPSTREAM_FAILED)
 
+        extra = {}
+        if next_day := getattr(data, "next_to_date", None):
+            extra["next_to_date"] = next_day
+        if getattr(data, "timed_out", False):
+            extra["timed_out"] = True
         return make_response(
             data or [],
             source=_SOURCE,
@@ -341,8 +359,11 @@ async def get_treasury_rates(
             truncated=getattr(data, "truncated", False),
             from_date=lo,
             to_date=hi,
+            **extra,
         )
 
+    except TimeoutError:
+        return make_error("upstream_error", "Treasury request timed out. Retry a shorter range.")
     except Exception as e:  # noqa: BLE001
         return error_from_exception(e, _UPSTREAM_FAILED)
 

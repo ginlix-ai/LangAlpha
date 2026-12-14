@@ -570,6 +570,25 @@ def test_backend_failure_is_transport_and_the_daemon_keeps_serving(start_supervi
 
 
 @pytest.mark.needs_host("unix_socket")
+def test_reply_too_large_survives_supervisor_exchange(start_supervisor, monkeypatch):
+    from harness.core.sandbox import mcp_client_runtime as c
+
+    backend = FakeBackend({"alpha"})
+    backend.error = c._ReplyError("oversize", "reply_too_large")
+    harness = start_supervisor(backend)
+    monkeypatch.setattr(c, "_supervisor_unavailable", False)
+    monkeypatch.setattr(c, "_supervisor_socket_path", lambda: harness.supervisor.socket_path)
+    monkeypatch.setattr(c, "_workspace_view", lambda: {
+        "workspace_id": "ws-default", "path": _DEFAULT_CALL_CONFIG["path"]
+    })
+    monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+    with pytest.raises(c._ReplyError) as error:
+        c._supervisor_reply("alpha", "quote", {})
+    assert error.value.reason == "reply_too_large"
+    assert str(error.value).count("[reply_too_large]") == 1
+
+
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()

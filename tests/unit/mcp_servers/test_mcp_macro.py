@@ -517,3 +517,75 @@ async def test_a_refusal_fmp_answers_with_a_200_is_an_upstream_error(tool, metho
     with patch(f"{_MOD}.get_fmp_client", return_value=client):
         result = await getattr(mod, tool)(*args)
     assert_error(result, "upstream_error")
+
+
+def test_rate_wrapper_resumes_after_empty_windows_and_deadline(monkeypatch):
+    import asyncio
+    from datetime import date
+
+    from data_client.fmp import walk
+    from data_client.fmp.fmp_client import FMPClient
+    from plugins.langalpha_market_data import macro_mcp_server as macro
+    from .conftest import sandbox_tools
+
+    end = date(2025, 12, 31)
+    start = "1990-01-01"
+    last_day = (end - timedelta(days=128 * 90)).isoformat()
+
+    async def rates(endpoint, *, params):
+        assert endpoint == "treasury-rates"
+        return [{"date": last_day, "year10": 4}] if params["to"] == last_day else []
+
+    client = FMPClient(api_key="test")
+    monkeypatch.setattr(client, "_make_request", rates)
+    monkeypatch.setattr(macro, "get_fmp_client", AsyncMock(return_value=client))
+    tools = sandbox_tools(macro.mcp)
+    cut = tools.get_treasury_rates(from_date=start, to_date=end.isoformat())
+    assert cut["truncated"] and cut["next_to_date"] == last_day and not cut["data"]
+    rest = tools.get_treasury_rates(from_date=start, to_date=cut["next_to_date"])
+    assert rest["data"][0]["date"] == last_day and "next_to_date" not in rest
+
+    async def delayed(endpoint, *, params):
+        if params["to"] == (end - timedelta(days=90)).isoformat():
+            await asyncio.sleep(0.5)
+        return [{"date": params["to"]}]
+
+    monkeypatch.setattr(client, "_make_request", delayed)
+    monkeypatch.setattr(walk, "TREASURY_TIMEOUT_S", 0.05)
+    slow = tools.get_treasury_rates(from_date="2025-01-01", to_date=end.isoformat())
+    assert slow["timed_out"] and "truncated" not in slow
+    assert slow["data"] == [{"date": end.isoformat()}]
+    assert slow["next_to_date"] == (end - timedelta(days=90)).isoformat()
+    monkeypatch.setattr(client, "_make_request", AsyncMock(side_effect=TimeoutError))
+    assert tools.get_treasury_rates(from_date=start, to_date=end.isoformat())["error"] == "upstream_error"
+
+
+def test_indicator_wrapper_crosses_empty_years_and_resumes_at_window_cap(monkeypatch):
+    from datetime import date
+
+    from data_client.fmp import walk
+    from data_client.fmp.fmp_client import FMPClient
+    from plugins.langalpha_market_data import macro_mcp_server as macro
+    from .conftest import sandbox_tools
+
+    observation = {"date": "2001-01-01", "value": 1}
+
+    async def indicator(endpoint, *, params):
+        assert endpoint == "economic-indicators"
+        lo = max(date.fromisoformat(params["from"]), date.fromisoformat(params["to"]) - timedelta(days=90))
+        return [observation] if lo.isoformat() <= observation["date"] <= params["to"] else []
+
+    client = FMPClient(api_key="test")
+    monkeypatch.setattr(client, "_make_request", indicator)
+    monkeypatch.setattr(macro, "get_fmp_client", AsyncMock(return_value=client))
+    tools = sandbox_tools(macro.mcp)
+    args = {"name": "GDP", "from_date": "2000-01-01", "to_date": "2010-01-01"}
+    result = tools.get_economic_indicator(**args)
+    assert result["data"] == [observation] and "truncated" not in result
+    assert tools.get_economic_indicator(**args, limit=1)["limit_reached"]
+    monkeypatch.setattr(walk, "INDICATOR_MAX_WINDOWS", 24)
+    cut = tools.get_economic_indicator(**args)
+    assert cut["truncated"] and not cut["data"]
+    args["to_date"] = cut["next_to_date"]
+    assert tools.get_economic_indicator(**args)["data"] == [observation]
+    assert tools.get_economic_indicator(**args, limit=0)["error"] == "invalid_argument"

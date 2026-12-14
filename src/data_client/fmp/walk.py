@@ -4,13 +4,14 @@ indicator series back past them."""
 import asyncio
 import json
 from datetime import date, timedelta
+from itertools import batched
 from typing import Any, Awaitable, Callable, Dict, Union
 
 # ``treasury-rates`` and both calendars answer at most the 90 days ending at
 # ``to``, clamping a longer range without a word, and an earnings answer at
 # most 4,000 rows, newest first, the rest a ``page`` away. A range is read
-# back in those windows and pages, up to a call cap per read, as LangAlpha Data's
-# FMP vendor reads it, so both serve the same rows.
+# in those windows and pages. Rates allow just over 30 years. Calendar
+# windows can contain thousands of events and keep their smaller budget.
 RANGE_WINDOW_DAYS = 90
 EARNINGS_PAGE_ROWS = 4000
 # A calendar window counts only once read whole, so a cap part-way drops it.
@@ -19,6 +20,10 @@ EARNINGS_PAGE_ROWS = 4000
 # always fits.
 EARNINGS_WINDOW_DAYS = 14
 RANGE_MAX_CALLS = 8
+TREASURY_MAX_WINDOWS = 128
+TREASURY_BATCH = 4
+# Leave time for serialization and transport under the 120-second MCP deadline.
+TREASURY_TIMEOUT_S = 100
 
 # Stable's ``economic-indicators`` ignores ``limit`` and answers at most a
 # stretch of days ending at ``to``, clamping a longer range without a word: a
@@ -26,8 +31,7 @@ RANGE_MAX_CALLS = 8
 # days in earlier measurements. A read asks a decade first and takes the span
 # that answer held as its window (a span inside it is answered whole), or 91
 # days when it held nothing. The window cap counts requests; four years with
-# no row is where the series begins. LangAlpha Data's FMP vendor walks the same
-# windows with the same caps, so both serve the same rows.
+# no row ends only an unbounded search. A dated read can cross gaps.
 INDICATOR_PROBE_DAYS = 3653
 INDICATOR_WINDOW_DAYS = 91
 INDICATOR_MAX_WINDOWS = 64
@@ -79,6 +83,63 @@ class Walk(list):
     """
 
     truncated = False
+    next_to_date: str | None = None
+    timed_out = False
+
+
+def _extend_unique(out: Walk, seen: set[str], rows: list) -> None:
+    for row in rows:
+        key = json.dumps(row, sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            out.append(row)
+
+
+async def read_rates(
+    request: Callable[..., Awaitable[Any]], from_date: str, to_date: str
+) -> Union[Walk, Dict]:
+    """Read independent 90-day windows in small batches, newest first."""
+    floor, end = date.fromisoformat(from_date), date.fromisoformat(to_date)
+    days = (end - floor).days + 1
+    cap = TREASURY_MAX_WINDOWS * RANGE_WINDOW_DAYS
+    offsets = range(0, min(days, cap), RANGE_WINDOW_DAYS)
+    deadline = asyncio.get_running_loop().time() + TREASURY_TIMEOUT_S
+    expired = object()
+
+    async def read(offset: int) -> Any:
+        hi = end - timedelta(days=offset)
+        lo = end - timedelta(days=min(days, offset + RANGE_WINDOW_DAYS) - 1)
+        params = {"from": lo.isoformat(), "to": hi.isoformat()}
+        timeout = asyncio.timeout_at(deadline)
+        try:
+            async with timeout:
+                return await patiently(lambda: request("treasury-rates", params=params))
+        except TimeoutError:
+            if not timeout.expired():
+                raise
+            return expired
+
+    out, seen = Walk(), set()
+    for batch in batched(offsets, TREASURY_BATCH):
+        answers = await asyncio.gather(*(read(i) for i in batch), return_exceptions=True)
+        # Refusals still fail the read, even if another window ran out of time.
+        for rows in answers:
+            if isinstance(rows, BaseException):
+                raise rows
+            if rows is not expired and not isinstance(rows, list):
+                return rows
+        for offset, rows in zip(batch, answers):
+            if rows is expired:
+                if not offset:
+                    raise TimeoutError("No Treasury window completed before the deadline")
+                out.timed_out = True
+                out.next_to_date = (end - timedelta(days=offset)).isoformat()
+                return out
+            _extend_unique(out, seen, rows)
+    if days > cap:
+        out.truncated = True
+        out.next_to_date = (end - timedelta(days=cap)).isoformat()
+    return out
 
 
 async def read_range(
@@ -88,15 +149,11 @@ async def read_range(
     *,
     page_rows: int | None = None,
     window_days: int = RANGE_WINDOW_DAYS,
-    from_start: bool = False,
 ) -> Union[Walk, Dict]:
     """Rows from ``from_date`` to ``to_date``, a window at a time, each paged on
     while a page comes back full, up to a call cap.
 
-    ``request`` makes one call with the given params. Rates keep the end of
-    their range: windows newest first, rows in the order one answer has them.
-    A calendar is read for its nearest dates, so it keeps the start
-    (``from_start``): windows oldest first, rows sorted by date. A window
+    A calendar keeps its nearest dates, oldest first. A window
     counts only once read whole, so a read the cap stops loses only the end it
     does not keep, and the rows in hand come back ``truncated``. A refusal at
     any call, an error or an answer that is not a list, fails the read as FMP
@@ -108,10 +165,7 @@ async def read_range(
     out, seen, calls, truncated = Walk(), set(), 0, False
     span = timedelta(days=window_days - 1)
     while floor <= ceiling:
-        if from_start:
-            lo, hi = floor, min(ceiling, floor + span)
-        else:
-            lo, hi = max(floor, ceiling - span), ceiling
+        lo, hi = floor, min(ceiling, floor + span)
         window: list = []
         page = 0
         while True:
@@ -131,23 +185,15 @@ async def read_range(
             page += 1
         if truncated:
             break
-        for row in window:
-            key = json.dumps(row, sort_keys=True, default=str)
-            if key not in seen:
-                seen.add(key)
-                out.append(row)
-        if from_start:
-            floor = hi + timedelta(days=1)
-        else:
-            ceiling = lo - timedelta(days=1)
+        _extend_unique(out, seen, window)
+        floor = hi + timedelta(days=1)
     out.truncated = truncated
-    if from_start:
-        out.sort(key=lambda row: str(row.get("date")))
+    out.sort(key=lambda row: str(row.get("date")))
     return out
 
 
 async def read_indicator(
-    request: Callable[..., Awaitable[Any]], name: str, limit: int, end: date
+    request: Callable[..., Awaitable[Any]], name: str, limit: int, end: date, start: date | None = None
 ) -> Union[Walk, Dict]:
     """The newest ``limit`` observations of an indicator, newest first.
 
@@ -157,7 +203,8 @@ async def read_indicator(
     :class:`Walk`, ``truncated`` when the window cap ended it first. An answer
     that is not a list is FMP's refusal and is returned as it came.
     """
-    if limit <= 0:
+    floor = start or date.min
+    if limit <= 0 or floor > end:
         return Walk()
     found: Dict[str, Dict] = {}
 
@@ -183,7 +230,7 @@ async def read_indicator(
             found.setdefault(row["date"], row)
         return inside
 
-    probe_lo = end - timedelta(days=INDICATOR_PROBE_DAYS - 1)
+    probe_lo = end - timedelta(days=min((end - floor).days, INDICATOR_PROBE_DAYS - 1))
     probe = await read(probe_lo, end)
     if not isinstance(probe, list):
         return probe
@@ -194,26 +241,34 @@ async def read_indicator(
         # series whose newest row sits just before ``end`` would teach a span
         # too short for the empty run to end it before the window cap.
         span = max((end - oldest).days + 1, INDICATOR_WINDOW_DAYS)
-        cursor, empty_days = oldest - timedelta(days=1), 0
+        cursor, empty_days = oldest, 0
     else:
         span = INDICATOR_WINDOW_DAYS
-        cursor, empty_days = end - timedelta(days=span), span
+        cursor = end - timedelta(days=min((end - floor).days, span - 1))
+        empty_days = span
     per_window = max(len(held), 1)
     walked = 1
-    while walked < INDICATOR_MAX_WINDOWS and empty_days < INDICATOR_MAX_EMPTY_DAYS and len(found) < limit:
+
+    def enough() -> bool:
+        return len(found) >= limit or (start is None and empty_days >= INDICATOR_MAX_EMPTY_DAYS)
+
+    # cursor is the first date already covered, exclusive for the next read.
+    while cursor > floor and walked < INDICATOR_MAX_WINDOWS and not enough():
         wanted = -(-(limit - len(found)) // per_window)
         spans = []
         for _ in range(min(wanted, INDICATOR_MAX_BATCH, INDICATOR_MAX_WINDOWS - walked)):
-            lo = cursor - timedelta(days=span - 1)
-            spans.append((lo, cursor))
-            cursor = lo - timedelta(days=1)
+            lo = cursor - timedelta(days=min(span, (cursor - floor).days))
+            spans.append((lo, cursor - timedelta(days=1)))
+            cursor = lo
+            if cursor == floor:
+                break
         walked += len(spans)
         answers = await asyncio.gather(*(read(lo, hi) for lo, hi in spans), return_exceptions=True)
         # Newest first, in window order rather than completion order: a
         # window older than the rows already in hand, or past the empty run
         # that ends the series, is not needed, and neither is its failure.
         for (lo, hi), answer in zip(spans, answers):
-            if len(found) >= limit or empty_days >= INDICATOR_MAX_EMPTY_DAYS:
+            if enough():
                 break
             if isinstance(answer, BaseException):
                 raise answer
@@ -222,11 +277,9 @@ async def read_indicator(
             empty_days = 0 if keep(lo, hi, answer) else empty_days + span
     rows = sorted(found.values(), key=lambda row: row["date"], reverse=True)
     out = Walk(rows[:limit])
-    out.truncated = (
-        walked >= INDICATOR_MAX_WINDOWS
-        and empty_days < INDICATOR_MAX_EMPTY_DAYS
-        and len(found) < limit
-    )
+    if cursor > floor and not enough():
+        out.truncated = True
+        out.next_to_date = (cursor - timedelta(days=1)).isoformat()
     return out
 
 
