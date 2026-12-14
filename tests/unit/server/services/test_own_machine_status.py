@@ -37,6 +37,31 @@ def test_which_failed_dial_takes_a_running_machine_down(code, kind, tunneled, st
         assert failure["code"] == code
 
 
+@pytest.mark.parametrize(
+    ("code", "started"),
+    [
+        ("not_connected", True),
+        ("gateway_unreachable", True),
+        ("unreachable", True),
+        ("timeout", True),
+        ("start_failed", True),
+        ("auth_failed", False),
+        ("host_key_mismatch", False),
+        ("paired_elsewhere", False),
+        ("refused", False),
+        ("key_line_refused", False),
+        ("folder_marked", False),
+        (own.USE_REFUSED, False),
+    ],
+)
+def test_which_failed_start_is_retried_while_connected(code, started):
+    """A start its connection explains, or one that failed for a reason no
+    check named, is tried again while the tunnel is live, once its backoff
+    has passed; one that needs its owner would only fail again, so it waits
+    for them."""
+    assert (code in own.RETRIED_WHILE_CONNECTED) == started
+
+
 def test_a_failure_that_is_not_the_machines_leaves_it_up():
     assert own.away_failure(RuntimeError("boom"), kind="ssh", tunneled=False) is None
 

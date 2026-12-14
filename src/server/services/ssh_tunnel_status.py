@@ -40,7 +40,7 @@ from src.server.services.account import refuse_machine_use
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.own_machine_status import (
-    RETURNS_WITH_CONNECTION,
+    RETRIED_WHILE_CONNECTED,
     hold_refused,
     mark_away,
 )
@@ -78,7 +78,7 @@ async def _held_for_refusal(row: dict) -> bool:
         # Under the same predicate as the move it stands in for, so a
         # failure a start recorded since the pass read the row stays.
         await hold_refused(
-            computer_id, e, guard=db.tunnel_moves(row["target"], RETURNS_WITH_CONNECTION)
+            computer_id, e, guard=db.tunnel_moves(row["target"], RETRIED_WHILE_CONNECTED)
         )
         logger.info(
             "[TunnelStatus] computer %s held stopped: its owner may not use it",
@@ -110,7 +110,7 @@ async def _start(computer_id: str) -> bool:
     from src.server.services.computer_manager import ComputerManager
 
     manager = ComputerManager.get_instance()
-    guard = db.tunnel_moves(db.START, RETURNS_WITH_CONNECTION)
+    guard = db.tunnel_moves(db.START, RETRIED_WHILE_CONNECTED)
     decided: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
     def decide(started: bool) -> None:
@@ -172,14 +172,14 @@ async def _move(row: dict) -> bool:
     async with try_session_lock(computer_advisory_key(computer_id)) as free:
         if not free:
             return False  # a decision about the machine is under way
-        guard = db.tunnel_moves(target, RETURNS_WITH_CONNECTION)
+        guard = db.tunnel_moves(target, RETRIED_WHILE_CONNECTED)
         written = await mark_away(computer_id, expected=seen, guard=guard)
     return written is not None
 
 
 async def reconcile_once() -> int:
     """One pass: move every out-of-step computer; how many moved."""
-    rows = await db.tunneled_computers_out_of_step(RETURNS_WITH_CONNECTION)
+    rows = await db.tunneled_computers_out_of_step(RETRIED_WHILE_CONNECTED)
     moved = 0
     for row in rows:
         try:

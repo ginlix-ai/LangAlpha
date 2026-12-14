@@ -13,6 +13,7 @@ just restarted and is still taking its machines back, is the service's
 outage, never every user's machine gone at once.
 """
 
+import math
 from datetime import datetime, timedelta
 from typing import (
     Any,
@@ -32,7 +33,11 @@ from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
-from src.server.database.sql_fences import FENCE_NOT_DELETED, advisory_key
+from src.server.database.sql_fences import (
+    FENCE_NOT_DELETED,
+    START_FAILURES_SQL,
+    advisory_key,
+)
 from src.server.contracts import tunnel_health
 
 # How often the gateway refreshes ``seen_at``; three missed refreshes and a
@@ -253,29 +258,42 @@ _LIVE_LATELY = (
 #: bare status write (:func:`tunnel_starts`).
 START = "start"
 
+# How long after a failed start one that may succeed is tried again while
+# the tunnel is live, doubling with each start failed in a row
+# (``START_FAILURES_SQL``) up to ``RETRY_CAP``.
+RETRY_FIRST = timedelta(seconds=30)
+RETRY_CAP = timedelta(hours=1)
+_RETRY_DOUBLINGS = math.ceil(math.log2(RETRY_CAP / RETRY_FIRST))
+_RETRY_DUE = (
+    "COALESCE((c.start_failure->>'at')::timestamptz, '-infinity'::timestamptz)"
+    " + make_interval(secs => LEAST("
+    f"{RETRY_FIRST.total_seconds()} * power(2, LEAST({START_FAILURES_SQL} - 1,"
+    f" {_RETRY_DOUBLINGS})), {RETRY_CAP.total_seconds()})) <= NOW()"
+)
 
-def tunnel_starts(returns_with: Iterable[str]) -> sql.Composable:
+
+def tunnel_starts(retried: Iterable[str]) -> sql.Composable:
     """SQL true while the computer row aliased ``c`` is a stopped tunneled one
     whose tunnel is live and that keeps no failed start, or one whose code
-    is in ``returns_with`` (its connection coming back explains it) recorded
-    before that tunnel last connected. It comes back through a start: a stop
-    or a start that failed or was cancelled may have revoked the tokens the
-    machine held, which only a start mints again, and the row cannot say
-    which did. One whose start failed on the current connection waits for
-    the next, or for work, rather than start on every pass. Any other
-    failure holds it stopped until work starts it."""
-    since = (
-        f"{LIVE_SQL} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
-        " > (c.start_failure->>'at')::timestamptz)"
-    )
-    tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(since)})")
+    is in ``retried`` (a failure a start may not meet again) whose backoff
+    has passed: ``RETRY_FIRST`` after it failed, doubled for each start
+    failed in a row, at most ``RETRY_CAP``. So a start that failed after the
+    tunnel connected is still tried again while it stays up, and one that
+    crashes the machine's helper, which reconnects each time, is tried ever
+    less often rather than on every connection. It comes back through a
+    start: a stop or a start that failed or was cancelled may have revoked
+    the tokens the machine held, which only a start mints again, and the row
+    cannot say which did. A machine whose first start failed has nothing
+    built yet, which that start builds, so it is taken as any other. Any
+    other failure holds it stopped until work starts it."""
+    tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(LIVE_SQL)})")
     return (
         sql.SQL(
-            "(c.status = 'stopped' AND c.provider_ref IS NOT NULL"
-            " AND (c.start_failure IS NULL OR c.start_failure->>'code' = ANY("
+            "(c.status = 'stopped'"
+            " AND (c.start_failure IS NULL OR (c.start_failure->>'code' = ANY("
         )
-        + sql.Literal(sorted(set(returns_with)))
-        + sql.SQL(f"::text[])) AND {tunnel_live})")
+        + sql.Literal(sorted(set(retried)))
+        + sql.SQL(f"::text[]) AND {_RETRY_DUE})) AND {tunnel_live})")
     )
 
 
@@ -289,20 +307,20 @@ def tunnel_takes_down() -> sql.Composable:
     )
 
 
-def tunnel_moves(target: str, returns_with: Iterable[str]) -> sql.Composable:
+def tunnel_moves(target: str, retried: Iterable[str]) -> sql.Composable:
     """The predicate under which the tunneled computer ``c`` moves to
     ``target`` (``START`` or stopped): the one
     :func:`tunneled_computers_out_of_step` reads it by, for the status write
     or the start's claim to recheck as it lands."""
     if target == START:
-        return tunnel_starts(returns_with)
+        return tunnel_starts(retried)
     if target == "stopped":
         return tunnel_takes_down()
     raise ValueError(f"A tunnel moves a computer only to a start or stopped: {target!r}")
 
 
 async def tunneled_computers_out_of_step(
-    returns_with: Iterable[str], *, conn=None
+    retried: Iterable[str], *, conn=None
 ) -> List[Dict[str, Any]]:
     """The tunneled computers whose status disagrees with their tunnel, each
     with the ``status`` read, the ``target`` it should be, and its owner.
@@ -320,7 +338,7 @@ async def tunneled_computers_out_of_step(
             f" CASE WHEN c.status = 'stopped' THEN '{START}' ELSE 'stopped' END AS target"
             " FROM computers c WHERE c.kind = 'ssh' AND ("
         )
-        + tunnel_starts(returns_with)
+        + tunnel_starts(retried)
         + sql.SQL(" OR ")
         + tunnel_takes_down()
         + sql.SQL(")")

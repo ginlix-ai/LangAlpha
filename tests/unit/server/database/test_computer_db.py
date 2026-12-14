@@ -832,8 +832,10 @@ class TestStartFailure:
 
         sql = _sql(cursor)
         assert "c.status = 'starting' AND c.start_claim_id = %(start_claim)s::uuid" in sql
-        # Stamped on the database clock, whichever worker failed.
-        assert "start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW())" in sql
+        # Stamped on the database clock, whichever worker failed, and
+        # counted on from the failure it replaces.
+        assert "start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW()," in sql
+        assert "'failures', (CASE WHEN c.start_failure IS NULL THEN 0" in sql
         assert _params(cursor)["failure"].obj == failure
 
     @pytest.mark.asyncio

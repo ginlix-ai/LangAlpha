@@ -222,7 +222,7 @@ async def test_a_machine_whose_tunnel_is_back_is_started_under_its_guard():
 
     [(held, guard)] = seen
     assert held
-    assert repr(guard) == repr(db.tunnel_moves(db.START, status.RETURNS_WITH_CONNECTION))
+    assert repr(guard) == repr(db.tunnel_moves(db.START, status.RETRIED_WHILE_CONNECTED))
     assert not lock.held
 
 

@@ -194,9 +194,10 @@ export function connectionExplains(code: string): boolean {
 /**
  * Whether a machine whose status is its connection is held stopped by a
  * failure its connection does not explain (a repair it needs, a use refused,
- * a start that reached it and failed there): connected or not, it stays
- * stopped until work starts it, so it is not offline and its failure, not a
- * connection line, says why.
+ * a start that reached it and failed there): connected, it stays stopped
+ * until work starts it (the last of those the server also retries while the
+ * machine stays connected, waiting longer after each failure), so it is not
+ * offline and its failure, not a connection line, says why.
  */
 export function heldStopped(computer: Pick<Computer, 'kind' | 'status'> & { start_failure?: Computer['start_failure'] }): boolean {
   const code = computer.start_failure?.code;
