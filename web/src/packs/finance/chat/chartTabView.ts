@@ -2,6 +2,7 @@ import { CHART_SURFACE_MIN_WIDTH } from '@/pages/MarketView/components/chartSurf
 import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
 import type { PackTabView } from '@/packs/slots/filePanel';
 import type { ChartAsk } from './chartTabKind';
+import { readTypedTicker } from '@/lib/marketUtils';
 
 /**
  * How the chat lays out a chart tab: as wide as a running app, never narrower
@@ -15,11 +16,20 @@ export const chartTabView: PackTabView<ChartAsk> = {
   width: 'surface',
   minWidth: CHART_SURFACE_MIN_WIDTH,
   pans: true,
+  askFromRoute(route) {
+    if (!route.startsWith('/market?')) return null;
+    const params = new URL(route, window.location.origin).searchParams;
+    const layoutId = params.get('layout');
+    const symbol = readTypedTicker(params.get('symbol') ?? '');
+    if (!symbol || !layoutId || params.has('tf') || params.has('comment') || params.has('ws') || params.has('thread')) return null;
+    return { symbol, layoutId };
+  },
   page(ask, from) {
     const here = !ask.workspaceId || ask.workspaceId === from.workspaceId;
     return buildMarketViewUrl({
       symbol: ask.symbol,
       timeframe: ask.timeframe,
+      layoutId: ask.layoutId,
       workspaceId: ask.workspaceId ?? from.workspaceId,
       threadId: here ? from.threadId : null,
       returnTo: from.returnTo,

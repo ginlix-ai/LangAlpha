@@ -138,6 +138,8 @@ export interface BarsResponse {
  */
 export interface ChartBar {
   time: number;
+  /** UTC midnight in seconds when the trading date differs from the chart clock. */
+  tradeDay?: number;
   open: number;
   high: number;
   low: number;
@@ -149,8 +151,8 @@ export interface ChartBar {
  * Metadata the loaders surface to chart consumers. Sourced from either the
  * protocol series header or the legacy REST envelope, normalized to one shape.
  * `watermark` is the backend's epoch-ms high-water mark used to drive `after=`
- * delta polls. Both routes carry `revision`, currency and freshness;
- * `displayDecimals` and `nextChangeAt` come only from the protocol endpoint.
+ * delta polls. Both routes carry `revision`, currency, display decimals and
+ * freshness. Only the protocol endpoint supplies `nextChangeAt`.
  */
 export interface LoaderMeta {
   watermark: number | null;

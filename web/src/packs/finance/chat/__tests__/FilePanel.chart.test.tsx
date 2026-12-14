@@ -111,6 +111,20 @@ describe('FilePanel chart tabs', () => {
     expect(ctx.path).toBeUndefined();
   });
 
+  it('reads the latest selection from the attached layout and keeps a fallback if closed', async () => {
+    const onAddContext = vi.fn();
+    renderWithProviders(panel({ target: chart({ symbol: 'GOOGL', layoutId: 'history' }), onAddContext }));
+    await screen.findByTestId('chart-surface');
+    const ref = surface.mock.lastCall![0].layoutTab.contextRef;
+    ref.current = () => 'January';
+    fireEvent.click(screen.getByTitle('Add chart to context'));
+    const chip = onAddContext.mock.calls[0][0];
+    ref.current = () => 'February';
+    expect(chip.snippet).toBe('February');
+    ref.current = null;
+    expect(chip.snippet).toBe('January');
+  });
+
   it('has no context action where there is no composer to hand it to', async () => {
     renderWithProviders(panel({ target: GOOGL }));
     await screen.findByTestId('chart-surface');

@@ -274,3 +274,15 @@ describe('a stored strip read back and written again', () => {
     });
   }
 });
+
+it('keeps a personal layout through restore and ticker changes, but opens drawings on their interval', () => {
+  const first = renderHook(() => useFileTabs('ws', 'layout-test'));
+  open(first.result, { symbol: 'NVDA', layoutId: 'trend-vs-market' });
+  first.unmount();
+  const { result } = renderHook(() => useFileTabs('ws', 'layout-test'));
+  expect(front(result)).toMatchObject({ layoutId: 'trend-vs-market' });
+  retarget(result, result.current.activeTab.id, 'SMH');
+  expect(front(result)).toMatchObject({ symbol: 'SMH', layoutId: 'trend-vs-market' });
+  open(result, { symbol: 'SMH', timeframe: '1hour' });
+  expect(front(result)).not.toHaveProperty('layoutId');
+});

@@ -14,7 +14,7 @@ from src.server.utils.chart_selection_context import (
 from src.server.utils.chart_view_context import chart_views_env
 
 
-def read(request: Any) -> ChatTurnContext | None:
+def read(request: Any) -> ChatTurnContext:
     """Raises pydantic's ``ValidationError`` for a selection that does not
     hold."""
     selections = parse_chart_selection_contexts(request.additional_context)
@@ -25,6 +25,6 @@ def read(request: Any) -> ChatTurnContext | None:
     )
     reminder = build_chart_selection_reminder(selections)
     job_env = chart_views_env(request.chart_views)
-    if not (metadata or reminder or job_env):
-        return None
+    # The CLI can offer layouts even when this turn starts outside a chart.
+    job_env["LANGALPHA_MARKET_LAYOUTS"] = "1"
     return ChatTurnContext(metadata=metadata, reminder=reminder, job_env=job_env)

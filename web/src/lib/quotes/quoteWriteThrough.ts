@@ -23,6 +23,7 @@ export interface WsQuoteFields {
   changePercent: number | null;
   /** The frame printed outside the regular session (overnight, pre-market or after-hours). */
   extended?: boolean;
+  liveTrade?: QuoteRow['liveTrade'];
 }
 
 /**
@@ -64,11 +65,13 @@ export function writeQuoteFromWs(
     // undefined = nobody watching; null = REST resolved "unknown symbol".
     // Neither may be seeded into a partial, previous_close-less row.
     if (prev == null) return prev;
+    if (fields.liveTrade && fields.liveTrade.timestamp < (prev.liveTrade?.timestamp ?? prev.as_of ?? 0)) return prev;
     const base: QuoteRow = pinRegularClose(prev, fields.extended === true);
     return {
       ...base,
       symbol: base.symbol ?? key,
       price: fields.price,
+      ...(fields.liveTrade && { liveTrade: fields.liveTrade }),
       // A frame is a minute aggregate: its close is the row's last minute close,
       // which an extended-hours row prints as its session price.
       last_minute_close: fields.price,

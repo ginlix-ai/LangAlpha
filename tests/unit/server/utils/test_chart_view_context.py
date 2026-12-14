@@ -78,3 +78,32 @@ class TestChartViewsEnv:
     def test_nothing_without_views(self):
         assert chart_views_env(None) == {}
         assert chart_views_env(_request().chart_views) == {}
+
+
+def test_independent_layout_windows_follow_the_turn():
+    layout = {
+        "id": "cf331af9-8511-470a-8171-099be7a25377",
+        "linked": False,
+        "selection": {"panel": "monthly-returns", "from": 1767312000, "to": 1769731200},
+        "manual": [False, True],
+        "windows": [["2026-01-02", "2026-02-12"], ["2026-04-01", "2026-07-01"]],
+    }
+    assert _views(_view(layout=layout))[0]["layout"] == layout
+    assert not _request(_view(layout={**layout, "windows": layout["windows"] * 3})).chart_views
+
+
+def test_layout_comparison_keeps_the_matched_session_and_lookback():
+    layout = {
+        "id": "cf331af9-8511-470a-8171-099be7a25377",
+        "linked": True,
+        "windows": [["2026-01-02", "2026-02-17"]],
+        "selection": {
+            "panel": "similar-periods",
+            "from": 1767312000,
+            "to": 1771286400,
+            "match": {"time": 1770076800, "length": 20},
+        },
+    }
+    assert _views(_view(layout=layout))[0]["layout"] == layout
+    layout["selection"]["match"]["length"] = 99
+    assert not _request(_view(layout=layout)).chart_views

@@ -13,6 +13,7 @@ import type { PackTabKind } from '@/packs/slots/filePanel';
  * artifact named one other than the panel's; absent, the panel's own.
  */
 export interface ChartSpec {
+  layoutId?: string;
   symbol: string;
   timeframe: string;
   workspaceId?: string;
@@ -20,6 +21,7 @@ export interface ChartSpec {
 
 /** What a chart is asked for with; `comment` is one of its comments to bring forward, as a file's. */
 export interface ChartAsk {
+  layoutId?: string;
   symbol: string;
   timeframe?: string;
   workspaceId?: string;
@@ -32,6 +34,7 @@ const DEFAULT_TIMEFRAME = '1day';
 const INTERVAL_KEYS = new Set(INTERVALS.map(({ key }) => key));
 
 const storedChart = z.object({
+  layoutId: z.optional(z.string()),
   // A tab whose symbol is not a ticker is dropped like any other entry this
   // build cannot read; a blank one would open every request on a blank name.
   symbol: z.pipe(
@@ -105,12 +108,14 @@ export const chartTabKind: PackTabKind<ChartSpec, ChartAsk> = {
     symbol: chartTicker(ask.symbol) ?? ask.symbol,
     timeframe: ask.timeframe ?? existing?.timeframe ?? DEFAULT_TIMEFRAME,
     ...(ask.workspaceId && { workspaceId: ask.workspaceId }),
+    ...(ask.layoutId ? { layoutId: ask.layoutId }
+      : existing?.layoutId && !ask.timeframe && !ask.comment ? { layoutId: existing.layoutId } : {}),
   }),
   focusOf(ask) {
     const chart = ask.comment ? chartIdFor(ask.symbol, ask.timeframe) : null;
     return chart && ask.comment ? { kind: 'chart', path: chart, commentId: ask.comment } : null;
   },
   picked: (view, workspaceId) => rememberChartSymbol(workspaceId, view),
-  label: (spec, t) => ({ name: spec.symbol, detail: `${t('filePanel:chartTab')} · ${spec.timeframe}` }),
+  label: (spec, t) => ({ name: spec.symbol, detail: `${t('filePanel:chartTab')} · ${spec.layoutId ? '1day' : spec.timeframe}` }),
   icon: CandlestickChart,
 };

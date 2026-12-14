@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market View · Layout studio</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --ink:var(--foreground,light-dark(#20211e,#e7e7e5));
+  --sub:var(--muted-foreground,light-dark(#6b6c6b,#a0a2a5));
+  --edge:var(--border,light-dark(#dedfdf,#3b3d40));
+  --paper:var(--card,light-dark(#fff,#202123));
+  --soft:color-mix(in srgb,var(--ink) 5%,transparent);
+  --green:light-dark(#128058,#40c494);
+  --red:light-dark(#ce3b4b,#fb7582);
+  --blue:light-dark(#3a6dbe,#8fb6ff);
+  --amber:light-dark(#b4671a,#eda859);
+  --tint:color-mix(in srgb,var(--amber) 10%,transparent);
+  --mono:var(--font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:13px/1.45 var(--font-sans,-apple-system,BlinkMacSystemFont,Arial,sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:1420px;margin:auto}
+button,select,input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--edge);border-radius:6px;padding:5px 8px;min-width:0}
+button,select{cursor:pointer}
+select option{background:var(--paper);color:var(--ink)}
+button{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:12px;white-space:nowrap;font-weight:500}
+button:hover,select:hover,.active{background:var(--soft)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.solid{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+.solid:hover{background:var(--ink);opacity:.82}
+.plain,.tab,.range{border:0}
+.bar,.row,.tabs,.switch,.buttons,.summary,.line,.panehead,.ticket,footer{display:flex;align-items:center;gap:7px}
+.bar,.line,.panehead,.ticket,footer{justify-content:space-between}
+.bar{padding:5px 0 11px;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
+h1,h2,h3,p{margin:0}
+h1{font-size:17px;font-weight:650;letter-spacing:-.5px}
+h2{font-size:15px;font-weight:600;letter-spacing:-.2px}
+h3{font-size:12px;font-weight:600}
+svg{display:block}
+small,.muted,footer{color:var(--sub);font-size:11px}
+.mono,.value,.read{font-family:var(--mono)}
+.amber{color:var(--amber)}
+.sandbox{font-size:10px;letter-spacing:.15px;color:var(--sub);padding-left:8px;border-left:1px solid var(--edge)}
+.tabs{overflow-x:auto;scrollbar-width:none;gap:18px;border-bottom:1px solid var(--edge)}
+.tab{border-radius:0;color:var(--sub);font-size:12px;padding:11px 0;border-bottom:2px solid transparent}
+.tab.selected{color:var(--ink);border-color:var(--ink);font-weight:600}
+.tab svg{color:var(--amber)}
+.tab:hover{color:var(--ink);background:transparent}
+.gap{margin-left:auto}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 184px}
+#market{min-width:0;padding-right:14px}
+#rail{border-left:1px solid var(--edge);padding:12px 0 0 14px;min-width:0}
+.ticket{padding:10px 0 8px;flex-wrap:wrap;gap:5px}
+#ticker{font-weight:700;font-size:16px;letter-spacing:-.35px;border:none;padding:3px 0}
+.value{font-size:15px;font-weight:550}
+.up{color:var(--green)}.down{color:var(--red)}
+.range{color:var(--sub);font:11px var(--mono);padding:4px 6px}
+.range.active{color:var(--ink)}
+.switch{gap:1px}
+#charts{display:grid;gap:0 14px;min-width:0}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pane{border-top:1px solid var(--edge);min-width:0}
+.panehead{padding:8px 0 2px;flex-wrap:wrap;gap:4px}
+.panehead b{font-weight:550;font-size:11.5px}
+.panehead .row{gap:5px}
+.pin{color:var(--blue);font-size:10px}
+.read{font-size:11px}
+.plot{position:relative;cursor:crosshair;touch-action:pan-y}
+.plot svg{width:100%;font-family:var(--mono);font-size:10px;overflow:visible}
+#time{border-top:1px solid var(--edge);padding:8px 0;display:flex;align-items:center;gap:8px}
+#time input{flex:1;min-width:35px;height:15px;accent-color:var(--ink);padding:0;cursor:ew-resize}
+#time button{font-size:11px;padding:3px 6px}
+#date{font:11px var(--mono)}
+.watch{display:grid;grid-template-columns:1fr 44px 51px;padding:10px 3px;border:0;border-bottom:1px solid var(--edge);gap:4px;border-radius:0;width:100%;text-align:left;font-weight:550}
+.watch .mono{text-align:right;font-size:11px;font-weight:500}
+.watch.active{color:var(--ink);border-radius:4px;border-color:transparent}
+#watch{margin:6px 0 14px}
+#proposal{border-top:1px solid var(--edge);padding:13px 0 10px}
+#proposal p,.details{font-size:11.5px;line-height:1.55;color:var(--sub);margin:5px 0 10px}
+#proposal button{width:100%}
+#proposal h3{font-size:13px;margin-top:6px}
+#proposal .row{font-size:11px;color:var(--amber);font-weight:550}
+footer{border-top:1px solid var(--edge);padding:10px 0 2px;flex-wrap:wrap;gap:6px}
+footer button{padding:0;font-size:11px}
+#notice{font-size:12px;color:var(--amber);padding:9px 0 3px}
+#notice:empty{display:none}
+#draftbar{background:var(--tint);padding:9px 10px;margin:9px 0;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;border-radius:6px}
+#draftbar[hidden],.hidden{display:none}
+.split.editing{grid-template-columns:minmax(0,1fr) 243px}
+#editor{font-size:12px}
+#editor .line{margin-bottom:7px}
+#editor .line button{font-size:11px;padding:4px 6px}
+#editor select,#editor input{padding:5px 4px;font-size:11px}
+#editor label{display:flex;flex-direction:column;flex:1;gap:3px;min-width:0;font-size:10px;color:var(--sub)}
+#editor label>*{color:var(--ink);width:100%}
+#editor .row{align-items:flex-end;margin-top:5px;gap:5px}
+#editor .editpane{padding:8px 0;border-bottom:1px solid var(--edge)}
+.editpane>div:first-child{display:flex;align-items:center;gap:3px}
+.editpane>div:first-child select{flex:1}
+.editpane button{padding:3px 6px}
+#spec{width:100%;height:325px;resize:vertical;tab-size:2;font:11px/1.5 var(--mono);padding:7px}
+#error{color:var(--red);font-size:11px;margin:5px 0}
+.buttons{margin:9px 0;flex-wrap:wrap}
+summary{font-size:11px;cursor:pointer;margin:5px 0;color:var(--sub)}
+details p{font-size:11px;line-height:1.6;margin:6px 0}
+@media(min-width:960px){
+ .split{grid-template-columns:minmax(0,1fr) 248px}
+ .split.editing{grid-template-columns:minmax(0,1fr) 300px}
+ #market{padding-right:22px}#rail{padding-left:20px}
+ .watch{grid-template-columns:1fr 70px 64px;padding:12px 6px}.watch svg{width:66px}.tab,.watch{font-size:13px}
+ .panehead b,.read,#proposal p{font-size:12px}
+}
+@media(max-width:640px){
+ .split,.split.editing{display:flex;flex-direction:column}
+ #rail{border:0;padding:8px 0}#market{padding:0}
+ #watch{display:flex;overflow-x:auto;gap:4px;margin:6px 0}
+ .watch{display:flex;flex-direction:column;gap:2px;padding:5px 8px;font-size:11px}
+ .watch svg{display:none}
+ #proposal{display:grid;grid-template-columns:1fr auto;column-gap:10px;align-items:center;padding:8px 0}
+ #proposal p{grid-column:1/-1;margin:3px 0}
+ #proposal h3{grid-column:1;margin:0}
+ #proposal button{grid-row:1/3;grid-column:2}
+ #proposal .row{grid-column:1}
+ .editing #rail{order:-1}
+ .grid{grid-template-columns:minmax(0,1fr)}
+ .tab{font-size:11px}.tabs{gap:13px}.sandbox{font-size:10px}
+ h1{font-size:15px}.bar .row{gap:4px}.bar button{padding:4px 6px}
+ .bar .row svg{display:none}
+ .value{font-size:13px}#ticker{font-size:14px}#time{gap:5px}#time button{font-size:10px}
+ .row{gap:5px}.mono{font-size:11px}
+}
+</style></head>
+<body><main>
+<div class="bar">
+  <div class="row"><h1>Market View</h1><span class="sandbox">Simulated bars</span></div>
+  <div class="row" id="actions"></div>
+</div>
+<div id="tabs" class="tabs"></div>
+<div id="draftbar" hidden></div>
+<div id="notice" role="status"></div>
+<div class="split" id="split">
+  <section id="market">
+    <div id="ticket" class="ticket"></div>
+    <div id="charts"></div>
+    <div id="time"></div>
+  </section>
+  <aside id="rail"></aside>
+</div>
+<footer id="footer"></footer>
+</main>
+<!--LIBRARY-->
+<script>
+/*MODEL*/
+const exampleDraft = /*DRAFT*/;
+const previewOnly = /*PREVIEW*/;
+const useStack = /*STACK*/;
+/*VIEW*/
+</script>
+</body></html>

@@ -10,9 +10,8 @@
  */
 import { api } from '@/api/client';
 
-import { coerceWatermark, rowsToChartBars } from './barsClient';
+import { coerceWatermark, dailyCalendar, rowsToChartBars } from './barsClient';
 import { isIndexFamilySpelling, timezoneForSymbol } from './exchanges';
-import { onUSTradeCalendar } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 
 export interface StockDataResult {
@@ -21,8 +20,7 @@ export interface StockDataResult {
   /**
    * Cache/presentation metadata from the response envelope. Legacy endpoints
    * ship `{watermark, complete, market_phase, truncated, cached, revision}` in
-   * `cache` and currency, freshness and price treatment on the body; the
-   * protocol endpoint adds decimals and the next phase change.
+   * `cache` and currency, display decimals, freshness and price treatment on the body.
    */
   meta?: LoaderMeta;
 }
@@ -33,6 +31,7 @@ function parseLoaderMeta(body: Record<string, unknown> | null | undefined): Load
   // {watermark, market_phase, ...}}); fall back to the body itself for older
   // backends that shipped the fields flat.
   const envelope = (body?.cache ?? body) as Record<string, unknown> | null | undefined;
+  const decimals = body?.display_decimals ?? envelope?.display_decimals;
   return {
     watermark: coerceWatermark(envelope?.watermark),
     complete: envelope?.complete !== false,
@@ -43,7 +42,7 @@ function parseLoaderMeta(body: Record<string, unknown> | null | undefined): Load
     revision: typeof envelope?.revision === 'number' ? envelope.revision : undefined,
     // `currency` rides the body (next to `symbol`/`data`), not the cache block.
     currency: ((body?.currency ?? body?.price_currency ?? envelope?.price_currency) as string) || undefined,
-    displayDecimals: typeof envelope?.display_decimals === 'number' ? envelope.display_decimals : undefined,
+    displayDecimals: typeof decimals === 'number' ? decimals : undefined,
     // Measured freshness rides the body (next to `symbol`/`data`), like currency.
     freshness: (body?.freshness as LoaderMeta['freshness']) ?? null,
     // So does the adjustment basis, which a live chart checks every poll against.
@@ -92,12 +91,18 @@ export async function fetchStockData(
     }
     // No bars is an answer, not a failure: each caller words its own empty state.
     if (dataPoints.length === 0) {
-      return { data: [] };
+      // Even an empty delta can announce a replacement series.
+      if (!data.cache && data.revision == null && data.price_treatment == null) return { data: [] };
+      const meta = parseLoaderMeta(data);
+      // An empty window's zero sentinel must not rewind the live cursor.
+      if (meta.watermark === 0) meta.watermark = null;
+      return { data: [], meta };
     }
 
     // Backend returns { time: <unix_ms>, open, high, low, close, volume } →
     // chart bars in the symbol's venue wall clock.
-    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper), { usTradeDate: isDaily && onUSTradeCalendar(symbolUpper) });
+    const chartData = rowsToChartBars(dataPoints, timezoneForSymbol(symbolUpper),
+      isDaily ? dailyCalendar(symbolUpper, data.timezone) : undefined);
 
     if (chartData.length === 0) {
       return { data: [], error: 'Data conversion failed' };

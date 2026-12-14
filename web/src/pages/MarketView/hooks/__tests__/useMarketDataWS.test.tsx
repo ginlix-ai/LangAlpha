@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+import { dailyCandle, dailySource } from '@/lib/bars/dailyCandle';
 import { queryKeys } from '@/lib/queryKeys';
 import type { QuoteRow } from '@/lib/quotes/quoteBatcher';
 
@@ -78,6 +79,32 @@ describe('useMarketDataWS day figures', () => {
     expect(cachedRow()).toMatchObject({ change_percent: expect.closeTo(12), last_minute_close: 112, previous_close: 100 });
   });
 
+  it('orders an aggregate by its close while retaining its opening chart bucket', async () => {
+    const { result } = await mountHook();
+    qc.setQueryData(queryKeys.quote.detail('AAPL'), { ...ROW, as_of: et(11, 59) + 30000 });
+    push({ ev: 'AM', sym: 'AAPL', o: 102, h: 106, l: 101, c: 105, v: 20, s: et(11, 59), e: et(12, 0) });
+    expect(cachedRow().price).toBe(105);
+    expect(result.current.prices.get('AAPL')).toMatchObject({
+      timestamp: et(12, 0) - 1, receivedAt: Date.now(),
+      barData: { time: Date.UTC(2026, 10, 3, 11, 59) / 1000 },
+    });
+  });
+
+  it('keeps a daily correction when the next minute still carries the old session range', async () => {
+    const { result } = await mountHook();
+    push(tick(101, 120, 90, et(12, 0)));
+    const head = { time: Date.UTC(2026, 10, 3) / 1000, open: 99, high: 120, low: 90, close: 101, volume: 500 };
+    const first = dailySource(undefined, head, 'open', et(11, 59));
+    const corrected = dailySource(first, { ...head, high: 105, low: 98 }, 'open', et(12, 1));
+    vi.setSystemTime(et(12, 2));
+    push(tick(103, 104, 102, et(12, 2)));
+    expect(result.current.prices.get('AAPL')).toMatchObject({ high: 120, low: 90 });
+    const quote = () => qc.getQueryData<QuoteRow>(queryKeys.quote.detail('AAPL'));
+    expect(dailyCandle('AAPL', corrected, quote())).toMatchObject({ high: 105, low: 98, close: 103 });
+    push(tick(104, 107, 97, et(12, 3)));
+    expect(dailyCandle('AAPL', corrected, quote())).toMatchObject({ high: 107, low: 97, close: 104 });
+  });
+
   it('starts high and low from the row and lets only regular-hours prints move them', async () => {
     const { result } = await mountHook();
     push(tick(104, 104, 103, et(12, 0)));
@@ -85,7 +112,7 @@ describe('useMarketDataWS day figures', () => {
     push(tick(120, 121, 119, et(16, 45)));
     expect(result.current.prices.get('AAPL')).toMatchObject({ price: 120, high: 105, low: 98 });
     push(tick(107, 107, 106, et(15, 59)));
-    expect(result.current.prices.get('AAPL')).toMatchObject({ high: 107, low: 98 });
+    expect(result.current.prices.get('AAPL')).toMatchObject({ price: 120, high: 107, low: 98 });
   });
 
   it('takes the day open, high and low from a row that lands after the first print', async () => {

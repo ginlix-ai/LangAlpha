@@ -9,9 +9,18 @@ import type { Timeframe } from '@/lib/bars/chartId';
  * snapshot.
  *
  * Times are the chart's own convention (exchange wall clock, no zone):
- * `YYYY-MM-DD` on 1day, else `YYYY-MM-DDTHH:MM`. `to` may lie past the last bar
+ * Single charts use dates on 1day and minute precision otherwise. Layouts
+ * preserve seconds across venues. `to` may lie past the last bar
  * when the user left room on the right.
  */
+export interface LayoutWindow {
+  linked: boolean;
+  windows: [string, string][];
+  right?: number[];
+  selection?: { panel: string; from: number; to: number; match?: { time: number; length: number } };
+  manual?: boolean[];
+}
+
 export type ChartView = {
   symbol: string;
   timeframe: Timeframe;
@@ -23,4 +32,5 @@ export type ChartView = {
   /** CSS px of the chart's canvas region: every pane and both axes, no toolbar. */
   width: number;
   height: number;
+  layout?: LayoutWindow & { id: string };
 };

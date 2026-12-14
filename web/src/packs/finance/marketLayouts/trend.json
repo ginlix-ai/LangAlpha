@@ -1,0 +1,27 @@
+{
+  "name": "Trend vs market",
+  "arrangement": "grid",
+  "sessions": 126,
+  "panes": [
+    {
+      "study": "price",
+      "symbol": "$symbol"
+    },
+    {
+      "study": "price",
+      "symbol": "SPY"
+    },
+    {
+      "study": "strength",
+      "symbol": "$symbol",
+      "benchmark": "SPY",
+      "period": 21
+    },
+    {
+      "study": "correlation",
+      "symbol": "$symbol",
+      "benchmark": "SPY",
+      "period": 63
+    }
+  ]
+}

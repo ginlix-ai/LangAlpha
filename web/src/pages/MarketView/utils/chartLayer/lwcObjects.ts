@@ -44,8 +44,7 @@ function styleToLwc(style: LineStyleName | null | undefined): LineStyle {
   return LineStyle.Solid;
 }
 
-/** Panes the chart creates itself: price (0) and RSI (1). Layer panes follow. */
-const FIXED_PANES = 2;
+/** Price is always first. When visible, RSI precedes the layer panes. */
 const RSI_PANE_INDEX = 1;
 /**
  * A layer pane's scale: its caption gets a line of its own above the series,
@@ -77,6 +76,7 @@ interface PriceLineHost {
 
 /** Every object the layers put on one chart. */
 export interface LayerObjects {
+  builtinPanes?: number;
   chart: IChartApi | null;
   series: Map<string, SeriesEntry>;
   panes: Map<string, PaneEntry>;
@@ -87,7 +87,7 @@ export interface LayerObjects {
 }
 
 export function emptyLayerObjects(): LayerObjects {
-  return { chart: null, series: new Map(), panes: new Map(), regimes: new Map(), priceLines: [], fills: [], future: null };
+  return { builtinPanes: undefined, chart: null, series: new Map(), panes: new Map(), regimes: new Map(), priceLines: [], fills: [], future: null };
 }
 
 export function safe(fn: () => void): void {
@@ -225,7 +225,7 @@ function closePane(chart: IChartApi, live: LayerObjects, paneKey: string, entry:
   }
   safe(() => {
     const idx = entry.pane.paneIndex();
-    if (idx >= FIXED_PANES && idx < chart.panes().length) chart.removePane(idx);
+    if (idx > 0 && idx < chart.panes().length) chart.removePane(idx);
   });
   live.panes.delete(paneKey);
 }
@@ -256,7 +256,10 @@ export function reconcileSeries(
     }
   }
   // Panes opened or closed, or a height changed: the layer panes are sized again together.
-  let resize = false;
+  // Toggling RSI also changes the stretch available to the layer panes.
+  const builtinPanes = chart.panes().length - live.panes.size;
+  let resize = live.builtinPanes !== builtinPanes;
+  live.builtinPanes = builtinPanes;
   for (const [paneKey, entry] of live.panes) {
     if (!plan.panes.has(paneKey)) {
       closePane(chart, live, paneKey, entry);
@@ -278,7 +281,7 @@ export function reconcileSeries(
           paneIndex = RSI_PANE_INDEX;
         } else if (!inPrice) {
           const pe = live.panes.get(paneKey);
-          paneIndex = pe ? pe.pane.paneIndex() : Math.max(FIXED_PANES, chart.panes().length);
+          paneIndex = pe ? pe.pane.paneIndex() : chart.panes().length;
         }
         const created: SeriesEntry = { ...addSeries(chart, style, paneIndex), paneKey };
         entry = created;
@@ -452,7 +455,7 @@ export function reconcileFuture(chart: IChartApi, live: LayerObjects, future: re
 export function paneTitles(chart: IChartApi, live: LayerObjects, plan: LayerChartPlan, rsiPeriod: number | null): string[] {
   return chart.panes().map((pane, k) => {
     if (k === 0) return 'Price';
-    if (k === RSI_PANE_INDEX) return rsiPeriod != null ? `RSI (${rsiPeriod})` : 'RSI';
+    if (k === RSI_PANE_INDEX && rsiPeriod != null) return `RSI (${rsiPeriod})`;
     for (const [key, pe] of live.panes) if (pe.pane === pane) return plan.panes.get(key)?.title ?? '';
     return '';
   });

@@ -78,6 +78,33 @@ describe('fetchBarsDelta daily bars', () => {
     apiMock.get.mockResolvedValueOnce({ data: { ...protocolResponse, series: { header: {}, records: times.map(row) } } });
     return (await fetchBarsDelta(symbol, '1day', null)).bars.map((b) => b.time);
   };
+  it.each([['BTCUSD', 'BTC-USD.CRYPTO'], ['EURUSD', 'EURUSD.FX']])('aligns %s after a legacy seed', async (symbol, key) => {
+    const time = Date.UTC(2026, 11, 9);
+    apiMock.get.mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValueOnce({ data: { data: [row(time)], timezone: 'UTC' } })
+      .mockResolvedValueOnce({ data: { series: { header: { instrument_key: key }, records: [row(time)] } } });
+    const seed = await fetchBarsDelta(symbol, '1day', null);
+    const delta = await fetchBarsDelta(symbol, '1day', time);
+    expect(seed.bars[0].tradeDay).toBe(time / 1000);
+    expect(delta.bars).toEqual(seed.bars);
+  });
+
+  it('keeps the UTC session on protocol and fallback daily bars only', async () => {
+    const time = Date.UTC(2026, 11, 9);
+    const record = { ts_event: time, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+    const data = { ...protocolResponse, series: { header: {}, records: [record] } };
+    apiMock.get.mockResolvedValueOnce({ data })
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValueOnce({ data: { data: [row(time)], timezone: 'UTC' } })
+      .mockResolvedValueOnce({ data });
+    const protocol = await fetchBarsDelta('BTC-USD', '1day', time);
+    const legacy = await fetchBarsDelta('BTC-USD', '1day', time);
+    expect(protocol.bars[0]).toMatchObject({ time: Date.UTC(2026, 11, 8, 19) / 1000, tradeDay: time / 1000 });
+    expect(legacy.bars).toEqual(protocol.bars);
+    expect(apiMock.get.mock.calls[2][1].params.from).toBe('2026-12-09');
+    expect((await fetchBarsDelta('BTC-USD', '1min', time)).bars[0]).not.toHaveProperty('tradeDay');
+  });
+
   const days = (times: number[]) => times.map((t) => new Date(t * 1000).toISOString().slice(0, 10));
 
   it('keeps a crypto pair\'s daily stamps across both DST changes: one bar a day, no US roll', async () => {

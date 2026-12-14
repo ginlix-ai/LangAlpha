@@ -1,3 +1,5 @@
+import type { LayoutWindow } from '@/pages/MarketView/types/chartView';
+import { validateMarketLayout, type Layout } from '@/packs/finance/marketLayouts/model.mjs';
 /**
  * What the snapshot driver hands the render page, as `window.__LA_CHART_RENDER__`
  * set by an init script before the bundle runs. The bars and layers are not in
@@ -5,6 +7,8 @@
  * answers.
  */
 export interface ChartRenderPayload {
+  layout?: Layout;
+  layoutView?: Partial<LayoutWindow>;
   symbol: string;
   timeframe: string;
   theme: 'light' | 'dark';
@@ -39,6 +43,7 @@ export interface ChartRenderView {
 
 declare global {
   interface Window {
+    __LA_LAYOUT_REPORT__?: () => string;
     __LA_CHART_RENDER__?: Partial<ChartRenderPayload>;
     __LA_CHART_RENDER_STATUS__?: ChartRenderStatus;
     __LA_CHART_RENDER_FRAME__?: (frame: ChartRenderFrame) => ChartRenderFrameStatus;
@@ -49,6 +54,7 @@ declare global {
 export function readPayload(raw: Partial<ChartRenderPayload> | undefined): ChartRenderPayload {
   if (!raw?.symbol || !raw.timeframe) throw new Error('chart render: no payload (symbol and timeframe are required)');
   return {
+    ...(raw.layout != null && { layout: validateMarketLayout(raw.layout), layoutView: raw.layoutView }),
     symbol: raw.symbol,
     timeframe: raw.timeframe,
     theme: raw.theme === 'dark' ? 'dark' : 'light',

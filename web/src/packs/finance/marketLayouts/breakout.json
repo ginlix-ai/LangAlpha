@@ -1,0 +1,23 @@
+{
+  "name": "Breakout radar",
+  "arrangement": "stack",
+  "sessions": 63,
+  "panes": [
+    {
+      "study": "breakout",
+      "symbol": "$symbol",
+      "period": 20
+    },
+    {
+      "study": "strength",
+      "symbol": "$symbol",
+      "benchmark": "QQQ",
+      "period": 20
+    },
+    {
+      "study": "volume",
+      "symbol": "$symbol",
+      "period": 20
+    }
+  ]
+}

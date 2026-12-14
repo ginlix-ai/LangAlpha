@@ -24,13 +24,23 @@ import { displayOverrideFromHit, type SymbolDisplayOverride } from '@/lib/displa
 import { displaySpelling } from '@/lib/bars/exchanges';
 
 import MarketChart from './MarketChart';
+import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
+import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
+import { useLayoutLibrary, type Library } from '@/packs/finance/marketLayouts/useMarketLayouts';
 import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { MarketDataWSProvider, useMarketDataWSContext } from '../contexts/MarketDataWSContext';
 import { useStockData } from '../hooks/useStockData';
 import { useStockQuoteModel } from '../hooks/useStockQuoteModel';
 import { useChartLegendSlots } from '../hooks/useChartLegendSlots';
 
+interface LayoutTab {
+  spec: { layoutId?: string };
+  select: (id?: string) => void;
+  contextRef: React.RefObject<(() => string) | null>;
+}
+
 interface MarketChartSurfaceProps {
+  layoutTab?: LayoutTab;
   symbol: string;
   /** Initial chart interval (e.g. '1day'); switchable in place via the toolbar. */
   timeframe?: string;
@@ -60,7 +70,9 @@ function MarketChartSurfaceInner({
   onSwitchSymbol,
   headerActions,
   comments = null,
-}: MarketChartSurfaceProps): React.ReactElement {
+  library,
+  layoutTab,
+}: MarketChartSurfaceProps & { library?: Library }): React.ReactElement {
   const {
     prices: wsPrices,
     connectionStatus: wsStatus,
@@ -69,6 +81,8 @@ function MarketChartSurfaceInner({
     unsubscribe: wsUnsubscribe,
   } = useMarketDataWSContext();
 
+  const captureRef = React.useRef<HTMLDivElement>(null);
+  const trail = library ? <><LayoutPicker library={library} />{headerActions}</> : headerActions;
   const [selectedInterval, setSelectedInterval] = useState<string>(timeframe);
   // The tab owns the timeframe: a card opened at 1min onto a tab showing 1day
   // moves the chart. User changes flow back through `onIntervalChange`, and the
@@ -135,7 +149,7 @@ function MarketChartSurfaceInner({
     marketStatus,
     wsStatus,
     wsHasData,
-    marketPhase,
+    marketPhase: library?.keyId ? null : marketPhase,
     displayOverride,
   });
   // The same toolbar slots the MarketView page mounts.
@@ -143,7 +157,7 @@ function MarketChartSurfaceInner({
     symbol,
     quote: q,
     onSwitchSymbol: handleSwitchSymbol,
-    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness },
+    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness: library?.keyId ? null : chartFreshness },
   });
 
   return (
@@ -158,7 +172,10 @@ function MarketChartSurfaceInner({
       }}
     >
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', padding: PADDING }}>
-        <MarketChart
+        {library?.keyId && layoutTab ? (
+          <LayoutSurface library={library} symbol={symbol} contextRef={layoutTab.contextRef} captureRef={captureRef}
+            lead={legend.toolbarLead} trail={trail} stats={legend.toolbarSubrow} />
+        ) : <MarketChart
           symbol={symbol}
           interval={selectedInterval}
           workspaceId={workspaceId ?? null}
@@ -180,18 +197,23 @@ function MarketChartSurfaceInner({
           toolbarLead={legend.toolbarLead}
           toolbarLeadKey={legend.toolbarLeadKey}
           measureToolbarLead={legend.measureToolbarLead}
-          toolbarTrail={headerActions}
+          toolbarTrail={trail}
           toolbarSubrow={legend.toolbarSubrow}
-        />
+        />}
       </div>
     </div>
   );
 }
 
+function TabSurface({ layoutTab, ...props }: MarketChartSurfaceProps & { layoutTab: LayoutTab }) {
+  const library = useLayoutLibrary(layoutTab.spec.layoutId ?? null, layoutTab.select, layoutTab.spec, props.symbol);
+  return <MarketChartSurfaceInner {...props} library={library} layoutTab={layoutTab} />;
+}
+
 export function MarketChartSurface(props: MarketChartSurfaceProps): React.ReactElement {
   return (
     <MarketDataWSProvider>
-      <MarketChartSurfaceInner {...props} />
+      {props.layoutTab ? <TabSurface {...props} layoutTab={props.layoutTab} /> : <MarketChartSurfaceInner {...props} />}
     </MarketDataWSProvider>
   );
 }

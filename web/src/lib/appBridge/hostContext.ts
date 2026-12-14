@@ -7,6 +7,7 @@ const THEME_VARS = [
   '--color-border-muted', '--color-border-default',
   '--color-text-primary', '--color-text-secondary', '--color-text-tertiary', '--color-text-muted',
   '--color-accent-primary', '--color-up', '--color-down', '--color-up-soft', '--color-down-soft',
+  '--color-chart-1', '--color-focus-ring',
   '--color-success', '--color-warning', '--color-loss',
   '--font-ui', '--font-content', '--font-mono',
 ];

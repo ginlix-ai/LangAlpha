@@ -33,7 +33,11 @@ import type { SnapshotData } from '@/types/market';
 
 /** The canonical quote row: the snapshot endpoints' wire row, with its tier
  *  narrowed once here so a reader never meets an undeclared tier string. */
-export type QuoteRow = SnapshotData;
+export type QuoteRow = SnapshotData & {
+  requestedAt?: number;
+  snapshotPrice?: number | null;
+  liveTrade?: { timestamp: number; receivedAt?: number; price: number; high?: number; low?: number };
+};
 
 /** Coalescing window. Kept short so the first paint isn't visibly delayed while
  *  still wide enough for co-mounted widgets to batch into one request. */
@@ -118,12 +122,20 @@ export class QuoteBatcher {
 
     const byKey = new Map<string, QuoteRow>();
     try {
+      const requestedAt = Date.now();
       const resp = await fetchSnapshotBatch(isIndex ? 'indexes' : 'stocks', keys);
       const list = resp?.snapshots || resp?.results || resp?.data || [];
       if (Array.isArray(list)) {
         for (const wire of list) {
           if (wire && wire.symbol != null) {
             const row: QuoteRow = { ...wire, tier: asQuoteTier(wire.tier) };
+            if (row.as_of) {
+              row.snapshotPrice = row.price;
+              const key = quoteKey(String(row.symbol), isIndex);
+              const previous = this.queryClient.getQueryData<QuoteRow>(queryKeys.quote.detail(key));
+              // Re-reading the same print does not make it newer than a corrected candle.
+              row.requestedAt = previous?.as_of === row.as_of ? previous.requestedAt ?? requestedAt : requestedAt;
+            }
             for (const spelling of snapshotRowSpellings(row)) {
               byKey.set(quoteKey(String(spelling), isIndex), row);
             }

@@ -11,6 +11,7 @@ import { inAppPath } from '@/lib/inAppPath';
 export interface MarketViewRoute {
   symbol: string;
   timeframe?: string;
+  layoutId?: string;
   /** The workspace whose chat should continue beside the chart. Naming one
    *  also selects the workspace scope. */
   workspaceId?: string | null;
@@ -49,10 +50,11 @@ const PARAM = {
 /** Every param the route owns, for a reader that clears them once consumed. */
 export const MARKET_VIEW_ROUTE_PARAMS: readonly string[] = Object.values(PARAM);
 
-export function buildMarketViewUrl({ symbol, timeframe, workspaceId, threadId, returnTo, commentId }: MarketViewRoute): string {
+export function buildMarketViewUrl({ symbol, timeframe, layoutId, workspaceId, threadId, returnTo, commentId }: MarketViewRoute): string {
   const sp = new URLSearchParams();
   sp.set(PARAM.symbol, symbol);
-  if (timeframe) sp.set(PARAM.timeframe, timeframe);
+  if (layoutId && !commentId) sp.set('layout', layoutId);
+  else if (timeframe) sp.set(PARAM.timeframe, timeframe);
   if (workspaceId) sp.set(PARAM.workspaceId, workspaceId);
   if (threadId && threadId !== DEFAULT_MARKET_THREAD) sp.set(PARAM.threadId, threadId);
   if (returnTo) sp.set(PARAM.returnTo, returnTo);

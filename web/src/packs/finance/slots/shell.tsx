@@ -21,6 +21,11 @@ function useFinanceGates(): PackGates {
 }
 
 const shell: ShellPart = {
+  feedEvents: {
+    'finance.layout_capture': event => {
+      window.dispatchEvent(new CustomEvent('finance.layout_capture', { detail: event }));
+    },
+  },
   routes: [
     {
       section: 'dashboard',

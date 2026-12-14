@@ -778,12 +778,44 @@ describe('MarketChatPanel', () => {
 
     expect(h.handleSendMessage).toHaveBeenCalledTimes(1);
     const contexts = h.handleSendMessage.mock.calls[0][1] as Array<Record<string, unknown>>;
-    // Chart-annotation skill is always injected; the typed skill rides alongside.
+    // A typed skill rides alongside the single chart's guide.
     expect(contexts).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'skills', name: 'chart-annotation' }),
       expect.objectContaining({ type: 'skills', name: 'deep-research' }),
       expect.objectContaining({ type: 'directive' }),
     ]));
+  });
+
+  it('does not claim the single chart is visible while a layout is unavailable', () => {
+    renderPanel({ readLayout: () => null });
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    const [skill] = h.handleSendMessage.mock.calls[0][1];
+    expect(skill.name).toBe('chart-layout');
+    expect(skill.instruction).toBeUndefined();
+  });
+
+  it('reads the current visible layout at send time', () => {
+    let through = '2026-01-10';
+    renderPanel({ readLayout: () => JSON.stringify({ through, benchmark: 'SMH' }) });
+    through = '2026-02-20';
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    const [skill] = h.handleSendMessage.mock.calls[0][1];
+    expect(skill.name).toBe('chart-layout');
+    expect(skill.instruction).toContain('2026-02-20');
+    expect(skill.instruction).toContain('SMH');
+    expect(skill.instruction).toContain('Live inspection unavailable');
+  });
+
+  it('keeps an explicitly requested annotation beside a layout without repeating the layout skill', () => {
+    renderPanel({ readLayout: () => '{"id":"pattern-explorer"}' });
+    (ci.props!.onSend as OnSend)(composed('Review the layout and mark support on the single chart', [
+      { type: 'skill', name: 'chart-layout', skillName: 'chart-layout' },
+      { type: 'skill', name: 'chart-annotation', skillName: 'chart-annotation' },
+    ]));
+    expect(h.handleSendMessage.mock.calls[0][1]).toEqual([
+      { type: 'skills', name: 'chart-layout', instruction: expect.stringContaining('pattern-explorer') },
+      { type: 'skills', name: 'chart-annotation' },
+    ]);
   });
 
   it('does not double-inject chart-annotation when typed explicitly', () => {

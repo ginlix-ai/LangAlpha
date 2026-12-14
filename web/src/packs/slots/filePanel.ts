@@ -175,6 +175,8 @@ export interface PackTabView<A extends object = object> {
   pans?: true;
   /** The page that shows an ask whole, where a phone has no tab strip and from the tab itself. */
   page?(ask: A, from: PagePlace): string | null;
+  /** Open an app link beside the conversation. The first match in pack registration order wins. */
+  askFromRoute?(route: string): A | null;
   /** On a share: what an ask opens there, and the key of what a signed-out reader is told instead; without it a share opens none. */
   share?: { ask(ask: A): A; signedOut?: string };
 }

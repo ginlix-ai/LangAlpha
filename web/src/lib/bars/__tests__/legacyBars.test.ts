@@ -135,3 +135,16 @@ describe('fetchStockData — metadata passthrough', () => {
     expect(noBars.error).toBeTruthy();
   });
 });
+
+it('keeps the crypto trading day separately from the New York display time', async () => {
+  const time = Date.UTC(2026, 11, 9);
+  apiMock.get.mockResolvedValueOnce({ data: { timezone: 'UTC', data: [{ ...bar, time }] } });
+  const result = await fetchStockData('BTC-USD', '1day', undefined, undefined);
+  expect(result.data[0]).toMatchObject({ time: Date.UTC(2026, 11, 8, 19) / 1000, tradeDay: time / 1000 });
+});
+
+it('retains the replacement revision and basis on an empty delta', async () => {
+  apiMock.get.mockResolvedValueOnce({ data: { data: [], cache: { revision: 3, watermark: 0 }, price_treatment: 'raw' } });
+  const result = await fetchStockData('AAPL', '1day', undefined, undefined);
+  expect(result).toMatchObject({ data: [], meta: { revision: 3, priceTreatment: 'raw', watermark: null } });
+});

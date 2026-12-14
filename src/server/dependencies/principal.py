@@ -447,6 +447,17 @@ ComputerRemovePrincipal = Annotated[
     Principal, Depends(require_scopes("computer:write", own_computer=False, gated=True))
 ]
 
+
+async def _personal_agent_user(
+    principal: Principal = Depends(require_scopes("agent:read", "agent:run")),
+) -> str:
+    """Account access for a session or the user's own computer."""
+    if not principal.unlimited and principal.computer_id is None:
+        raise forbidden("Sign in or use one of your own computers")
+    return principal.user_id
+
+
+PersonalAgentUserId = Annotated[str, Depends(_personal_agent_user)]
 ReadUserId = Annotated[str, Depends(_user_of(_READ))]
 RunUserId = Annotated[str, Depends(_user_of(_RUN))]
 WorkspaceWriteUserId = Annotated[str, Depends(_user_of(_WORKSPACE_WRITE))]

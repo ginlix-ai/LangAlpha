@@ -8,7 +8,7 @@ import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { ThemeProvider } from '@/contexts/ThemeContext';
-import { initI18n } from '@/i18n';
+import i18n, { initI18n } from '@/i18n';
 import { applyCardStyle } from '@/lib/cardStyle';
 import '@/index.css';
 
@@ -28,6 +28,12 @@ async function boot(): Promise<void> {
   document.cookie = `locale=${payload.locale}; path=/`;
   document.body.style.margin = '0';
   await Promise.all([initI18n(), loadFonts()]);
+  if (payload.layout) {
+    const copy = payload.locale === 'zh-CN'
+      ? await import('@/packs/finance/locales/marketView/zh-CN.json')
+      : await import('@/packs/finance/locales/marketView/en-US.json');
+    i18n.addResourceBundle(payload.locale, 'marketView', copy.default);
+  }
   // No refetching: a snapshot is one frame of one answer.
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: Infinity } },

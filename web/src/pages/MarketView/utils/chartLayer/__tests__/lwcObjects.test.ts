@@ -4,6 +4,7 @@ import type { IChartApi } from 'lightweight-charts';
 import {
   beginPass,
   emptyLayerObjects,
+  paneTitles,
   reconcileFills,
   reconcileFuture,
   reconcilePriceLines,
@@ -137,6 +138,19 @@ describe('reconcileSeries panes', () => {
   });
   const colors = { neutral: '#44f', muted: '#888' };
 
+  it('opens, identifies and removes the first layer pane when RSI is hidden', () => {
+    const { chart, raw, panes, series } = fakeChart();
+    panes.pop();
+    const live = emptyLayerObjects();
+    const plan = planWithHeight(0.2);
+    beginPass(live, chart);
+    reconcileSeries(chart, live, plan, colors);
+    expect(series[0].pane).toBe(1);
+    expect(paneTitles(chart, live, plan, null)).toEqual(['Price', 'Osc']);
+    removeLayerObjects(live);
+    expect(raw.removePane).toHaveBeenCalledWith(1);
+  });
+
   it('re-sizes a kept pane only when the layer changes its height', () => {
     const { chart, panes } = fakeChart();
     const live = emptyLayerObjects();
@@ -153,6 +167,22 @@ describe('reconcileSeries panes', () => {
     expect(pane.setStretchFactor).toHaveBeenCalledTimes(2);
     // 0.4 of the chart against the two other panes' stretch of 1 each.
     expect(pane.setStretchFactor).toHaveBeenLastCalledWith((0.4 / 0.6) * 2);
+  });
+
+  it('refits an existing layer when the built-in RSI pane is removed and restored', () => {
+    const { chart, panes } = fakeChart();
+    const live = emptyLayerObjects();
+    const plan = planWithHeight(0.2);
+    beginPass(live, chart);
+    reconcileSeries(chart, live, plan, colors);
+    const layer = panes[2];
+    const [rsi] = panes.splice(1, 1);
+    vi.spyOn(layer, 'paneIndex').mockImplementation(() => panes.indexOf(layer));
+    reconcileSeries(chart, live, plan, colors);
+    expect(layer.getStretchFactor()).toBeCloseTo(0.25);
+    panes.splice(1, 0, rsi);
+    reconcileSeries(chart, live, plan, colors);
+    expect(layer.getStretchFactor()).toBeCloseTo(0.5);
   });
 
   it('keeps a layer pane while its only series is replaced by one of another type', () => {

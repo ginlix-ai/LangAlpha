@@ -7,13 +7,14 @@ import { desktop } from '@/lib/desktop';
 import { opensShareLinksInPanel } from '@/lib/shareLinkOpen';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { collectRecentWritePaths, collectWriteLog } from '../../utils/fileRefResolver';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { commentTargetKind } from '../artifactComments/commentTargets';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
 import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
 import { targetKindName, type ChatTabSpec, type PackTarget, type TabKindName, type ToolTabSpec, type UnsequencedTarget } from '../filePanel/types';
-import { packTabView } from '../filePanel/tabViews';
+import { packTabView, tabForRoute } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
@@ -579,14 +580,18 @@ export function useRightPanel({
   // behind; each runs this cleanup.
   useEffect(() => () => { shareLinkClickRef.current += 1; }, [isActive, workspaceId]);
 
-  // A Drive page link the agent wrote opens beside the chat as its path
-  // would, in a Drive tab at the place it names; any other page is left to
-  // the link.
+  // Packs can open their own app links beside the thread on desktop.
+  const offered = useServerPacks();
   const handleOpenAppRoute = useCallback((route: string): boolean => {
+    const target = !isMobile && tabForRoute(route, offered);
+    if (target) {
+      landInFilePanel(target);
+      return true;
+    }
     const loc = driveRouteLocation(route);
     if (loc) openInPanel({ kind: 'drive', loc });
     return loc !== null;
-  }, [openInPanel]);
+  }, [isMobile, offered, landInFilePanel, openInPanel]);
 
   // Whether the reader has a Drive, and how a thread opens, are the view's to add (ChatView).
   const linkActions = useMemo<Omit<LinkActions, 'drive' | 'openThread' | 'threads'>>(

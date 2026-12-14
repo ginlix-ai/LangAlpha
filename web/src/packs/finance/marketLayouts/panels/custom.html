@@ -1,0 +1,320 @@
+<style>
+  /* A wrapping hover label resizes the canvas and replaces the target mid-click. */
+  header h2, header .legend, #filter-error { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  header h2, header .legend { display:block }
+  #filter-error { color:var(--orange) }
+  #filter-error:not([hidden]) + .legend { display:none }
+  header h2 { flex-shrink:0; max-width:55% }
+  header h2:has(+ #filter-error[hidden] + .legend:empty) { max-width:100% }
+  #surface { position:relative; flex:1; min-height:0; overflow:hidden }
+  #custom-plot, #targets { position:absolute; inset:0; width:100%; height:100% }
+  #targets button { position:absolute }
+  @media (pointer:coarse) {
+    #targets .tap-target::after { content:''; position:absolute; inset:var(--tap-inset) }
+  }
+  #targets button:is(:hover,:focus-visible,[aria-pressed=true]) { outline:1px solid var(--blue); outline-offset:-1px }
+  #problem { position:absolute; inset:0; overflow:auto; background:var(--color-bg-card); color:var(--orange); overflow-wrap:anywhere }
+</style>
+<header><h2></h2><span id="filter-error" role="status" hidden></span><span class="legend"></span></header>
+<div id="surface">
+  <canvas id="custom-plot"></canvas><div id="targets"></div>
+  <div id="problem" role="status" hidden></div>
+</div>
+<script>
+  document.querySelector('h2').textContent = labels.title;
+  const legend = document.querySelector('.legend');
+  const surface = document.querySelector('#surface');
+  const plot = document.querySelector('#custom-plot');
+  const targets = document.querySelector('#targets');
+  const problem = document.querySelector('#problem');
+  const filterError = document.querySelector('#filter-error');
+  // Split the gaps between authored rectangles. Expand across first so the
+  // vertical pass also sees neighbors whose new touch areas meet diagonally.
+  function expandTargets(hits, buttons, width, height) {
+    const boxes = hits.map(({x,y,w,h}) => ({left:x, right:x+w, top:y, bottom:y+h}));
+    function expand(start, end, crossStart, crossEnd, limit) {
+      const original = boxes.map(box => ({...box}));
+      for (const box of boxes) {
+        const size = box[end] - box[start];
+        if (size >= 44) continue;
+        let lo = 0, hi = limit;
+        for (const other of original) {
+          if (other[crossEnd] <= box[crossStart] || other[crossStart] >= box[crossEnd]) continue;
+          if (other[end] <= box[start]) lo = Math.max(lo, (other[end] + box[start]) / 2);
+          if (other[start] >= box[end]) hi = Math.min(hi, (other[start] + box[end]) / 2);
+        }
+        const centered = box[start] - (44 - size) / 2;
+        const offset = Math.max(lo, Math.min(centered, hi - 44));
+        box[start] = Math.min(box[start], offset);
+        box[end] = Math.max(box[end], Math.min(hi, offset + 44));
+      }
+    }
+    expand('left', 'right', 'top', 'bottom', width);
+    expand('top', 'bottom', 'left', 'right', height);
+    boxes.forEach(({left,right,top,bottom}, i) => {
+      const {x,y,w,h} = hits[i];
+      const inset = [top - y, x + w - right, y + h - bottom, left - x];
+      buttons[i].style.setProperty('--tap-inset', inset.join('px ') + 'px');
+    });
+  }
+  // Only bitmap pixels and checked hit regions leave the disposable worker.
+  // No authored markup is mounted and the worker has no document.
+  const source = `
+    self.onmessage = ({data}) => {
+      const {bars, width, height, symbol, locale, dark, state} = data;
+      const canvas = new OffscreenCanvas(width * 2, height * 2);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(2,2);
+      const hits = [];
+      const hit = area => { if (hits.length < 300) hits.push(area); };
+      function render() {
+        ${context.program}
+      }
+      try {
+        render();
+        const image = canvas.transferToImageBitmap();
+        // A small view can reference a large buffer shared by all 300 hits.
+        // Limit binary data per key, never the filter passed back to the panel.
+        const encoded = new Map();
+        let bytesLeft;
+        // JSON alone drops undefined fields and turns nonfinite numbers into null.
+        // Encode record fields in the worker so a redraw can identify the action.
+        function describe(value, seen) {
+          if (value === null || typeof value !== 'object') {
+            return [typeof value, Object.is(value, -0) ? '-0' : String(value)];
+          }
+          if (seen.has(value)) return ['ref', seen.get(value)];
+          seen.set(value, seen.size);
+          if (value instanceof Date) return ['date', String(value.getTime())];
+          if (value instanceof RegExp) return ['regexp', value.source, value.flags];
+          if (value instanceof ArrayBuffer) {
+            bytesLeft -= value.byteLength;
+            if (bytesLeft < 0) throw Error('Opaque filter');
+            if (!encoded.has(value)) encoded.set(value, btoa(String.fromCharCode(...new Uint8Array(value))));
+            return ['bytes', value.resizable, value.maxByteLength, encoded.get(value)];
+          }
+          if (ArrayBuffer.isView(value)) {
+            return [value.constructor.name, value.byteOffset, value.byteLength, describe(value.buffer, seen)];
+          }
+          if (value instanceof Map) {
+            return ['map', Array.from(value, ([k, v]) => [describe(k, seen), describe(v, seen)])];
+          }
+          if (value instanceof Set) return ['set', Array.from(value, item => describe(item, seen))];
+          const array = Array.isArray(value);
+          if (!array && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+            throw Error('Opaque filter');
+          }
+          // The panel can read the filter's enumeration order from state.
+          const fields = Object.keys(value).map(k => [k, describe(value[k], seen)]);
+          return [array ? value.length : null, fields];
+        }
+        // Key the values the frame will receive. Getters and custom iterators
+        // can expose a different value before structured cloning.
+        const actions = structuredClone(hits);
+        const keys = actions.map(({ value }) => {
+          if (value === undefined) return;
+          bytesLeft = 4096;
+          try { return JSON.stringify(describe(value, new Map())); } catch { return; }
+        });
+        postMessage({image, hits: actions, keys}, [image]);
+      } catch (error) { postMessage({error:String(error)}); }
+    };`;
+  let nextKey = 0;
+  let state = null;
+  let selected = null;
+  let pendingSelection = null;
+  let pendingFilter = null;
+  function rejectFilter(message) {
+    pendingFilter = null;
+    filterError.textContent = filterError.title = String(message).slice(0,200);
+    filterError.hidden = false;
+    // Redraw the last working filter against the current size and bars.
+    return draw();
+  }
+  function requestSelection({start, end}) {
+    return new Promise(resolve => {
+      pendingSelection = resolve;
+      select(start, end, pendingFilter ? JSON.stringify(context.bars[last]) : undefined);
+    });
+  }
+  // A backfill can shift the same dates to different row indices.
+  const rangeKey = (start, end) => date(start) + ':' + date(end);
+  function markSelection(buttons) {
+    // A replay may only know the dates. Never guess between filters.
+    const sameRange = selected?.range && buttons.filter(b => b.dataset.focus === 'range:' + selected.range + ':');
+    const applied = sameRange ? (sameRange.length === 1 && sameRange[0])
+      : selected && matchChoice(buttons, selected.key, selected.title);
+    for (const b of buttons) b.setAttribute('aria-pressed', b === applied);
+  }
+  let cancel;
+  let pendingHead = false;
+  let interactive = false;
+  function draw(keepHits = false) {
+    // While the host checks a staged render, queue redraws behind its reply.
+    if (pendingSelection && pendingFilter) {
+      pendingHead = true;
+      return;
+    }
+    // A tick doesn't invalidate the last painted targets. Geometry, filter
+    // and history changes do. Capture always waits for the new pixels.
+    if (!keepHits) interactive = false;
+    pendingHead = false;
+    cancel?.();
+    root.dataset.ready = 'false';
+    legend.textContent = '';
+    const width = surface.clientWidth, height = surface.clientHeight;
+    if (!width || !height) return targets.replaceChildren();
+    const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    const budget = pendingFilter ? pendingFilter.deadline - performance.now() : context.renderMs;
+    const timer = setTimeout(() => fail(labels.panelTimeout), budget);
+    cancel = () => {
+      clearTimeout(timer);
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      cancel = null;
+    };
+    function fail(message) {
+      cancel?.();
+      if (pendingFilter) return rejectFilter(message);
+      interactive = false;
+      filterError.hidden = true;
+      replaceChoices(targets, []);
+      problem.hidden = false;
+      problem.textContent = String(message).slice(0,200);
+      root.dataset.error = problem.textContent;
+      if (pendingHead) return draw();
+      root.dataset.ready = 'true';
+      window.dispatchEvent(new Event('panelpaint'));
+    }
+    worker.onerror = event => fail(event.message || labels.panelFailed);
+    worker.onmessage = async ({data}) => {
+      cancel();
+      try {
+        if (!(data?.image instanceof ImageBitmap) || !Array.isArray(data.hits)) {
+          return fail(data?.error || labels.panelResult);
+        }
+        const hits = data.hits.slice(0,300);
+        const buttons = [];
+        const visible = [];
+        for (const [index, area] of hits.entries()) {
+          const {label, start, end, value} = area;
+          let {x, y, w, h} = area;
+          const title = typeof label === 'string' && label.trim().slice(0,160).trimEnd();
+          if (![x,y,w,h].every(Number.isFinite) || w <= 0 || h <= 0 || !title) {
+            return fail(labels.hitGeometry);
+          }
+          const range = start !== undefined || end !== undefined;
+          if (range && (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > last || end < start || end-start >= 126)) {
+            return fail(labels.hitDates);
+          }
+          // Clip keyboard and touch targets to the same pixels as the canvas.
+          // Keep the original call index for snapshot selection and filter keys.
+          w = Math.min(width, x + w) - Math.max(0, x);
+          h = Math.min(height, y + h) - Math.max(0, y);
+          if (w <= 0 || h <= 0) continue;
+          x = Math.max(0, x);
+          y = Math.max(0, y);
+          visible.push({x,y,w,h});
+          const button = document.createElement('button');
+          button.className = 'tap-target';
+          button.dataset.choice = String(index + 1);
+          button.style.cssText = 'left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px';
+          button.title = title;
+          button.setAttribute('aria-label', title);
+          if (range) button.dataset.range = rangeKey(start, end);
+          let filter = range ? '' : 'label:' + label;
+          if (value !== undefined) {
+            const key = data.keys?.[index];
+            filter = typeof key === 'string' ? key : 'opaque:' + nextKey++;
+          }
+          button.dataset.focus = (range ? 'range:' + button.dataset.range + ':' : '') + filter;
+          button.onmouseenter = button.onfocus = () => { legend.textContent = button.title; };
+          button.onmouseleave = button.onblur = () => { legend.textContent = ''; };
+          button.onclick = async () => {
+            if (!interactive || pendingSelection) return;
+            filterError.hidden = true;
+            const selection = range ? { start, end, key: button.dataset.focus, title, filter } : null;
+            if (value !== undefined) {
+              pendingFilter = { value, filter, selection, deadline: performance.now() + context.renderMs };
+              return draw();
+            }
+            if (selection && await requestSelection(selection)) {
+              selected = selection;
+              markSelection([...targets.children]);
+            }
+          };
+          buttons.push(button);
+        }
+        // Only a date request needs revalidation. A local filter can commit
+        // its completed render and pick up the queued quote below.
+        if (pendingFilter?.selection && pendingHead) {
+          if (performance.now() >= pendingFilter.deadline) return fail(labels.panelTimeout);
+          return draw();
+        }
+        if (matchMedia('(pointer:coarse)').matches) expandTargets(visible, buttons, width, height);
+        // A combined action needs both valid pixels and accepted dates.
+        const selection = pendingFilter?.selection;
+        if (selection && !await requestSelection(selection)) return rejectFilter(labels.dataChanged);
+        plot.width = width * 2; plot.height = height * 2;
+        plot.getContext('2d').drawImage(data.image, 0, 0);
+        if (pendingFilter) {
+          state = pendingFilter.value;
+          // A plain range stays selected across local filter changes.
+          if (selection) selected = selection;
+          else if (selected?.filter && selected.filter !== pendingFilter.filter) selected = null;
+          pendingFilter = null;
+        }
+        markSelection(buttons);
+        replaceChoices(targets, buttons);
+        interactive = true;
+        delete root.dataset.error;
+        problem.hidden = true;
+        if (pendingHead) return draw(!selection);
+        root.dataset.ready = 'true';
+        window.dispatchEvent(new Event('panelpaint'));
+      } catch (error) { fail(error); }
+      finally { if (data?.image instanceof ImageBitmap) data.image.close(); }
+    };
+    worker.postMessage({width, height, state: pendingFilter ? pendingFilter.value : state,
+      bars:context.bars, symbol:context.symbol, locale:root.lang, dark:theme.mode === 'dark'});
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== parent) return;
+    const {type, start, end} = event.data ?? {};
+    if (type === 'market:selection' && pendingSelection) {
+      pendingSelection(event.data.accepted);
+      pendingSelection = null;
+      return;
+    }
+    if (type === 'market:locale' && event.data.locale !== root.lang) {
+      root.lang = event.data.locale;
+      Object.assign(labels, event.data.labels);
+      return draw();
+    }
+    if (type === 'market:history' && event.data.version > version) {
+      version = event.data.version;
+      context.bars = event.data.bars;
+      rows.length = 0;
+      for (const bar of context.bars) rows.push([bar.date, bar.close]);
+      last = rows.length - 1;
+      // Don't replay the click against different rows. If the host already
+      // has the request, its version check decides whether it was accepted.
+      if (pendingFilter && !pendingSelection) return rejectFilter(labels.dataChanged);
+      return draw();
+    }
+    if (type !== 'market:reset' && type !== 'market:restore') return;
+    selected = type === 'market:reset' ? null : { range: rangeKey(start, end) };
+    markSelection([...targets.children]);
+    if (pendingFilter?.selection && !pendingSelection) {
+      pendingFilter = null;
+      draw();
+    }
+  });
+  window.addEventListener('themechange', () => draw());
+  window.addEventListener('headchange', () => {
+    if (cancel) pendingHead = true;
+    else draw(true);
+  });
+  new ResizeObserver(() => draw()).observe(surface);
+</script>

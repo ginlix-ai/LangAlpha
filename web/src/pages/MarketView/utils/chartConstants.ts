@@ -25,7 +25,7 @@ export {
 } from '@/lib/bars/chartConstants';
 export type { IntervalConfig } from '@/lib/bars/chartConstants';
 export { FOREIGN_EXCHANGES, isUSEquity } from '@/lib/bars/exchanges';
-import { createThemeResolver } from '@/lib/themeTokens';
+import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import { getExtendedHoursType, usTradeDateOfChartSec } from '@/lib/bars/marketSession';
 import type { ExtendedHoursType } from '@/lib/bars/marketSession';
 
@@ -44,6 +44,8 @@ export interface ChartThemeColors {
   extVolumeUp: string;
   extVolumeDown: string;
   watermark: string;
+  profileBand: string;
+  profilePeak: string;
   rsiLine: string;
   rsiTop: string;
   rsiBottom: string;
@@ -91,6 +93,8 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
+    profileBand: '--color-chart-1',
+    profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
     rsiTop: 'rgba(233,149,74,0.2)',
     rsiBottom: 'rgba(233,149,74,0.02)',
@@ -113,6 +117,8 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
+    profileBand: '--color-chart-1',
+    profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
     rsiTop: 'rgba(208,125,51,0.2)',
     rsiBottom: 'rgba(208,125,51,0.02)',
@@ -139,6 +145,8 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
+    profileBand: '#3987E5',
+    profilePeak: '#D55181',
     rsiLine: '#E9954A',
     rsiTop: 'rgba(233,149,74,0.2)',
     rsiBottom: 'rgba(233,149,74,0.02)',
@@ -161,6 +169,8 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
+    profileBand: '#2A78D6',
+    profilePeak: '#E87BA4',
     rsiLine: '#D07D33',
     rsiTop: 'rgba(208,125,51,0.2)',
     rsiBottom: 'rgba(208,125,51,0.02)',
@@ -177,6 +187,14 @@ const resolveChartTheme = createThemeResolver(CHART_SOURCES, CHART_THEME);
 
 export function getChartTheme(theme: 'dark' | 'light'): ChartThemeColors {
   return resolveChartTheme(theme === 'light' ? 'light' : 'dark');
+}
+
+export function useChartTheme(theme: 'dark' | 'light'): ChartThemeColors {
+  return useThemeTokens(resolveChartTheme, theme);
+}
+
+export function candleStyle({ upColor, downColor }: ChartThemeColors) {
+  return { upColor, downColor, borderVisible: false, wickUpColor: upColor, wickDownColor: downColor };
 }
 
 // Intervals shown as direct buttons in the toolbar

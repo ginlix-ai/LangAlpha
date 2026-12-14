@@ -96,6 +96,7 @@
 }
 
 .indicator-item {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -106,11 +107,25 @@
   white-space: nowrap;
 }
 
+@media (pointer: coarse) {
+  /* Wrapped readouts share a 2px gap. The inline toolbar has 28px
+     controls and a 4px gap before its second row. */
+  .chart-subrow-readouts .indicator-item { min-height: 42px; }
+  .toolbar-item--values .indicator-item { --tap-target-h: 32px; }
+}
+
 .indicator-color {
+  background: currentColor;
   width: 8px;
   height: 8px;
   border-radius: 2px;
+  display: grid;
+  place-content: center;
 }
+
+.indicator-color svg { visibility: hidden; color: var(--color-text-primary); }
+.indicator-item:is(:hover, :focus-visible) .indicator-color { background: transparent; }
+.indicator-item:is(:hover, :focus-visible) svg { visibility: visible; }
 
 /* The two groups keep their natural widths; when they cannot share the row
    the right one wraps beneath rather than over the left, which is the last
@@ -125,7 +140,8 @@
   --rule-ink: var(--color-shell-divider, var(--color-border-default));
   flex-shrink: 0;
   position: relative;
-  z-index: 10;
+  /* Open menus must receive taps above the chart legend and comment pins. */
+  z-index: 23;
 }
 
 .chart-tools-left {
@@ -428,6 +444,7 @@
 
 /* The menus' surface in the open card styles. */
 .toolbar-dropdown-panel {
+  --menu-row-gap: 10px;
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -440,7 +457,7 @@
   box-shadow: var(--cs-float-shadow, 0 8px 24px rgba(0, 0, 0, 0.25));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--menu-row-gap);
 }
 
 .toolbar-dropdown-panel--right {
@@ -457,6 +474,29 @@
 
 .dropdown-section .indicator-toggles-label {
   min-width: 48px;
+}
+
+.indicator-visibility {
+  /* Split the gap between the two rows, including when periods wrap. */
+  --tap-target-h: min(44px, calc(100% + var(--menu-row-gap)));
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.indicator-visibility[aria-pressed='false'] {
+  color: var(--color-text-tertiary);
+}
+
+.indicator-visibility:hover {
+  color: var(--color-text-primary);
+}
+
+.compact-menu-panel .indicator-toggles {
+  flex-wrap: wrap;
 }
 
 .dropdown-tool-grid {
@@ -514,7 +554,7 @@
    selection tools always stay inline; collapsed actionable items move into
    the overflow menu, which the component only renders from tier 2 on. */
 
-/* Tier 1: drop the read-only indicator values. */
+/* Tier 1: drop the indicator shortcuts. */
 .chart--c1 .toolbar-item--values { display: none; }
 
 /* Tier 2: collapse the scale / view buttons into the overflow menu + tighten. */
@@ -571,6 +611,18 @@
 }
 .compact-menu-view-grid { grid-template-columns: repeat(3, 1fr); }
 
+/* With a sidebar and chat open, the menu button can be closer to the
+   chart's left edge than the width of its popup. Anchor to the whole row. */
+@media (min-width: 768px) {
+  .chart--c5 .toolbar-dropdown.toolbar-item--menu { position: static; }
+  .chart--c5 .compact-menu-panel {
+    top: 100%;
+    right: 0;
+    width: min(296px, 100%);
+    min-width: 0;
+  }
+}
+
 /* Mobile: compact menu stretches under toolbar, tighter spacing */
 @media (max-width: 767px) {
   .toolbar-dropdown.toolbar-item--menu {
@@ -584,7 +636,7 @@
     min-width: 0;
     width: 100%;
     padding: 8px 12px;
-    gap: 6px;
+    --menu-row-gap: 6px;
     border-radius: var(--cs-radius-float, 0 0 8px 8px);
   }
   .compact-menu-panel .dropdown-tool-grid {
