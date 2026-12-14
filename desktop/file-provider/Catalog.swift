@@ -105,7 +105,7 @@ actor Catalog {
         var retry: Error?
         for (entry, path) in found {
             guard refreshed.count < 12 else { break }
-            guard let space = entry.space, try database().isDetached(entry.id) else { continue }
+            guard let space = entry.space, try database().node(entry.id)?.path != path else { continue }
             try Task.checkCancellation()
             do {
                 try await Self.followPath(space: space, path: path, id: entry.id) { parent in

@@ -28,6 +28,7 @@ create_retried = threading.Event()
 replaced = threading.Event()
 moved = threading.Event()
 located = threading.Event()
+recovered = threading.Event()
 renewed = threading.Event()
 used_new_token = threading.Event()
 
@@ -171,6 +172,8 @@ class Fixture(BaseHTTPRequestHandler):
                     dict(id="notes", path=NESTED, kind="file", size=1, sha256=tag(b"x"))
                 ]
             elif path == "archive" and query.get("parent_id") == ["archive"] and moved.is_set():
+                if located.is_set():
+                    recovered.set()
                 entries = [dict(entry("new+file.txt"), path="archive/new+file.txt")]
             elif not path:
                 entries = [entry(n) for n in FILES if not moved.is_set() or n != "new+file.txt"]
@@ -342,8 +345,15 @@ def main(app):
             else:
                 raise AssertionError("missed remote update")
             assert located.wait(10), "No lookup for the moved Drive file"
-            assert (drive / "archive/new+file.txt").read_bytes() == b"new"
-            assert not (drive / "new+file.txt").exists()
+            assert recovered.wait(10), "No archive listing before destination read"
+            # The request can precede publication of the working-set changes.
+            destination = drive / "archive/new+file.txt"
+            deadline = time.monotonic() + 10
+            while not destination.exists() or (drive / "new+file.txt").exists():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Finder did not publish the Drive move")
+                time.sleep(0.1)
+            assert destination.read_bytes() == b"new"
             lease = {**lease, "token": "renewed", "expires": lease["expires"] + 600}
             renewed.set()
             assert run("connect", lease) == "on" and Path(run("root")) == root
