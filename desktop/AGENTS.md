@@ -536,7 +536,11 @@ rotating through opened folders. Removing a folder cannot recall local copies.
 The extension stores metadata in a per-domain SQLite catalog. Directory
 updates and their journal entries commit together. The working set reads
 changes since a persisted sequence number, including deletions discovered
-between refreshes. A failed listing leaves that folder intact and does not
+between refreshes. When a Drive entry disappears from a folder, the extension
+checks up to 64 pending IDs in one space per refresh through `drive/locations`.
+It follows the returned paths to find moves into unopened folders. Only an
+explicit null confirms removal. Losing access to the space removes it immediately.
+A failed listing leaves that folder intact and does not
 prevent publishing confirmed removals elsewhere.
 
 Remote Control publishes status independently of its menu. Finder retires a

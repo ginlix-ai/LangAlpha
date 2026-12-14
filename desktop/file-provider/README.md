@@ -32,9 +32,11 @@ shared workspace disappear while personal files remain, even when a memory
 listing fails. It reads a nested filename starting with a combining mark.
 The standalone checks cover reopening the database, rolling back a failed
 listing, rejecting stale anchors and discarding a late file after cancellation.
-The smoke test edits memory,
-updates and creates Drive files, and checks a remote change and lease
-renewal. It forces a competing save at the server and checks the
+The smoke test edits memory and holds the file open while the server replaces it
+with a folder. It reads the new child before closing the original handle.
+It updates and creates Drive files, and checks a remote change and lease
+renewal. It moves a file into a folder Finder has never opened and checks that
+the extension looks up the stable ID and recovers the file at its new path. It forces a competing save at the server and checks the
 desktop failure flag, the local bytes and the remote version separately.
 Switching accounts must start a fresh domain without the unsynced edit.
 The test disconnects in its cleanup block. macOS may retain dated

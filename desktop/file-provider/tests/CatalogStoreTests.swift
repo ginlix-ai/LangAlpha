@@ -1,6 +1,17 @@
 import FileProvider
+import SQLite3
 
 private extension CatalogStore {
+    func expectFolderError(_ id: String, from anchor: NSFileProviderSyncAnchor,
+                           _ code: NSFileProviderError.Code) throws {
+        do {
+            _ = try changes(ID(id), from: anchor)
+            fatalError("Advanced a missing folder's anchor")
+        } catch let error as NSError {
+            precondition(error == failure(code))
+        }
+    }
+
     func replaceChildren(of folder: Node, with children: [Node]) throws {
         let applied = try replaceChildren(of: folder, with: children, since: requestStart())
         precondition(applied)
@@ -23,6 +34,7 @@ struct CatalogStoreTests {
         let nested = try entry(original, "nested", id: "d4")
         var leaf = try entry(nested, "leaf", id: "x5")
         leaf.version = "v1"
+        let folderAnchor: NSFileProviderSyncAnchor
         let pending: NSFileProviderSyncAnchor
         do {
             let store = try CatalogStore(url: url)
@@ -33,12 +45,24 @@ struct CatalogStoreTests {
             try store.replaceChildren(of: original, with: [nested])
             try store.replaceChildren(of: nested, with: [leaf])
             try store.replaceChildren(of: b, with: [])
+            // An unobserved move can make a cached ancestor appear below its child.
+            let ancestor = try entry(original, "A", id: "a1")
+            let beforeCycle = try store.anchor()
+            do {
+                try store.replaceChildren(of: original, with: [ancestor])
+                fatalError("accepted a folder cycle")
+            } catch is CatalogStore.FolderCycle { }
+            let afterCycle = try store.anchor()
+            let unchanged = try store.node(leaf.id)
+            precondition(beforeCycle == afterCycle && unchanged == leaf)
+
             // B refreshed before the move, while A's listing was outstanding.
             // A is last in this rotation. B still needs a turn after detachment.
             let held = try store.requestStart()
             for id in try store.refreshQueue() where id != a.id { try store.rotate(id) }
             try store.replaceChildren(of: b, with: [])
             let anchor = try store.anchor()
+            folderAnchor = anchor
             let accepted = try store.replaceChildren(of: a, with: [], since: held)
             precondition(accepted)
             let source = try store.changes(ID(a.id), from: anchor)
@@ -50,12 +74,15 @@ struct CatalogStoreTests {
 
         // The extension can restart between the source and destination.
         let store = try CatalogStore(url: url)
+        try store.expectFolderError(original.id, from: folderAnchor, .serverUnreachable)
         let namesake = try entry(b, "folder", id: "other")
         try store.replaceChildren(of: b, with: [namesake, moved])
+        let resumed = try store.changes(ID(original.id), from: folderAnchor)
+        precondition(resumed.0.map(\.node.id) == [nested.id] && resumed.1.isEmpty)
         let wrongChildren = try store.items(ID(namesake.id))
         precondition(wrongChildren.isEmpty)
         let delta = try store.changes(.workingSet, from: pending)
-        let document = try store.changes(ID(leaf.id), from: pending, document: true)
+        let document = try store.changes(ID(leaf.id), from: pending)
         precondition(document.0.map(\.node.id) == [leaf.id] && document.1.isEmpty)
         let cached = try store.node(leaf.id)
         let queue = try store.refreshQueue()
@@ -80,6 +107,9 @@ struct CatalogStoreTests {
         let waiting = try store.changes(.workingSet, from: delta.2)
         precondition(waiting.1.isEmpty)
         try store.replaceChildren(of: .drive, with: [])
+        try store.expectFolderError(original.id, from: waiting.2, .noSuchItem)
+        let revokedFile = try store.changes(ID(leaf.id), from: waiting.2)
+        precondition(revokedFile.1 == [ID(leaf.id)])
         let deleted = try store.changes(.workingSet, from: waiting.2)
         precondition(Set([original.id, nested.id, leaf.id]).isSubset(of: deleted.1.map(\.rawValue)))
         try store.replaceChildren(of: .drive, with: [space])
@@ -88,12 +118,17 @@ struct CatalogStoreTests {
         let revoked = try store.node(leaf.id)
         precondition(revoked == nil)
 
-        // The same ID after a full rotation must enumerate from scratch.
+        // Only a confirmed deletion can discard a detached subtree.
         try store.replaceChildren(of: moved, with: [try entry(moved, "nested", id: "d4")])
         try store.replaceChildren(of: b, with: [])
         let beforeExpiry = try store.anchor()
-        for id in try store.refreshQueue() { try store.rotate(id) }
+        try store.replaceChildren(of: space, with: [b])
         try store.replaceChildren(of: b, with: [])
+        try store.expectFolderError(moved.id, from: beforeExpiry, .serverUnreachable)
+        let pendingIDs = try store.pendingMoves().map(\.id)
+        precondition(Set(pendingIDs) == [moved.id, nested.id])
+        try store.confirmMissing(pendingIDs, since: store.requestStart())
+        try store.expectFolderError(moved.id, from: beforeExpiry, .noSuchItem)
         let expiredDelta = try store.changes(.workingSet, from: beforeExpiry)
         precondition(Set(expiredDelta.1.map(\.rawValue)) == [moved.id, nested.id])
         try store.replaceChildren(of: b, with: [moved])
@@ -110,8 +145,13 @@ struct CatalogStoreTests {
         try store.replaceChildren(of: b, with: [try entry(b, "nested", id: "d4")])
         let source = try store.changes(ID(b.id), from: beforePromotion)
         precondition(source.1 == [ID(moved.id)])
-        for id in try store.refreshQueue() { try store.rotate(id) }
-        try store.replaceChildren(of: b, with: [try entry(b, "nested", id: "d4")])
+        try store.replaceChildren(of: space, with: [b])
+        let promotedFolder = try entry(b, "nested", id: "d4")
+        try store.replaceChildren(of: promotedFolder, with: store.items(ID(promotedFolder.id)))
+        try store.replaceChildren(of: b, with: [promotedFolder])
+        let missing = try store.pendingMoves()
+        precondition(missing.map(\.id) == [moved.id])
+        try store.confirmMissing([moved.id], since: store.requestStart())
         let promoted = try store.node(file.id)
         let changes = try store.changes(.workingSet, from: beforePromotion)
         let remaining = try store.refreshQueue()
@@ -145,28 +185,138 @@ struct CatalogStoreTests {
         try store.replaceChildren(of: a, with: [])
         let source = try store.changes(ID(a.id), from: anchor)
         let pending = try store.changes(.workingSet, from: anchor)
-        let document = try store.changes(ID(x.id), from: anchor, document: true)
+        let document = try store.changes(ID(x.id), from: anchor)
         precondition(source.1 == [ID(x.id)] && pending.1.isEmpty && document.1.isEmpty)
+        do {
+            _ = try store.requireNode(x.id)
+            fatalError("Served a detached path")
+        } catch let error as NSError { precondition(error == failure(.serverUnreachable)) }
+        do {
+            _ = try store.reconciledSave(updated, replacing: x.id, refetch: false)
+            fatalError("Acknowledged a detached save")
+        } catch let error as NSError { precondition(error == failure(.serverUnreachable)) }
         var moved = updated
         moved.parent = b.id
         moved.path = "B/x"
         try store.replaceChildren(of: b, with: [moved])
         let found = try store.changes(.workingSet, from: pending.2)
-        let open = try store.changes(ID(x.id), from: document.2, document: true)
+        let open = try store.changes(ID(x.id), from: document.2)
         precondition(found.0.map(\.node) == [moved] && open.0.map(\.node) == [moved])
+        let reconciled = try store.reconciledSave(updated, replacing: x.id, refetch: false)
+        precondition(reconciled.0?.node == moved && !reconciled.1)
+        let staleMove = try store.requestStart()
+        try store.replaceChildren(of: b, with: [moved])
+        let accepted = try store.replaceChildren(of: a, with: [updated], since: staleMove)
+        let stillInB = try store.node(x.id)
+        precondition(!accepted && stillInB == moved)
+
+        let earlyA = try store.requestStart()
         try store.replaceChildren(of: b, with: [])
         let beforeExpiry = try store.anchor()
-        for id in try store.refreshQueue() { try store.rotate(id) }
+        try store.rotate(a.id) // A failed. Only its position in the queue changes.
+        try store.replaceChildren(of: space, with: [a, b])
         try store.replaceChildren(of: b, with: [])
-        let expired = try store.changes(ID(x.id), from: beforeExpiry, document: true)
+        let failed = try store.changes(.workingSet, from: beforeExpiry)
+        precondition(failed.1.isEmpty)
+        let applied = try store.replaceChildren(of: a, with: [], since: earlyA)
+        let early = try store.changes(.workingSet, from: beforeExpiry)
+        precondition(applied && early.1.isEmpty)
+        try store.replaceChildren(of: a, with: [])
+        // A rotation cannot see an unvisited destination. A late lookup
+        // from the previous move cannot resolve a subsequent one either.
+        let pendingIDs = try store.pendingMoves().map(\.id)
+        precondition(pendingIDs == [x.id])
+        let oldLookup = try store.requestStart()
+        try store.replaceChildren(of: a, with: [x])
+        try store.replaceChildren(of: a, with: [])
+        try store.confirmMissing(pendingIDs, since: oldLookup)
+        let waiting = try store.pendingMoves()
+        precondition(waiting == [x])
+        try store.confirmMissing(pendingIDs, since: store.requestStart())
+        let expired = try store.changes(ID(x.id), from: beforeExpiry)
         precondition(expired.1 == [ID(x.id)])
+        do {
+            _ = try store.requireNode(x.id)
+            fatalError("Served a removed entry")
+        } catch let error as NSError { precondition(error == failure(.noSuchItem)) }
+    }
+
+    private static func moveBatches(_ url: URL) throws {
+        let store = try CatalogStore(url: url)
+        let space = Node(id: "space-personal", parent: Node.drive.id, name: "Personal", path: "", space: "personal")
+        let files = (0..<65).map { i in
+            Node(id: "entry-personal-\(i)", parent: space.id, name: "\(i)", path: "\(i)",
+                 space: "personal", entryID: "\(i)", version: "v")
+        }
+        try store.replaceChildren(of: .root, with: [.drive])
+        try store.replaceChildren(of: .drive, with: [space])
+        try store.replaceChildren(of: space, with: files)
+        try store.replaceChildren(of: space, with: [])
+        try store.replaceChildren(of: space, with: [])
+        let first = try store.pendingMoves()
+        let start = try store.requestStart()
+        try store.confirmMissing(first.map(\.id), since: start)
+        let remaining = try store.pendingMoves()
+        precondition(first.count == 64 && remaining.count == 1)
+        precondition(Set((first + remaining).map(\.id)) == Set(files.map(\.id)))
+    }
+
+    private static func documentMigration(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        precondition(sqlite3_open(url.path, &db) == SQLITE_OK)
+        precondition(sqlite3_exec(db, """
+            CREATE TABLE identity(epoch TEXT PRIMARY KEY);
+            INSERT INTO identity VALUES('old');
+            CREATE TABLE journal(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, parent TEXT);
+            INSERT INTO journal(id,parent) VALUES('gone','folder');
+            """, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        let anchor = NSFileProviderSyncAnchor(Data("old:0".utf8))
+        let store = try CatalogStore(url: url)
+        try store.expectFolderError("gone", from: anchor, .syncAnchorExpired)
+        let migrated = try store.anchor()
+        let reopened = try CatalogStore(url: url).anchor()
+        precondition(migrated == reopened)
+
+        // Older catalogs can still contain a document under its path-only ID.
+        var memo = try Node.root.child("memo")
+        memo.version = "v1"
+        try store.replaceChildren(of: .root, with: [memo])
+        let opened = try store.anchor()
+        memo.version = nil
+        try store.replaceChildren(of: .root, with: [memo])
+        let delta = try store.changes(ID(memo.id), from: opened, wasDocument: true)
+        precondition(delta.0.map(\.node) == [memo] && delta.1.isEmpty)
+    }
+
+    private static func documentReplacement(_ url: URL) throws {
+        let store = try CatalogStore(url: url)
+        var memo = try Node.root.child("memo", document: true)
+        memo.version = "v1"
+        try store.replaceChildren(of: .root, with: [memo])
+        let opened = try store.anchor()
+        let folder = try Node.root.child("memo")
+        precondition(memo.path == folder.path && memo.id != folder.id)
+        try store.replaceChildren(of: .root, with: [folder])
+        let document = try store.changes(ID(memo.id), from: opened, wasDocument: true)
+        precondition(document.0.isEmpty && document.1 == [ID(memo.id)])
+        let replacement = try store.changes(.workingSet, from: opened)
+        precondition(replacement.0.map(\.node) == [folder] && replacement.1 == [ID(memo.id)])
+
+        try store.replaceChildren(of: .root, with: [memo])
+        let restored = try store.changes(.workingSet, from: replacement.2)
+        precondition(restored.0.map(\.node) == [memo] && restored.1 == [ID(folder.id)])
     }
 
     static func main() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
+        try documentMigration(dir.appendingPathComponent("legacy.sqlite"))
+        try documentReplacement(dir.appendingPathComponent("replacement.sqlite"))
         try folderMoves(dir.appendingPathComponent("moves.sqlite"))
         try fileMoves(dir.appendingPathComponent("files.sqlite"))
+        try moveBatches(dir.appendingPathComponent("batches.sqlite"))
         let url = dir.appendingPathComponent("test.sqlite")
         let folder = try Node.drive.child("team")
         var child = try folder.child("plan.txt")
@@ -215,6 +365,9 @@ struct CatalogStoreTests {
         let loaded = try reopened.node(child.id)
         precondition(loaded == child)
         try reopened.replaceChildren(of: .drive, with: [])
+        try reopened.expectFolderError(folder.id, from: anchor, .noSuchItem)
+        let deletedFile = try reopened.changes(ID(child.id), from: anchor)
+        precondition(deletedFile.1 == [ID(child.id)])
         let removed = try reopened.changes(.workingSet, from: anchor)
         precondition(removed.0.isEmpty && Set(removed.1.map(\.rawValue)) == [folder.id, child.id])
         let local = try reopened.changes(ID(Node.drive.id), from: anchor)

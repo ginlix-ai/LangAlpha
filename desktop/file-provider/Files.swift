@@ -183,6 +183,21 @@ struct Files {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    func locations(of entries: [Node]) async throws -> [String: String?] {
+        struct Locations: Decodable { let paths: [String: String?] }
+        let ids = entries.compactMap(\.entryID)
+        guard let space = entries.first?.space, entries.allSatisfy({ $0.space == space }),
+              ids.count == entries.count else { throw failure(.cannotSynchronize) }
+        do {
+            let result: Locations = try await get("drive/locations", ["space": space, "ids": ids.joined(separator: ",")])
+            guard Set(result.paths.keys) == Set(ids) else { throw failure(.serverUnreachable) }
+            return result.paths
+        } catch let error as NSError where error == failure(.noSuchItem) {
+            // A rolling deployment can route to a worker without this endpoint.
+            throw failure(.serverUnreachable)
+        }
+    }
+
     func children(of folder: Node) async throws -> [Node] {
         if folder.id == Node.drive.id {
             let listing: Spaces = try await get("drive/spaces")

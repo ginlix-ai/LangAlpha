@@ -3,6 +3,77 @@ import os
 
 @main
 struct FetchTests {
+    static func recoverFolderMove() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try CatalogStore(url: dir.appendingPathComponent("moves.sqlite"))
+        let space = Node(id: "space-personal", parent: Node.drive.id, name: "Personal", path: "", space: "personal")
+        func folder(_ parent: Node, _ name: String, _ id: String) throws -> Node {
+            var child = try parent.child(name)
+            child.id = "entry-personal-" + id
+            child.entryID = id
+            return child
+        }
+        func apply(_ parent: Node, _ children: [Node]) throws {
+            let applied = try store.replaceChildren(of: parent, with: children, since: store.requestStart())
+            precondition(applied)
+        }
+        let old = try folder(space, "A", "old")
+        let d = try folder(old, "D", "d")
+        let leaf = try folder(d, "leaf", "leaf")
+        try apply(.root, [.drive])
+        try apply(.drive, [space])
+        try apply(space, [old])
+        try apply(old, [d])
+        try apply(d, [leaf])
+
+        // D is now under a replacement A. The original A moved inside D.
+        let replacement = try folder(space, "A", "new")
+        let moved = try folder(replacement, "D", "d")
+        let inside = try folder(moved, "A", "old")
+        let anchor = try store.anchor()
+        var requests: [String] = []
+        do {
+            try apply(d, [leaf, inside])
+            fatalError("Accepted a cycle")
+        } catch is CatalogStore.FolderCycle {
+            try await Catalog.recoverAncestry(of: d) { id in
+                requests.append(id)
+                switch id {
+                case space.id: try apply(space, [replacement])
+                case replacement.id: try apply(replacement, [moved])
+                case d.id: try apply(moved, [leaf, inside])
+                default: fatalError("Unexpected folder")
+                }
+                return try store.items(ID(id))
+            }
+        }
+        let changes = try store.changes(.workingSet, from: anchor)
+        let restored = try store.node(leaf.id)
+        precondition(requests == [space.id, replacement.id, d.id])
+        precondition(changes.1.isEmpty && restored == leaf)
+        precondition(changes.0.contains { $0.node == inside } && changes.0.contains { $0.node == moved })
+
+        // Never follow a namesake D or recurse on a second cycle.
+        let other = try folder(replacement, "D", "other")
+        for candidate in [other, moved] {
+            requests.removeAll()
+            do {
+                try await Catalog.recoverAncestry(of: d) { id in
+                    requests.append(id)
+                    if id == space.id { return [replacement] }
+                    if id == replacement.id { return [candidate] }
+                    throw CatalogStore.FolderCycle()
+                }
+                fatalError("Unexpected recovery")
+            } catch let error as NSError {
+                precondition(error == failure(.serverUnreachable))
+            }
+            let expected = [space.id, replacement.id] + (candidate.id == d.id ? [d.id] : [])
+            precondition(requests == expected)
+        }
+    }
+
     static func wait(until ready: () -> Bool) async throws {
         for _ in 0..<500 {
             if ready() { return }
@@ -48,6 +119,7 @@ struct FetchTests {
     }
 
     static func main() async throws {
+        try await recoverFolderMove()
         let domain = NSFileProviderDomain(identifier: .init(UUID().uuidString), displayName: "Test")
         let provider = Provider(domain: domain)
         let request = NSFileProviderRequest()

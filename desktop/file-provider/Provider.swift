@@ -130,13 +130,16 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
         work { [catalog] in
             do {
                 let node = try await catalog.node(item.itemIdentifier.rawValue)
-                guard node.writable, node.name == item.filename, node.parent == item.parentItemIdentifier.rawValue
-                else { throw denied }
+                let moved = node.name != item.filename || node.parent != item.parentItemIdentifier.rawValue
+                guard node.writable, !moved || (node.entryID != nil && fields == [.contents]) else { throw denied }
                 guard fields.contains(.contents) else { done(node.item, [], false, nil); return }
                 guard let url, !node.directory else {
                     throw failure(.cannotSynchronize)
                 }
-                let (saved, refetch) = try await catalog.save(node, from: url, base: baseVersion.contentVersion, creating: false)
+                // Finder can retry a committed upload with the old parent.
+                // A nil base only permits confirmation of the same ID and bytes.
+                let base = moved ? nil : baseVersion.contentVersion
+                let (saved, refetch) = try await catalog.save(node, from: url, base: base, creating: false)
                 await catalog.record(item.itemIdentifier, failed: false)
                 done(saved, [], refetch, nil)
             } catch {

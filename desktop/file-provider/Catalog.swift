@@ -27,17 +27,104 @@ actor Catalog {
 
     func record(_ identifier: ID, failed: Bool) {
         guard let session = try? Session.read(), session.id == domainID else { return }
+        if failed, (try? database().isDetached(identifier.rawValue)) == true { return }
         session.record(identifier.rawValue, failed: failed)
     }
 
     func node(_ id: String) throws -> Node {
-        guard let node = try database().node(id) else { throw failure(.noSuchItem) }
-        return node
+        try database().requireNode(id)
+    }
+
+    private struct RenamedPath: Error { let path: String }
+
+    private func reload(_ id: String, recovering: Set<String> = []) async throws {
+        guard !recovering.contains(id) else { throw failure(.serverUnreachable) }
+        do {
+            try await queuedReload(id)
+        } catch let change as RenamedPath {
+            // Never wait on a different queue while owning a listing slot.
+            // A concurrent move may already have corrected the path.
+            let current = try node(id)
+            if current.path == change.path {
+                try await reload(current.parent, recovering: recovering.union([id]))
+                guard try node(id).path != current.path else { throw failure(.cannotSynchronize) }
+            }
+            do { try await queuedReload(id) }
+            catch is RenamedPath, is CatalogStore.FolderCycle { throw failure(.serverUnreachable) }
+        } catch is CatalogStore.FolderCycle {
+            // Release the failed listing's queue slot before requesting that ID again.
+            try await Self.recoverAncestry(of: node(id)) { folder in
+                try await self.queuedReload(folder)
+                return try self.database().items(ID(folder))
+            }
+        }
+    }
+
+    // A replacement ancestor can have the same path and a different ID.
+    // Follow names from the space root, but only retry the original folder.
+    static func recoverAncestry(of target: Node, list: (String) async throws -> [Node]) async throws {
+        guard let space = target.space, target.entryID != nil else { throw failure(.serverUnreachable) }
+        do {
+            try await followPath(space: space, path: target.path, id: target.id, list: list)
+            _ = try await list(target.id)
+        } catch is CatalogStore.FolderCycle, is RenamedPath {
+            throw failure(.serverUnreachable)
+        }
+    }
+
+    // Use a path only to discover parents. A namesake can never satisfy
+    // the lookup, even if the entry moved again after the server replied.
+    private static func followPath(space: String, path: String, id: String,
+                                   list: (String) async throws -> [Node]) async throws {
+        var parent = "space-" + space
+        for component in path.unicodeScalars.split(separator: "/") {
+            let children = try await list(parent)
+            guard let child = children.first(where: { $0.name == String(component) }),
+                  child.directory || child.id == id
+            else { throw failure(.serverUnreachable) }
+            parent = child.id
+        }
+        guard parent == id else { throw failure(.serverUnreachable) }
+    }
+
+    private func resolveMoves(_ pending: [Node]) async throws {
+        guard !pending.isEmpty else { return }
+        let start = try database().requestStart()
+        let paths = try await files.locations(of: pending)
+        var missing: [String] = []
+        var found: [(Node, String)] = []
+        for entry in pending {
+            guard let key = entry.entryID, let path = paths[key] else { throw failure(.serverUnreachable) }
+            if let path { found.append((entry, path)) }
+            else { missing.append(entry.id) }
+        }
+        try database().confirmMissing(missing, since: start)
+        // A single listing often recovers a whole group. Bound the work
+        // per refresh, allowing a path already started to finish.
+        var refreshed = [String: Bool]()
+        var retry: Error?
+        for (entry, path) in found {
+            guard refreshed.count < 12 else { break }
+            guard let space = entry.space, try database().isDetached(entry.id) else { continue }
+            try Task.checkCancellation()
+            do {
+                try await Self.followPath(space: space, path: path, id: entry.id) { parent in
+                    if refreshed[parent] == nil {
+                        refreshed[parent] = false
+                        try await self.reload(parent)
+                        refreshed[parent] = true
+                    }
+                    guard refreshed[parent] == true else { throw failure(.serverUnreachable) }
+                    return try self.database().items(ID(parent))
+                }
+            } catch { retry = error }
+        }
+        if let retry { throw retry }
     }
 
     // A later request can reach the server first. Read each folder in
     // order, allowing unrelated folders and local saves to proceed.
-    private func reload(_ id: String) async throws {
+    private func queuedReload(_ id: String) async throws {
         try Task.checkCancellation()
         let previous = reloads[id]
         let task = Task {
@@ -62,12 +149,8 @@ actor Catalog {
         do {
             children = try await files.children(of: folder)
         } catch DriveListingError.parentPathChanged {
-            // A case-insensitive lookup may return a renamed folder's
-            // children. Recover the path only through its stable entry ID.
-            guard canRetry, folder.entryID != nil else { throw failure(.cannotSynchronize) }
-            try await reload(folder.parent)
-            guard try node(id).path != folder.path else { throw failure(.cannotSynchronize) }
-            return try await fetchListing(id, canRetry: false)
+            guard folder.entryID != nil else { throw failure(.cannotSynchronize) }
+            throw RenamedPath(path: folder.path)
         }
         if folder == .root {
             // An unavailable Drive must neither hide other roots nor evict
@@ -97,7 +180,9 @@ actor Catalog {
             let missingBlob = file.space != nil && error == failure(.noSuchItem)
             guard missingBlob || error == failure(.versionNoLongerAvailable) else { throw error }
             guard version == nil else { throw failure(.versionNoLongerAvailable) }
-            try await reload(file.parent)
+            // A move may already have retired the original folder.
+            let parent = try database().lookup(id)?.parent ?? file.parent
+            try await reload(parent)
             let current = try node(id)
             try await files.download(current, to: url)
             return current
@@ -121,7 +206,7 @@ actor Catalog {
             // refresh also updates siblings or removes the document.
             let target = try database().node(id.rawValue)
             if let target { try await reload(target.directory ? target.id : target.parent) }
-            return try database().changes(id, from: anchor, document: target?.directory != true)
+            return try database().changes(id, from: anchor, wasDocument: target?.directory == false)
         }
 
         // Each folder commits independently. Deliver confirmed revocations
@@ -136,11 +221,15 @@ actor Catalog {
                 try database().rotate(folder)
             }
         }
+        var moveError: Error?
+        do { try await resolveMoves(database().pendingMoves()) }
+        catch { moveError = error }
         let delta = try database().changes(id, from: anchor)
         // A later parent listing can retire a failed folder in this pass.
         // Its old path no longer needs a retry while a move is pending.
         if delta.0.isEmpty && delta.1.isEmpty {
             for (folder, error) in failures where try database().node(folder) != nil { throw error }
+            if let moveError { throw moveError }
         }
         return delta
     }
@@ -181,8 +270,12 @@ actor Catalog {
         }
         // The server already committed. Follow a move by identity without
         // replaying the upload. Only an explicit removal permits nil success.
-        let location = try database().node(updated?.id ?? node.id)?.parent ?? parent.id
-        try await reload(location)
+        if let updated, try database().isDetached(updated.id) {
+            try await resolveMoves([updated])
+        } else {
+            let location = try database().node(updated?.id ?? node.id)?.parent ?? parent.id
+            try await reload(location)
+        }
         return try database().reconciledSave(updated, replacing: node.id, refetch: refetch)
     }
 }

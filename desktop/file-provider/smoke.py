@@ -25,6 +25,9 @@ conflict = threading.Event()
 refused = threading.Event()
 create_attempts = []
 create_retried = threading.Event()
+replaced = threading.Event()
+moved = threading.Event()
+located = threading.Event()
 renewed = threading.Event()
 used_new_token = threading.Event()
 
@@ -85,6 +88,11 @@ class Fixture(BaseHTTPRequestHandler):
                         version=tag(value),
                     )
                 ]
+            if replaced.is_set():
+                if path == "user/memory":
+                    rows = [dict(type="dir", name="notes.md")]
+                elif path == "user/memory/notes.md":
+                    rows = [dict(type="file", name="child.txt", size=5, version=tag(b"child"))]
             if path == f"workspaces/{WORKSPACE}/transcripts/1234abcd":
                 rows = [
                     dict(
@@ -96,6 +104,11 @@ class Fixture(BaseHTTPRequestHandler):
                     )
                 ]
             return self.answer(dict(entries=rows, writable=path == "user/memory"))
+        if replaced.is_set() and endpoint == "read":
+            if path == "user/memory/notes.md/child.txt":
+                return self.answer(b"child")
+            if path == "user/memory/notes.md":
+                return self.answer({}, 404)
         if path in NOTES:
             if endpoint == "read":
                 return self.answer(NOTES[path])
@@ -149,13 +162,20 @@ class Fixture(BaseHTTPRequestHandler):
             return self.answer({}, 403)
         if space != "personal":
             return self.answer({}, 403)
+        if endpoint == "drive/locations" and query.get("ids") == ["id-new+file.txt"]:
+            located.set()
+            return self.answer(dict(paths={"id-new+file.txt": "archive/new+file.txt"}))
         if endpoint == "drive/children":
             if path == "team" and query.get("parent_id") == ["folder"]:
                 entries = [
                     dict(id="notes", path=NESTED, kind="file", size=1, sha256=tag(b"x"))
                 ]
+            elif path == "archive" and query.get("parent_id") == ["archive"] and moved.is_set():
+                entries = [dict(entry("new+file.txt"), path="archive/new+file.txt")]
             elif not path:
-                entries = [entry(n) for n in FILES]
+                entries = [entry(n) for n in FILES if not moved.is_set() or n != "new+file.txt"]
+                if moved.is_set():
+                    entries.append(dict(id="archive", path="archive", kind="folder", size=0))
                 entries.append(dict(id="folder", path="team", kind="folder", size=0))
             else:
                 return self.answer({}, 412)
@@ -311,6 +331,8 @@ def main(app):
             run("settle")
             assert FILES["new+file.txt"] == b"new"
             assert not json.loads(run("binding"))["failed"]
+            # Only the ID lookup can find this previously unseen destination.
+            moved.set()
             FILES["test.txt"] = b"remote\n"
             run("refresh")
             for _ in range(30):
@@ -319,6 +341,9 @@ def main(app):
                 time.sleep(0.5)
             else:
                 raise AssertionError("missed remote update")
+            assert located.wait(10), "No lookup for the moved Drive file"
+            assert (drive / "archive/new+file.txt").read_bytes() == b"new"
+            assert not (drive / "new+file.txt").exists()
             lease = {**lease, "token": "renewed", "expires": lease["expires"] + 600}
             renewed.set()
             assert run("connect", lease) == "on" and Path(run("root")) == root
@@ -328,6 +353,19 @@ def main(app):
             assert not any(
                 e == "write" and "transcripts" in path for _, e, path in requests
             )
+            # Reusing the file ID for a folder can leave the open file in place
+            # even when the system reports that the item changed.
+            with notes.open("rb") as document:
+                assert document.read() == b"normal save"
+                replaced.set()
+                run("refresh")
+                for _ in range(30):
+                    if notes.is_dir():
+                        break
+                    time.sleep(0.5)
+                else:
+                    raise AssertionError("open memory file did not become a folder")
+                assert (notes / "child.txt").read_bytes() == b"child"
             # Simulate a concurrent edit at the server after the listing.
             conflict.set()
             file.write_bytes(b"stale")
