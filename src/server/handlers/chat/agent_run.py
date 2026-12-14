@@ -723,16 +723,6 @@ async def astream_agent_workflow(
 
         sandbox_id = None
 
-        # The turn's skill state, folded to one value so the acquire can tell
-        # a warm sandbox its skills moved (upload/delete/disable) without any
-        # extra read — the bundle behind these fields was already loaded by
-        # the config resolve above.
-        from src.server.services.user_skills import skills_delivery_signature
-
-        skills_signature = skills_delivery_signature(
-            config.user_skill_dir, config.disabled_skills | config.withheld_skills
-        )
-
         # ``workspace_manager`` and ``needs_startup`` were resolved above for
         # the pre-steering stale-cancel hook. Reuse them — recomputing here
         # would race with a concurrent reconnect that could flip the state.
@@ -763,7 +753,7 @@ async def astream_agent_workflow(
                 runs_in=runs_in,
                 user_id=user_id,
                 needs_startup=needs_startup,
-                skills_signature=skills_signature,
+                skills_signature=config.skills_signature,
                 shared=identity.shared,
             )
         ) as acquiring:

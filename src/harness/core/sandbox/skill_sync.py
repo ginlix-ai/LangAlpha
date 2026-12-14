@@ -147,12 +147,12 @@ def acquire_flock(base=None):
             time.sleep(0.2)
 
 
-def read_lock():
+def read_lock(path=LOCK_PATH):
     empty = {"version": LOCK_VERSION, "skills": {}}
-    if not os.path.isfile(LOCK_PATH):
+    if not os.path.isfile(path):
         return empty
     try:
-        with open(LOCK_PATH) as f:
+        with open(path) as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError):
         return empty
@@ -719,6 +719,19 @@ def run_link():
         shared_fh = acquire_flock(user_base)
         try:
             served = linkable_dirs(user_base)
+            # A user upload can shadow a later bundled skill of the same name.
+            # Read ownership under the same lock as the directories it describes.
+            withheld = set(ARGS.get("withheld") or []) & served
+            if withheld:
+                entries = read_lock(os.path.join(user_base, "skills-lock.json"))["skills"]
+                for name in withheld:
+                    entry = entries.get(name)
+                    if not (
+                        isinstance(entry, dict)
+                        and entry.get("owner") == "user"
+                        and entry.get("sourceType") == MANAGED_SOURCE_TYPE
+                    ):
+                        disabled.add(name)
         finally:
             fcntl.flock(shared_fh, fcntl.LOCK_UN)
             shared_fh.close()
@@ -1014,6 +1027,7 @@ async def link_shared_skills(
     base: str,
     user_base: str,
     disabled: Iterable[str] = (),
+    withheld: Iterable[str] = (),
     own: Iterable[str] = (),
 ) -> dict[str, list[str]]:
     """Make ``base`` a complete view of the skills this workspace may use.
@@ -1026,6 +1040,8 @@ async def link_shared_skills(
     already holds the name), and ``unpinned`` (a shared skill the tier's
     ledger still claimed, whose entry and any stale copy were dropped). A
     name in ``own``, the workspace's skill rows, is never unpinned or linked.
+    ``withheld`` excludes bundled skills only. Explicit disables also cover
+    user uploads with the same name.
 
     A no-op when the two tiers are the same directory, which is what a
     computer holding a single workspace at its root looks like.
@@ -1047,6 +1063,7 @@ async def link_shared_skills(
             "userBase": user_base,
             "targetPrefix": shared_link_target(base, user_base),
             "disabled": sorted(disabled),
+            "withheld": sorted(withheld),
             "own": sorted(own),
         },
         retry_policy=RetryPolicy.SAFE,

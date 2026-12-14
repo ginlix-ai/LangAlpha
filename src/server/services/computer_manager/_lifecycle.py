@@ -1092,7 +1092,7 @@ class SessionLifecycleMixin:
                             active,
                             later=self._catches_up_later(binding, active, assets_later),
                             what="warm",
-                            link_source="warm_skills_changed" if skills_stale else None,
+                            link_source="warm_skills_changed" if skills_stale else "warm_mcp_changed",
                             skills_signature=skills_signature,
                             mark=mark,
                         )
@@ -1274,14 +1274,20 @@ class SessionLifecycleMixin:
                     # the shared directory, and this workspace reaches a
                     # shared skill through a link the pass lays: without it a
                     # skill added or switched back on is listed this turn but
-                    # cannot be read. Or a sync this worker did not see finish.
+                    # cannot be read. A workspace server switch also changes
+                    # its links without changing the shared upload signature.
+                    # Retry both steps if an earlier sync was interrupted.
                     await self._sync_or_catch_up(
                         binding,
                         workspace_user_id,
                         session,
                         later=later,
                         what="warm",
-                        link_source="warm_skills_changed" if skills_changed else None,
+                        link_source=(
+                            "warm_skills_changed" if skills_changed
+                            else "warm_mcp_changed" if mcp_changed
+                            else "warm_retry"
+                        ),
                         skills_signature=skills_signature,
                         mark=mark,
                     )

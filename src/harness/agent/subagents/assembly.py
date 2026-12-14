@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from harness.agent.context_stack import SubagentContext
+from harness.agent.context_stack import SkillManifest, SubagentContext
 from harness.agent.middleware import SubAgentMiddleware
 from harness.agent.middleware.background_subagent.subagent import ClaudeCodeSubagent
 from harness.agent.subagents import SubagentCompiler
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from harness.agent.filesystem_routes import DriveView
     from harness.agent.middleware.runtime_context import (
         BaselineSources,
-        BlockReader,
         TurnContext,
     )
     from harness.agent.middleware.skills.registry import SkillDefinition
@@ -50,7 +49,7 @@ def subagent_compiler(
     thread_id: str,
     project: ProjectContext | None,
     sources: BaselineSources | None,
-    skills: BlockReader,
+    skills: SkillManifest,
     skill_registry: dict[str, SkillDefinition],
     scratchpad: str | None,
     model: str = "",
@@ -102,6 +101,7 @@ def subagent_compiler(
         thread_id=thread_id,
         config=config,
         skill_registry=skill_registry,
+        skill_servers=config.skill_servers,
         skill_dirs=config.skills.local_skill_dirs(),
         project=project,
         search_tool=search_tool,

@@ -24,6 +24,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -564,15 +565,15 @@ def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
 class SkillNeeds:
     """What a shipped skill asks of whoever is given it, from its bundle's
     namespace block, ``"skills": {"<name>": {"needs_own_data": true,
-    "needs_features": ["<feature>", ...]}}``, and, once the server adds them,
-    the built-in servers shipped beside it, whose use it teaches.
+    "needs_features": ["<feature>", ...], "needs_servers": ["<server>", ...]}}``.
+    An omitted server list inherits the bundle's servers. An empty one needs none.
 
     ``own_data``: its work is the sender's own data (their profile,
     portfolio, dashboard or vault), so a turn that may not use that data, as
     in a shared workspace, cannot do what it is for. ``features``: a computer
     is given it only while its owner has every one, since it would send the
     agent to commands that refuse elsewhere. ``readable`` is False for a
-    ``needs_features`` that does not read as a list of feature keys, a bare
+    malformed feature or server list, a bare
     list in place of the block included: no owner meets it, so it is
     withheld from everyone rather than given to everyone.
     """
@@ -580,7 +581,13 @@ class SkillNeeds:
     own_data: bool = False
     features: frozenset[str] = frozenset()
     readable: bool = True
-    servers: frozenset[str] = frozenset()
+    servers: frozenset[str] | None = None
+
+
+def unavailable_skills(
+    requirements: Mapping[str, frozenset[str]], available: Set[str]
+) -> frozenset[str]:
+    return frozenset(name for name, servers in requirements.items() if not servers <= available)
 
 
 def skill_needs() -> dict[str, SkillNeeds]:
@@ -617,7 +624,7 @@ def _skill_needs(
         for name, meta in declared.items():
             own_data = isinstance(meta, dict) and meta.get("needs_own_data") is True
             gated = not isinstance(meta, dict) or "needs_features" in meta
-            if not (own_data or gated):
+            if not (own_data or gated or "needs_servers" in meta):
                 continue
             if not (bundle.path / "skills" / str(name)).is_dir():
                 logger.warning(
@@ -636,7 +643,19 @@ def _skill_needs(
                     "of feature keys, so no computer is given it",
                     bundle.name, name, meta,
                 )
+            servers = None
+            if isinstance(meta, dict) and "needs_servers" in meta:
+                names = meta["needs_servers"]
+                if isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names):
+                    servers = frozenset(names)
+                else:
+                    logger.warning(
+                        "bundled plugin %s: skill %r has invalid needs_servers, withholding it",
+                        bundle.name, name,
+                    )
+                    readable = False
             needs[name] = SkillNeeds(
+                servers=servers,
                 own_data=own_data,
                 features=frozenset(keys) if gated and readable else frozenset(),
                 readable=readable,

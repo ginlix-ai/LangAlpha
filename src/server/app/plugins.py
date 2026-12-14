@@ -104,11 +104,13 @@ from src.server.utils.api import CurrentUserId, handle_api_exceptions
 from src.server.utils.uploads import json_form_field, read_capped
 from src.server.services.plugins.bundled import (
     bundled_names,
+    disabled_servers_for_listing,
     BundleOwnershipUnavailable,
     enforcement_owners,
     list_bundled,
 )
-from src.server.services.mcp_audience import withheld_for
+from src.server.services.mcp_audience import declared_builtins, withheld_for
+from src.server.services.mcp_config import BuiltinAccess
 from src.server.services.user_skills import computer_withheld_skills, skill_audience
 from src.server.services.plugins.icons import plugin_mark
 
@@ -268,7 +270,12 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     disables, gone_without = await asyncio.gather(
         list_account_disables(user_id), withheld_for(user_id)
     )
-    audience = await skill_audience(user_id, without=gone_without)
+    access = BuiltinAccess(
+        tuple(s for s in declared_builtins() if s.enabled),
+        disabled_servers_for_listing(disables),
+        gone_without,
+    )
+    audience = await skill_audience(user_id, access=access)
     # Bundles ship with the app rather than being installed, so they lead the
     # list and are not counted against the user's slots.
     return PluginListResponse(

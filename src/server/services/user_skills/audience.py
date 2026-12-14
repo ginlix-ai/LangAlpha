@@ -5,11 +5,10 @@ resolved once per request where the owner is known, and one rule over it
 A skill is withheld where its owner falls short of what it needs
 (``SkillNeeds``): a shared workspace's holder goes without every skill whose
 work is the sender's own data; whoever goes without a built-in server goes
-without the skills shipped in its bundle, which teach its use; and an owner
-without one of a skill's declared features goes without that skill. The
-turn reads the answer off its config (``withheld_skills``); the computer's
-sync, the Skills and Plugins pages and the subagent settings ask the rule
-with an audience of their own.
+without the skills that need it. The owner also needs every feature the
+skill declares. The turn reads the answer off its config (``withheld_skills``).
+The sandbox sync, Skills and Plugins pages and subagent settings ask the
+rule with an audience of their own.
 """
 
 from __future__ import annotations
@@ -17,12 +16,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from harness.config import plugins
 from harness.config.plugins import SkillNeeds
 from src.server.database.shared_workspaces import SharedRow, is_holder
 from src.server.services.features import owner_flags
-from src.server.services.mcp_audience import Withheld, audience_limited, declared_builtins, withheld_builtins
+from src.server.services.mcp_audience import declared_builtins
+
+if TYPE_CHECKING:
+    from src.server.services.mcp_config import BuiltinAccess
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,7 @@ class Audience:
     def admits(self, needs: SkillNeeds) -> bool:
         if needs.own_data and self.holder:
             return False
-        if needs.servers & self.servers_without:
+        if needs.servers and needs.servers & self.servers_without:
             return False
         # A declaration that does not read is withheld whatever the account
         # holds, so an unread account changes nothing for it.
@@ -70,9 +73,27 @@ def shipped_skill_needs() -> dict[str, SkillNeeds]:
         shipped.setdefault(bundle, set()).add(server)
     needs = plugins.skill_needs()
     for name, bundle in owners.skills.items():
-        if servers := shipped.get(bundle):
-            needs[name] = replace(needs.get(name, SkillNeeds()), servers=frozenset(servers))
+        need = needs.get(name, SkillNeeds())
+        if need.servers is None and (servers := shipped.get(bundle)):
+            needs[name] = replace(need, servers=frozenset(servers))
     return needs
+
+
+def server_requirements(needs: Mapping[str, SkillNeeds]) -> dict[str, frozenset[str]]:
+    return {name: need.servers for name, need in needs.items() if need.servers}
+
+
+def worker_withheld_skills(audience: Audience) -> frozenset[str]:
+    """A discovery failure hides a skill here but cannot prune another worker's files."""
+    from harness.core.mcp_registry import get_global_registry
+
+    registry = get_global_registry()
+    withheld = computer_withheld_skills(audience)
+    if registry is None:
+        return withheld
+    return withheld | plugins.unavailable_skills(
+        server_requirements(audience.needs), registry.connectors.keys()
+    )
 
 
 def computer_withheld_skills(audience: Audience) -> frozenset[str]:
@@ -81,40 +102,52 @@ def computer_withheld_skills(audience: Audience) -> frozenset[str]:
     return frozenset(name for name, need in audience.needs.items() if not audience.admits(need))
 
 
+async def workspace_skill_exclusions(workspace_id: str) -> tuple[set[str], frozenset[str]]:
+    """Keep server exclusions local to the workspace's registry and links.
+    Its siblings share the computer's upload and can still need those skills.
+    """
+    from src.server.database.user_skills import workspace_skill_switches
+
+    disabled, servers = await workspace_skill_switches(workspace_id)
+    if not servers:
+        return disabled, frozenset()
+    scope = Audience(shipped_skill_needs(), servers_without=frozenset(servers))
+    return disabled, computer_withheld_skills(scope)
+
+
 async def skill_audience(
     owner_id: str | None,
     *,
     flags: Mapping[str, bool] | None = None,
     shared: SharedRow | None = None,
     sender: str | None = None,
-    without: Withheld | None = None,
+    access: BuiltinAccess | None = None,
+    disabled_servers: frozenset[str] | None = None,
 ) -> Audience:
-    """The audience of ``owner_id``'s computer. ``flags`` (the owner's
-    resolved features), ``shared`` (a holder's row), ``sender`` (a turn's
-    sender, through whose account a holder's features resolve) and
-    ``without`` (the built-ins the owner goes without, every one asked) are
-    what the caller already holds, so nothing is read twice; the rest is read
-    only where a shipped skill needs it. With no owner (an anonymous reader),
-    every skill a server's audience or a feature limits is withheld, since
-    neither admits one."""
+    """Resolve the owner's durable access, reusing reads already made by the caller."""
+    from src.server.services.mcp_config import builtin_access
+
     needs = shipped_skill_needs()
-    if not owner_id:
-        return Audience(needs, flags={}, servers_without=audience_limited())
-    taught = frozenset().union(*(n.servers for n in needs.values()))
-    gated = any(n.features or not n.readable for n in needs.values())
+    taught = frozenset(s for n in needs.values() for s in n.servers or ())
+    gated = any(n.features for n in needs.values())
 
     async def gone() -> frozenset[str]:
-        if without is not None:
-            return without.names
+        if access is not None:
+            return taught - access.available
         servers = [s for s in declared_builtins() if s.name in taught]
-        return (await withheld_builtins(servers, owner_id)).names if servers else frozenset()
+        if not servers:
+            return taught
+        current = await builtin_access(servers, owner_id, disabled=disabled_servers)
+        return taught - current.available
 
     async def owned() -> Mapping[str, bool] | None:
+        if not owner_id:
+            return {}
         if flags is not None or not gated:
             return flags
         return await owner_flags(owner_id, shared=shared, sender=sender)
 
     servers_without, resolved = await asyncio.gather(gone(), owned())
     return Audience(
-        needs, holder=is_holder(owner_id), flags=resolved, servers_without=servers_without
+        needs, holder=bool(owner_id and is_holder(owner_id)), flags=resolved, servers_without=servers_without
     )

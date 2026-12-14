@@ -9,6 +9,7 @@ miss the rest.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -143,6 +144,9 @@ def _preferred_market(
     return calendar.resolve(user_profile, user_data_counts)
 
 
+SkillManifest = Callable[[Any, frozenset[str]], str | None]
+
+
 @dataclass(frozen=True, slots=True)
 class SubagentContext:
     """What a subagent's baseline is built from, settled once per parent turn.
@@ -157,7 +161,7 @@ class SubagentContext:
     preferred_market: str | None = None
     #: Memory tiers.
     sources: BaselineSources | None = None
-    skills: BlockReader | None = None
+    skills: SkillManifest | None = None
     #: The thread's scratchpad folder; each task writes a folder inside it.
     scratchpad: str | None = None
     #: The parent turn's model label, for a subagent that runs the turn's model.
@@ -174,7 +178,7 @@ class SubagentContext:
         user_profile: dict | None,
         user_data_counts: dict[str, Any] | None,
         sources: BaselineSources | None,
-        skills: BlockReader | None,
+        skills: SkillManifest | None,
         scratchpad: str | None,
         model: str,
         shared: bool = False,
@@ -205,6 +209,7 @@ class SubagentContext:
         user_profile: dict | None,
         memory: bool,
         mcp_servers: str | None,
+        withheld_skills: frozenset[str] = frozenset(),
         files: bool,
         writes_files: bool,
         guidance: str | None,
@@ -223,8 +228,8 @@ class SubagentContext:
         blocks: dict[str, BlockReader] = {"model": lambda _state: label}
         if mcp_servers is not None:
             blocks["mcp_servers"] = lambda _state: mcp_servers
-        if self.skills is not None:
-            blocks["skills"] = self.skills
+        if skills := self.skills:
+            blocks["skills"] = lambda state: skills(state, withheld_skills) or ""
         if writes_files and self.scratchpad is not None:
             folder = self.scratchpad
             blocks["scratchpad"] = lambda _state: _task_folder(folder)

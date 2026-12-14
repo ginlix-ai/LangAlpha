@@ -13,8 +13,7 @@ stands and the roles the audience source gives at that moment; an answer the
 source cannot give withholds. Its name stays reserved, so routes that take
 any server name (a workspace's own switch, discovery) still know it.
 
-Skills go with a server per bundle: those a bundle ships are withheld from
-whoever goes without any server in it (``user_skills.audience``).
+A skill goes with the servers it requires (``user_skills.audience``).
 """
 
 from __future__ import annotations

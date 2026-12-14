@@ -86,6 +86,10 @@ instead of bending `mcp.json`:
   credentials either way; the reference is written only into the installed
   server.
 - **`skills`** describes skills the bundle carries, keyed by directory name.
+  `"needs_servers": ["search", "files"]` requires both named built-in MCP
+  servers, which may come from other bundles. Omit the field to require all
+  servers in this bundle. Use `"needs_servers": []` for instructions that
+  need none. An unavailable server or malformed list withholds the skill.
   `"needs_own_data": true` marks one whose work is the user's own data (their
   profile, portfolio, dashboard or vault), which a turn in a shared workspace
   cannot read, so those turns are not offered it. `"needs_features":

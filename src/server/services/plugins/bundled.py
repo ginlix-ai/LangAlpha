@@ -23,6 +23,7 @@ from typing import Any
 
 from harness.agent.parts import AgentPart, absent, installed
 from harness.config.plugins import Bundle, bundle_folders, bundles, bundles_on_disk
+from src.server.database.account_disables import AccountDisables
 from src.server.models.plugin import PluginComponentRef, PluginInfo
 from src.server.services.plugins.agents import AGENTS_DIR, AgentPlan, collect_agents
 from src.server.services.icon_urls import source_icon_url
@@ -302,6 +303,31 @@ def enforcement_owners() -> ComponentOwners:
     return runtime.bundle_owners or component_owners()
 
 
+@dataclass(frozen=True)
+class DisabledComponents:
+    servers: frozenset[str]
+    skills: frozenset[str]
+
+
+def disabled_components(switches: AccountDisables) -> DisabledComponents:
+    """Expand a bundle switch once against the ownership snapshot taken at boot."""
+    if not switches.bundles:
+        return DisabledComponents(switches.servers, frozenset())
+    servers, skills = enforcement_owners().owned_by(switches.bundles)
+    return DisabledComponents(switches.servers | servers, skills)
+
+
+def disabled_servers_for_listing(switches: AccountDisables) -> frozenset[str]:
+    """Keep inventory readable without promising access we cannot verify."""
+    try:
+        return disabled_components(switches).servers
+    except BundleOwnershipUnavailable as exc:
+        from src.server.services.mcp_audience import declared_builtins
+
+        logger.warning("Hiding server-dependent skills in listings: %s", exc)
+        return frozenset(s.name for s in declared_builtins())
+
+
 def _bundle_mark(bundle: Bundle) -> str | None:
     """The site or image a wrapper bundle names for its mark.
 
@@ -325,8 +351,8 @@ def _info(
         return None
     components = _components(bundle)
     shown = [c for c in components if c.name not in withheld.get(c.kind, ())]
-    if components and not shown:
-        # Everything it brings is withheld from this reader.
+    if components and not shown and (name not in disabled or bundle.readable):
+        # Keep an unreadable disabled bundle's switch reachable for recovery.
         return None
     author = manifest.get("author")
     keywords = manifest.get("keywords")

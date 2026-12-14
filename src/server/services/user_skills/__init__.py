@@ -17,6 +17,7 @@ from src.server.services.user_skills.audience import (
     Audience,
     computer_withheld_skills,
     skill_audience,
+    worker_withheld_skills,
 )
 from src.server.services.user_skills.validate import (
     SkillNamesUnavailable,
@@ -40,6 +41,7 @@ __all__ = [
     "sandbox_skill_sync_params",
     "computer_withheld_skills",
     "skill_audience",
+    "worker_withheld_skills",
     "skills_delivery_signature",
     "valid_command",
     "validate_skill_archive",

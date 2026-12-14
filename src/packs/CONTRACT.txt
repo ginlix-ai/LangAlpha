@@ -824,6 +824,7 @@ harness.config.plugins.bundles_on_disk
 harness.config.plugins.read_bundled_servers
 harness.config.plugins.skill_needs
 harness.config.plugins.skills_needing_own_data
+harness.config.plugins.unavailable_skills
 harness.config.utils: module
 harness.config.utils.configure_structlog
 harness.config.utils.configured_provider

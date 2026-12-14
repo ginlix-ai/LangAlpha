@@ -43,7 +43,9 @@
         }
       },
       "skills": {
-        "x-api": { "needs_own_data": true }
+        "browser": { "needs_servers": [] },
+        "web-scraping": { "needs_servers": ["scrape"] },
+        "x-api": { "needs_own_data": true, "needs_servers": ["x_api"] }
       }
     }
   }
