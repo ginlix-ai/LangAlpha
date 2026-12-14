@@ -3,10 +3,9 @@ import { ChevronDown } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
-import { useLastHeight } from '@/lib/lastShape';
 import { Loader } from '@/components/ui/loader';
 import { useTranslation } from 'react-i18next';
-import { getTodayInsights, getInsightDetail, generatePersonalizedInsight } from '../utils/api';
+import { fetchTodayInsights, getInsightDetail, generatePersonalizedInsight } from '../utils/api';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { clockTime, relativeTime } from '@/lib/format';
@@ -32,7 +31,7 @@ interface Insight {
 
 interface AIDailyBriefCardProps {
   onReadFull?: (marketInsightId: string) => void;
-  /** The widget instance: keys the row attach buttons and the remembered height. */
+  /** The widget instance: keys the row attach buttons. */
   instanceId: string;
 }
 
@@ -84,16 +83,11 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
   const locale = useLocale();
   const now = useNow();
   const [insights, setInsights] = useState<Insight[]>(insightsCache || []);
-  const [loading, setLoading] = useState(!insightsCache);
+  const [status, setStatus] = useState(insightsCache ? 'ready' : 'loading');
   const [expanded, setExpanded] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const mountedRef = useRef(true);
-  // The loaded card's height, kept for the skeleton of the next visit: a brief
-  // reads much like yesterday's, so the skeleton holds about the room the card
-  // will take and what sits below does not move when it lands. Not while the
-  // earlier insights are open, which the next visit does not start with.
-  const { ref: readyRef, height: lastHeight } = useLastHeight(`dashboard:brief.height.${instanceId}`, !expanded);
 
   useEffect(() => {
     return () => { mountedRef.current = false; };
@@ -102,14 +96,16 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
   useEffect(() => {
     if (insightsCache) return;
     let cancelled = false;
-    getTodayInsights().then((data) => {
+    fetchTodayInsights().then((data) => {
       if (cancelled) return;
       const typedData = data as unknown as Insight[];
       if (typedData?.length) {
         insightsCache = typedData;
         setInsights(typedData);
       }
-      setLoading(false);
+      setStatus('ready');
+    }).catch(() => {
+      if (!cancelled) setStatus('error');
     });
     return () => { cancelled = true; };
   }, []);
@@ -188,10 +184,10 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
 
   // Each state below is a layer of one cell, so the brief crossfades from its
   // skeleton in place rather than cutting to a card that then rises in.
-  if (loading) {
+  if (status === 'loading') {
     return (
       <SwapCell as="div" swapKey="loading">
-        <div data-fit-hold className="widget-term" style={{ height: lastHeight ?? undefined }}>
+        <div data-fit-hold className="widget-term">
           <p className="dash-brief-lede"><SkeletonBar style={{ width: '70%' }} /></p>
           <p className="dash-brief-summary">
             <SkeletonBar style={{ width: '100%' }} />
@@ -210,7 +206,7 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
   if (!latest) {
     return (
       <SwapCell as="div" swapKey="empty">
-        <div className="widget-term dash-empty">
+        <div className="widget-term dash-empty" data-fit-error={status === 'error' || undefined}>
           <span>{t('dashboard:brief.generatingFirst')}</span>
         </div>
       </SwapCell>
@@ -231,7 +227,6 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
         </span>
       </WidgetCardMeta>
       <div
-        ref={readyRef}
         className="widget-term"
         style={{ cursor: older.length > 0 ? 'pointer' : undefined }}
         onClick={handleCardClick}
@@ -297,7 +292,7 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
         {/* The earlier briefs of the day, folded under the latest. */}
         <Disclosure open={expanded && older.length > 0}>
           <TermDivider>{t('dashboard:brief.earlierInsights')}</TermDivider>
-          <table className="term-table dash-table">
+          <table data-fit-transient className="term-table dash-table">
             <tbody>
               {older.map((item) => (
                 <tr

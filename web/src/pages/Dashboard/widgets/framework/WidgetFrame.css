@@ -53,6 +53,11 @@
 .widget-frame--fit .widget-card {
   max-height: var(--widget-fit-max, none);
 }
+/* Only the phone stack supplies a height. Removing the placeholder
+   releases it immediately, including when new content is a different size. */
+.widget-frame--fit > .widget-card:has([data-fit-hold], [data-fit-error]) {
+  height: var(--widget-loading-height, 100%);
+}
 .widget-frame--fit[data-fit-capped] .widget-card__body {
   overflow-y: auto;
 }

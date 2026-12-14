@@ -40,6 +40,7 @@ export function DashboardStack({
           style={{ height: definition.fitToContent ? undefined : cell.h * ROW_HEIGHT + (cell.h - 1) * MARGIN_Y }}
         >
           <WidgetFrame
+            rememberSize="stack"
             definition={definition}
             instance={instance}
             editMode={false}

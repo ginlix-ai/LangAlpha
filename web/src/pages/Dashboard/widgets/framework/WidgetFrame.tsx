@@ -1,4 +1,7 @@
-import { useState, useRef, useEffect, useEffectEvent } from 'react';
+import { useState, useRef, useEffect, useEffectEvent, useLayoutEffect } from 'react';
+import { readLastShape, rememberShape } from '@/lib/lastShape';
+import { useStorageUser } from '@/lib/userStorage';
+import { fitKey, observeWidgetFit } from './widgetFit';
 import { useTranslation } from 'react-i18next';
 import { GripVertical, Settings, MoreVertical, X, Copy, Paperclip } from 'lucide-react';
 import type { WidgetDefinition, WidgetInstance } from '../types';
@@ -22,12 +25,10 @@ interface WidgetFrameProps {
   onRemove: (id: string) => void;
   onDuplicate: (id: string) => void;
   onOpenSettings: (id: string) => void;
-  /**
-   * When the widget opts in to `fitToContent`, the frame measures its own
-   * chrome (the card around the body) plus the child content height and reports
-   * the total required cell height here. The grid converts to row count.
-   */
-  onFitHeight?: (totalPx: number) => void;
+  /** Saved grids already persist their fitted rows. */
+  rememberSize?: 'grid' | 'stack';
+  /** The grid rounds the frame's measured height up to whole rows. */
+  onFitHeight?: (totalPx: number, transient: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -39,6 +40,7 @@ export function WidgetFrame({
   onDuplicate,
   onOpenSettings,
   onFitHeight,
+  rememberSize,
   children,
 }: WidgetFrameProps) {
   const { t } = useTranslation();
@@ -107,7 +109,7 @@ export function WidgetFrame({
   // every parent render. Parent passes an inline arrow (new identity each
   // render); as a dep, two fit-to-content widgets can ping-pong parent
   // re-renders.
-  const reportFitHeight = useEffectEvent((totalPx: number) => onFitHeight?.(totalPx));
+  const reportFitHeight = useEffectEvent((totalPx: number, transient: boolean) => onFitHeight?.(totalPx, transient));
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -120,110 +122,33 @@ export function WidgetFrame({
     return () => document.removeEventListener('mousedown', handler);
   }, [menuOpen]);
 
-  // fit-to-content: report what the cell must hold, the content plus every
-  // bit of chrome around it (the card's padding, its title when the style
-  // sets the title inside, any body padding), so the cell hugs the card.
-  // The chrome is read off the live DOM as the card's height less the body's:
-  // the body takes whatever the card leaves it, so this holds in every card
-  // style and in edit mode alike. The body is observed as well as the content
-  // because a style switch (a CSS attribute on <html>) moves the title in or
-  // out of the card without resizing the content; the body is what changes.
-  //
-  // Timing: some fit widgets animate their own height (the brief's earlier
-  // insights fold open). We split growth vs. shrink:
-  //   - Growth commits immediately on every ResizeObserver tick. The cell
-  //     tracks the content in lockstep, so no overflow (and therefore no
-  //     scrollbar) can appear during expansion. RGL's height CSS transition
-  //     is disabled for fit cells (see WidgetFrame.css), so snapping each
-  //     frame is cheap and doesn't fight the content's own animation.
-  //   - Shrink is trailing-debounced (~120ms). Collapses are monotonic but
-  //     can emit stray intermediate values on layout thrash; debouncing lets
-  //     the content settle before the cell commits, which also avoids
-  //     oscillation when two fit widgets are in the same grid.
+  const user = useStorageUser();
+  const sizeKey = !editMode && rememberSize ? fitKey(rememberSize, definition, instance) : null;
+  // Seed the phone placeholder before paint. Later loads in this same card
+  // use the most recent measurement, even if the storage key hasn't changed.
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!card || !user || rememberSize !== 'stack' || !sizeKey) return;
+    const height = readLastShape(sizeKey);
+    if (height) card.style.setProperty('--widget-loading-height', `${height}px`);
+    return () => { card.style.removeProperty('--widget-loading-height'); };
+  }, [user, rememberSize, sizeKey]);
+
   useEffect(() => {
-    if (!definition.fitToContent) return;
     const inner = innerRef.current;
     const body = bodyRef.current;
     const card = cardRef.current;
-    if (!inner || !body || !card) return;
-
-    const DEBOUNCE_MS = 120;
-    let lastReported = -1;
-    let pending = -1;
-    let debounceTimer: number | null = null;
-    let didInitial = false;
-
-    const measure = () => {
-      const bs = window.getComputedStyle(body);
-      const padV = (parseFloat(bs.paddingTop) || 0) + (parseFloat(bs.paddingBottom) || 0);
-      const chrome = card.offsetHeight - body.offsetHeight;
-      return inner.offsetHeight + padV + chrome;
-    };
-
-    const flush = () => {
-      debounceTimer = null;
-      if (pending !== lastReported) {
-        lastReported = pending;
-        reportFitHeight(pending);
+    if (!definition.fitToContent || !inner || !body || !card) return;
+    return observeWidgetFit(inner, body, card, (height, transient) => {
+      if (user && sizeKey && !transient) {
+        const visibleHeight = Math.min(height, fitMaxPx ?? height);
+        rememberShape(sizeKey, visibleHeight);
+        if (rememberSize === 'stack') card.style.setProperty('--widget-loading-height', `${visibleHeight}px`);
       }
-    };
-
-    const commit = (total: number) => {
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
-      lastReported = total;
-      pending = total;
-      reportFitHeight(total);
-    };
-
-    // The hold lifting need not change the content's size, so while one is
-    // up the subtree is watched for it. Only then: a fit widget that streams
-    // (the conversation) would otherwise measure on every commit.
-    let holdWatch: MutationObserver | null = null;
-
-    const report = () => {
-      // A placeholder (a skeleton marked `data-fit-hold`) says nothing about
-      // the loaded content's height: the cell keeps its saved height, which is
-      // the content's from last time, rather than shrinking to the skeleton
-      // and growing back when the data lands, moving every cell below twice.
-      if (inner.querySelector('[data-fit-hold]')) {
-        if (!holdWatch) {
-          holdWatch = new MutationObserver(report);
-          holdWatch.observe(inner, { subtree: true, childList: true, attributeFilter: ['data-fit-hold'] });
-        }
-        return;
-      }
-      holdWatch?.disconnect();
-      holdWatch = null;
-      const total = measure();
-      if (fitMaxPx !== undefined) setFitCapped(total > fitMaxPx);
-      if (total === lastReported) return;
-      pending = total;
-      if (!didInitial) {
-        didInitial = true;
-        commit(total);
-        return;
-      }
-      if (total > lastReported) {
-        commit(total);
-        return;
-      }
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      debounceTimer = window.setTimeout(flush, DEBOUNCE_MS);
-    };
-
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(inner);
-    ro.observe(body);
-    return () => {
-      ro.disconnect();
-      holdWatch?.disconnect();
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-    };
-  }, [definition, editMode, fitMaxPx]);
+      if (fitMaxPx !== undefined) setFitCapped(height > fitMaxPx);
+      reportFitHeight(height, transient);
+    });
+  }, [definition, editMode, fitMaxPx, rememberSize, sizeKey, user]);
 
   const hasSettings = !!definition.settingsComponent;
 
@@ -246,7 +171,9 @@ export function WidgetFrame({
       )}
       data-widget-type={instance.type}
       data-fit-capped={fitCapped ? '' : undefined}
-      style={fitMaxPx !== undefined ? ({ '--widget-fit-max': `${fitMaxPx}px` } as React.CSSProperties) : undefined}
+      style={fitMaxPx !== undefined ? ({
+        '--widget-fit-max': `${fitMaxPx}px`,
+      } as React.CSSProperties) : undefined}
     >
       <section
         ref={cardRef}

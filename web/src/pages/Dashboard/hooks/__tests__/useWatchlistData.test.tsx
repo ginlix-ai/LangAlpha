@@ -64,3 +64,18 @@ it('rechecks the default before adding when the first items read failed', async 
   });
   expect(addWatchlistItem).toHaveBeenLastCalledWith('new', item);
 });
+
+it('keeps a cached list measurable when a refresh fails', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(listWatchlists).mockResolvedValue({ watchlists: [{ watchlist_id: 'wl-main' }] });
+  vi.mocked(listWatchlistItems).mockResolvedValue({ items: [] });
+  const { result, rerender } = renderHookWithProviders(useWatchlistData, { queryClient });
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+
+  vi.mocked(listWatchlists).mockRejectedValueOnce(new Error('offline'));
+  const { queryKey } = watchlistItemsQuery;
+  await act(async () => { await queryClient.refetchQueries({ queryKey }); });
+  expect(queryClient.getQueryState(queryKey)?.status).toBe('error');
+  rerender();
+  expect(result.current.loaded).toBe(true);
+});

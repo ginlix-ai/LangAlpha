@@ -77,12 +77,13 @@ export function usePortfolioData() {
   // Holdings membership is its own query (keyed ['portfolioData'] so CRUD
   // invalidation + polling are unchanged); per-symbol quotes come from the
   // shared quote layer so a symbol held here and watched elsewhere fetch once.
-  const { data: holdings = [], isLoading: holdingsLoading, isSuccess: loaded } = useQuery({
+  const membership = useQuery({
     ...portfolioHoldingsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
   });
 
+  const { data: holdings = [], isLoading: holdingsLoading } = membership;
   const symbols = useMemo(
     () => holdings.map((h) => String(h.symbol || '').trim().toUpperCase()).filter(Boolean),
     [holdings]
@@ -245,8 +246,8 @@ export function usePortfolioData() {
   return {
     rows,
     loading,
-    /** The holdings arrived, as opposed to a read that failed or never ran. */
-    loaded,
+    // A failed refresh can leave usable holdings in the cache.
+    loaded: membership.data !== undefined,
     hasRealHoldings,
     editRow,
     editForm,

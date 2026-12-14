@@ -254,14 +254,3 @@ export async function fetchEarningsCalendar({ from, to }: EarningsParams = {}): 
   const { data } = await api.get('/api/v1/calendar/earnings', { params });
   return data || { data: [], count: 0 };
 }
-
-/** As `fetchEarningsCalendar`, but a failure reads as an empty calendar. */
-export async function getEarningsCalendar(params: EarningsParams = {}): Promise<EarningsResponse> {
-  try {
-    return await fetchEarningsCalendar(params);
-  } catch (e: unknown) {
-    const err = e as { message?: string };
-    console.error('[API] getEarningsCalendar failed:', err?.message);
-    return { data: [], count: 0 };
-  }
-}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { initialGrid } from './widgetFit';
+import { useStorageUser } from '@/lib/userStorage';
 import { usePreferences } from '@/hooks/usePreferences';
 import { PREFERENCE_MUTATION_KEY } from '@/hooks/useUpdatePreferences';
 import { useToast } from '@/components/ui/use-toast';
@@ -32,7 +34,8 @@ export function useDashboardPrefs() {
 
   const raw = readDashboardPrefs(preferences);
   const saved = useMemo(() => migrateDashboardPrefs(raw), [raw]);
-  const stored = useMemo<DashboardPrefs>(() => saved ?? defaultLayout(), [saved]);
+  const user = useStorageUser();
+  const stored = useMemo(() => saved ?? (user ? initialGrid() : defaultLayout()), [saved, user]);
 
   const [local, setLocal] = useState<DashboardPrefs>(stored);
   const storedRef = useRef<DashboardPrefs>(stored);
@@ -264,6 +267,7 @@ export function useDashboardPrefs() {
 
   return {
     prefs: local,
+    isDefault: !saved,
     stored: storedRef.current,
     isLoading,
     /** Whether the saved copy has been read, so an edit can be saved. */
