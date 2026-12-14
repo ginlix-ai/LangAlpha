@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import type { HitlDecisionBody, HitlResponseBody, HitlResumeEntry } from '@/types/api';
+import type { HandoffOverrides, HitlResponseBody, HitlResumeEntry } from '@/types/api';
 import type { AssistantMessage, AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { ReportBackWatch } from '../../hooks/useReportBackWatch';
 import type { PendingInterrupt, SetMessages } from '../types';
@@ -86,7 +86,7 @@ export function useInterruptAnswers({
   // same reason the board exists.
   const handleApproveAnalyst = useCallback((
     proposal?: AnalystProposalState,
-    overrides?: { report_back?: boolean },
+    overrides?: HandoffOverrides,
     proposalId?: string,
     interruptId?: string,
   ) => {
@@ -111,9 +111,7 @@ export function useInterruptAnswers({
     }
 
     setMessages((prev) => setCardStatus(prev, 'analystProposals', proposalId, 'approved'));
-    const decision: HitlDecisionBody & { overrides?: { report_back?: boolean } } = { type: 'approve' };
-    if (overrides) decision.overrides = overrides;
-    collectHitlResponseAndMaybeResume(interruptId, { decisions: [decision] });
+    collectHitlResponseAndMaybeResume(interruptId, { decisions: [{ type: 'approve', overrides }] });
   }, [collectHitlResponseAndMaybeResume, setMessages, pendingAnalystBackfillRef, armReportBackWatch, threadIdRef]);
 
   const handleRejectAnalyst = useCallback((

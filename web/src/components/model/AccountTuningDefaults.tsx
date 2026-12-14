@@ -9,9 +9,9 @@ import { modelPrefs } from '@/lib/modelPreferences';
 import {
   EFFORT_LABELS,
   EFFORT_ORDER,
-  GUIDANCE_LABELS,
   GUIDANCE_LEVELS,
 } from '@/lib/modelTuning';
+import { GUIDANCE_LABELS } from './guidanceLabels';
 import type { CompactionProfileCatalog } from '@/hooks/useAllModels';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 

@@ -345,6 +345,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     handle?: string | null;
     pinned?: boolean | null;
     subagents_allowed?: boolean | null;
+    llm_model?: string;
     reasoning_effort?: string | null;
     fast_mode?: boolean | null;
     updated_at?: string | null;
@@ -462,6 +463,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         const cached = qc.getQueryData<Thread>(key);
         const reading = qc.isFetching({ queryKey: key }) > 0;
         const agrees = !!cached
+          && (evt.llm_model === undefined || cached.llm_model === evt.llm_model)
           && (cached.reasoning_effort ?? null) === evt.reasoning_effort
           && (cached.fast_mode ?? null) === evt.fast_mode;
         if (reading || !agrees) {

@@ -22,8 +22,11 @@ export function isCodexModel(meta: { sdk?: string } | null | undefined): boolean
 
 /** Whether the composer's model picker has anything to tune on a model: a
  *  level to pick, or a Codex model's speed. */
-export function modelHasTuning(meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined): boolean {
-  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || isCodexModel(meta);
+export function modelHasTuning(
+  meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined,
+  canSetSpeed = true,
+): boolean {
+  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && isCodexModel(meta));
 }
 
 /**
@@ -69,18 +72,6 @@ export const COMPACTION_PROFILE_ORDER: CompactionProfileName[] = [
 export const GUIDANCE_LEVELS = ['lean', 'detailed'] as const;
 
 export type GuidanceLevel = (typeof GUIDANCE_LEVELS)[number];
-
-/**
- * Wire values stay `lean`/`detailed`; the UI says Concise/Thorough.
- *
- * The setting shapes how much scaffolding the system prompt carries, and
- * "detailed" on a control next to the composer reads as a promise about reply
- * length — which it is not.
- */
-export const GUIDANCE_LABELS: Record<GuidanceLevel, string> = {
-  lean: 'settings:modelTuning.guidanceLean',
-  detailed: 'settings:modelTuning.guidanceDetailed',
-};
 
 export function isGuidanceLevel(value: unknown): value is GuidanceLevel {
   return value === 'lean' || value === 'detailed';

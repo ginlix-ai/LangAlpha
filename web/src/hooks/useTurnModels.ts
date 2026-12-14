@@ -34,10 +34,10 @@ export function useTurnDefaultModel(home: boolean): string | null {
  * the MCP catalog for nothing.
  */
 export function useTurnModels(home: boolean, selectedWorkspaceId: string | null) {
-  const { models } = useAllModels();
+  const catalog = useAllModels();
   const defaultModel = useTurnDefaultModel(home);
   const queryClient = useQueryClient();
   const { data: homeId = null } = useQuery({ ...homeWorkspaceQuery(queryClient), enabled: home, select: (w) => w.workspace_id });
   const claudeCode = useTurnClaudeCode(home, selectedWorkspaceId);
-  return { models, defaultModel, workspaceId: home ? homeId : selectedWorkspaceId, claudeCode };
+  return { catalog, defaultModel, workspaceId: home ? homeId : selectedWorkspaceId, claudeCode };
 }

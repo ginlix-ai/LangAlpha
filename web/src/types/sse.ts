@@ -471,6 +471,11 @@ export interface OrderReceipt {
   outcome: OrderOutcome;
 }
 
+export interface HandoffThreadSettings {
+  model: string | null;
+  effort: string | null;
+}
+
 export interface ActionRequest {
   type?: string;
   name?: string;
@@ -484,6 +489,7 @@ export interface ActionRequest {
   workspace_id?: string;
   thread_id?: string;
   report_back?: boolean;
+  thread_settings?: HandoffThreadSettings | null;
   /** The hand-off: the model it names, or null for the thread's own. */
   model?: string | null;
   /** The hand-off: the effort it names, or null for the thread's own. */

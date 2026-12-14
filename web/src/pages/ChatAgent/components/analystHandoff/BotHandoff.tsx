@@ -6,6 +6,7 @@
  * No model and no role: in a bot's chat the bot is who works, and the thread
  * is where.
  */
+import { AUTO_APPROVE, useApproveAlways } from '@/hooks/useAutoApprove';
 import { useId } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
@@ -131,6 +132,7 @@ export function BotHandoffApproval({
 }) {
   const { t } = useTranslation();
   const name = proposal.workspace_name?.trim();
+  const always = useApproveAlways(AUTO_APPROVE.handoffs);
 
   return (
     <div data-handoff-approval className="bot-att bot-att-wide @container">
@@ -157,6 +159,7 @@ export function BotHandoffApproval({
 
       <HandoffAnswers
         proposal={proposal}
+        always={always}
         onApprove={onApprove}
         onReject={onReject}
         className="py-2 pr-2.5 pl-3.5"

@@ -1,23 +1,18 @@
 import React, { useState, useRef, useEffect, useCallback, useImperativeHandle, useMemo } from 'react';
 import { Plus, ChartCandlestick } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TokenUsageRing } from './token-usage-ring';
 import type { TokenUsage } from '@/pages/ChatAgent/session/tokenUsage';
+import { useModelPickerOptions } from '@/hooks/useModelPickerOptions';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useTurnModels } from '@/hooks/useTurnModels';
 import { useEffectiveTuning, useModelProfileWriter } from '@/hooks/useModelProfile';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
-import { useAllModels } from '@/hooks/useAllModels';
-import { useProviderCatalog } from '@/hooks/useProviderCatalog';
-import { useLapsedSignIn } from '@/hooks/useLapsedSignIn';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { onKeyboardFit, onScreenKeyboardUp, roomAboveKeyboard } from '@/lib/visualViewport';
-import { useFavoriteModels } from '@/hooks/useFavoriteModels';
 import { useSeededModel } from '@/hooks/useSeededModel';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { AnimatePresence } from '@/lib/framer';
@@ -36,16 +31,7 @@ import {
 import { ChatInputModelMenu, ModelTriggerMeasure } from './chat-input.modelMenu';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { NoticePopover, type ComposerNotices } from './chat-input.notices';
-import type { ModelRowStatus } from './chat-input.modelPicker';
-import { claudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
-import { useStepsHold } from '@/hooks/useClaudeCodeSteps';
-import { followErrorLink } from '@/lib/desktop';
-import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
-import { useMediumHold } from '@/pages/ChatAgent/hooks/useMediumAction';
-import { usePlanReader } from '@/hooks/useClaudeCodePlan';
-import { creditsRefused, pickerPlanHold, planOutOf } from '@/lib/claudeCodePlan';
 import { deriveRecentModels } from './chat-input.models';
-import { catalogBrandOf, modelGroups } from '@/lib/modelGroups';
 import { useToolbarItems } from './chat-input.toolbar';
 import {
   useToolbarFold, CONTAINER_BORDER, CONTAINER_PX, GROUP_GAP, ICON_BUTTON_W, TOOLBAR_GAP,
@@ -60,8 +46,6 @@ import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
 import { formatContextBlock } from './chat-input.wire';
-import { useAccount } from '@/hooks/useAccount';
-import { modelRefusedBy, modelRuleRowKey } from '@/lib/accountRules';
 
 /** Autosize cap for the composer textarea; past this the box scrolls. */
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -304,15 +288,9 @@ function ChatInput({
   ref,
 }: ChatInputProps & { ref?: React.Ref<ChatInputHandle> }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const openConsole = useOpenConsolePage();
   const isMobile = useIsMobile();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const marketWatchEnabled = useFeatureEnabled('market_watch');
-  const {
-    models: visibleModels, validModelNames, metadata: modelMetadata, payers, isLoading: modelsLoading, taskCostBaseline,
-  } = useAllModels();
-  const lapsedSignIn = useLapsedSignIn();
   const otherPref = (preferences as Record<string, Record<string, unknown>> | null)?.other_preference;
   const [message, setMessage] = useState('');
   // Where the message is going: Home for the Chief of Staff, else the
@@ -344,8 +322,13 @@ function ChatInput({
   // starts on the deployment's over a Claude Code one the server does not
   // run there (see useTurnDefaultModel).
   const chiefOfStaff = inHome || scope === 'all';
-  const turn = useTurnModels(chiefOfStaff, selectedWorkspaceId);
-  const [ownModel, setOwnModel] = useSeededModel(turn.defaultModel);
+  const { list, defaultModel, isLoading: modelsLoading, validModelNames } = useModelPickerOptions({
+    surface: chiefOfStaff ? 'home' : 'workspace',
+    workspaceId: selectedWorkspaceId,
+    claudeCodeAllowed: capabilities.claudeCode,
+  });
+  const { metadata: modelMetadata } = list;
+  const [ownModel, setOwnModel] = useSeededModel(defaultModel);
   const pillModel = hostModel === undefined ? ownModel : hostModel;
   const sentModel = hostSendModel === undefined ? pillModel : hostSendModel;
 
@@ -968,69 +951,8 @@ function ChatInput({
   const [overflowOpen, setOverflowOpen] = useState(false);
   if (overflowOpen && foldedItems.length === 0) setOverflowOpen(false);
 
-  const favorites = useFavoriteModels();
-  const account = useAccount();
-  const { entryFor } = useProviderCatalog();
-  // A Claude Code model runs a turn while the token where the turn's
-  // workspace (Home's for the Chief of Staff) runs it works or could not be
-  // checked, as admission lets it;
-  // otherwise its row says why, and where the user can fix it: that
-  // computer's token, or the saved one. One whose Claude plan is used up for
-  // it waits for the reset, unless usage credits carry it, told by the
-  // picker's own minute clock (`now`), so the composer does not turn with the
-  // minute.
-  const { claudeCode } = turn;
-  // A computer too small for Claude Code holds its models back with what gets
-  // it to Medium, which picking one of them does.
-  const mediumHold = useMediumHold(claudeCode.state === 'needs_bigger_computer' ? claudeCode.smallComputerId : null);
-  // For a user with no computer of their own, a hold the cloud steps clear
-  // says the step to take and opens the steps instead.
-  const stepsHold = useStepsHold(claudeCode, chiefOfStaff, selectedWorkspaceId, capabilities.claudeCode);
-  const planReader = usePlanReader();
-  const modelGroupList = useMemo(() => modelGroups({
-    models: turn.models,
-    payers,
-    brandOf: catalogBrandOf(entryFor, visibleModels),
-  }), [turn.models, visibleModels, payers, entryFor]);
   const recentModels = deriveRecentModels({ selectedModel: pillModel, threadModels: threadModelsProp, validModelNames })
-    .filter((m) => !favorites.models.includes(m));
-  const modelRowStatus = (m: string, now: number): ModelRowStatus => {
-    // A favorite or a thread's model a rule keeps a turn off stays listed and
-    // says which rule; nothing the user does here frees it.
-    const refusedBy = modelRefusedBy(account.policy, modelMetadata, m);
-    if (refusedBy) {
-      const who = account.setterName(refusedBy);
-      return { unavailable: t(modelRuleRowKey(refusedBy, modelMetadata[m]), { who: who.start, whoMid: who.mid }) };
-    }
-    if (isClaudeCodeModel(modelMetadata[m])) {
-      if (!capabilities.claudeCode) return { unavailable: t('sharedWorkspace.unavailable') };
-      if (stepsHold) return stepsHold;
-      if (mediumHold) return mediumHold;
-      const hold = claudeCodeHold(claudeCode.state, turn.workspaceId, {
-        home: chiefOfStaff, cliComputerName: claudeCode.cliComputerName,
-      });
-      if (hold) {
-        const { link } = hold;
-        return {
-          unavailable: t(hold.messageKey, hold.messageValues),
-          fix: link ? () => followErrorLink(link, navigate, openConsole) : undefined,
-        };
-      }
-      const planOut = planOutOf(preferences?.other_preference);
-      const planHold = pickerPlanHold(t, claudeCode.plan, planOut, m, { ...planReader, now });
-      const credential = claudeCode.meter?.credential;
-      if (planHold && credential && creditsRefused(claudeCode.plan, planOut, m, now)) {
-        return { unavailable: planHold, check: { credential, checkAfter: claudeCode.meter?.checkAfter ?? null } };
-      }
-      if (planHold) return { unavailable: planHold };
-    }
-    const signIn = lapsedSignIn(m)?.reason;
-    return {
-      tag: signIn === 'expired' ? t('modelAccess.status.needsReauth')
-        : signIn === 'missing' ? t('modelAccess.status.notConnected')
-        : undefined,
-    };
-  };
+    .filter((m) => !list.favorites.includes(m));
 
   return (
     <div
@@ -1257,15 +1179,9 @@ function ChatInput({
             <div className="flex flex-row items-center min-w-0 gap-1">
               <ChatInputModelMenu
                 selectedModel={pillModel}
-                metadata={modelMetadata}
-                payers={payers}
-                groups={modelGroupList}
-                favorites={favorites.models}
+                {...list}
                 recent={recentModels}
-                onToggleFavorite={(m, on) => (on ? favorites.add(m) : favorites.remove(m))}
                 onSelectModel={handlePickModel}
-                rowStatus={modelRowStatus}
-                planMeter={claudeCode.meter}
                 dropdownDirection={dropdownDirection}
                 container={chatContainer}
                 draftRef={textareaRef}
@@ -1274,7 +1190,6 @@ function ChatInput({
                 levelHidden={fold.levelHidden}
                 notice={notices?.model ?? null}
                 tuning={modelTuning}
-                taskCostBaseline={taskCostBaseline}
               />
               {/* Voice input, when enabled in settings. */}
               {micReserved && (
