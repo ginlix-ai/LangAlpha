@@ -563,18 +563,31 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
 
         let (a, b) = (hub.up(), hub.up());
-        let closing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            drop(a);
-            std::thread::sleep(Duration::from_millis(100));
-            drop(b);
-        });
+        let (done, returned) = mpsc::channel();
         let started = Instant::now();
-        hub.until_down(Duration::from_secs(5));
-        let waited = started.elapsed();
-        assert!(waited >= Duration::from_millis(200), "{waited:?}");
-        assert!(waited < Duration::from_secs(2), "{waited:?}");
-        closing.join().unwrap();
+        std::thread::scope(|scope| {
+            let hub = &hub;
+            scope.spawn(move || {
+                // Close neither tunnel until the waiter has taken this pair's receiver.
+                while hub.up.lock().unwrap().is_some() {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(2),
+                        "wait never started"
+                    );
+                    std::thread::yield_now();
+                }
+                drop(a);
+                assert_eq!(
+                    returned.recv_timeout(Duration::from_millis(100)),
+                    Err(mpsc::RecvTimeoutError::Timeout),
+                    "returned with one tunnel still up"
+                );
+                drop(b);
+                returned.recv_timeout(Duration::from_secs(2)).unwrap();
+            });
+            hub.until_down(Duration::from_secs(5));
+            done.send(()).unwrap();
+        });
 
         // One that never closes is waited for only so long.
         let _stuck = hub.up();

@@ -268,7 +268,8 @@ for (const width of [390, 1280]) {
       await page.route('**/users/me/watchlists/*/items*', (route) =>
         route.fulfill({ json: { items, total: items.length } }));
       await page.goto('/dashboard');
-      await expect(holdingsWidget(page).getByTitle('S499')).toBeAttached();
+      // On a busy runner this wait includes both startup and rendering all 500 rows.
+      await expect(holdingsWidget(page).getByTitle('S499')).toBeAttached({ timeout: 15_000 });
       await gridSettled(page);
       expect(await holdingsWidget(page).locator('table').evaluate((el) => el.offsetHeight)).toBeGreaterThan(10_000);
       await expect(holdingsWidget(page)).toHaveAttribute('data-fit-capped', '');
@@ -284,7 +285,8 @@ for (const width of [390, 1280]) {
       const fail = (route) => route.fulfill({ status: 500, json: { detail: 'Unavailable' } });
       await page.route(items, fail);
       await page.reload();
-      await expect(holdingsWidget(page).locator('[data-fit-error]')).toBeVisible();
+      // The widget reports failure only after the membership query retries.
+      await expect(holdingsWidget(page).locator('[data-fit-error]')).toBeVisible({ timeout: 15_000 });
       await gridSettled(page);
       await page.unroute(items, fail);
       await expectSteadyReload(page, 'TSLA');
