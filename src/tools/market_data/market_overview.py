@@ -17,6 +17,7 @@ from src.data_client import get_market_data_provider
 from src.data_client.freshness import measure_daily
 from src.data_client.instrument_clock import clock_for
 from src.data_client.market_data_provider import MarketNotCovered, snapshot_key
+from src.data_client.base import stated_of
 from src.data_client.normalize import bar_in_progress, change_from, series_in_progress, series_lineage
 from market_protocol import (
     CARET_INDEX_REGIONS,
@@ -135,14 +136,15 @@ async def fetch_sector_performance(
     start = (datetime.strptime(end, "%Y-%m-%d").date() - timedelta(days=_SECTOR_LOOKBACK_DAYS)).isoformat()
 
     async def latest_bar(symbol: str) -> Optional[Dict[str, Any]]:
-        raw, source, _ = await provider.get_daily_with_source(
+        fetched = await provider.get_daily_with_source(
             symbol, from_date=start, to_date=end, is_index=False, user_id=user_id,
         )
+        raw, source, _ = fetched
         bars = _normalize_market_bars(raw, symbol)
         if not bars:
             return None
         ref = resolve_ref(symbol, AssetClass.EQUITY)
-        _treatment, tier = series_lineage(source, ref)
+        _treatment, tier = series_lineage(source, ref, stated_of(fetched))
         forming = bar_in_progress(bars[0].get("date"), ref, "1day", tier=tier, regular_only=True)
         return {**bars[0], "in_progress": forming}
 
@@ -331,19 +333,20 @@ async def _fetch_index_day_snapshot(
 
     async def fetch_single(symbol: str):
         try:
-            raw, source, _ = await provider.get_daily_with_source(
+            fetched = await provider.get_daily_with_source(
                 symbol, from_date=fetch_start, to_date=target_date,
                 is_index=True, user_id=user_id,
             )
+            raw, source, _ = fetched
             # Measured off the bars just returned — the same rows the artifact
             # carries, so describing them costs no second call.
             freshness = (
                 measure_daily(symbol, raw, is_index=True, source=source) if open_ended(symbol) else None
             )
-            return symbol, _normalize_market_bars(raw, symbol), source, freshness, None
+            return symbol, _normalize_market_bars(raw, symbol), source, freshness, stated_of(fetched), None
         except Exception as e:
             logger.warning(f"Error fetching data for index {symbol}: {e}")
-            return symbol, None, None, None, e
+            return symbol, None, None, None, None, e
 
     results = await asyncio.gather(*[fetch_single(sym) for sym in basket])
 
@@ -351,7 +354,7 @@ async def _fetch_index_day_snapshot(
     rows: List[str] = []
     missing: List[str] = []
     snapshot_date: Optional[str] = None
-    for symbol, bars, source, freshness, _ in results:
+    for symbol, bars, source, freshness, stated, _ in results:
         bars = list(bars or [])
         row_tier = None
         forming = None
@@ -361,13 +364,14 @@ async def _fetch_index_day_snapshot(
         if forming is not None:
             bars.insert(0, forming)
             source = snap.get("source") or source
+            stated = None  # the quote's publisher speaks for the forming bar
             row_tier = snap.get("tier")
             freshness = quote_freshness(snap, asset_class=AssetClass.INDEX)
         if not bars:
             missing.append(symbol)
             continue
         ref = resolve_ref(symbol, AssetClass.INDEX)
-        bars[0] = {**bars[0], "forming": series_in_progress(source, ref, bars[0].get("date"), "1day")}
+        bars[0] = {**bars[0], "forming": series_in_progress(source, ref, bars[0].get("date"), "1day", stated)}
         latest = bars[0]  # newest-first
         day_date = latest.get("date")
         if day_date and (snapshot_date is None or day_date > snapshot_date):

@@ -6,7 +6,7 @@ Same envelope/delta pattern as IntradayCacheService, simplified for daily granul
   delta-refresh ``from_date`` window).
 - Market hours gating: no refresh when market is fully closed.
 
-The delta-refresh / pinning / dual-read core is shared with IntradayCacheService
+The delta-refresh / pinning / canonical-read core is shared with IntradayCacheService
 via :class:`_SeriesCacheCore` (daily binds ``interval="1day"`` at every call
 site); this module owns the daily specifics — the sync full-fetch path and its
 single-flight serialization.
@@ -20,11 +20,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.config.settings import get_ohlcv_ttl
 from src.data_client import get_market_data_provider
-from src.data_client.instrument_clock import clock_for
+from src.data_client.instrument_clock import InstrumentClock, clock_for
 from src.server.services.cache._ohlcv_envelope import (
     _is_stale_date,
     _needs_refresh,
-    bars_from,
+    bars_in_window,
     is_watermark_stale,
     window_covers,
 )
@@ -90,6 +90,7 @@ class DailyFetchResult:
     # the wire Series header without a second cache read.
     header: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+    end_trimmed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +105,6 @@ class DailyCacheService(_SeriesCacheCore):
     _logger = logger
     _log_delta = "Daily delta refresh"
     _log_discontinuity = "Daily discontinuity"
-    _log_adopt = "Daily cache ADOPT v3→v4"
     _capability = "daily"
 
     def __new__(cls):
@@ -148,11 +148,6 @@ class DailyCacheService(_SeriesCacheCore):
             publisher, symbol, from_date=from_date, to_date=to_date,
             is_index=is_index, user_id=user_id,
         )
-
-    def _legacy_key(
-        self, symbol, interval, from_date, to_date, source, is_index,
-    ) -> str:
-        return DailyCacheKeyBuilder.daily_key(symbol, from_date, to_date, source=source, is_index=is_index)
 
     # -- public API -------------------------------------------------------
 
@@ -215,7 +210,7 @@ class DailyCacheService(_SeriesCacheCore):
             if envelope is not None:
                 return self._cached_result(
                     normalized, envelope, cache_key, phase,
-                    bars_from(envelope["bars"], from_date, clock),
+                    from_date, to_date, clock,
                     background_refresh_triggered=bg_triggered,
                 )
 
@@ -231,26 +226,33 @@ class DailyCacheService(_SeriesCacheCore):
         envelope: Dict[str, Any],
         cache_key: Optional[str],
         phase: str,
-        data: List[Dict[str, Any]],
+        from_date: Optional[str],
+        to_date: Optional[str],
+        clock: InstrumentClock,
         *,
         background_refresh_triggered: bool = False,
     ) -> DailyFetchResult:
-        """Build a cache-hit result serving *data* from an envelope."""
+        """Build a cache-hit result serving the requested window from an envelope."""
         stored_ttl = envelope.get("stored_ttl", 0)
         elapsed = time.time() - envelope.get("fetched_at", 0)
         ttl_remaining = max(0, int(stored_ttl - elapsed)) if stored_ttl else None
+        window = bars_in_window(
+            envelope["bars"], from_date, to_date, clock,
+            header=envelope.get("header"), complete=envelope.get("complete", False),
+        )
         return DailyFetchResult(
             symbol=normalized,
-            data=data,
+            data=window.data,
+            watermark=window.watermark,
+            complete=window.complete,
+            header=window.header,
+            end_trimmed=window.end_trimmed,
             cached=True,
             ttl_remaining=ttl_remaining,
             background_refresh_triggered=background_refresh_triggered,
             cache_key=cache_key,
-            watermark=envelope.get("watermark"),
-            complete=envelope.get("complete", False),
             market_phase=phase,
             truncated=envelope.get("truncated"),
-            header=envelope.get("header"),
         )
 
     async def _full_fetch(
@@ -289,7 +291,7 @@ class DailyCacheService(_SeriesCacheCore):
             ):
                 return self._cached_result(
                     normalized, envelope, cache_key, phase,
-                    bars_from(envelope["bars"], from_date, clock),
+                    from_date, to_date, clock,
                 )
 
             try:
@@ -298,18 +300,23 @@ class DailyCacheService(_SeriesCacheCore):
                     cache_key, normalized, "1day", from_date, to_date, is_index, user_id,
                     phase=phase, clock=clock, base_ttl=base_ttl,
                 )
+                window = bars_in_window(
+                    data, from_date, to_date, clock,
+                    header=env.get("header"), complete=env.get("complete", False),
+                )
                 return DailyFetchResult(
                     symbol=normalized,
-                    data=bars_from(data, from_date, clock),
+                    data=window.data,
+                    watermark=window.watermark,
+                    complete=window.complete,
+                    header=window.header,
+                    end_trimmed=window.end_trimmed,
                     cached=False,
                     ttl_remaining=env["stored_ttl"],
                     background_refresh_triggered=False,
                     cache_key=cache_key,
-                    watermark=env["header"]["watermark"],
-                    complete=env["complete"],
                     market_phase=phase,
                     truncated=truncated,
-                    header=env["header"],
                 )
 
             except Exception as e:

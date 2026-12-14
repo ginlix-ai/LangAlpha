@@ -1,12 +1,12 @@
-"""Shared delta-refresh / pinning / dual-read core for the OHLCV series caches.
+"""Shared delta-refresh / pinning / canonical-read core for the OHLCV series caches.
 
 DailyCacheService and IntradayCacheService are the same cache with three
 genuine deltas: the schema interval (a live ``interval`` vs the literal
 ``1day``), which provider method fills the series, and the log wording. This
 mixin owns the five subsystems both services share — effective-TTL extension,
-per-key refresh locks, publisher pinning, canonical/legacy dual-read, and the
+per-key refresh locks, publisher pinning, the canonical-key read, and the
 watermark delta refresh — and defers the deltas to a few hooks
-(:meth:`_fetch_chain`, :meth:`_fetch_from`, :meth:`_legacy_key`) plus the
+(:meth:`_fetch_chain`, :meth:`_fetch_from`) plus the
 ``interval`` threaded through every call. Daily binds ``interval="1day"`` at
 its call sites; its provider hooks ignore the interval argument.
 """
@@ -15,29 +15,52 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src.config.settings import get_ohlcv_ttl
+from src.utils.cache.redis_cache import SAFETY_TTL
 from src.data_client.instrument_clock import InstrumentClock, clock_for, series_clock
-from src.data_client.normalize import bars_regular_only, ref_for_key, series_lineage
+from src.data_client.base import SeriesFetch, stated_of
+from src.data_client.normalize import (
+    SeriesBasis,
+    StatedLineage,
+    bars_regular_only,
+    ref_for_key,
+    stated_lineage,
+)
 from src.server.services.cache._ohlcv_envelope import (
+    _BASIS_HOLD_TTL,
     _EMPTY_RESULT_TTL,
     _bar_time,
     _build_envelope,
     _merge_bars,
     _parse_envelope,
-    adopt_v3_envelope,
     bar_trading_date,
+    basis_hold_key,
     canonical_series_key,
     extend_series,
     fetch_window,
-    fill_keeps_stored,
+    hole_left,
+    live_hole,
     is_settled_complete,
     pin_key,
     refill_from,
     series_identity,
-    splice_is_discontinuous,
+    stored_basis,
     union_window,
+)
+from src.packs.finance.series_lineage import (
+    WRITE_TRIES,
+    Act,
+    Decision,
+    Kind,
+    Lineage,
+    Why,
+    decide,
+    hold_record,
+    read_series,
+    restamp_series,
+    write_series,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,21 +69,61 @@ logger = logging.getLogger(__name__)
 # TTL gaps (weekends included); refreshed on every successful fill.
 _PIN_TTL = 7 * 24 * 3600
 
-# TTL floor for envelopes adopted from legacy v3 keys during dual-read.
-_ADOPTED_TTL_FLOOR = 30
-
 # TTL cap for a series a fallback filled on another basis than the chain head's.
 _STAND_IN_TTL = 300
 
-_FetchResult = Tuple[List[Dict[str, Any]], Optional[str], bool]
+_FetchResult = SeriesFetch
 
 
 class _PinRead(NamedTuple):
-    """The series pin as a full fetch read it, so the fill's basis check
-    reuses the read and the chain-head verdict instead of repeating them."""
+    """The series pin as read once, so the fill's basis check reuses the read
+    and the chain-head verdict instead of repeating them."""
 
-    publisher: Optional[str]
+    # The pinned publisher, and the treatment its series stated; None: no pin.
+    basis: Optional[SeriesBasis]
+    # Whether the pinned publisher still heads the chain.
     current: bool
+
+    @property
+    def publisher(self) -> Optional[str]:
+        return self.basis.source if self.basis is not None else None
+
+
+def _alone_if_moved(
+    decision: Decision, fetched: List[Dict[str, Any]], merged: List[Dict[str, Any]],
+    window: Dict[str, Any], start: Optional[str], decided: Callable[[List[Dict[str, Any]]], Decision],
+) -> Tuple[Decision, List[Dict[str, Any]], Dict[str, Any]]:
+    """``(decision, series, window)`` to write. A rebuild for moved history
+    stores the *fetched* series alone, decided again on it: the stored bars
+    the merge kept around it are of the history it replaces, and no fetched
+    bar checks them (an end-of-day series' newest bar is final, which the
+    merge's seam check does not read)."""
+    if decision.act is not Act.REBUILD or decision.why is not Why.HISTORY_MOVED or merged is fetched:
+        return decision, merged, window
+    return decided(fetched), fetched, fetch_window(start)
+
+
+def _refilled(stored, lineage, fetched, fill, merged, window, start):
+    """A refill's ``(decision, series, window)`` (:func:`_alone_if_moved`)."""
+
+    def decided(series):
+        return decide(Kind.REFILL, stored, lineage, fetched, fill, series)
+
+    return _alone_if_moved(decided(merged), fetched, merged, window, start, decided)
+
+
+class _Refetched(NamedTuple):
+    """A whole-series refetch, extended over the stored series and decided."""
+
+    delta: List[Dict[str, Any]]
+    truncated: bool
+    fill: SeriesBasis
+    merged: List[Dict[str, Any]]
+    window: Dict[str, Any]
+    decision: Decision
+    # The delta's basis to hold the series off once it is stored: the whole
+    # series still continues the cached basis. None for no hold.
+    hold: Optional[SeriesBasis]
 
 
 # Cap on the per-key refresh-lock dict: every distinct historical window mints
@@ -89,7 +152,8 @@ def is_live_window(to_date: Optional[str]) -> bool:
     Compared against the western-most plausible venue-local date (UTC-12),
     not the server's ``date.today()`` — on a UTC host that flips an ET
     window to "historical" at 00:00 UTC, freezing the live evening session.
-    A false "live" for a genuinely closed window only costs a shorter TTL.
+    A closed window can therefore share the live key. The response still
+    ends on the requested trading date.
     """
     if to_date is None:
         return True
@@ -101,7 +165,7 @@ def is_live_window(to_date: Optional[str]) -> bool:
 
 
 class _SeriesCacheCore:
-    """Delta-refresh / pinning / dual-read core shared by the OHLCV caches.
+    """Delta-refresh / pinning / canonical-read core shared by the OHLCV caches.
 
     Concrete services mix this in, set ``_refresh_locks`` in ``__new__``, and
     provide the per-service hooks + log wording below.
@@ -114,7 +178,6 @@ class _SeriesCacheCore:
     _logger: logging.Logger = logger
     _log_delta: str = "Delta refresh"
     _log_discontinuity: str = "Discontinuity"
-    _log_adopt: str = "Cache ADOPT v3→v4"
 
     # Provider-routing capability for this series family (daily overrides).
     _capability: str = "intraday"
@@ -135,14 +198,6 @@ class _SeriesCacheCore:
         is_index: bool, user_id: Optional[str],
     ) -> _FetchResult:
         """Full-series fetch from a single pinned publisher → (bars, source, truncated)."""
-        raise NotImplementedError
-
-    def _legacy_key(
-        self, symbol: str, interval: str,
-        from_date: Optional[str], to_date: Optional[str],
-        source: str, is_index: bool,
-    ) -> str:
-        """Pre-cutover, source-segmented v3 cache key (for dual-read adoption)."""
         raise NotImplementedError
 
     # Cache/provider access resolves through the concrete service module so each
@@ -176,6 +231,15 @@ class _SeriesCacheCore:
             )
             head = chain[0] if chain else None
         return series_clock(symbol, is_index, intraday=intraday, publisher=publisher, head=head)
+
+    def _sessions(
+        self, symbol: str, interval: str, is_index: bool, source: Optional[str],
+    ) -> Optional[Tuple[InstrumentClock, str]]:
+        """The sessions *source*'s whole answer covers, as :func:`hole_left`
+        reads them; None for a source serving every session of the listing."""
+        if self._capability != "intraday" or not bars_regular_only(source):
+            return None
+        return clock_for(symbol, is_index, regular_only=True), interval
 
     def _get_refresh_lock(self, cache_key: str) -> asyncio.Lock:
         if cache_key not in self._refresh_locks:
@@ -233,62 +297,39 @@ class _SeriesCacheCore:
         from_date: Optional[str], to_date: Optional[str], is_index: bool,
         live: Optional[bool] = None,
     ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-        """Canonical-key lookup with legacy v3 dual-read (adopt-on-read).
-
-        Misses on the canonical key fall back to the pre-cutover
-        source-segmented keys (warm caches, and old servers sharing this
-        Redis); a legacy hit is adopted — translated to v4 and written through
-        under the canonical key with its remaining TTL — so the cutover never
-        causes a synchronized total miss. Returns ``(cache_key, envelope)`` on
-        hit, ``(None, None)`` on miss.
-        """
-        cache = self._cache_client()
+        """Canonical-key lookup: ``(cache_key, envelope)`` on a hit,
+        ``(None, None)`` on a miss."""
         key = self._build_key(symbol, interval, from_date, to_date, is_index, live=live)
-        envelope = _parse_envelope(await cache.get(key))
+        envelope = _parse_envelope(await self._cache_client().get(key))
         if envelope is not None:
             return key, envelope
-
-        if live is False and self._is_live(to_date):
-            # Explicit-historical override disagrees with the date heuristic:
-            # old writers used the heuristic, so any legacy hit for this window
-            # sits under the legacy LIVE key — adopting it would graft a live
-            # series onto a bounded window. Skip dual-read.
-            return None, None
-
-        provider = await self._provider()
-        # Capability-aware order: adoption must prefer the same publisher the
-        # live chain would pick for this symbol (config order alone would let
-        # the non-US-intraday yfinance priority slot shadow FMP everywhere).
-        sources = provider.source_names_for(
-            symbol, self._capability, interval=interval, is_index=is_index,
-        )
-        legacy_keys = [
-            self._legacy_key(symbol, interval, from_date, to_date, source, is_index)
-            for source in sources
-        ]
-        values = await cache.mget(legacy_keys) if legacy_keys else []
-        for source, legacy, raw in zip(sources, legacy_keys, values):
-            v3 = _parse_envelope(raw)
-            if v3 is None:
-                continue
-            instrument_key, schema = series_identity(symbol, interval, is_index)
-            adopted = adopt_v3_envelope(v3, instrument_key, schema, publisher=source)
-            remaining = int(v3.get("stored_ttl", 0) - (time.time() - v3.get("fetched_at", 0)))
-            await cache.set(key, adopted, ttl=max(remaining, _ADOPTED_TTL_FLOOR))
-            self._logger.info("%s %s ← %s", self._log_adopt, key, legacy)
-            return key, _parse_envelope(adopted)
         return None, None
 
     # -- pinning ----------------------------------------------------------
 
-    async def _pinned_publisher(
-        self, symbol: str, interval: str, is_index: bool,
-    ) -> Optional[str]:
+    async def _read_pin(self, symbol: str, interval: str, is_index: bool) -> _PinRead:
+        """The series pin: its publisher, the treatment and feed scope its
+        series stated, and whether it still heads the chain. A pin that cannot
+        be read, or names a value this build does not know, reads as none.
+        A pin naming only its publisher (the previous build's) is that
+        publisher's series as its declaration resolves it, which is what that
+        build stored under it."""
         try:
             pin = await self._cache_client().get(pin_key(symbol, interval, is_index))
-            return pin.get("publisher") if isinstance(pin, dict) else None
         except Exception:
-            return None
+            pin = None
+        publisher = pin.get("publisher") if isinstance(pin, dict) else None
+        if not publisher:
+            return _PinRead(None, False)
+        try:
+            stated = stated_lineage({
+                "price_treatment": pin.get("price_treatment"), "feed_scope": pin.get("feed_scope"),
+            })
+        except ValueError:
+            return _PinRead(None, False)
+        ref = ref_for_key(series_identity(symbol, interval, is_index)[0])
+        current = self._pin_is_current(await self._provider(), publisher, symbol, interval, is_index)
+        return _PinRead(SeriesBasis.of(publisher, ref, stated), current)
 
     def _pin_is_current(
         self, provider, pinned: str, symbol: str, interval: str, is_index: bool,
@@ -308,87 +349,61 @@ class _SeriesCacheCore:
         )
         return not names or names[0] == pinned
 
-    async def _write_pin(
-        self, symbol: str, interval: str, is_index: bool, publisher: str,
-    ) -> None:
-        """Record the series' publisher pin.
+    @staticmethod
+    def _pin_item(
+        symbol: str, interval: str, is_index: bool, fill: SeriesBasis,
+    ) -> Tuple[str, Dict[str, Any], int]:
+        """*fill*'s publisher as the series pin, with the treatment and feed
+        scope its series stated (with its publisher's declaration they resolve
+        the basis :meth:`SeriesBasis.prices_like` compares). A build that
+        reads only the publisher ignores them. Written with the series it
+        describes (:func:`write_series`), so a pin never names a series the
+        cache did not store."""
+        pin: Dict[str, Any] = {"publisher": fill.source}
+        if fill.stated is not None and fill.stated.treatment:
+            pin["price_treatment"] = fill.stated.treatment.value
+        if fill.stated is not None and fill.stated.feed_scope:
+            pin["feed_scope"] = fill.stated.feed_scope.value
+        return pin_key(symbol, interval, is_index), pin, _PIN_TTL
 
-        Written only after the data key, so a reader following the pin never
-        lands on a series the cache hasn't filled — a weak ordering guarantee
-        (pin-after-data), not an atomic validate-and-swap.
+    async def _may_repin(
+        self, symbol: str, interval: str, is_index: bool, fill: SeriesBasis,
+        pin: Optional[_PinRead] = None,
+    ) -> bool:
+        """Whether a series stored from *fill* takes the pin.
+
+        A substitute whose bars do not compare with the pinned series'
+        (:meth:`SeriesBasis.prices_like`, on resolved bases) standing in for a
+        pin that still heads the chain leaves the pin alone, or a single
+        timeout would freeze the substitute's basis in for the pin's whole
+        lifetime; a swap whose bars compare re-pins, and so does any fill once
+        the chain's head moved off the pinned publisher.
         """
-        try:
-            await self._cache_client().set(
-                pin_key(symbol, interval, is_index), {"publisher": publisher}, ttl=_PIN_TTL,
-            )
-        except Exception:
-            self._logger.debug("pin write failed for %s %s", symbol, interval, exc_info=True)
-
-    async def _basis_transition(
-        self, symbol: str, interval: str, is_index: bool, source: Optional[str], ref,
-        *, pin: Optional[_PinRead] = None, basis: Optional[str] = None,
-    ) -> Tuple[int, bool]:
-        """``(revision_bump, may_repin)`` for a fill that landed on *source*.
-
-        The revision follows the stored series: it bumps when *source*
-        declares a different ``price_treatment`` from *basis*, the publisher
-        of the series this fill extends, or from the pin when no series is in
-        hand. The pin is separate. A substitute of another treatment standing
-        in for a pin that still heads the chain leaves the pin alone, or a
-        single timeout would freeze the substitute's basis in for the pin's
-        whole lifetime; a same-treatment swap re-pins as before.
-        """
-        if not source:
-            return 0, False
-        pinned = pin.publisher if pin is not None else await self._pinned_publisher(
-            symbol, interval, is_index,
-        )
-        source_treatment = series_lineage(source, ref)[0]
-        prior = basis or pinned
-        rev_bump = int(
-            bool(prior) and prior != source
-            and series_lineage(prior, ref)[0] != source_treatment
-        )
-        if not pinned or pinned == source:
-            return rev_bump, True
-        pinned_treatment = series_lineage(pinned, ref)[0]
-        if pinned_treatment == source_treatment:
-            return rev_bump, True
-        current = pin.current if pin is not None else self._pin_is_current(
-            await self._provider(), pinned, symbol, interval, is_index,
-        )
-        if not current:
-            # Re-routed: the chain's head moved, so the new publisher takes the pin.
+        pin = pin or await self._read_pin(symbol, interval, is_index)
+        pinned = pin.basis
+        if pinned is None or pinned.source == fill.source or fill.prices_like(pinned):
+            return True
+        if not pin.current:
             self._logger.info(
-                "Re-routed %s %s: pinned publisher %s (%s) superseded by %s (%s), "
-                "re-pinning (revision bump %d)",
-                symbol, interval, pinned, pinned_treatment.value,
-                source, source_treatment.value, rev_bump,
+                "Re-routed %s %s: pinned publisher %s (%s) superseded by %s (%s), re-pinning",
+                symbol, interval, pinned.source, pinned.treatment, fill.source, fill.treatment,
             )
-            return rev_bump, True
-        self._logger.log(
-            logging.WARNING if rev_bump else logging.INFO,
-            "Pinned publisher %s (%s) unavailable for %s %s, %s (%s) answered: "
-            "keeping the pin (revision bump %d)",
-            pinned, pinned_treatment.value, symbol, interval,
-            source, source_treatment.value, rev_bump,
+            return True
+        self._logger.warning(
+            "Pinned publisher %s (%s) unavailable for %s %s, %s (%s) answered: keeping the pin",
+            pinned.source, pinned.treatment, symbol, interval, fill.source, fill.treatment,
         )
-        return rev_bump, False
+        return False
 
     @staticmethod
-    def _history_moved(
-        stored: Optional[Dict[str, Any]], bars: List[Dict[str, Any]],
-    ) -> bool:
-        """Whether *bars*, replacing *stored* whole, disagree with its final history.
-
-        A refill rebuilds the series as surely as a discontinuous delta does
-        (a split re-adjusted overnight arrives through the next full fetch),
-        so it moves the revision by the same test, or a reader would merge
-        the new tail onto history on the old basis.
-        """
-        if not stored or not bars:
-            return False
-        return splice_is_discontinuous(stored.get("bars") or [], bars, stored.get("watermark"))
+    def _basis_of(
+        symbol: str, interval: str, is_index: bool, source: Optional[str],
+        stated: Optional[StatedLineage],
+    ) -> SeriesBasis:
+        """The basis a series of *source* is on: what it *stated*, else what
+        *source* declares for the instrument."""
+        ref = ref_for_key(series_identity(symbol, interval, is_index)[0])
+        return SeriesBasis.of(source, ref, stated)
 
     async def _fetch_and_store(
         self, cache_key: str, symbol: str, interval: str,
@@ -401,17 +416,17 @@ class _SeriesCacheCore:
         (the fetch extended by what the stored series holds before it).
 
         The pinned publisher goes first, then the normal fallback chain (which
-        re-pins on store). The pin is read and checked against the chain's
-        head once, and the store's basis check reuses both. An empty pinned answer
+        re-pins on store). The pin picks the publisher once; the store checks
+        the pin read after each read of the series, the one its fenced write
+        lands on. An empty pinned answer
         is a miss, as it is inside the chain: an empty fill never re-pins, so
         accepting it would keep a publisher that stopped serving the series
-        pinned, and the series empty, until the pin lapsed. The series still
-        stored under *cache_key*, the one a sync refill replaces, hands the
-        fill its publisher and revision, as a delta refresh's does.
+        pinned, and the series empty, until the pin lapsed. What the fill does
+        to the series stored under *cache_key* is :func:`decide`'s.
         """
         provider = await self._provider()
-        pinned = await self._pinned_publisher(symbol, interval, is_index)
-        current = bool(pinned) and self._pin_is_current(provider, pinned, symbol, interval, is_index)
+        pin = await self._read_pin(symbol, interval, is_index)
+        pinned, current = pin.publisher, pin.current
         if pinned and not current:
             self._logger.info(
                 "Pin %s for %s %s no longer heads the chain — using the chain",
@@ -450,103 +465,212 @@ class _SeriesCacheCore:
                     raise
                 fetched = pinned_empty
         bars, source, truncated = fetched
-        # Read after the fetch, not before it: another worker may have widened
-        # the series meanwhile, and extending the older read would undo that.
-        raw = await self._cache_client().get(cache_key)
-        stored = _parse_envelope(raw)
-        header = (stored or {}).get("header") or {}
-        series, window = extend_series(stored, bars, source, from_date, clock=clock)
+        fill = self._basis_of(symbol, interval, is_index, source, stated_of(fetched))
         names = provider.source_names_for(
             symbol, self._capability, interval=interval, is_index=is_index,
         )
         head = names[0] if names else None
-        if fill_keeps_stored(stored, bars, series, source, head):
-            self._logger.info(
-                "Fill for %s %s from=%s reached less than the %d cached bars, keeping them",
-                symbol, interval, from_date, len(stored["bars"]),
+        cache = self._cache_client()
+        live = cache_key == self._build_key(symbol, interval, None, None, is_index, live=True)
+        for _ in range(WRITE_TRIES):
+            # Read after the fetch, not before it: another worker may have
+            # widened the series meanwhile, and extending the older read would
+            # undo that. A write that worker beat is decided again here.
+            raw, lineage = await read_series(cache, cache_key)
+            stored = _parse_envelope(raw)
+            # Every pin is written with a series, so one written since this
+            # read moves the write count and refuses this write.
+            pin = await self._read_pin(symbol, interval, is_index)
+            if lineage.last is None and not lineage.unknown and pin.basis is not None and live:
+                # No record of the live series' last basis (the previous build
+                # kept none): its pin names the series that build stored.
+                lineage = lineage._replace(last=pin.basis)
+            series, window = extend_series(stored, bars, fill, from_date, clock=clock)
+            tail = (stored or {}).get("bars") or [{}]
+
+            def decided(series):
+                return decide(
+                    Kind.FILL, stored, lineage, bars, fill, series, from_date=from_date, head=head,
+                    to_tail=to_date is None or to_date[:10] >= (
+                        bar_trading_date(_bar_time(tail[-1]), clock) or to_date[:10]
+                    ),
+                )
+
+            decision, series, window = _alone_if_moved(
+                decided(series), bars, series, window, from_date, decided,
             )
-            # Only the head's own answer for a start says it has nothing older
-            # (the chain names an all-empty answer for the first source that
-            # gave it); after a head failure, or an empty default answer, a
-            # later request asks again.
-            window = stored["window"]
-            if from_date is not None and (head_answered or (head and source == head)):
-                window = union_window(window, fetch_window(from_date))
-            kept = await self._keep_series(cache_key, {**raw, "window": window}, stored)
-            return stored["bars"], bool(stored.get("truncated")), kept
-        envelope = await self._store_fill(
-            cache_key, symbol, interval, is_index, series, source, truncated,
-            phase=phase, base_ttl=base_ttl, pin=_PinRead(pinned, current),
-            publisher=header.get("publisher"), revision=header.get("revision", 0),
-            rebuilt=self._history_moved(stored, bars), window=window,
-        )
-        return series, truncated, envelope
+            if decision.act is Act.KEEP:
+                self._logger.info(
+                    "Fill for %s %s from=%s to=%s from %s %s: keeping the %d cached bars",
+                    symbol, interval, from_date, to_date, source, decision.why.value,
+                    len(stored["bars"]),
+                )
+                # Only the head's own answer for a start says it has nothing
+                # older (the chain names an all-empty answer for the first
+                # source that gave it); after a head failure, or an empty
+                # default answer, a later request asks again.
+                window = stored["window"]
+                if decision.why is Why.SHORTER and from_date is not None and (
+                    head_answered or (head and source == head)
+                ):
+                    window = union_window(window, fetch_window(from_date))
+                hole = hole_left(
+                    stored, bars, stored["bars"], tried=True,
+                    sessions=self._sessions(symbol, interval, is_index, source),
+                )
+                kept_raw = {k: v for k, v in raw.items() if k != "refetch"}
+                if hole:
+                    kept_raw["refetch"] = list(hole)
+                kept, written = await self._keep_series(
+                    cache_key, {**kept_raw, "window": window}, stored, lineage,
+                )
+                if written is not False:
+                    return stored["bars"], bool(stored.get("truncated")), kept
+                continue
+            envelope = await self._store_fill(
+                cache_key, symbol, interval, is_index, series,
+                self._basis_of(symbol, interval, is_index, source, decision.stated), truncated,
+                phase=phase, base_ttl=base_ttl, decision=decision, lineage=lineage, pin=pin,
+                window=window, stored=stored, fetched=bars, whole=True,
+            )
+            if envelope is not None:
+                return series, truncated, envelope
+        # Other workers kept moving the series: serve what the key stores, never
+        # a series it does not.
+        raw, _ = await read_series(cache, cache_key)
+        stored = _parse_envelope(raw)
+        if stored is None:
+            raise RuntimeError(f"{cache_key}: the series kept moving under this fill")
+        return stored["bars"], bool(stored.get("truncated")), raw
+
+    async def _basis_held(self, cache_key: str, generation: int, fill: SeriesBasis) -> bool:
+        """Whether *cache_key*'s series, of *generation*, is held off deltas on *fill*."""
+        try:
+            hold = await self._cache_client().get(basis_hold_key(cache_key))
+        except Exception:
+            return False
+        return hold == hold_record(generation, fill)
 
     async def _store_fill(
         self, cache_key: str, symbol: str, interval: str, is_index: bool,
-        bars: List[Dict[str, Any]], source: Optional[str], truncated: bool,
-        *, phase: str, base_ttl: int, pin: Optional[_PinRead] = None,
-        publisher: Optional[str] = None, revision: int = 0, rebuilt: bool = False,
-        window: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """Write one fetched series, then its pin; returns the stored envelope.
+        bars: List[Dict[str, Any]], fill: SeriesBasis, truncated: bool,
+        *, phase: str, base_ttl: int, decision: Decision = Decision(Act.REPLACE),
+        lineage: Lineage = Lineage(0, None), pin: Optional[_PinRead] = None,
+        window: Optional[Dict[str, Any]] = None, hold: Optional[SeriesBasis] = None,
+        stored: Optional[Dict[str, Any]] = None, fetched: Optional[List[Dict[str, Any]]] = None,
+        whole: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Write one series as *decision* says (:func:`write_series`), with
+        its pin and any hold; returns the envelope, or None when another write
+        landed since *lineage* was read and nothing of this one did.
 
-        The series ref and lineage resolve once here and feed the basis check,
-        the settle check and the header alike. An empty series, fetched or
-        merged, gets the short empty TTL and never re-pins; a fill over a
-        stored series (``publisher`` is the envelope's own, ``revision`` its
-        current one) keeps both, and its revision moves once when *source*
-        changes the series' basis or the fill *rebuilt* its final history.
+        The pin and a *hold* (off deltas on that basis, for the series'
+        generation) describe the series as stored, so each is written with it
+        and only if it lands, and the pin only for the live series: a history
+        page's key holds what that page stated, and the live series' fallback
+        decisions read the pin.
+
+        *fill* is the written series' basis (what it states, resolved), and
+        it feeds the pin check, the settle check and the header alike. An
+        empty series gets the short empty TTL and never re-pins; a series
+        whose fill names no publisher keeps the stored one's (*stored*, the
+        series *bars* were built over from the *fetched* ones; None: all of
+        them, over nothing), and so does a hole it had that they do not
+        span (:func:`hole_left`); a *whole* fetch, which a read makes for
+        it, restarts its cooldown and may end it.
         *phase* is the listing's when the request began; the series is
         stored on the clock its publisher is judged on (:meth:`_series_clock`),
         which reads that phase.
         """
         instrument_key, schema = series_identity(symbol, interval, is_index)
         ref = ref_for_key(instrument_key)
-        rev_bump, may_repin = await self._basis_transition(
-            symbol, interval, is_index, source if bars else None, ref,
-            pin=pin, basis=publisher,
-        )
-        publisher = source or publisher
-        clock = await self._series_clock(symbol, interval, is_index, publisher)
+        basis = fill
+        prior = stored_basis(stored)
+        if not fill.source and prior is not None:
+            basis = SeriesBasis.of(prior.source, ref, fill.stated)
+        clock = await self._series_clock(symbol, interval, is_index, basis.source)
         series_phase = clock.phase_reading(phase)
-        lineage = series_lineage(publisher, ref)
-        complete = is_settled_complete(series_phase, bars, clock, lineage[1])
+        complete = is_settled_complete(series_phase, bars, clock, basis.tier)
         ttl = self._effective_ttl(base_ttl, complete, clock)
+        # A TTL of 0 or less has the cache keep the key its safety TTL: the
+        # envelope and the lineage's lifetime say what the key gets.
+        ttl = ttl if ttl > 0 else SAFETY_TTL
         if not bars:
             ttl = _EMPTY_RESULT_TTL
-        elif source:
+        elif fill.source:
             names = (await self._provider()).source_names_for(
                 symbol, self._capability, interval=interval, is_index=is_index,
             )
-            if names and names[0] != source and series_lineage(names[0], ref)[0] != lineage[0]:
-                # Kept briefly: a window cached from the stand-in would outlive
-                # the outage, and a chart paging back would join it to the
-                # head's series across an adjustment seam.
-                ttl = min(ttl, _STAND_IN_TTL)
-        envelope = _build_envelope(
-            bars, series_phase, complete, stored_ttl=ttl, truncated=truncated,
-            data_date=clock.current_trading_date(),
-            instrument_key=instrument_key, schema=schema,
-            publisher=publisher, revision=revision + max(rev_bump, int(rebuilt)),
-            lineage=lineage, window=window,
+            head = names[0] if names else None
+            if head and head != fill.source:
+                if pin is not None and pin.publisher == head:
+                    head_basis = pin.basis
+                else:
+                    head_basis = SeriesBasis.of(head, ref)
+                if not basis.prices_like(head_basis):
+                    # Kept briefly: a window cached from the stand-in would
+                    # outlive the outage, and a chart paging back would join it
+                    # to the head's series across an adjustment seam.
+                    ttl = min(ttl, _STAND_IN_TTL)
+        live = cache_key == self._build_key(symbol, interval, None, None, is_index, live=True)
+        repin = bool(bars and fill.source and live) and await self._may_repin(
+            symbol, interval, is_index, fill, pin,
         )
-        await self._cache_client().set(cache_key, envelope, ttl=ttl)
-        if source and may_repin:
-            await self._write_pin(symbol, interval, is_index, source)
+
+        def extra(generation: int):
+            if repin:
+                yield self._pin_item(symbol, interval, is_index, fill)
+            if hold is not None:
+                yield basis_hold_key(cache_key), hold_record(generation, hold), _BASIS_HOLD_TTL
+
+        def build(generation: int) -> Dict[str, Any]:
+            return _build_envelope(
+                bars, series_phase, complete, stored_ttl=ttl, truncated=truncated,
+                data_date=clock.current_trading_date(),
+                instrument_key=instrument_key, schema=schema,
+                revision=generation, window=window, basis=basis,
+                refetch=hole_left(
+                    stored, bars if fetched is None else fetched, bars, tried=whole,
+                    sessions=self._sessions(symbol, interval, is_index, fill.source) if whole else None,
+                ),
+            )
+
+        envelope, written = await write_series(
+            self._cache_client(), cache_key, decision, lineage, build, ttl, basis, extra,
+            fetched=fetched,
+        )
+        if written is False:
+            return None
+        if written is None:
+            # No cache to store it in: the caller serves it uncached.
+            return envelope
+        if decision.act is Act.REBUILD:
+            self._logger.warning(
+                "%s: %s from %s %s → generation %d",
+                cache_key, decision.act.value, basis.source, decision.why.value,
+                envelope["header"]["revision"],
+            )
+        if hold is not None:
+            self._logger.warning(
+                "%s for %s: %s states %s for the delta window but not for the "
+                "whole series; holding the cached basis for %ds",
+                self._log_delta, cache_key, fill.source, hold.changes_from(fill), _BASIS_HOLD_TTL,
+            )
         return envelope
 
     # -- delta refresh ----------------------------------------------------
 
     async def _keep_series(
-        self, cache_key: str, raw: Dict[str, Any], envelope: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        """Rewrite the stored series unchanged but for ``fetched_at``; returns it.
+        self, cache_key: str, raw: Dict[str, Any], envelope: Dict[str, Any], lineage: Lineage,
+    ) -> Tuple[Dict[str, Any], Optional[bool]]:
+        """Rewrite the stored series unchanged but for ``fetched_at``; returns
+        it and whether it was written (:func:`restamp_series`).
 
         A refresh that produced nothing still asked upstream, so restamping
         paces the next soft-TTL retry instead of letting every read spawn
         another. Bars, flags, publisher and revision stay as they were, and so
-        does the key's expiry: ``stored_ttl`` becomes what is left of it.
+        does the key's expiry: ``stored_ttl`` becomes what is left of it. The
+        rewrite is fenced on the generation read (:func:`restamp_series`).
         """
         now = time.time()
         remaining = int(envelope.get("stored_ttl", 0) - (now - envelope.get("fetched_at", 0)))
@@ -556,8 +680,21 @@ class _SeriesCacheCore:
             kept["header"] = {**raw["header"], "fetched_at": now}
         else:
             kept["fetched_at"] = now
-        await self._cache_client().set(cache_key, kept, ttl=ttl)
-        return kept
+        return kept, await restamp_series(self._cache_client(), cache_key, kept, ttl, lineage)
+
+    async def _note_repair(self, cache_key: str) -> None:
+        """Record that a whole fetch for the hole *cache_key*'s series marks
+        failed: the hole stays marked and its cooldown runs from now, so the
+        next read serves the series rather than fetching again at once."""
+        try:
+            raw, lineage = await read_series(self._cache_client(), cache_key)
+            stored = _parse_envelope(raw) if raw else None
+            hole = live_hole(stored)
+            if hole is not None:
+                kept = {**raw, "refetch": list(hole._replace(tried=time.time()))}
+                await self._keep_series(cache_key, kept, stored, lineage)
+        except Exception:
+            self._logger.debug("could not record the failed hole fetch for %s", cache_key, exc_info=True)
 
     async def _retry_head(
         self, provider, head: str, cache_key: str, symbol: str, interval: str,
@@ -589,6 +726,49 @@ class _SeriesCacheCore:
             return None
         return fetched
 
+    async def _refetch_across(
+        self, refused: Decision, cache_key: str, fetch, basis_of, start: Optional[str],
+        envelope: Dict[str, Any], fill: SeriesBasis, held: SeriesBasis,
+        lineage: Lineage, clock: InstrumentClock,
+    ) -> _Refetched:
+        """The whole series from *start*, refetched because a delta on *fill*
+        could not be spliced onto the stored series (*refused*), extended
+        over it and decided as a refill.
+
+        Final history moved upstream (an adjustment or correction), or the
+        delta states another basis (a treatment or feed scope, or end of day
+        over a live series): never splice across either. A whole series that
+        still continues the cached basis, where only the delta's window said
+        otherwise, is the source disagreeing with itself, not a change: it is
+        stored as any refill is, and with it a hold off deltas on *fill* for
+        the series' generation (:data:`_BASIS_HOLD_TTL`).
+        """
+        reason = refused.why.value
+        if refused.why is Why.BASIS_MOVED:
+            reason = f"{reason} ({fill.changes_from(held)})"
+        self._logger.warning(
+            "%s for %s: delta %s → full re-fetch (at generation %d)",
+            self._log_discontinuity, cache_key, reason, lineage.generation,
+        )
+        fetched = await fetch(start)
+        delta, source, truncated = fetched
+        whole = basis_of(source, stated_of(fetched))
+        hold = None
+        if refused.why is Why.BASIS_MOVED and delta and whole.continues(held):
+            hold = fill
+        merged, window = extend_series(envelope, delta, whole, start, clock=clock)
+
+        def decided(series):
+            return decide(
+                Kind.REFILL, envelope, lineage, delta, whole, series,
+                history_moved=refused.why is Why.HISTORY_MOVED,
+            )
+
+        decision, merged, window = _alone_if_moved(decided(merged), delta, merged, window, start, decided)
+        return _Refetched(
+            delta, truncated, basis_of(source, decision.stated), merged, window, decision, hold,
+        )
+
     async def _delta_refresh(
         self, cache_key: str, symbol: str, interval: str,
         is_index: bool = False, user_id: Optional[str] = None,
@@ -605,11 +785,12 @@ class _SeriesCacheCore:
                 provider = await self._provider()
 
                 # Re-read envelope (may have been updated by another refresh)
-                raw = await cache.get(cache_key)
+                raw, lineage = await read_series(cache, cache_key)
                 envelope = _parse_envelope(raw) if raw else None
 
                 header = (envelope or {}).get("header") or {}
                 publisher = header.get("publisher")
+                held = stored_basis(envelope)
                 phase = clock_for(symbol, is_index).market_phase()
                 clock = await self._series_clock(symbol, interval, is_index, publisher)
                 closed = clock.phase_reading(phase) == "closed"
@@ -623,7 +804,6 @@ class _SeriesCacheCore:
                 existing_bars = envelope["bars"] if envelope else []
                 window = (envelope or {}).get("window")
                 start = refill_from(envelope, clock)
-                revision = header.get("revision", 0)
                 read_from = publisher
                 pin: Optional[_PinRead] = None
                 refill: Optional[_FetchResult] = None
@@ -636,8 +816,7 @@ class _SeriesCacheCore:
                     # since. Either way the head replaces it whole once it
                     # answers; until then the series extends from its own
                     # publisher, unless that publisher has left the chain.
-                    pinned = await self._pinned_publisher(symbol, interval, is_index)
-                    pin = _PinRead(pinned, pinned == chain[0])
+                    pin = await self._read_pin(symbol, interval, is_index)
                     refill = await self._retry_head(
                         provider, chain[0], cache_key, symbol, interval, is_index, user_id,
                         start,
@@ -663,49 +842,61 @@ class _SeriesCacheCore:
                         from_date, to_date, is_index, user_id,
                     )
 
-                rebuilt = False
-                if refill is not None:
-                    delta, source, truncated = refill
-                    merged, window = extend_series(envelope, delta, source, start, clock=clock)
-                    rebuilt = self._history_moved(envelope, delta)
-                elif rerouted or (envelope and envelope.get("truncated")):
-                    # Truncated base or re-routed publisher — full re-fetch instead of delta.
-                    # A truncated series refills on the default window: asking again
-                    # for the window that came back cut would come back cut again,
-                    # every refresh, and the older bars it holds are kept in front.
-                    whole = None if envelope and envelope.get("truncated") else start
-                    delta, source, truncated = await fetch(whole)
+                def basis_of(source, stated):
+                    return self._basis_of(symbol, interval, is_index, source, stated)
+
+                hold = None
+                if refill is not None or rerouted or (envelope and envelope.get("truncated")):
+                    if refill is not None:
+                        fetched, whole = refill, start
+                    else:
+                        # Truncated base or re-routed publisher — full re-fetch
+                        # instead of delta. A truncated series refills on the
+                        # default window: asking again for the window that came
+                        # back cut would come back cut again, every refresh, and
+                        # the older bars it holds are kept in front.
+                        whole = None if envelope and envelope.get("truncated") else start
+                        fetched = await fetch(whole)
+                    delta, source, truncated = fetched
+                    fill = basis_of(source, stated_of(fetched))
                     merged, window = extend_series(
-                        envelope, delta, source, whole, cut=whole is None, clock=clock,
+                        envelope, delta, fill, whole,
+                        cut=refill is None and whole is None, clock=clock,
                     )
-                    rebuilt = self._history_moved(envelope, delta)
-                else:
+                    decision, merged, window = _refilled(envelope, lineage, delta, fill, merged, window, whole)
+                    fill = basis_of(source, decision.stated)
+                elif watermark and existing_bars:
                     # Normal delta refresh. Watermark is Unix ms; the delta
                     # from_date is a trading date on the symbol's calendar.
-                    delta_from = self._delta_from(existing_bars, watermark, clock)
-                    delta, source, truncated = await fetch(delta_from)
-
-                    if watermark and existing_bars:
-                        if splice_is_discontinuous(existing_bars, delta, watermark):
-                            # Final history moved upstream (adjustment or
-                            # correction) — never splice across it. Discard,
-                            # full-refetch, bump the series revision.
-                            self._logger.warning(
-                                "%s for %s: delta disagrees with final history "
-                                "→ full re-fetch (revision %d → %d)",
-                                self._log_discontinuity, cache_key, revision, revision + 1,
-                            )
-                            delta, source, truncated = await fetch(start)
-                            merged, window = extend_series(
-                                envelope, delta, source, start, clock=clock,
-                            )
-                            revision += 1
-                        else:
-                            merged = _merge_bars(existing_bars, delta, watermark)
-                    else:
-                        merged, window = extend_series(
-                            envelope, delta, source, delta_from, clock=clock,
+                    fetched = await fetch(self._delta_from(existing_bars, watermark, clock))
+                    delta, source, truncated = fetched
+                    # Nothing new: the stored series keeps what it stated.
+                    fill = basis_of(source, stated_of(fetched) if delta else held.stated)
+                    merged = _merge_bars(existing_bars, delta, watermark)
+                    decision = decide(Kind.DELTA, envelope, lineage, delta, fill, merged)
+                    if decision.act is Act.REFETCH:
+                        if decision.why is Why.BASIS_MOVED and await self._basis_held(
+                            cache_key, lineage.generation, fill,
+                        ):
+                            # The whole series continued the cached basis a
+                            # moment ago; until the hold lapses the window's same
+                            # other statement is not worth another whole fetch.
+                            await self._keep_series(cache_key, raw, envelope, lineage)
+                            return
+                        delta, truncated, fill, merged, window, decision, hold = await self._refetch_across(
+                            decision, cache_key, fetch, basis_of, start, envelope, fill, held,
+                            lineage, clock,
                         )
+                    else:
+                        fill = basis_of(source, decision.stated)
+                else:
+                    delta_from = self._delta_from(existing_bars, watermark, clock)
+                    fetched = await fetch(delta_from)
+                    delta, source, truncated = fetched
+                    fill = basis_of(source, stated_of(fetched))
+                    merged, window = extend_series(envelope, delta, fill, delta_from, clock=clock)
+                    decision, merged, window = _refilled(envelope, lineage, delta, fill, merged, window, delta_from)
+                    fill = basis_of(source, decision.stated)
 
                 if not merged and existing_bars:
                     # A full re-fetch that answered empty (an upstream 500
@@ -714,15 +905,20 @@ class _SeriesCacheCore:
                         "%s for %s: full re-fetch returned no bars, keeping %d cached",
                         self._log_delta, cache_key, len(existing_bars),
                     )
-                    await self._keep_series(cache_key, raw, envelope)
+                    await self._keep_series(cache_key, raw, envelope, lineage)
                     return
 
                 stored = await self._store_fill(
-                    cache_key, symbol, interval, is_index, merged, source, truncated,
-                    phase=phase, base_ttl=get_ohlcv_ttl(interval),
-                    pin=pin, publisher=publisher, revision=revision, rebuilt=rebuilt,
-                    window=window,
+                    cache_key, symbol, interval, is_index, merged, fill, truncated,
+                    phase=phase, base_ttl=get_ohlcv_ttl(interval), decision=decision,
+                    lineage=lineage, pin=pin, window=window, hold=hold,
+                    stored=envelope, fetched=delta,
                 )
+                if stored is None:
+                    # Another worker wrote the series since it was read; the
+                    # next refresh decides on what it stored.
+                    self._logger.debug("%s for %s: another worker wrote first", self._log_delta, cache_key)
+                    return
                 self._logger.debug(
                     "%s for %s: fetched %d bars, total %d, phase=%s, complete=%s",
                     self._log_delta, cache_key, len(delta), len(merged), phase,

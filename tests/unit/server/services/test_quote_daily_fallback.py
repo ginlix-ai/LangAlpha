@@ -11,6 +11,7 @@ import pytest
 from market_protocol import AssetClass, to_canonical
 from src.data_client.freshness import measure_quote
 from src.server.services.cache import quote_daily_fallback as qdf
+from tests.unit.server.services.fenced_store import FencedStore
 
 _DAY_MS = 86_400_000
 
@@ -68,7 +69,7 @@ async def test_the_fallback_fills_the_live_series_whole(closed_venue, monkeypatc
     from src.server.services.cache import daily_cache_service as dcs
     from src.server.services.cache._ohlcv_envelope import canonical_series_key
 
-    class _Cache:
+    class _Cache(FencedStore):
         def __init__(self):
             self.store: dict = {}
 

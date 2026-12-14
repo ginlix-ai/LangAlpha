@@ -706,6 +706,24 @@ class TestChartSeriesProvenance:
                 content, _ = await fetch_daily_prices("600519.SS", limit=5)
             assert f"**Prices:** {words}, from {source}" in content
 
+    @pytest.mark.asyncio
+    async def test_the_daily_rows_name_the_treatment_their_series_stated(self):
+        # A series reads as what it says it is: tushare's stating another
+        # treatment than its row's qfq, or that of a publisher no table lists,
+        # whose row would read split-adjusted.
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import stated_lineage
+
+        raw_eod = stated_lineage({"price_treatment": "raw", "tier": "eod"})
+        for symbol, source in (("600519.SS", "tushare"), ("AAPL", "acme")):
+            provider = _make_fake_market_provider(daily_bars=_make_provider_bars(5), source=source)
+            provider.get_daily_with_source.return_value = SeriesFetch(
+                _make_provider_bars(5), source, False, raw_eod,
+            )
+            with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+                content, _ = await fetch_daily_prices(symbol, limit=5)
+            assert f"**Prices:** unadjusted, from {source}" in content
+
 
 class TestFreshnessStamp:
     @pytest.mark.asyncio
@@ -1510,6 +1528,35 @@ class TestFetchSectorPerformance:
             content, artifact = await fetch_sector_performance()
         assert artifact["date"] == "2026-11-04"
         assert ("S&P 500 sectors, 2026-11-04 (in progress)" in content) is forming
+        assert artifact["in_progress"] is forming
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("tier", "forming"), [(None, False), ("delayed_15m", True)])
+    async def test_a_fund_series_settles_on_the_tier_it_states(self, tier, forming):
+        # 16:10 ET: a realtime series has settled at the close; one stating a
+        # 15-minute delay has not shown the close yet.
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import stated_lineage
+
+        bars = _fund_bars([("2026-11-03", 100.0), ("2026-11-04", 101.0)])
+        moment = datetime(2026, 11, 4, 16, 10, tzinfo=ZoneInfo("America/New_York"))
+
+        class _AfterClose(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz)
+
+        async def daily(symbol, **kwargs):
+            stated = stated_lineage({"tier": tier}) if tier else None
+            return SeriesFetch(bars if symbol == "XLK" else [], "acme", False, stated)
+
+        provider = AsyncMock()
+        provider.get_daily_with_source = AsyncMock(side_effect=daily)
+        with patch(f"{_MKT_MOD}.datetime", _AfterClose), \
+             patch("src.data_client.normalize.datetime", _AfterClose), \
+             patch(f"{_MKT_MOD}.get_market_data_provider", return_value=provider):
+            _, artifact = await fetch_sector_performance()
         assert artifact["in_progress"] is forming
 
 

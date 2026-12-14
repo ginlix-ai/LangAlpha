@@ -13,11 +13,12 @@ from typing import Any
 import httpx
 import pytest
 
-from market_protocol import PriceTreatment, Quote, Tier, build_series, to_canonical
+from market_protocol import FeedScope, PriceTreatment, Quote, Tier, build_series, to_canonical
+from src.data_client.base import stated_of
 from src.data_client.langalpha_data.cn_source import LangAlphaDataCnSource
 from src.data_client.langalpha_data.v2_routes import MAX_BAR_MS, LangAlphaDataV2Routes
 from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
-from src.data_client.normalize import snapshot_tier
+from src.data_client.normalize import StatedLineage, snapshot_tier
 
 _SHANGHAI = timezone(timedelta(hours=8))
 
@@ -157,28 +158,42 @@ async def test_a_record_with_a_null_price_fails_the_series_so_the_chain_falls_ba
 
 
 @pytest.mark.asyncio
-async def test_a_series_declaring_another_lineage_fails_so_the_chain_falls_back():
-    # Caches read a series' lineage from the name it was published under, so a
-    # raw series served as tushare's would be cached as qfq.
-    for declared in ({"price_treatment": "raw"}, {"publisher": "massive"}):
-        wire = _bars_wire()
-        wire["header"].update(declared)
-        with pytest.raises(ValueError, match="600519.XSHG"):
-            await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
-
-    # An index is raw under tushare's declaration too, so its series stands.
-    index = build_series(
-        [{"time": _ms(2026, 3, 2), "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
-          "volume": 1.0}],
-        ref=to_canonical("000300.SH"), schema="ohlcv-1d", publisher="tushare",
-        price_treatment=PriceTreatment.RAW, tier=Tier.DELAYED_15M,
-    ).to_wire()
-    assert (await LangAlphaDataCnSource(_Routes(body=index)).get_daily("000300.SH")).bars
-
-    # A header without the fields keeps the declared lineage.
+async def test_a_tushare_series_states_its_own_treatment_and_tier():
+    # Its own publisher's series of another treatment and tier is served,
+    # and reaches the chain as what it says it is.
     wire = _bars_wire()
-    del wire["header"]["publisher"], wire["header"]["price_treatment"]
-    assert len((await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")).bars) == 2
+    wire["header"].update(price_treatment="raw", tier="eod", feed_scope="venue")
+    result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+    assert len(result.bars) == 2
+    assert result.lineage == StatedLineage(PriceTreatment.RAW, Tier.EOD, FeedScope.VENUE)
+
+    chain = MarketDataProvider(
+        [ProviderEntry("tushare", LangAlphaDataCnSource(_Routes(body=wire)), {"all"})]
+    )
+    for fetched in (
+        await chain.get_daily_with_source("600519.SH"),
+        await chain.get_daily_from("tushare", "600519.SH"),
+    ):
+        bars, source, truncated = fetched
+        assert (len(bars), source, truncated) == (2, "tushare", False)
+        assert stated_of(fetched) == result.lineage
+
+    # A header without the fields states nothing, so the declaration labels it.
+    wire = _bars_wire()
+    for field in ("publisher", "price_treatment", "tier", "feed_scope"):
+        del wire["header"][field]
+    result = await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
+    assert len(result.bars) == 2 and result.lineage is None
+
+
+@pytest.mark.asyncio
+async def test_another_publishers_series_or_an_unknown_value_fails_so_the_chain_falls_back():
+    # Served as tushare's it would be cached, pinned and credited as tushare's.
+    for header in ({"publisher": "acme"}, {"tier": "delayed_30m"}):
+        wire = _bars_wire()
+        wire["header"].update(header)
+        with pytest.raises(ValueError):
+            await LangAlphaDataCnSource(_Routes(body=wire)).get_daily("600519.SH")
 
 
 @pytest.mark.asyncio

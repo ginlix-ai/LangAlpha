@@ -34,7 +34,7 @@ from market_protocol.routing import (
     Surface,
 )
 
-from .base import FetchResult, IntervalNotSupported, MarketDataSource
+from .base import FetchResult, IntervalNotSupported, MarketDataSource, SeriesFetch
 from .fallbacks import Fallback, error_label, record, surfaced
 from .normalize import declared_venue, route_ref as _route_ref, snapshot_tier
 
@@ -90,6 +90,13 @@ def snapshot_key(symbol: Any) -> str:
 
 # Surfaces the routing ruleset has cells for.
 _ROUTED_SURFACES = frozenset({Surface.INTRADAY, Surface.DAILY, Surface.SNAPSHOT})
+
+
+def _series_fetch(result: Any, source: str) -> SeriesFetch:
+    """A source's answer as the chain hands it on, with what the series stated."""
+    if isinstance(result, FetchResult):
+        return SeriesFetch(result.bars, source, result.truncated, result.lineage)
+    return SeriesFetch(result, source, False)
 
 
 _CHAIN_READS = {"get_daily": "daily bars", "get_intraday": "intraday bars"}
@@ -389,17 +396,14 @@ class MarketDataProvider:
                 failures.append((entry.name, exc))
                 first_miss = first_miss or exc
                 continue
-            if isinstance(result, FetchResult):
-                bars, truncated = result.bars, result.truncated
-            else:
-                bars, truncated = result, False
-            if bars:
+            fetched = _series_fetch(result, entry.name)
+            if fetched[0]:
                 _record_failures(symbol, _CHAIN_READS[method], failures, served_by=entry.name)
-                return bars, entry.name, truncated
+                return fetched
             # Empty is a soft miss — a source may cover the market but not this
             # symbol/window (e.g. lookback caps). Try the rest of the chain
             # before accepting it.
-            first_miss = first_miss or (bars, entry.name, truncated)
+            first_miss = first_miss or fetched
             logger.info(
                 "market_data.empty_fallthrough | source=%s symbol=%s",
                 entry.name,
@@ -422,9 +426,7 @@ class MarketDataProvider:
         for entry in self.entries:
             if entry.name == source_name:
                 result = await getattr(entry.source, method)(symbol=symbol, **kwargs)
-                if isinstance(result, FetchResult):
-                    return result.bars, entry.name, result.truncated
-                return result, entry.name, False
+                return _series_fetch(result, entry.name)
         raise RuntimeError(f"No data source named {source_name!r}")
 
     async def get_intraday_from(

@@ -2,7 +2,7 @@
 
 Covers the storage format (v4 header + records), the canonical
 ``ohlcv:{instrument_key}:{schema}`` key builder (spelling collapse), legacy v3
-dual-read with adopt-on-read, splice-discontinuity refusal, and the series pin
+parsing, splice-discontinuity refusal, and the series pin
 (pinned publisher refills its own series; fallback re-pins after data write).
 """
 
@@ -17,12 +17,12 @@ from src.server.services.cache._ohlcv_envelope import (
     _build_envelope,
     _merge_bars,
     _parse_envelope,
-    adopt_v3_envelope,
     canonical_series_key,
     pin_key,
     splice_is_discontinuous,
 )
 from src.server.services.cache.daily_cache_service import DailyCacheService
+from tests.unit.server.services.fenced_store import FencedStore
 
 _MS = 1_750_000_000_000
 
@@ -159,24 +159,6 @@ class TestEnvelopeV4:
         assert _parse_envelope({"v": ENVELOPE_VERSION, "records": []}) is None  # header missing
         assert _parse_envelope({"v": 3}) is None  # bars missing
 
-    def test_adopt_v3_preserves_operational_fields(self):
-        v3 = {
-            "v": 3, "bars": [_bar(_MS)], "watermark": _MS, "fetched_at": 123.0,
-            "market_phase": "post", "complete": True, "stored_ttl": 300,
-            "data_date": "2026-07-02", "truncated": True,
-        }
-        adopted = adopt_v3_envelope(v3, "VOD.XLON", "ohlcv-1d", publisher="fmp")
-        h = adopted["header"]
-        assert h["fetched_at"] == 123.0  # NOT re-stamped
-        assert h["watermark"] == _MS
-        assert h["latest_trading_date"] == "2026-07-02"
-        assert h["publisher"] == "fmp"
-        assert h["coverage"] == {"truncated": True}
-        assert adopted["records"][0]["ts_event"] == _MS
-        w = _parse_envelope(adopted)
-        assert w["fetched_at"] == 123.0
-        assert w["truncated"] is True
-
 
 # ---------------------------------------------------------------------------
 # Merge: ts_event awareness + discontinuity refusal
@@ -217,10 +199,10 @@ class TestMergeDiscontinuity:
 
 
 # ---------------------------------------------------------------------------
-# Service-level: dual-read adoption + pinning (daily service, stubbed cache)
+# Service-level: canonical reads + pinning (daily service, stubbed cache)
 # ---------------------------------------------------------------------------
 
-class _StubCache:
+class _StubCache(FencedStore):
     def __init__(self):
         self.store: dict[str, dict] = {}
 
@@ -276,72 +258,23 @@ def daily_svc(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_legacy_v3_key_is_adopted_on_read(daily_svc, monkeypatch):
+async def test_a_canonical_miss_reads_no_legacy_key(daily_svc, monkeypatch):
+    # Source-segmented keys have not been written since the canonical key
+    # replaced them, and none outlives a closure: a miss fetches, and nothing
+    # but the fenced series write stores the series.
     svc, provider, cache = daily_svc
     from src.data_client.instrument_clock import clock_for
 
-    # Freeze the clock so the envelope built "fresh" here is still fresh when
-    # get_stock_daily re-checks staleness — otherwise a trading-date (04:00 ET)
-    # or market-open (09:30 ET) rollover between the two reads flips the result.
     for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
         monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(_FROZEN_ET_NOON))
-
-    # Warm pre-cutover cache: v3 under the legacy fmp-segmented key, genuinely
-    # fresh so no staleness path interferes with the adoption assertion.
-    cache.store["ohlcv:fmp:stock:AAPL:1day"] = _fresh_v3(clock_for(None), 15.0)
+    legacy = _fresh_v3(clock_for(None), 15.0)
+    cache.store["ohlcv:fmp:stock:AAPL:1day"] = legacy
 
     result = await svc.get_stock_daily("AAPL")
 
-    assert result.cached is True
-    assert result.cache_key == "ohlcv:AAPL.XNAS:ohlcv-1d"
-    assert result.data[0]["close"] == 15.0
-    adopted = cache.store["ohlcv:AAPL.XNAS:ohlcv-1d"]
-    assert adopted["v"] == ENVELOPE_VERSION
-    assert adopted["header"]["publisher"] == "fmp"
-
-
-@pytest.mark.asyncio
-async def test_adoption_prefers_capability_ordered_source(monkeypatch):
-    """Dual-read adopts from the capability-preferred publisher, not config order:
-    the daily service threads capability 'daily' and follows that ordering."""
-    from src.server.services.cache import daily_cache_service as dcs
-    from src.data_client.instrument_clock import clock_for
-
-    class _CapProvider:
-        def __init__(self):
-            self.capabilities: list = []
-
-        def source_names_for(self, symbol, capability=None, **_kw):
-            self.capabilities.append(capability)
-            # Daily prefers fmp; every other capability prefers yfinance.
-            return ["fmp", "yfinance"] if capability == "daily" else ["yfinance", "fmp"]
-
-    DailyCacheService._instance = None
-    provider = _CapProvider()
-    cache = _StubCache()
-
-    async def _get_provider():
-        return provider
-
-    monkeypatch.setattr(dcs, "get_market_data_provider", _get_provider)
-    monkeypatch.setattr(dcs, "get_cache_client", lambda: cache)
-    for module in ("src.packs.finance.market_hours", "src.data_client.instrument_clock"):
-        monkeypatch.setattr(f"{module}.datetime", _FrozenDatetime(_FROZEN_ET_NOON))
-    try:
-        svc = DailyCacheService.get_instance()
-        clock = clock_for(None)
-        # Both legacy source keys are warm and fresh with distinct closes; the
-        # daily-preferred source (fmp) must win the adoption, not config order.
-        cache.store["ohlcv:fmp:stock:AAPL:1day"] = _fresh_v3(clock, 15.0)
-        cache.store["ohlcv:yfinance:stock:AAPL:1day"] = _fresh_v3(clock, 99.0)
-
-        result = await svc.get_stock_daily("AAPL")
-
-        assert "daily" in provider.capabilities  # capability threaded through
-        assert result.data[0]["close"] == 15.0  # fmp (daily-preferred), not yfinance
-        assert cache.store["ohlcv:AAPL.XNAS:ohlcv-1d"]["header"]["publisher"] == "fmp"
-    finally:
-        DailyCacheService._instance = None
+    assert result.cached is False
+    assert result.data[0]["close"] != 15.0
+    assert cache.store["ohlcv:fmp:stock:AAPL:1day"] is legacy
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,6 @@ three access modes over the same envelope-v4 cache the legacy router uses:
 """
 
 import logging
-from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Any, Optional
 
@@ -27,6 +26,7 @@ from market_protocol import (
     OhlcvBar,
     Series,
     SeriesHeader,
+    Tier,
     served_display_decimals,
     served_display_unit,
     to_canonical,
@@ -110,14 +110,18 @@ def _paging_window(cursor: str, schema: str) -> tuple[str, str]:
     return period_start.isoformat(), right_edge.isoformat()
 
 
-def _shape_records(bars: list[dict[str, Any]], phase: str, live: bool) -> list[OhlcvBar]:
+def _shape_records(
+    bars: list[dict[str, Any]], phase: str, live: bool, tier: Tier,
+) -> list[OhlcvBar]:
     """Bars → protocol ``OhlcvBar`` records, stamping ``is_final``: settled
-    everywhere except the live forming bar at the watermark. ``OhlcvBar`` surfaces
-    ``ts_event`` + the legacy ``time`` alias; the router only owns is_final."""
+    everywhere except the live forming bar at the watermark. A series of
+    *tier* end of day has no forming bar. ``OhlcvBar`` surfaces ``ts_event``
+    + the legacy ``time`` alias; the router only owns is_final."""
     n = len(bars)
+    forming = live and tier is not Tier.EOD
     out: list[OhlcvBar] = []
     for i, bar in enumerate(bars):
-        is_final = (phase == "closed") if (live and i == n - 1) else True
+        is_final = (phase == "closed") if (forming and i == n - 1) else True
         out.append(OhlcvBar.model_validate({**bar, "is_final": is_final}))
     return out
 
@@ -270,22 +274,16 @@ async def get_bars(
     clock = clock_for(legacy_symbol, is_index)
     phase = result.market_phase or clock.market_phase()
     bars = result.data or []
-    if mode == "before":
-        # A page holds trade dates strictly before its cursor. A window that
-        # reaches the venue's today is widened upstream to the trade date in
-        # progress, which from a US overnight open is the cursor's own.
-        bars = bars[:bisect_left(bars, clock.trading_day_start_ms(before), key=_bar_time)]
     if mode == "after":
         # Inclusive of the cursor bar: the bar AT `after` was the forming bar
         # when the client last polled, so its OHLCV may have moved (or settled)
         # since — a strictly-greater filter would never re-deliver those
         # updates. Clients merge by timestamp, so the overlap is idempotent.
         bars = [b for b in bars if _bar_time(b) >= after]
-    records = _shape_records(bars, phase, live=(mode != "before"))
-
     # Header lineage rides on the fetch result — no second cache read.
     env_header = result.header or {}
     header = _series_header(ref, schema, env_header, result)
+    records = _shape_records(bars, phase, live=(mode != "before"), tier=header.tier)
     series = Series(header=header, records=records).model_dump(
         by_alias=True, mode="json", exclude=_WIRE_EXCLUDE,
     )
@@ -297,10 +295,9 @@ async def get_bars(
     # bar opens the evening before its trading date, and a page ending the day
     # before its local date would skip the trading date it belongs to.
     if mode == "before":
-        # Counted before the trim: a page whose only bars were the cursor's
-        # own trade date still has older ones behind it. The next cursor is
-        # the window's start, always before this one, so paging never repeats.
-        has_more = len(result.data or []) > 0
+        # A fetch with only the cursor's own bars can still have older
+        # history. The service records when it trimmed those bars away.
+        has_more = bool(result.data) or result.end_trimmed
         page = {"next_cursor": next_cursor if has_more else None, "has_more": has_more}
     elif mode == "after":
         page = {"next_cursor": None, "has_more": False}

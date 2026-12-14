@@ -7,19 +7,19 @@ check used by both DailyCacheService and IntradayCacheService.
 import time
 from bisect import bisect_left
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from src.config.core import get_infrastructure_config
-from src.data_client.normalize import ref_for_key, series_lineage
+from src.data_client.normalize import SeriesBasis, StatedLineage, ref_for_key, stated_lineage
 from market_protocol import to_canonical
-from market_protocol.enums import AssetClass, PriceTreatment, Tier
+from market_protocol.enums import AssetClass, Tier
 from market_protocol.intervals import schema_for_legacy
 from src.data_client.instrument_clock import InstrumentClock, clock_for
 from src.packs.finance.market_hours import current_trading_date, interval_seconds
 
 # v4 (Phase 3): protocol Series container — header + records, keyed on
-# instrument_key. v3 (legacy source-segmented keys) remains readable for
-# dual-read of warm caches written before the cutover.
+# instrument_key. v3 (legacy source-segmented keys) still parses, though
+# nothing reads those keys any more.
 #
 # Bump on ANY stored-contract change, additive included: closed-market TTLs
 # freeze complete envelopes until the venue's next open, so an unversioned
@@ -32,7 +32,10 @@ from src.packs.finance.market_hours import current_trading_date, interval_second
 # splice the two encodings and draw the seam day twice.
 # v7: the live series records the window it holds (``window``).
 # v8: LangAlpha Data series are published as ``langalpha-data``.
-ENVELOPE_VERSION = 8
+# v9: the header records what the series stated about itself (``stated``).
+# A v8 worker rewriting a v9 series would relabel it from its publisher's
+# row and drop the statement, so each build reads the other's as a miss.
+ENVELOPE_VERSION = 9
 _ENVELOPE_V3 = 3
 
 _SOFT_TTL_RATIO: float = get_infrastructure_config().redis.swr.soft_ttl_ratio
@@ -44,6 +47,15 @@ _EMPTY_RESULT_TTL = 30  # short TTL for empty upstream results
 # immediately can't yield newer data — without this floor every request would
 # bypass the cache with a blocking fetch.
 _STALE_REFETCH_COOLDOWN = 120
+# How long a series stays on its cached treatment once its source stated one
+# treatment for a delta's window and another for the whole series: until it
+# lapses, a delta stating the other one is not worth another whole fetch.
+_BASIS_HOLD_TTL = 120
+# How long a hole a backfill marked keeps asking for whole fetches. A source
+# that serves the session but lags it is a 15-minute delayed one at most,
+# and twice its delay reaches past any bar it would still publish; after
+# that the series is judged as if no hole were marked.
+HOLE_MAX_AGE_S = 30 * 60
 
 # Phase settledness ladder for the daily post-close settle check. A daily
 # envelope written in a less-settled phase than the venue is in now holds a
@@ -95,6 +107,12 @@ def pin_key(symbol: str, interval: str, is_index: bool = False) -> str:
     return f"pin:{instrument_key}:{schema}"
 
 
+def basis_hold_key(cache_key: str) -> str:
+    """The key holding the series under *cache_key* off deltas on one basis
+    (:func:`~src.packs.finance.series_lineage.hold_record`)."""
+    return f"basis-hold:{cache_key}"
+
+
 def _build_envelope(
     bars: List[Dict[str, Any]],
     market_phase: str,
@@ -106,89 +124,86 @@ def _build_envelope(
     schema: Optional[str] = None,
     publisher: Optional[str] = None,
     revision: int = 0,
-    lineage: Optional[tuple[PriceTreatment, Tier]] = None,
     window: Optional[Dict[str, Any]] = None,
+    basis: Optional[SeriesBasis] = None,
+    refetch: Optional["Hole"] = None,
 ) -> Dict[str, Any]:
     """Build a v4 Series envelope (storage form).
 
     Protocol lineage lives in ``header``; cache-operational flags stay
     top-level. Records gain ``ts_event`` (bar-open ms UTC, aliasing the
-    legacy ``time`` they already carry). A fill that already resolved the
-    series' *lineage* passes it in rather than re-parsing the key.
+    legacy ``time`` they already carry). The header is the series' *basis*:
+    its publisher and the lineage it resolves to, what it stated included.
+    A series given no basis is *publisher*'s, stating nothing. A *refetch*
+    series has a hole only a whole fetch fills (:class:`Hole`), which reads
+    fetch whole at most once per cooldown (:func:`hole_due`), however fresh
+    live ticks keep the series.
     """
     watermark = bars[-1].get("time", 0) if bars else 0
     now = time.time()
     for b in bars:
         b.setdefault("ts_event", b.get("time"))
-    treatment, tier = lineage or series_lineage(publisher, ref_for_key(instrument_key))
-    return {
+    basis = basis or SeriesBasis.of(publisher, ref_for_key(instrument_key))
+    stated = basis.stated
+    header: Dict[str, Any] = {
+        "instrument_key": instrument_key,
+        "schema": schema,
+        "publisher": basis.source,
+        "price_treatment": basis.treatment.value,
+        "tier": basis.tier.value,
+        "feed_scope": basis.feed_scope.value,
+        "ts_unit": "ms",
+        "latest_trading_date": data_date or current_trading_date(),
+        "revision": revision,
+        "asof": now,
+        "coverage": {"truncated": truncated},
+        "fetched_at": now,
+        "watermark": watermark,
+    }
+    said = [field for field, value in zip(_STATED_FIELDS, stated or ()) if value is not None]
+    if said:
+        header["stated"] = said
+    envelope = {
         "v": ENVELOPE_VERSION,
-        "header": {
-            "instrument_key": instrument_key,
-            "schema": schema,
-            "publisher": publisher,
-            "price_treatment": treatment.value,
-            "tier": tier.value,
-            "feed_scope": "composite",
-            "ts_unit": "ms",
-            "latest_trading_date": data_date or current_trading_date(),
-            "revision": revision,
-            "asof": now,
-            "coverage": {"truncated": truncated},
-            "fetched_at": now,
-            "watermark": watermark,
-        },
+        "header": header,
         "records": bars,
         "market_phase": market_phase,
         "complete": complete,
         "stored_ttl": stored_ttl,
         "window": window or _NO_WINDOW,
     }
+    if refetch:
+        envelope["refetch"] = list(refetch)
+    return envelope
 
 
-def adopt_v3_envelope(
-    v3: Dict[str, Any],
-    instrument_key: str,
-    schema: str,
-    publisher: Optional[str],
-) -> Dict[str, Any]:
-    """Translate a legacy v3 envelope into v4 storage form (dual-read adopt).
+# A stored header carries every lineage field, filled from the publisher's
+# row where the series said nothing; ``stated`` names the ones it said, in
+# StatedLineage's order. Absent for a series that stated nothing.
+_STATED_FIELDS = ("price_treatment", "tier", "feed_scope")
 
-    Operational fields (fetched_at, watermark, data_date, TTL bookkeeping)
-    are PRESERVED, not re-stamped — adoption is a format move, not a fresh
-    fetch, so staleness cooldowns and soft-TTL windows keep their meaning.
-    ``publisher`` comes from the legacy key's source segment; unknown header
-    fields are filled conservatively from the publisher's declared defaults.
-    The legacy live key carried no window, so the adopted series is taken as
-    the default one it was read and written for.
+
+def header_statement(header: Optional[Dict[str, Any]]) -> Optional[StatedLineage]:
+    """What a stored series stated about itself, told apart from what its
+    publisher's row filled in; None when it stated nothing.
+
+    Raises ValueError for a stated value this build's protocol does not know.
+    :func:`_parse_envelope` reads such a series as a miss, so the header of a
+    parsed envelope never raises.
     """
-    bars = v3.get("bars") or []
-    for b in bars:
-        b.setdefault("ts_event", b.get("time"))
-    treatment, tier = series_lineage(publisher, ref_for_key(instrument_key))
-    return {
-        "v": ENVELOPE_VERSION,
-        "header": {
-            "instrument_key": instrument_key,
-            "schema": schema,
-            "publisher": publisher,
-            "price_treatment": treatment.value,
-            "tier": tier.value,
-            "feed_scope": "composite",
-            "ts_unit": "ms",
-            "latest_trading_date": v3.get("data_date"),
-            "revision": 0,
-            "asof": v3.get("fetched_at", 0),
-            "coverage": {"truncated": bool(v3.get("truncated"))},
-            "fetched_at": v3.get("fetched_at", 0),
-            "watermark": v3.get("watermark", 0),
-        },
-        "records": bars,
-        "market_phase": v3.get("market_phase"),
-        "complete": v3.get("complete", False),
-        "stored_ttl": v3.get("stored_ttl", 0),
-        "window": fetch_window(None),
-    }
+    said = (header or {}).get("stated") or ()
+    return stated_lineage({f: header.get(f) for f in _STATED_FIELDS if f in said})
+
+
+def stored_basis(stored: Optional[Dict[str, Any]]) -> Optional[SeriesBasis]:
+    """The basis a stored series is on: its publisher, what it stated, and
+    the lineage those resolve to. None for no series or one naming no publisher."""
+    header = (stored or {}).get("header") or {}
+    if not header.get("publisher"):
+        return None
+    return SeriesBasis.of(
+        header["publisher"], ref_for_key(header.get("instrument_key")), header_statement(header),
+    )
 
 
 def _parse_envelope(raw: Any) -> Optional[Dict[str, Any]]:
@@ -196,8 +211,8 @@ def _parse_envelope(raw: Any) -> Optional[Dict[str, Any]]:
 
     The working view is the flat dict the staleness stack reads
     (``bars/watermark/fetched_at/data_date/truncated/...``). v4 envelopes
-    additionally expose ``header``; v3 envelopes (dual-read of warm caches
-    written before the key cutover) pass through as-is with no header.
+    additionally expose ``header``; v3 envelopes (written before the key
+    cutover) pass through as-is with no header.
     Anything else → None (cache miss).
     """
     if not isinstance(raw, dict):
@@ -205,6 +220,13 @@ def _parse_envelope(raw: Any) -> Optional[Dict[str, Any]]:
     if raw.get("v") == ENVELOPE_VERSION:
         header = raw.get("header")
         if not isinstance(header, dict) or "records" not in raw:
+            return None
+        try:
+            header_statement(header)
+        except ValueError:
+            # It stated a value this build does not know. Labelled by its
+            # publisher's row instead, it could read fresher or differently
+            # adjusted than it is, so it is refetched, as the wire refuses it.
             return None
         return {
             "v": ENVELOPE_VERSION,
@@ -217,6 +239,7 @@ def _parse_envelope(raw: Any) -> Optional[Dict[str, Any]]:
             "data_date": header.get("latest_trading_date"),
             "truncated": bool((header.get("coverage") or {}).get("truncated")),
             "window": raw.get("window") or _NO_WINDOW,
+            "refetch": _hole(raw.get("refetch")),
             "header": header,
         }
     if raw.get("v") == _ENVELOPE_V3 and "bars" in raw:
@@ -276,36 +299,53 @@ def window_covers(
     return False
 
 
-def bars_from(
-    bars: List[Dict[str, Any]], from_date: Optional[str], clock: InstrumentClock,
-) -> List[Dict[str, Any]]:
-    """The bars of trading date *from_date* on, in the instrument's calendar.
+class BarWindow(NamedTuple):
+    data: List[Dict[str, Any]]
+    watermark: int
+    complete: bool
+    header: Optional[Dict[str, Any]]
+    end_trimmed: bool
 
-    A live series can reach back past the window a request asked for, so the
-    response is cut to that window and stays a function of the request. The
-    cut is by trading date, so a window from Tuesday keeps the overnight bars
-    from Monday 21:00 New York that the provider returned for it.
-    """
-    if not from_date or not bars:
-        return bars
-    start_ms = clock.trading_day_start_ms(from_date)
-    i = bisect_left(bars, start_ms, key=_bar_time)
-    return bars[i:] if i else bars
+
+def bars_in_window(
+    bars: List[Dict[str, Any]], from_date: Optional[str], to_date: Optional[str], clock: InstrumentClock,
+    *, header: Optional[Dict[str, Any]] = None, complete: bool = False,
+) -> BarWindow:
+    """Project a shared series onto inclusive trading dates without changing its stored header."""
+    start = 0
+    if from_date and bars:
+        start = bisect_left(bars, clock.trading_day_start_ms(from_date), key=_bar_time)
+    stop = len(bars)
+    if to_date and bars:
+        # The next trade date can start this evening, before local midnight.
+        tomorrow = date.fromisoformat(to_date[:10]) + timedelta(days=1)
+        stop = bisect_left(bars, clock.trading_day_start_ms(tomorrow.isoformat()), key=_bar_time)
+    data = bars[start:stop] if start or stop < len(bars) else bars
+    tail = data if to_date else bars
+    watermark = _bar_time(tail[-1]) if tail else 0
+    if to_date:
+        # Earlier sessions are final even when the fetch ended exactly at
+        # the requested date. The current session keeps its settlement check.
+        complete = bool(data) and (complete or to_date[:10] < clock.current_trading_date())
+        if header is not None:
+            header = {**header, "watermark": watermark, "latest_trading_date": bar_trading_date(watermark, clock)}
+    return BarWindow(data, watermark, complete, header, stop < len(bars))
 
 
 def extend_series(
     stored: Optional[Dict[str, Any]],
     bars: List[Dict[str, Any]],
-    source: Optional[str],
+    basis: SeriesBasis,
     from_date: Optional[str],
     *,
     clock: InstrumentClock,
     cut: bool = False,
 ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """``(bars, window)`` for a fetch from *from_date* landing on *stored*.
+    """``(bars, window)`` for a fetch on *basis* from *from_date* landing on *stored*.
 
-    A stored series from the same publisher that overlaps the fetch and
-    agrees with it on final history keeps the bars the fetch does not reach:
+    A stored series from the same publisher, of the same treatment, that
+    overlaps the fetch and agrees with it on final history keeps the bars the
+    fetch does not reach:
     older ones in front, so a short window never narrows a longer series, and
     newer ones behind, so a lagging answer never drops what a stream added.
     Older bars need a final bar the fetch shares to check the seam against.
@@ -321,7 +361,7 @@ def extend_series(
         if stored and not bars:
             window = union_window(window, stored["window"])
         return bars, window
-    if not bars or not _same_series(stored, bars, source):
+    if not bars or not _same_series(stored, bars, basis):
         return bars, window
     first, last = _bar_time(bars[0]), _bar_time(bars[-1])
     watermark = stored.get("watermark")
@@ -339,45 +379,129 @@ def extend_series(
     return merged, window
 
 
-def _same_series(stored: Dict[str, Any], bars: List[Dict[str, Any]], source: Optional[str]) -> bool:
-    """Whether *bars* continue *stored*: its publisher, overlapping, same final history."""
+class Hole(NamedTuple):
+    """Bars a backfill dropped from a series (``refetch``): those after the
+    bar at *after* up to the one at *until* (ms), which only a whole fetch
+    fills. *marked* is when it was first marked, *tried* when a read last
+    fetched the series whole for it (seconds, 0 for never)."""
+
+    after: int
+    until: int
+    marked: float
+    tried: float = 0
+
+
+def _hole(value: Any) -> Optional[Hole]:
+    """The hole a stored envelope records; None for none or a malformed one."""
+    if isinstance(value, Hole):
+        return value
+    if (
+        isinstance(value, list) and len(value) == 4
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    ):
+        return Hole(int(value[0]), int(value[1]), value[2], value[3])
+    return None
+
+
+def live_hole(envelope: Optional[Dict[str, Any]], now: Optional[float] = None) -> Optional[Hole]:
+    """The hole *envelope* marks, None for none or one past ``HOLE_MAX_AGE_S``."""
+    hole = _hole((envelope or {}).get("refetch"))
+    if hole is None or (now if now is not None else time.time()) - hole.marked >= HOLE_MAX_AGE_S:
+        return None
+    return hole
+
+
+def hole_cooldown(interval: Optional[str]) -> float:
+    """Seconds between the whole fetches a hole forces: the pace a stale
+    watermark refetches at, the interval's staleness window (two bars) or
+    the stale-refetch floor, whichever is longer."""
+    bar = interval_seconds(interval) if interval else 0
+    return max(_STALE_REFETCH_COOLDOWN, 2 * bar)
+
+
+def hole_due(envelope: Dict[str, Any], interval: Optional[str], now: Optional[float] = None) -> bool:
+    """Whether a read fetches *envelope* whole for the hole it marks: one
+    still marked, whose last whole fetch is a cooldown old."""
+    now = now if now is not None else time.time()
+    hole = live_hole(envelope, now)
+    return hole is not None and now - hole.tried >= hole_cooldown(interval)
+
+
+def mark_hole(
+    stored: Optional[Dict[str, Any]], after: int, until: int, left: Optional[Hole] = None,
+) -> Hole:
+    """The hole a backfill leaves dropping the bars after *after* up to
+    *until*, spanning too the hole *left* that *stored* marked and the
+    backfill's bars did not fill (:func:`hole_left`). One *stored* still
+    marks keeps its age, so marking again never extends it."""
+    held = live_hole(stored)
+    if left is not None:
+        after, until = min(after, left.after), max(until, left.until)
+    return Hole(after, until, held.marked if held else time.time())
+
+
+def _closed_throughout(clock: InstrumentClock, start_ms: int, end_ms: int) -> bool:
+    """Whether *clock* reads every moment from *start_ms* to *end_ms* closed."""
+    t = start_ms
+    for _ in range(64):
+        at = datetime.fromtimestamp(t / 1000, tz=timezone.utc)
+        if not clock.is_closed(at):
+            return False
+        edge = clock.next_phase_change_ms(at)
+        if edge is None or edge > end_ms:
+            return True
+        t = max(edge, t + 1)
+    return False
+
+
+def hole_left(
+    stored: Optional[Dict[str, Any]], fetched: List[Dict[str, Any]], series: List[Dict[str, Any]],
+    *, tried: bool = False, sessions: Optional[Tuple[InstrumentClock, str]] = None,
+) -> Optional[Hole]:
+    """The hole *stored* marks that *series*, built from the *fetched* bars
+    over it, still has. It ends when the series holds fetched bars spanning
+    it, from at or before the bar it follows to its last missing bar; when
+    the fetch was whole from a source whose sessions (*sessions*: its clock
+    and the series' interval) leave the hole closed, so that source has
+    nothing there; or at ``HOLE_MAX_AGE_S``. Any other write keeps it, a
+    series ending before it too: the ticks that follow land past it. A whole
+    fetch a read made for it (*tried*) restarts its cooldown."""
+    hole = live_hole(stored)
+    if hole is None:
+        return None
+    after, until = hole.after, hole.until
+    held = {id(b) for b in series}
+    if (
+        fetched and _bar_time(fetched[0]) <= after and _bar_time(fetched[-1]) >= until
+        and all(id(b) in held for b in fetched if after < _bar_time(b) <= until)
+    ):
+        return None
+    if sessions is not None:
+        clock, interval = sessions
+        if _closed_throughout(clock, after + interval_seconds(interval) * 1000, until):
+            return None
+    return hole._replace(tried=time.time()) if tried else hole
+
+
+def _same_series(stored: Dict[str, Any], bars: List[Dict[str, Any]], basis: SeriesBasis) -> bool:
+    """Whether *bars* on *basis* continue *stored*: its publisher and
+    treatment, overlapping, same final history.
+
+    One publisher can serve a series at another treatment from one fetch to
+    the next, and recent bars agree across treatments until a corporate
+    action, so the seam check alone would splice them.
+    """
     old = stored["bars"]
+    held = stored_basis(stored)
     return (
-        bool(source)
-        and source == (stored.get("header") or {}).get("publisher")
+        bool(basis.source)
+        and held is not None
+        and basis.source == held.source
+        and basis.continues(held)
         and _bar_time(bars[0]) <= _bar_time(old[-1])
         and _bar_time(bars[-1]) >= _bar_time(old[0])
         and not splice_is_discontinuous(old, bars, stored.get("watermark"))
     )
-
-
-def fill_keeps_stored(
-    stored: Optional[Dict[str, Any]],
-    fetched: List[Dict[str, Any]],
-    series: List[Dict[str, Any]],
-    source: Optional[str],
-    head: Optional[str],
-) -> bool:
-    """Whether a sync fill leaves *stored* in place rather than writing *series*.
-
-    The fill, *series* being *fetched* extended over *stored*, reaches less
-    far back than the stored series and holds nothing newer: a start past
-    the head's lookback cap, answered by a shorter stand-in or by nothing.
-    It still replaces the series when the chain *head* answers with bars for
-    a series a stand-in filled, or when the series' own publisher moved its
-    final history (a split re-adjusted).
-    """
-    held = (stored or {}).get("bars")
-    if not held:
-        return False
-    if series and (
-        _bar_time(series[0]) <= _bar_time(held[0]) or _bar_time(series[-1]) > _bar_time(held[-1])
-    ):
-        return False
-    publisher = (stored.get("header") or {}).get("publisher")
-    if fetched and head and source == head != publisher:
-        return False
-    return not (source == publisher and splice_is_discontinuous(held, fetched, stored.get("watermark")))
 
 
 def refill_from(envelope: Optional[Dict[str, Any]], clock: InstrumentClock) -> Optional[str]:
@@ -414,6 +538,9 @@ def _merge_bars(
     Gap fill: when the delta contains bars that predate the existing prefix
     (e.g. the initial load returned only recent bars), those earlier bars
     are prepended so the gap is filled on the next refresh.
+
+    A delta it takes nothing from returns *existing* itself, so a caller can
+    tell a merge that changed nothing by identity.
     """
     if not existing:
         return delta
@@ -653,10 +780,15 @@ def is_settled_complete(
     on the first post-close fetch freezes whatever a delayed feed had out at
     that moment: a 15-minute feed read at 15:00 stops at 14:44 and never gains
     the rest of the session. The flag waits until the feed's declared delay
-    has run past the close. *tier* is the series' declared feed tier.
+    has run past the close. *tier* is the series' declared feed tier. An
+    end-of-day feed publishes the session at no set time after the close, so
+    its series is final only once its newest bar is that session's.
     """
     if phase != "closed" or not bars:
         return False
+    if tier is Tier.EOD:
+        newest = bar_trading_date(_bar_time(bars[-1]), clock)
+        return newest is not None and newest >= clock.expected_latest_daily_date(now)
     close_ms = clock.expected_latest_bar_ms("1day", now)
     if close_ms <= 0:
         return True
