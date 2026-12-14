@@ -484,11 +484,11 @@ class Supervisor:
                 )
             except Exception as exc:  # noqa: BLE001 - one bad server is not fatal
                 self._log(f"call failed {server}.{tool}: {exc}")
-                conn.send(
-                    p.error_frame(
-                        request_id, p.ERR_TRANSPORT, f"{type(exc).__name__}: {exc}"
-                    )
-                )
+                frame = p.error_frame(request_id, p.ERR_TRANSPORT, f"{type(exc).__name__}: {exc}")
+                # Keep the transport code for older callers, which must never resend an acked call.
+                if getattr(exc, "reason", None) == "reply_too_large":
+                    frame["reason"] = "reply_too_large"
+                conn.send(frame)
                 return
             finally:
                 self._release(server)

@@ -1771,28 +1771,29 @@
   },
   "mcp:yf_price:get_multiple_stocks_history": {
     "doc_lines": [
-      "Historical OHLCV bars for several stocks.",
+      "OHLCV history for several stocks.",
       "",
       "Args:",
-      "    tickers: Symbols, e.g. [\"AAPL\", \"MSFT\", \"0700.HK\"].",
+      "    tickers: Symbols, e.g. [\"AAPL\", \"0700.HK\"].",
       "    period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.",
-      "    interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native",
-      "        2m|90m|5d|3mo accepted; 4hour unsupported).",
+      "    interval: 1min|5min|15min|30min|1hour|1day|1week|1month or 2m|90m|5d|3mo.",
+      "    start: Inclusive YYYY-MM-DD. Set both dates to override period.",
+      "    end: Exclusive YYYY-MM-DD.",
       "",
       "Returns:",
-      "    dict: {interval, count, data, source, period, errors?}. data maps",
-      "    canonical symbol → {count, currency?, timezone?, price_treatment,",
-      "    in_progress?, data}; inner data: list of {date, open, high, low, close,",
-      "    volume, dividends?, splits?} ascending (oldest first), exchange-local",
-      "    \"YYYY-MM-DD[ HH:MM:SS]\"; count is total bars. Prices in major units.",
-      "    price_treatment: raw|dividend_adjusted. in_progress: date of the last",
-      "    bar while it forms. Failed symbols are listed in errors as {error,",
-      "    detail, symbol}; a bad interval returns {error: unsupported_interval,",
-      "    detail, supported}."
+      "    dict: {interval, count (total bars), data, source, period or start/end}.",
+      "    data maps canonical symbol to {count, currency?, timezone?, price_treatment,",
+      "    in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,",
+      "    splits?} oldest first, exchange-local YYYY-MM-DD[ HH:MM:SS], major units.",
+      "    If truncated, retry remaining_tickers. partial_symbol keeps newest bars",
+      "    from earliest_returned. See hint. errors lists {symbol, error, detail}.",
+      "    Invalid interval: {error, detail, supported}."
     ],
     "params": [
+      "end",
       "interval",
       "period",
+      "start",
       "tickers"
     ],
     "required": [
