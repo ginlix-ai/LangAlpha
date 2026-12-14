@@ -12,6 +12,12 @@ from pathlib import Path
 import pytest
 import pytest_socket
 
+# uvloop binds ``socket.socket`` once, when it is imported. Imported first by
+# a test with sockets blocked, it keeps the blocking class for the life of the
+# worker and refuses a listener to every later test that is allowed one.
+with contextlib.suppress(ImportError):  # Windows has no uvloop
+    import uvloop  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _no_real_sockets(request):

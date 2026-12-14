@@ -297,8 +297,15 @@ async def test_leaving_the_block_does_not_wait_on_a_client_that_stopped_reading(
         server.close()
 
 
-def _open_fds() -> int | None:
-    return len(os.listdir("/dev/fd")) if os.path.isdir("/dev/fd") else None
+def _open_fds() -> set[tuple[int, int, int]]:
+    """Each open descriptor with what it refers to, so a number freed and
+    taken again by something new counts as new."""
+    held = set()
+    for name in os.listdir("/dev/fd") if os.path.isdir("/dev/fd") else ():
+        with contextlib.suppress(OSError):  # the listing's own, closed by now
+            st = os.fstat(int(name))
+            held.add((int(name), st.st_dev, st.st_ino))
+    return held
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no uvloop")
@@ -379,7 +386,9 @@ def test_on_uvloop_the_proxy_carries_a_fetch_and_closes_a_tunnel_mid_transfer(pu
 
         assert not proxy._connections
         assert [t for t in asyncio.all_tasks() - tasks_before if not t.done()] == []
-        assert _open_fds() == fds_before
+        # Only what is new: a thread an earlier test left may close descriptors
+        # of its own in the meantime, as a rate limiter's does on its timer.
+        assert _open_fds() - fds_before == set()
         server.close()
 
     uvloop.run(run())
