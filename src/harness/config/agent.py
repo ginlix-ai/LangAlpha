@@ -659,6 +659,8 @@ class AgentConfig(BaseModel):
     # leaves out those whose work is a person's own data). Not a disable: a
     # skill another one requires still goes, and the filesystem scan skips it.
     withheld_skills: frozenset[str] = Field(default_factory=frozenset, exclude=True)
+    skills_signature: str | None = Field(default=None, exclude=True)
+    skill_servers: dict[str, frozenset[str]] = Field(default_factory=dict, exclude=True)
     user_skill_dir: str | None = Field(default=None, exclude=True)
     # Workspace-tier bodies: a second host dir, because the sandbox delivery
     # path uploads ``user_skill_dir`` wholesale and must not touch these.

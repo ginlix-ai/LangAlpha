@@ -565,8 +565,12 @@ async def load_user_context(
     from src.server.services.user_skills import (
         computer_withheld_skills,
         load_user_skill_bundle,
+        skills_delivery_signature,
+        worker_withheld_skills,
         skill_audience,
     )
+
+    from src.server.services.user_skills.audience import server_requirements
 
     # Reuses this turn's prefs read; plan gates fetch the platform tier lazily
     # inside the flag resolver, only when a plan feature exists.
@@ -593,8 +597,14 @@ async def load_user_context(
         else None
     )
     config.holder_features = owner_features if holder else None
-    config.withheld_skills = computer_withheld_skills(
-        await skill_audience(owner, flags=owner_features, shared=shared, sender=user_id)
+    audience = await skill_audience(
+        owner, flags=owner_features, shared=shared, sender=user_id, disabled_servers=bundle.disabled_servers
+    )
+    config.skill_servers = server_requirements(audience.needs)
+    config.withheld_skills = worker_withheld_skills(audience) | bundle.workspace_withheld
+    # The shared upload must not churn when a workspace or worker loses a server.
+    config.skills_signature = skills_delivery_signature(
+        bundle.dir, bundle.account_disabled_builtins, computer_withheld_skills(audience)
     )
     config.user_skill_dir = bundle.dir
     config.workspace_skill_dir = bundle.workspace_dir

@@ -51,7 +51,7 @@ def _context(*, memory_index: str | None = None, scratchpad: str | None = FOLDER
         timezone="Europe/London",
         preferred_market="UK",
         sources=_sources(memory_index) if sources else None,
-        skills=lambda _state: "## Available Skills\n\n- **xlsx**: Spreadsheets.",
+        skills=lambda _state, _withheld: "## Available Skills\n\n- **xlsx**: Spreadsheets.",
         scratchpad=scratchpad,
     )
 
@@ -143,6 +143,12 @@ class TestBaseline:
     def test_states_the_skills(self):
         with _in_task():
             assert "<skills>" in baseline_text(_compile(_context()))
+
+    def test_empty_skill_manifest_is_a_completed_read(self):
+        context = replace(_context(), skills=lambda _state, _withheld: None)
+        baseline = baseline_of(_compile(context))
+        read = baseline._read_block("skills", {})
+        assert read.available and read.text == ""
 
     def test_scratchpad_is_the_tasks_own_with_no_notes(self):
         with _in_task("k7Xm2p"):

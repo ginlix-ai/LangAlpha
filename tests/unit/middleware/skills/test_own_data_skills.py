@@ -82,6 +82,16 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
     and offers them anyway."""
     from src.server.services.user_skills import materialize
 
+    from harness.config.core import MCPConfig, MCPServerConfig
+
+    servers = [MCPServerConfig(name=n) for n in ("firecrawl", "scrape", "x_api")]
+    monkeypatch.setattr(
+        "src.server.runtime.agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=servers))
+    )
+    monkeypatch.setattr(
+        "src.server.services.mcp_config.account_disabled_builtins", AsyncMock(return_value=frozenset())
+    )
+
     async def bundle(user_id, workspace_id=None):
         return materialize.UserSkillBundle(
             dir=None, skills=(), account_disabled_builtins=frozenset({"pdf"})
@@ -94,7 +104,8 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
     )
     holder = await materialize.sandbox_skill_sync_params("shared-0000")
     person = await materialize.sandbox_skill_sync_params("b7000000")
-    assert holder["disabled_skills"] == OWN_DATA | {"pdf"}
+    assert holder["disabled_skills"] == {"pdf"}
+    assert holder["withheld_skills"] == OWN_DATA
     assert person["disabled_skills"] == frozenset({"pdf"})
 
 
@@ -107,6 +118,9 @@ async def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bund
     from harness.config.core import MCPConfig, MCPServerConfig
     from src.server import runtime
 
+    monkeypatch.setattr(
+        "src.server.services.mcp_config.account_disabled_builtins", AsyncMock(return_value=frozenset())
+    )
     firecrawl = MCPServerConfig(
         name="firecrawl",
         transport="http",

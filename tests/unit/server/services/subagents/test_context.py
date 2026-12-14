@@ -7,11 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from src.llms.llm import LLM
+from src.server.services.mcp_audience import Withheld
+from src.server.services.mcp_config import BuiltinAccess
 from src.server.services.subagents import context
 from src.server.services.subagents.view import build_views
 from tests.unit.server.services.subagents._fakes import USER, World
 
 pytestmark = pytest.mark.asyncio
+NO_BUILTINS = BuiltinAccess((), frozenset(), Withheld())
 
 
 def _oauth_model(*, plan_gated: bool = False) -> tuple[str, str, list[str]]:
@@ -60,13 +63,13 @@ def accounts(monkeypatch) -> dict[str, str | None]:
         return frozenset()
 
     async def connectors(*_args, **_kwargs):
-        return (), False
+        return context._Connectors((), False, NO_BUILTINS)
 
     async def not_byok(_user_id):
         return False
 
     config = SimpleNamespace(
-        subagents=None, features={}, search_api="tavily", search_depth="standard"
+        subagents=None, mcp=SimpleNamespace(servers=[]), features={}, search_api="tavily", search_depth="standard"
     )
     config.model_copy = lambda **_kwargs: config
     world = World()
@@ -80,6 +83,8 @@ def accounts(monkeypatch) -> dict[str, str | None]:
     monkeypatch.setattr("src.server.services.llm.user_models.get_model_preference", no_settings)
     monkeypatch.setattr("src.server.services.llm.capabilities.gate_capabilities", ungated)
     monkeypatch.setattr(context, "_agent_config", lambda: config)
+    monkeypatch.setattr("src.server.services.features.effective_flags_for_user", nothing)
+    monkeypatch.setattr("src.server.database.user_skills.list_user_skills", nothing)
     monkeypatch.setattr(context, "_skill_names", nothing)
     monkeypatch.setattr(context, "_connectors", connectors)
     monkeypatch.setattr(context, "roster", roster)
@@ -196,7 +201,7 @@ async def _flagged(model: str) -> bool:
 
 
 @pytest.mark.parametrize("opted_in", [False, True])
-async def test_a_skill_behind_a_feature_counts_once_the_user_turns_it_on(monkeypatch, opted_in):
+async def test_a_skill_behind_a_feature_counts_once_the_user_turns_it_on(opted_in):
     # The turn's registry applies the user's own feature flags, so a skill
     # behind one the user hasn't turned on is never preloaded; the names a
     # preference may hold leave it out the same way.
@@ -205,16 +210,9 @@ async def test_a_skill_behind_a_feature_counts_once_the_user_turns_it_on(monkeyp
 
     gated = next(s for s in builtin_skills().values() if s.feature in feature_catalog() and not s.hidden)
 
-    async def flags(_user_id):
-        return {gated.feature: opted_in}
-
-    async def own(_user_id):
-        return [{"name": "my-notes"}]
-
-    monkeypatch.setattr("src.server.services.features.effective_flags_for_user", flags)
-    monkeypatch.setattr("src.server.database.user_skills.list_user_skills", own)
-
-    names = await context._skill_names(USER)
+    names = await context._skill_names(
+        USER, {gated.feature: opted_in}, [{"name": "my-notes"}], NO_BUILTINS
+    )
 
     assert (gated.name in names) is opted_in
     assert "my-notes" in names

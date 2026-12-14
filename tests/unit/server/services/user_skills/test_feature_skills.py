@@ -68,6 +68,9 @@ def test_a_bundle_declares_the_features_a_skill_needs(bundles_dir):
 @pytest.mark.parametrize(
     "declared",
     [
+        {"needs_servers": "ledger"},
+        {"needs_servers": [""]},
+        {"needs_servers": None},
         {"needs_features": "drive"},
         {"needs_features": []},
         {"needs_features": ["drive", ""]},
@@ -288,16 +291,7 @@ async def test_with_the_teams_door_shut_a_skill_needing_an_organization_is_withh
 async def test_a_subagents_skill_names_leave_out_what_the_computer_is_not_given(needs):
     from src.server.services.subagents import context
 
-    with (
-        patch(
-            "src.server.services.features.effective_flags_for_user",
-            AsyncMock(return_value=NO_KB),
-        ),
-        patch(
-            "src.server.database.user_skills.list_user_skills", AsyncMock(return_value=[])
-        ),
-    ):
-        assert "pdf" not in await context._skill_names(USER)
+    assert "pdf" not in await context._skill_names(USER, NO_KB, [], None)
 
 
 def test_a_users_own_skill_of_a_withheld_builtins_name_stays():
@@ -351,9 +345,7 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
         config = types.SimpleNamespace()
         with patch.object(llm_config, "effective_flags_for_user", AsyncMock(return_value=flags)):
             await llm_config.load_user_context(config, USER, None, {})
-        return config, materialize.skills_delivery_signature(
-            config.user_skill_dir, config.disabled_skills | config.withheld_skills
-        )
+        return config, config.skills_signature
 
     off, off_signature = await turn(NO_KB)
     on, on_signature = await turn(BOTH)
@@ -367,7 +359,7 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
 
     with _flags(NO_KB):
         synced = await materialize.sandbox_skill_sync_params(USER)
-    assert "pdf" in synced["disabled_skills"]
+    assert "pdf" in synced["withheld_skills"]
 
 
 @pytest.mark.asyncio
@@ -398,3 +390,82 @@ async def test_with_the_teams_door_shut_the_knowledge_base_skill_is_withheld(mon
     _door_shut(monkeypatch)
     assert "knowledge-base" in await _withheld(USER)
     assert "knowledge-base" in await _withheld(HOLDER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", ["credentials", "omitted", "config", "account", "discovery", "enabled"])
+async def test_skill_follows_its_server(bundles_dir, monkeypatch, cause):
+    from harness.config.utils import create_mcp_config
+    from src.server import runtime
+    from src.server.database.account_disables import AccountDisables
+    from src.server.services.egress.platform_accounts import disable_unreachable_platform_servers
+
+    _bundle(bundles_dir, "catalog", {"lookup": {}, "guide": {"needs_servers": []}})
+    folder = bundles_dir / "catalog"
+    manifest = json.loads((folder / "plugin.json").read_text())
+    auth = "unknown_ticket" if cause == "omitted" else "firecrawl_account"
+    manifest["extensions"]["ai.langalpha"]["servers"] = {"search": {"auth": auth}}
+    (folder / "plugin.json").write_text(json.dumps(manifest))
+    (folder / "mcp.json").write_text(json.dumps({"mcpServers": {
+        "search": {"type": "streamable-http", "url": "https://example.test/mcp"}
+    }}))
+    monkeypatch.setattr("src.config.env.EGRESS_RELAY_SECRET", "s" * 32)
+    monkeypatch.setattr("src.config.env.FIRECRAWL_PLATFORM_KEY", "")
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    section = {"tool_discovery_enabled": True, "servers": []}
+    config = types.SimpleNamespace(mcp=create_mcp_config(section))
+    monkeypatch.setattr(runtime, "agent_config", config)
+    registry = types.SimpleNamespace(connectors={} if cause == "discovery" else {"search": object()})
+    monkeypatch.setattr("harness.core.mcp_registry.get_global_registry", lambda: registry)
+    if cause == "omitted":
+        assert config.mcp.servers == []
+    elif cause == "credentials":
+        disable_unreachable_platform_servers(config)
+        assert not config.mcp.servers[0].enabled
+    elif cause == "config":
+        config.mcp.servers[0].enabled = False
+    off = frozenset({"search"}) if cause == "account" else frozenset()
+    read = AsyncMock(return_value=AccountDisables(off, frozenset()))
+    monkeypatch.setattr("src.server.database.account_disables.list_account_disables", read)
+    current = await audience.skill_audience(USER, flags=BOTH)
+    assert audience.worker_withheld_skills(current) == (set() if cause == "enabled" else {"lookup"})
+    assert computer_withheld_skills(current) == (
+        set() if cause in {"enabled", "discovery"} else {"lookup"}
+    )
+
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-key")
+    read.return_value = AccountDisables(frozenset(), frozenset())
+    registry.connectors["search"] = object()
+    if cause != "omitted":
+        config.mcp = create_mcp_config(section)
+        disable_unreachable_platform_servers(config)
+        assert config.mcp.servers[0].enabled
+        assert not audience.worker_withheld_skills(await audience.skill_audience(USER, flags=BOTH))
+
+
+@pytest.mark.asyncio
+async def test_named_servers_can_span_bundles_and_follow_bundle_switches(bundles_dir, monkeypatch):
+    from harness.config.core import MCPConfig, MCPServerConfig
+    from src.server.database.account_disables import AccountDisables
+    from src.server.services.plugins.bundled import ComponentOwners
+
+    _bundle(bundles_dir, "charts", {
+        "draw": {"needs_servers": ["plot"]},
+        "report": {"needs_servers": ["plot", "search"]},
+        "guide": {"needs_servers": []},
+        "all": {},
+    })
+    owners = ComponentOwners(
+        servers={"plot": "charts", "export": "charts", "search": "catalog"},
+        skills=dict.fromkeys(("draw", "report", "guide", "all"), "charts"),
+    )
+    monkeypatch.setattr("src.server.runtime.bundle_owners", owners)
+    config = MCPConfig(servers=[MCPServerConfig(name=n) for n in owners.servers])
+    monkeypatch.setattr("src.server.runtime.agent_config", types.SimpleNamespace(mcp=config))
+    disabled = AccountDisables(frozenset({"export"}), frozenset({"catalog"}))
+    monkeypatch.setattr(
+        "src.server.database.account_disables.list_account_disables", AsyncMock(return_value=disabled)
+    )
+    assert await _withheld(USER) == {"all", "report"}
+    config.servers[0].enabled = False
+    assert await _withheld(None) == {"all", "report", "draw"}

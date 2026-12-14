@@ -89,7 +89,7 @@ def db(monkeypatch):
         return [r for r in state["rows"] if r["workspace_id"] == workspace_id]
 
     async def _ws_disabled(workspace_id):
-        return state["ws_disabled"]
+        return state["ws_disabled"], state.get("servers_off", set())
 
     async def _disabled_builtins(user_id):
         return frozenset(state["disabled_builtins"])
@@ -112,9 +112,10 @@ def db(monkeypatch):
             },
         )
 
+    monkeypatch.setattr(audience.plugins, "skill_needs", dict)
     monkeypatch.setattr(materialize, "list_enabled_user_skills", _rows)
     monkeypatch.setattr(materialize, "list_user_skills", _all_ws_rows)
-    monkeypatch.setattr(materialize, "list_workspace_skill_disables", _ws_disabled)
+    monkeypatch.setattr("src.server.database.user_skills.workspace_skill_switches", _ws_disabled)
     monkeypatch.setattr(
         materialize, "get_disabled_builtin_skills", _disabled_builtins
     )
@@ -470,3 +471,69 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
         assert bundle.workspace_disabled_builtins == frozenset({"morning-note"})
         assert bundle.disabled_builtins == frozenset({"morning-note"})
         assert params["disabled_skills"] == frozenset({"morning-note"})
+
+
+@pytest.mark.asyncio
+async def test_workspace_server_switch_only_removes_the_local_skill(db, monkeypatch):
+    from harness.config.core import MCPConfig, MCPServerConfig
+    from types import SimpleNamespace
+
+    config = MCPConfig(servers=[MCPServerConfig(name="search")])
+    monkeypatch.setattr("src.server.runtime.agent_config", SimpleNamespace(mcp=config))
+    monkeypatch.setattr(
+        audience.plugins, "skill_needs",
+        lambda: {"lookup": audience.SkillNeeds(servers=frozenset({"search"}))},
+    )
+    db["servers_off"] = {"search"}
+    bundle = await materialize.load_user_skill_bundle("u-1", "ws-1")
+    assert not bundle.workspace_disabled_builtins
+    assert bundle.workspace_withheld == {"lookup"}
+    assert "disabled_skills" not in await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    db["servers_off"] = set()
+    assert not (await materialize.load_user_skill_bundle("u-1", "ws-1")).workspace_withheld
+
+
+@pytest.mark.asyncio
+async def test_a_required_skill_follows_workspace_access_without_resyncing_siblings(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.agent.middleware.skills import registry
+    from harness.config.core import MCPConfig, MCPServerConfig
+    from src.server.services.llm import config as llm_config
+
+    config = SimpleNamespace(mcp=MCPConfig(servers=[MCPServerConfig(name="search")]))
+    monkeypatch.setattr("src.server.runtime.agent_config", config)
+    monkeypatch.setattr(llm_config, "effective_flags_for_user", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        audience, "shipped_skill_needs",
+        lambda: {"lookup": audience.SkillNeeds(servers=frozenset({"search"}))},
+    )
+    monkeypatch.setattr(registry, "builtin_skills", lambda: {
+        "lookup": registry.SkillDefinition("lookup", "Search"),
+        "guide": registry.SkillDefinition("guide", "Guide", requires=("lookup",)),
+    })
+    connectors = {"search": object()}
+    monkeypatch.setattr(
+        "harness.core.mcp_registry.get_global_registry", lambda: SimpleNamespace(connectors=connectors)
+    )
+    db["ws_disabled"] = {"lookup"}
+
+    async def visible():
+        await llm_config.load_user_context(config, "u-1", "ws-1", {})
+        return "lookup" in registry.build_effective_skill_registry(
+            disabled_skills=config.disabled_skills, withheld=config.withheld_skills
+        )
+
+    assert await visible()
+    signature = config.skills_signature
+    db["servers_off"] = {"search"}
+    assert not await visible()
+    assert config.skills_signature == signature
+    db["servers_off"].clear()
+    connectors.clear()
+    assert not await visible()
+    assert config.skills_signature == signature
+    assert "withheld_skills" not in await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    config.mcp.servers[0].enabled = False
+    assert not await visible()
+    assert config.skills_signature != signature

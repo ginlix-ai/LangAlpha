@@ -367,7 +367,9 @@ class SkillsMiddleware(AgentMiddleware):
             )
         return update or None
 
-    def build_manifest(self, state: Any) -> str | None:
+    def build_manifest(
+        self, state: Any, withheld: frozenset[str] = frozenset()
+    ) -> str | None:
         """Build a combined skill manifest for this turn.
 
         Merges registry skills and filesystem-discovered skills into a single
@@ -376,6 +378,7 @@ class SkillsMiddleware(AgentMiddleware):
 
         Args:
             state: Agent state containing discovered_skills
+            withheld: Skills this particular subagent cannot use.
 
         Returns:
             Formatted manifest string, or None if no skills to list
@@ -394,7 +397,7 @@ class SkillsMiddleware(AgentMiddleware):
         # 1. Registry skills (excluding hidden). User-tier entries go to the
         # trust-framed group below.
         for skill_def in self.skill_registry.values():
-            if skill_def.hidden:
+            if skill_def.hidden or skill_def.name in withheld:
                 continue
             entry = _manifest_entry(skill_def.name, skill_def.description)
             if skill_def.origin == "user":
@@ -409,6 +412,8 @@ class SkillsMiddleware(AgentMiddleware):
         # would advertise capabilities the skill does not actually gate.
         discovered = state.get("discovered_skills", []) if state else []
         for skill in discovered:
+            if skill["name"] in withheld:
+                continue
             if skill.get("confirmed", True):
                 user_lines.append(_manifest_entry(skill["name"], skill["description"]))
             else:

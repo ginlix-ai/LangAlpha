@@ -18,6 +18,9 @@
   ],
   "extensions": {
     "ai.langalpha": {
+      "skills": {
+        "data-catalog": { "needs_servers": ["firecrawl"] }
+      },
       "servers": {
         "firecrawl": {
           "description": "Catalog of structured data providers (transcripts, segment KPIs, analyst ratings, options activity, filing sections, FedWatch, positioning, alternative data) plus web search, scrape, map and crawl from code. Paid per call.",

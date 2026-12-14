@@ -1,6 +1,8 @@
 """research-conventions is a shared layer: the research skills mandate reading
 it, so a user disable of it alone must not strand their first mandated read."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from harness.agent.middleware.skills.registry import (
@@ -8,7 +10,7 @@ from harness.agent.middleware.skills.registry import (
     build_effective_skill_registry,
     resolve_disabled_skills,
 )
-from harness.core.sandbox.assets import _collect_local_skill_names
+from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
 LAYER = "research-conventions"
 #: The layer, the skills that read it and dashboard-page are finance's.
@@ -75,15 +77,17 @@ async def test_sandbox_sync_keeps_the_layer(tmp_path):
         (tmp_path / name).mkdir()
         (tmp_path / name / "SKILL.md").write_text("body", encoding="utf-8")
 
-    names = await _collect_local_skill_names(
-        [str(tmp_path)], disabled=frozenset({LAYER})
-    )
-    assert names == {LAYER, "comps-analysis"}
+    async def delivered(disabled, withheld=frozenset()):
+        sandbox = _make_sandbox()
+        sandbox._read_unified_manifest = AsyncMock(return_value=await _setup_manifest(sandbox))
+        await sandbox.sync_sandbox_assets(
+            skill_dirs=[str(tmp_path)], disabled_skills=disabled, withheld_skills=withheld
+        )
+        return sandbox._prune_remote_skills.await_args.args[0]
 
-    names = await _collect_local_skill_names(
-        [str(tmp_path)], disabled=frozenset({LAYER, *_dependents()})
-    )
-    assert names == set()
+    assert await delivered(frozenset({LAYER})) == {LAYER, "comps-analysis"}
+    assert await delivered(frozenset({LAYER, *_dependents()})) == set()
+    assert await delivered(frozenset(), frozenset({LAYER})) == {"comps-analysis"}
 
 
 def test_dashboard_apps_keep_the_kit_they_read():

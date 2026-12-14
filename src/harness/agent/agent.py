@@ -180,6 +180,7 @@ from harness.agent.tools.plan import build_update_plan_tool
 from harness.agent.middleware.plan import PlanOffMiddleware, PlanStateMiddleware
 from harness.agent.middleware.plan_close_out import PlanCloseOutMiddleware
 from harness.config import AgentConfig
+from harness.config.plugins import unavailable_skills
 from harness.config.agent import Admitted, TaskModel
 from harness.core.mcp_registry import MCPRegistry
 from harness.core.sandbox import Sandbox
@@ -909,13 +910,16 @@ class AgentBuilder:
 
         # Per-user registry: this build's feature gate (the registry default
         # only applies the system gate), builtin disables, and user skills.
+        withheld = self.config.withheld_skills
+        if self.config.skill_servers:
+            withheld |= unavailable_skills(self.config.skill_servers, mcp_registry.connectors.keys())
         skill_registry = build_effective_skill_registry(
             feature_resolver=self.config.feature_enabled,
             disabled_skills=self.config.disabled_skills,
             user_skills=self.config.user_skills,
             user_skill_dir=self.config.user_skill_dir,
             workspace_skill_dir=self.config.workspace_skill_dir,
-            withheld=self.config.withheld_skills,
+            withheld=withheld,
         )
         # RunWorkflow is skill-gated: the run-workflow skill hides the tool from
         # model requests until the agent reads its SKILL.md. Drop the skill on
@@ -972,7 +976,7 @@ class AgentBuilder:
             skill_dirs=self.config.skills.local_skill_dirs(),
             # A shipped skill the registry does not know reaches the manifest
             # through the filesystem scan, which only this set keeps it out of.
-            disabled_skills=self.config.disabled_skills | self.config.withheld_skills,
+            disabled_skills=self.config.disabled_skills | withheld,
         )
         skill_loader_middleware = skills_middleware(
             skill_registry=skill_registry, inject_manifest=False
@@ -1054,8 +1058,7 @@ class AgentBuilder:
                 thread_id=short_thread_id,
                 project=project,
                 sources=baseline_store_sources,
-                skills=lambda state: subagent_skill_middleware.build_manifest(state)
-                or "",
+                skills=subagent_skill_middleware.build_manifest,
                 skill_registry=subagent_skill_registry,
                 scratchpad=scratchpad.folder if scratchpad is not None else None,
                 model=turn.label,

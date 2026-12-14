@@ -45,14 +45,17 @@ from src.server.database.user_skills import (
     get_user_skill_archive_blob,
     list_enabled_user_skills,
     list_user_skills,
-    list_workspace_skill_disables,
 )
 from src.server.services import skill_archive_storage
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
 )
-from src.server.services.user_skills.audience import computer_withheld_skills, skill_audience
+from src.server.services.user_skills.audience import (
+    computer_withheld_skills,
+    skill_audience,
+    workspace_skill_exclusions,
+)
 from src.server.services.user_skills.commands import effective_trigger
 from src.server.services.user_skills.validate import safe_extract_archive
 
@@ -102,6 +105,9 @@ class UserSkillBundle:
     # sibling workspaces on the same computer, so these reach the agent as an
     # absent link in the workspace's own view, never as a pruned upload.
     workspace_disabled_builtins: frozenset[str] = frozenset()
+
+    disabled_servers: frozenset[str] = frozenset()
+    workspace_withheld: frozenset[str] = frozenset()
 
     @property
     def disabled_builtins(self) -> frozenset[str]:
@@ -341,20 +347,10 @@ async def load_user_skill_bundle(
     account_disabled = await get_disabled_builtin_skills(user_id)
     command_overrides = await get_skill_command_overrides(user_id)
 
-    # A switched-off bundle subtracts the skills it ships, by name, into the
-    # same set a per-skill disable writes to. Nothing downstream learns about
-    # bundles: the registry, the sandbox upload and the delivery signature all
-    # already key on this set, so the toggle re-syncs a warm sandbox for free.
-    if bundle_names := (await list_account_disables(user_id)).bundles:
-        # Local: services.plugins imports this module for the export path.
-        # Enforcement, not a listing: this subtracts skills, so it has to read
-        # the map taken when the running set was composed. A live re-read lets
-        # a bundle renamed after boot answer for nothing, which hands the user
-        # back skills they switched off while the registry still carries them.
-        from src.server.services.plugins.bundled import enforcement_owners
+    from src.server.services.plugins.bundled import disabled_components
 
-        _, owned = enforcement_owners().owned_by(bundle_names)
-        account_disabled = account_disabled | owned
+    off = disabled_components(await list_account_disables(user_id))
+    account_disabled |= off.skills
 
     own: list[dict[str, Any]] = []
     if workspace_id is not None:
@@ -364,8 +360,8 @@ async def load_user_skill_bundle(
         # is what the management list already shows. Reading the unfiltered
         # scope is a second query, so it rides alongside the disables read
         # rather than after it.
-        ws_disabled, all_ws_rows = await asyncio.gather(
-            list_workspace_skill_disables(acting_for(user_id, workspace_id)),
+        (ws_disabled, withheld), all_ws_rows = await asyncio.gather(
+            workspace_skill_exclusions(acting_for(user_id, workspace_id)),
             list_user_skills(user_id, workspace_id=workspace_id),
         )
         workspace_disabled = frozenset(ws_disabled)
@@ -379,6 +375,7 @@ async def load_user_skill_bundle(
         own = [r for r in effective if r["workspace_id"]]
     else:
         workspace_disabled = frozenset()
+        withheld = frozenset()
         effective = rows
     # Deliberately ``rows`` and not ``effective``: the delivery view is the
     # whole enabled user tier, one view for every workspace on the computer.
@@ -412,23 +409,22 @@ async def load_user_skill_bundle(
             for r in spec_rows
         ),
         account_disabled_builtins=account_disabled,
+        disabled_servers=off.servers,
+        workspace_withheld=withheld,
         command_overrides=command_overrides,
     )
 
 
 def skills_delivery_signature(
-    user_skill_dir: str | None, disabled_skills: frozenset[str] | set[str]
+    user_skill_dir: str | None,
+    disabled_skills: frozenset[str] | set[str],
+    withheld_skills: frozenset[str] = frozenset(),
 ) -> str:
-    """One value that moves iff the sandbox's skill delivery inputs move.
-
-    ``user_skill_dir`` is already content-addressed (the view hash is in the
-    path), so the pair (dir, disabled names) covers everything the asset sync
-    consumes for skills. The chat handlers compute this from the turn's
-    already-loaded bundle and pass it into the session acquire, which compares
-    it against ``Session.skills_signature`` and re-syncs on mismatch — the
-    warm-path convergence trigger, costing zero extra reads.
-    """
-    payload = f"{user_skill_dir or ''}\n{','.join(sorted(disabled_skills))}"
+    """Fingerprint the shared upload. A hard exclusion must still move the
+    signature when a soft disable of that name was overridden by ``requires``."""
+    payload = "\n".join((
+        user_skill_dir or "", ",".join(sorted(disabled_skills)), ",".join(sorted(withheld_skills))
+    ))
     return sha256(payload.encode()).hexdigest()
 
 
@@ -437,7 +433,7 @@ async def sandbox_skill_sync_params(
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
     """Per-user kwargs for ``sync_sandbox_assets`` (``user_skill_dir`` +
-    ``disabled_skills``), empty for anonymous callers so sites can splat it
+    ``disabled_skills`` + ``withheld_skills``), empty for anonymous callers so sites can splat it
     unconditionally."""
     if not user_id:
         return {}
@@ -446,11 +442,13 @@ async def sandbox_skill_sync_params(
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
-    disabled = bundle.account_disabled_builtins | computer_withheld_skills(
-        await skill_audience(user_id)
+    withheld = computer_withheld_skills(
+        await skill_audience(user_id, disabled_servers=bundle.disabled_servers)
     )
-    if disabled:
-        params["disabled_skills"] = disabled
+    if bundle.account_disabled_builtins:
+        params["disabled_skills"] = bundle.account_disabled_builtins
+    if withheld:
+        params["withheld_skills"] = withheld
     if bundle.dir:
         params["user_skill_dir"] = bundle.dir
     return params

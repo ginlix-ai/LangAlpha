@@ -189,7 +189,7 @@ def _subagent_connectors(monkeypatch, catalog: list[dict]):
 async def test_a_subagents_connector_list_reads_withheld_servers_as_off(monkeypatch):
     connectors = _subagent_connectors(monkeypatch, [{**OWN, "enabled": True}])
     with standing_under(NO_OWN):
-        listed, _ = await connectors()
+        listed = (await connectors()).entries
     assert {c.name: c.enabled for c in listed} == {"acme": False}
     with standing_under(None), pytest.raises(HTTPException) as unknown:
         await connectors()
@@ -202,7 +202,7 @@ async def test_a_subagents_connector_list_keeps_a_brokerage_on(monkeypatch):
     catalog = [{**OWN, "enabled": True}, {**BROKER, "enabled": True}]
     connectors = _subagent_connectors(monkeypatch, catalog)
     with standing_under(NO_OWN):
-        listed, _ = await connectors()
+        listed = (await connectors()).entries
     assert {c.name: c.enabled for c in listed} == {"acme": False, "robinhood": True}
 
 

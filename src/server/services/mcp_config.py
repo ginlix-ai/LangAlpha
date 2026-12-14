@@ -45,7 +45,7 @@ from harness.config.core import MCPServerConfig
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import OrgConnector
-from src.server.services.mcp_audience import withheld_builtins
+from src.server.services.mcp_audience import Withheld, withheld_builtins
 from src.server.services.tool_binding import (
     BindingPlan,
     inputs_from_row,
@@ -304,23 +304,48 @@ def builtin_names(*, enabled_only: bool = False) -> set[str]:
 
 
 async def account_disabled_builtins(user_id: str) -> frozenset[str]:
-    """Built-in names this account has switched off, by either route.
-
-    Two different writes produce the same subtraction: a per-server disable,
-    and a disable of the bundle that ships the server. Both outrank every
-    workspace, so every surface that asks "is this off for the whole account"
-    has to mean both — asked once here rather than assembled per call site,
-    which is how the workspace re-enable came to report success for a name it
-    could not turn back on.
-    """
+    """Servers switched off directly or through a bundle."""
     from src.server.database.account_disables import list_account_disables
-    from src.server.services.plugins.bundled import enforcement_owners
+    from src.server.services.plugins.bundled import disabled_components
 
-    disables = await list_account_disables(user_id)
-    if not disables.bundles:
-        return disables.servers
-    owned, _ = enforcement_owners().owned_by(disables.bundles)
-    return disables.servers | owned
+    return disabled_components(await list_account_disables(user_id)).servers
+
+
+@dataclass(frozen=True)
+class BuiltinAccess:
+    """One account snapshot. Keep disabled rows for settings and omit audience refusals."""
+
+    enabled: tuple[MCPServerConfig, ...]
+    disabled: frozenset[str]
+    withheld: Withheld
+
+    @cached_property
+    def offered(self) -> tuple[MCPServerConfig, ...]:
+        return tuple(s for s in self.enabled if s.name not in self.withheld.names)
+
+    @cached_property
+    def available(self) -> frozenset[str]:
+        return frozenset(s.name for s in self.offered if s.name not in self.disabled)
+
+
+async def builtin_access(
+    servers: Sequence[MCPServerConfig],
+    user_id: str | None,
+    *,
+    disabled: frozenset[str] | None = None,
+) -> BuiltinAccess:
+    """Resolve the built-ins before workspace switches or worker-local discovery."""
+    enabled = tuple(s for s in servers if getattr(s, "enabled", True))
+    if not user_id:
+        withheld = Withheld(frozenset(s.name for s in enabled if s.audience is not None))
+        disabled = frozenset()
+    elif disabled is None:
+        disabled, withheld = await asyncio.gather(
+            account_disabled_builtins(user_id), withheld_builtins(enabled, user_id)
+        )
+    else:
+        withheld = await withheld_builtins(enabled, user_id)
+    return BuiltinAccess(enabled, disabled, withheld)
 
 
 def reserved_catalog_names() -> set[str]:
@@ -434,13 +459,6 @@ async def resolve_mcp_config(
     from src.server.models.mcp_server import probe_ok, snapshot_probe
     from src.server.services.mcp_sources import user_tier_rows
 
-    # Built-ins from the global config, enabled only, in declaration order.
-    builtin_servers = [
-        s for s in base_config.mcp.servers
-        if getattr(s, "enabled", True)
-    ]
-    builtin_name_set = {s.name for s in builtin_servers}
-
     # Version is read BEFORE the rows (READ COMMITTED, not a snapshot) so a
     # concurrent mutation can only skew toward (older version, newer rows) —
     # the live version then exceeds what we cache and the next acquire
@@ -463,17 +481,18 @@ async def resolve_mcp_config(
     # Who the user is decides some built-ins too (``mcp_audience``): read
     # after the version like the rows, so a role written with its bump can
     # only pair with an older version, which the next acquire re-resolves.
-    user_rows, connections, user_disabled_builtins, connectors, withheld = await asyncio.gather(
+    user_rows, connections, access, connectors = await asyncio.gather(
         user_tier_rows(user_id),
         list_connections(user_id),
-        account_disabled_builtins(user_id),
+        builtin_access(base_config.mcp.servers, user_id),
         org_connectors.org_connectors_for(user_id),
-        withheld_builtins(builtin_servers, user_id),
     )
     if user_rows is None or connectors is None:
         raise platform_client.quota_service_unavailable()
-    # Not a disable the user could undo, so left out rather than listed as off.
-    builtin_servers = [s for s in builtin_servers if s.name not in withheld.names]
+    builtin_servers = access.offered
+    withheld = access.withheld
+    user_disabled_builtins = access.disabled
+    builtin_name_set = {s.name for s in access.enabled}
 
     # Short-circuit: nothing user-level and no workspace rows ⇒ the effective
     # set IS the built-in list (same objects, no copies).
@@ -721,12 +740,12 @@ async def resolve_mcp_config(
 
     # Entry order IS the API's row order: the running set first (built-ins,
     # then inherited), then the carried-but-not-running rows.
+    active_builtins = access.available - disabled_builtins
     entries: list[ResolvedServer] = [
         *(
             ResolvedServer(config=s, origin=Origin.BUILTIN, state=State.ACTIVE)
             for s in builtin_servers
-            if s.name not in disabled_builtins
-            and s.name not in user_disabled_builtins
+            if s.name in active_builtins
         ),
         *(e for e in org_entries if e.state is State.ACTIVE),
         *(_user_entry(s, State.ACTIVE) for s in inherited_servers),
@@ -742,7 +761,7 @@ async def resolve_mcp_config(
                 ),
             )
             for s in builtin_servers
-            if s.name in disabled_builtins or s.name in user_disabled_builtins
+            if s.name not in active_builtins
         ),
         *(e for e in org_entries if e.state is not State.ACTIVE),
         *(_user_entry(s, State.TOMBSTONED) for s in tombstoned_inherited),

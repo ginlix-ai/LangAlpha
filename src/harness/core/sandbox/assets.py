@@ -358,7 +358,6 @@ async def _compute_skills_module(
     local set (and hence the sandbox); a user's own skill of that name in
     ``managed_root`` stays, as the effective registry keeps it.
     """
-    disabled = _resolve_disabled_skills(disabled)
 
     skills_base = SandboxLayout(sandbox._work_dir).skills
 
@@ -761,6 +760,7 @@ async def sync_sandbox_assets(
     skill_dirs: list[str] | None = None,
     user_skill_dir: str | None = None,
     disabled_skills: frozenset[str] = frozenset(),
+    withheld_skills: frozenset[str] = frozenset(),
     reusing_sandbox: bool = False,
     force_refresh: bool = False,
     rebuild_overlay: bool = False,
@@ -792,6 +792,7 @@ async def sync_sandbox_assets(
             from the local set, so the prune removes them from the sandbox.
             One an enabled skill declares in ``requires`` is kept: the
             dependent's mandated read would otherwise miss.
+        withheld_skills: Unavailable even when another skill requires them.
         reusing_sandbox: Whether reconnecting to an existing sandbox. Only
             labels the sync's metrics: what is uploaded follows the sandbox's
             manifest, which on a new sandbox records what setup put there.
@@ -822,6 +823,7 @@ async def sync_sandbox_assets(
     """
     await sandbox._wait_ready()
 
+    disabled_skills = _resolve_disabled_skills(disabled_skills) | withheld_skills
     bound = _ASSET_SYNC_CONTEXT.get()
     if bound is not None:
         if mcp_registry is None:
@@ -1232,7 +1234,6 @@ async def _collect_local_skill_names(
     """The skill names the sandbox keeps, as ``_compute_skills_module``
     reads them: ``disabled`` takes a built-in, never a user's own skill in
     ``managed_root``."""
-    disabled = _resolve_disabled_skills(disabled)
 
     def build() -> set[str]:
         return {
@@ -1447,7 +1448,6 @@ async def _upload_skills(
         agent-installed or two-way-synced content occupies them (the caller
         folds these into the module version so the skipped upload retries).
     """
-    disabled = _resolve_disabled_skills(disabled)
 
     assert sandbox.runtime is not None
 

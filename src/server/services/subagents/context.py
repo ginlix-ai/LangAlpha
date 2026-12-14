@@ -18,6 +18,8 @@ from harness.agent.subagents.merge import BaseSubagent, add_plugin_bases, base_s
 if TYPE_CHECKING:
     from harness.config.agent import AgentConfig, SubagentsConfig
     from src.server.services.llm.capabilities import TierPermits
+    from src.server.services.mcp_config import BuiltinAccess
+
 
 class SubagentsUnavailable(RuntimeError):
     """The server has no agent configuration yet (still starting)."""
@@ -247,8 +249,7 @@ async def roster(
 
 async def list_connectors(user_id: str) -> tuple[Connector, ...]:
     """The names a preferred list may hold, without the rest of the context."""
-    connectors, _ = await _connectors(user_id, _agent_config())
-    return connectors
+    return (await _connectors(user_id, _agent_config())).entries
 
 
 def _agent_config() -> AgentConfig:
@@ -264,31 +265,21 @@ def _label(name: str) -> str:
     return words[:1].upper() + words[1:] if words else name
 
 
-async def _skill_names(user_id: str) -> frozenset[str]:
-    """Platform skills a subagent of the user's loads and the user's own
-    user-wide ones, on or off.
-
-    A platform skill behind a feature the user hasn't turned on is left out,
-    as is one no subagent gets, as the turn's subagent registry leaves both
-    out, and one their computer is never given (``computer_withheld_skills``:
-    shipped beside a built-in they go without, or needing a feature they
-    lack). Workspace skills are left out too: a subagent's settings are
-    user-wide, so a name only one workspace has would be missing everywhere
-    else.
+async def _skill_names(
+    user_id: str, flags: Mapping[str, bool], rows: list[dict], access: BuiltinAccess
+) -> frozenset[str]:
+    """Validate preferences against durable account access. Workspace switches
+    and worker discovery narrow the executing subagent's skills at build time.
+    User-wide skills remain valid preferences even when switched off.
     """
     from harness.agent.middleware.skills import (
         get_skill_registry,
         subagent_withheld_skills,
     )
     from src.config.features import default_feature_enabled
-    from src.server.database.user_skills import list_user_skills
-    from src.server.services.features import effective_flags_for_user
-    from src.server.services.user_skills import computer_withheld_skills, skill_audience
+    from src.server.services.user_skills import skill_audience, computer_withheld_skills
 
-    flags, rows = await asyncio.gather(
-        effective_flags_for_user(user_id), list_user_skills(user_id)
-    )
-    withheld = computer_withheld_skills(await skill_audience(user_id, flags=flags))
+    withheld = computer_withheld_skills(await skill_audience(user_id, flags=flags, access=access))
 
     def feature_enabled(key: str) -> bool:
         return flags[key] if key in flags else default_feature_enabled(key)
@@ -302,22 +293,25 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     return frozenset(platform | own) - subagent_withheld_skills()
 
 
-async def _connectors(
-    user_id: str, agent_config: AgentConfig
-) -> tuple[tuple[Connector, ...], bool]:
-    """Every server the user has, and whether a brokerage is connected.
+@dataclass(frozen=True)
+class _Connectors:
+    entries: tuple[Connector, ...]
+    connected: bool
+    access: BuiltinAccess
+
+
+async def _connectors(user_id: str, agent_config: AgentConfig) -> _Connectors:
+    """Built-ins, catalog servers and whether a brokerage is connected.
 
     A brokerage is told apart by its address, never its name, which is the
     user's to edit; the same join the relay's policy makes. A server of the
     user's own the policy withholds, or one at a host whose pack does not run
-    here, reads as off, as a turn reads it, and a built-in the user goes
-    without (``mcp_audience``) is not listed, as a turn never names it.
+    here, reads as off, as a turn reads it.
     """
     from src.server.database.mcp_oauth import ConnectionStatus, list_connections
     from src.server.database.mcp_servers import list_catalog_servers
     from src.server.services import connector_families
-    from src.server.services.mcp_audience import withheld_builtins
-    from src.server.services.mcp_config import account_disabled_builtins
+    from src.server.services.mcp_config import builtin_access
     from src.server.services.policy import USER_CONNECTORS, governed_by_user_connectors
     from src.server.services.account import policy_for
 
@@ -327,22 +321,19 @@ async def _connectors(
 
         raise quota_service_unavailable()
     allowed = policy.allows(USER_CONNECTORS)
-    builtins = [s for s in agent_config.mcp.servers if getattr(s, "enabled", True)]
-    disabled, rows, connections, withheld = await asyncio.gather(
-        account_disabled_builtins(user_id),
+    access, rows, connections = await asyncio.gather(
+        builtin_access(agent_config.mcp.servers, user_id),
         list_catalog_servers(user_id),
         list_connections(user_id),
-        withheld_builtins(builtins, user_id),
     )
     live = {
         c["server_name"]
         for c in connections
         if c.get("status") != ConnectionStatus.REVOKED
     }
-    out: list[Connector] = [
-        Connector(s.name, "builtin", _label(s.name), s.name not in disabled)
-        for s in builtins
-        if s.name not in withheld.names
+    out = [
+        Connector(s.name, "builtin", _label(s.name), s.name not in access.disabled)
+        for s in access.offered
     ]
     connected = False
     for row in rows:
@@ -365,7 +356,7 @@ async def _connectors(
             out.append(Connector(row["name"], "plugin", row["name"], enabled))
         else:
             out.append(Connector(row["name"], "user", row["name"], enabled))
-    return tuple(out), connected
+    return _Connectors(tuple(out), connected, access)
 
 
 async def _oauth_accounts(user_id: str) -> dict[str, str]:
@@ -392,15 +383,19 @@ async def load_context(user_id: str) -> SubagentContext:
     from src.server.services.policy import OWN_SUBSCRIPTIONS
     from src.server.services.account import own_access
 
+    from src.server.database.user_skills import list_user_skills
+    from src.server.services.features import effective_flags_for_user
+
     agent_config = _agent_config()
     # Each read opens its own connection; only the gate waits, for the model settings.
     (
-        gated, own, oauth_accounts, skills, (connectors, connected), (bases, offered)
+        gated, own, oauth_accounts, flags, rows, connectors, (bases, offered)
     ) = await asyncio.gather(
         _gated(agent_config, user_id),
         own_access(user_id, sign_ins=False),
         _oauth_accounts(user_id),
-        _skill_names(user_id),
+        effective_flags_for_user(user_id),
+        list_user_skills(user_id),
         _connectors(user_id, agent_config),
         roster(user_id, agent_config.subagents),
     )
@@ -419,8 +414,8 @@ async def load_context(user_id: str) -> SubagentContext:
         permits=permits,
         search_provider=search_provider,
         search_depth=search_depth,
-        skills=skills,
-        connectors=connectors,
-        brokerages_connected=connected,
+        skills=await _skill_names(user_id, flags, rows, connectors.access),
+        connectors=connectors.entries,
+        brokerages_connected=connectors.connected,
         oauth_accounts=oauth_accounts if own.policy.allows(OWN_SUBSCRIPTIONS) else {},
     )

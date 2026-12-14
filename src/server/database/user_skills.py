@@ -1205,6 +1205,26 @@ async def delete_user_skill_cas(
             return row
 
 
+async def workspace_skill_switches(workspace_id: str) -> tuple[set[str], set[str]]:
+    """Explicit skill and built-in server disables in one workspace snapshot."""
+    async with get_db_connection() as db:
+        async with db.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT name, false AS server FROM workspace_skill_disables WHERE workspace_id = %s
+                UNION ALL
+                SELECT name, true AS server FROM workspace_mcp_servers
+                WHERE workspace_id = %s AND source = 'builtin' AND NOT enabled
+                """,
+                (workspace_id, workspace_id),
+            )
+            rows = await cur.fetchall()
+            return (
+                {r["name"] for r in rows if not r["server"]},
+                {r["name"] for r in rows if r["server"]},
+            )
+
+
 async def list_workspace_skill_disables(workspace_id: str, *, conn=None) -> set[str]:
     """Names of inherited skills this workspace has switched off."""
     async with get_db_connection(conn) as db:

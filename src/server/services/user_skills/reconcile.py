@@ -55,12 +55,12 @@ from src.server.database.user_skills import (
     get_user_skill_by_id,
     list_user_skills,
     hold_workspace_skill_sync,
-    list_workspace_skill_disables,
     update_user_skill_content_cas,
     workspace_skill_sync_lock,
 )
 from src.server.services import skill_archive_storage
 from src.server.services.features import get_skill_command_overrides
+from src.server.services.user_skills.audience import workspace_skill_exclusions
 from src.server.services.user_skills.commands import free_seed
 from src.server.services.user_skills.limits import (
     MAX_SKILL_FILES,
@@ -567,12 +567,13 @@ async def _link_shared(ctx: _Pass) -> None:
     if ctx.base.rstrip("/") == user_base.rstrip("/"):
         return
     try:
-        disabled = await list_workspace_skill_disables(ctx.scope_id)
+        disabled, withheld = await workspace_skill_exclusions(ctx.scope_id)
         result = await skill_sync.link_shared_skills(
             ctx.sandbox,
             base=ctx.base,
             user_base=user_base,
             disabled=disabled,
+            withheld=withheld,
             own=ctx.ws_rows,
         )
     except Exception:

@@ -290,3 +290,40 @@ class TestToolGuide:
         _, roster = _guide(_Registry(SERVERS), preferred_connectors=["srv_notes"])
         headers = [roster.index(f"\n{name}:") for name in ("srv_notes", "srv_market", "srv_broker")]
         assert headers == sorted(headers)
+
+
+def test_sibling_subagents_get_only_skills_their_code_can_use(tmp_path):
+    from harness.agent.middleware.skills import SkillsMiddleware
+    from harness.agent.middleware.skills.registry import SkillDefinition
+
+    registry = {name: SkillDefinition(name, name) for name in ("guide", "lookup")}
+    for name in registry:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SKILL.md").write_text(f"body of {name}")
+    skills = SkillsMiddleware(skill_registry=registry)
+    discovered = [{"name": "catalog", "description": "from disk"}]
+
+    def manifest(state, withheld):
+        return skills.build_manifest({**state, "discovered_skills": discovered}, withheld)
+
+    compiler = SubagentCompiler(
+        mcp_registry=_Registry(SERVERS),
+        skill_registry=registry,
+        skill_dirs=[str(tmp_path)],
+        skill_servers=dict.fromkeys(("lookup", "catalog"), frozenset({"srv_notes"})),
+        context=SubagentContext(skills=manifest),
+    )
+    for tools, connectors, allowed in [
+        (["execute_code"], False, False),
+        (["execute_code"], True, True),
+        (["bash"], True, False),
+    ]:
+        spec = compiler.compile(_defn(
+            "reader", tools=tools, connectors=connectors, preload_skills=["guide", "lookup"]
+        ))
+        text = baseline_text(spec)
+        assert "body of guide" in spec["system_prompt"]
+        assert "**guide**" in text
+        assert ("body of lookup" in spec["system_prompt"]) is allowed
+        assert ("**lookup**" in text) is allowed
+        assert ("**catalog**" in text) is allowed
