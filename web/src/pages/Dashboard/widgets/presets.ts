@@ -54,11 +54,11 @@ export function morningBriefPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts'
 
   const widgets = [markets, brief, holdings, news, earnings];
   const layouts: RGLItem[] = [
-    { i: markets.id, x: 0, y: 0, w: 12, h: 6 },
-    { i: brief.id, x: 0, y: 6, w: 8, h: 10 },
-    { i: holdings.id, x: 8, y: 6, w: 4, h: 16 },
-    { i: news.id, x: 0, y: 16, w: 8, h: 18 },
-    { i: earnings.id, x: 8, y: 22, w: 4, h: 14 },
+    { i: markets.id, x: 0, y: 0, w: 12, h: 7 },
+    { i: brief.id, x: 0, y: 7, w: 8, h: 10 },
+    { i: holdings.id, x: 8, y: 7, w: 4, h: 16 },
+    { i: news.id, x: 0, y: 17, w: 8, h: 18 },
+    { i: earnings.id, x: 8, y: 23, w: 4, h: 14 },
   ];
   return makePrefs(widgets, layouts);
 }

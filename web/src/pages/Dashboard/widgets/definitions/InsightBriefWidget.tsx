@@ -108,6 +108,7 @@ registerWidget<InsightBriefConfig>({
   maxSize: { w: 12, h: 44 },
   singleton: true,
   fitToContent: true,
+  rememberHeight: true,
 });
 
 export default InsightBriefWidget;

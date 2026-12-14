@@ -64,13 +64,13 @@ export function useWatchlistData() {
   // Watchlist membership (items) is its own query so add/delete invalidation and
   // polling still key on ['watchlistData']; the per-symbol quotes come from the
   // shared quote layer so overlapping watchlists/portfolios share one fetch.
-  const { data: itemsData = { items: [], currentWatchlistId: null }, isLoading: itemsLoading, isSuccess: loaded } = useQuery({
+  const { data: itemsData, isLoading: itemsLoading } = useQuery({
     ...watchlistItemsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
   });
 
-  const { items, currentWatchlistId } = itemsData;
+  const { items, currentWatchlistId } = itemsData ?? { items: [], currentWatchlistId: null };
 
   const symbols = useMemo(
     () => items.map((i) => String(i.symbol || '').trim().toUpperCase()).filter(Boolean),
@@ -173,8 +173,8 @@ export function useWatchlistData() {
   return {
     rows,
     loading,
-    /** The items arrived, as opposed to a read that failed or never ran. */
-    loaded,
+    // A failed refresh can leave a usable list in the cache.
+    loaded: itemsData !== undefined,
     handleAdd,
     handleDelete,
   };

@@ -6,6 +6,7 @@ import {
   type ResponsiveLayouts,
 } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
+import { fittedRows } from './widgetFit';
 import { WidgetFrame } from './WidgetFrame';
 import { WidgetBody } from './WidgetBody';
 import { useGridWidth } from './useGridWidth';
@@ -16,20 +17,15 @@ import {
   BREAKPOINTS_PX,
   BREAKPOINT_KEYS,
   COLS_PER_BP,
-  FIT_PADDING_PX,
   MARGIN_X,
   MARGIN_Y,
   ROW_HEIGHT,
-  clamp,
 } from './gridConstants';
 import type { BreakpointKey, DashboardPrefs, WidgetInstance, RGLItem } from '../types';
 
-function pxToRows(px: number): number {
-  return Math.max(1, Math.ceil((px + MARGIN_Y) / (ROW_HEIGHT + MARGIN_Y)));
-}
-
 interface DashboardGridProps {
   prefs: DashboardPrefs;
+  isDefault?: boolean;
   editMode: boolean;
   onChange: (next: DashboardPrefs) => void;
   /** A change the grid makes on its own, not one the reader made: a layout
@@ -38,17 +34,17 @@ interface DashboardGridProps {
   onOpenSettings: (id: string) => void;
 }
 
-function toLayoutItems(items: RGLItem[]): LayoutItem[] {
+function toLayoutItems(items: RGLItem[], expanded: ReadonlyMap<string, number>): LayoutItem[] {
   return items.map((l) => ({
     i: l.i,
     x: l.x,
     y: l.y,
     w: l.w,
-    h: l.h,
+    h: expanded.get(l.i) ?? l.h,
     minW: l.minW,
-    minH: l.minH,
+    minH: expanded.get(l.i) ?? l.minH,
     maxW: l.maxW,
-    maxH: l.maxH,
+    maxH: expanded.get(l.i) ?? l.maxH,
     static: l.static,
   }));
 }
@@ -67,7 +63,7 @@ function fromLayout(layout: Layout): RGLItem[] {
   }));
 }
 
-export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSettings }: DashboardGridProps) {
+export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, onOpenSettings }: DashboardGridProps) {
   const [currentBp, setCurrentBp] = useState<BreakpointKey>(prefs.lastBreakpoint ?? 'lg');
   const { width, containerRef } = useGridWidth();
 
@@ -118,12 +114,15 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
     }
   }, [reconciled, prefs]);
 
+  // An open disclosure changes the visible grid only. Keep it out of every
+  // preferences write, including saves triggered by a different widget.
+  const [expanded, setExpanded] = useState(() => new Map<string, number>());
   const rglLayouts = useMemo<ResponsiveLayouts<'lg' | 'md'>>(() => {
     return {
-      lg: toLayoutItems(reconciled.lg ?? []),
-      md: toLayoutItems(reconciled.md ?? []),
+      lg: toLayoutItems(reconciled.lg ?? [], expanded),
+      md: toLayoutItems(reconciled.md ?? [], expanded),
     };
-  }, [reconciled]);
+  }, [reconciled, expanded]);
 
   // RGL fires onLayoutChange on every drag/resize tick. To keep the heavy work
   // (setState → reconcile → re-render the whole grid) out of the hot path we:
@@ -263,13 +262,13 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
   // so WidgetFrame and the widget Component don't see fresh function identities
   // every parent render. Internally they forward through refs to the latest
   // fitHeight/updateConfig closures.
-  const fitHeightRef = useRef<(id: string, totalCellPx: number) => void>(() => undefined);
+  const fitHeightRef = useRef<(id: string, totalCellPx: number, transient: boolean) => void>(() => undefined);
   const updateConfigRef = useRef<(id: string, patch: Partial<unknown>) => void>(() => undefined);
   const callbackCacheRef = useRef<
     Map<
       string,
       {
-        onFitHeight: (totalCellPx: number) => void;
+        onFitHeight: (totalCellPx: number, transient: boolean) => void;
         updateConfig: (patch: Partial<unknown>) => void;
       }
     >
@@ -280,7 +279,7 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
     let entry = cache.get(id);
     if (!entry) {
       entry = {
-        onFitHeight: (px: number) => fitHeightRef.current(id, px),
+        onFitHeight: (px, transient) => fitHeightRef.current(id, px, transient),
         updateConfig: (patch: Partial<unknown>) => updateConfigRef.current(id, patch),
       };
       cache.set(id, entry);
@@ -303,17 +302,24 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
     latestOnChangeRef.current({ ...currentPrefs, widgets });
   };
 
-  fitHeightRef.current = (id: string, totalCellPx: number) => {
+  fitHeightRef.current = (id, totalCellPx, transient) => {
     const currentPrefs = latestPrefsRef.current;
     const widget = currentPrefs.widgets.find((w) => w.id === id);
     if (!widget) return;
     const def = getWidget(widget.type);
     if (!def) return;
-    const targetRows = clamp(
-      pxToRows(totalCellPx + FIT_PADDING_PX),
-      def.minSize.h,
-      def.maxSize?.h
-    );
+    const targetRows = fittedRows(def, totalCellPx);
+    if (transient) {
+      if (expanded.get(id) !== targetRows) setExpanded((prev) => new Map(prev).set(id, targetRows));
+      return;
+    }
+    if (expanded.has(id)) {
+      setExpanded((prev) => {
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+    }
     if (fittedHeightRef.current[id] === targetRows) return;
     fittedHeightRef.current[id] = targetRows;
 
@@ -388,6 +394,7 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
               definition={def}
               instance={instance}
               editMode={editMode}
+              rememberSize={isDefault ? 'grid' : undefined}
               onRemove={handleRemove}
               onDuplicate={handleDuplicate}
               onOpenSettings={onOpenSettings}
@@ -398,7 +405,7 @@ export function DashboardGrid({ prefs, editMode, onChange, onAdjust, onOpenSetti
           </div>
         );
       }),
-    [widgetBodies, editMode, handleRemove, handleDuplicate, onOpenSettings]
+    [widgetBodies, isDefault, editMode, handleRemove, handleDuplicate, onOpenSettings]
   );
 
   return (

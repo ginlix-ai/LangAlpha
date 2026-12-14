@@ -54,6 +54,9 @@ export interface WidgetDefinition<C = unknown> {
    * cell beyond the content. Width resize still works.
    */
   fitToContent?: boolean;
+  /** Reserve the last measured height while loading. Supply a variant for
+   * tabs or time windows that need separate measurements. */
+  rememberHeight?: true | ((config: C) => string);
   /**
    * Gallery shows a provider badge and widget components should render
    * attribution when this is set. Currently only TradingView uses this flag.

@@ -18,7 +18,7 @@ import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
   HoldingsSkeleton,
-  useHoldingsSkeletonRows,
+  useHoldingsSkeleton,
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
@@ -27,9 +27,8 @@ type WatchlistConfig = Record<string, never>;
 
 function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   const { t } = useTranslation();
-  const { watchlist, watchlistHandlers, dashboard } = useDashboardContext();
-  const showSkeleton = watchlist.loading && watchlist.rows.length === 0;
-  const skeletonRows = useHoldingsSkeletonRows('watchlist', watchlist.loaded ? watchlist.rows.length : null);
+  const { watchlist, watchlistHandlers, marketStatus } = useDashboardContext();
+  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('watchlist', watchlist);
 
   // Register snapshot exporters: full table + per-row.
   useWidgetContextExport(instance.id, {
@@ -84,7 +83,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
         {/* The skeleton crossfades to the rows in place. Rows present when the
             list first renders just are; only one added later enters. */}
         <SwapCell as="div" className="items-start" swapKey={showSkeleton ? 'loading' : 'ready'}>
-          <div>
+          <div {...fitProps}>
             <WatchlistTable>
               {showSkeleton ? (
                 <HoldingsSkeleton count={skeletonRows} />
@@ -94,7 +93,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
                     <WatchlistRowItem
                       key={row.watchlist_item_id ?? row.symbol}
                       item={row}
-                      marketStatus={dashboard.marketStatus}
+                      marketStatus={marketStatus}
                       onDelete={watchlistHandlers.onDelete}
                       attach={
                         <RowAttachButton
@@ -129,6 +128,7 @@ registerWidget<WatchlistConfig>({
   minSize: { w: 3, h: 10 },
   maxSize: { w: 12, h: 30 },
   fitToContent: true,
+  rememberHeight: true,
 });
 
 export default WatchlistWidget;

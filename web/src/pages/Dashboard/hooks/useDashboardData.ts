@@ -13,29 +13,11 @@ import {
 } from '../utils/newsItem';
 import { useCnNewsEligibility } from './useCnNewsEligibility';
 
-type NewsItem = DashboardNewsItem;
-
-interface DashboardData {
-  indices: IndexData[] | undefined;
-  indicesLoading: boolean;
-  newsItems: NewsItem[];
-  newsLoading: boolean;
-  newsHasNextPage: boolean;
-  newsIsFetchingNextPage: boolean;
-  newsFetchNextPage: () => void;
-  curatedItems: NewsItem[];
-  curatedLoading: boolean;
-  curatedHasNextPage: boolean;
-  curatedIsFetchingNextPage: boolean;
-  curatedFetchNextPage: () => void;
-  marketStatus: MarketStatusData | null;
-}
-
 // Flatten infinite-query pages into one list, de-duping by id (guards against
 // feed rotation between page fetches reintroducing a story).
 function flattenNewsPages(
   pages: { results: Record<string, unknown>[] }[] | undefined,
-): NewsItem[] {
+): DashboardNewsItem[] {
   const rows = pages?.flatMap((p) => p.results ?? []) ?? [];
   const seen = new Set<string>();
   const unique = rows.filter((r) => {
@@ -67,11 +49,11 @@ function useInfiniteNewsFeed(queryKey: (string | null)[], provider?: string, ena
       (q.state.data?.pages.length ?? 0) <= 1 ? NEWS_POLL_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
   });
-  const items = useMemo<NewsItem[]>(() => flattenNewsPages(query.data?.pages), [query.data]);
+  const items = useMemo<DashboardNewsItem[]>(() => flattenNewsPages(query.data?.pages), [query.data]);
   return {
     items,
     // A feed held back until its provider is decided is still loading.
-    isLoading: query.isLoading || (!enabled && !query.data),
+    loading: query.isLoading || (!enabled && !query.data),
     hasNextPage: !!query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: () => {
@@ -80,20 +62,18 @@ function useInfiniteNewsFeed(queryKey: (string | null)[], provider?: string, ena
   };
 }
 
-/**
- * useDashboardData Hook
- * Uses TanStack Query to manage fetching, caching, and auto-polling of data.
- * Eliminates race conditions and reduces boilerplate of manual useEffects.
- */
-export function useDashboardData(): DashboardData {
-  // 1. Market Status (Polls every 60s, cached globally)
+export function useDashboardMarketStatus() {
   const { data: marketStatus = null } = useQuery({
     ...marketStatusQuery(),
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
   });
 
-  // 2. Market Indices (Adaptive Polling: 30s open / 60s closed). Indices
+  return marketStatus;
+}
+
+export function useMarketIndices(marketStatus: MarketStatusData | null) {
+  // Poll every 30s while the market is open, 60s otherwise. Indices
   // never trade overnight, so the night keeps the slow interval.
   const isMarketOpen = marketPhase(marketStatus) !== 'overnight' && (marketStatus?.market === 'open' ||
     (marketStatus && !marketStatus.afterHours && !marketStatus.earlyHours && marketStatus.market !== 'closed'));
@@ -139,38 +119,21 @@ export function useDashboardData(): DashboardData {
     }),
     [indexQuotes, sparklineMap]
   );
-  const indicesLoading = indexQuotesLoading;
+  return { indices, loading: indexQuotesLoading };
+}
 
-  // 3. Market General Feed — cursor-paginated for infinite scroll, kept warm
-  //    server-side by the news poller.
-  //    Eligible CN users (A-share pack + zh locale) get the tushare CN feed;
-  //    the backend re-checks eligibility and falls back to the chain if not.
-  //    The chain feed serves next_cursor=null (it can't paginate), so
-  //    load-more simply never triggers for non-CN users. The feed waits while
-  //    eligibility is undecided, so a cold load fetches one feed, not two.
+export function useDashboardNews() {
+  // Eligible CN users (A-share pack + zh locale) get the tushare CN feed;
+  // the backend re-checks eligibility and falls back to the chain if not.
+  // The chain feed serves next_cursor=null (it can't paginate), so
+  // load-more simply never triggers for non-CN users. The feed waits while
+  // eligibility is undecided, so a cold load fetches one feed, not two.
   const cnNewsEligible = useCnNewsEligibility();
   const newsProvider = cnNewsEligible ? 'tushare' : undefined;
-  const news = useInfiniteNewsFeed(
+  const market = useInfiniteNewsFeed(
     ['dashboard', 'news', newsProvider ?? null], newsProvider, cnNewsEligible !== null,
   );
 
-  // 4. Curated "Top" Feed (TickerTick) — cursor-paginated for infinite scroll,
-  //    also kept warm server-side.
-  const curated = useInfiniteNewsFeed(['dashboard', 'curatedNews'], 'tickertick');
-
-  return {
-    indices,
-    indicesLoading,
-    newsItems: news.items,
-    newsLoading: news.isLoading,
-    newsHasNextPage: news.hasNextPage,
-    newsIsFetchingNextPage: news.isFetchingNextPage,
-    newsFetchNextPage: news.fetchNextPage,
-    curatedItems: curated.items,
-    curatedLoading: curated.isLoading,
-    curatedHasNextPage: curated.hasNextPage,
-    curatedIsFetchingNextPage: curated.isFetchingNextPage,
-    curatedFetchNextPage: curated.fetchNextPage,
-    marketStatus,
-  };
+  const top = useInfiniteNewsFeed(['dashboard', 'curatedNews'], 'tickertick');
+  return { market, top };
 }

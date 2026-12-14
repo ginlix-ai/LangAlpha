@@ -3,7 +3,7 @@ import type { Mock } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '../../../../test/utils';
 import { isCnNewsEligible } from '../useCnNewsEligibility';
-import { useDashboardData } from '../useDashboardData';
+import { useDashboardNews } from '../useDashboardData';
 
 vi.mock('../../utils/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../utils/api')>();
@@ -12,24 +12,6 @@ vi.mock('../../utils/api', async (importOriginal) => {
     getNews: vi.fn(),
   };
 });
-vi.mock('../../utils/indices', () => ({ getIndex: vi.fn() }));
-
-vi.mock('@/lib/quotes/snapshotApi', () => {
-  const getSnapshotStocks = vi.fn();
-  const getSnapshotIndexes = vi.fn();
-  // The batcher reads the throwing primitive; route it to the two mocks.
-  const fetchSnapshotBatch = (kind: 'stocks' | 'indexes', symbols: string[]) =>
-    (kind === 'stocks' ? getSnapshotStocks : getSnapshotIndexes)(symbols);
-  return { getSnapshotStocks, getSnapshotIndexes, fetchSnapshotBatch };
-});
-
-vi.mock('@/lib/marketUtils', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/marketUtils')>();
-  const fetchMarketStatus = vi.fn();
-  // The shared query calls the module's own binding, which the stub cannot replace.
-  return { ...actual, fetchMarketStatus, marketStatusQuery: () => ({ ...actual.marketStatusQuery(), queryFn: () => fetchMarketStatus() }) };
-});
-
 // Eligibility is unit-tested via the pure function below; for the widget
 // provider-selection test we mock the hook to isolate the wiring.
 vi.mock('../useCnNewsEligibility', async (importOriginal) => ({
@@ -38,9 +20,6 @@ vi.mock('../useCnNewsEligibility', async (importOriginal) => ({
 }));
 
 import { getNews } from '../../utils/api';
-import { getIndex } from '../../utils/indices';
-import { getSnapshotIndexes } from '@/lib/quotes/snapshotApi';
-import { fetchMarketStatus } from '@/lib/marketUtils';
 import { useCnNewsEligibility } from '../useCnNewsEligibility';
 
 const mockGetNews = getNews as Mock;
@@ -59,20 +38,17 @@ describe('isCnNewsEligible', () => {
   });
 });
 
-describe('useDashboardData news provider selection', () => {
+describe('useDashboardNews news provider selection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (fetchMarketStatus as Mock).mockResolvedValue({ market: 'open' });
-    (getSnapshotIndexes as Mock).mockResolvedValue({ snapshots: [] });
-    (getIndex as Mock).mockResolvedValue({ sparklineData: [], asOfDate: undefined });
     mockGetNews.mockResolvedValue({ results: [], count: 0 });
   });
 
   it('targets provider=tushare for eligible users', async () => {
     mockEligible.mockReturnValue(true);
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
-    await waitFor(() => expect(result.current.newsLoading).toBe(false));
+    const { result } = renderHookWithProviders(() => useDashboardNews());
+    await waitFor(() => expect(result.current.market.loading).toBe(false));
 
     const calls = mockGetNews.mock.calls.map(([opts]) => opts);
     expect(calls).toContainEqual({ limit: 50, provider: 'tushare' });
@@ -83,22 +59,22 @@ describe('useDashboardData news provider selection', () => {
     const feedCalls = () =>
       mockGetNews.mock.calls.map(([opts]) => opts).filter((o) => o.provider !== 'tickertick');
 
-    const { result, rerender } = renderHookWithProviders(() => useDashboardData());
-    await waitFor(() => expect(result.current.curatedLoading).toBe(false));
-    expect(result.current.newsLoading).toBe(true);
+    const { result, rerender } = renderHookWithProviders(() => useDashboardNews());
+    await waitFor(() => expect(result.current.top.loading).toBe(false));
+    expect(result.current.market.loading).toBe(true);
     expect(feedCalls()).toEqual([]);
 
     mockEligible.mockReturnValue(true);
     rerender();
-    await waitFor(() => expect(result.current.newsLoading).toBe(false));
+    await waitFor(() => expect(result.current.market.loading).toBe(false));
     expect(feedCalls()).toEqual([{ limit: 50, provider: 'tushare' }]);
   });
 
   it('uses the default feed for ineligible users', async () => {
     mockEligible.mockReturnValue(false);
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
-    await waitFor(() => expect(result.current.newsLoading).toBe(false));
+    const { result } = renderHookWithProviders(() => useDashboardNews());
+    await waitFor(() => expect(result.current.market.loading).toBe(false));
 
     const calls = mockGetNews.mock.calls.map(([opts]) => opts);
     expect(calls).toContainEqual({ limit: 50, provider: undefined });

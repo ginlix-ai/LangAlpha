@@ -53,7 +53,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { showPersonalizationBanner, setShowPersonalizationBanner } = useOnboarding();
-  const { prefs, update, applyPreset, resetToDefault, editable } = useDashboardPrefs();
+  const { prefs, update, applyPreset, resetToDefault, editable, isDefault } = useDashboardPrefs();
   // Editing is a desktop affordance, and needs the saved layout read: after a
   // failed read the page shows the default, which no edit may be saved over.
   const canEdit = !isMobile && editable;
@@ -190,6 +190,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
           ) : (
             <DashboardGrid
               prefs={prefs}
+              isDefault={isDefault}
               editMode={editMode}
               onChange={handleGridChange}
               onAdjust={handleGridAdjust}

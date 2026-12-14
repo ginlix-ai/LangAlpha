@@ -1,15 +1,16 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { DashboardGrid } from '../DashboardGrid';
 import { registerWidget } from '../WidgetRegistry';
 import type { DashboardPrefs } from '../../types';
 
 let latestGridProps: {
+  layouts: DashboardPrefs['layouts'];
   onLayoutChange?: (current: any, allLayouts: any) => void;
 } | null = null;
 
-const fitHeightById = new Map<string, (px: number) => void>();
+const fitHeightById = new Map<string, (px: number, transient?: boolean) => void>();
 
 vi.mock('react-grid-layout', () => ({
   ResponsiveGridLayout: (props: any) => {
@@ -61,6 +62,23 @@ describe('DashboardGrid fit-to-content height locking', () => {
   beforeEach(() => {
     latestGridProps = null;
     fitHeightById.clear();
+  });
+
+  it('expands a disclosure without saving its temporary height during another edit', () => {
+    const onChange = vi.fn();
+    const onAdjust = vi.fn();
+    render(
+      <DashboardGrid prefs={makePrefs()} editMode onChange={onChange} onAdjust={onAdjust} onOpenSettings={() => {}} />
+    );
+    const fit = fitHeightById.get('widget-1')!;
+    act(() => fit(462, true));
+    expect(latestGridProps?.layouts.lg?.[0].h).toBe(20);
+    expect(onAdjust).not.toHaveBeenCalled();
+
+    latestGridProps?.onLayoutChange?.([], latestGridProps.layouts);
+    expect(onChange.mock.calls[0][0].layouts.lg[0].h).toBe(18);
+    act(() => fit(416, false));
+    expect(latestGridProps?.layouts.lg?.[0].h).toBe(18);
   });
 
   it('preserves the fitted height when RGL emits a stale onLayoutChange height during a width drag', () => {

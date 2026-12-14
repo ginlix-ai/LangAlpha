@@ -20,7 +20,7 @@ import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
   HoldingsSkeleton,
-  useHoldingsSkeletonRows,
+  useHoldingsSkeleton,
   PortfolioNavSummary,
   PortfolioRowItem,
   PortfolioTable,
@@ -42,6 +42,10 @@ type PortfolioWatchlistConfig = {
   valuesHidden?: boolean;
 };
 
+function selectedTab(config: PortfolioWatchlistConfig): PWTabKey {
+  return config.defaultTab ?? 'watchlist';
+}
+
 function PortfolioWatchlistWidget({
   instance,
   updateConfig,
@@ -53,10 +57,10 @@ function PortfolioWatchlistWidget({
     portfolioHandlers,
     watchlist,
     watchlistHandlers,
-    dashboard,
+    marketStatus,
   } = useDashboardContext();
 
-  const [activeTab, setActiveTab] = useState<PWTabKey>(instance.config.defaultTab ?? 'watchlist');
+  const activeTab = selectedTab(instance.config);
   const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
 
   // Snapshot exporter — full payload reflects whichever tab the user is viewing
@@ -161,7 +165,6 @@ function PortfolioWatchlistWidget({
       contentRef.current?.scrollTo({ top: 0 });
       contentRef.current?.closest('.widget-card__body')?.scrollTo({ top: 0 });
     }
-    setActiveTab(tab);
     updateConfig({ defaultTab: tab });
   };
 
@@ -171,15 +174,9 @@ function PortfolioWatchlistWidget({
     updateConfig({ valuesHidden: next });
   };
 
-  const showWatchlistSkeleton = watchlist.loading && watchlist.rows.length === 0;
-  const showPortfolioSkeleton = portfolio.loading && portfolio.rows.length === 0;
-  const showSkeleton = activeTab === 'watchlist' ? showWatchlistSkeleton : showPortfolioSkeleton;
-  const watchlistSkeletonRows = useHoldingsSkeletonRows('watchlist', watchlist.loaded ? watchlist.rows.length : null);
-  const portfolioSkeletonRows = useHoldingsSkeletonRows('portfolio', portfolio.loaded ? portfolio.rows.length : null);
+  const activeList = activeTab === 'watchlist' ? watchlist : portfolio;
+  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton(activeTab, activeList);
   const hasRealHoldings = portfolio.hasRealHoldings;
-
-  const activeCount =
-    activeTab === 'watchlist' ? watchlist.rows.length : portfolio.rows.length;
 
   const tabs: { key: PWTabKey; label: string }[] = [
     { key: 'watchlist', label: t('dashboard:widgets.portfolioWatchlist.headerWatchlist') },
@@ -190,7 +187,7 @@ function PortfolioWatchlistWidget({
     <div className="widget-term dash-fill">
       {/* Held but unseen while the rows load: a count of 0 that turns into
           the real one reads as a change, not a load. */}
-      {!showSkeleton && <WidgetCardMeta>{activeCount}</WidgetCardMeta>}
+      {!showSkeleton && <WidgetCardMeta>{activeList.rows.length}</WidgetCardMeta>}
       <div className="dash-chips" role="group">
         {tabs.map((tab) => (
           <button
@@ -217,20 +214,21 @@ function PortfolioWatchlistWidget({
           as="div"
           className="items-start"
           riseKey={activeTab}
+          sizeToIncoming
           swapKey={`${activeTab}:${showSkeleton ? 'loading' : 'ready'}`}
         >
           {activeTab === 'watchlist' ? (
-            <div>
+            <div {...fitProps}>
               <WatchlistTable>
-                {showWatchlistSkeleton ? (
-                  <HoldingsSkeleton count={watchlistSkeletonRows} />
+                {showSkeleton ? (
+                  <HoldingsSkeleton count={skeletonRows} />
                 ) : (
                   <AnimatePresence initial={false}>
                     {watchlist.rows.map((row) => (
                       <WatchlistRowItem
                         key={row.watchlist_item_id ?? row.symbol}
                         item={row}
-                        marketStatus={dashboard.marketStatus}
+                        marketStatus={marketStatus}
                         onDelete={watchlistHandlers.onDelete}
                         attach={
                           <RowAttachButton
@@ -246,7 +244,7 @@ function PortfolioWatchlistWidget({
               <HoldingsAddButton label={t('dashboard:widgets.portfolioWatchlist.addSymbol')} onClick={watchlistHandlers.onAdd} />
             </div>
           ) : (
-            <div>
+            <div {...fitProps}>
               {hasRealHoldings && (
                 <PortfolioNavSummary
                   rows={portfolio.rows}
@@ -255,15 +253,15 @@ function PortfolioWatchlistWidget({
                 />
               )}
               <PortfolioTable>
-                {showPortfolioSkeleton ? (
-                  <HoldingsSkeleton count={portfolioSkeletonRows} cols={4} />
+                {showSkeleton ? (
+                  <HoldingsSkeleton count={skeletonRows} cols={4} />
                 ) : (
                   <AnimatePresence initial={false}>
                     {portfolio.rows.map((row) => (
                       <PortfolioRowItem
                         key={row.user_portfolio_id ?? row.symbol}
                         item={row}
-                        marketStatus={dashboard.marketStatus}
+                        marketStatus={marketStatus}
                         valuesHidden={valuesHidden}
                         onEdit={portfolioHandlers.onEdit}
                         onDelete={portfolioHandlers.onDelete}
@@ -301,6 +299,7 @@ registerWidget<PortfolioWatchlistConfig>({
   minSize: { w: 3, h: 10 },
   maxSize: { w: 12, h: 30 },
   fitToContent: true,
+  rememberHeight: selectedTab,
 });
 
 export default PortfolioWatchlistWidget;
