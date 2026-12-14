@@ -160,6 +160,20 @@ describe("knowledge", () => {
     await expect(run(["knowledge", "publish", "x.md", "--thread", "abc", "--to", "kb-team-eq"])).rejects.toThrow(/Name what to publish/);
   });
 
+  it("publishes a thread named by its handle as the thread's id", async () => {
+    const id = "e43447d6-eedb-4a09-8283-25b3352b7732";
+    let body: any;
+    serve({
+      "GET /api/v1/threads/by-handle/nvidia-revenue-3669": () => json(200, { thread_id: id, handle: "nvidia-revenue-3669" }),
+      "POST /api/v1/knowledge/kb-team-eq/publish": (_u, b) => {
+        body = b;
+        return json(200, { entry: item("t.md"), created: true });
+      },
+    });
+    await run(["knowledge", "publish", "--thread", "nvidia-revenue-3669", "--to", "kb-team-eq"]);
+    expect(body.source).toEqual({ kind: "thread", thread_id: id });
+  });
+
   it("refuses --path for a thread, whose page --title names", async () => {
     serve({ ...spaces });
     const err = await run(["knowledge", "publish", "--thread", "abc", "--path", "q3", "--to", "kb-team-eq"]).catch((e) => e);

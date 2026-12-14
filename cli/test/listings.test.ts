@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
-import { Exit } from "../src/errors.js";
+import { CliError, Exit } from "../src/errors.js";
 import type { Command, Ctx } from "../src/commands/command.js";
 import { computers } from "../src/commands/computers.js";
-import { threads } from "../src/commands/threads.js";
+import { resolveThread, threads } from "../src/commands/threads.js";
 import { workspaces } from "../src/commands/workspaces.js";
 import type { Api } from "../src/http.js";
 
@@ -43,6 +43,19 @@ describe("threads list", () => {
     expect(first).toContain("claude-opus-5-5");
     // A thread that has not run says nothing ran it, not the model it holds.
     expect(second).not.toContain("gpt-6");
+  });
+
+  it("shows each thread by its handle where the server gives one", async () => {
+    const rows = [
+      { thread_id: "t1", handle: "nvda-margins-4821", title: "NVDA" },
+      { thread_id: "t2", handle: null, title: "New" },
+    ];
+    const [header, first, second] = (await printed(list(threads), api({ "/api/v1/threads": { threads: rows } })))
+      .trimEnd()
+      .split("\n");
+    expect(header).toMatch(/^HANDLE\s+TITLE/);
+    expect(first).toMatch(/^nvda-margins-4821\s/);
+    expect(second).toMatch(/^t2\s/);
   });
 
   it("prints the server's rows as they are under --json", async () => {
@@ -164,5 +177,25 @@ describe("computers list", () => {
   it("leaves --json rows whole", async () => {
     const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }), true);
     expect(JSON.parse(text)).toEqual(rows);
+  });
+});
+
+describe("resolveThread", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+  it("takes an id as given and asks the server only for a handle", async () => {
+    const a = api({ "/api/v1/threads/by-handle/NVDA-Margins-4821": { thread_id: id } });
+    expect(await resolveThread(a, id)).toBe(id);
+    expect(await resolveThread(a, "results")).toBe("results");
+    expect(a.json).not.toHaveBeenCalled();
+    expect(await resolveThread(a, " NVDA-Margins-4821 ")).toBe(id);
+  });
+
+  it("refuses a handle that names nothing with the fix", async () => {
+    const a = api({ "/api/v1/threads/by-handle/ghost-thread-9999": new CliError("Thread not found", Exit.notFound, { status: 404 }) });
+    await expect(resolveThread(a, "ghost-thread-9999")).rejects.toMatchObject({
+      message: expect.stringMatching(/^No thread has the handle "ghost-thread-9999"; `\S+ threads list` shows each thread's handle\.$/),
+      code: Exit.notFound,
+    });
   });
 });
