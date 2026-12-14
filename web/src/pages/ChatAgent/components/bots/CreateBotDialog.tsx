@@ -20,6 +20,7 @@ import { apiErrorReason } from '@/api/errors';
 import { cn } from '@/lib/utils';
 import { BOT_NAME_MAX, isValidBotHandle } from '@/lib/bots';
 import type { Bot } from '@/types/bots';
+import { useComputersPanel } from '../../hooks/computerPanelStore';
 import { botChatPath } from '../../utils/chatRoutes';
 import { HandleInput, HandleNote } from './botFields';
 import { DescribeStep } from './createBot/DescribeStep';
@@ -56,6 +57,9 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
   const { t } = useTranslation();
   const navigate = useNavigate();
   const create = useCreateBot();
+  // Creating a workspace may send the person to Computers. Release this
+  // dialog's focus trap until they return, keeping the bot draft here.
+  const { panel: computersPanel, specComputerId } = useComputersPanel();
   const ids = { name: useId(), handle: useId(), handleNote: useId() };
   const handleRef = useRef<HTMLInputElement>(null);
 
@@ -198,6 +202,7 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
       <HandleNote id={ids.handleNote} handle={field.handle} error={field.error} />
 
       <SetupPickers
+        disabled={create.isPending}
         livesIn={setup.livesIn}
         model={{ model: setup.model, effort: setup.effort }}
         modelError={modelError}
@@ -233,9 +238,10 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
     </>
   );
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
+    <Dialog open={open && !computersPanel && !specComputerId} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
       <DialogContent
         ref={setHost}
+        closeDisabled={busy}
         className={cn('sm:max-w-lg', !isMobile && 'overflow-visible p-0')}
         style={{ backgroundColor: DIALOG_FILL, borderColor: 'var(--color-shell-edge, var(--color-border-muted))' }}
         // Escape in an open picker, or in the note on names, closes that, not

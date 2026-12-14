@@ -14,7 +14,7 @@ const onPick = vi.fn();
 
 const workspace = (n: number) => ({ workspace_id: `ws-${n}`, name: `Desk ${n}` }) as Workspace;
 
-function Harness({ workspaces }: { workspaces: Workspace[] }) {
+function Harness({ workspaces, onCreate }: { workspaces: Workspace[]; onCreate?: () => void }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
@@ -28,6 +28,7 @@ function Harness({ workspaces }: { workspaces: Workspace[] }) {
         workspaces={workspaces}
         selectedKey={ALL_WORKSPACES_KEY}
         onPick={onPick}
+        onCreate={onCreate}
         direction="up"
       />
     </>
@@ -45,6 +46,7 @@ describe('the workspace picker', () => {
   it('picks a row and closes', () => {
     render(<Harness workspaces={[workspace(1), workspace(2)]} />);
     const dialog = open();
+    expect(within(dialog).queryByRole('button', { name: 'New workspace' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('menuitemradio', { name: 'Desk 2' }));
     expect(onPick).toHaveBeenCalledWith('ws-2');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -54,6 +56,18 @@ describe('the workspace picker', () => {
     render(<Harness workspaces={[workspace(1)]} />);
     open();
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps creation available when a search has no matches, without picking a row', () => {
+    const onCreate = vi.fn();
+    render(<Harness workspaces={Array.from({ length: 8 }, (_, i) => workspace(i))} onCreate={onCreate} />);
+    const dialog = open();
+    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'Energy' } });
+    expect(within(dialog).queryByRole('menuitemradio')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'New workspace' }));
+    expect(onCreate).toHaveBeenCalledOnce();
+    expect(onPick).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

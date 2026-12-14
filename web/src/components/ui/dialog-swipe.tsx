@@ -28,9 +28,14 @@ export default function DialogSwipe({ container, content, handle, onDismiss }: D
   // sheet-in keyframes animate instead of fighting it.
   useEffect(() => {
     if (!container) return;
-    return dragY.on('change', (v) => {
+    const unsubscribe = dragY.on('change', (v) => {
       container.style.translate = `0 ${v}px`;
     });
+    return () => {
+      unsubscribe();
+      // Saving can disable swipe mid-drag while the sheet stays open.
+      container.style.removeProperty('translate');
+    };
   }, [dragY, container]);
 
   return null;

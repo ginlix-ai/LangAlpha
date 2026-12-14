@@ -7,11 +7,15 @@
  * holds the rest, and its summary says what was chosen.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { queryKeys } from '@/lib/queryKeys';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { closeComputersPanel, useComputersHost } from '../../../hooks/computerPanelStore';
+import { createWorkspace } from '../../../utils/api';
 import CreateBotDialog from '../CreateBotDialog';
 import { botsClient, makeBot } from './fixtures';
 
@@ -27,11 +31,11 @@ const WORKSPACES = [
   { workspace_id: 'ws-semis', name: 'Semis coverage' },
   { workspace_id: 'ws-banks', name: 'Banks' },
 ];
-vi.mock('@/hooks/useWorkspace', () => ({
-  useWorkspace: (id: string | null) => ({ data: WORKSPACES.find((w) => w.workspace_id === id) }),
-}));
-vi.mock('@/hooks/useWorkspaces', () => ({
-  useWorkspaces: () => ({ data: { workspaces: WORKSPACES } }),
+vi.mock('../../../utils/api', () => ({
+  createWorkspace: vi.fn(),
+  getComputers: async () => ({ computers: [], total: 0 }),
+  getWorkspaces: async () => ({ workspaces: WORKSPACES }),
+  getWorkspace: async (id: string) => WORKSPACES.find((w) => w.workspace_id === id),
 }));
 const METADATA: Record<string, { display_name: string; provider: string; reasoning_efforts: string[] }> = {
   'deepseek-flash': { display_name: 'DeepSeek Flash', provider: 'deepseek', reasoning_efforts: ['low', 'high'] },
@@ -59,7 +63,7 @@ vi.mock('@/hooks/useModelProfile', () => ({
   }),
 }));
 vi.mock('@/hooks/usePayerLabel', () => ({ usePayerLabel: () => () => '' }));
-vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: vi.fn() }));
 vi.mock('@/hooks/useAccount', () => ({
   useAccount: () => ({
     organization: null, policy: null, unknown: false, suspended: false, organizationName: null,
@@ -71,13 +75,16 @@ const mockSuggest = vi.mocked(suggestBot);
 const mockCreate = vi.mocked(createBot);
 
 function Where() {
+  useComputersHost(false);
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
 function renderDialog() {
   const onOpenChange = vi.fn();
+  const client = botsClient({ bots: [] });
+  for (const ws of WORKSPACES) client.setQueryData(queryKeys.workspaces.detail(ws.workspace_id), ws);
   render(
-    <QueryClientProvider client={botsClient({ bots: [] })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/chat']}>
         <CreateBotDialog open onOpenChange={onOpenChange} />
         <Routes><Route path="*" element={<Where />} /></Routes>
@@ -90,6 +97,13 @@ function renderDialog() {
 async function describeIt(text = 'Watch the chip names I follow') {
   await userEvent.type(screen.getByLabelText('What should it do for you?'), text);
   await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+}
+
+async function openNewWorkspace() {
+  const where = screen.getByRole('button', { name: /^Where it works/ });
+  await userEvent.click(where);
+  await userEvent.click(screen.getByRole('button', { name: 'New workspace' }));
+  return { where, name: await screen.findByRole('textbox', { name: /Workspace Name/ }) };
 }
 
 const modelRow = (model: string) => screen.getAllByRole('row').find((r) => r.dataset.key === model)!;
@@ -112,6 +126,7 @@ const handleField = () => screen.getByLabelText('Handle') as HTMLInputElement;
 describe('CreateBotDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useIsMobile).mockReturnValue(false);
     mockSuggest.mockResolvedValue({
       suggestions: [
         { name: 'Scout', handle: 'semis-scout' },
@@ -210,6 +225,121 @@ describe('CreateBotDialog', () => {
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
       name: 'Remy', handle: 'remy', settings: { keeps_description: true },
     }));
+  });
+
+  it('creates and selects a workspace without submitting or leaving the bot draft', async () => {
+    // The refreshed list still has only the old rows.
+    vi.mocked(createWorkspace).mockResolvedValueOnce({ workspace_id: 'ws-new', name: 'Energy', is_home: false });
+    mockCreate.mockResolvedValueOnce(makeBot({ workspace_id: 'ws-new', reach: 'workspace' }));
+    const { onOpenChange } = renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: /Ledger/ }));
+    const { where, name } = await openNewWorkspace();
+    expect(screen.getByRole('button', { name: 'Create and select' })).toBeDisabled();
+    await userEvent.type(name, ' Energy {Enter}');
+
+    await waitFor(() => expect(where).toHaveTextContent('Energy'));
+    expect(createWorkspace).toHaveBeenCalledWith('Energy', '', {}, undefined);
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/chat$/);
+    await userEvent.click(where);
+    expect(screen.getByRole('menuitemradio', { name: 'Energy' })).toBeChecked();
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
+      description: 'Watch the chip names I follow', name: 'Ledger', handle: 'ledger',
+      reach: 'workspace', workspace_id: 'ws-new',
+    }));
+  });
+
+  it('keeps a refused workspace name editable and restores the old selection on Escape', async () => {
+    vi.mocked(createWorkspace).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: { code: 'workspace_name_taken', name: 'Banks' } } },
+    });
+    const { onOpenChange } = renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: /^Where it works/ }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Banks' }));
+    const { where, name } = await openNewWorkspace();
+    await userEvent.type(name, 'Banks');
+    await userEvent.click(screen.getByRole('button', { name: 'Create and select' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already exists');
+    expect(name).toHaveValue('Banks');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(where).toHaveFocus());
+    expect(where).toHaveTextContent('Banks');
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it.each(['handle', 'content'])('requires a fresh swipe after a workspace refusal during a drag on the %s', async (target) => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    let refuse!: () => void;
+    vi.mocked(createWorkspace).mockReturnValueOnce(new Promise((_, reject) => {
+      refuse = () => reject({
+        response: { status: 409, data: { detail: { code: 'workspace_name_taken', name: 'Energy' } } },
+      });
+    }));
+    renderDialog();
+    await describeIt();
+    const { name } = await openNewWorkspace();
+    const sheet = screen.getByRole('dialog', { name: 'New workspace' });
+    const handle = sheet.querySelector('[data-slot="sheet-handle"]')!;
+    const touch = (clientY: number) => {
+      const touches = [{ clientX: 50, clientY }];
+      return { touches, changedTouches: touches };
+    };
+    const drag = (distance: number) => {
+      fireEvent.touchStart(handle, touch(100));
+      fireEvent.touchMove(handle, touch(100 + distance));
+    };
+    await userEvent.type(name, 'Energy');
+    await waitFor(() => {
+      drag(60);
+      expect(sheet.style.translate).toBe('0 60px');
+    });
+    await userEvent.keyboard('{Enter}');
+    expect(name).toHaveAttribute('readonly');
+    expect(sheet.style.translate).toBeFalsy();
+    fireEvent.touchEnd(handle);
+    const held = target === 'handle' ? handle : name;
+    fireEvent.touchStart(held, touch(350));
+    fireEvent.touchMove(held, touch(600));
+    expect(sheet.style.translate).toBeFalsy();
+    // Flush the new swipe listeners before continuing the same touch.
+    await act(async () => refuse());
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(name).not.toHaveAttribute('readonly');
+    fireEvent.touchMove(held, touch(601));
+    if (target === 'content') fireEvent.touchMove(held, touch(750));
+    fireEvent.touchEnd(held);
+    expect(sheet).toBeInTheDocument();
+    expect(sheet.style.translate).toBeFalsy();
+    drag(250);
+    fireEvent.touchEnd(handle);
+    expect(sheet).not.toBeInTheDocument();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('steps aside for computer setup and returns to the same bot', async () => {
+    vi.mocked(createWorkspace).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: { code: 'needs_computer' } } },
+    });
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: /Ledger/ }));
+    const { name } = await openNewWorkspace();
+    await userEvent.type(name, 'Energy{Enter}');
+    try {
+      await userEvent.click(await screen.findByRole('button', { name: 'Add a computer' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      act(() => closeComputersPanel());
+    }
+    expect(nameField()).toHaveValue('Ledger');
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('picks where it works and its model in the short view, as the composer does', async () => {

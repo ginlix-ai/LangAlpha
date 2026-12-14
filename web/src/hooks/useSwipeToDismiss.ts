@@ -59,7 +59,8 @@ export function useSwipeToDismiss({
 
     dragY.set(0);
 
-    let startY = 0;
+    // A save can finish mid-touch. Only follow gestures that started here.
+    let startY: number | null = null;
     let lastY = 0;
     let lastTime = 0;
     let velocityY = 0;
@@ -81,6 +82,7 @@ export function useSwipeToDismiss({
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (startY === null) return;
       const y = e.touches[0].clientY;
       const now = performance.now();
       const dt = now - lastTime;
@@ -123,6 +125,8 @@ export function useSwipeToDismiss({
     };
 
     const onTouchEnd = () => {
+      if (startY === null) return;
+      startY = null;
       if (mode === 'drag') {
         const dy = dragY.get();
         if (velocityY > 300 || dy > 120) {
@@ -153,7 +157,7 @@ export function useSwipeToDismiss({
     if (!handleNode || !enabled) return;
     if (contentNode?.contains(handleNode)) return;
 
-    let startY = 0;
+    let startY: number | null = null;
     let lastY = 0;
     let lastTime = 0;
     let velocityY = 0;
@@ -167,6 +171,7 @@ export function useSwipeToDismiss({
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (startY === null) return;
       e.preventDefault();
       const y = e.touches[0].clientY;
       const now = performance.now();
@@ -179,6 +184,8 @@ export function useSwipeToDismiss({
     };
 
     const onTouchEnd = () => {
+      if (startY === null) return;
+      startY = null;
       const dy = dragY.get();
       if (velocityY > 300 || dy > 120) {
         dismiss();

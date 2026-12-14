@@ -1,7 +1,7 @@
 import { useRef, useState, type RefObject } from 'react';
-import { Check, FolderOpen, Layers, type LucideIcon } from 'lucide-react';
+import { Check, FolderOpen, Layers, Plus, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Menu, MenuItem, MenuSection, useFilter, type Key } from 'react-aria-components';
+import { Button, Menu, MenuItem, MenuSection, useFilter, type Key } from 'react-aria-components';
 import { Autocomplete, SearchField } from './aria-search-field';
 import {
   ComposerPopover, MENU_ROW, MENU_SECTION, useFocusCheckedRow, usePickToDraft,
@@ -28,6 +28,7 @@ export function WorkspacePicker({
   workspaces,
   selectedKey,
   onPick,
+  onCreate,
   emptyHint,
   direction,
   container,
@@ -42,6 +43,8 @@ export function WorkspacePicker({
   /** A workspace id, ALL_WORKSPACES_KEY, or null when nothing is chosen. */
   selectedKey: string | null;
   onPick: (key: string) => void;
+  /** Opens the caller's workspace form, even when the search has no matches. */
+  onCreate?: () => void;
   /** Shown under the list when there are no workspaces to pick. */
   emptyHint?: string | null;
   direction: 'up' | 'down';
@@ -82,6 +85,22 @@ export function WorkspacePicker({
         label={name}
         allRow={allRow ?? { label: t('agents.chiefOfStaff'), hint: t('agents.chiefOfStaffHint') }}
       />
+      {onCreate && (
+        <div className="shrink-0 border-t border-(--color-border-muted) p-1">
+          <Button
+            type="button"
+            data-slot="menu-item"
+            className={cn(MENU_ROW, 'w-full font-medium')}
+            onPress={() => {
+              onOpenChange(false);
+              onCreate();
+            }}
+          >
+            <Plus aria-hidden className="h-4 w-4 flex-none text-(--color-text-tertiary)" />
+            {t('workspace.newWorkspace')}
+          </Button>
+        </div>
+      )}
     </ComposerPopover>
   );
 }

@@ -9,7 +9,8 @@ import type { BotModelChoice } from '../botModel';
 import { BotModelMenu, BotWorkspaceMenu } from '../BotPickers';
 import { FIELD_LABEL } from './layout';
 
-export function SetupPickers({ livesIn, model, modelError, onLivesIn, onModel, onLeave }: {
+export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, onModel, onLeave }: {
+  disabled: boolean;
   livesIn: BotSetup['livesIn'];
   model: BotModelChoice;
   /** The server's refusal of the model or effort, said under the pair. */
@@ -22,7 +23,7 @@ export function SetupPickers({ livesIn, model, modelError, onLivesIn, onModel, o
   const { t } = useTranslation();
   const ids = { where: useId(), whereLabel: useId(), model: useId(), modelLabel: useId(), note: useId() };
   return (
-    <div className="@container">
+    <fieldset disabled={disabled} className="@container min-w-0">
       <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5">
           <span id={ids.whereLabel} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
@@ -58,6 +59,6 @@ export function SetupPickers({ livesIn, model, modelError, onLivesIn, onModel, o
       {modelError && (
         <p role="alert" className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--color-loss)' }}>{modelError}</p>
       )}
-    </div>
+    </fieldset>
   );
 }

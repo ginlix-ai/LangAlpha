@@ -328,6 +328,7 @@
     "loadingWorkspaces": "加载工作区中...",
     "backToThreads": "返回对话列表",
     "updated": "更新于 {{time}}",
+    "createAndSelect": "创建并选择",
     "createNewWorkspace": "创建新工作区",
     "workspaceName": "工作区名称",
     "enterWorkspaceName": "输入工作区名称",
