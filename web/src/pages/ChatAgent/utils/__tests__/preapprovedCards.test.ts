@@ -46,6 +46,14 @@ describe('preapprovedCard', () => {
     expect(unnamed?.proposal).not.toHaveProperty('model');
   });
 
+  it("carries the thread's handle, and says when it is a placeholder", () => {
+    const named = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ handle: 'launch-plan-4821' }));
+    expect(named?.proposal).toMatchObject({ handle: 'launch-plan-4821' });
+    expect(named?.proposal).not.toHaveProperty('handle_placeholder');
+    const placeholder = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ handle: 'thread-4821', handle_note: 'a placeholder' }));
+    expect(placeholder?.proposal).toMatchObject({ handle: 'thread-4821', handle_placeholder: true });
+  });
+
   it('reads report_back false when the result does not say true', () => {
     const card = preapprovedCard('delegate_to_analyst', { question: 'Q' }, analystTool({ report_back: false }));
     expect(card?.proposal.report_back).toBe(false);

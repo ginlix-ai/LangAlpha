@@ -91,4 +91,25 @@ describe('history replay: wakeups', () => {
     expect(messages[2]).toMatchObject({ role: 'notification', isHistory: true, wakeup: { source: 'delivered', notices: [NOTICE] } });
     expect(messages[3]).toMatchObject({ content: 'Done.', isSteering: true, turnIndex: 0 });
   });
+
+  it('keeps what the server said of each settled turn on its reply, and nothing where it said nothing', async () => {
+    const { rt, read } = buildRuntime();
+    const wake = (turn: number, extra: Row) => ({
+      event: 'user_message',
+      data: {
+        thread_id: 'thread-1', turn_index: turn, query_type: 'wakeup', content: '<wakeup>check</wakeup>',
+        metadata: { wakeup: { v: 1, notices: [NOTICE] } }, ...extra,
+      },
+    });
+    api.replayThreadHistory.mockImplementation(replayOf([
+      wake(0, { run_id: 'r0', posted_nothing: true }), chunk(0, 'Nothing new.'),
+      wake(1, { run_id: 'r1', posted_nothing: false }), chunk(1, 'NVDA crossed.'),
+      wake(2, {}), chunk(2, 'Checking.'),
+    ]));
+
+    await loadConversationHistory(rt, makeDeps());
+
+    const replies = (read() as unknown as Row[]).filter((m) => m.role === 'assistant');
+    expect(replies.map((m) => m.postedNothing)).toEqual([true, false, undefined]);
+  });
 });

@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { InPlaceSwap, SwapCell } from '../crossfade';
+import { SwapCell } from '../crossfade';
+import { InPlaceSwap } from '../inPlaceSwap';
 
 describe('SwapCell', () => {
   it('takes the leaving state out of reach while it fades', () => {

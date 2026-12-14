@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { runAuthResets } from '@/lib/authResets';
-import { dropThreadFromViews, holdThreadTitle, patchThreadTitle } from '@/lib/threadListCache';
+import {
+  cachedThreadRow, cachedThreadTitle, dropThreadFromViews, holdThreadTitle, patchThreadHandle, patchThreadTitle, patchThreadTuning,
+} from '@/lib/threadListCache';
 
 describe('patchThreadTitle', () => {
   it('reaches the hand-off cards\' and the roster\'s liveness reads, which stop polling once a run settles', () => {
@@ -193,5 +195,40 @@ describe('dropThreadFromViews', () => {
 
     expect(ids(qc, page)).toEqual([]);
     expect(ids(qc, archived)).toEqual(['t-1']);
+  });
+});
+
+describe("the bots' conversations, which the bots list carries", () => {
+  const key = queryKeys.threads.botConversations();
+  const seeded = () => {
+    const qc = new QueryClient();
+    const conversation = { thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', handle: 'ada-9976', llm_model: null, reasoning_effort: null };
+    const other = { thread_id: 't-pip', workspace_id: 'ws-home', title: 'Pip', handle: 'pip-1234', llm_model: null, reasoning_effort: null };
+    qc.setQueryData(key, { threads: [conversation, other] });
+    return qc;
+  };
+  const rowsOf = (qc: QueryClient) => (qc.getQueryData(key) as { threads: Array<Record<string, unknown>> }).threads;
+
+  it('is found by id and by handle, with its title', () => {
+    const qc = seeded();
+    expect(cachedThreadRow(qc, (r) => r.thread_id === 't-bot')?.handle).toBe('ada-9976');
+    expect(cachedThreadRow(qc, (r) => r.handle === 'ada-9976')?.thread_id).toBe('t-bot');
+    expect(cachedThreadTitle(qc, 't-bot')).toBe('Ada');
+  });
+
+  it('takes a handle and a saved tuning in place, leaving the other bots as they were', () => {
+    const qc = seeded();
+    const before = rowsOf(qc);
+    patchThreadHandle(qc, 't-bot', 'ada-ops-2210');
+    patchThreadTuning(qc, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', fast_mode: null });
+    expect(rowsOf(qc)[0]).toMatchObject({ handle: 'ada-ops-2210', llm_model: 'deepseek-flash', reasoning_effort: 'low' });
+    expect(rowsOf(qc)[1]).toBe(before[1]);
+  });
+
+  it('is left alone by a patch on another thread', () => {
+    const qc = seeded();
+    const before = qc.getQueryData(key);
+    patchThreadTitle(qc, 't-other', 'Rates');
+    expect(qc.getQueryData(key)).toBe(before);
   });
 });

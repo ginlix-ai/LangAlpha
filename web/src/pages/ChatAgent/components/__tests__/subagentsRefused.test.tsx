@@ -10,14 +10,14 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MessageActionsProvider } from '../messageList/MessageActionsContext';
-import { MessageContentSegments } from '../messageList/MessageContentSegments';
+import { ProjectedSegments } from '../messageList/__tests__/projected';
 import { WorkflowRunContext } from '../WorkflowRunContext';
 import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import type { SubagentTaskRecord } from '@/types/chat';
 
 const REFUSED = 'Refused: the user has turned subagents off for this thread. Do the work yourself.';
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 // Rendered by the transcript, which draws a workflow run as its own card and a
 // spawn as a row of a subagent run.
@@ -34,7 +34,7 @@ function renderCard(record: Partial<SubagentTaskRecord>, onOpen = vi.fn()) {
   render(
     <WorkflowRunContext.Provider value={() => undefined}>
       <MessageActionsProvider actions={{ onOpenSubagentTask: onOpen }}>
-        <MessageContentSegments
+        <ProjectedSegments
           segments={[{ type: 'subagent_task', order: 0, subagentId: 'tc-1' }] as SegmentsProps['segments']}
           reasoningProcesses={{}}
           toolCallProcesses={{}}

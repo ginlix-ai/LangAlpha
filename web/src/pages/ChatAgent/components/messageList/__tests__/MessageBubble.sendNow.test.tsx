@@ -6,10 +6,11 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MessageBubble } from '../MessageBubble';
+import { ProjectedBubble } from './projected';
 import { MessageActionsProvider, type MessageActions } from '../MessageActionsContext';
 import type { MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({
   useUser: () => ({ user: null }),
 }));
@@ -44,7 +45,7 @@ function renderBubble(
 ) {
   return render(
     <MessageActionsProvider actions={onSendNow ? { onSendNow } : {}}>
-      <MessageBubble message={message} turnIndex={0} isTurnTail={false} isTurnLive={live} isSubagentView={isSubagentView} held={held} />
+      <ProjectedBubble message={message} turnIndex={0} isTurnTail={false} isTurnLive={live} isSubagentView={isSubagentView} held={held} />
     </MessageActionsProvider>,
   );
 }

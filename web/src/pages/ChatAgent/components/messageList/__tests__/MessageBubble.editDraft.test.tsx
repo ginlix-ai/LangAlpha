@@ -7,11 +7,12 @@
 import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
-import { MessageBubble } from '../MessageBubble';
+import { ProjectedBubble } from './projected';
 import { MessageActionsProvider, type MessageActions } from '../MessageActionsContext';
 import { createEditDraftStore } from '../../../hooks/utils/editDrafts';
 import type { MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({
   useUser: () => ({ user: null }),
 }));
@@ -32,7 +33,7 @@ const message = {
 function bubble(actions: MessageActions, isLoading = false) {
   return (
     <MessageActionsProvider actions={actions}>
-      <MessageBubble message={message} turnIndex={1} isTurnTail={false} isLoading={isLoading} />
+      <ProjectedBubble message={message} turnIndex={1} isTurnTail={false} isLoading={isLoading} />
     </MessageActionsProvider>
   );
 }
@@ -140,8 +141,8 @@ describe('MessageBubble – an edit kept by the host', () => {
     const unstored = (id: string) => ({ ...message, id, content: 'question 1', unadmitted: true }) as MessageRecord;
     render(
       <MessageActionsProvider actions={{ onEditMessage, editDrafts }}>
-        <MessageBubble message={unstored('user-a')} turnIndex={null} isTurnTail={false} isLoading={false} />
-        <MessageBubble message={unstored('user-b')} turnIndex={null} isTurnTail={false} isLoading={false} />
+        <ProjectedBubble message={unstored('user-a')} turnIndex={null} isTurnTail={false} isLoading={false} />
+        <ProjectedBubble message={unstored('user-b')} turnIndex={null} isTurnTail={false} isLoading={false} />
       </MessageActionsProvider>,
     );
 

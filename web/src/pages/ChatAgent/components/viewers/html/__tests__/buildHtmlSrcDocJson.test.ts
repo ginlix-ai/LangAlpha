@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
-import { buildHtmlSrcDoc, type HtmlSrcDocVariant } from '../buildHtmlSrcDoc';
+import { buildHtmlSrcDoc } from '../buildHtmlSrcDoc';
 
 /**
  * Feeds `payload` through the widget's own JSON.parse patch without touching the
@@ -11,11 +11,10 @@ import { buildHtmlSrcDoc, type HtmlSrcDocVariant } from '../buildHtmlSrcDoc';
  * `reviver` is forwarded to the in-realm parse.
  */
 function parseWidgetData(
-  variant: HtmlSrcDocVariant,
   payload: string,
   reviver?: (key: string, value: unknown) => unknown,
 ) {
-  const html = buildHtmlSrcDoc(variant, {
+  const html = buildHtmlSrcDoc({
     html: '<div>probe</div>',
     data: { 'data.json': payload },
   });
@@ -34,7 +33,7 @@ function parseWidgetData(
   return JSON.parse(encoded);
 }
 
-describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (variant) => {
+describe('widget JSON data', () => {
   it.each([
     {
       name: 'quoted values',
@@ -67,11 +66,11 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
       expected: { value: null, nested: [null, null, { label: 'NaN' }] },
     },
   ])('preserves $name', ({ payload, expected }) => {
-    expect(parseWidgetData(variant, payload)).toEqual(expected);
+    expect(parseWidgetData(payload)).toEqual(expected);
   });
 
   it('preserves the native reviver behavior', () => {
-    expect(parseWidgetData(variant, '{"n":2,"label":"Infinity"}',
+    expect(parseWidgetData('{"n":2,"label":"Infinity"}',
       (key, value) => key === 'n' ? Number(value) * 3 : value,
     )).toEqual({ n: 6, label: 'Infinity' });
   });
@@ -79,7 +78,7 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
   it('still rejects otherwise invalid JSON as a SyntaxError', () => {
     let error: unknown;
     try {
-      parseWidgetData(variant, '{"value":}');
+      parseWidgetData('{"value":}');
     } catch (caught) {
       error = caught;
     }
@@ -98,7 +97,7 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
     let error: unknown;
     const started = performance.now();
     try {
-      parseWidgetData(variant, truncated);
+      parseWidgetData(truncated);
     } catch (caught) {
       error = caught;
     }
@@ -117,7 +116,6 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
     // repetition to backtrack; it must parse and keep the string intact.
     const blob = 'A'.repeat(12_000_000) + ' NaN Infinity -Infinity tail';
     const parsed = parseWidgetData(
-      variant,
       `{"blob":"${blob}","v":-Infinity,"scale":1.2300e+02}`,
     ) as { blob: string; v: unknown; scale: unknown };
 
@@ -132,7 +130,6 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
     // the only token that may be rewritten.
     const text = '"\\NaN Infinity -Infinity '.repeat(50_000);
     const parsed = parseWidgetData(
-      variant,
       `{"text":${JSON.stringify(text)},"v":NaN}`,
     ) as { text: string; v: unknown };
 
@@ -146,7 +143,7 @@ describe.each(['widget-inline', 'widget-fullscreen'] as const)('%s JSON data', (
     // the text a scan candidate.
     let error: unknown;
     try {
-      parseWidgetData(variant, `{"v":NaN,"blob":"${'A'.repeat(12_000_000)}`);
+      parseWidgetData(`{"v":NaN,"blob":"${'A'.repeat(12_000_000)}`);
     } catch (caught) {
       error = caught;
     }

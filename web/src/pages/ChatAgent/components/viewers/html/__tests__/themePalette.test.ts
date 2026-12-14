@@ -66,7 +66,7 @@ describe('LIGHT_PALETTE', () => {
   });
 
   it('builds a document with no DOM to read', () => {
-    expect(buildHtmlSrcDoc('widget-inline', { html: '<p>x</p>', theme: LIGHT_PALETTE }))
+    expect(buildHtmlSrcDoc({ html: '<p>x</p>', theme: LIGHT_PALETTE }))
       .toContain('--color-text-primary: #1f1f1e;');
   });
 });

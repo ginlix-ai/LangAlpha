@@ -23,85 +23,51 @@ const NO_DATA = { html: '<p>no data</p>' };
 
 describe('buildHtmlSrcDoc — widget-inline document lock', () => {
   it('emits the locked inline document (with data)', () => {
-    expect(buildHtmlSrcDoc('widget-inline', WITH_DATA)).toBe(widgetInlineFixture);
+    expect(buildHtmlSrcDoc(WITH_DATA)).toBe(widgetInlineFixture);
   });
 
   it('emits the locked inline document (no data)', () => {
-    expect(buildHtmlSrcDoc('widget-inline', NO_DATA)).toBe(widgetInlineNodataFixture);
+    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodataFixture);
   });
 
   it('omits the data script when data is an empty object', () => {
-    expect(buildHtmlSrcDoc('widget-inline', { html: '<p>no data</p>', data: {} })).toBe(
+    expect(buildHtmlSrcDoc({ html: '<p>no data</p>', data: {} })).toBe(
       widgetInlineNodataFixture,
     );
   });
 });
 
-describe('buildHtmlSrcDoc — widget-fullscreen variant', () => {
-  const inline = buildHtmlSrcDoc('widget-inline', WITH_DATA);
-  const fullscreen = buildHtmlSrcDoc('widget-fullscreen', WITH_DATA);
-
-  it('differs from widget-inline only in the body rule and the layout block', () => {
-    expect(fullscreen).not.toBe(inline);
-    // The title's claim, proved rather than asserted by name. The variant reaches
-    // the template in exactly two adjacent places — the tail of the body rule and
-    // the layout block on the line after it — so blanking that one region makes
-    // the two documents identical. What this really pins is the inline fixture's
-    // reach: it is a byte lock, and it only stays one as long as the fullscreen
-    // variant cannot reach any of the bytes it locks.
-    const region = /background: transparent;[\s\S]*?\n::-webkit-scrollbar \{/;
-    const blank = (doc: string) => doc.replace(region, '\n::-webkit-scrollbar {');
-    expect(blank(fullscreen)).toBe(blank(inline));
-  });
-
-  it('scrolls rather than clipping, in either direction', () => {
-    // The cap in the layout block is what a widget is authored to, not a
-    // guarantee it obeys. `html` carries no overflow here, so the body's value
-    // propagates to the viewport: `overflow-x: hidden` clipped anything wider
-    // than the cap with no scrollbar to reach it by, in the one view whose job
-    // is showing the widget bigger.
-    expect(fullscreen).toContain('overflow: auto; height: 100%;');
-    expect(fullscreen).not.toContain('overflow-x: hidden');
-    expect(fullscreen).not.toContain('background: transparent; overflow: hidden; }');
-  });
-
-  it('swaps the seamless reset for the column layout', () => {
-    // Both variants style the outermost element; they disagree about what for.
-    // Inline flattens it into the chat flow, fullscreen centres it.
-    expect(inline).toContain('margin: 0 auto !important;');
-    expect(inline).not.toContain('max-width: 768px;');
-    expect(fullscreen).toContain('max-width: 768px;');
-    expect(fullscreen).not.toContain('box-shadow: none !important;');
-  });
+describe('buildHtmlSrcDoc — the widget document', () => {
+  const inline = buildHtmlSrcDoc(WITH_DATA);
 
   it('flattens the first element that draws, past a leading <style>', () => {
     // The tool asks for <style> first so the widget streams in styled; a plain
     // :first-child landed the reset on that <style> and left the card's own
     // background and border on the chat.
     const html = '<style>.c{border:1px solid}</style><link rel="stylesheet" href="x.css"><div class="c" id="outer"><div id="inner"></div></div><script></script>';
-    const srcDoc = buildHtmlSrcDoc('widget-inline', { html });
+    const srcDoc = buildHtmlSrcDoc({ html });
     const doc = new DOMParser().parseFromString(srcDoc, 'text/html');
     const selector = /\n([^\n{]+)\{\n\s*background: transparent !important;/.exec(srcDoc)?.[1];
     expect(selector).toBeTruthy();
     expect([...doc.querySelectorAll(selector!)].map((el) => el.id)).toEqual(['outer']);
     const button = new DOMParser().parseFromString(
-      buildHtmlSrcDoc('widget-inline', { html: '<style></style><button id="b">Go</button>' }),
+      buildHtmlSrcDoc({ html: '<style></style><button id="b">Go</button>' }),
       'text/html',
     );
     expect(button.querySelectorAll(selector!)).toHaveLength(0);
   });
 
-  it('carries no sizing logic of its own, in either variant', () => {
-    // The magnification that fills the dialog is a `zoom` on the host iframe
-    // (HtmlFullscreenModal.css), because the host is what knows how much room
-    // there is. It lived in here once, measured from the document's own
+  it('carries no sizing logic of its own', () => {
+    // The expanded view's magnification is a `zoom` on the host iframe
+    // (HtmlFullscreenModal, fullscreenSize.ts), because the host is what knows
+    // how much room there is. It lived in here once, measured from the document's own
     // viewport, and the print root — a 680px box the same markup is rendered
     // into — then shrank every exported widget to fit a number that meant
     // nothing on paper. Nothing in the document may measure or scale itself.
     // The inspect answer measures for the headless render's report, and
     // changes no layout; everything else in the document must not measure.
     const notInspect = (doc: string) => doc.replace(/function inspect\(\)\{[\s\S]*?\n {2}\}\n/, '');
-    for (const doc of [inline, fullscreen].map(notInspect)) {
+    for (const doc of [inline].map(notInspect)) {
       expect(doc).not.toContain('function inspect');
       // The CSS property, in a rule or set from script; `data-zoom` is the
       // lightbox request, which scales nothing.
@@ -111,16 +77,15 @@ describe('buildHtmlSrcDoc — widget-fullscreen variant', () => {
     }
   });
 
-  it('keeps the CSP meta and the early/runtime scripts identical to the inline variant', () => {
+  it('carries the CSP meta, the early and runtime scripts and the data', () => {
     // The served-report load policy (src/server/utils/html_policy.py).
-    expect(fullscreen).toContain(
+    expect(inline).toContain(
       `<meta http-equiv="Content-Security-Policy" content="${WIDGET_CSP}">`,
     );
     // Both programs as the files hold them, called with their arguments.
-    expect(fullscreen).toContain(`<script>\n${EARLY_SCRIPT}({},"");\n</script>`);
-    expect(fullscreen).toContain(`<script>\n${BRIDGE_SCRIPT}(32768);\n</script>`);
-    // Data script still injected for the fullscreen variant.
-    expect(fullscreen).toContain('window.__WIDGET_DATA__ =');
+    expect(inline).toContain(`<script>\n${EARLY_SCRIPT}({},"");\n</script>`);
+    expect(inline).toContain(`<script>\n${BRIDGE_SCRIPT}(32768);\n</script>`);
+    expect(inline).toContain('window.__WIDGET_DATA__ =');
   });
 });
 
@@ -128,13 +93,13 @@ describe('buildHtmlSrcDoc — load policy, base, storage seed, theme', () => {
   it('declares the served-report policy, which limits no load', () => {
     expect(WIDGET_CSP).toBe("default-src * data: blob: 'unsafe-inline' 'unsafe-eval'");
     // Nothing narrower may ride beside it: a second directive list intersects.
-    const doc = buildHtmlSrcDoc('widget-inline', NO_DATA);
+    const doc = buildHtmlSrcDoc(NO_DATA);
     expect(doc.match(/Content-Security-Policy/g)).toHaveLength(1);
   });
 
   it('puts <base> first in <head>, so every URL after it resolves to the workspace', () => {
     const base = 'https://api.example.com/api/v1/wsfiles/g/tok"&/';
-    const doc = buildHtmlSrcDoc('widget-inline', { ...NO_DATA, base });
+    const doc = buildHtmlSrcDoc({ ...NO_DATA, base });
     expect(doc.startsWith('<!DOCTYPE html><html><head>\n<base href="https://api.example.com/api/v1/wsfiles/g/tok&quot;&amp;/">\n<meta'))
       .toBe(true);
     // The click handler keeps links under it out of address bars.
@@ -142,11 +107,11 @@ describe('buildHtmlSrcDoc — load policy, base, storage seed, theme', () => {
   });
 
   it('emits no <base> without one', () => {
-    expect(buildHtmlSrcDoc('widget-inline', NO_DATA)).not.toContain('<base');
+    expect(buildHtmlSrcDoc(NO_DATA)).not.toContain('<base');
   });
 
   it('seeds the storage stand-in without letting a value close the script', () => {
-    const doc = buildHtmlSrcDoc('widget-inline', {
+    const doc = buildHtmlSrcDoc({
       ...NO_DATA,
       storageSeed: { note: '</script><script>alert(1)</script><!--' },
     });
@@ -155,12 +120,12 @@ describe('buildHtmlSrcDoc — load policy, base, storage seed, theme', () => {
   });
 
   it('escapes data the same way', () => {
-    const doc = buildHtmlSrcDoc('widget-inline', { html: '<p></p>', data: { 'x.txt': '<!--<script>' } });
+    const doc = buildHtmlSrcDoc({ html: '<p></p>', data: { 'x.txt': '<!--<script>' } });
     expect(doc).toContain('window.__WIDGET_DATA__ = {"x.txt":"\\u003c!--\\u003cscript>"};');
   });
 
   it('takes a fixed palette without reading the document', () => {
-    const doc = buildHtmlSrcDoc('widget-inline', { ...NO_DATA, theme: LIGHT_PALETTE });
+    const doc = buildHtmlSrcDoc({ ...NO_DATA, theme: LIGHT_PALETTE });
     expect(doc).toContain(':root {\n  color-scheme: light;\n  --color-bg-page: #ffffff;');
     expect(doc).toContain('--color-chart-8: #e34948;\n}');
     expect(paletteCss(LIGHT_PALETTE).split('\n')).toHaveLength(THEME_VARS.length + 1);
@@ -177,12 +142,12 @@ describe('buildHtmlSrcDoc — host color-scheme mirroring', () => {
   // white), so the host's declared scheme must ride along in the :root block.
   it('mirrors a declared host color-scheme into the injected :root block', () => {
     document.documentElement.style.setProperty('color-scheme', 'dark');
-    expect(buildHtmlSrcDoc('widget-inline', NO_DATA)).toContain(':root {\n  color-scheme: dark;');
+    expect(buildHtmlSrcDoc(NO_DATA)).toContain(':root {\n  color-scheme: dark;');
   });
 
   it('omits color-scheme when the host resolves to normal', () => {
     document.documentElement.style.setProperty('color-scheme', 'normal');
-    expect(buildHtmlSrcDoc('widget-inline', NO_DATA)).toBe(widgetInlineNodataFixture);
+    expect(buildHtmlSrcDoc(NO_DATA)).toBe(widgetInlineNodataFixture);
   });
 });
 
@@ -193,14 +158,14 @@ describe('buildHtmlSrcDoc — scrollbar', () => {
   // a time, and a 6px lane less the 3px inset paints no thumb.
   it('leaves a widget with WebKit scrollbar rules its own scrollbar', () => {
     const html = '<style>::-webkit-scrollbar { width: 6px; }</style><div>hi</div>';
-    expect(buildHtmlSrcDoc('widget-inline', { html })).not.toContain(INSET_TRACK);
+    expect(buildHtmlSrcDoc({ html })).not.toContain(INSET_TRACK);
   });
 
   // The standard properties cannot merge into a thumbless scrollbar, and a
   // browser without them (Chrome before 121) has only the inset rules.
   it('keeps the inset scrollbar for a widget that sets only the standard properties', () => {
     const html = '<style>html { scrollbar-width: thin; }</style><div>hi</div>';
-    expect(buildHtmlSrcDoc('widget-inline', { html })).toContain(INSET_TRACK);
+    expect(buildHtmlSrcDoc({ html })).toContain(INSET_TRACK);
   });
 });
 
@@ -292,7 +257,7 @@ describe('buildStreamSrcDoc', () => {
   });
 
   it('shares the inline document base, theme, layout and height reports', () => {
-    const inline = buildHtmlSrcDoc('widget-inline', { html: '', base: 'https://api.example.com/g/' });
+    const inline = buildHtmlSrcDoc({ html: '', base: 'https://api.example.com/g/' });
     const head = (d: string) => d.slice(0, d.indexOf('<script'));
     expect(head(doc).replace(/; script-src 'nonce-[^']+'/, '')).toBe(head(inline));
     expect(doc).toContain(`\n${BRIDGE_SCRIPT}(32768);\n`);
@@ -301,7 +266,7 @@ describe('buildStreamSrcDoc', () => {
 
 describe('buildWidgetSrcDoc', () => {
   it("names the line the widget's own html starts on", () => {
-    const { doc, htmlLine } = buildWidgetSrcDoc('widget-inline', { html: 'first\nsecond', data: { 'a.json': '{}' } });
+    const { doc, htmlLine } = buildWidgetSrcDoc({ html: 'first\nsecond', data: { 'a.json': '{}' } });
     expect(doc.split('\n')[htmlLine - 1].endsWith('<body>first')).toBe(true);
   });
 });
@@ -345,7 +310,7 @@ describe('bridge — in a frame', () => {
   // first in the head (a CSS-in-JS library puts one there) is left alone.
   it('writes a theme push into its own element, as the builder writes it', () => {
     const built = new DOMParser().parseFromString(
-      buildHtmlSrcDoc('widget-inline', { ...NO_DATA, theme: LIGHT_PALETTE }),
+      buildHtmlSrcDoc({ ...NO_DATA, theme: LIGHT_PALETTE }),
       'text/html',
     );
     const builtTheme = built.getElementById('widget-theme')!.textContent;

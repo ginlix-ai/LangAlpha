@@ -7,8 +7,9 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -28,7 +29,7 @@ vi.mock('../../agentMessages/AgentMessageSlip', () => ({
   ),
 }));
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const send = (id: string) => ({
   toolName: 'message_agent',
@@ -41,7 +42,7 @@ const thought = { r1: { content: 'Now the second one', isReasoning: false, _comp
 
 function show(segments: unknown[], fold: SegmentsProps['fold'] = 'unfolded') {
   render(
-    <MessageContentSegments
+    <ProjectedSegments
       segments={segments as SegmentsProps['segments']}
       reasoningProcesses={thought as SegmentsProps['reasoningProcesses']}
       toolCallProcesses={sends as SegmentsProps['toolCallProcesses']}

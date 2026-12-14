@@ -15,6 +15,7 @@ import type { ContentSegmentRecord, MessageRecord } from '../types';
 
 const captured: Record<string, unknown>[] = [];
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -54,9 +55,7 @@ function tree(isTurnTail: boolean) {
   return (
     <MessageActionsProvider actions={actions}>
       <MessageContentSegments
-        segments={segments}
         contentProjection={contentProjection}
-        reasoningProcesses={{}}
         toolCallProcesses={toolCallProcesses}
         subagentTasks={{}}
         isTurnTail={isTurnTail}

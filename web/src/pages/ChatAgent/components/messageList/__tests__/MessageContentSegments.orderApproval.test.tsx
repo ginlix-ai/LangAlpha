@@ -24,13 +24,13 @@ import { renderWithProviders } from '@/test/utils';
 import type { OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import type { ToolApprovalState } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 
 vi.mock('@/hooks/useMcpServers', () => ({
   useBrokerages: () => ({ data: [{ name: 'moomoo', label: 'moomoo' }] }),
 }));
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const APPROVED: ToolApprovalState = {
   status: 'approved',
@@ -101,13 +101,13 @@ function clientHoldingLedgerRow(status: OrderStatus) {
 
 describe('an approved order in the transcript', () => {
   it('is still sending while its call is out', () => {
-    renderWithProviders(<MessageContentSegments {...props(APPROVED, IN_FLIGHT, false)} />);
+    renderWithProviders(<ProjectedSegments {...props(APPROVED, IN_FLIGHT, false)} />);
     expect(screen.getByTestId('order-approval-card')).toHaveAttribute('data-order-state', 'sending');
     expect(screen.queryByTestId('tool-approval-settled')).toBeNull();
   });
 
   it('settles once the call has answered', () => {
-    renderWithProviders(<MessageContentSegments {...props(APPROVED, ANSWERED, true)} />);
+    renderWithProviders(<ProjectedSegments {...props(APPROVED, ANSWERED, true)} />);
     expect(screen.getByTestId('tool-approval-settled')).toBeInTheDocument();
     expect(screen.queryByTestId('order-approval-card')).toBeNull();
   });
@@ -115,7 +115,7 @@ describe('an approved order in the transcript', () => {
   // A turn that ended without a result leaves nothing to wait for, so the step
   // settles rather than claiming an order is on its way forever.
   it('settles on a replayed turn whose call never answered', () => {
-    renderWithProviders(<MessageContentSegments {...props(APPROVED, ABANDONED, false)} />, {
+    renderWithProviders(<ProjectedSegments {...props(APPROVED, ABANDONED, false)} />, {
       queryClient: clientHoldingLedgerRow('unknown'),
     });
     expect(screen.getByTestId('tool-approval-settled')).toBeInTheDocument();
@@ -124,7 +124,7 @@ describe('an approved order in the transcript', () => {
   // No receipt will ever state this order's outcome, so the verdict alone would
   // read as the whole story while the sweep has it filled.
   it('reads that turn\'s outcome off the ledger and points at the row', () => {
-    renderWithProviders(<MessageContentSegments {...props(APPROVED, ABANDONED, false)} />, {
+    renderWithProviders(<ProjectedSegments {...props(APPROVED, ABANDONED, false)} />, {
       queryClient: clientHoldingLedgerRow('filled'),
     });
     expect(screen.getByTestId('order-status-filled')).toBeInTheDocument();
@@ -138,7 +138,7 @@ describe('an approved order in the transcript', () => {
   // The answered card defers to its receipt, which owns every state after the
   // click, so nothing here asks the ledger a second time.
   it('leaves an answered call to its receipt', () => {
-    renderWithProviders(<MessageContentSegments {...props(APPROVED, ANSWERED, true)} />, {
+    renderWithProviders(<ProjectedSegments {...props(APPROVED, ANSWERED, true)} />, {
       queryClient: clientHoldingLedgerRow('filled'),
     });
     expect(screen.queryByTestId('order-status-filled')).toBeNull();
@@ -167,7 +167,7 @@ describe('an approved order in the transcript', () => {
       },
     };
     renderWithProviders(
-      <MessageContentSegments
+      <ProjectedSegments
         {...props(APPROVED, answered, false)}
         segments={[
           { type: 'tool_approval', order: 0, proposalId: 'int-1' },
@@ -193,7 +193,7 @@ describe('an approved order in the transcript', () => {
   // a card that can never learn its answer must not sit on "sending".
   it('settles when the interrupt named no tool call', () => {
     renderWithProviders(
-      <MessageContentSegments {...props({ ...APPROVED, toolCallId: undefined }, {}, true)} />,
+      <ProjectedSegments {...props({ ...APPROVED, toolCallId: undefined }, {}, true)} />,
     );
     expect(screen.getByTestId('tool-approval-settled')).toBeInTheDocument();
   });

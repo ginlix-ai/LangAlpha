@@ -11,6 +11,8 @@ import { MessageContentSegments } from '../messageList/MessageContentSegments';
 import { contextHead, projectMessageContent } from '../messageList/contentProjection';
 import type { MessageRecord } from '../messageList/types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
+
 describe('MessageContentSegments: the notices drawn above the turn', () => {
   it('leaves them out of a rebuild for the clock', () => {
     const segments = [
@@ -18,13 +20,11 @@ describe('MessageContentSegments: the notices drawn above the turn', () => {
       { type: 'text', content: 'Looking it up.', order: 1 },
     ];
     const message = { id: 'a1', role: 'assistant', contentSegments: segments, reasoningProcesses: {}, toolCallProcesses: {} } as MessageRecord;
-    const rest = contextHead(projectMessageContent(message, false, null), 1)!.rest;
+    const rest = contextHead(projectMessageContent(message, { root: null }), 1)!.rest;
     render(
       <MessageActionsProvider actions={{}}>
         <MessageContentSegments
-          segments={segments as never}
           contentProjection={{ ...rest, nextExpiry: 1 }}
-          reasoningProcesses={{}}
           toolCallProcesses={{}}
           subagentTasks={{}}
         />

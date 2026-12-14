@@ -143,6 +143,43 @@ describe('threadRow', () => {
   });
 });
 
+describe("a bot's threads", () => {
+  const ada = { bot_id: 'b1', bot_role: 'conversation' } as const;
+  const botName = (id: string) => (id === 'b1' ? 'Ada' : undefined);
+
+  it("leads a bot's conversation with its name and offers none of the changes its bot keeps", () => {
+    const v = verbs({ botName });
+    const row = threadRow(threadOfHit(threadHit({ ...ada, title: 'Chat with the bot', match: [[0, 4]] }), v), v);
+    expect(row).toMatchObject({ title: 'Ada', spans: undefined });
+    expect(ids(row.actions)).toEqual(['open', 'new-tab', 'copy-link']);
+    run(row.actions[0]);
+    expect(v.openThread).toHaveBeenCalledWith('a', 'ws');
+    const turn = turnRow(turnHit(ada), v);
+    expect(turn.title).toBe('Ada');
+    expect(ids(turn.actions)).toEqual(['open-at-turn', 'open-thread', 'new-tab', 'copy-link']);
+  });
+
+  it("says Bot where a bot's conversation is, not the Chief of Staff whose Home holds it", () => {
+    const v = verbs({ botName });
+    const home = { ...ada, workspace_id: 'home', workspace_name: 'Home' };
+    expect(threadRow(threadOfHit(threadHit(home), v), v)).toMatchObject({ title: 'Ada', meta: 'palette.kind.bot · at 2026-11-08' });
+    expect(turnRow(turnHit(home), v)).toMatchObject({ title: 'Ada', meta: 'palette.kind.bot · at 2026-11-07', detail: { label: 'Ada' } });
+    // Without its bots at hand it is still a bot's, so still not the Chief of Staff's.
+    expect(threadRow(threadOfHit(threadHit(home), verbs()), verbs()).meta).toBe('palette.kind.bot · at 2026-11-08');
+    // Work it handed off sits in its workspace, and says so.
+    expect(threadRow(threadOfHit(threadHit({ bot_id: 'b1', bot_role: 'work' }), v), v).meta).toBe('Semis · at 2026-11-08');
+  });
+
+  it('keeps its title without the bots at hand, and every action on work it handed off', () => {
+    const v = verbs();
+    expect(threadRow(threadOfHit(threadHit(ada), v), v)).toMatchObject({ title: 'NVDA margins', spans: [[5, 12]] });
+    const work = threadRow(threadOfHit(threadHit({ bot_id: 'b1', bot_role: 'work' }), verbs({ botName })), v);
+    expect(ids(work.actions)).toEqual(['open', 'new-tab', 'copy-link', 'rename', 'pin', 'archive']);
+    const listed = { thread_id: 'a', title: 't', workspace_id: 'ws', updated_at: '2026-11-08', ...ada } as Thread;
+    expect(ids(threadRow(threadOfList(listed, v), v).actions)).toEqual(['open', 'new-tab', 'copy-link']);
+  });
+});
+
 describe('turnRow', () => {
   it('builds a two-line row: the thread, then who said the matched words; Tab searches that thread', () => {
     const v = verbs();

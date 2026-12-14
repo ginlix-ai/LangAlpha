@@ -4,7 +4,7 @@
  * it, each once.
  */
 import { describe, expect, it } from 'vitest';
-import { linkedItemsOf, type LinkedThread } from '../linkedThreads';
+import { linkedItemsOf, linkedThreadFallback, starterName, type LinkedThread } from '../linkedThreads';
 import { trayContentsOf } from '../useTrayContents';
 
 function row(threadId: string, over: Partial<LinkedThread> = {}): LinkedThread {
@@ -25,6 +25,20 @@ describe('linkedItemsOf', () => {
     });
     expect(items.map((item) => item.kind)).toEqual(['startedBy', 'messaged', 'reports']);
     expect(items[0]).toMatchObject({ threadId: 'home-1', title: 'Plan the quarter', chief: true, exchange: starter });
+  });
+
+  it('names a bot that handed the work off by its name, and the Chief of Staff for any other hand-off', () => {
+    const t = (key: string) => key;
+    const handOff = { ownId: 't1', origin: { type: 'agent', id: 'ada-chat', agent: 'chief_of_staff' } as const, linked: [], saved: [] };
+    const [fromAda] = linkedItemsOf({ ...handOff, bot: 'Ada' });
+    const [fromChief] = linkedItemsOf(handOff);
+    if (fromAda.kind !== 'startedBy' || fromChief.kind !== 'startedBy') throw new Error('no starter');
+    expect(starterName(fromAda, t)).toBe('Ada');
+    expect(linkedThreadFallback(fromAda, t)).toBe('Ada');
+    expect(starterName(fromChief, t)).toBe('agents.chiefOfStaff');
+    const [fromCli] = linkedItemsOf({ ...handOff, origin: { ...handOff.origin, agent: 'cli' } });
+    if (fromCli.kind !== 'startedBy') throw new Error('no starter');
+    expect(starterName(fromCli, t)).toBeNull();
   });
 
   it('lists an automation that started the thread once, as its starter', () => {

@@ -13,6 +13,7 @@ describe('repairStreamingTail', () => {
     expect(repair('Title\n==')).toBe('Title\n');
     expect(repair('Steps:\n1.')).toBe('Steps:\n');
     expect(repair('1. one\n\n2')).toBe('1. one\n\n');
+    expect(repair('Steps:\n\n1\\.')).toBe('Steps:\n\n');
     expect(repair('## ')).toBe('');
     expect(repair('> - ')).toBe('');
     expect(repair('- [x')).toBe('');

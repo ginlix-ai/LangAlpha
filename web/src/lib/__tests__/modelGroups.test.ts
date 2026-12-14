@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { favoriteSections, modelGroups } from '../modelGroups';
+import { catalogBrandOf, favoriteSections, modelGroups } from '../modelGroups';
 import type { Payer } from '../modelPayer';
 
 function groups(payers: Record<string, Payer>, models: Record<string, { models?: string[]; display_name?: string }>) {
@@ -72,5 +72,26 @@ describe('favoriteSections', () => {
       { payer: 'own_key', models: ['flash'] },
       { payer: 'credits', models: ['sonnet', 'opus', 'glm'] },
     ]);
+  });
+});
+
+describe('catalogBrandOf', () => {
+  const catalog: Record<string, { group?: string; group_display_name?: string; display_name: string }> = {
+    zai: { display_name: 'Z.ai' },
+    'zai-coding': { group: 'zai', group_display_name: 'Zhipu', display_name: 'Z.ai Coding Plan' },
+    'zai-coding-cn': { group: 'zai', group_display_name: 'Zhipu', display_name: 'Z.ai Coding Plan (CN)' },
+  };
+  const entryFor = (group: string) => catalog[group] ?? null;
+
+  it("files a plan under its brand, named as the models map names the brand", () => {
+    const brandOf = catalogBrandOf(entryFor, { zai: { display_name: 'GLM' } });
+    expect(brandOf('zai-coding')).toEqual({ id: 'zai', label: 'GLM' });
+    expect(brandOf('zai')).toBeUndefined();
+    expect(brandOf('unknown')).toBeUndefined();
+  });
+
+  it("falls back to the catalog's names for a brand the map does not hold", () => {
+    expect(catalogBrandOf(entryFor, {})('zai-coding-cn')).toEqual({ id: 'zai', label: 'Zhipu' });
+    expect(catalogBrandOf(() => ({ group: 'x', display_name: 'Plan' }), {})('p')).toEqual({ id: 'x', label: 'Plan' });
   });
 });
