@@ -58,10 +58,10 @@ async def delegate_to_analyst(
             turns. Omitted, the turn runs the thread's own model, or the user's default on
             a new thread. A thread mid-turn takes it only into a turn already running that
             model, and otherwise refuses it until that turn ends.
-        effort: How much work the analyst puts into this turn, read as Task's effort
-            is. Omitted, the thread's own effort, else the user's setting. A level the
-            model lacks runs at the next one below, and the result says which. For this
-            turn only; a thread mid-turn refuses it until that turn ends.
+        effort: Reasoning effort for this and later turns on the analyst's thread.
+            Omit to keep the thread's own effort or the user's default. A level the
+            model lacks runs at the next one below, and the result says which.
+            A thread mid-turn refuses a named effort until that turn ends.
 
     Returns:
         The analyst's thread and its handle, which thread_id and `la` take; still running. Its report_back field says whether a report-back is coming.

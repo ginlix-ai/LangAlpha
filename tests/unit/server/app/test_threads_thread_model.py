@@ -1,7 +1,7 @@
 """Which model a send runs, and what the thread keeps, in ``_handle_send_message``.
 
-Effort and fast mode follow the same order with no keeping: the send's own,
-else the thread's own, else Settings, which the resolver applies.
+Effort and fast mode follow the same order. An analyst hand-off also keeps
+any explicit effort, guarded by the value the route read.
 
 One thread read authorizes the send and gives the model the thread holds; the
 named and held models go to ``thread_model.turn_model`` for one decision, and
@@ -17,7 +17,8 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
-from src.server.services.llm.thread_model import NamedModel
+from src.server.database.conversation.thread_settings import Pick
+from src.server.handlers.chat.thread_picks import ThreadPicks
 
 THREADS_MOD = "src.server.app.threads.messaging"
 THREAD_MODEL_MOD = "src.server.services.llm.thread_model"
@@ -148,7 +149,7 @@ async def test_a_turn_naming_no_model_runs_the_threads_own():
     )
     assert _resolved_model(m["resolve"]) == "m-pin"
     # Nothing new was named, so there is nothing to keep.
-    assert m["astream"].call_args.kwargs["named_model"] is None
+    assert m["astream"].call_args.kwargs["thread_picks"].model is None
 
 
 @pytest.mark.asyncio
@@ -222,23 +223,29 @@ async def test_a_named_model_runs_and_is_kept():
     )
     assert _resolved_model(m["resolve"]) == "m-named"
     # Kept only while the thread still holds the model this send read.
-    assert m["astream"].call_args.kwargs["named_model"] == NamedModel("m-named", seen="m-pin")
+    assert m["astream"].call_args.kwargs["thread_picks"].model == Pick("m-named", seen="m-pin")
 
 
 @pytest.mark.asyncio
-async def test_a_hand_off_naming_a_model_runs_it_and_keeps_it():
+async def test_a_hand_off_passes_both_picks_and_the_values_it_saw():
     """A Chief of Staff hand-off is a background dispatch with the service
     token; its named model is judged and kept as a person's send is."""
     from fastapi.responses import JSONResponse
 
     prime = AsyncMock(return_value=JSONResponse({"status": "dispatched"}))
     with (
-        _send_stubs(owner_id=USER, stored_model="m-pin", turn_model="m-named") as m,
+        _send_stubs(
+            owner_id=USER, stored_model="m-pin", turn_model="m-named", stored_effort="low"
+        ) as m,
         patch(f"{THREADS_MOD}._get_service_token", return_value="svc-token"),
         patch(f"{THREADS_MOD}._prime_dispatch", new=prime),
     ):
         resp = await _send(
             llm_model="m-named",
+            tuning={
+                "origin": {"type": "agent", "agent": "chief_of_staff", "id": "home"},
+                "reasoning_effort": "high",
+            },
             headers={
                 "X-Service-Token": "svc-token",
                 "X-User-Id": USER,
@@ -250,7 +257,9 @@ async def test_a_hand_off_naming_a_model_runs_it_and_keeps_it():
     assert _resolved_model(m["resolve"]) == "m-named"
     kwargs = m["astream"].call_args.kwargs
     assert kwargs["dispatched"] is True
-    assert kwargs["named_model"] == NamedModel("m-named", seen="m-pin")
+    assert kwargs["thread_picks"].model == Pick("m-named", seen="m-pin")
+    assert m["resolve"].await_args.kwargs["reasoning_effort"] == "high"
+    assert kwargs["thread_picks"].effort == Pick("high", seen="low")
 
 
 def _refusal(kind):
@@ -333,20 +342,19 @@ async def test_another_users_thread_is_refused_before_any_model_decision():
 
 
 @pytest.mark.parametrize(
-    "named_model, remembers", [(NamedModel("m-a", seen="m-pin"), True), (None, False)]
+    "named_model, remembers", [(Pick("m-a", seen="m-pin"), True), (None, False)]
 )
 @pytest.mark.asyncio
-async def test_keep_named_model_keeps_only_a_named_model(named_model, remembers):
-    from src.server.handlers.chat import request_prep
-
-    remember = AsyncMock(return_value=True)
-    with patch.object(request_prep, "remember_thread_llm_model", new=remember):
-        await request_prep.keep_named_model("t-1", named_model)
+async def test_foreground_send_keeps_only_a_named_model(named_model, remembers):
+    picks = ThreadPicks(model=named_model)
+    with patch("src.server.handlers.chat.thread_picks.remember_picks") as remember:
+        await picks.after_admission("t-1", USER, "ws-1")
 
     if remembers:
-        remember.assert_awaited_once_with("t-1", "m-a", seen="m-pin")
+        remember.assert_awaited_once_with("t-1", model=named_model, effort=None)
     else:
         remember.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(

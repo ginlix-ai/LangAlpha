@@ -51,8 +51,7 @@ def thread_resolver(
     """Maps a model name (None for the account default) to the config a turn
     on the thread runs it under, in the route's workspace and role.
 
-    A turn naming no effort or fast mode runs the thread's own (``thread``,
-    its row), picked in its composer, and with none of those the user's
+    Omitted effort and fast mode follow the thread's row, then the user's
     Settings. A client sends what its composer shows, so the row decides only
     for a turn no composer started: a report-back, a resume after a reload, a
     call between turns.

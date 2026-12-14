@@ -249,10 +249,9 @@ async def dispatch(
     the caller refuses a call naming neither. The dispatcher's own workspace is
     refused: a turn there is the dispatcher again, not the agent of the
     workspace it meant. A ``preapproved`` hand-off, one the user approved in
-    advance, starts without asking. A named ``model`` is the turn's and stays
-    the thread's; the server refuses one the user cannot run. A named
-    ``effort`` is this turn's alone, and the result says the level the turn
-    runs at where the model has no such level.
+    advance, starts without asking. The analyst's thread keeps any named
+    model and effort. The server refuses a model the user cannot run, and
+    the result says which level ran if the model lacks the requested effort.
     """
     import aiohttp
 
@@ -280,6 +279,7 @@ async def dispatch(
     from src.server.utils.pg_sanitize import normalize_uuid
 
     is_continuation = thread_id is not None
+    thread_settings = None
 
     if is_continuation:
         from src.server.database.conversation.threads_read import get_thread_auth_meta
@@ -321,6 +321,12 @@ async def dispatch(
                 tool_call_id,
             )
         workspace_id = str(thread["workspace_id"])
+        # A preview for the picker only. Omitted choices still follow the
+        # destination at admission, even if it changed since the card opened.
+        thread_settings = {
+            "model": thread.get("llm_model"),
+            "effort": thread.get("reasoning_effort"),
+        }
     else:
         # Canonical, as the owner check reads it, so no other spelling of
         # the dispatcher's own id gets past the check below. One that is
@@ -357,6 +363,7 @@ async def dispatch(
             tool_call_id,
         )
 
+    inherit = []
     if not preapproved:
         approved, response = hitl_confirm(
             HANDOFF_INTERRUPT_TYPE,
@@ -364,6 +371,7 @@ async def dispatch(
                 "workspace_id": workspace_id,
                 "workspace_name": workspace_name,
                 "thread_id": thread_id,
+                "thread_settings": thread_settings,
                 "question": question,
                 "report_back": report_back,
                 "model": model,
@@ -375,13 +383,20 @@ async def dispatch(
         if not approved:
             return decline_handoff_command(response, tool_call_id)
 
-        # The card's report-back switch, when the user moved it. A resume
-        # that names no overrides keeps what the call asked for.
+        # Omitted choices keep the proposal. Clearing a named model lets
+        # the analyst's thread resolve its own, just like an unnamed call.
         overrides = (response.get("decisions") or [{}])[0].get("overrides")
-        if isinstance(overrides, dict) and isinstance(
-            overrides.get("report_back"), bool
-        ):
-            report_back = overrides["report_back"]
+        if isinstance(overrides, dict):
+            if isinstance(overrides.get("report_back"), bool):
+                report_back = overrides["report_back"]
+            if isinstance(overrides.get("model"), str):
+                if model and not overrides["model"].strip():
+                    inherit.append("model")
+                model = overrides["model"].strip() or None
+            if isinstance(overrides.get("effort"), str):
+                if effort and not overrides["effort"]:
+                    inherit.append("effort")
+                effort = overrides["effort"] or None
 
     # A hand-off approved in advance has no card but the one its result
     # draws, so a failure from here on still says where it was going. A new
@@ -469,10 +484,8 @@ async def dispatch(
                         "origin_dispatch_gen": (
                             slot.dispatch_gen if slot.wired else None
                         ),
-                        # Only when named: an absent model keeps the
-                        # thread's own, or the user's default.
+                        # Omitted picks keep following the thread or account.
                         **({"llm_model": model} if model else {}),
-                        # This turn's alone: a later turn runs the thread's.
                         **({"reasoning_effort": effort} if effort else {}),
                     },
                     headers={
@@ -643,6 +656,9 @@ async def dispatch(
         result["model"] = model
     if effort:
         result.update(_effort_result(effort, runs_at))
+    # An absent field alone would leave the caller with its own proposal.
+    if inherit:
+        result["user_chose_to_inherit"] = inherit
     if steered:
         result["note"] = (
             "The analyst is mid-turn: it takes this in before its next "

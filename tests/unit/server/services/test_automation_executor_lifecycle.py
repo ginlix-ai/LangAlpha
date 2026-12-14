@@ -941,7 +941,7 @@ async def test_an_automation_turn_runs_its_own_model_not_the_threads(llm_model):
 
     kwargs = fx.astream.call_args.kwargs
     assert kwargs["request"].llm_model == llm_model
-    assert kwargs.get("named_model") is None
+    assert kwargs.get("thread_picks") is None
     turn_model.assert_not_awaited()
 
 

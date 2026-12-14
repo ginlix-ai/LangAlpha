@@ -11,12 +11,11 @@ without a flag the resolver would have to trust.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import TypeVar
 
 from fastapi import HTTPException
 
-from src.server.database.conversation import threads_read, threads_write
+from src.server.database.conversation import thread_settings, threads_read
 
 from . import logger, user_models
 from .availability import model_resolves, raise_model_unavailable
@@ -31,16 +30,6 @@ DEFAULT_MODEL_KEYS = (
     *(pref_key for _field, pref_key in _SLOT_MODEL_MAP.values()),
     "background_follows",
 )
-
-
-@dataclass(frozen=True)
-class NamedModel:
-    """A model a send named for its thread, with the model the thread held
-    when the send read it. The send keeps its model only while the thread
-    still holds that one, so a pick saved while the turn was starting wins."""
-
-    name: str
-    seen: str | None
 
 
 async def turn_model(
@@ -76,7 +65,7 @@ async def turn_model(
         return model
     if not clear_dead:
         return named
-    if await threads_write.clear_thread_llm_model(thread_id, model):
+    if await thread_settings.clear_thread_llm_model(thread_id, model):
         logger.info(
             f"[CHAT] Cleared thread {thread_id}'s model {model!r}: no longer available"
         )
@@ -205,7 +194,7 @@ async def carry_default_change(
     # (``brief_for_turn``).
     if not old or old == new:
         return 0
-    moved = await threads_write.reassign_thread_llm_models(user_id, old, new, conn=conn)
+    moved = await thread_settings.reassign_thread_llm_models(user_id, old, new, conn=conn)
     logger.info(
         f"[PREFS] Moved {moved} thread(s) to the new default for user={user_id}: "
         f"{old} -> {new}"

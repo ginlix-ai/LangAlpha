@@ -83,7 +83,6 @@ async def _turn(wm, signal, *, settled=None, gave_back=None, closing=None, held=
         patch(f"{AGENT_RUN}.apply_fetch_override"),
         patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
         patch(f"{AGENT_RUN}._fire_and_forget"),
-        patch(f"{AGENT_RUN}.keep_named_model", new=AsyncMock()),
         patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
         patch(f"{AGENT_RUN}.stream_from_log", _log),
         patch(

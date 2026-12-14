@@ -122,7 +122,7 @@ def steer_allowed(
     if dispatched:
         return (
             steerable
-            and _is_agent_hand_off(request)
+            and is_agent_hand_off(request, dispatched=dispatched)
             and request.reasoning_effort is None
         )
     is_fork = request.fork_from_turn is not None and bool(request.checkpoint_id)
@@ -147,10 +147,12 @@ def _names_uploaded_files(request: ChatRequest) -> bool:
     )
 
 
-def _is_agent_hand_off(request: ChatRequest) -> bool:
+def is_agent_hand_off(request: ChatRequest, *, dispatched: bool) -> bool:
     """A dispatched message from the Chief of Staff, and nothing else: a
     report-back summary, a retry, a fork, an answer to a pause, or a
     turn the server posts for a parked steer is a turn of its own."""
+    if not dispatched:
+        return False
     origin = request.origin
     return bool(
         origin is not None
@@ -186,7 +188,7 @@ def agent_steer_of(
     report-back read the same identity. A hand-off without a report-back has
     no generation and is keyed by the run id minted for this request.
     """
-    if not dispatched or not _is_agent_hand_off(request):
+    if not is_agent_hand_off(request, dispatched=dispatched):
         return None
     home_thread_id = request.origin_home_thread_id
     gen = request.origin_dispatch_gen

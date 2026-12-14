@@ -78,7 +78,6 @@ async def _resume_as(role: str, model: str):
             ("_fire_and_forget", MagicMock()),
             ("update_workspace_activity", MagicMock()),
             ("BackgroundRegistryStore", registries),
-            ("keep_named_model", AsyncMock()),
             ("build_agent_graph_with_session", AsyncMock(return_value=graph)),
             ("turn_start_checkpoint_id", AsyncMock(return_value=None)),
             ("cancel_tool_calls_it_lacks", cancel),

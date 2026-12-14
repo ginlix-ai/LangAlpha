@@ -23,6 +23,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.database.conversation.thread_settings import Pick, Tuning
+from src.server.handlers.chat.thread_picks import ThreadPicks
+
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.report_back.handoff.carry import PriorAttempt
 
@@ -124,8 +127,8 @@ def _make_workspace_manager(
 
 
 async def _run_to_sentinel(
-    request, workspace_manager, stamps=None, *, named_model=None, begin_run_error=None, keep=None, config=None,
-    admit=(True, None), dispatched=False,
+    request, workspace_manager, stamps=None, *, picks=None, begin_run_error=None, keep=None, config=None,
+    admit=(True, None), dispatched=False, start_conn=None,
 ):
     """``stamps``, when given, gets each event's delay from the first pull.
 
@@ -162,18 +165,24 @@ async def _run_to_sentinel(
         patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
         patch(f"{AGENT_RUN}.apply_fetch_override"),
         patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
-        patch(f"{AGENT_RUN}._fire_and_forget"),
+        patch(f"{AGENT_RUN}._fire_and_forget", side_effect=lambda coro, **_: coro.close()),
         patch(f"{AGENT_RUN}.update_workspace_activity"),
         patch(f"{AGENT_RUN}.BackgroundRegistryStore") as mock_reg_store_cls,
-        patch(f"{AGENT_RUN}.keep_named_model", new=keep or AsyncMock()),
+        patch("src.server.handlers.chat.thread_picks.remember_picks", new=keep or AsyncMock()),
     ):
         mock_setup.agent_config = MagicMock()
         mock_wm_cls.get_instance.return_value = workspace_manager
         mock_reg_store_cls.get_instance.return_value = sentinel_registry_store
         run_handle = MagicMock(run_id="r-1", turn_index=1, finalized=False)
-        mock_begin_run.return_value = run_handle
-        if begin_run_error is not None:
-            mock_begin_run.side_effect = begin_run_error
+
+        async def start(*args, in_start=None, **kwargs):
+            if start_conn is not None and in_start:
+                await in_start(start_conn)
+            if begin_run_error is not None:
+                raise begin_run_error
+            return run_handle
+
+        mock_begin_run.side_effect = start
 
         gen = astream_agent_workflow(
             request=request,
@@ -185,7 +194,7 @@ async def _run_to_sentinel(
             identity=TurnIdentity("u-1", "u-1", "u-1"),
             is_byok=False,
             config=config or _make_config(),
-            named_model=named_model,
+            thread_picks=picks,
             dispatched=dispatched,
         )
 
@@ -357,23 +366,80 @@ async def test_refinement_fires_before_session_completes():
 @pytest.mark.parametrize("admitted", [True, False])
 async def test_a_named_model_is_kept_only_once_the_turn_is_admitted(admitted):
     """A send refused at START leaves the thread on the model it had."""
-    from src.server.services.llm.thread_model import NamedModel
 
     keep = AsyncMock()
-    named = NamedModel("m-a", seen="m-pin")
+    named = Pick("m-a", seen="m-pin")
     wm = _make_workspace_manager(has_ready=True, observed_state=None)
     await _run_to_sentinel(
         _make_request(),
         wm,
-        named_model=named,
+        picks=ThreadPicks(model=named),
         begin_run_error=None if admitted else RuntimeError("refused at START"),
         keep=keep,
     )
 
     if admitted:
-        keep.assert_awaited_once_with("t-1", named)
+        keep.assert_awaited_once_with("t-1", model=named, effort=None)
     else:
         keep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dispatched, agent, model, effort, refused",
+    [
+        pytest.param(True, "chief_of_staff", "m-a", "high", False, id="both"),
+        pytest.param(True, "chief_of_staff", None, "none", False, id="effort-only-off"),
+        pytest.param(True, "chief_of_staff", "m-a", None, False, id="model-only"),
+        pytest.param(True, "chief_of_staff", "m-a", "high", True, id="rollback"),
+        pytest.param(True, "cli", "m-a", "high", False, id="other-dispatch"),
+        pytest.param(False, "chief_of_staff", "m-a", "high", False, id="foreground"),
+    ],
+)
+async def test_only_a_hand_off_keeps_explicit_effort_in_start(
+    dispatched, agent, model, effort, refused
+):
+    from src.server.handlers.chat.request_prep import DISPATCH_STARTED_MARKER
+    from src.server.models.chat import ChatRequest
+
+    named = Pick(model, seen=None) if model else None
+    request = ChatRequest(
+        workspace_id="ws-1",
+        messages=[{"role": "user", "content": "hi"}],
+        origin={"type": "agent", "agent": agent, "id": "home"},
+        origin_home_thread_id="home",
+        reasoning_effort=effort,
+        llm_model=model,
+    )
+    conn = object()
+    picks = ThreadPicks.for_send(request, {"reasoning_effort": "low"}, dispatched=dispatched)
+    keep = AsyncMock(return_value=Tuning(model, effort or "low", False))
+    with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
+        events = await _run_to_sentinel(
+            request,
+            _make_workspace_manager(has_ready=True, observed_state=None),
+            picks=picks,
+            keep=keep,
+            dispatched=dispatched,
+            start_conn=conn,
+            begin_run_error=RuntimeError("rollback") if refused else None,
+        )
+
+    assert (DISPATCH_STARTED_MARKER in events) == (dispatched and not refused)
+    handoff = dispatched and agent == "chief_of_staff"
+    if handoff:
+        keep.assert_awaited_once_with(
+            "t-1", model=named, effort=Pick(effort, "low") if effort else None, conn=conn
+        )
+    else:
+        keep.assert_awaited_once_with("t-1", model=named, effort=None)
+    if handoff and not refused:
+        publish.assert_awaited_once_with(
+            user_id="u-1", thread_id="t-1", workspace_id="ws-1",
+            llm_model=model, reasoning_effort=effort or "low", fast_mode=False,
+        )
+    else:
+        publish.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -383,23 +449,29 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
     thread keeps the model as a turn it started would. Only a hand-off: a
     send of the user's own is not held to the running turn's model."""
     from src.server.handlers.chat.request_prep import HandOffSteered
-    from src.server.services.llm.thread_model import NamedModel
 
-    keep = AsyncMock()
-    named = NamedModel("m-a", seen="m-pin")
-    await _run_to_sentinel(
-        _make_request(),
-        _make_workspace_manager(has_ready=True, observed_state=None),
-        named_model=named,
-        keep=keep,
-        admit=(False, HandOffSteered("run-live", "job-1")),
-        dispatched=dispatched,
-    )
+    keep = AsyncMock(return_value=Tuning("m-a", None, False))
+    named = Pick("m-a", seen="m-pin")
+    with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
+        await _run_to_sentinel(
+            _make_request(),
+            _make_workspace_manager(has_ready=True, observed_state=None),
+            picks=ThreadPicks(model=named, handoff=dispatched),
+            keep=keep,
+            admit=(False, HandOffSteered("run-live", "job-1")),
+            dispatched=dispatched,
+        )
 
     if dispatched:
-        keep.assert_awaited_once_with("t-1", named)
+        keep.assert_awaited_once_with("t-1", model=named, effort=None)
+        publish.assert_awaited_once_with(
+            user_id="u-1", thread_id="t-1", workspace_id="ws-1",
+            llm_model="m-a", reasoning_effort=None, fast_mode=False,
+        )
     else:
         keep.assert_not_awaited()
+        publish.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -409,7 +481,6 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
 )
 async def test_a_turn_nobody_started_starts_on_the_setup_token_the_user_stored(turn):
     from src.server.services.llm.claude_code import Admitted
-    from src.server.services.llm.thread_model import NamedModel
 
     request = _make_request()
     request.origin, request.wakeup, request.market_target = None, None, None
@@ -418,13 +489,13 @@ async def test_a_turn_nobody_started_starts_on_the_setup_token_the_user_stored(t
     config = _make_config()
     config.claude_code_admitted = Admitted("stored_token", "stored_token")
     keep = AsyncMock()
-    named = NamedModel("m-a", seen="m-pin")
+    named = Pick("m-a", seen="m-pin")
     await _run_to_sentinel(
         request, _make_workspace_manager(has_ready=True, observed_state=None),
-        named_model=named, keep=keep, config=config,
+        picks=ThreadPicks(model=named), keep=keep, config=config,
     )
 
-    keep.assert_awaited_once_with("t-1", named)
+    keep.assert_awaited_once_with("t-1", model=named, effort=None)
 
 
 @pytest.mark.asyncio

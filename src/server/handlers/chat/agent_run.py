@@ -99,7 +99,6 @@ from .request_prep import (
     read_disk_notice,
     PriorThread,
     ensure_thread,
-    keep_named_model,
     make_thread,
     init_tracking,
     inject_inline_reminders,
@@ -139,7 +138,7 @@ from src.llms.claude_code import is_claude_code_model
 from src.server.services.llm.clients import is_own_key_turn
 from src.server.services.llm.config import apply_fetch_override, resolve_llm_config
 from src.server.services.llm.subagents import run_effort
-from src.server.services.llm.thread_model import NamedModel
+from .thread_picks import ThreadPicks
 from .steering import open_with_steers_ahead
 from .run_stream_reader import stream_from_log
 from .computer_acquire import (
@@ -243,7 +242,7 @@ async def astream_agent_workflow(
     steerable: bool = True,
     run_metadata: dict | None = None,
     extra_configurable: dict | None = None,
-    named_model: NamedModel | None = None,
+    thread_picks: ThreadPicks | None = None,
     setup_over: asyncio.Event | None = None,
 ):
     """Async generator that streams the agent's workflow events.
@@ -263,8 +262,8 @@ async def astream_agent_workflow(
     ``from_server`` says the server sent the request (its service token, or an
     automation firing in process), so the trace believes the origin it names.
 
-    ``named_model`` is the model a client named for this thread, kept on it
-    once the turn is admitted; automations never pass one. ``route`` comes
+    ``thread_picks`` holds explicit choices to keep once admitted.
+    Automations never pass any. ``route`` comes
     from ``turn_route`` and has no default, so routing decides the workspace
     and the role in one place and no caller runs Home as an analyst by
     leaving one out. ``identity`` is the one the caller's own gates read,
@@ -380,6 +379,7 @@ async def astream_agent_workflow(
                 if dispatched or request.steer_only
                 else await ThreadMutationRunner.get_instance().holding_verb(thread_id)
             )
+            picks = thread_picks or ThreadPicks()
             # Who wrote this send, fixed now: the turn it opens and the steer
             # it may become both name them by it.
             written_by = await identity.message_sender(request)
@@ -428,7 +428,9 @@ async def astream_agent_workflow(
                 # it, so the thread keeps that model as a turn it started
                 # would.
                 if dispatched and steering_event:
-                    await keep_named_model(thread_id, named_model)
+                    await picks.after_admission(
+                        thread_id, user_id, workspace_id, steered=True
+                    )
                 await comments.admitted()
                 await scope.release_slot()
                 # Release admission immediately — no workflow will register
@@ -622,6 +624,16 @@ async def astream_agent_workflow(
                 # A retry of this attempt reads the row START writes, not the
                 # turn it replaced.
                 query_metadata[UNTYPED_KEY] = True
+            admit_files = (
+                partial(
+                    _admit_attachments,
+                    turn_attachments,
+                    run_id=run_id,
+                    history=attachment_history,
+                )
+                if turn_attachments
+                else None
+            )
             run_handle = await begin_run(
                 request,
                 scope=scope,
@@ -661,16 +673,7 @@ async def astream_agent_workflow(
                     **identity.stamp(run_metadata),
                 },
                 in_start=home.in_start(
-                    user_id,
-                    run_id,
-                    partial(
-                        _admit_attachments,
-                        turn_attachments,
-                        run_id=run_id,
-                        history=attachment_history,
-                    )
-                    if turn_attachments
-                    else None,
+                    user_id, run_id, picks.in_start(thread_id, admit_files)
                 ),
                 runs_in=home.moved_off,
             )
@@ -692,7 +695,7 @@ async def astream_agent_workflow(
             # above has committed. The marker never reaches the SSE stream.
             yield DISPATCH_STARTED_MARKER
 
-        await keep_named_model(thread_id, named_model)
+        await picks.after_admission(thread_id, user_id, workspace_id)
 
         # =====================================================================
         # Token and Tool Tracking

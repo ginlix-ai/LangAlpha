@@ -628,6 +628,7 @@ async def _handle_send_message(
         )
 
         # Resolve LLM config eagerly — credit check must happen before SSE stream starts
+        from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
         from src.server.dependencies.usage_limits import enforce_credit_limit
@@ -638,11 +639,7 @@ async def _handle_send_message(
         # turns, which never pass through this route, keep their own model.
         requested_model = request.llm_model or None
         held_model = thread_meta.get("llm_model") if thread_meta else None
-        named_model = (
-            thread_model.NamedModel(requested_model, seen=held_model)
-            if requested_model
-            else None
-        )
+        thread_picks = ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
 
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
@@ -726,7 +723,7 @@ async def _handle_send_message(
         config=config,
         dispatched=is_dispatch,
         from_server=is_internal,
-        named_model=named_model,
+        thread_picks=thread_picks,
         # A report-back summary owes its pair's watch clear, so its finalize
         # must see the pair, under both spellings: the build before this one
         # reads the earlier one, and may finalize this run.
