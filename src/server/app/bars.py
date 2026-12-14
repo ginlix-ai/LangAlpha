@@ -13,7 +13,6 @@ three access modes over the same envelope-v4 cache the legacy router uses:
 """
 
 import logging
-from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Any, Optional
 
@@ -275,11 +274,6 @@ async def get_bars(
     clock = clock_for(legacy_symbol, is_index)
     phase = result.market_phase or clock.market_phase()
     bars = result.data or []
-    if mode == "before":
-        # A page holds trade dates strictly before its cursor. A window that
-        # reaches the venue's today is widened upstream to the trade date in
-        # progress, which from a US overnight open is the cursor's own.
-        bars = bars[:bisect_left(bars, clock.trading_day_start_ms(before), key=_bar_time)]
     if mode == "after":
         # Inclusive of the cursor bar: the bar AT `after` was the forming bar
         # when the client last polled, so its OHLCV may have moved (or settled)
@@ -301,10 +295,9 @@ async def get_bars(
     # bar opens the evening before its trading date, and a page ending the day
     # before its local date would skip the trading date it belongs to.
     if mode == "before":
-        # Counted before the trim: a page whose only bars were the cursor's
-        # own trade date still has older ones behind it. The next cursor is
-        # the window's start, always before this one, so paging never repeats.
-        has_more = len(result.data or []) > 0
+        # A fetch with only the cursor's own bars can still have older
+        # history. The service records when it trimmed those bars away.
+        has_more = bool(result.data) or result.end_trimmed
         page = {"next_cursor": next_cursor if has_more else None, "has_more": has_more}
     elif mode == "after":
         page = {"next_cursor": None, "has_more": False}

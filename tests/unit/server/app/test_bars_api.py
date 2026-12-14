@@ -537,16 +537,20 @@ async def test_the_cursor_names_the_oldest_bars_trading_date(client):
     assert resp.json()["page"]["next_cursor"] == "2026-12-07"
 
 
-async def test_a_history_page_holds_only_trade_dates_before_its_cursor(client):
-    """At 22:00 on Sunday the window ending Sunday is widened upstream to the
-    trade date in progress, Monday, and comes back with the night's bars:
-    they are Monday's, the cursor's own, and stay out of the page."""
-    friday = [_bar(_et_ms(2026, 12, 11, 15, 59))]
-    night = [_bar(_et_ms(2026, 12, 13, 21, 0)), _bar(_et_ms(2026, 12, 13, 21, 59))]
-    for bars, kept in ((night, 0), (friday + night, 1)):
-        with _stub(intraday_result=_intraday_result(bars, cache_key="hist")):
-            resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&before=2026-12-14")
-        body = resp.json()
-        assert [r["ts_event"] for r in body["series"]["records"]] == [b["time"] for b in bars[:kept]]
-        # The next page starts before this one, so paging moves on.
-        assert body["page"] == {"next_cursor": "2026-12-07", "has_more": True}
+@pytest.mark.parametrize("has_friday", [False, True])
+async def test_history_page_advances_past_the_cursors_overnight_bars(client, monkeypatch, has_friday):
+    from src.server.services.cache.intraday_cache_service import IntradayCacheService
+
+    # Sunday evening's prints belong to Monday, the exclusive cursor.
+    friday = [_bar(_et_ms(2026, 12, 11, 15, 59))] if has_friday else []
+    bars = friday + [_bar(_et_ms(2026, 12, 13, 21, 0)), _bar(_et_ms(2026, 12, 13, 21, 59))]
+    svc = IntradayCacheService.get_instance()
+    monkeypatch.setattr(svc, "_find_cached", AsyncMock(return_value=("hist", None)))
+    monkeypatch.setattr(svc, "_fetch_and_store", AsyncMock(return_value=(
+        bars, False, {**_v4_envelope(bars), "stored_ttl": 60},
+    )))
+    resp = await client.get("/api/v1/market-data/bars/AAPL?schema=ohlcv-1m&before=2026-12-14")
+    body = resp.json()
+    assert [r["ts_event"] for r in body["series"]["records"]] == [b["time"] for b in friday]
+    assert body["series"]["header"]["watermark"] == (friday[0]["time"] if friday else 0)
+    assert body["page"] == {"next_cursor": "2026-12-07", "has_more": True}

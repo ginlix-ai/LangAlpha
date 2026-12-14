@@ -299,21 +299,37 @@ def window_covers(
     return False
 
 
-def bars_from(
-    bars: List[Dict[str, Any]], from_date: Optional[str], clock: InstrumentClock,
-) -> List[Dict[str, Any]]:
-    """The bars of trading date *from_date* on, in the instrument's calendar.
+class BarWindow(NamedTuple):
+    data: List[Dict[str, Any]]
+    watermark: int
+    complete: bool
+    header: Optional[Dict[str, Any]]
+    end_trimmed: bool
 
-    A live series can reach back past the window a request asked for, so the
-    response is cut to that window and stays a function of the request. The
-    cut is by trading date, so a window from Tuesday keeps the overnight bars
-    from Monday 21:00 New York that the provider returned for it.
-    """
-    if not from_date or not bars:
-        return bars
-    start_ms = clock.trading_day_start_ms(from_date)
-    i = bisect_left(bars, start_ms, key=_bar_time)
-    return bars[i:] if i else bars
+
+def bars_in_window(
+    bars: List[Dict[str, Any]], from_date: Optional[str], to_date: Optional[str], clock: InstrumentClock,
+    *, header: Optional[Dict[str, Any]] = None, complete: bool = False,
+) -> BarWindow:
+    """Project a shared series onto inclusive trading dates without changing its stored header."""
+    start = 0
+    if from_date and bars:
+        start = bisect_left(bars, clock.trading_day_start_ms(from_date), key=_bar_time)
+    stop = len(bars)
+    if to_date and bars:
+        # The next trade date can start this evening, before local midnight.
+        tomorrow = date.fromisoformat(to_date[:10]) + timedelta(days=1)
+        stop = bisect_left(bars, clock.trading_day_start_ms(tomorrow.isoformat()), key=_bar_time)
+    data = bars[start:stop] if start or stop < len(bars) else bars
+    tail = data if to_date else bars
+    watermark = _bar_time(tail[-1]) if tail else 0
+    if to_date:
+        # Earlier sessions are final even when the fetch ended exactly at
+        # the requested date. The current session keeps its settlement check.
+        complete = bool(data) and (complete or to_date[:10] < clock.current_trading_date())
+        if header is not None:
+            header = {**header, "watermark": watermark, "latest_trading_date": bar_trading_date(watermark, clock)}
+    return BarWindow(data, watermark, complete, header, stop < len(bars))
 
 
 def extend_series(

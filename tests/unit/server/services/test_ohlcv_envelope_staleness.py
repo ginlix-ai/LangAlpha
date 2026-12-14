@@ -860,16 +860,19 @@ class TestUsOvernight:
         assert settled(aapl, datetime(2026, 12, 11, 22, 0, tzinfo=ET)) is True
 
     def test_windows_are_read_by_trading_date(self):
-        from src.server.services.cache._ohlcv_envelope import bars_from, window_covers
+        from src.server.services.cache._ohlcv_envelope import bars_in_window, window_covers
 
         clock = clock_for("AAPL")
         bars = [{"time": t} for t in (
             self._ms(2026, 12, 7, 15, 59), self._ms(2026, 12, 7, 19, 59),
-            self._ms(2026, 12, 7, 21, 0), self._ms(2026, 12, 8, 3, 59), self._ms(2026, 12, 8, 9, 30),
+            self._ms(2026, 12, 7, 21, 0), self._ms(2026, 12, 8, 3, 59),
+            self._ms(2026, 12, 8, 4, 0), self._ms(2026, 12, 8, 9, 30),
         )]
-        assert bars_from(bars, "2026-12-08", clock) == bars[2:]
-        assert bars_from(bars, "2026-12-07", clock) == bars
-        assert bars_from(bars, "2026-12-09", clock) == []
+        assert bars_in_window(bars, "2026-12-08", None, clock).data == bars[2:]
+        assert bars_in_window(bars, "2026-12-07", None, clock).data == bars
+        assert bars_in_window(bars, "2026-12-09", None, clock).data == []
+        assert bars_in_window(bars, None, "2026-12-07", clock).data == bars[:2]
+        assert bars_in_window(bars, "2026-12-08", "2026-12-08", clock).data == bars[2:]
         env = {"window": {"from": None, "default": True}, "bars": bars[2:]}
         assert window_covers(env, "2026-12-08", clock) is True
         assert window_covers(env, "2026-12-07", clock) is False

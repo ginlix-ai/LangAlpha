@@ -7,6 +7,7 @@ extends the stored series instead of narrowing it.
 """
 
 import datetime as dt
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,6 +19,7 @@ from tests.unit.server.services.test_series_cache_core import _DAY_MS, _DAYS, _C
 _US = clock_for("AAPL", False)
 
 _daily_svc = core._daily_svc
+_intraday_night = core._intraday_night
 
 
 @pytest.fixture
@@ -368,3 +370,143 @@ class TestExtendSeries:
 
         assert len(merged) == 5
         assert window == {"from": None, "default": True}
+
+
+# At 03:00 UTC Tuesday the live-key floor is Monday. Hong Kong is trading
+# Tuesday, as is New York through its Monday evening overnight session.
+_MONDAY = "2026-12-07"
+_TUESDAY = "2026-12-08"
+
+
+def _overnight_bars():
+    return core._night_bars() + [_bar(int(core._MON_NIGHT.timestamp() * 1000), 102)]
+
+
+@pytest.fixture(params=["daily", "intraday"])
+def _live_series(request, monkeypatch):
+    if request.param == "daily":
+        core._freeze_night(monkeypatch)
+        svc, cache = request.getfixturevalue("_daily_svc")
+        symbol = "0700.HK"
+        clock = clock_for(symbol)
+        bars = [
+            _bar(clock.trading_day_start_ms(day), 100 + i)
+            for i, day in enumerate((_MONDAY, _TUESDAY))
+        ]
+        return svc, cache, svc.get_stock_daily, symbol, bars
+    svc, cache = request.getfixturevalue("_intraday_night")
+    return svc, cache, svc.get_stock_intraday, "AAPL", _overnight_bars()
+
+
+@pytest.mark.asyncio
+async def test_bounded_metadata_is_independent_of_the_stored_tail(_live_series, monkeypatch):
+    svc, cache, read, symbol, bars = _live_series
+    answers = []
+    for series in (bars[:-1], bars):
+        cache.store.clear()
+
+        fetch = AsyncMock(return_value=core._fetch(series, "langalpha-data", None))
+        monkeypatch.setattr(svc, "_fetch_chain", fetch)
+        result = await read(symbol, from_date=_MONDAY, to_date=_MONDAY)
+        assert result.data == bars[:-1]
+        answers.append((result.watermark, result.header["latest_trading_date"], result.complete))
+    assert answers[0] == answers[1] == (bars[-2]["time"], _MONDAY, True)
+
+
+@pytest.mark.asyncio
+async def test_empty_bounded_window_has_no_tail(_live_series, monkeypatch):
+    svc, cache, read, symbol, bars = _live_series
+    for series in ([], bars[-1:]):
+        cache.store.clear()
+        fetch = AsyncMock(return_value=core._fetch(series, "langalpha-data", None))
+        monkeypatch.setattr(svc, "_fetch_chain", fetch)
+        result = await read(symbol, to_date=_MONDAY, live=False)
+        assert not result.error and result.data == []
+        assert result.watermark == result.header["watermark"] == 0
+        assert result.header["latest_trading_date"] is None
+        assert not result.complete
+        assert result.end_trimmed == bool(series)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hit", [False, True])
+async def test_live_window_ends_on_the_requested_trade_date(_live_series, monkeypatch, hit):
+    svc, cache, read, symbol, bars = _live_series
+
+    monkeypatch.setattr(svc, "_fetch_chain", AsyncMock(return_value=core._fetch(bars, "langalpha-data", None)))
+    if hit:
+        assert (await read(symbol)).data == bars
+    result = await read(symbol, from_date=_MONDAY, to_date=_MONDAY)
+    assert result.cached is hit
+    assert result.data == bars[:-1]
+    assert result.watermark == result.header["watermark"] == bars[-2]["time"]
+    assert result.header["latest_trading_date"] == _MONDAY
+    assert result.complete
+    stored = cache.store[result.cache_key]
+    assert stored["records"] == bars
+    assert stored["header"]["watermark"] == bars[-1]["time"]
+    assert stored["header"]["latest_trading_date"] == _TUESDAY
+    today = await read(symbol, from_date=_MONDAY, to_date=_TUESDAY)
+    assert today.cached and today.data == bars and not today.complete
+    assert (await read(symbol, from_date=_MONDAY)).data == bars
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hit", [False, True])
+async def test_batch_ends_on_the_requested_trade_date(_intraday_night, monkeypatch, hit):
+    svc, _ = _intraday_night
+    bars = _overnight_bars()
+
+    monkeypatch.setattr(svc, "_fetch_chain", AsyncMock(return_value=core._fetch(bars, "langalpha-data", None)))
+    if hit:
+        await svc.get_stock_intraday("AAPL")
+    data, errors, stats = await svc.get_batch_stocks(["AAPL"], to_date=_MONDAY)
+    assert not errors and stats["cache_hits"] == int(hit)
+    assert data["AAPL"] == bars[:-1]
+
+
+@pytest.mark.asyncio
+async def test_bounded_fill_on_another_basis_serves_only_the_requested_days(_intraday_night, monkeypatch):
+    svc, cache = _intraday_night
+    held = _overnight_bars()
+    key = svc._build_key("AAPL", "1min", None, None, False)
+    await svc._store_fill(
+        key, "AAPL", "1min", False, held, core._basis("acme"), False,
+        phase="overnight", base_ttl=90, window={"from": _MONDAY, "default": False},
+    )
+
+    async def fetch(*args):
+        return core._fetch([_bar(held[0]["time"], 50)], "acme", core._stated("raw", tier="realtime"))
+
+    monkeypatch.setattr(svc, "_fetch_chain", fetch)
+    monkeypatch.setattr(svc, "_fetch_from", fetch)
+    result = await svc.get_stock_intraday("AAPL", from_date="2026-12-04", to_date=_MONDAY)
+    assert not result.cached and not result.error
+    assert cache.store[key]["records"] == held
+    assert result.header["price_treatment"] == "split_adjusted"
+    assert result.data == held[:-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [False, True])
+async def test_failed_repair_still_bounds_the_cached_answer(_intraday_night, monkeypatch, batch):
+    from src.server.services.cache._ohlcv_envelope import mark_hole
+
+    svc, cache = _intraday_night
+    bars = _overnight_bars()
+    key = svc._build_key("AAPL", "1min", None, None, False)
+    await svc._store_fill(
+        key, "AAPL", "1min", False, bars, core._basis("langalpha-data"), False,
+        phase="overnight", base_ttl=90, window={"from": None, "default": True},
+    )
+    cache.store[key]["refetch"] = list(mark_hole(None, bars[1]["time"], bars[2]["time"]))
+    repair = AsyncMock(side_effect=RuntimeError("unavailable"))
+    monkeypatch.setattr(svc, "_fetch_and_store", repair)
+    if batch:
+        data, errors, _ = await svc.get_batch_stocks(["AAPL"], to_date=_MONDAY)
+        assert not errors and data["AAPL"] == bars[:-1]
+    else:
+        result = await svc.get_stock_intraday("AAPL", to_date=_MONDAY)
+        assert result.cached and result.data == bars[:-1]
+        assert result.watermark == bars[-2]["time"]
+    repair.assert_awaited_once()

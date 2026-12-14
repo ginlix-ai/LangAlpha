@@ -24,7 +24,7 @@ from src.data_client.instrument_clock import clock_for
 from src.server.services.cache._ohlcv_envelope import (
     _is_stale_date,
     _needs_refresh,
-    bars_from,
+    bars_in_window,
     hole_due,
     is_watermark_stale,
     window_covers,
@@ -201,6 +201,7 @@ class IntradayFetchResult:
     # the wire Series header without a second cache read.
     header: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+    end_trimmed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -375,8 +376,6 @@ class IntradayCacheService(_SeriesCacheCore):
                             envelope = fresh
                             clock = fresh_clock
                             bars = fresh["bars"]
-                            watermark = fresh.get("watermark")
-                            complete = fresh.get("complete", False)
                             refreshed = True
                     if not refreshed:
                         logger.info(
@@ -403,19 +402,24 @@ class IntradayCacheService(_SeriesCacheCore):
                     envelope = None
 
             if envelope is not None:
+                window = bars_in_window(
+                    bars, from_date, to_date, clock,
+                    header=envelope.get("header"), complete=envelope.get("complete", False),
+                )
                 return IntradayFetchResult(
                     symbol=normalized,
                     interval=interval,
-                    data=bars_from(bars, from_date, clock),
+                    data=window.data,
+                    watermark=window.watermark,
+                    complete=window.complete,
+                    header=window.header,
+                    end_trimmed=window.end_trimmed,
                     cached=True,
                     ttl_remaining=ttl_remaining,
                     background_refresh_triggered=bg_triggered,
                     cache_key=cache_key,
-                    watermark=watermark,
-                    complete=complete,
                     market_phase=phase,
                     truncated=envelope.get("truncated"),
-                    header=envelope.get("header"),
                 )
 
         # --- Cache miss: full fetch (pinned publisher first) ---
@@ -433,19 +437,24 @@ class IntradayCacheService(_SeriesCacheCore):
                 normalized, interval, len(data), new_envelope["header"]["publisher"],
                 first_t, last_t, cache_key,
             )
+            window = bars_in_window(
+                data, from_date, to_date, clock,
+                header=new_envelope.get("header"), complete=new_envelope.get("complete", False),
+            )
             return IntradayFetchResult(
                 symbol=normalized,
                 interval=interval,
-                data=bars_from(data, from_date, clock),
+                data=window.data,
+                watermark=window.watermark,
+                complete=window.complete,
+                header=window.header,
+                end_trimmed=window.end_trimmed,
                 cached=False,
                 ttl_remaining=new_envelope["stored_ttl"],
                 background_refresh_triggered=False,
                 cache_key=cache_key,
-                watermark=new_envelope["header"]["watermark"],
-                complete=new_envelope["complete"],
                 market_phase=phase,
                 truncated=truncated,
-                header=new_envelope["header"],
             )
 
         except Exception as e:
@@ -455,12 +464,20 @@ class IntradayCacheService(_SeriesCacheCore):
                 warm_key, kept, kept_clock = warm
                 logger.warning("Cache %s %s: whole fetch for a hole failed (%s); serving the cached series", normalized, interval, e)
                 await self._note_repair(warm_key)
+                window = bars_in_window(
+                    kept["bars"], from_date, to_date, kept_clock,
+                    header=kept.get("header"), complete=kept.get("complete", False),
+                )
                 return IntradayFetchResult(
                     symbol=normalized, interval=interval,
-                    data=bars_from(kept["bars"], from_date, kept_clock), cached=True,
+                    data=window.data,
+                    watermark=window.watermark,
+                    complete=window.complete,
+                    header=window.header,
+                    end_trimmed=window.end_trimmed,
+                    cached=True,
                     ttl_remaining=None, background_refresh_triggered=False, cache_key=warm_key,
-                    watermark=kept.get("watermark"), complete=kept.get("complete", False),
-                    market_phase=phase, truncated=kept.get("truncated"), header=kept.get("header"),
+                    market_phase=phase, truncated=kept.get("truncated"),
                 )
             logger.error(f"Failed to fetch intraday data for {symbol}: {e}")
             return IntradayFetchResult(
@@ -567,7 +584,7 @@ class IntradayCacheService(_SeriesCacheCore):
                     warm[sym] = (key, envelope, clock)
                     cache_misses.append(sym)
                     return
-                results[normalized] = bars_from(envelope["bars"], from_date, clock)
+                results[normalized] = bars_in_window(envelope["bars"], from_date, to_date, clock).data
                 resolved_keys[sym] = key
                 cache_hits += 1
                 # Historical windows never background-delta-refresh: the delta
@@ -597,14 +614,14 @@ class IntradayCacheService(_SeriesCacheCore):
                             key, normalized, interval, from_date, to_date, is_index, user_id,
                             phase=phase, clock=clock, base_ttl=base_ttl,
                         )
-                        results[normalized] = bars_from(data, from_date, clock)
+                        results[normalized] = bars_in_window(data, from_date, to_date, clock).data
 
                     except Exception as e:
                         if sym in warm:
                             warm_key, kept, kept_clock = warm[sym]
                             logger.warning("Whole fetch for a hole in %s failed (%s); serving the cached series", sym, e)
                             await self._note_repair(warm_key)
-                            results[normalized] = bars_from(kept["bars"], from_date, kept_clock)
+                            results[normalized] = bars_in_window(kept["bars"], from_date, to_date, kept_clock).data
                             return
                         logger.error(f"Failed to fetch {sym}: {e}")
                         errors[sym.lstrip("^").upper()] = str(e)
