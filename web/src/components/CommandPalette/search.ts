@@ -25,7 +25,9 @@ export function findItems(items: readonly PaletteItem[], words: readonly string[
   const phrase = words.join(' ');
   const short = phrase.length < 3 && !CJK.test(phrase);
   return items
-    .flatMap((item, index) => {
+    .flatMap((item, index): { item: PaletteItem; rank: number; index: number }[] => {
+      const byCode = foundByCode(item, words);
+      if (byCode) return [{ ...byCode, index }];
       const rank = matchRank(item.title, words, item.keywords);
       if (rank === null || (short && rank > 1)) return [];
       return [{ item: { ...item, spans: matchSpans(item.title, words) }, rank, index }];
@@ -33,6 +35,37 @@ export function findItems(items: readonly PaletteItem[], words: readonly string[
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .slice(0, cap)
     .map(({ item, rank }) => ({ item, rank }));
+}
+
+/**
+ * How well one word typed names a row's code: 0 for the whole code, 1 for
+ * its start, from three characters on (fewer start too many). Null for a
+ * row without one, a query of more words, or a miss.
+ */
+function codeRank(code: string | undefined, words: readonly string[]): number | null {
+  if (!code || words.length !== 1) return null;
+  const word = words[0];
+  const folded = code.toLowerCase();
+  if (folded === word) return 0;
+  // A placeholder (`thread-4821`) is found whole only: every untitled
+  // thread's starts the same.
+  if (PLACEHOLDER.test(folded)) return null;
+  return word.length >= 3 && folded.startsWith(word) ? 1 : null;
+}
+
+const PLACEHOLDER = /^thread-\d+$/;
+
+/**
+ * An item found by its code rather than its title (a thread's handle typed
+ * whole or by its start), with the code as its lead, since the title holds
+ * no word typed. Null when the title matches as well or better.
+ */
+function foundByCode(item: PaletteItem, words: readonly string[]): Hit | null {
+  const coded = codeRank(item.code, words);
+  if (coded === null) return null;
+  const titled = matchRank(item.title, words, item.keywords);
+  if (titled !== null && titled <= coded) return null;
+  return { item: { ...item, lead: item.code, spans: undefined }, rank: coded };
 }
 
 /**
@@ -58,10 +91,11 @@ export function mergeThreads(
   for (const item of server) {
     if (shown.has(item.id)) continue;
     shown.add(item.id);
-    // Ranked as a title the words lead would be, so a found thread named by
-    // the query can still be the top hit; one the server matched some other
-    // way (a word split differently) ranks last.
-    merged.push({ item, rank: matchRank(item.title, words) ?? 3 });
+    // Ranked as a title the words lead would be, or as its handle, so a
+    // found thread named by the query can still be the top hit (the server
+    // matches a handle typed whole or by its start); one it matched some
+    // other way (a word split differently) ranks last.
+    merged.push(foundByCode(item, words) ?? { item, rank: matchRank(item.title, words) ?? 3 });
   }
   return { hits: merged.slice(0, cap), more: merged.length > cap };
 }
@@ -151,7 +185,8 @@ export function arrangeSearch(found: Found, more: Readonly<Record<SearchKind, bo
 export function narrowAnswer(answer: SearchResponse, words: readonly string[]): SearchResponse {
   return {
     threads: answer.threads
-      .filter((hit) => matchesAllWords(hit.title, words))
+      // A thread the server found by its handle stays while the handle does.
+      .filter((hit) => matchesAllWords(hit.title, words) || codeRank(hit.handle ?? undefined, words) !== null)
       .map((hit) => ({ ...hit, match: matchSpans(hit.title, words) })),
     turns: answer.turns
       .filter((hit) => matchesAllWords(hit.snippet, words))

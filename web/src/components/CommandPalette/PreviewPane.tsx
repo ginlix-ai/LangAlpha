@@ -1,11 +1,13 @@
 import { Suspense, lazy, useCallback, useMemo, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
+import { answererName } from '@/lib/bots';
 import { flattenInline } from '@/lib/plainLine';
 import { matchSpans } from '@/lib/textMatch';
 import { packKind } from './packKinds';
 import { Highlighted } from './PaletteRow';
 import { useShown, type TurnBodyProps } from './turnBody';
 import { useSearchPreview } from './useServerSearch';
+import { threadWhere } from './rows';
 import { useNames } from './useVerbs';
 import type { PackPreviewTarget, PreviewTarget } from './types';
 import { withCopy } from '@/i18n';
@@ -107,7 +109,9 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
       </div>
     );
   }
-  const agent = names.isHome(preview.workspace_id) ? t('agents.chiefOfStaff') : t('agents.analyst');
+  // A bot's conversation lives in Home, but its replies are the bot's (as `turnRow` says).
+  const agent = answererName(target.conversationOf && names.botName?.(target.conversationOf), names.isHome(preview.workspace_id), t);
+  const place = threadWhere(target.conversationOf, preview.workspace_id, preview.workspace_name, { ...names, t });
   const sides = [
     { side: 'user', kicker: t('palette.you'), text: preview.user_text },
     { side: 'agent', kicker: agent, text: preview.answer_text },
@@ -117,7 +121,7 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
       <div className="command-palette-pane-head">
         <div className="command-palette-pane-title">{preview.title || t('palette.untitledThread')}</div>
         <div className="command-palette-pane-meta">
-          {[names.workspaceName(preview.workspace_id, preview.workspace_name), names.when(preview.turn_at)].filter(Boolean).join(' · ')}
+          {[place, names.when(preview.turn_at)].filter(Boolean).join(' · ')}
         </div>
       </div>
       {sides.map(({ side: which, kicker, text }) => (

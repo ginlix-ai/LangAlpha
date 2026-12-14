@@ -2,6 +2,7 @@ import { matchPath, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { threadDetailQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { isValidUuid } from '@/pages/ChatAgent/utils/uuid';
+import { isThreadHandle } from '@/pages/ChatAgent/utils/threadHandleShape';
 
 interface ChatRouteState {
   workspaceId?: string;
@@ -26,7 +27,10 @@ export function useChatRoute(): {
 
   const threadMatch = matchPath('/chat/t/:threadId/:taskId', location.pathname)
     || matchPath('/chat/t/:threadId', location.pathname);
-  const threadId = threadMatch?.params.threadId || null;
+  // A thread named by its handle is no thread yet: the chat's route shows it
+  // under its id at once (ThreadHandleRoute), and the sidebar follows then.
+  const threadParam = threadMatch?.params.threadId || null;
+  const threadId = threadParam && !isThreadHandle(threadParam) ? threadParam : null;
 
   const wsMatch = !threadMatch ? matchPath('/chat/:workspaceId', location.pathname) : null;
   const urlWorkspaceId = wsMatch && isValidUuid(wsMatch.params.workspaceId) ? wsMatch.params.workspaceId! : null;

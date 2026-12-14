@@ -42,11 +42,24 @@ export function toolCallLayoutPatch(next: ToolCallLayout): Partial<UserPreferenc
   return otherPreferencePatch(TOOL_CALL_LAYOUT_KEY, next);
 }
 
+/** A bot's chat: its words in bubbles, one live bubble while a turn runs,
+ *  then a small line under the turn that opens its work. Read off the
+ *  thread, not a preference. */
+export interface BotChatDisplay {
+  /** The bot talks in the messages it sends (`send_message`), so one is
+   *  drawn from its first word. */
+  sendsMessages: boolean;
+}
+
 export interface TranscriptDisplay {
   turnDisplay: TurnDisplay;
   streamingMode: StreamingMode;
   /** Optional so a host that predates it (and its fixtures) reads as 'rows'. */
   toolCallLayout?: ToolCallLayout;
+  /** Set for a bot's own conversation and nothing else. Its host clears it
+   *  again for a subagent's tab opened inside it (`SubagentLane`), so no
+   *  component asks which lane it is in. Absent reads as a thread. */
+  bot?: BotChatDisplay | null;
 }
 
 export const DEFAULT_TRANSCRIPT_DISPLAY: TranscriptDisplay = { turnDisplay: 'lean', streamingMode: 'token', toolCallLayout: 'status' };
@@ -57,4 +70,11 @@ export const TranscriptDisplayContext = createContext<TranscriptDisplay>(DEFAULT
 
 export function useTranscriptDisplay(): TranscriptDisplay {
   return useContext(TranscriptDisplayContext);
+}
+
+/** Whether this transcript is a bot's chat (`bot`), and one whose bot talks
+ *  in the messages it sends (`conversation`). Both false for any other. */
+export function useBotChatMode(): { bot: boolean; conversation: boolean } {
+  const { bot } = useContext(TranscriptDisplayContext);
+  return { bot: !!bot, conversation: !!bot?.sendsMessages };
 }

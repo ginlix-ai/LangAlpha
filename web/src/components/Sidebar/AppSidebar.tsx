@@ -7,6 +7,7 @@ import { useDesktopNavItems } from '../nav/useNavItems';
 import { cn } from '@/lib/utils';
 import NavigationPanel from '@/pages/ChatAgent/components/NavigationPanel';
 import NavDisplayOptions from '@/pages/ChatAgent/components/NavDisplayOptions';
+import { useBotsLead } from '@/pages/ChatAgent/components/bots/useBotsLead';
 import { useNavTreeProps } from '@/pages/ChatAgent/hooks/useNavTreeProps';
 import type { NavWorkspace } from '@/pages/ChatAgent/hooks/useNavigationData';
 import AccountMenu from './AccountMenu';
@@ -125,11 +126,12 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
     onNewThread: openWorkspaceHome,
   });
 
-  const openGallery = useCallback(() => navigate('/chat'), [navigate]);
   const palette = useCommandPalette();
 
-  // Same create flow as the gallery, without leaving the current page first.
-  const openCreateWorkspace = useOpenCreateWorkspace();
+  // With bots on, the Bots section and the Workspaces header scroll with the
+  // workspace tree as one list, as the phone's drawer has them: every bot and
+  // every workspace stays reachable however many there are of either.
+  const lead = useBotsLead(LEAD_HEADER, currentThreadId);
 
   return (
     <aside
@@ -184,33 +186,10 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
         })}
       </nav>
 
-      <div className="sidebar-section-header">
-        <button className="sidebar-section-title" onClick={openGallery}>
-          {t('sidebar.workspaces')}
-        </button>
-        <div className="sidebar-section-actions">
-          <button
-            className="nav-panel-dismiss-btn sidebar-section-action-btn"
-            onClick={() => openCreateWorkspace?.()}
-            aria-label={t('workspace.newWorkspace')}
-            title={t('workspace.newWorkspace')}
-          >
-            <Plus className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-          </button>
-          <NavDisplayOptions />
-          <button
-            className="nav-panel-dismiss-btn sidebar-section-action-btn"
-            onClick={openGallery}
-            aria-label={t('sidebar.workspaceGallery')}
-            title={t('sidebar.workspaceGallery')}
-          >
-            <LayoutGrid className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-          </button>
-        </div>
-      </div>
+      {!lead && <WorkspacesHeader />}
 
       <div className="sidebar-tree">
-        <NavigationPanel {...navTreeProps} />
+        <NavigationPanel {...navTreeProps} lead={lead} />
       </div>
 
       <GettingStartedGate />
@@ -237,5 +216,45 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
     </aside>
   );
 }
+
+/** The Workspaces header: its title opens the gallery, beside a new
+ *  workspace, the tree's display options and the gallery again. `sticky`
+ *  keeps it at the foot of the tree's scroll, which it leads with bots on. */
+function WorkspacesHeader({ sticky = false }: { sticky?: boolean }) {
+  const navigate = useNavigate();
+  const { t } = useTranslation();
+  // Same create flow as the gallery, without leaving the current page first.
+  const openCreateWorkspace = useOpenCreateWorkspace();
+  const openGallery = () => navigate('/chat');
+  return (
+    <div className={cn('sidebar-section-header', sticky && 'is-sticky-foot')}>
+      <button className="sidebar-section-title" onClick={openGallery}>
+        {t('sidebar.workspaces')}
+      </button>
+      <div className="sidebar-section-actions">
+        <button
+          className="nav-panel-dismiss-btn sidebar-section-action-btn"
+          onClick={() => openCreateWorkspace?.()}
+          aria-label={t('workspace.newWorkspace')}
+          title={t('workspace.newWorkspace')}
+        >
+          <Plus className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+        </button>
+        <NavDisplayOptions />
+        <button
+          className="nav-panel-dismiss-btn sidebar-section-action-btn"
+          onClick={openGallery}
+          aria-label={t('sidebar.workspaceGallery')}
+          title={t('sidebar.workspaceGallery')}
+        >
+          <LayoutGrid className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// One element, so the lead it heads keeps its identity across renders.
+const LEAD_HEADER = <WorkspacesHeader sticky />;
 
 export default AppSidebar;

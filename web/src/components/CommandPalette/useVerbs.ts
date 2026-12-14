@@ -5,6 +5,7 @@ import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { useChatRoute } from '@/components/Sidebar/useChatRoute';
 import { toast } from '@/components/ui/use-toast';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
+import { botsQuery } from '@/hooks/useBots';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
@@ -31,6 +32,8 @@ export function useNames(): Names {
   const now = useNow();
   const label = useWorkspaceLabel();
   const { byId, home } = useWorkspaces();
+  // The bots the app already holds: the palette never asks for them itself.
+  const { data: bots } = useQuery({ ...botsQuery, enabled: false });
   return {
     workspaceName: (id, given = '') => {
       const ws = byId.get(id);
@@ -38,6 +41,7 @@ export function useNames(): Names {
     },
     isHome: (id) => (byId.has(id) ? isHomeWorkspace(byId.get(id)) : id === home?.workspace_id),
     when: (iso) => relativeTime(iso, locale, now),
+    botName: (botId) => bots?.find((bot) => bot.bot_id === botId)?.name,
   };
 }
 

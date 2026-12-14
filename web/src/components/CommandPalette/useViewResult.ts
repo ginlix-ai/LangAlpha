@@ -281,6 +281,6 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
     words,
     loadMore: pages?.loadMore ?? null,
     // A file has no preview; a thread's own search shows its latest exchange until a row is picked.
-    preview: !pages || view === 'files' ? null : { fallback: place?.kind === 'thread' ? { kind: 'thread', threadId: place.threadId } : undefined },
+    preview: !pages || view === 'files' ? null : { fallback: place?.kind === 'thread' ? { kind: 'thread', threadId: place.threadId, conversationOf: place.conversationOf } : undefined },
   };
 }

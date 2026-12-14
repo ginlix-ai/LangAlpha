@@ -10,6 +10,7 @@
  * optimistic inserts.
  */
 import type { QueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
 import type { Thread } from '@/types/api';
 import {
   patchNavThreadsRows,
@@ -53,6 +54,11 @@ function withTotal<TRow>(page: ThreadListPage<TRow>, delta: number): ThreadListP
   return { ...page, total: Math.max(0, page.total + delta) };
 }
 
+/** Whether a cache key may hold thread rows: anything under `threads`. */
+export function isThreadRowsKey(key: readonly unknown[]): boolean {
+  return key[0] === queryKeys.threads.all[0];
+}
+
 /**
  * Map one cache entry's rows, whatever shape it holds. Returns `undefined`
  * when the entry carries no thread rows (detail/status/liveness entries) or
@@ -63,7 +69,7 @@ export function mapThreadCacheEntry<TRow = Thread>(
   mapRows: ThreadRowMapper<TRow>,
   { headOnly = false }: MapThreadRowsOptions = {},
 ): unknown | undefined {
-  if (!data || typeof data !== 'object') return undefined;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
 
   const infinite = data as InfiniteThreadList<TRow>;
   if (Array.isArray(infinite.pages)) {
@@ -125,7 +131,7 @@ export function patchThreadRows<TRow = Thread>(
 ): ThreadCacheSnapshot {
   const { skipKey, ...mapOptions } = options;
   const cache: ThreadCacheSnapshot['cache'] = [];
-  for (const [key, data] of queryClient.getQueriesData({ queryKey })) {
+  for (const [key, data] of queryClient.getQueriesData<unknown>({ queryKey })) {
     if (skipKey?.(key)) continue;
     const next = mapThreadCacheEntry(data, mapRows, mapOptions);
     if (next === undefined) continue;

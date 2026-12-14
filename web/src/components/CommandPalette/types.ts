@@ -12,10 +12,12 @@ export type BaseKind = 'files' | 'threads' | 'turns' | 'workspaces' | 'actions';
 /** A base kind, or one a pack adds through `virtual:packs/paletteKinds` and `virtual:packs/palette`. */
 export type Kind = BaseKind | (string & {});
 
-/** A workspace or a thread the search keeps to (Tab on its row). */
+/** A workspace or a thread the search keeps to (Tab on its row). A thread
+ *  that is a bot's conversation names that bot in `conversationOf`, as every
+ *  thread target does (`conversationOf` in rows). */
 export type Place =
   | { kind: 'workspace'; workspaceId: string; name: string }
-  | { kind: 'thread'; threadId: string; workspaceId: string; title: string };
+  | { kind: 'thread'; threadId: string; workspaceId: string; title: string; conversationOf?: string };
 
 /** One kind alone, by its prefix or opened from its group (a drill-in). */
 export interface KindLens {
@@ -80,6 +82,11 @@ export interface PaletteItem {
   title: string;
   /** More text the row is found by but never shows: aliases, a description, a section. */
   keywords?: string;
+  /**
+   * A code the row is also found by, whole or by its start (a thread's
+   * handle, `nvda-margins-4821`). A row found by it alone shows it as its lead.
+   */
+  code?: string;
   /** Spans of `title` the query matched, bolded. */
   spans?: [number, number][];
   /** Set in the data face before the title (a ticker's symbol). */
@@ -115,9 +122,9 @@ export interface PaletteGroup {
 
 export type PreviewTarget =
   /** The turn a conversation match is in. */
-  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent' }
+  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; conversationOf?: string }
   /** A thread's latest exchange. */
-  | { kind: 'thread'; threadId: string }
+  | { kind: 'thread'; threadId: string; conversationOf?: string }
   /** What a row of a pack's kind shows, drawn by that kind. */
   | PackPreviewTarget;
 

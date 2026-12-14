@@ -7,6 +7,7 @@
  * one edit.
  */
 import { api } from '@/api/client';
+import type { ThreadBotRole } from '@/types/api';
 
 /** `[start, end)` offsets into the string they arrive with. */
 export type MatchRange = [number, number];
@@ -28,6 +29,11 @@ export interface SearchThreadHit {
   has_title: boolean;
   /** Spans of `title` the query matched. */
   match: MatchRange[];
+  /** The thread's handle, where the server sends it. */
+  handle?: string | null;
+  /** The bot the thread belongs to, as the thread lists say it; absent from an older server. */
+  bot_id?: string | null;
+  bot_role?: ThreadBotRole | null;
 }
 
 export interface SearchTurnHit {
@@ -47,6 +53,9 @@ export interface SearchTurnHit {
   is_pinned: boolean;
   /** The turn's thread has a title of its own; `thread_title` is otherwise its first message. */
   has_title: boolean;
+  /** The turn's thread's bot, as on a thread hit. */
+  bot_id?: string | null;
+  bot_role?: ThreadBotRole | null;
 }
 
 export interface SearchFileHit {

@@ -32,8 +32,8 @@ import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThr
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
 import { applyCommandProgressFrame } from '@/lib/jobProgress/events';
-import { dropThreadFromViews, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
-import { isArchivedThreadsKey, patchThreadRows } from '@/lib/threadRowActions';
+import { dropThreadFromViews, patchThreadHandle, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
+import { isArchivedThreadsKey, isThreadRowsKey, patchThreadRows } from '@/lib/threadRowActions';
 import {
   applySharedWorkspaceEvent,
   isCachedSharedWorkspace,
@@ -232,6 +232,9 @@ function scheduleInvalidate(workspaceId?: string | null): void {
       refetchCacheOnlyLists(qc, queryKeys.threads.byWorkspace(ws));
     }
     void qc.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
+    // A run starting may be work a bot just handed off, which its bot's list
+    // (keyed by bot, not workspace) shows. Only the lists on screen refetch.
+    void qc.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
     // A wait starting or ending moves the whole automations family: the chat
     // notice, the list and the run feed. Any other turn may be a scheduled
     // run, which the feed shows and stops polling for once a second page is
@@ -338,6 +341,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     workspace_id?: string | null;
     run_id?: string | null;
     title?: string | null;
+    /** The thread's handle, on a title event that drew or replaced one. */
+    handle?: string | null;
     pinned?: boolean | null;
     subagents_allowed?: boolean | null;
     reasoning_effort?: string | null;
@@ -397,6 +402,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         // not overwrite a manual rename that already landed in the cache.
         patchThreadTitle(qc, evt.thread_id, evt.title, evt.updated_at ?? undefined);
       }
+      // A handle drawn with the title, or real words replacing a placeholder.
+      if (qc && evt.thread_id && evt.handle) patchThreadHandle(qc, evt.thread_id, evt.handle);
       return;
     }
     // Pin hint: pin state lives only in list rows (the snapshot frame has no
@@ -603,19 +610,20 @@ function readArtifactEvent(raw: Record<string, unknown>): ArtifactCommentEvent |
 }
 
 /** Seed the store from every thread-list response (rows carry lifecycle
- * fields) — cold caches first, then each future success via subscription. */
+ * fields) — cold caches first, then each future success via subscription.
+ * The bots' conversations count: their rows seed each bot's run state in the
+ * sidebar. */
 function attachCacheSeeding(qc: QueryClient): void {
   const seedFromData = (data: unknown): void => {
     const rows = threadRowsOf(data);
     if (rows.length) seedFromListRows(rows);
   };
-  for (const [, data] of qc.getQueriesData({ queryKey: queryKeys.threads.all })) {
+  for (const [, data] of qc.getQueriesData<unknown>({ queryKey: queryKeys.threads.all })) {
     seedFromData(data);
   }
   client.unsubscribeCache = qc.getQueryCache().subscribe((event) => {
     if (event.type !== 'updated' || event.action?.type !== 'success') return;
-    const key = event.query.queryKey;
-    if (!Array.isArray(key) || key[0] !== 'threads') return;
+    if (!isThreadRowsKey(event.query.queryKey)) return;
     seedFromData(event.query.state.data);
   });
 }
