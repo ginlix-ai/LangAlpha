@@ -4,7 +4,7 @@ const { test } = require('node:test')
 const { acceptsFinder, controller, trustedOrigin } = require('../src/finder')
 
 const origin = 'https://api.example.com'
-const config = { isSaas: true, pairingOrigin: origin }
+const config = { isSaas: true, appOrigin: 'https://app.example.com', pairingOrigin: origin }
 const computer = 'computer'
 const account = 'owner'
 const fingerprint = 'key'
@@ -17,7 +17,11 @@ function fixture(binding = null) {
   let observe
   const calls = []
   const files = controller({
-    remote: { status: () => status, onStatus: fn => { observe = fn } }, config, confirm: async () => allowed,
+    remote: { status: () => status, onStatus: fn => { observe = fn } }, config,
+    async confirm(win, api) {
+      assert.equal(api, config.pairingOrigin)
+      return allowed
+    },
     async run(op, input) {
       calls.push(op)
       if (!online) throw Error('host unavailable')
@@ -57,6 +61,19 @@ test('a web page cannot enable Finder without native confirmation, even on this 
   f.refuse()
   assert.equal(await f.connect(), null)
   assert.ok(!f.calls.includes('connect'))
+})
+
+test('a hosted page using relative API paths binds Finder to the configured pairing API', async () => {
+  const f = fixture()
+  const page = { origin: config.appOrigin }
+  assert.deepEqual(await f.ask('account', page), { state: 'off', fingerprint })
+  await f.ask('authorize', { ...page, computer })
+  const binding = await f.ask('connect', { ...page, ...lease })
+  assert.equal(binding.state, 'on')
+  assert.equal(binding.origin, config.pairingOrigin)
+  assert.equal((await f.ask('refresh', page)).state, 'on')
+  assert.equal(await f.ask('connect', { ...lease, origin: config.appOrigin + '.evil' }), null)
+  assert.equal((await f.ask('disconnect', page)).state, 'off')
 })
 
 test('a cancelled second authorization retires the abandoned approval', async () => {
