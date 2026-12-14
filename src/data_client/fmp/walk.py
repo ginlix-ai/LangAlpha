@@ -31,8 +31,7 @@ TREASURY_TIMEOUT_S = 100
 # days in earlier measurements. A read asks a decade first and takes the span
 # that answer held as its window (a span inside it is answered whole), or 91
 # days when it held nothing. The window cap counts requests; four years with
-# no row is where the series begins. LangAlpha Data's FMP vendor walks the same
-# windows with the same caps, so both serve the same rows.
+# no row ends only an unbounded search. A dated read can cross gaps.
 INDICATOR_PROBE_DAYS = 3653
 INDICATOR_WINDOW_DAYS = 91
 INDICATOR_MAX_WINDOWS = 64
@@ -194,7 +193,7 @@ async def read_range(
 
 
 async def read_indicator(
-    request: Callable[..., Awaitable[Any]], name: str, limit: int, end: date
+    request: Callable[..., Awaitable[Any]], name: str, limit: int, end: date, start: date | None = None
 ) -> Union[Walk, Dict]:
     """The newest ``limit`` observations of an indicator, newest first.
 
@@ -204,7 +203,8 @@ async def read_indicator(
     :class:`Walk`, ``truncated`` when the window cap ended it first. An answer
     that is not a list is FMP's refusal and is returned as it came.
     """
-    if limit <= 0:
+    floor = start or date.min
+    if limit <= 0 or floor > end:
         return Walk()
     found: Dict[str, Dict] = {}
 
@@ -230,7 +230,7 @@ async def read_indicator(
             found.setdefault(row["date"], row)
         return inside
 
-    probe_lo = end - timedelta(days=INDICATOR_PROBE_DAYS - 1)
+    probe_lo = end - timedelta(days=min((end - floor).days, INDICATOR_PROBE_DAYS - 1))
     probe = await read(probe_lo, end)
     if not isinstance(probe, list):
         return probe
@@ -241,26 +241,34 @@ async def read_indicator(
         # series whose newest row sits just before ``end`` would teach a span
         # too short for the empty run to end it before the window cap.
         span = max((end - oldest).days + 1, INDICATOR_WINDOW_DAYS)
-        cursor, empty_days = oldest - timedelta(days=1), 0
+        cursor, empty_days = oldest, 0
     else:
         span = INDICATOR_WINDOW_DAYS
-        cursor, empty_days = end - timedelta(days=span), span
+        cursor = end - timedelta(days=min((end - floor).days, span - 1))
+        empty_days = span
     per_window = max(len(held), 1)
     walked = 1
-    while walked < INDICATOR_MAX_WINDOWS and empty_days < INDICATOR_MAX_EMPTY_DAYS and len(found) < limit:
+
+    def enough() -> bool:
+        return len(found) >= limit or (start is None and empty_days >= INDICATOR_MAX_EMPTY_DAYS)
+
+    # cursor is the first date already covered, exclusive for the next read.
+    while cursor > floor and walked < INDICATOR_MAX_WINDOWS and not enough():
         wanted = -(-(limit - len(found)) // per_window)
         spans = []
         for _ in range(min(wanted, INDICATOR_MAX_BATCH, INDICATOR_MAX_WINDOWS - walked)):
-            lo = cursor - timedelta(days=span - 1)
-            spans.append((lo, cursor))
-            cursor = lo - timedelta(days=1)
+            lo = cursor - timedelta(days=min(span, (cursor - floor).days))
+            spans.append((lo, cursor - timedelta(days=1)))
+            cursor = lo
+            if cursor == floor:
+                break
         walked += len(spans)
         answers = await asyncio.gather(*(read(lo, hi) for lo, hi in spans), return_exceptions=True)
         # Newest first, in window order rather than completion order: a
         # window older than the rows already in hand, or past the empty run
         # that ends the series, is not needed, and neither is its failure.
         for (lo, hi), answer in zip(spans, answers):
-            if len(found) >= limit or empty_days >= INDICATOR_MAX_EMPTY_DAYS:
+            if enough():
                 break
             if isinstance(answer, BaseException):
                 raise answer
@@ -269,11 +277,9 @@ async def read_indicator(
             empty_days = 0 if keep(lo, hi, answer) else empty_days + span
     rows = sorted(found.values(), key=lambda row: row["date"], reverse=True)
     out = Walk(rows[:limit])
-    out.truncated = (
-        walked >= INDICATOR_MAX_WINDOWS
-        and empty_days < INDICATOR_MAX_EMPTY_DAYS
-        and len(found) < limit
-    )
+    if cursor > floor and not enough():
+        out.truncated = True
+        out.next_to_date = (cursor - timedelta(days=1)).isoformat()
     return out
 
 

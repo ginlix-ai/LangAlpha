@@ -211,6 +211,49 @@ class TestEconomicIndicatorWindowWalk:
         return [q for q in quarters if q <= newest]
 
     @pytest.mark.asyncio
+    async def test_monthly_limit_is_not_the_start_of_history(self, monkeypatch):
+        from datetime import date
+        from plugins.langalpha_market_data import macro_mcp_server as macro
+        import src.data_client.fmp.fmp_client as fmp_client
+
+        monkeypatch.setattr(fmp_client, "_today_utc", lambda: date(2026, 10, 19))
+        months = [date(y, m, 1) for y in range(1990, 2027) for m in range(1, 13)]
+        _, client = self._client(lambda lo, hi: [
+            {"date": d.isoformat(), "value": 1} for d in months if lo <= d <= hi
+        ])
+        monkeypatch.setattr(macro, "get_fmp_client", AsyncMock(return_value=client))
+        try:
+            result = await macro.get_economic_indicator("CPI", limit=200)
+            assert result["data"][-1]["date"] == "2010-03-01"
+            assert result["limit_reached"] and "truncated" not in result
+            older = await macro.get_economic_indicator(
+                "CPI", from_date="2000-01-01", to_date="2010-02-28", limit=200
+            )
+            assert older["count"] == 122 and older["data"][-1]["date"] == "2000-01-01"
+            assert "truncated" not in older and "limit_reached" not in older
+            bad = await macro.get_economic_indicator(
+                "CPI", from_date="2010-02-01", to_date="2010-01-01"
+            )
+            assert bad["error"] == "invalid_argument"
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
+    async def test_indicator_reaching_start_on_last_window_is_complete(self, monkeypatch):
+        from src.data_client.fmp import walk
+
+        monkeypatch.setattr(walk, "INDICATOR_MAX_WINDOWS", 2)
+        get_mock, client = self._client(lambda lo, hi: [{"date": hi.isoformat(), "value": 1}])
+        try:
+            rows = await client.get_economic_indicators(
+                "CPI", limit=10, from_date="2020-01-01", to_date="2020-01-15"
+            )
+            assert not rows.truncated and get_mock.await_count == 2
+            assert all(c.kwargs["params"]["from"] == "2020-01-01" for c in get_mock.await_args_list)
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
     async def test_the_window_is_the_span_the_first_answer_held(self, monkeypatch):
         from datetime import date
 

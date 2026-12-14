@@ -934,10 +934,13 @@ class FMPClient:
     # Macro & Economic Data
     # =====================================================================
 
-    async def get_economic_indicators(self, name: str, limit: int = 50) -> List[Dict]:
-        """The newest ``limit`` observations of an indicator, newest first, read
-        back from today in UTC (:func:`walk.read_indicator`)."""
-        return await walk.read_indicator(self._make_request, name, limit, _today_utc())
+    async def get_economic_indicators(
+        self, name: str, limit: int = 50, *, from_date: str | None = None, to_date: str | None = None
+    ) -> List[Dict]:
+        """Newest observations within inclusive bounds, ending today in UTC by default."""
+        start = date.fromisoformat(from_date) if from_date else None
+        end = date.fromisoformat(to_date) if to_date else _today_utc()
+        return await walk.read_indicator(self._make_request, name, limit, end, start)
 
     async def _range(
         self, endpoint: str, from_date: str, to_date: str, **walk_kwargs: Any
