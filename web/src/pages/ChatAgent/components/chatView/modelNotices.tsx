@@ -10,7 +10,6 @@ import type { SignInGap } from '@/hooks/useLapsedSignIn';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { CLAUDE_CODE_CHOICE_URL } from '@/lib/claudeCode';
 import { subagentsDefaultPatch } from '@/lib/subagentsDefault';
-import { useComposerModelLabel } from './useComposerModelLabel';
 
 /* The composer notices that hold state, a write or the router, drawn in a
    notice's popover and, for a warning, at the top of the model picker
@@ -48,19 +47,12 @@ export function HeldDefaultNotice(): React.ReactElement {
   );
 }
 
-/* The offer that follows a pick: this thread now runs on a model other than
-   the account default, and the user may want every new thread to. Accepting
-   goes through the shared default change, which may first ask about the
-   threads on the old default. A pick made while that question is open starts
-   a new offer: the question is about the model picked before, so confirming it
-   would make that one the default while the thread runs another. */
-export function DefaultModelOfferNotice({ model }: { model: string }): React.ReactElement {
-  return <DefaultModelOffer key={model} model={model} />;
-}
-
-function DefaultModelOffer({ model }: { model: string }): React.ReactElement {
+/** Accepting may first ask which threads should move off the old default. */
+export function DefaultModelOfferNotice({ model, label }: {
+  model: string;
+  label: (model: string) => string;
+}): React.ReactElement {
   const { t } = useTranslation();
-  const label = useComposerModelLabel();
   const { question, saving, request } = useDefaultModelChange(label);
   // The question replaces the button that asked it, so focus moves into the
   // question and, on cancel, back onto the button rather than the page body.
@@ -77,7 +69,7 @@ function DefaultModelOffer({ model }: { model: string }): React.ReactElement {
         disabled={saving}
         autoFocus={asked}
       >
-        {t('chat.threadModel.makeDefault', { model: label(model) })}
+        {t('chat.threadModel.makeDefault')}
       </NoticeAction>
     </NoticeBody>
   );

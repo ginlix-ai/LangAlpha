@@ -148,10 +148,6 @@ export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: 
 export interface FallbackSuggestion {
   fromModel: string;
   toModel: string;
-  /** Who paid for `toModel`'s call (`billing_type`), where the server said. */
-  paidBy?: string;
-  /** The provider that call went through, which names a sign-in's plan. */
-  provider?: string;
 }
 
 

@@ -1440,9 +1440,10 @@
       "offline": "Not running",
       "private": "Private · only the owner can open it"
     },
-    "modelTroubleSuggestion": "{{from}} is having trouble, so this answer came from {{to}}.",
-    "switchToModel": "Switch to {{model}}",
-    "switchToModelPaid": "Switch to {{model}} ({{payer}})",
+    "modelTroubleTitle": "{{from}} couldn’t respond",
+    "modelFallbackAnswer": "{{to}} answered instead.",
+    "switchModel": "Switch model",
+    "switchModelPayer": "{{payer}} will be used if you switch.",
     "threadSubagents": {
       "offerOff": "Subagents are off in this thread. Your default has them on.",
       "offerOn": "Subagents are on in this thread. Your default has them off.",
@@ -1455,10 +1456,11 @@
       "lapsed": "Your {{account}} sign-in has expired. Reconnect it to use {{model}}.",
       "notConnected": "Your {{account}} plan isn't connected. Connect it to use {{model}}, or pick another model.",
       "connect": "Connect",
-      "offer": "This thread uses {{model}}. New threads start on {{defaultModel}}.",
+      "offer": "Use {{model}} as your default?",
+      "currentDefault": "Your current default is {{defaultModel}}.",
       "handoff": "OpenAI compacted part of this thread into a summary only its models can read. The previous model is writing it out for {{model}}, so your next message may take a little longer to start.",
       "brief": "Handing this thread's context to {{model}} so it can pick up where it left off. Your next message may take a little longer to start.",
-      "makeDefault": "Make {{model}} my default"
+      "makeDefault": "Make default"
     },
     "backgroundTasksRunning": "Background tasks are still running",
     "taskReportBackPending": "Waiting for subagent results to report back",

@@ -1,7 +1,13 @@
 import { Bot, HardDriveDownload, Shrink, Terminal } from 'lucide-react';
 import type { ChipContext, FileMention, QuoteContext, SlashCommand } from './chat-input.types';
+import type { ComposerNotice } from './chat-input.notices';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { TWEEN } from '@/lib/motion';
+
+/** The popover and its control announce the full message. */
+export function noticeLabel({ title, text }: ComposerNotice): string {
+  return title ? `${title}\n${text}` : text;
+}
 
 /** Return the appropriate icon for a slash command. */
 export function getSlashCommandIcon(cmd: SlashCommand, className: string) {

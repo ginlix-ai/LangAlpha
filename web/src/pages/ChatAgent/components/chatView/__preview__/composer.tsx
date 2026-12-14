@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
-import i18n, { initI18n } from '@/i18n';
+import i18n, { initI18n, loadCopy } from '@/i18n';
 import { switchLocale } from '@/lib/locale';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import '@/index.css';
@@ -14,14 +14,16 @@ import type { ModelTuning } from '@/components/ui/chat-input.modelTuning';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { modelGroups } from '@/lib/modelGroups';
 import type { Payer } from '@/lib/modelPayer';
+import { queryKeys } from '@/lib/queryKeys';
 import { resolveEffort } from '@/lib/modelTuning';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
 import {
-  NoticeAction, NoticeBody, type ComposerNotice, type ComposerNotices,
+  NoticeBody, type ComposerNotice, type ComposerNotices,
 } from '@/components/ui/chat-input.notices';
 import type { TokenUsage } from '@/pages/ChatAgent/session/tokenUsage';
 import type { DueSummary } from '../../../hooks/useNextSummaryHint';
-import { DefaultModelOfferNotice, LapsedSignInNotice, SubagentsOfferNotice } from '../modelNotices';
+import { useDefaultOfferNotice, useFallbackNotice, useNoticeLabels } from '../useComposerNotices';
+import { LapsedSignInNotice, SubagentsOfferNotice } from '../modelNotices';
 
 /**
  * Dev-only harness for the notices a thread host says on its composer's
@@ -68,6 +70,9 @@ const USAGE: TokenUsage = {
 type Scenario = {
   id: string;
   label: string;
+  selectedModel?: string;
+  fallbackTo?: string;
+  offerDefault?: boolean;
   model?: (t: ReturnType<typeof useTranslation>['t']) => ComposerNotice;
   subagents?: (t: ReturnType<typeof useTranslation>['t']) => ComposerNotice;
   summary?: DueSummary['reason'];
@@ -78,10 +83,7 @@ type Scenario = {
 
 const log = (what: string) => () => console.info('[composer-preview]', what);
 
-/** A fallback's switch, drawn as `useComposerNotices` draws it. */
-const fallbackSwitch = (action: string) => (
-  <NoticeBody><NoticeAction onClick={log('switch')} closes>{action}</NoticeAction></NoticeBody>
-);
+const DEFAULT_MODEL = 'claude-sonnet-5';
 
 const SCENARIOS: Scenario[] = [
   {
@@ -113,23 +115,15 @@ const SCENARIOS: Scenario[] = [
   },
   {
     id: 'fallback',
-    label: 'A fallback answered: switch',
-    model: (t) => {
-      const text = t('chat.modelTroubleSuggestion', { from: 'GPT-5.5', to: 'Claude Sonnet 5' });
-      return { key: 'fallback:x', tone: 'warning', text, content: fallbackSwitch(t('chat.switchToModel', { model: 'Claude Sonnet 5' })) };
-    },
+    selectedModel: 'claude-sonnet-5-5',
+    label: 'A fallback answered on credits',
+    fallbackTo: 'deepseek-flash',
   },
   {
     id: 'offer',
+    selectedModel: 'deepseek-flash',
     label: 'Make this model the default: an offer, no mark',
-    model: (t) => {
-      const text = t('chat.threadModel.offer', { model: 'GPT-5.5', defaultModel: 'Claude Sonnet 5' });
-      return {
-        key: 'offer:gpt-5.5', tone: 'offer', text,
-        content: <DefaultModelOfferNotice model="gpt-5.5" />,
-        onDismiss: log('offer dismissed'), onExpire: log('offer expired'),
-      };
-    },
+    offerDefault: true,
   },
   {
     id: 'subagents',
@@ -165,6 +159,7 @@ const FIVE = ['low', 'medium', 'high', 'xhigh', 'max'];
 const NO_EFFORTS: string[] = [];
 const SIX = ['none', ...FIVE];
 const MODELS: Record<string, ModelMetadataEntry> = {
+  [DEFAULT_MODEL]: { display_name: 'Claude Sonnet 5', provider: 'anthropic' },
   'claude-sonnet-5-5': {
     display_name: 'Claude Sonnet 5.5', provider: 'anthropic', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
     task_cost: tc({ low: 0.71, medium: 1, high: 1.83, xhigh: 4.16, max: 11.3 }), pricing: { input: 2, output: 10 },
@@ -214,7 +209,7 @@ const PAYERS: Record<string, Payer> = {
   'claude-sonnet-5-5': 'credits', 'claude-opus-5-5': 'credits', 'claude-haiku-5-5': 'credits', 'claude-fable-5-2': 'credits',
   'claude-opus-5-5-oauth': 'subscription:claude-oauth',
   'gpt-6.2-sol-oauth': 'subscription:codex-oauth', 'gpt-6-luna-oauth': 'subscription:codex-oauth',
-  'deepseek-flash': 'own_key', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
+  'deepseek-flash': 'credits', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
   'nousresearch/hermes-5-405b-instruct-2026-10-preview': 'own_key',
 };
 const GROUPS = modelGroups({
@@ -230,10 +225,28 @@ const GROUPS = modelGroups({
 });
 const FAVORITES = ['claude-sonnet-5-5', 'claude-opus-5-5', 'gpt-6.2-sol-oauth', 'claude-haiku-5-5', 'deepseek-flash', 'glm-5.3', 'qwen-coder-next', 'nousresearch/hermes-5-405b-instruct-2026-10-preview', 'claude-fable-5-2', 'claude-opus-5-5-oauth'];
 
+const CATALOG = { metadata: MODELS, payers: PAYERS, isLoading: false, unread: false };
+const dismissOffer = log('offer dismissed');
+const expireOffer = log('offer expired');
+const clearFallbackSuggestion = log('fallback cleared');
+const pickModel = async () => true;
+
+function usePreviewModelNotice(model: string, { fallbackTo, offerDefault }: Pick<Scenario, 'fallbackTo' | 'offerDefault'>) {
+  const labels = useNoticeLabels(CATALOG);
+  const fallback = useFallbackNotice({
+    threadId: THREAD, model, labels, pickModel,
+    chat: fallbackTo ? { fallbackSuggestion: { fromModel: model, toModel: fallbackTo }, isLoading: false, clearFallbackSuggestion } : null,
+  });
+  const offer = useDefaultOfferNotice(THREAD, {
+    offer: offerDefault ? { model, defaultModel: DEFAULT_MODEL } : null,
+    dismissOffer, expireOffer,
+  }, labels);
+  return fallback ?? offer;
+}
+
 /** The model pill alone in a composer-shaped box, its picker opened on load,
  *  with the composer's own rules for what a pick does to the tuning. */
 function PickerComposer({ picker }: { picker: NonNullable<Scenario['picker']> }): React.ReactElement {
-  const { t } = useTranslation();
   const [model, setModel] = useState(picker.model);
   const [effort, setEffort] = useState<string | null>(picker.effort ?? null);
   const [fast, setFast] = useState<boolean | null>(picker.fast ?? null);
@@ -249,11 +262,7 @@ function PickerComposer({ picker }: { picker: NonNullable<Scenario['picker']> })
     fastMode: fast ?? false,
     onFastModeChange: setFast,
   }), [shown, defaultEffort, fast]);
-  const notice = useMemo<ComposerNotice | null>(() => {
-    if (!picker.warning) return null;
-    const text = t('chat.modelTroubleSuggestion', { from: 'Claude Sonnet 5.5', to: 'GPT-6.2 Sol' });
-    return { key: 'fallback:preview', tone: 'warning', text, content: fallbackSwitch(t('chat.switchToModel', { model: 'GPT-6.2 Sol' })) };
-  }, [picker.warning, t]);
+  const notice = usePreviewModelNotice(model, { fallbackTo: picker.warning ? 'gpt-6.2-sol-oauth' : undefined });
   useEffect(() => {
     const frame = requestAnimationFrame(() => box?.querySelector<HTMLButtonElement>('[data-pill="model"]')?.click());
     return () => cancelAnimationFrame(frame);
@@ -292,17 +301,19 @@ function Composer({ scenario }: { scenario: Scenario }): React.ReactElement {
   const { t } = useTranslation();
   const [skipped, setSkipped] = useState(false);
   const [subagentsOn, setSubagentsOn] = useState(false);
+  const model = scenario.selectedModel ?? 'gpt-5.5';
+  const modelNotice = usePreviewModelNotice(model, scenario);
   const notices = useMemo<ComposerNotices>(() => ({
-    model: scenario.model?.(t) ?? null,
+    model: modelNotice ?? scenario.model?.(t) ?? null,
     subagents: scenario.subagents?.(t) ?? null,
     summary: scenario.summary
       ? { reason: scenario.summary, skipped, keepFullContext: skipped, toggleSkip: () => setSkipped((s) => !s) }
       : null,
-  }), [scenario, t, skipped]);
+  }), [scenario, t, skipped, modelNotice]);
   return (
     <ChatInput
       onSend={log('send')}
-      model="gpt-5.5"
+      model={model}
       onPickModel={log('pick')}
       subagentsAllowed={subagentsOn}
       onToggleSubagents={setSubagentsOn}
@@ -351,6 +362,11 @@ function Stage(): React.ReactElement {
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 
+queryClient.setQueryData(queryKeys.models.all, { model_metadata: MODELS });
+queryClient.setQueryData(queryKeys.user.preferences(), {
+  model_preference: { preferred_model: DEFAULT_MODEL, default_model_scope: 'ask' },
+});
+
 function Preview(): React.ReactElement {
   const { setTheme } = useTheme();
   useEffect(() => setTheme(knobs.theme), [setTheme]);
@@ -367,6 +383,7 @@ function Preview(): React.ReactElement {
 
 void initI18n()
   .then(() => switchLocale(i18n, knobs.locale))
+  .then(() => loadCopy(['settings']))
   .then(() =>
     createRoot(document.getElementById('root')!).render(
       <StrictMode>

@@ -27,22 +27,24 @@ export function useSlotDefaultModels(): Record<ModelSlot, string | null> {
 }
 
 /**
- * The model every composer and thread starts on: the account's Default slot,
- * or the deployment's while the user's plan does not cover the saved one. A
- * downgrade leaves the paid model saved, and the server refuses a turn that
- * would run it on the platform's key.
- *
- * `null` until the catalog and the plan's answer load, and on a platform where
- * either did not come, since without both an off-plan model reads as on plan;
- * a send naming none runs what the server resolves.
+ * Changing the default replaces the saved slot. Starting a thread uses
+ * the effective model, which may differ after a downgrade or policy change.
+ * Until the catalog and plan are known, leave that choice to the server.
  */
-export function useDefaultModel(): string | null {
+export function useAccountDefaultModels() {
   const saved = useSlotDefaultModels().default;
   const { offPlanModels, systemDefaults, platform, rawApiResponse, isLoading, validModelNames, metadata } = useAllModels();
   const { policy } = useAccount();
-  if (saved === null || isLoading || (isPlatformMode && !(platform && rawApiResponse))) return null;
+  if (saved === null || isLoading || (isPlatformMode && !(platform && rawApiResponse))) {
+    return { saved, effective: null };
+  }
   const onPlan = offPlanModels.has(saved) ? systemDefaults?.default_model ?? null : saved;
   // One a rule refuses is not what a turn runs: the server takes the first
   // model the allow-list names that the user can reach.
-  return allowedDefault(policy, onPlan, (m) => validModelNames.has(m), metadata, systemDefaults?.default_model ?? null);
+  const effective = allowedDefault(policy, onPlan, (m) => validModelNames.has(m), metadata, systemDefaults?.default_model ?? null);
+  return { saved, effective };
+}
+
+export function useDefaultModel(): string | null {
+  return useAccountDefaultModels().effective;
 }

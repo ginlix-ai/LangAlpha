@@ -242,7 +242,7 @@ describe('useChatMessages — model retry/fallback resilience', () => {
     await releaseHungSend(hang, send);
   });
 
-  it("carries who pays for the fallback model to the status and the suggestion", async () => {
+  it("keeps the past payer on the status only, since switching uses current connections", async () => {
     const hang = mockHangingStreamWith([
       { event: 'model_fallback', agent: 'main', from_model: 'model-alpha', to_model: 'model-beta', to_paid_by: 'platform' },
     ]);
@@ -250,7 +250,7 @@ describe('useChatMessages — model retry/fallback resilience', () => {
     const { send } = await startHungSend(result);
 
     await waitFor(() => expect(result.current.modelStatus).toMatchObject({ kind: 'fallback', paidBy: 'platform' }));
-    expect(result.current.fallbackSuggestion).toMatchObject({ toModel: 'model-beta', paidBy: 'platform' });
+    expect(result.current.fallbackSuggestion).toEqual({ fromModel: 'model-alpha', toModel: 'model-beta' });
 
     await releaseHungSend(hang, send);
   });
