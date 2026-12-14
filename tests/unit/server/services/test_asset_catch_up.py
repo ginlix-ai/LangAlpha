@@ -708,13 +708,13 @@ class TestTheSyncLinkAndStamp(_Base):
 
     KEY = ("ws-a", "sandbox-abc")
 
-    async def _run(self, manager, *, synced, later=True, attach_key=None, **kwargs):
+    async def _run(self, manager, *, synced, linked=True, later=True, attach_key=None, **kwargs):
         kwargs.setdefault("owed", object())
         session = SimpleNamespace(sandbox=MagicMock(), skills_signature="old")
         sync = AsyncMock(return_value=synced)
         with (
             patch.object(manager, "_sync_sandbox_assets", sync),
-            patch.object(manager, "_reconcile_skills", AsyncMock(return_value=True)) as links,
+            patch.object(manager, "_reconcile_skills", AsyncMock(return_value=linked)) as links,
         ):
             finished = await manager._sync_and_link(
                 _current_binding(),
@@ -739,6 +739,29 @@ class TestTheSyncLinkAndStamp(_Base):
         assert seen.session.skills_signature == "new"
         assert "ws-a" not in manager._machine("comp-1").sync_owed
         seen.links.assert_not_awaited()
+
+    @pytest.mark.parametrize("later", [True, False])
+    async def test_failed_workspace_links_stay_owed_after_a_successful_upload(self, later):
+        manager = _make_manager()
+        records = manager._machine("comp-1").sync_owed
+        records["ws-a"] = owed = object()
+
+        failed = await self._run(
+            manager, synced=SimpleNamespace(), linked=False, later=later,
+            link_source="warm_mcp_changed", owed=owed,
+        )
+
+        assert failed.finished is False
+        assert failed.session.skills_signature == "new"
+        assert records["ws-a"] is owed
+        assert manager._sync_owed("comp-1", "ws-a")
+
+        records["ws-a"] = retry = object()
+        finished = await self._run(
+            manager, synced=SimpleNamespace(), later=later, link_source="warm_retry", owed=retry
+        )
+        assert finished.finished is True
+        assert "ws-a" not in records
 
     async def test_a_sync_that_ran_to_its_end_leaves_one_taken_on_since_owed(self):
         """The later one may be for connectors resolved after this one began."""
@@ -1162,7 +1185,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
             "mark": _catch_up._no_mark,
         }
 
-    async def test_a_warm_session_with_only_its_connectors_changed_lays_no_links(self):
+    async def test_a_warm_connector_change_relinks_before_tools_run(self):
         manager = _make_manager()
         session = _turn_session()
         session.skills_signature = "new"
@@ -1170,7 +1193,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         seen = await self._phase2(manager, session, lazy=False, mcp=object())
 
         assert seen.returned_ahead
-        assert seen.unit.await_args.kwargs["link_source"] is None
+        assert seen.unit.await_args.kwargs["link_source"] == "warm_mcp_changed"
 
     async def test_a_sync_this_worker_did_not_see_finish_is_handed_over_again(self):
         """Nothing the acquire compares changed: the connectors' version was
@@ -1183,7 +1206,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         seen = await self._phase2(manager, session, lazy=False)
 
         assert seen.returned_ahead
-        assert seen.unit.await_args.kwargs["link_source"] is None
+        assert seen.unit.await_args.kwargs["link_source"] == "warm_retry"
 
     async def test_a_sync_still_queued_from_an_earlier_turn_is_not_handed_over_twice(self):
         manager = _make_manager()

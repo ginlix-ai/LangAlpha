@@ -91,7 +91,6 @@ async def _resume_as(role: str, model: str):
         ]:
             stack.enter_context(patch(f"{AGENT_RUN}.{target}", value))
         for target, value in [
-            ("src.server.services.user_skills.skills_delivery_signature", MagicMock(return_value="skills")),
             ("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", AsyncMock(return_value=None)),
             ("src.server.services.thread_agent.AgentInputs.read", AsyncMock(return_value=MagicMock(build_kwargs=dict))),
             ("src.packs.finance.pack.order_ledger_for_turn", MagicMock()),

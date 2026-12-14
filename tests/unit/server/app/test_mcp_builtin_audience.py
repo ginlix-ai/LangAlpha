@@ -42,6 +42,11 @@ def deployment(monkeypatch):
     from src.server import runtime
 
     state = SimpleNamespace(held=frozenset({"reader"}), asked=[])
+    monkeypatch.setattr("harness.config.plugins.skill_needs", dict)
+    monkeypatch.setattr(
+        "src.server.database.account_disables.list_account_disables",
+        AsyncMock(return_value=AccountDisables(frozenset(), frozenset())),
+    )
     # The owner's features as no account read answers them: no skill is
     # withheld for a feature here.
     monkeypatch.setattr(
@@ -155,9 +160,9 @@ async def test_the_subagent_connector_list_leaves_it_out(deployment):
             "src.server.database.mcp_oauth.list_connections", new=AsyncMock(return_value=[])
         ),
     ):
-        admitted, _ = await context._connectors(USER, runtime.agent_config)
+        admitted = (await context._connectors(USER, runtime.agent_config)).entries
         deployment.held = frozenset()
-        withheld, _ = await context._connectors(USER, runtime.agent_config)
+        withheld = (await context._connectors(USER, runtime.agent_config)).entries
 
     assert [c.name for c in admitted] == ["market", "pictures"]
     assert [c.name for c in withheld] == ["market"]
@@ -179,12 +184,22 @@ async def test_a_computer_is_not_given_the_skills_of_its_bundle(deployment):
     assert "picture-search" in await withheld("shared-0000")
 
 
+@pytest.fixture(params=["connected", "discovery_failed"])
+def management_worker(deployment, request):
+    """The account inventory must agree across workers with different discovery results."""
+    if request.param == "connected":
+        yield deployment
+    else:
+        with patch("harness.core.mcp_registry.get_global_registry", return_value=SimpleNamespace(connectors={})):
+            yield deployment
+
+
 def _bundle(name: str):
     return SimpleNamespace(package=name, manifest={"name": name}, namespace={}, path=None)
 
 
 @pytest.mark.asyncio
-async def test_the_plugin_cards_leave_it_and_its_skills_out(deployment):
+async def test_the_plugin_cards_leave_it_and_its_skills_out(management_worker):
     from src.server.app.plugins import list_plugins_endpoint
     from src.server.models.plugin import PluginComponentRef
 
@@ -202,7 +217,7 @@ async def test_the_plugin_cards_leave_it_and_its_skills_out(deployment):
         patch(
             "src.server.app.plugins.list_account_disables",
             new=AsyncMock(return_value=AccountDisables(frozenset(), frozenset())),
-        ),
+        ) as switches,
         patch(
             "src.server.services.plugins.bundled.bundles",
             return_value=[_bundle("data"), _bundle("imagery")],
@@ -214,7 +229,21 @@ async def test_the_plugin_cards_leave_it_and_its_skills_out(deployment):
         ),
     ):
         admitted = await list_plugins_endpoint(USER)
-        deployment.held = frozenset()
+        switches.return_value = AccountDisables(frozenset(), frozenset({"imagery"}))
+        broken = _bundle("imagery")
+        broken.readable = False
+        with patch(
+            "src.server.services.plugins.bundled.enforcement_owners",
+            return_value=ComponentOwners(
+                servers={"pictures": "imagery"}, skills={"picture-search": "imagery"},
+                unreadable=frozenset({"imagery"}),
+            ),
+        ), patch("src.server.services.plugins.bundled.bundles", return_value=[_bundle("data"), broken]), patch.dict(
+            cards, {"imagery": [ref("skill", "picture-search")]}
+        ):
+            degraded = await list_plugins_endpoint(USER)
+        switches.return_value = AccountDisables(frozenset(), frozenset())
+        management_worker.held = frozenset()
         withheld = await list_plugins_endpoint(USER)
 
     def shown(response):
@@ -224,6 +253,11 @@ async def test_the_plugin_cards_leave_it_and_its_skills_out(deployment):
         "data": [("mcp", "market"), ("skill", "pictures")],
         "imagery": [("mcp", "pictures"), ("skill", "picture-search")],
     }
+    assert shown(degraded) == {
+        "data": [("mcp", "market"), ("skill", "pictures")],
+        "imagery": [],
+    }
+    assert not next(p for p in degraded.plugins if p.name == "imagery").enabled
     # A skill that shares the server's name is another thing, and stays.
     assert shown(withheld) == {"data": [("mcp", "market"), ("skill", "pictures")]}
 
@@ -236,7 +270,7 @@ def _skills():
 
 
 @pytest.mark.asyncio
-async def test_the_skills_listing_leaves_its_skills_out(deployment):
+async def test_the_skills_listing_leaves_its_skills_out(management_worker):
     from src.server.app import skills as skills_api
 
     with (
@@ -248,9 +282,16 @@ async def test_the_skills_listing_leaves_its_skills_out(deployment):
         patch("src.server.app.skills.get_skill_command_overrides", new=AsyncMock(return_value={})),
         patch(
             "src.server.app.skills._bundle_state",
-            new=AsyncMock(return_value=skills_api._BundleState(owners={}, disabled=frozenset())),
+            new=AsyncMock(return_value=skills_api._BundleState(
+                owners={}, disables=AccountDisables(frozenset(), frozenset())
+            )),
         ),
         patch("src.server.app.skills.list_enabled_user_skills", new=AsyncMock(return_value=[])),
+        patch("src.server.app.skills.list_user_skills", new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.database.user_skills.workspace_skill_switches",
+            new=AsyncMock(return_value=(set(), {"pictures"})),
+        ),
     ):
         async def names(user_id):
             listing = await skills_api.get_skills(
@@ -258,9 +299,22 @@ async def test_the_skills_listing_leaves_its_skills_out(deployment):
             )
             return [s.name for s in listing["skills"]]
 
+        with patch(
+            "src.server.services.plugins.bundled.enforcement_owners",
+            return_value=ComponentOwners(
+                servers={"pictures": "imagery"}, skills={"picture-search": "imagery"},
+                unreadable=frozenset({"imagery"}),
+            ),
+        ):
+            off = AccountDisables(frozenset(), frozenset({"imagery"}))
+            degraded = await skills_api._offered_platform_skills(USER, off)
+            assert [entry["name"] for entry in degraded] == ["notes"]
+
+        workspace = await skills_api._assemble_skills(USER, True, "ws-1")
+        assert [s.name for s in workspace["skills"]] == ["notes"]
         admitted = await names(USER)
         anonymous = await names(None)
-        deployment.held = frozenset()
+        management_worker.held = frozenset()
         withheld = await names(USER)
 
     assert admitted == ["picture-search", "notes"]
@@ -269,12 +323,12 @@ async def test_the_skills_listing_leaves_its_skills_out(deployment):
 
 
 @pytest.mark.asyncio
-async def test_its_skills_page_answers_as_for_no_skill(deployment, tmp_path):
+async def test_its_skills_page_answers_as_for_no_skill(management_worker, tmp_path):
     from src.server.app import skills as skills_api
 
-    def registry(disabled_skills):
+    def registry(disabled_skills, withheld):
         known = {"picture-search": SimpleNamespace(hidden=False)}
-        return {k: v for k, v in known.items() if k not in disabled_skills}
+        return {k: v for k, v in known.items() if k not in disabled_skills | withheld}
 
     (tmp_path / "SKILL.md").write_text("---\nname: picture-search\n---\n")
     with (
@@ -288,7 +342,7 @@ async def test_its_skills_page_answers_as_for_no_skill(deployment, tmp_path):
         patch("src.server.app.skills.resolve_skill_dir", return_value=tmp_path),
     ):
         folder = await skills_api._skill_folder(USER, "picture-search", None)
-        deployment.held = frozenset()
+        management_worker.held = frozenset()
         with pytest.raises(HTTPException) as withheld:
             await skills_api._skill_folder(USER, "picture-search", None)
         with pytest.raises(HTTPException) as unknown:
@@ -309,14 +363,26 @@ async def test_the_subagent_skill_list_leaves_its_skills_out(deployment):
         "notes": SimpleNamespace(hidden=False),
     }
     with (
-        patch("src.server.services.features.effective_flags_for_user", new=AsyncMock(return_value={})),
-        patch("src.server.database.user_skills.list_user_skills", new=AsyncMock(return_value=[])),
         patch("harness.agent.middleware.skills.get_skill_registry", return_value=registry),
         patch("harness.agent.middleware.skills.subagent_withheld_skills", return_value=frozenset()),
+        patch("src.server.services.account.policy_for", AsyncMock(return_value=SimpleNamespace(allows=lambda _: True))),
+        patch("src.server.database.mcp_servers.list_catalog_servers", AsyncMock(return_value=[])),
+        patch("src.server.database.mcp_oauth.list_connections", AsyncMock(return_value=[])),
+        patch("src.server.services.mcp_config.account_disabled_builtins", AsyncMock(return_value=frozenset())) as off,
     ):
-        admitted = await context._skill_names(USER)
+        from src.server import runtime
+
+        connectors = await context._connectors(USER, runtime.agent_config)
+        admitted = await context._skill_names(USER, {}, [], connectors.access)
+        # A second worker failed discovery. It validates the same saved preference.
+        with patch("harness.core.mcp_registry.get_global_registry", return_value=SimpleNamespace(connectors={})):
+            assert await context._skill_names(USER, {}, [], connectors.access) == admitted
+        off.assert_awaited_once_with(USER)
+        assert deployment.asked == [USER]
         deployment.held = frozenset()
-        withheld = await context._skill_names(USER)
+        connectors = await context._connectors(USER, runtime.agent_config)
+        withheld = await context._skill_names(USER, {}, [], connectors.access)
+        assert deployment.asked == [USER, USER]
 
     assert admitted == {"picture-search", "notes"}
     assert withheld == {"notes"}

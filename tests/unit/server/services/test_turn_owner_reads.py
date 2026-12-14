@@ -52,13 +52,11 @@ async def test_the_inputs_bind_the_owners_connectors_and_carry_both_accounts():
 @pytest.mark.asyncio
 async def test_the_skills_are_the_owners_and_the_flags_the_senders():
     from src.server.services.llm.config import load_user_context
+    from src.server.services.user_skills import EMPTY_USER_SKILL_BUNDLE
 
     config = SimpleNamespace()
-    bundle = SimpleNamespace(
-        skills=(), disabled_builtins=frozenset(), dir=None, workspace_dir=None, command_overrides={}
-    )
     flags = AsyncMock(return_value={})
-    skills = AsyncMock(return_value=bundle)
+    skills = AsyncMock(return_value=EMPTY_USER_SKILL_BUNDLE)
     owner_flags = AsyncMock(return_value={})
     with (
         patch("src.server.services.llm.config.effective_flags_for_user", flags),

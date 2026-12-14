@@ -4225,14 +4225,17 @@ class TestWarmSkillChange(_Base):
         assert session.skills_signature == "before"
 
     @pytest.mark.asyncio
-    async def test_an_mcp_only_change_does_not_reconcile_skills(self):
+    async def test_an_mcp_change_relinks_workspace_skills_without_changing_shared_signature(self):
         manager = _make_manager()
         session = _make_session()
 
         upload, reconcile = await self._warm_sync(manager, session, mcp_changed=True)
 
         upload.assert_awaited_once()
-        reconcile.assert_not_awaited()
+        reconcile.assert_awaited_once_with(
+            "ws-a", "user-1", session.sandbox, source="warm_mcp_changed", attach_key=None
+        )
+        assert session.skills_signature == "before"
 
 
 # ---------------------------------------------------------------------------

@@ -233,6 +233,28 @@ class TestWorkspaceTierMaterialisation:
         assert result["linked"] == ["pdf"]
         assert set(_entries(tiers.ws)) == {"pdf"}
 
+    def test_server_exclusions_follow_the_copy_in_the_shared_tier(self, tiers):
+        _skill(tiers.user, "lookup", body="personal")
+        _skill(tiers.user, "catalog")
+        _skill(tiers.user, "untracked")
+        _ledger(tiers.user, {
+            "lookup": {"owner": "user", "sourceType": MANAGED_SOURCE_TYPE},
+            "catalog": _ENTRY,
+        })
+        _link(tiers)
+
+        def refresh(disabled=()):
+            return asyncio.run(skill_sync.link_shared_skills(
+                tiers.sandbox, base=tiers.ws_base, user_base=tiers.user_base,
+                disabled=disabled, withheld={"lookup", "catalog", "untracked"},
+            ))
+
+        assert set(refresh()["pruned"]) == {"catalog", "untracked"}
+        assert "personal" in (tiers.ws / "lookup" / "SKILL.md").read_text()
+        assert refresh(disabled={"lookup"})["pruned"] == ["lookup"]
+        _ledger(tiers.user, {"lookup": _ENTRY})
+        assert refresh()["linked"] == []
+
     def test_disabling_does_not_touch_the_shared_tier(self, tiers):
         _skill(tiers.user, "xlsx")
 
