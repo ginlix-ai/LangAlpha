@@ -30,6 +30,7 @@ from src.server.contracts.handoff_keys import (
     watch_key,
 )
 from src.server.services.report_back.notify_turn import NotOwed
+from src.server.services.thread_handles import shown_one
 
 if TYPE_CHECKING:
     from src.server.models.chat import AnalystReport
@@ -678,11 +679,13 @@ async def report_message(
     ws_name = await _workspace_name(analyst_workspace_id)
     ws_label = f'the "{ws_name}" workspace' if ws_name else "a workspace"
     outcome = _OUTCOME_INSTRUCTIONS[final_status]
+    # Shown to the agent by its handle, as the hand-off's result showed it.
+    thread = await shown_one(analyst_thread_id)
     if final_status == "completed" and owed.messaged_before and not owed.last_step_messages:
-        outcome += _MESSAGED_BEFORE.format(thread=analyst_thread_id)
+        outcome += _MESSAGED_BEFORE.format(thread=thread)
     message = (
         "<system>\n"
-        f"The analysis you dispatched (thread {analyst_thread_id} in {ws_label}) "
+        f"The analysis you dispatched (thread {thread} in {ws_label}) "
         f"{outcome}\n"
         "</system>"
     )

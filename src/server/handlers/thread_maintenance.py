@@ -170,7 +170,7 @@ async def _thread_agent(
     from harness.core.paths import SandboxLayout
 
     # Validate thread + workspace
-    thread_info = await qr_db.get_thread_with_summary(thread_id)
+    thread_info = await qr_db.get_thread_by_id(thread_id)
     if not thread_info:
         raise HTTPException(status_code=404, detail=f"Thread not found: {thread_id}")
     workspace_id = thread_info.get("workspace_id")
@@ -233,6 +233,7 @@ async def _thread_agent(
         raise HTTPException(
             status_code=500, detail="Agent configuration not initialized"
         )
+    from src.server.models.bot import conversation_bot_id
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
     from src.server.services.thread_agent import AgentInputs
@@ -247,6 +248,7 @@ async def _thread_agent(
         user_profile=await identity.profile(),
         acting_for=workspace_id,
         fork=ForkLineage.of(await get_thread_metadata(thread_id)),
+        bot_id=conversation_bot_id(thread_info),
     )
     # A summary written here points at the transcript where the turns' agent finds it.
     backend = layout and SandboxBackend(

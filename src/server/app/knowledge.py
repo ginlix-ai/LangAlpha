@@ -25,6 +25,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from src.server.app.drive_http import Errors, actor
+from src.server.models.bot import conversation_bot_id
 from src.server.database.conversation import thread_reach
 from src.server.database.conversation.threads_read import get_thread_by_id
 from src.server.database.drive import publications
@@ -64,11 +65,12 @@ async def _thread(
     """A thread a request's body names, as a source: refused a computer's
     token in a shared workspace before anything of it is read, then a thread
     the caller does not reach, or one whose shared workspace keeps its work
-    inside. ``publishing`` reads when each thread a fork's page may borrow
-    from was shared, which the publish's commit asks again. The caller's say
-    as the workspace's manager is read by the publish right before its
-    commit (``knowledge.manager_say``), not here, where the render would
-    leave it stale."""
+    inside. ``publishing`` refuses a bot's own conversation, and reads when
+    each thread a fork's page may borrow from was shared, which the
+    publish's commit asks again; a lookup of what it was published as finds
+    nothing for it instead. The caller's say as the workspace's manager is
+    read by the publish right before its commit (``knowledge.manager_say``),
+    not here, where the render would leave it stale."""
     await cli_approval.refuse_shared(principal, thread_id=thread_id)
     # Read before the reach it authorizes, so a flip after it is seen at commit.
     shared_at = await thread_reach.shared_since([thread_id])
@@ -82,6 +84,13 @@ async def _thread(
     thread = await get_thread_by_id(thread_id) or {}
     if not publishing:
         return knowledge.ThreadSource(thread_id, thread)
+    if conversation_bot_id(thread) is not None:
+        # Its page would hold none of its replies: they are send_message calls.
+        raise DriveError(
+            "forbidden",
+            "A bot's own conversation cannot be published to the knowledge base. "
+            "Publish a Drive file holding what should be kept instead.",
+        )
     # Read before the page is rendered from them.
     borrowed = await thread_reach.shared_since(thread_page.borrowed_threads(thread))
     return knowledge.ThreadSource(thread_id, thread, {**borrowed, **shared_at})

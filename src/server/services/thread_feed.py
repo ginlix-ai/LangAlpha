@@ -25,27 +25,32 @@ async def publish_thread_title(
     title: str,
     updated_at: Optional[datetime | str] = None,
     shared_org: Optional[str] = None,
+    handle: Optional[str] = None,
 ) -> None:
     """``updated_at`` is the title write's row timestamp — the event's version.
 
     Clients drop a title event not newer than their cached row, so a delayed
     generated-title event can't overwrite a manual rename that beat it.
+
+    ``handle`` is the thread's handle, where it has one. A client takes it
+    whatever the version says: a handle only ever goes from none to a
+    placeholder to words, never back, so the title call's event carries the
+    handle even when a rename made its title stale.
     """
-    await publish_user_event(
-        user_id,
-        build_lifecycle_event(
-            type="thread_title",
-            thread_id=thread_id,
-            workspace_id=workspace_id,
-            title=title,
-            updated_at=(
-                updated_at.isoformat()
-                if isinstance(updated_at, datetime)
-                else updated_at
-            ),
+    event = build_lifecycle_event(
+        type="thread_title",
+        thread_id=thread_id,
+        workspace_id=workspace_id,
+        title=title,
+        updated_at=(
+            updated_at.isoformat()
+            if isinstance(updated_at, datetime)
+            else updated_at
         ),
-        shared_org=shared_org,
     )
+    if handle:
+        event["handle"] = handle
+    await publish_user_event(user_id, event, shared_org=shared_org)
 
 
 async def publish_thread_pinned(

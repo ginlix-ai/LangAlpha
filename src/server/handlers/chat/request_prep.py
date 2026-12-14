@@ -14,7 +14,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, get_args
@@ -38,6 +38,8 @@ from src.server.contracts.turn_kinds import (
     posted_by_server,
 )
 from src.server.database import conversation as qr_db
+from src.server.models.bot import conversation_bot_id
+from src.server.services.bots.profile import BotTurn
 from src.server.database.conversation.threads_write import remember_thread_llm_model
 from src.server.services.forks.model import ForkLineage
 from src.server.services.turn_origin import CONFIG_KEY as TURN_ORIGIN_KEY
@@ -400,9 +402,11 @@ def init_tracking(thread_id: str) -> tuple[TokenTrackingManager, ToolUsageTracke
 class PriorThread(NamedTuple):
     """The thread row as it stood before this turn stamped it.
 
-    Every field is absent on a thread's first turn, and on any turn whose read
-    failed: they are context for the turn rather than correctness, so a read
-    failure degrades to nothing rather than failing the turn start.
+    Every field is absent on a thread's first turn. The attempt's fields are
+    also absent on a turn whose attempt read failed: they are context for the
+    turn rather than correctness, so that failure degrades to nothing rather
+    than failing the turn start, while the row's fields, which say who
+    answers, are kept.
     """
 
     last_turn_at: Optional[datetime] = None
@@ -423,6 +427,12 @@ class PriorThread(NamedTuple):
     # The thread's title, which a fork's first message replaces while it is
     # still the one the fork was made with.
     title: Optional[str] = None
+    # The bot whose own conversation the thread is; None for any other
+    # thread, one a bot handed work to among them.
+    bot_id: Optional[str] = None
+    # The thread's handle, which the stream's first frame announces; a
+    # thread too new to have one (its title call gives it one) has none.
+    handle: Optional[str] = None
 
 
 #: Attempts a notification's surface passes over. An automation's run states
@@ -466,8 +476,24 @@ async def _read_prior_thread(
     # last refreshed the provider's cache over the history they share.
     if before_turn is not None:
         reads.append(tl_db.get_latest_attempt(thread_id))
+    row, attempt, *newest = await asyncio.gather(*reads, return_exceptions=True)
+    if isinstance(row, BaseException):
+        # The row says who answers, a bot or the thread's agent, so a turn
+        # that cannot read it is refused, as a database error is, rather
+        # than run as the wrong one.
+        raise row
+    if not row:
+        return PriorThread()
+    from_row = PriorThread(
+        fork=ForkLineage.of(row.get("metadata")),
+        title=row.get("title"),
+        bot_id=conversation_bot_id(row),
+        handle=row.get("handle"),
+    )
     try:
-        row, attempt, *newest = await asyncio.gather(*reads)
+        for read in (attempt, *newest):
+            if isinstance(read, BaseException):
+                raise read
         clock = await cache_clock_attempt(thread_id, newest[0] if newest else attempt)
         voiced = attempt
         if notification and any(
@@ -479,9 +505,7 @@ async def _read_prior_thread(
             )
     except Exception:
         logger.debug("thread runtime-context read failed", exc_info=True)
-        return PriorThread()
-    if not row:
-        return PriorThread()
+        return from_row
 
     stamp = (attempt or {}).get("created_at")
     last_turn_at = None
@@ -491,7 +515,7 @@ async def _read_prior_thread(
 
     ran_on = ((voiced or {}).get("metadata") or {}).get(SURFACE_META)
     attempt_platform = ran_on.get("platform") if isinstance(ran_on, dict) else None
-    return PriorThread(
+    return from_row._replace(
         last_turn_at=last_turn_at,
         attempt_platform=(
             attempt_platform
@@ -499,8 +523,6 @@ async def _read_prior_thread(
             else None
         ),
         last_run_settled_at=run_settled_at(clock),
-        fork=ForkLineage.of(row.get("metadata")),
-        title=row.get("title"),
     )
 
 
@@ -548,6 +570,11 @@ async def ensure_thread(
             expected_title=stamped_title(initial_query),
             timezone=request.timezone,
         )
+    elif created:
+        # No words to title it by, so no title call: a placeholder now.
+        from src.server.services.thread_handles import issue_new
+
+        await issue_new(thread_id, None)
 
     return prior
 
@@ -589,6 +616,9 @@ async def _ensure_thread_row(
         ensure_kwargs["metadata"] = {
             "origin": request.origin.model_dump(exclude_none=True)
         }
+        if request.origin.type == "agent" and request.origin.id:
+            # A bot's hand-off nests under the bot, if the thread is a bot's.
+            ensure_kwargs["handed_off_from"] = request.origin.id
     # Applied only if this send creates the thread; PATCH owns it after.
     if request.subagents_allowed is not None:
         ensure_kwargs["subagents_allowed"] = request.subagents_allowed
@@ -624,6 +654,7 @@ def build_turn_context(
     home_back: dict[str, Any] | None = None,
     saved_from_thread_id: str | None = None,
     own_data: bool = True,
+    origin_handles: dict[str, str] | None = None,
 ) -> TurnContext:
     """What this turn knows about itself: the request's surface plus the prior row.
 
@@ -642,7 +673,8 @@ def build_turn_context(
     ``home_away`` and ``home_back`` say where a Home turn runs
     (``home_placement``). ``saved_from_thread_id`` is the thread an
     automation's turn was saved from and ``own_data`` whether the build
-    binds ``message_agent`` (see ``services/turn_origin.py``).
+    binds ``message_agent`` (see ``services/turn_origin.py``);
+    ``origin_handles`` the handles the run line shows those threads by.
 
     The zone is the profile's before the request's: a channel or an
     automation's own request names none, and the request alone would put
@@ -658,7 +690,9 @@ def build_turn_context(
         sent_at=sent_at,
         platform=request.platform,
         device=request.device,
-        origin=turn_origin(request, saved_from=saved_from_thread_id, own_data=own_data),
+        origin=turn_origin(
+            request, saved_from=saved_from_thread_id, own_data=own_data, handles=origin_handles
+        ),
         surface_rules=request.surface_rules,
         inherits_rules=inherits_rules or is_notification_turn(request),
         unwatched=(
@@ -672,6 +706,20 @@ def build_turn_context(
         tool_timezone=zone
         or get_locale_config(request.locale or "en-US", "en").get("timezone", "UTC"),
     )
+
+
+def with_bot_surface(
+    turn: TurnContext, request: ChatRequest, bot: Optional[BotTurn]
+) -> TurnContext:
+    """The turn as it runs in a bot's own conversation: with the server's
+    surface paragraph for that chat (``BotTurn.surface_rules``) in place of
+    the built-in line, on every turn whatever client or path sent it, so its
+    rules key holds from one turn to the next. A client's own rules win, and
+    any other thread's turn is as it was. Applied once the bot is read
+    (``AgentInputs.read``), so a bot deleted since leaves an ordinary thread."""
+    if bot is None or request.surface_rules:
+        return turn
+    return replace(turn, surface_rules=bot.surface_rules(request.device))
 
 
 def is_notification_turn(request: ChatRequest) -> bool:

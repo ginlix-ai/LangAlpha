@@ -117,6 +117,11 @@ def rb_resolved_key(analyst_thread_id: str) -> str:
     return f"{RB_RESOLVED_PREFIX}{analyst_thread_id}"
 
 
+# The run configurable key naming the workspace a bot of reach ``all`` hands
+# work to: set by the turn runner on a bot's own conversation, read by
+# ``delegate_to_analyst`` when a hand-off names no workspace and no thread.
+BOT_HANDS_TO_CONFIG_KEY = "bot_hands_to"
+
 THREAD_WAKE_PREFIX = "thread:wake:"
 
 

@@ -1090,7 +1090,8 @@ class LocalRunExecutor:
         the SETNX gate and retention-stamp contract. A terminal frame also
         carries the thread's token totals: every caller has committed the
         finalize, and with it the run's own usage row, so the count holds
-        every call the run recorded, whether or not its stream reported it.
+        every call the run recorded, whether or not its stream reported it,
+        and the run's own verdict on whether the chat draws it.
         """
         if self.event_storage_backend != "redis":
             return
@@ -1099,6 +1100,7 @@ class LocalRunExecutor:
         token_totals = None
         next_summary = UNREAD
         images = None
+        posted_nothing = None
         closing_frames: list[str] = []
         if outcome is not None:
             from src.server.database.conversation.usage import (
@@ -1106,10 +1108,10 @@ class LocalRunExecutor:
             )
 
             # An interrupted run resumes where it stopped, past its turn start.
-            token_totals, next_summary, images = await asyncio.gather(
+            token_totals, next_summary, (images, posted_nothing) = await asyncio.gather(
                 get_thread_token_totals(thread_id),
                 read_next_summary(thread_id) if outcome != "interrupted" else asyncio.sleep(0),
-                finalization.settled_images(run_id),
+                finalization.settled_run(run_id),
             )
             # Ahead of ``run_end``: a gateway stops reading there, and every
             # reader of the stream, a reconnect included, then sees it once.
@@ -1122,6 +1124,7 @@ class LocalRunExecutor:
             token_totals=token_totals,
             next_summary=next_summary,
             images=images,
+            posted_nothing=posted_nothing,
             closing_frames=closing_frames,
             stopped_by=stopped_by,
             redis_event_ttl=self.redis_event_ttl,

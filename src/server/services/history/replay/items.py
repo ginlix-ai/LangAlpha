@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from src.server.contracts.run_times import run_completed_at
-from src.server.contracts.status import TERMINAL_STATUSES, unreachable_facts
+from src.server.contracts.status import TERMINAL_STATUSES, drew_nothing, unreachable_facts
 from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
 from src.server.services.history.replay import facts as replay_facts
@@ -53,6 +53,10 @@ def _user_message_item(
     # or legacy status must not stamp).
     if response is not None and response.get("status") in TERMINAL_STATUSES:
         payload["run_id"] = str(response.get("conversation_response_id"))
+        # Whether the chat draws nothing of the settled turn, said either way:
+        # the server decides which turns are silent, and a client reading a
+        # server from before this key falls back to its own reading.
+        payload["posted_nothing"] = drew_nothing(response)
     completed_at = run_completed_at(response)
     if completed_at is not None:
         payload["run_completed_at"] = completed_at

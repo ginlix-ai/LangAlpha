@@ -33,6 +33,7 @@ from src.server.services.shared_workspaces.member_context import (
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.forks.carry import ForkTurnStart
 from src.server.services.forks.start import ThreadStart
+from src.server.services.bots.notes import BOT_RUN_META
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
@@ -112,6 +113,7 @@ from .request_prep import (
     surface_stamp,
     turn_skill_names,
     turn_surface,
+    with_bot_surface,
     user_skill_commands,
 )
 from src.server.contracts.turn_kinds import UNWATCHED_RUN_META, announced
@@ -119,14 +121,14 @@ from src.server.services import automation_delivery, automation_settlement
 from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
 from src.server.services.report_back.handoff import carry
-from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY, ORIGIN_THREAD_META
 from src.server.services.runs.admission import (
     RunScope,
     begin_run,
     dedup_retransmit_or_raise,
 )
 from src.server.services.artifacts.comments import CommentSendScope, stamp_send
-from src.server.services.turn_origin import read_saved_from_thread
+from src.server.services.turn_origin import origin_thread_handles, read_saved_from_thread
 from src.server.services.turn_runtime import TurnRoute
 
 from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
@@ -468,6 +470,7 @@ async def astream_agent_workflow(
             )
             fork_start = ForkTurnStart.read(prior_thread.fork, request, prior_thread.title)
             saved_from = await read_saved_from_thread(request, user_id)
+            origin_handles = await origin_thread_handles(request, saved_from, user_id)
             turn_context = build_turn_context(
                 request,
                 prior_thread,
@@ -481,6 +484,7 @@ async def astream_agent_workflow(
                 home_back=home.back,
                 saved_from_thread_id=saved_from,
                 own_data=not identity.shared,
+                origin_handles=origin_handles,
             )
 
             query_type, fork = _resolve_fork(request=request, thread_id=thread_id)
@@ -650,6 +654,9 @@ async def astream_agent_workflow(
                     # run another model than the turn's query row recorded.
                     **({"llm_model": effective_model} if effective_model else {}),
                     **firing,
+                    # The bot whose own conversation this is, for the
+                    # after-turn work only such a thread has.
+                    **({BOT_RUN_META: prior_thread.bot_id} if prior_thread.bot_id else {}),
                     **home.run_metadata(),
                     **identity.stamp(run_metadata),
                 },
@@ -822,8 +829,11 @@ async def astream_agent_workflow(
             acting_for=workspace_id,
             member_context=member_context,
             fork=prior_thread.fork,
+            bot_id=prior_thread.bot_id,
         )
         project = inputs.project
+        # In a bot's own conversation the server states how that chat is drawn.
+        turn_context = with_bot_surface(turn_context, request, inputs.bot)
         # One relay session per directly bound server, held for the run.
         direct_mcp = inputs.direct_mcp
         # A fork's first message: its scratchpad is seeded before the agent
@@ -1079,6 +1089,9 @@ async def astream_agent_workflow(
         graph_config["run_id"] = run_id
         if handoff_brief is not None:
             graph_config["configurable"][BRIEF_CONFIG_KEY] = handoff_brief
+        if inputs.bot is not None and inputs.bot.hands_to:
+            # Where a hand-off naming no workspace goes (``delegate_to_analyst``).
+            graph_config["configurable"][BOT_HANDS_TO_CONFIG_KEY] = inputs.bot.hands_to
         steer_input_id = await open_with_steers_ahead(
             thread_id, run_id, request, input_state
         )
@@ -1101,7 +1114,14 @@ async def astream_agent_workflow(
                     if effective_model
                     else None,
                 ),
+                # What `la` shows the thread by in the hints it prints.
+                **({"handle": prior_thread.handle} if prior_thread.handle else {}),
             },
+            # A turn the server posted in a messages bot's conversation is
+            # news only if it posts or takes in the person's message, which
+            # the producer records and the finalize checks.
+            shown_only_if_posted=inputs.bot is not None
+            and inputs.bot.shows_only_posts(query_type, request.platform),
         )
 
         # =====================================================================

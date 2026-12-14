@@ -323,6 +323,9 @@ def index_content(root: str, rows: list[dict[str, Any]]) -> str:
         thread_id = str(row["conversation_thread_id"])
         entry = {
             "thread_id": thread_id,
+            # Only where the thread has one, so an index with no handles reads
+            # as it always did.
+            **({"handle": row["handle"]} if row.get("handle") else {}),
             "title": row.get("title"),
             "workspace": row.get("workspace_name"),
             "workspace_id": str(row["workspace_id"]),
@@ -359,6 +362,7 @@ def _index_shape() -> str:
     at = datetime(2000, 1, 1, tzinfo=UTC)
     probe = {
         "conversation_thread_id": "00000000-0000-0000-0000-000000000000",
+        "handle": "t-1000",
         "title": "t",
         "workspace_id": "00000000-0000-0000-0000-000000000001",
         "workspace_name": "w",

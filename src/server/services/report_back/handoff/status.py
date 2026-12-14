@@ -37,6 +37,9 @@ class OwedThread(TypedDict):
     thread_id: str
     workspace_name: str | None
     title: str | None
+    #: The thread's current handle, which ThreadStatus shows it by; None
+    #: while it has none.
+    handle: str | None
     #: When its current dispatch was reserved (epoch seconds), on
     #: ``read_owed_analysts`` only; absent where the origin predates the stamp.
     handed_at: NotRequired[float]

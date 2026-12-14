@@ -16,6 +16,13 @@ results were saved: what replay shows of the lane is what the checkpoints
 hold, and a source no saved result came from is one nothing shown ever read.
 A source no tool call read (market watch injects prices into the model's
 context) has no result to lose, so it is kept.
+
+A turn's reply is what the chat shows as its answer: in a bot's conversation,
+the messages the turn posted, in call order and a blank line apart; else its
+text. A turn that posted nothing replies with its text, as the app's fallback
+does, except one the chat draws nothing of (``drew_nothing``), which has no
+reply: the thread's output and search, which read the reply, skip it by its
+row before reading.
 """
 
 from __future__ import annotations
@@ -23,12 +30,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
+from src.server.contracts.conversation_messages import MESSAGE_TOOL, marks_post
 from src.server.database.conversation import turn_slices as slices_db
 from src.server.database.conversation.replay_rows import (
     get_branch_pointer,
@@ -60,20 +68,14 @@ _TURNS_PER_READ = 50
 
 @dataclass(frozen=True)
 class CommittedTexts:
-    #: The main agent's text by response id; empty for a turn that
-    #: committed none (tool calls only, cancelled before it wrote).
-    texts: dict[str, str]
+    #: The reply each response's turn committed (``reply_text``); an empty
+    #: one for a turn that committed none (tool calls only, cancelled
+    #: before it wrote).
+    replies: dict[str, str]
     #: The responses whose text exists but could not be read this time (a
     #: checkpoint or projection failed, or the branch itself): not ones that
     #: said nothing, so a reader that keeps the text reads them again.
     unread: frozenset[str]
-
-
-async def committed_texts(thread_id: str, turns: Mapping[str, Any]) -> dict[str, str]:
-    """The main agent's text in each of ``turns`` (response id to turn
-    index), as ``read_committed_texts`` reads it. A response left out has
-    no text to read or its read failed."""
-    return (await read_committed_texts(thread_id, turns)).texts
 
 
 async def read_committed_texts(
@@ -220,7 +222,7 @@ async def _archived_texts(response_ids: list[str]) -> dict[str, str]:
     stream."""
     rows = await get_replay_responses(response_ids)
     return {
-        response_id: _main_text(stream)
+        response_id: _reply(stream)
         for response_id, row in rows.items()
         if (stream := archived_stream(row)) is not None
     }
@@ -242,8 +244,34 @@ def _span_texts(
                 exc_info=True,
             )
             continue
-        out[response_id] = _main_text(items)
+        out[response_id] = _reply(items)
     return out
+
+
+def posted_in(messages: Iterable[Any]) -> list[tuple[str, str]]:
+    """The (call id, text) of each message posted among a turn's
+    checkpointed ``messages``, by the rule ``posted_messages`` reads a
+    stream by."""
+    messages = list(messages)
+    return _posts(
+        (c for m in messages if isinstance(m, AIMessage) for c in m.tool_calls or ()),
+        {
+            m.tool_call_id
+            for m in messages
+            if isinstance(m, ToolMessage) and marks_post(getattr(m, "artifact", None))
+        },
+    )
+
+
+def reply_text(posted: Sequence[str], text: str) -> str:
+    """A turn's answer as the chat shows it: the messages it ``posted`` in
+    its bot's conversation, a blank line apart, else its ``text``."""
+    return "\n\n".join(posted) if posted else text
+
+
+def _reply(items: Iterable[dict[str, Any]]) -> str:
+    items = list(items)
+    return reply_text(posted_messages(items), _main_text(items))
 
 
 def _main_text(items: Iterable[dict[str, Any]]) -> str:
@@ -257,6 +285,49 @@ def _main_text(items: Iterable[dict[str, Any]]) -> str:
         and isinstance(d.get("content"), str)
         and d["content"]
     )
+
+
+def posted_messages(items: Iterable[dict[str, Any]]) -> list[str]:
+    """The messages the main agent posted in its bot's conversation, in call
+    order: a ``send_message`` call with text and no target whose result
+    carries the ``CONVERSATION_MESSAGE`` artifact, the rule the app reads a
+    settled reply by (``conversationMessage.ts``). A send the tool refused
+    has no artifact; one to a chat app names a target."""
+    main = [
+        (i.get("event"), i["data"])
+        for i in items
+        if isinstance(i.get("data"), dict) and _lane(i) == "main"
+    ]
+    calls = (c for e, d in main if e == "tool_calls" for c in d.get("tool_calls") or ())
+    marked = {
+        d.get("tool_call_id")
+        for e, d in main
+        if e == "tool_call_result" and marks_post(d.get("artifact"))
+    }
+    return [text for _, text in _posts(calls, marked)]
+
+
+def _posts(calls: Iterable[Any], marked: Collection[Any]) -> list[tuple[str, str]]:
+    """The (call id, text) of each ``send_message`` call among ``calls``
+    with text and no target whose id is in ``marked``, the results that
+    carry the post artifact, in call order. Shared by the stream and the
+    checkpoint readers so both agree on what a post is."""
+    texts: dict[str, str] = {}
+    for call in calls:
+        if not isinstance(call, dict) or call.get("name") != MESSAGE_TOOL:
+            continue
+        args = call.get("args")
+        if not isinstance(args, dict):
+            continue
+        text, target = args.get("text"), args.get("target")
+        if (
+            isinstance(text, str)
+            and text.strip()
+            and not (isinstance(target, str) and target.strip())
+            and isinstance(call.get("id"), str)
+        ):
+            texts.setdefault(call["id"], text)
+    return [(call_id, text) for call_id, text in texts.items() if call_id in marked]
 
 
 def saved_tool_calls(messages: Iterable[Any]) -> frozenset[str]:

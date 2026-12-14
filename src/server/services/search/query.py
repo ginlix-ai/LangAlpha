@@ -19,6 +19,7 @@ from what is shown.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Any, Protocol
 
@@ -26,6 +27,7 @@ import psycopg
 
 from src.server.database.search import read as db
 from src.server.database.search.sql import BadKey
+from src.server.models.bot import bot_fields
 from src.server.models.search import (
     FileHit,
     SearchCursors,
@@ -110,7 +112,7 @@ async def search(
             return [], None
         rows = await db.search_threads(
             user_id, terms, limit=limit + 1, workspace_id=workspace_id, after=after,
-            shared=shared,
+            shared=shared, handle_start=_handle_start(q),
         )
         return _page("threads", rows, limit, lambda row: _thread(row, terms))
 
@@ -178,6 +180,17 @@ async def search(
     )
 
 
+#: A query that can be the start of a thread's handle: one word of a
+#: handle's characters, at least three of them.
+_HANDLE_START = re.compile(r"^[a-z0-9][a-z0-9-]{2,}$")
+
+
+def _handle_start(q: str) -> str | None:
+    """``q`` as the start of a handle to match threads on, else None."""
+    text = q.strip().lower()
+    return text if _HANDLE_START.match(text) else None
+
+
 def _thread(row: db.ThreadMatch, terms: list[str]) -> ThreadHit:
     return ThreadHit(
         thread_id=row.thread_id,
@@ -189,6 +202,8 @@ def _thread(row: db.ThreadMatch, terms: list[str]) -> ThreadHit:
         is_pinned=row.is_pinned,
         has_title=row.has_title,
         match=match_ranges(row.title, terms),
+        handle=row.handle,
+        **bot_fields(row.bot_id, row.bot_role),
     )
 
 
@@ -206,6 +221,7 @@ def _turn(row: db.TurnMatch, terms: list[str]) -> TurnHit:
         turn_at=row.turn_at,
         is_pinned=row.is_pinned,
         has_title=row.has_title,
+        **bot_fields(row.bot_id, row.bot_role),
     )
 
 

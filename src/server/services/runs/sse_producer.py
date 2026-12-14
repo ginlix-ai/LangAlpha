@@ -34,6 +34,7 @@ from src.llms.content_normalizer import (
 )
 from src.server.utils.pg_sanitize import finite_json_dumps
 from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, computer_lost, queue_record
+from src.server.contracts.conversation_messages import marks_post
 from src.server.contracts.status import classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
@@ -230,6 +231,7 @@ class RunSSEProducer:
         *,
         turn_index: Optional[int] = None,
         announced: Optional[Mapping[str, Any]] = None,
+        shown_only_if_posted: bool = False,
     ):
         """Initialize the workflow stream handler.
 
@@ -251,6 +253,11 @@ class RunSSEProducer:
         ``turn_index`` is the turn admission gave the run, announced on the
         same frame: a view that missed turns added elsewhere cannot count its
         way to it, and replay already names every turn by this value.
+
+        ``shown_only_if_posted`` is a turn the server posted in a bot's
+        conversation that answers in messages (``BotTurn.shows_only_posts``),
+        which is news only if its main agent posts there or it takes in the
+        person's message (``posted_nothing``).
         """
         self.thread_id = thread_id
         self.run_id = run_id
@@ -258,6 +265,11 @@ class RunSSEProducer:
         # How a wake turn ended quietly, for the finalize to record; reset
         # if the main agent speaks again after it.
         self.quiet: Optional[QuietMark] = None
+        self.shown_only_if_posted = shown_only_if_posted
+        # Whether the main agent posted in the conversation, and whether it
+        # took in a message the person sent (``posted_nothing``).
+        self._posted = False
+        self._heard_person = False
         self.turn_index = turn_index
         self.token_callback = token_callback
         self.tool_tracker = tool_tracker
@@ -668,6 +680,8 @@ class RunSSEProducer:
 
                         # Handle steering delivery signal
                         if event_type == "steering_delivered":
+                            if not agent_from_stream:
+                                self._note_steering(event_data)
                             yield self._build_sse_event("steering_delivered", {
                                 "thread_id": self.thread_id,
                                 "count": event_data.get("count", 0),
@@ -854,6 +868,7 @@ class RunSSEProducer:
                     self._reasoning.saw_root_chunk(str(node), message_chunk.id)
                 if not agent_from_stream and not is_compaction_chunk:
                     self._note_quiet(message_chunk, node)
+                    self._note_post(message_chunk)
 
                 # Process the message chunk
                 async for event in self._process_message_chunk(
@@ -1125,6 +1140,37 @@ class RunSSEProducer:
                 self.quiet = found
         elif isinstance(message, (AIMessage, AIMessageChunk)) and node != "tools":
             self.quiet = None
+
+    @property
+    def posted(self) -> bool:
+        """Whether the main agent posted in its bot's conversation: news,
+        however the turn ended."""
+        return self._posted
+
+    @property
+    def posted_nothing(self) -> bool:
+        """Whether this turn shows only what it posts, its main agent posted
+        nothing and no message of the person's reached it, so the finalize
+        keeps it from announcing itself. A turn that took one in answers
+        them, as a turn they sent does."""
+        return self.shown_only_if_posted and not self._posted and not self._heard_person
+
+    def _note_steering(self, delivered: Mapping[str, Any]) -> None:
+        """Keep whether a delivery to the main agent carried the person's
+        own messages: ``count`` counts theirs alone, never a report's or
+        another agent's."""
+        try:
+            if int(delivered.get("count") or 0) > 0:
+                self._heard_person = True
+        except (TypeError, ValueError):
+            pass
+
+    def _note_post(self, message: BaseMessage) -> None:
+        """Keep whether the main agent posted in its bot's conversation
+        (``marks_post``). Called for the main graph's own messages alone, so
+        a subagent's lane, which streams under its namespace, never counts."""
+        if isinstance(message, ToolMessage) and marks_post(message.artifact):
+            self._posted = True
 
     def _extract_agent_name(self, namespace_tuple: tuple, message_metadata: dict) -> str:
         """Return the agent identifier for an event.

@@ -787,6 +787,7 @@ class RunCoordinator:
         self._schedule_keep_updated(run)
         self._schedule_activity_stamp(run)
         self._schedule_archive_prune(thread_id)
+        self._schedule_bot_notes(thread_id, run)
         self._nudge_hook_drainer()
 
     def _nudge_hook_drainer(self) -> None:
@@ -836,6 +837,26 @@ class RunCoordinator:
         except Exception:
             logger.warning(
                 f"[RunCoordinator] archive prune scheduling failed for {thread_id}",
+                exc_info=True,
+            )
+
+    def _schedule_bot_notes(self, thread_id: str, run: Optional[Dict[str, Any]]) -> None:
+        # Only a run on a bot's own conversation names its bot, so every
+        # other thread's ending reads nothing here.
+        from src.server.services.bots.notes import BOT_RUN_META, keep_notes_current
+
+        meta = (run or {}).get("metadata") or {}
+        bot_id, user_id = meta.get(BOT_RUN_META), meta.get("user_id")
+        if not bot_id or not user_id:
+            return
+        try:
+            spawn_protected(
+                keep_notes_current(str(bot_id), str(user_id), thread_id),
+                f"bot-notes-{thread_id}",
+            )
+        except Exception:
+            logger.warning(
+                f"[RunCoordinator] bot notes scheduling failed for {thread_id}",
                 exc_info=True,
             )
 
