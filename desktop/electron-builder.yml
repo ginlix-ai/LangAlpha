@@ -120,16 +120,16 @@ mac:
 afterSign: null
 
 dmg:
-  # Off by default in electron-builder, and on here because Gatekeeper assesses a
-  # downloaded disk image on its own signature, not on the app inside it. An
-  # unsigned DMG is refused on open however well notarized its contents are, and
-  # the DMG is what the download page serves.
-  #
-  # Necessary but not sufficient: a signed, un-notarized DMG is still refused,
-  # with the same `source=Unnotarized Developer ID` an unsigned app gets. The
-  # submission that fixes that is in scripts/build.mjs, which cannot run until
-  # this target exists to be submitted.
+  # Gatekeeper checks the downloaded disk image independently of the app
+  # inside it. Sign the image here so scripts/build.mjs can submit it to
+  # Apple for its own notarization ticket.
   sign: true
+
+  # Stapling that ticket changes the DMG after electron-builder has computed
+  # its size, checksum and block map. Keep the DMG on the download page and
+  # only advertise the ZIP to the updater. The app inside the ZIP already
+  # has its ticket when electron-builder packages it.
+  writeUpdateInfo: false
   contents:
     - x: 140
       y: 220
