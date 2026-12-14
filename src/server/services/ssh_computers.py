@@ -532,7 +532,8 @@ class SSHCreatePlan:
         await check_ssh_capacity(user_id, self.settings)
         await _unshared_root_dir(user_id, self.spec, self.root_dir)
         if self.spec.tunnel_id is not None:
-            renewed = await renew_tunnel(user_id, self.spec.tunnel_id)
+            # For the computer this create makes, which has no row yet.
+            renewed = await renew_tunnel(user_id, self.spec.tunnel_id, paired_for=None)
             if renewed is not True:
                 raise SSHConnectError(
                     "not_connected",

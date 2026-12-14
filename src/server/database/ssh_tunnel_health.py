@@ -2,7 +2,10 @@
 (migration 168): the gateway's fold of its control channel, its signed
 failure reports, the diagnostics its owner asks for, and whether it is kept
 awake. Folded and read by ``contracts/tunnel_health``; the tunnel's
-liveness stays in ``ssh_tunnels``, which the gateway alone writes.
+liveness stays in ``ssh_tunnels``, which the gateway alone writes. A crash
+counted with no change of status waits on the row for the owner to be told
+(``health_untold_at``, migration 170), since the gateway has no feed of its
+own to tell them on.
 """
 
 from __future__ import annotations
@@ -88,9 +91,14 @@ async def _rewrite_health(
             row = await cur.fetchone()
             if row is None:
                 return None
-            new = change(tunnel_health.Stored.of(row), row)
+            stored = tunnel_health.Stored.of(row)
+            new = change(stored, row)
             if new is not None:
                 stamp = "reported_at = NOW(), " if reported else ""
+                # A crash moves no status: the helper is back within its
+                # grace, so the owner is told through take_untold_health.
+                if set(new.unclean) - set(stored.unclean):
+                    stamp += "health_untold_at = NOW(), "
                 await cur.execute(
                     f"UPDATE ssh_tunnels SET {stamp}{_SET_HEALTH} "
                     "WHERE tunnel_id = %(tunnel_id)s::uuid",
@@ -128,6 +136,19 @@ def _reported_after(row: Mapping[str, Any], word: List[Mapping[str, Any]]) -> bo
     reported = row.get("reported_at")
     heard = [m["heard_at"] for m in word if isinstance(m.get("heard_at"), datetime)]
     return reported is not None and (not heard or reported > max(heard))
+
+
+async def take_untold_health() -> List[str]:
+    """The owners of the tunnels whose helper's crash count grew since the
+    last take, each once, with the stamps cleared: of two takes at once each
+    row goes to one, so its owner is told by one."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "UPDATE ssh_tunnels SET health_untold_at = NULL "
+                "WHERE health_untold_at IS NOT NULL RETURNING user_id"
+            )
+            return sorted({row["user_id"] for row in await cur.fetchall()})
 
 
 async def tunnel_public_key(tunnel_id: str) -> Optional[str]:

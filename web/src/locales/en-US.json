@@ -798,6 +798,12 @@
       "title": "Reconnect {{name}}",
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",
       "pairIntro": "Run this on the machine, as {{username}}:",
+      "helperIntro": "Pair its helper again. Run these on the machine, as {{username}}:",
+      "helperPair": "Ask it to pair again:",
+      "helperStart": "Make sure its service is running:",
+      "helperNote": "{{placeholder}} is the folder after --dir in the helper's service (its ExecStart line), not the one workspaces stay in. The service is named {{service}} unless it was set up under another name.",
+      "helperUnavailable": "Could not get a pairing for this machine.",
+      "helperRetry": "Try again",
       "folderKept": "Workspaces stay in {{folder}}.",
       "onThatMac": "{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.",
       "otherMac": "This Mac is already {{other}}. To reconnect {{name}}, open {{brand}} on the Mac it runs on and choose Reconnect there.",
@@ -861,14 +867,15 @@
         "asleep": "It reconnects when it wakes.",
         "shut_down": "It reconnects once it's turned on.",
         "stopped": "Its helper stopped. It reconnects once the helper runs again.",
-        "silent": "It may be off or offline. If it's on, run {{command}} status there.",
+        "silent": "It may be off or offline. If it's on, run {{command}} there.",
         "updating": "It reconnects once the update finishes.",
         "removed": "Its helper was removed, so it can't connect.",
-        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} doctor there.",
-        "failing": "Its helper says {{why}}. Run {{command}} doctor there.",
-        "failingError": "Its last try failed ({{error}}). Run {{command}} doctor there.",
-        "failingNoWhy": "Run {{command}} doctor there to see why."
+        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} there.",
+        "failing": "Its helper says {{why}}. Run {{command}} there.",
+        "failingError": "Its last try failed ({{error}}). Run {{command}} there.",
+        "failingNoWhy": "Run {{command}} there to see why."
       },
+      "folderPlaceholder": "folder",
       "detailRemoteControl": {
         "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
         "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
@@ -876,6 +883,9 @@
         "failing": "Its helper says {{why}}. See its checks in the computer's details.",
         "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
         "failingNoWhy": "See its checks in the computer's details to find out why."
+      },
+      "detailScript": {
+        "silent": "It may be off or offline. If it's on, check that its tunnel's service is running, and see {{log}} there for why it can't connect."
       },
       "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
       "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
@@ -931,7 +941,8 @@
       "title": "Connection",
       "helper": "Helper",
       "transport": "Transport",
-      "transportSsh": "SSH (port 2022)",
+      "transportSsh": "SSH",
+      "transportSshPort": "SSH (port {{port}})",
       "transportHttps": "HTTPS (port 443)",
       "diagnose": "Get diagnostics",
       "diagnosing": "Asking {{name}}…",

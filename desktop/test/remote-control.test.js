@@ -264,6 +264,7 @@ describe('reading the state file', () => {
       pid: '4242',
       // What `langalpha-helper status` shows a person on the machine.
       version: '0.2.0',
+      supervised: 'yes',
       since: '2026-12-08T13:50:02Z',
       attempts: '3',
       last_error: 'connect to tunnel.example.com:2022 timed out',
@@ -290,6 +291,7 @@ describe('reading the state file', () => {
       supersedes: '1',
       pid: '4242',
       version: '0.2.0',
+      supervised: 'no',
       since: '2026-12-08T13:50:02Z',
       attempts: '0',
       last_error: '',

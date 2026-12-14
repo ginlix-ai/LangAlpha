@@ -96,6 +96,22 @@ async def test_one_unclean_run_is_counted_once_across_its_reconnects(tunnel):
     assert tunnel_health.read(row, row["health_since"]).crashes_24h == 1
 
 
+async def test_a_counted_crash_waits_for_its_owner_to_be_told_once(tunnel):
+    """A crash moves no status, so the gateway leaves it on the row for the
+    status pass to tell; a hello that counts nothing new leaves nothing."""
+    await health_db.record_control(tunnel, [{**HELLO, "last_run": "clean"}])
+    assert await health_db.take_untold_health() == []
+
+    await health_db.record_control(tunnel, [HELLO])
+    await health_db.record_control(tunnel, [{**HELLO, "uptime_s": 4}])
+    assert await health_db.take_untold_health() == [USER]
+    assert await health_db.take_untold_health() == []
+
+    # The same run's next hello counts it again, not anew.
+    await health_db.record_control(tunnel, [{**HELLO, "uptime_s": 5}])
+    assert await health_db.take_untold_health() == []
+
+
 async def test_a_connect_clears_what_was_said_before_it(tunnel):
     await health_db.record_control(tunnel, [{**HELLO, "last_run": "clean"}, {"type": "sleeping"}])
     assert (await _row(tunnel))["health"] == "asleep"

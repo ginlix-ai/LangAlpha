@@ -13,6 +13,7 @@ just restarted and is still taking its machines back, is the service's
 outage, never every user's machine gone at once.
 """
 
+import math
 from datetime import datetime, timedelta
 from typing import (
     Any,
@@ -32,7 +33,11 @@ from harness.core.sandbox.providers.ssh_errors import TunnelAwayReason
 from src.config.encryption import get_encryption_key
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
-from src.server.database.sql_fences import FENCE_NOT_DELETED, advisory_key
+from src.server.database.sql_fences import (
+    FENCE_NOT_DELETED,
+    START_FAILURES_SQL,
+    advisory_key,
+)
 from src.server.contracts import tunnel_health
 
 # How often the gateway refreshes ``seen_at``; three missed refreshes and a
@@ -49,6 +54,10 @@ _GATEWAY_LOCK = advisory_key("ssh_gateway", "singleton")
 # meanwhile. A claim stamps it too, so each claims only a tunnel it takes off,
 # or forgets, at once.
 TAKE_OFF_WINDOW = timedelta(seconds=30)
+
+# Longer than any pairing takes from the command's run to the computer's add:
+# a pairing for a computer still to be made holds its tunnel this long.
+UNUSED_FOR = timedelta(days=1)
 
 # Far more machines than anyone connects out, so only a pairing token used to
 # mint tunnels in a loop reaches it.
@@ -115,6 +124,19 @@ _UNNAMED = (
     "NOT EXISTS (SELECT 1 FROM computers c"
     " WHERE c.provider_config->>'tunnel' = t.tunnel_id::text"
     f" AND c.{FENCE_NOT_DELETED})"
+)
+# The computer a pairing of ``ssh_tunnels`` is for, ``%(paired_for)s``,
+# except over one for a computer still to be made: a Reconnect of a computer
+# made before that pairing, within its life, keeps it, since a removal of the
+# reconnected computer would otherwise take the tunnel the pending add needs
+# (:func:`claim_released_tunnel`).
+_PAIRED_FOR = (
+    "CASE WHEN ssh_tunnels.paired_for IS NULL"
+    " AND ssh_tunnels.paired_at > NOW() - %(pending_within)s"
+    " AND EXISTS (SELECT 1 FROM computers p"
+    " WHERE p.computer_id = %(paired_for)s::uuid"
+    " AND p.created_at < ssh_tunnels.paired_at)"
+    " THEN NULL ELSE %(paired_for)s::uuid END"
 )
 # No take-off of the tunnel ``ssh_tunnels`` may be running its uninstall.
 _NOT_TAKING_OFF = (
@@ -236,29 +258,42 @@ _LIVE_LATELY = (
 #: bare status write (:func:`tunnel_starts`).
 START = "start"
 
+# How long after a failed start one that may succeed is tried again while
+# the tunnel is live, doubling with each start failed in a row
+# (``START_FAILURES_SQL``) up to ``RETRY_CAP``.
+RETRY_FIRST = timedelta(seconds=30)
+RETRY_CAP = timedelta(hours=1)
+_RETRY_DOUBLINGS = math.ceil(math.log2(RETRY_CAP / RETRY_FIRST))
+_RETRY_DUE = (
+    "COALESCE((c.start_failure->>'at')::timestamptz, '-infinity'::timestamptz)"
+    " + make_interval(secs => LEAST("
+    f"{RETRY_FIRST.total_seconds()} * power(2, LEAST({START_FAILURES_SQL} - 1,"
+    f" {_RETRY_DOUBLINGS})), {RETRY_CAP.total_seconds()})) <= NOW()"
+)
 
-def tunnel_starts(returns_with: Iterable[str]) -> sql.Composable:
+
+def tunnel_starts(retried: Iterable[str]) -> sql.Composable:
     """SQL true while the computer row aliased ``c`` is a stopped tunneled one
     whose tunnel is live and that keeps no failed start, or one whose code
-    is in ``returns_with`` (its connection coming back explains it) recorded
-    before that tunnel last connected. It comes back through a start: a stop
-    or a start that failed or was cancelled may have revoked the tokens the
-    machine held, which only a start mints again, and the row cannot say
-    which did. One whose start failed on the current connection waits for
-    the next, or for work, rather than start on every pass. Any other
-    failure holds it stopped until work starts it."""
-    since = (
-        f"{LIVE_SQL} AND (c.start_failure IS NULL OR ssh_tunnels.connected_at"
-        " > (c.start_failure->>'at')::timestamptz)"
-    )
-    tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(since)})")
+    is in ``retried`` (a failure a start may not meet again) whose backoff
+    has passed: ``RETRY_FIRST`` after it failed, doubled for each start
+    failed in a row, at most ``RETRY_CAP``. So a start that failed after the
+    tunnel connected is still tried again while it stays up, and one that
+    crashes the machine's helper, which reconnects each time, is tried ever
+    less often rather than on every connection. It comes back through a
+    start: a stop or a start that failed or was cancelled may have revoked
+    the tokens the machine held, which only a start mints again, and the row
+    cannot say which did. A machine whose first start failed has nothing
+    built yet, which that start builds, so it is taken as any other. Any
+    other failure holds it stopped until work starts it."""
+    tunnel_live = _tunneled_sql("c.computer_id::text", f"NOT ({_no_tunnel_row_sql(LIVE_SQL)})")
     return (
         sql.SQL(
-            "(c.status = 'stopped' AND c.provider_ref IS NOT NULL"
-            " AND (c.start_failure IS NULL OR c.start_failure->>'code' = ANY("
+            "(c.status = 'stopped'"
+            " AND (c.start_failure IS NULL OR (c.start_failure->>'code' = ANY("
         )
-        + sql.Literal(sorted(set(returns_with)))
-        + sql.SQL(f"::text[])) AND {tunnel_live})")
+        + sql.Literal(sorted(set(retried)))
+        + sql.SQL(f"::text[]) AND {_RETRY_DUE})) AND {tunnel_live})")
     )
 
 
@@ -272,20 +307,20 @@ def tunnel_takes_down() -> sql.Composable:
     )
 
 
-def tunnel_moves(target: str, returns_with: Iterable[str]) -> sql.Composable:
+def tunnel_moves(target: str, retried: Iterable[str]) -> sql.Composable:
     """The predicate under which the tunneled computer ``c`` moves to
     ``target`` (``START`` or stopped): the one
     :func:`tunneled_computers_out_of_step` reads it by, for the status write
     or the start's claim to recheck as it lands."""
     if target == START:
-        return tunnel_starts(returns_with)
+        return tunnel_starts(retried)
     if target == "stopped":
         return tunnel_takes_down()
     raise ValueError(f"A tunnel moves a computer only to a start or stopped: {target!r}")
 
 
 async def tunneled_computers_out_of_step(
-    returns_with: Iterable[str], *, conn=None
+    retried: Iterable[str], *, conn=None
 ) -> List[Dict[str, Any]]:
     """The tunneled computers whose status disagrees with their tunnel, each
     with the ``status`` read, the ``target`` it should be, and its owner.
@@ -303,7 +338,7 @@ async def tunneled_computers_out_of_step(
             f" CASE WHEN c.status = 'stopped' THEN '{START}' ELSE 'stopped' END AS target"
             " FROM computers c WHERE c.kind = 'ssh' AND ("
         )
-        + tunnel_starts(returns_with)
+        + tunnel_starts(retried)
         + sql.SQL(" OR ")
         + tunnel_takes_down()
         + sql.SQL(")")
@@ -378,13 +413,19 @@ class TooManyTunnels(Exception):
 
 
 async def upsert_tunnel(
-    user_id: str, *, public_key: str, fingerprint: str, hostname: str
+    user_id: str,
+    *,
+    public_key: str,
+    fingerprint: str,
+    hostname: str,
+    paired_for: Optional[str],
 ) -> Optional[Dict[str, Any]]:
     """The user's tunnel for this key, made on first ask; None while it is
     being taken off its machine (:func:`renew_tunnel`).
 
     Pairing a machine again sends the key its tunnel already has, which finds
-    the same row, so the computers already on it keep working.
+    the same row, so the computers already on it keep working. ``paired_for``
+    as for :func:`renew_tunnel`.
 
     Raises:
         TunnelKeyTaken: One machine login paired from two accounts keeps one
@@ -397,6 +438,8 @@ async def upsert_tunnel(
         public_key=public_key,
         fingerprint=fingerprint,
         hostname=hostname,
+        paired_for=paired_for,
+        pending_within=UNUSED_FOR,
         take_off_window=TAKE_OFF_WINDOW,
     )
     async with get_db_connection() as conn, conn.transaction():
@@ -424,10 +467,13 @@ async def upsert_tunnel(
                 raise TooManyTunnels(user_id)
             await cur.execute(
                 f"""
-                INSERT INTO ssh_tunnels (user_id, public_key, fingerprint, hostname)
-                VALUES (%(user_id)s, %(public_key)s, %(fingerprint)s, %(hostname)s)
+                INSERT INTO ssh_tunnels
+                    (user_id, public_key, fingerprint, hostname, paired_for)
+                VALUES (%(user_id)s, %(public_key)s, %(fingerprint)s, %(hostname)s,
+                        %(paired_for)s::uuid)
                 ON CONFLICT (fingerprint)
-                DO UPDATE SET hostname = EXCLUDED.hostname, paired_at = NOW()
+                DO UPDATE SET hostname = EXCLUDED.hostname, paired_at = NOW(),
+                              paired_for = {_PAIRED_FOR}
                 WHERE ssh_tunnels.user_id = EXCLUDED.user_id AND {_NOT_TAKING_OFF}
                 RETURNING {_COLUMNS}
                 """,
@@ -446,8 +492,18 @@ async def upsert_tunnel(
             return row
 
 
-async def renew_tunnel(user_id: str, tunnel_id: str) -> Optional[bool]:
+async def renew_tunnel(
+    user_id: str, tunnel_id: str, *, paired_for: Optional[str]
+) -> Optional[bool]:
     """Mark the user's tunnel paired again, for a pairing or a create using it.
+
+    ``paired_for`` is the computer the pairing is for, as a Reconnect's is;
+    None for one still to be made, whose pairing a removal must not take
+    (:func:`claim_released_tunnel`). Required, so every caller says which.
+    The row keeps one pairing's: the latest, except that a Reconnect within
+    the life of a pairing for a new computer (``UNUSED_FOR``), of a computer
+    made before it, leaves that one, so removing the reconnected computer
+    leaves the tunnel to the sweep rather than taking it from the add.
 
     A take-off stamps the row before it runs the machine's uninstall, only if
     the row was not paired again since its claim (:func:`begin_take_off`).
@@ -459,13 +515,16 @@ async def renew_tunnel(user_id: str, tunnel_id: str) -> Optional[bool]:
     params = {
         "tunnel_id": tunnel_id,
         "user_id": user_id,
+        "paired_for": paired_for,
+        "pending_within": UNUSED_FOR,
         "take_off_window": TAKE_OFF_WINDOW,
     }
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 f"""
-                UPDATE ssh_tunnels SET paired_at = NOW()
+                UPDATE ssh_tunnels
+                SET paired_at = NOW(), paired_for = {_PAIRED_FOR}
                 WHERE tunnel_id = %(tunnel_id)s::uuid AND user_id = %(user_id)s
                   AND {_NOT_TAKING_OFF}
                 RETURNING 1
@@ -583,17 +642,22 @@ async def claim_released_tunnel(
     tunnel_id: str,
     *,
     retry_after: timedelta,
+    computer_id: str,
     made_at: Optional[datetime],
     paired_within: timedelta,
 ) -> Optional[Dict[str, Any]]:
-    """Take the tunnel for the release of a computer made at ``made_at``.
+    """Take the tunnel for the release of computer ``computer_id``, made at
+    ``made_at``.
 
     Marked tried as the sweep marks it, so of two computers removed together,
     or a removal and a sweep, one runs the machine's uninstall. None when a
     computer names it, it was tried within ``retry_after``, or it was paired
-    again since ``made_at`` and within ``paired_within``: that pairing is for
-    a computer about to be made on the same machine, which needs the service,
-    and the sweep takes the tunnel if none is.
+    again since ``made_at``, within ``paired_within``, for a computer still
+    to be made (``paired_for`` NULL) or for another live one, a Reconnect
+    moving it here: either needs the service, and the sweep takes the tunnel
+    if it is not used. A pairing for this computer, or for one since
+    removed, as a sibling's Reconnect on a shared tunnel, wants nothing of
+    the tunnel once no computer names it.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -605,12 +669,19 @@ async def claim_released_tunnel(
                   AND {_UNNAMED}
                   AND (%(made_at)s::timestamptz IS NULL
                        OR NOT (t.paired_at > %(made_at)s::timestamptz
-                               AND t.paired_at > NOW() - %(paired_within)s))
+                               AND t.paired_at > NOW() - %(paired_within)s
+                               AND (t.paired_for IS NULL
+                                    OR EXISTS (
+                                        SELECT 1 FROM computers p
+                                        WHERE p.computer_id = t.paired_for
+                                          AND p.computer_id <> %(computer_id)s::uuid
+                                          AND p.{FENCE_NOT_DELETED}))))
                 RETURNING {_COLUMNS}
                 """,
                 dict(
                     tunnel_id=tunnel_id,
                     retry_after=retry_after,
+                    computer_id=computer_id,
                     made_at=made_at,
                     paired_within=paired_within,
                 ),

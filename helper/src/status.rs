@@ -100,6 +100,7 @@ mod tests {
             },
             pid: 4242,
             version: "0.2.0".into(),
+            supervised: None,
         }
     }
 

@@ -27,7 +27,7 @@ function failing(why: { check: HelperCheck } | { error: string } | null = null):
 /** Every reason, as the bare reason a helper could send. */
 const EVERY: ShownAway[] = AWAY_REASONS.map((reason) => (reason === 'failing' ? failing() : away(reason)));
 
-function line(shown: ShownAway, t = en, when = '2:02 PM', way: OwnMachineWay = 'tunnel'): string {
+function line(shown: ShownAway, t = en, when = '2:02 PM', way: OwnMachineWay = 'helper'): string {
   return `${awayLead(t, shown, when)} ${awayDetail(t, shown, way)}`;
 }
 
@@ -54,15 +54,15 @@ describe('the connection line', () => {
       'Went offline at 2:02 PM. Its helper stopped. It reconnects once the helper runs again.',
     );
     expect(line(away('silent', SINCE))).toBe(
-      "No word since 2:02 PM. It may be off or offline. If it's on, run langalpha-helper status there.",
+      "No word since 2:02 PM. It may be off or offline. If it's on, run langalpha-helper status --dir <folder> there.",
     );
     expect(line(away('updating'))).toBe('Updating its helper. It reconnects once the update finishes.');
     expect(line(away('removed'))).toBe("Helper removed. Its helper was removed, so it can't connect.");
     expect(line(away('blocked'))).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor there.",
+      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
     );
     expect(line(failing({ check: { name: 'clock', ok: false, failure: 'skew' } }))).toBe(
-      "Can't connect. Its helper says its clock is off. Run langalpha-helper doctor there.",
+      "Can't connect. Its helper says its clock is off. Run langalpha-helper doctor --dir <folder> there.",
     );
   });
 
@@ -73,10 +73,17 @@ describe('the connection line', () => {
 
   it('falls back to the last error, then to no reason, for a failing report', () => {
     expect(line(failing({ error: 'connect timed out' }))).toBe(
-      "Can't connect. Its last try failed (connect timed out). Run langalpha-helper doctor there.",
+      "Can't connect. Its last try failed (connect timed out). Run langalpha-helper doctor --dir <folder> there.",
     );
     expect(line(failing())).toBe(
-      "Can't connect. Run langalpha-helper doctor there to see why.",
+      "Can't connect. Run langalpha-helper doctor --dir <folder> there to see why.",
+    );
+  });
+
+  // Both commands need the helper's folder, which only the person knows.
+  it("names the folder as a placeholder in the reader's language", () => {
+    expect(awayDetail(zh, away('blocked'), 'helper')).toBe(
+      '它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 langalpha-helper doctor --dir <目录>。',
     );
   });
 
@@ -98,23 +105,36 @@ describe('the connection line', () => {
     );
   });
 
+  // A pairing script's tunnel has no helper to run, and only ever goes silent.
+  it("points a silent script tunnel at its service and log, not a helper's command", () => {
+    expect(awayDetail(en, away('silent'), 'script')).toBe(
+      "It may be off or offline. If it's on, check that its tunnel's service is running, and see ~/.langalpha/tunnel-<id>/tunnel.log there for why it can't connect.",
+    );
+    expect(awayDetail(zh, away('silent'), 'script')).toBe(
+      '它可能已关机或离线。如果它开着，请确认隧道服务正在运行，并在那台机器上查看 ~/.langalpha/tunnel-<id>/tunnel.log，了解它连不上的原因。',
+    );
+    expect(awayDetail(en, away('silent'), 'helper')).toBe(
+      "It may be off or offline. If it's on, run langalpha-helper status --dir <folder> there.",
+    );
+  });
+
   it("says the connection server's key doesn't match only when the helper saw a mismatch", () => {
     const key = (failure: string) => failing({ check: { name: 'gateway_host_key', ok: false, failure } });
-    expect(awayDetail(en, key('mismatch'), 'tunnel')).toMatch(/key doesn't match the pairing/);
-    const timedOut = awayDetail(en, key('timed_out'), 'tunnel');
-    expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). Run langalpha-helper doctor there.");
+    expect(awayDetail(en, key('mismatch'), 'helper')).toMatch(/key doesn't match the pairing/);
+    const timedOut = awayDetail(en, key('timed_out'), 'helper');
+    expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). Run langalpha-helper doctor --dir <folder> there.");
   });
 
   it('words an unknown failed check by its name and failure kind', () => {
     const unknown = failing({ check: { name: 'disk_space', ok: false, failure: 'too_full' } });
-    expect(awayDetail(en, unknown, 'tunnel')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor there.');
+    expect(awayDetail(en, unknown, 'helper')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor --dir <folder> there.');
   });
 
   it('has Chinese words for every reason, with and without a time', () => {
     for (const each of EVERY) {
       for (const t of [en, zh]) {
         for (const when of ['2:02 PM', '']) {
-          for (const way of ['tunnel', 'remoteControl'] as const) {
+          for (const way of ['helper', 'script', 'remoteControl'] as const) {
             expect(line(each, t, when, way)).not.toMatch(/computer\.health|\{\{/);
           }
         }
@@ -175,7 +195,7 @@ describe('check words', () => {
     for (const t of [en, zh]) {
       for (const name of checks) {
         expect(checkLabel(t, name)).not.toMatch(/computer\.health/);
-        expect(awayDetail(t, failing({ check: { name, ok: false, failure: null } }), 'tunnel')).not.toMatch(
+        expect(awayDetail(t, failing({ check: { name, ok: false, failure: null } }), 'helper')).not.toMatch(
           /computer\.health/,
         );
       }

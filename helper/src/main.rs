@@ -30,6 +30,7 @@ mod server;
 mod service;
 mod socket;
 mod status;
+mod supervision;
 #[cfg(test)]
 mod tests;
 mod tls;

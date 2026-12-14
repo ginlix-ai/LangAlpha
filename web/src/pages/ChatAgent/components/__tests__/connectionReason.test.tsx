@@ -53,7 +53,7 @@ describe('a reason from the helper', () => {
   it('names the helper command on Linux, where the person paired it by hand', () => {
     renderWithProviders(<ConnectionNotes computer={machine('stopped', health('blocked'), 'Linux')} />);
     expect(shownLine()).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor there.",
+      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
     );
   });
 

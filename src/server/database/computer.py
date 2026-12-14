@@ -38,6 +38,7 @@ from src.server.database.sql_fences import (
     FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     SHADOWED_IDS,
+    START_FAILURES_SQL,
     StartClaim,
     shadowed_write,
     start_claim_fence,
@@ -1163,8 +1164,12 @@ async def update_computer_status(
     )
     # The claim names a start, and a row out of 'starting' is no start's.
     claim_clause = "" if status == "starting" else ", start_claim_id = NULL"
+    # ``failures`` counts the failed starts since the last that succeeded,
+    # which clears the failure and with it the count: what the tunnel
+    # reconciler backs off by (``ssh_tunnels.tunnel_starts``).
     failure_clause = (
-        ", start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW())"
+        ", start_failure = %(failure)s::jsonb || jsonb_build_object('at', NOW(),"
+        f" 'failures', {START_FAILURES_SQL} + 1)"
         if start_failure is not None
         else ""
     )

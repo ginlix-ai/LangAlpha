@@ -32,17 +32,22 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 
 const mutedStyle = { color: 'var(--color-text-tertiary)' } as const;
 
-/** The helper names its transport by port: SSH on 2022, or the same SSH carried over HTTPS on 443. */
-const TRANSPORTS: Record<string, string> = {
-  '2022': 'computer.connectionDetails.transportSsh',
-  '443': 'computer.connectionDetails.transportHttps',
-};
-
-/** The transport a connected helper said it uses, in words; anything else shows as sent. */
-function transportText(t: Translate, transport: string | null): string | null {
+/**
+ * The transport a connected helper said it uses, in words; anything else
+ * shows as sent. The helper names a kind after its default port, not the
+ * port it dialed: '2022' is SSH straight to the connection server, on
+ * whatever port the deployment serves (`gatewayPort`, where the server
+ * says), and '443' the same SSH carried over HTTPS.
+ */
+function transportText(t: Translate, transport: string | null, gatewayPort: number | null): string | null {
   if (!transport) return null;
-  const key = TRANSPORTS[transport];
-  return key ? t(key) : transport;
+  if (transport === '2022') {
+    return gatewayPort
+      ? t('computer.connectionDetails.transportSshPort', { port: gatewayPort })
+      : t('computer.connectionDetails.transportSsh');
+  }
+  if (transport === '443') return t('computer.connectionDetails.transportHttps');
+  return transport;
 }
 
 export function ComputerConnection({ computer }: { computer: Computer }) {
@@ -50,7 +55,7 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
   const connection = ownConnection(computer);
   const helper = connection?.helper;
   if (!connection || !helper) return null;
-  const transport = transportText(t, helper.transport);
+  const transport = transportText(t, helper.transport, computer.ssh?.gateway_port ?? null);
   // A failure report's checks, which the helper sent while it couldn't connect.
   const reported = helper.reportedChecks;
   const rows = !!helper.version || !!transport;

@@ -96,14 +96,17 @@ export function suggestedNewFolder(root: string): string {
 }
 
 /**
- * How this client can reconnect the computer: by the SSH command, by remote
- * control of the Mac it runs on, or not here (`elsewhere`: a helper's Mac
- * from where the helper cannot be paired; `otherMac`: this Mac is already
+ * How this client can reconnect the computer: by the SSH command, by pairing
+ * a Linux machine's helper again with that command's URL (the command itself
+ * sets up the pairing script's own tunnel, which needs an SSH server), by
+ * remote control of the Mac it runs on, or not here (`elsewhere`: a helper's
+ * Mac from where the helper cannot be paired; `otherMac`: this Mac is already
  * another computer, whose helper pairing it here would take away).
  */
-export type ReconnectWay = 'ssh' | 'thisMac' | 'elsewhere' | 'otherMac';
+export type ReconnectWay = 'ssh' | 'helper' | 'thisMac' | 'elsewhere' | 'otherMac';
 
 export function reconnectWay(computer: Pick<Computer, 'ssh'>, thisMacIs: string | null, remoteControl: boolean): ReconnectWay {
+  if (computer.ssh?.helper && computer.ssh.os === 'Linux') return 'helper';
   if (!underRemoteControl(computer.ssh)) return 'ssh';
   if (!remoteControl) return 'elsewhere';
   return thisMacIs ? 'otherMac' : 'thisMac';

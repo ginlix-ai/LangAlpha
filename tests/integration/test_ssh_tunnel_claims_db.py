@@ -21,6 +21,7 @@ from src.server.database import ssh_tunnels as db
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 USER = "test-user-ssh-tunnels"
+COMPUTER = "0b7f8a52-3c1e-4d2b-9a6f-5e4d3c2b1a09"
 DAY = timedelta(days=1)
 GIVE_UP_AFTER = timedelta(days=30)
 
@@ -54,6 +55,7 @@ async def _release(tunnel_id: str, made_ago: timedelta | None):
     return await db.claim_released_tunnel(
         tunnel_id,
         retry_after=db.TAKE_OFF_WINDOW,
+        computer_id=COMPUTER,
         made_at=made_at,
         paired_within=DAY,
     )
@@ -75,7 +77,173 @@ async def test_a_release_leaves_a_tunnel_paired_again_for_a_new_computer(
     tunnel_id = await _tunnel(test_db_pool)
 
     assert await _release(tunnel_id, made_ago=timedelta(hours=1)) is None
-    assert await db.renew_tunnel(USER, tunnel_id) is True
+    assert await db.renew_tunnel(USER, tunnel_id, paired_for=None) is True
+
+
+async def test_a_release_takes_a_tunnel_its_own_reconnect_paired_again(
+    tunnels, test_db_pool
+):
+    """A Reconnect pairs the same tunnel again for the computer it serves,
+    which its removal then wants gone at once, not after the sweep's day."""
+    reconnected = await _tunnel(test_db_pool, paired_at=timedelta(hours=2))
+    assert await db.renew_tunnel(USER, reconnected, paired_for=COMPUTER) is True
+    assert await _release(reconnected, made_ago=timedelta(hours=3)) is not None
+
+    # A pairing for a computer still to be made, after the Reconnect, wants
+    # the machine's service again.
+    paired_after = await _tunnel(test_db_pool, paired_at=timedelta(hours=2))
+    assert await db.renew_tunnel(USER, paired_after, paired_for=COMPUTER) is True
+    row = await db.upsert_tunnel(
+        USER,
+        public_key="ssh-ed25519 AAAA",
+        fingerprint=(await db.get_tunnel(paired_after))["fingerprint"],
+        hostname="box",
+        paired_for=None,
+    )
+    assert row is not None
+    assert await _release(paired_after, made_ago=timedelta(hours=3)) is None
+
+
+async def test_a_release_takes_a_shared_tunnel_a_removed_siblings_reconnect_paired(
+    tunnels, test_db_pool
+):
+    """Two computers share a tunnel; one reconnects and is then removed,
+    leaving the other on it. Removing the other takes the tunnel at once:
+    the Reconnect's computer is gone, so its pairing wants nothing more. A
+    Reconnect for a computer still live, moving it onto the tunnel, keeps
+    it."""
+    from src.server.database.computer import create_computer
+    from src.server.database.user import create_user
+
+    owner = f"tunnel-claims-{uuid.uuid4().hex[:12]}"
+    await create_user(user_id=owner, email=f"{owner}@example.com", name="Test")
+    shared = await _tunnel(test_db_pool, paired_at=timedelta(hours=4))
+
+    async def computer(tunnel_id: str) -> str:
+        row = await create_computer(
+            owner,
+            kind="ssh",
+            name=f"m-{uuid.uuid4().hex[:6]}",
+            status="stopped",
+            provider_config={"tunnel": tunnel_id},
+        )
+        return str(row["computer_id"])
+
+    async def remove(computer_id: str) -> None:
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE computers SET status = 'deleted' WHERE computer_id = %s",
+                (computer_id,),
+            )
+
+    async def release(computer_id: str):
+        return await db.claim_released_tunnel(
+            shared,
+            retry_after=db.TAKE_OFF_WINDOW,
+            computer_id=computer_id,
+            made_at=datetime.now(timezone.utc) - timedelta(hours=3),
+            paired_within=DAY,
+        )
+
+    try:
+        x, z = await computer(shared), await computer(shared)
+        assert await db.renew_tunnel(USER, shared, paired_for=x) is True
+        await remove(x)
+        assert await release(x) is None  # z still names it
+        await remove(z)
+        assert await release(z) is not None
+
+        # A live computer reconnecting onto the tunnel from another one.
+        elsewhere = await _tunnel(test_db_pool)
+        moving = await computer(elsewhere)
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE ssh_tunnels SET swept_at = NULL WHERE tunnel_id = %s", (shared,)
+            )
+        assert await db.renew_tunnel(USER, shared, paired_for=moving) is True
+        assert await release(z) is None
+    finally:
+        async with test_db_pool.connection() as conn:
+            await conn.execute("DELETE FROM computers WHERE user_id = %s", (owner,))
+
+
+async def test_a_reconnect_keeps_a_pairing_for_a_new_computer_on_the_tunnel(
+    tunnels, test_db_pool
+):
+    """A pairing for a new computer, then a Reconnect of a computer already
+    on the machine: removing the reconnected one leaves the tunnel for the
+    add to come. A Reconnect with no such pairing since its computer was
+    made still has the tunnel taken at its removal."""
+    from src.server.database.computer import create_computer
+    from src.server.database.user import create_user
+
+    owner = f"tunnel-claims-{uuid.uuid4().hex[:12]}"
+    await create_user(user_id=owner, email=f"{owner}@example.com", name="Test")
+
+    async def computer(tunnel_id: str) -> dict:
+        return await create_computer(
+            owner,
+            kind="ssh",
+            name=f"m-{uuid.uuid4().hex[:6]}",
+            status="stopped",
+            provider_config={"tunnel": tunnel_id},
+        )
+
+    async def remove_and_release(row: dict, tunnel_id: str):
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE computers SET status = 'deleted' WHERE computer_id = %s",
+                (row["computer_id"],),
+            )
+        return await db.claim_released_tunnel(
+            tunnel_id,
+            retry_after=db.TAKE_OFF_WINDOW,
+            computer_id=str(row["computer_id"]),
+            made_at=row["created_at"],
+            paired_within=DAY,
+        )
+
+    async def paired_for(tunnel_id: str):
+        async with test_db_pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT paired_for::text AS paired_for FROM ssh_tunnels"
+                " WHERE tunnel_id = %s",
+                (tunnel_id,),
+            )
+            return (await cur.fetchone())["paired_for"]
+
+    try:
+        pending = await _tunnel(test_db_pool, paired_at=timedelta(hours=4))
+        a = await computer(pending)
+        assert await db.renew_tunnel(USER, pending, paired_for=None) is True
+        assert (
+            await db.renew_tunnel(USER, pending, paired_for=str(a["computer_id"]))
+            is True
+        )
+        assert await paired_for(pending) is None
+        # The same pairing again, as a Reconnect whose machine sends its key.
+        row = await db.upsert_tunnel(
+            USER,
+            public_key="ssh-ed25519 AAAA",
+            fingerprint=(await db.get_tunnel(pending))["fingerprint"],
+            hostname="box",
+            paired_for=str(a["computer_id"]),
+        )
+        assert row is not None
+        assert await paired_for(pending) is None
+        assert await remove_and_release(a, pending) is None
+
+        # Its own create renewed the tunnel before the computer was made.
+        own = await _tunnel(test_db_pool, paired_at=timedelta(hours=4))
+        b = await computer(own)
+        assert (
+            await db.renew_tunnel(USER, own, paired_for=str(b["computer_id"])) is True
+        )
+        assert await paired_for(own) == str(b["computer_id"])
+        assert await remove_and_release(b, own) is not None
+    finally:
+        async with test_db_pool.connection() as conn:
+            await conn.execute("DELETE FROM computers WHERE user_id = %s", (owner,))
 
 
 async def test_a_release_takes_a_tunnel_not_paired_since_its_computer(
@@ -83,7 +251,7 @@ async def test_a_release_takes_a_tunnel_not_paired_since_its_computer(
 ):
     tunnel_id = await _tunnel(test_db_pool, paired_at=timedelta(hours=2))
     assert await _release(tunnel_id, made_ago=timedelta(hours=1)) is not None
-    assert await db.renew_tunnel(USER, tunnel_id) is False
+    assert await db.renew_tunnel(USER, tunnel_id, paired_for=None) is False
 
     unknown_age = await _tunnel(test_db_pool)
     assert await _release(unknown_age, made_ago=None) is not None
@@ -127,7 +295,7 @@ async def test_the_sweep_leaves_a_machine_away_less_than_its_give_up(
 
     assert resting not in claimed
     assert {given_up, live, no_login} <= claimed
-    assert await db.renew_tunnel(USER, resting) is True
+    assert await db.renew_tunnel(USER, resting, paired_for=None) is True
 
 
 async def test_pairings_at_once_stop_at_the_cap(tunnels, test_db_pool):
@@ -148,6 +316,7 @@ async def test_pairings_at_once_stop_at_the_cap(tunnels, test_db_pool):
                 public_key="ssh-ed25519 AAAA",
                 fingerprint=uuid.uuid4().hex,
                 hostname="box",
+                paired_for=None,
             )
         except db.TooManyTunnels:
             return None

@@ -222,7 +222,7 @@ async def test_a_machine_whose_tunnel_is_back_is_started_under_its_guard():
 
     [(held, guard)] = seen
     assert held
-    assert repr(guard) == repr(db.tunnel_moves(db.START, status.RETURNS_WITH_CONNECTION))
+    assert repr(guard) == repr(db.tunnel_moves(db.START, status.RETRIED_WHILE_CONNECTED))
     assert not lock.held
 
 
@@ -357,3 +357,52 @@ def test_the_loop_runs_only_where_tunnels_are_on():
     with patch.object(status, "tunnels_enabled", return_value=False):
         reconciler.start()
     assert reconciler._loop_task is None
+
+
+@pytest.mark.asyncio
+async def test_a_pass_tells_each_owner_of_a_crash_the_gateway_left_untold():
+    """A crash moves no status, so the pass tells the owners the gateway's
+    stamps name, each once, and nobody when none waits."""
+    publish = AsyncMock()
+    with (
+        patch.object(status.health_db, "take_untold_health", AsyncMock(return_value=["u-1", "u-2"])),
+        patch.object(status, "publish_user_event", publish),
+    ):
+        assert await status.tell_untold_health() == 2
+    assert [c.args for c in publish.await_args_list] == [
+        ("u-1", {"type": "computer_health"}),
+        ("u-2", {"type": "computer_health"}),
+    ]
+
+    publish.reset_mock()
+    with (
+        patch.object(status.health_db, "take_untold_health", AsyncMock(return_value=[])),
+        patch.object(status, "publish_user_event", publish),
+    ):
+        assert await status.tell_untold_health() == 0
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reconcile_still_tells_the_owners_of_a_crash():
+    """Each step of a pass runs on its own: a reconcile that raises leaves
+    the crash notices to be told, and a notice that raises the next pass's
+    reconcile untouched."""
+    told = asyncio.Event()
+
+    async def tell():
+        told.set()
+        return 1
+
+    reconciler = status.TunnelStatusReconciler(interval=0.01)
+    with (
+        patch.object(status, "throttle", AsyncMock(return_value=True)),
+        patch.object(status, "reconcile_once", AsyncMock(side_effect=RuntimeError("db"))),
+        patch.object(status, "tell_untold_health", AsyncMock(side_effect=tell)),
+    ):
+        task = asyncio.create_task(reconciler._loop())
+        try:
+            await asyncio.wait_for(told.wait(), timeout=2)
+        finally:
+            reconciler._stop_event.set()
+            await asyncio.wait_for(task, timeout=2)

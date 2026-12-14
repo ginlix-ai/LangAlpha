@@ -194,9 +194,10 @@ export function connectionExplains(code: string): boolean {
 /**
  * Whether a machine whose status is its connection is held stopped by a
  * failure its connection does not explain (a repair it needs, a use refused,
- * a start that reached it and failed there): connected or not, it stays
- * stopped until work starts it, so it is not offline and its failure, not a
- * connection line, says why.
+ * a start that reached it and failed there): connected, it stays stopped
+ * until work starts it (the last of those the server also retries while the
+ * machine stays connected, waiting longer after each failure), so it is not
+ * offline and its failure, not a connection line, says why.
  */
 export function heldStopped(computer: Pick<Computer, 'kind' | 'status'> & { start_failure?: Computer['start_failure'] }): boolean {
   const code = computer.start_failure?.code;
@@ -227,8 +228,26 @@ const PHASE_OF: Record<'running' | 'stopped' | 'starting' | 'stopping', Connecti
   stopping: 'disconnecting',
 };
 
-/** How a machine the user brings is reached, which decides what brings it back. */
-export type OwnMachineWay = 'remoteControl' | 'tunnel' | 'direct';
+/**
+ * How a machine the user brings is reached, which decides what brings it back
+ * and what its owner is told to run: a Mac's helper under Remote control, a
+ * helper paired by hand, the pairing script's tunnel, or a dial straight to
+ * its SSH server.
+ */
+export type OwnMachineWay = 'remoteControl' | 'helper' | 'script' | 'direct';
+
+/**
+ * As the server tells a helper's tunnel from a script's (`tunnel_health.away`):
+ * its helper named its version, or its pairing recorded a helper. Only a
+ * Mac's helper runs inside the app, under Remote control; the server reads it
+ * the same way (`is_mac_under_remote_control`), and every pairing that
+ * records `helper` records the system too.
+ */
+function wayOf(ssh: Computer['ssh']): OwnMachineWay {
+  if (underRemoteControl(ssh)) return 'remoteControl';
+  if (!ssh?.tunnel) return 'direct';
+  return ssh.helper || ssh.health?.helper_version ? 'helper' : 'script';
+}
 
 /**
  * What the helper said of being away. A failing report says why where it
@@ -266,11 +285,12 @@ export function awayFromHealth(health: ComputerSshHealth | null | undefined): Sh
 
 /**
  * Whether a Mac stays awake on power, as its owner chose. `unoffered` where
- * its helper can't keep it awake: only a Mac's does, reached through its
- * tunnel and answered by the helper, either the desktop app's (remote
- * control) or one whose hello names its version, which every helper that
- * keeps a Mac awake sends; one too old to speak to the server can't hear it,
- * and a server that leaves the choice out can't store an answer.
+ * no helper is there to hear it: only a Mac's helper keeps it awake, reached
+ * through its tunnel, once it has said hello there (every helper that keeps a
+ * Mac awake names its version in one) and while it runs, so not while it is
+ * stopped or removed. An asleep one keeps the offer, since keeping it awake
+ * is the fix, and so does a remote-control Mac whose health is not known. One too old to speak to the server can't hear it either, and a
+ * server that leaves the choice out can't store an answer.
  */
 export type KeepAwake = 'unoffered' | 'unasked' | 'on' | 'off';
 
@@ -333,12 +353,21 @@ export function connectionNotices(connection: OwnConnection | null): ConnectionN
 
 type ConnectionSubject = Pick<Computer, 'kind' | 'status' | 'ssh' | 'start_failure' | 'stopped_at'>;
 
+/** A helper that is not running hears no choice. */
+const HELPER_GONE: ReadonlySet<string> = new Set<HealthReason>(['stopped', 'removed']);
+
 function keepAwakeOf(ssh: NonNullable<Computer['ssh']>): KeepAwake {
+  const health = ssh.health ?? null;
+  // No health is not known to be unheard: a tunnel lookup that failed for a
+  // moment reads none, and a create asks its question only once.
+  const heard = health
+    ? !!health.helper_version && !HELPER_GONE.has(health.reason)
+    : !!ssh.helper;
   const offered = ssh.tunnel
     && ssh.os === 'Darwin'
     && ssh.keep_awake !== undefined
     && !ssh.helper_outdated
-    && (ssh.helper || !!ssh.health?.helper_version);
+    && heard;
   if (!offered) return 'unoffered';
   return ssh.keep_awake == null ? 'unasked' : ssh.keep_awake ? 'on' : 'off';
 }
@@ -374,11 +403,7 @@ export function ownConnection(computer: ConnectionSubject): OwnConnection | null
   const hello = ssh?.health?.reason === 'connected';
   return {
     phase,
-    // The helper also answers for Linux, where it was paired by hand: only a
-    // Mac's runs inside the app, under Remote control. The server reads it
-    // the same way (`is_mac_under_remote_control`), and every pairing that
-    // records `helper` records the system too.
-    way: underRemoteControl(ssh) ? 'remoteControl' : ssh?.tunnel ? 'tunnel' : 'direct',
+    way: wayOf(ssh),
     elsewhere: !!ssh?.paired_elsewhere,
     away,
     since: phase === 'down' ? away?.since || computer.stopped_at || null : null,

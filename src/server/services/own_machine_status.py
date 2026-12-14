@@ -42,6 +42,7 @@ from src.server.models.computer import ComputerStatus
 from src.server.models.computer_cause import StopCause
 from src.server.services.computer_start_failure import (
     REPAIR_CODES,
+    START_FAILED,
     describe_start_failure,
 )
 from src.server.services.computer_usage.causes import computer_cause
@@ -52,14 +53,18 @@ from src.server.services.ssh_tunnel_reach import tunnel_not_connected, tunnel_of
 # the policy forbids), found while it was connected and stopped.
 USE_REFUSED = "use_refused"
 
-# The failed starts a machine's connection coming back undoes: it did not
-# answer, or its tunnel or the gateway was down. A machine stopped with one,
-# or with none, is running again once it connects. Any other (a refusal its
-# owner repairs, a use the policy refused, a start that reached the machine
-# and failed there) holds it stopped however it connects, until work starts
-# it and tries again; a start that succeeds clears the failure, and with it
-# the hold.
+# The failed starts a machine's connection explains: it did not answer, or
+# its tunnel or the gateway was down.
 RETURNS_WITH_CONNECTION: frozenset[str] = frozenset(UNANSWERED_CODES)
+
+# The failed starts a tunneled machine is started again for while its tunnel
+# is live, each once its backoff has passed (``ssh_tunnels.tunnel_starts``):
+# those its connection explains, and a start that failed for a reason no
+# check named, which a connection lost midway gives. Any other (a refusal its
+# owner repairs, a use the policy refused) would only fail again, and holds
+# it stopped however it connects, until work starts it and tries again; a
+# start that succeeds clears the failure, and with it the hold.
+RETRIED_WHILE_CONNECTED: frozenset[str] = RETURNS_WITH_CONNECTION | {START_FAILED}
 
 # A dial to a machine that did not answer, as the row recorded it.
 _UNANSWERED = frozenset({"unreachable", "timeout"})

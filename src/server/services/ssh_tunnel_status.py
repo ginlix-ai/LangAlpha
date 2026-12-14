@@ -15,6 +15,13 @@ across them, and with Redis down each runs its own, which the write makes
 harmless: it rechecks the read's whole predicate as it lands, and yields to
 whoever holds the computer's decision lock (a repair stopping the machine to
 change it), leaving the row to the next pass.
+
+A status write tells the owner's app (``computer_status`` on their feed). A
+helper that crashed is back within the status's grace, so the crash it
+counts moves nothing; the gateway, which has no feed of its own, stamps the
+tunnel's row instead, and each pass takes the stamps and tells each owner
+(``computer_health``). Taking a stamp clears it, so passes on two workers
+tell an owner once.
 """
 
 from __future__ import annotations
@@ -24,14 +31,16 @@ import logging
 from typing import Optional
 
 from src.server.contracts.refusals import Refusal
+from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as db
 from src.server.database.computer import computer_advisory_key
 from src.server.database.session_lock import try_session_lock
+from src.server.ports.thread_lifecycle_feed import publish_user_event
 from src.server.services.account import refuse_machine_use
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.own_machine_status import (
-    RETURNS_WITH_CONNECTION,
+    RETRIED_WHILE_CONNECTED,
     hold_refused,
     mark_away,
 )
@@ -42,6 +51,10 @@ from src.utils.concurrency import cancel_and_join
 logger = logging.getLogger(__name__)
 
 PASS_INTERVAL_S = 5.0
+# The user feed event that has the owner's app read their computers again:
+# a helper reported why it cannot connect (the report's route), or its crash
+# count grew, neither of which moves the computer's status.
+HEALTH_EVENT = "computer_health"
 # Shorter than the interval, so the next worker's pass is never refused for
 # the one before it.
 _PASS_KEY = "ssh_tunnel_status:pass"
@@ -65,7 +78,7 @@ async def _held_for_refusal(row: dict) -> bool:
         # Under the same predicate as the move it stands in for, so a
         # failure a start recorded since the pass read the row stays.
         await hold_refused(
-            computer_id, e, guard=db.tunnel_moves(row["target"], RETURNS_WITH_CONNECTION)
+            computer_id, e, guard=db.tunnel_moves(row["target"], RETRIED_WHILE_CONNECTED)
         )
         logger.info(
             "[TunnelStatus] computer %s held stopped: its owner may not use it",
@@ -97,7 +110,7 @@ async def _start(computer_id: str) -> bool:
     from src.server.services.computer_manager import ComputerManager
 
     manager = ComputerManager.get_instance()
-    guard = db.tunnel_moves(db.START, RETURNS_WITH_CONNECTION)
+    guard = db.tunnel_moves(db.START, RETRIED_WHILE_CONNECTED)
     decided: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
     def decide(started: bool) -> None:
@@ -159,14 +172,14 @@ async def _move(row: dict) -> bool:
     async with try_session_lock(computer_advisory_key(computer_id)) as free:
         if not free:
             return False  # a decision about the machine is under way
-        guard = db.tunnel_moves(target, RETURNS_WITH_CONNECTION)
+        guard = db.tunnel_moves(target, RETRIED_WHILE_CONNECTED)
         written = await mark_away(computer_id, expected=seen, guard=guard)
     return written is not None
 
 
 async def reconcile_once() -> int:
     """One pass: move every out-of-step computer; how many moved."""
-    rows = await db.tunneled_computers_out_of_step(RETURNS_WITH_CONNECTION)
+    rows = await db.tunneled_computers_out_of_step(RETRIED_WHILE_CONNECTED)
     moved = 0
     for row in rows:
         try:
@@ -189,6 +202,16 @@ async def reconcile_once() -> int:
             row["target"],
         )
     return moved
+
+
+async def tell_untold_health() -> int:
+    """Tell each owner whose helper's crash count grew, as the gateway
+    stamped it; how many were told. Best effort, as every feed event: one
+    lost only leaves the crash to the app's next read of the list."""
+    owners = await health_db.take_untold_health()
+    for owner in owners:
+        await publish_user_event(owner, {"type": HEALTH_EVENT})
+    return len(owners)
 
 
 class TunnelStatusReconciler:
@@ -239,10 +262,13 @@ class TunnelStatusReconciler:
                 return
             except TimeoutError:
                 pass
-            try:
-                if await throttle(_PASS_KEY, 1, _PASS_WINDOW_S):
-                    await reconcile_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[TunnelStatus] pass failed", exc_info=True)
+            if not await throttle(_PASS_KEY, 1, _PASS_WINDOW_S):
+                continue
+            # Each on its own, so a pass that fails one still runs the other.
+            for step in (reconcile_once, tell_untold_health):
+                try:
+                    await step()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.error("[TunnelStatus] %s failed", step.__name__, exc_info=True)

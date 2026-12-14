@@ -17,6 +17,16 @@ FENCE_BINDABLE = "status NOT IN ('deleted', 'stopping', 'stopped')"
 # Tombstones retain provider_ref; prevent a racing reaper from reviving a billed machine.
 FENCE_NOT_DELETED = "status <> 'deleted'"
 
+# How many starts in a row have failed on the computer row ``c``, as its kept
+# failure counts them (``update_computer_status``): 0 with none kept, 1 for
+# one kept without a count, as a failure held by a writer that starts nothing.
+START_FAILURES_SQL = (
+    "(CASE WHEN c.start_failure IS NULL THEN 0"
+    " WHEN jsonb_typeof(c.start_failure->'failures') = 'number'"
+    " THEN LEAST(GREATEST((c.start_failure->>'failures')::numeric, 1), 10000)::int"
+    " ELSE 1 END)"
+)
+
 # The id a start claim stamps on the computer's row
 # (``try_claim_computer_for_start``), which only the start that took it holds.
 StartClaim = NewType("StartClaim", str)

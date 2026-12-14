@@ -250,7 +250,9 @@ class ComputerRepairMixin:
                 if not locked:
                     raise ComputerRepairRefused("busy", _BUSY)
                 fresh = await self._repair_row(computer_id, decided)
-                await renew_reconnect_tunnel(str(fresh["user_id"]), plan.tunnel_id)
+                await renew_reconnect_tunnel(
+                    str(fresh["user_id"]), plan.tunnel_id, computer_id=computer_id
+                )
                 updated = await repoint_computer_machine(
                     computer_id,
                     provider_config=plan.provider_config,

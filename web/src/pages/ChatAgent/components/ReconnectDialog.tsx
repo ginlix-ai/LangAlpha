@@ -1,7 +1,8 @@
 /**
  * Pair an SSH computer's machine again after a start that could not reach it
  * or log in: the same one-line command a new machine runs, minted for this
- * computer, or on a Mac the desktop app answers for, remote control again.
+ * computer, its URL handed to the helper's own `pair` on a Linux machine the
+ * helper serves, or on a Mac the desktop app answers for, remote control again.
  * The computer keeps its name, folder and workspaces; only how it is reached
  * changes, and it starts once the server accepts the new connection.
  *
@@ -52,7 +53,9 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   const way = reconnectWay(computer, thisMacIs, canRemoteControl());
   // A tunnel's host is only its name, which no one can dial by hand.
   const address = computer.ssh && !computer.ssh.tunnel ? formatSshAddress(computer.ssh) : '';
-  const ssh = useSshSetup(way === 'ssh', { computerId, address });
+  // A Linux helper pairs with the same minted pairing as the SSH command.
+  const pairs = way === 'ssh' || way === 'helper';
+  const ssh = useSshSetup(pairs, { computerId, address });
   const mac = useRemoteControlSetup(way === 'thisMac', { computerId });
   const { data: rcStatus } = useRemoteControl({ enabled: way === 'thisMac', poll: false });
   const failure = startFailureView(computer)?.failure ?? null;
@@ -61,7 +64,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   // The take-back a refusal offered, sent with the target it was refused for.
   const [sent, setSent] = useState<ComputerReconnectTarget | null>(null);
 
-  const ready = way === 'ssh' ? ssh.ready : way === 'thisMac' ? mac.ready : null;
+  const ready = pairs ? ssh.ready : way === 'thisMac' ? mac.ready : null;
   const target = sshReconnectTarget(ready);
 
   const send = (next: ComputerReconnectTarget) => {
@@ -79,7 +82,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   // user has read that its files are not there.
   const moveTo = refusal?.moveTo && refusedHere && sent ? { ...sent, move: true } : null;
 
-  const usable = way === 'ssh' || way === 'thisMac';
+  const usable = pairs || way === 'thisMac';
   const footer = (
     <div className="flex items-center justify-end gap-2">
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -101,7 +104,12 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
     </div>
   );
 
-  const reconnecting = { username: computer.ssh?.username ?? '', folder: computer.root_dir, moving: !!moveTo };
+  const reconnecting = {
+    username: computer.ssh?.username ?? '',
+    folder: computer.root_dir,
+    moving: !!moveTo,
+    helper: way === 'helper',
+  };
 
   return (
     <ModalShell
@@ -124,7 +132,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
     >
       <div className="flex flex-col gap-4">
         {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
-        {way === 'ssh' && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
+        {pairs && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
         {way === 'thisMac' && (
           <RemoteControlSetup
             state={mac}
