@@ -46,7 +46,7 @@ class CacheMetadata(BaseModel):
     cache_key: Optional[str] = Field(None, description="Cache key used")
     ttl_remaining: Optional[int] = Field(None, description="Remaining TTL in seconds")
     refreshed_in_background: bool = Field(False, description="Whether a background refresh was triggered")
-    watermark: Optional[int] = Field(None, description="Timestamp of last cached bar (Unix ms)")
+    watermark: Optional[int] = Field(None, description="Timestamp of last returned bar (Unix ms)")
     complete: Optional[bool] = Field(None, description="True when all bars are immutable (market closed / historical)")
     market_phase: Optional[str] = Field(None, description="Current market phase: overnight, pre, open, post, or closed")
     truncated: Optional[bool] = Field(None, description="True when upstream fetch hit its bar limit")

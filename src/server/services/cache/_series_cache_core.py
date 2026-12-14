@@ -152,7 +152,8 @@ def is_live_window(to_date: Optional[str]) -> bool:
     Compared against the western-most plausible venue-local date (UTC-12),
     not the server's ``date.today()`` — on a UTC host that flips an ET
     window to "historical" at 00:00 UTC, freezing the live evening session.
-    A false "live" for a genuinely closed window only costs a shorter TTL.
+    A closed window can therefore share the live key. The response still
+    ends on the requested trading date.
     """
     if to_date is None:
         return True

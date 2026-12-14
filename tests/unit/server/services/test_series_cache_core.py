@@ -1566,14 +1566,19 @@ class _NightDatetime(dt.datetime):
         return _MON_NIGHT if tz is None else _MON_NIGHT.astimezone(tz)
 
 
-@pytest.fixture
-def _intraday_night(monkeypatch):
+def _freeze_night(monkeypatch):
     from src.data_client import instrument_clock as ic
     from src.server.services.cache import _ohlcv_envelope as env_mod
-    from src.server.services.cache import intraday_cache_service as ics
 
     for module in (ic, env_mod, mod):
         monkeypatch.setattr(module, "datetime", _NightDatetime)
+
+
+@pytest.fixture
+def _intraday_night(monkeypatch):
+    from src.server.services.cache import intraday_cache_service as ics
+
+    _freeze_night(monkeypatch)
     ics.IntradayCacheService._instance = None
     svc = ics.IntradayCacheService.get_instance()
     cache = _FakeCache()
