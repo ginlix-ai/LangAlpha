@@ -626,7 +626,7 @@ PACK = Pack(
         chat_context=_chat_context,
         # The query row's ``chart_selections``, spelled out so the pack loads
         # without it.
-        chat_context_keys=("chart_selections", CHART_VIEWS_ENV),
+        chat_context_keys=("chart_selections", CHART_VIEWS_ENV, "LANGALPHA_MARKET_LAYOUTS"),
         user_data=_user_data,
         # ``profile_files.PORTFOLIO_FILE`` and ``WATCHLIST_FILE``, spelled out
         # so the pack loads without them.

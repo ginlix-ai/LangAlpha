@@ -32,10 +32,9 @@ SKILLS: tuple[PlacedSkill, ...] = (
             # frontmatter drives the sandbox skill manifest), so they must not
             # drift.
             description=(
-                "Drawing on the user's chart from Python with chartkit, as one "
-                "chart layer per analysis (levels, lines, zones, indicators, "
-                "channels, fibs, projections, trade setups). Also answering a "
-                "comment the user leaves on a chart."
+                "Build or revise MarketView layouts, set up MA and RSI on the user's chart, answer chart comments, "
+                "or draw a chart layer with chartkit (levels, lines, zones, "
+                "indicators, channels, fibs, projections, trade setups)."
             ),
             switched_tools=("manage_chart_layers",),
             skill_md_path="skills/chart-annotation/SKILL.md",

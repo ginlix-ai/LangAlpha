@@ -1,0 +1,80 @@
+# Market View layouts and offline development harness
+
+A layout belongs to a personal library. The viewer uses simulated daily bars offline or the app's daily data loader on a running development stack. A layout has no workspace or chat reference.
+
+## Inside Market View
+
+Open `/market?symbol=GOOGL&layout=trend-vs-market` or use **Layouts** in the chart toolbar. **Import layout JSON** saves a personal copy. Older browser imports stay local until you save them. Personal layouts and private previews are stored by the finance pack (migration 0002).
+
+Use `la layouts publish regime.json --symbol GOOGL --json` for a preview. Open the returned path in the app and choose **Save layout**. The [agent guide](../../plugins/langalpha_deliverables/skills/chart-annotation/references/layouts.md) covers the full schema and revision flow. **Edit layout** loads an earlier revision into the form. Saving creates a new revision. The last ten revisions and their accepted preview links are retained. Each user can keep 50 layouts and 50 previews.
+
+The page requests daily bars for only the selected and pinned symbols used by the layout. It checks recent sessions once a minute while visible and loads earlier years as you pan left. Charts keep each symbol’s sessions and leave gaps on missing dates. Only pair studies use shared dates. A price pane can include moving averages and a drawing program. RSI runs in its own pane. The single chart keeps its manual drawing and annotation tools.
+
+Layouts with a `price` or `breakout` pane open in **Auto**. Market View uses its daily candle spacing and right margin to choose how many sessions fit in the narrowest column, up to the layout’s `sessions` limit. Drag any native pane to pan through loaded history. Use the wheel or pinch to zoom. **Latest** restores the last selected range. Select **1M**, **3M** or **6M** to show an exact session count. Choose **Auto** to follow pane width again.
+
+**Sync** links pan, zoom and hover readouts by default. Turn it off to inspect each pane independently. Turn it on again to align the other panes with the last one you moved. Market View remembers Sync and the preset range for each layout in your browser. Range buttons and **Latest** still apply to the whole layout.
+
+### HTML panels in Market View
+
+Open `/market?symbol=GOOGL&layout=pattern-explorer`. Select 10, 20 or 40 sessions in **Similar periods**, then choose a date to show the historical pattern and the next ten sessions on the main chart. The return on each button is the change over those ten sessions. The panel compares relative closing-price paths ending at zero by squared distance and keeps up to five non-overlapping periods. **Monthly returns** uses the previous month’s final close as its base. Select a month to inspect its daily candles. Gray candles show earlier context when space allows. You can pan back through history up to the selected end date. Choose **Latest** to return to the current range.
+
+The [sample layout](../../web/src/packs/finance/marketLayouts/pattern.json) adds one or two installed panel IDs alongside a price or breakout chart following `$symbol`. Each panel runs in an isolated iframe. Market View supplies up to seven years of daily closes for the selected ticker and accepts a range selection from that panel. No extra data calls or workspace grants are needed. Chart captures include panel images when the frames respond. The standalone editor supports native studies only.
+
+## Standalone development harness
+
+Run these commands from this folder with Node 22 or newer. Open the HTML path printed by the first command.
+
+```sh
+node layouts.mjs demo
+node --test model.test.mjs
+```
+
+- Open **Market regime**. Change the ticker and watch the left panes update while the SPY panes stay pinned. Move across a chart to inspect all four panes at the same session.
+- Open **Breakout radar**. Drag the date slider or use **Next bar** to recompute the channel, relative return and relative volume. **Study formulas** explains the calculations.
+- Choose **Preview layout** on the sample agent draft. Edit a benchmark, change the arrangement, add a pane or paste a layout into **Edit JSON**. Publish, set a default, then edit again and restore the prior revision.
+
+## Offline viewer commands
+
+The example command accepts the same JSON as the viewer. The working directory can be anywhere when passing the absolute path to `layouts.mjs`. Each command below uses a local prototype library, separate from the demo.
+
+```sh
+node layouts.mjs preview pairs.json
+node layouts.mjs publish pairs.json
+node layouts.mjs list
+node layouts.mjs get "Peer divergence"
+```
+
+Preview writes a standalone preview file. Publish adds a named layout to the user's market-view.html. Use `node layouts.mjs update pairs.json` after editing the file to publish a new version under the same name. The CLI rejects duplicate names on publish and unknown names on update. Run one writer at a time.
+
+The default directory is `~/.langalpha-layout-prototype`. Set `MARKET_LAYOUTS_HOME` to try a separate library. Generated files embed the definitions and viewer code. Deleting the original inputs has no effect on them.
+
+## Try the running stack
+
+With the development backend and Vite frontend running, run these commands from this folder. Use a fresh directory for this test library.
+
+```sh
+export MARKET_LAYOUTS_HOME="$PWD/../../web/.local/market-test"
+node layouts.mjs demo --stack
+node layouts.mjs publish regime.json --stack
+```
+
+Open `/.local/market-test/market-view.html` on the local frontend, or `/.local/market-test/demo.html` for the editor walkthrough. These pages need the Vite server. Each page load fetches daily bars for the seven US tickers through the app's bar loader. Replay starts at the newest common session. Missing data or fewer than 230 common sessions stops rendering. There is no intraday streaming. Keep passing `--stack` when publishing revisions.
+
+For a sandbox test, copy this example folder and `web/src/packs/finance/marketLayouts/model.mjs` to the agent's computer, preserving their relative paths. Have the agent run the publish command there. Transfer the JSON from `node layouts.mjs get "Market regime"` to the development machine and publish it with the local CLI and `--stack`. Only transfer the data. The local viewer supplies its own executable code.
+
+## Offline layout contract
+
+Use the sample JSON files for the exact structure. Choose stack or grid and 21, 63 or 126 sessions. A layout has one to four panes. Grid collapses to a stack on narrow screens. Each pane follows `$symbol` or pins one of the seven sample tickers. A benchmark always pins a ticker.
+
+| Study | Period in sessions | Benchmark |
+| --- | --- | --- |
+| price, drawdown | — | — |
+| breakout, volume, volatility | 3–100 | — |
+| index | — | Required |
+| strength, correlation | 3–100 | Required |
+
+The schema rejects extra fields and arbitrary scripts. The renderer owns the data and calculations. For production, a saved layout would need a stable ID and revision in an authenticated user library.
+
+## Limits
+
+The sample draft is a prepared example. The viewer does not call a model. Publishing from the viewer saves to browser storage for that edition when available, or to the session in restricted viewers. CLI publications create fresh editions and do not read browser storage. Use **Export JSON** to transfer one layout back to the CLI. Sync between computers is manual. The standalone viewer and Market View share the layout format and study calculations. The offline viewer supports a subset of the app schema. Its files are separate from the account library.

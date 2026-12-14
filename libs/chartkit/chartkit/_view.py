@@ -40,6 +40,7 @@ class UserView:
     end: str | None = None
     #: The reader's language (``en-US``, ``zh-CN``), for the chart's own text.
     locale: str | None = None
+    layout: dict | None = None
 
     @property
     def window(self) -> tuple[str, str] | None:
@@ -94,6 +95,7 @@ def user_views() -> list[UserView]:
             width=_clamp(v.get("width"), *WIDTH_RANGE), height=_clamp(v.get("height"), *HEIGHT_RANGE),
             start=v.get("from") if isinstance(v.get("from"), str) and v.get("from") else None,
             end=v.get("to") if isinstance(v.get("to"), str) and v.get("to") else None,
+            layout=v.get("layout") if isinstance(v.get("layout"), dict) else None,
             locale=v.get("locale") if isinstance(v.get("locale"), str) and len(v["locale"]) <= 35 else None,
         ))
     return views

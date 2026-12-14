@@ -238,5 +238,10 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["vault","request"],"operands":["name"],"flags":{"description":{"type":"string"},"reason":{"type":"string"}}},
   {"words":["vault","import"],"operands":["file"],"flags":{"only":{"type":"string"},"skip":{"type":"string"},"reason":{"type":"string"},"remove":{"type":"bool"}}},
   {"words":["vault","delete"],"operands":["name"],"flags":{}},
+  {"words":["layouts","snapshot"],"operands":["file"],"flags":{"symbol":{"type":"string"},"view":{"type":"string"},"select":{"type":"string"},"width":{"type":"string"},"height":{"type":"string"},"theme":{"type":"string"}}},
+  {"words":["layouts","inspect"],"operands":[],"flags":{"current":{"type":"bool"}}},
+  {"words":["layouts","list"],"operands":[],"flags":{}},
+  {"words":["layouts","get"],"operands":["id"],"flags":{}},
+  {"words":["layouts","publish"],"operands":["file"],"flags":{"replace-preview":{"type":"string"},"seen":{"type":"string"},"update":{"type":"string"},"revision":{"type":"string"},"symbol":{"type":"string"}}},
   {"words":["models","list"],"operands":[],"flags":{}},
 ];
