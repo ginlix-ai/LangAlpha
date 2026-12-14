@@ -82,6 +82,48 @@ def _answers(shown: list[dict]) -> list[str]:
 # --- Events no share carries -------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_read_preview_is_opt_in_for_live_and_replay_and_absent_from_shares(monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from langchain_core.messages import ToolMessage
+    from PIL import Image
+
+    from harness.agent.middleware.background_subagent.event_capture import _tool_message_to_event_data
+    from harness.agent.middleware.file_operations import multimodal
+    from src.server.services.history.projector import history_events_to_sse, messages_to_history_events
+    from src.server.services.runs.sse_producer import RunSSEProducer
+
+    async def download(path, cap):
+        source = io.BytesIO()
+        Image.new("RGB", (20, 10), "red").save(source, "PNG")
+        return source.getvalue()
+
+    preview = "private-read-preview"
+    monkeypatch.setattr(multimodal, "read_thumbnail", AsyncMock(return_value=preview))
+    backend = SimpleNamespace(aread_range=True, adownload_file_bytes_capped=download)
+    mw = multimodal.MultimodalMiddleware(sandbox=backend)
+    ack = ToolMessage(content="ok", name="Read", tool_call_id="call_abc", artifact={"other": 1})
+    result = await mw._handle_sandbox_content("chart.png", ack, "call_abc")
+    # Old projectors forward the entire checkpointed artifact to public readers.
+    assert result.artifact == {"other": 1}
+    assert result.additional_kwargs["read_thumbnail"] == preview
+    producer = RunSSEProducer("thread", "run")
+    live = [
+        {"event": frame.event, "data": frame.data}
+        async for frame in producer._process_message_chunk(result, "main")
+    ]
+    replay = history_events_to_sse(messages_to_history_events([result]), thread_id="thread")
+    task = [{"event": "tool_call_result", "data": _tool_message_to_event_data(result, "task:x")}]
+    for events in (live, task, replay):
+        assert events[-1]["data"]["artifact"] == {"other": 1, "read_thumbnail": preview}
+        shown = _shown([_call("Read", {"file_path": "chart.png"}), *events])
+        assert shown[-1]["data"]["artifact"] == {"other": 1}
+        assert preview not in json.dumps(shown)
+
+
 @pytest.mark.parametrize(
     "event",
     [

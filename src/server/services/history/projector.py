@@ -44,7 +44,7 @@ from harness.agent.tools.plan import (
 from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_utils import extract_content_with_type
-from src.llms.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content, tool_result_fields
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 from src.server.utils.text_phase import agreed_phase, block_phase
 
@@ -413,26 +413,9 @@ def _project_tool_message(
             )
         )
 
-    content, content_type = normalize_text_content(message.content)
-    artifact = getattr(message, "artifact", None)
-    events.append(
-        HistoryEvent(
-            "tool-result",
-            agent,
-            message_id,
-            {
-                "tool_call_id": message.tool_call_id,
-                "content": content,
-                "content_type": content_type,
-                "artifact": artifact if artifact else None,
-                # The whole status travels, not just the failing one. An
-                # explicit success is what stops a client from reading prose
-                # that merely looks like a failure, so dropping it here would
-                # make the success case indistinguishable from no status.
-                "status": getattr(message, "status", None),
-            },
-        )
-    )
+    data = tool_result_fields(message)
+    data["content"], data["content_type"] = normalize_text_content(message.content)
+    events.append(HistoryEvent("tool-result", agent, message_id, data))
     return events
 
 

@@ -31,6 +31,7 @@ from harness.agent.middleware.file_operations.image_fit import (
     UnreadableImage,
     UnsupportedImageFormat,
     identify_image,
+    read_thumbnail,
 )
 from harness.agent.tools.computer_reach import (
     COMPUTER_ARG,
@@ -215,7 +216,8 @@ def _prepare(
 
 #: Reads loading an attachment at once on one event loop. A PDF source may be
 #: 64 MiB, held with a copy of it and the window cut from it, so a parallel
-#: batch of Reads is bounded here, from the fetch until the window is attached.
+#: batch of Reads is bounded here, through the fetch and window cut.
+#: Optional rendering waits outside the slot.
 #: The sandbox's own download slots cover neither a URL nor the cutting.
 _LOADS_AT_ONCE = 4
 _loads: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
@@ -383,16 +385,15 @@ class MultimodalMiddleware(AgentMiddleware):
         if isinstance(result.content, str) and result.content.startswith("ERROR:"):
             return result
 
-        async with _load_slot():
-            if file_path.startswith(("http://", "https://")):
-                return await self._handle_url_content(file_path, result, tool_call_id, window)
-            return await self._handle_sandbox_content(
-                file_path,
-                result,
-                tool_call_id,
-                window,
-                computer=args[COMPUTER_ARG].strip() if ran_elsewhere(args) else None,
-            )
+        if file_path.startswith(("http://", "https://")):
+            return await self._handle_url_content(file_path, result, tool_call_id, window)
+        return await self._handle_sandbox_content(
+            file_path,
+            result,
+            tool_call_id,
+            window,
+            computer=args[COMPUTER_ARG].strip() if ran_elsewhere(args) else None,
+        )
 
     def _too_large(self, source: str, tool_call_id: str, limit: int) -> ToolMessage:
         """Refuse an oversized block with a bare error result.
@@ -417,15 +418,15 @@ class MultimodalMiddleware(AgentMiddleware):
         """
         return self.MAX_PDF_SOURCE_BYTES if head.startswith(b"%PDF") else self.MAX_CONTENT_BYTES
 
-    async def _attach_bytes(
+    async def _load_attachment(
         self,
-        content_bytes: bytes,
+        fetch: Callable[[], Awaitable[bytes | None]],
         source: str,
         tool_result: ToolMessage,
         tool_call_id: str,
         window: tuple[int, int] = (0, PDF_PAGE_WINDOW),
     ) -> ToolMessage:
-        """Type, verify and encode fetched bytes onto the tool result, a PDF
+        """Fetch, verify and encode bytes onto the tool result, a PDF
         cut to the ``window`` of pages (skip, count) asked for.
 
         Typed from the bytes rather than the name: a signed or redirected URL can
@@ -434,13 +435,24 @@ class MultimodalMiddleware(AgentMiddleware):
         before any provider sees it.
         """
         try:
-            # Off-loop: pypdf walks the xref of up to MAX_PDF_SOURCE_BYTES of
-            # model-chosen content, which is milliseconds on a real document
-            # but ~100ms on one padded with junk after %%EOF, and copies the
-            # window's pages out, again for each halving.
-            content_bytes, mime_type, pages, marker = await asyncio.to_thread(
-                _prepare, content_bytes, *window, source, self.MAX_CONTENT_BYTES
-            )
+            async with _load_slot():
+                content_bytes = await fetch()
+                if not content_bytes:
+                    reason = (
+                        "Empty content from URL"
+                        if source.startswith(("http://", "https://"))
+                        else "Could not read file"
+                    )
+                    logger.warning("[MULTIMODAL] %s: %s", reason, source)
+                    return _error(tool_call_id, f"{reason}: {source}")
+
+                # Off-loop: pypdf walks the xref of up to MAX_PDF_SOURCE_BYTES of
+                # model-chosen content, which is milliseconds on a real document
+                # but ~100ms on one padded with junk after %%EOF, and copies the
+                # window's pages out, again for each halving.
+                content_bytes, mime_type, pages, marker = await asyncio.to_thread(
+                    _prepare, content_bytes, *window, source, self.MAX_CONTENT_BYTES
+                )
         except _TooLarge as exc:
             return self._too_large(source, tool_call_id, exc.limit)
         except _UnusableContent as exc:
@@ -458,9 +470,14 @@ class MultimodalMiddleware(AgentMiddleware):
             f"[MULTIMODAL] Attaching content to the tool result: {source} "
             f"({len(content_bytes)} bytes, {mime_type})"
         )
-        return attach_to_tool_result(
+        result = attach_to_tool_result(
             tool_result, build_content_blocks(b64_string, source, mime_type, pages, marker)
         )
+        # Only current projectors opt in to private previews. Older share
+        # readers forward the checkpointed artifact verbatim.
+        if mime_type.startswith("image/") and (preview := await read_thumbnail(content_bytes)):
+            result.additional_kwargs = {**result.additional_kwargs, "read_thumbnail": preview}
+        return result
 
     async def _handle_url_content(
         self,
@@ -476,14 +493,8 @@ class MultimodalMiddleware(AgentMiddleware):
             # private network. fetch_capped re-checks the resolved address on
             # every hop, which is what keeps a public page from redirecting the
             # fetch at 169.254.169.254.
-            content_bytes = await fetch_capped(url, self._cap_for)
-
-            if not content_bytes:
-                logger.warning(f"[MULTIMODAL] Empty content from URL: {url}")
-                return _error(tool_call_id, f"Empty content from URL: {url}")
-
-            return await self._attach_bytes(
-                content_bytes, url, tool_result, tool_call_id, window
+            return await self._load_attachment(
+                lambda: fetch_capped(url, self._cap_for), url, tool_result, tool_call_id, window
             )
 
         except UnexpectedStatus as exc:
@@ -546,13 +557,12 @@ class MultimodalMiddleware(AgentMiddleware):
                 # whole path; this computer's backend normalizes as its reads do.
                 with project_bound(project):
                     path = sandbox.normalize_path(file_path)
-            file_bytes = await sandbox.adownload_file_bytes_capped(path, self._cap_for)
-            if not file_bytes:
-                logger.warning(f"[MULTIMODAL] Failed to download file: {file_path}")
-                return _error(tool_call_id, f"Could not read file: {file_path}")
-
-            return await self._attach_bytes(
-                file_bytes, file_path, tool_result, tool_call_id, window
+            return await self._load_attachment(
+                lambda: sandbox.adownload_file_bytes_capped(path, self._cap_for),
+                file_path,
+                tool_result,
+                tool_call_id,
+                window,
             )
 
         except (_TooLarge, FileOverCap) as exc:

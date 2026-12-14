@@ -3,7 +3,7 @@ import { SPRING_FOLD } from '@/lib/motion';
 import { motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { categorizeTool, getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
+import { getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
 import { driveDestination } from '../../utils/agentArtifactRouting';
 import { RunningLine } from './ToolCallRow';
@@ -25,6 +25,16 @@ interface FileToolGroupRowProps {
   isStreaming?: boolean;
 }
 
+// The panel reads this computer. A URL, a different machine or a Drive
+// the viewer cannot open leaves the original call as the destination.
+function fileTab(call: ToolActivityItem, path: string, drive: boolean) {
+  if (ranElsewhere(call.toolCall?.args)) return null;
+  if (call.toolName === 'Read' && /^https?:\/\//i.test(path)) return null;
+  const info = classifyAgentPath(path, call.root);
+  if (driveDestination(info)) return drive ? 'drive' : null;
+  return info.kind === 'memory' ? 'memory' : 'files';
+}
+
 /**
  * One row for a run of Read, Edit or Write calls: the verb with a count,
  * then a pill per distinct file. A run that keeps hitting one file (a report
@@ -42,48 +52,47 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
   const item = items[0];
   const failedLabel = t('toolArtifact:a11y.toolCallFailed');
 
-  const paths: string[] = [];
-  for (const item of items) {
-    const p = filePathOf(item);
-    if (p && !paths.includes(p)) paths.push(p);
+  const { drive } = useLinkActions();
+  const entries = items.map((call) => {
+    const path = filePathOf(call) ?? '';
+    const name = path.split('/').pop() || path;
+    const tab = path && fileTab(call, path, drive);
+    const action = tab && onOpenFile
+      ? {
+        onClick: () => onOpenFile(path),
+        title: t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) }),
+      }
+      : { onClick: () => onToolCallClick?.(call), title: t('toolArtifact:toolCall') };
+    const label = single
+      ? getCompletedSummary(toolName, call.toolCall, t, { root }) || (isPlainFileToolPath(toolName, path, root) && name)
+      : name;
+    const thumbnail = call.toolCallResult?.artifact?.read_thumbnail;
+    return {
+      call, path, name, label, action,
+      thumbnail: toolName === 'Read' && path && typeof thumbnail === 'string' && !isFailedCall(call) ? thumbnail : null,
+    };
+  });
+
+  // Name each path once, but retain every Read's snapshot and click target.
+  const files = new Map<string, typeof entries[number]>();
+  for (const entry of entries) {
+    if (entry.path && !files.has(entry.path)) files.set(entry.path, entry);
   }
+  const pills = [...files.values()].filter((entry) => entry.label);
+  const previews = entries.filter((entry) => entry.thumbnail);
   const verbKey = toolName === 'Edit' ? 'edit' : toolName === 'Write' ? 'write' : 'read';
-  const title = single ? getCompletedRowTitle(toolName, item.toolCall, t, { root }) : paths.length > 1
-    ? t(`toolArtifact:fileGroup.${verbKey}`, { count: paths.length })
+  const title = single ? getCompletedRowTitle(toolName, item.toolCall, t, { root }) : files.size > 1
+    ? t(`toolArtifact:fileGroup.${verbKey}`, { count: files.size })
     : t(`toolArtifact:fileGroup.${verbKey}One`);
-  const repeat = !single && paths.length <= 1
+  const repeat = !single && files.size <= 1
     ? (toolName === 'Edit' ? t('toolArtifact:fileGroup.edits', { count: items.length }) : `${items.length}×`)
     : null;
 
   const diffs = toolName === 'Edit'
-    ? items.map((item) => ({ item, path: filePathOf(item), ...editStrings(item) })).filter((d) => d.oldStr || d.newStr)
+    ? entries.map(({ call, name }) => ({ id: call.id, name, ...editStrings(call) })).filter((d) => d.oldStr || d.newStr)
     : [];
   const hasDiff = diffs.length > 0;
-  const category = categorizeTool(toolName, item.toolCall, root);
-  const singlePath = filePathOf(item);
-  const inDrive = (path: string) => driveDestination(classifyAgentPath(path, root)) !== null;
-  const tab = category === 'memoryRead' || category === 'memoryWrite' ? 'memory'
-    : category === 'memo' || (singlePath && inDrive(singlePath)) ? 'drive' : 'files';
-  const openLabel = t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) });
-  const singleLabel = getCompletedSummary(toolName, item.toolCall, t, { root })
-    || (singlePath && isPlainFileToolPath(toolName, singlePath, root) ? singlePath.split('/').pop() : null);
-  // A run keeps to one computer. On another one the path is that machine's,
-  // and the file panel would read it here, so the pill opens the call.
-  const elsewhere = ranElsewhere(item.toolCall?.args);
-  // Without a Drive there is no tab for a Drive path (or a memo, which is in
-  // the Drive) to open, so its pill opens the call too.
-  const { drive } = useLinkActions();
-  const opensFile = (path: string) => !elsewhere && (drive || !inDrive(path));
-  const openPath = (path: string) => {
-    if (onOpenFile && opensFile(path)) onOpenFile(path);
-    else {
-      const call = items.find((entry) => filePathOf(entry) === path);
-      if (call) onToolCallClick?.(call);
-    }
-  };
-  const openSingle = () => singlePath ? openPath(singlePath) : onToolCallClick?.(item);
-  const pills = single ? (singlePath && singleLabel ? [{ path: singlePath, label: singleLabel }] : [])
-    : paths.map((path) => ({ path, label: path.split('/').pop() }));
+  const singleAction = entries[0].action;
   // Only a lone call has a running line of its own; a run's title holds still
   // while its newest call is out.
   const runningSingle = isStreaming && single;
@@ -98,11 +107,11 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
           and closes with them instead of landing whole on the first frame. */}
       <div className="titem-body" style={{ gap: 0 }}>
         <SwapCell swapKey={runningSingle ? 'running' : 'settled'} layerClassName="titem-line flex-wrap gap-y-[4px]">
-          {runningSingle ? <><RunningLine item={item} onOpenPill={openSingle} /><MoreInFlight /></> : <>
+          {runningSingle ? <><RunningLine item={item} onOpenPill={singleAction.onClick} /><MoreInFlight /></> : <>
             {pills.length > 0 ? <span className="titem-title">{title}</span>
-                : <button type="button" onClick={openSingle} className="titem-title titem-title-button" title={openLabel}>{title}</button>}
-            {pills.map(({ path, label }) => <span key={path} className="titem-pill-wrap">
-              <button type="button" onClick={() => openPath(path)} className="obj" title={openLabel}>{label}</button>
+                : <button type="button" {...singleAction} className="titem-title titem-title-button">{title}</button>}
+            {pills.map(({ path, label, action }) => <span key={path} className="titem-pill-wrap">
+              <button type="button" {...action} className="obj">{label}</button>
             </span>)}
             <MoreInFlight />
             {repeat && <span style={{ opacity: 0.55, fontSize: '0.8125rem' }}>{repeat}</span>}
@@ -123,14 +132,33 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
           </>}
         </SwapCell>
 
+        {previews.length > 0 && (
+          <div className="flex flex-wrap items-start gap-2 pt-2">
+            {previews.map(({ call, name, thumbnail, action }) => (
+              <button
+                key={call.id}
+                type="button"
+                {...action}
+                className="tap-target max-w-full cursor-pointer rounded-md border border-[var(--color-border-muted)] hover:border-[var(--color-text-tertiary)] transition-colors"
+              >
+                <img
+                  src={`data:image/webp;base64,${thumbnail}`}
+                  alt={name}
+                  className="block max-h-24 max-w-32 rounded-[inherit]"
+                />
+              </button>
+            ))}
+          </div>
+        )}
+
         <FoldPanel open={expanded && hasDiff && !isStreaming}>
           {/* The body's former 6px gap plus the 8px the diffs kept above them. */}
           <div className="pt-3.5 flex flex-col gap-2">
             {diffs.map((d, i) => (
-              <div key={d.item.id || i}>
-                {paths.length > 1 && d.path && (
+              <div key={d.id || i}>
+                {files.size > 1 && d.name && (
                   <div className="font-mono mb-1" style={{ fontSize: '0.6875rem', color: 'var(--Labels-Tertiary)' }}>
-                    {d.path.split('/').pop()}
+                    {d.name}
                   </div>
                 )}
                 <EditDiff oldStr={d.oldStr} newStr={d.newStr} />

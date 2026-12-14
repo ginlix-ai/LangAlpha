@@ -5,8 +5,11 @@ still read, is covered in ``test_multimodal_strip``.
 """
 
 import asyncio
+import base64
 import io
+import threading
 import types
+from concurrent.futures import Future
 
 import httpx
 import pypdf
@@ -16,6 +19,7 @@ from PIL import Image
 
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.core.sandbox import files as sandbox_files
+from harness.agent.middleware.file_operations import image_fit, multimodal
 from harness.agent.middleware.file_operations.multimodal import (
     MultimodalMiddleware,
     _is_visual_request,
@@ -102,6 +106,105 @@ class TestVisualRequestRouting:
         # tool is actually invoked, so a bare stub is enough to read the names.
         names = {t.name for t in create_filesystem_tools(types.SimpleNamespace())}
         assert MultimodalMiddleware.TOOL_NAME in names
+
+
+@pytest.mark.asyncio
+async def test_read_keeps_a_small_still_outside_the_model_content(monkeypatch):
+    # Finish the real encode before the optional preview deadline starts.
+    def render_inline(render):
+        done = Future()
+        done.set_result(render())
+        return done
+
+    monkeypatch.setattr(image_fit._RENDER_POOL, "submit", render_inline)
+    source = io.BytesIO()
+    Image.new("RGB", (1024, 512), "red").save(source, "PNG")
+    mw = MultimodalMiddleware(sandbox=_Sandbox(source.getvalue()))
+    ack = _ack()
+    ack.artifact = ["opaque"]
+    ack.additional_kwargs = {"other": "kept"}
+    result = await mw._handle_sandbox_content("chart.png", ack, "call-1")
+
+    assert result.artifact == ["opaque"]
+    assert ack.additional_kwargs == {"other": "kept"}
+    assert result.additional_kwargs["other"] == "kept"
+    thumbnail = result.additional_kwargs["read_thumbnail"]
+    assert len(thumbnail) <= 24 * 1024
+    with Image.open(io.BytesIO(base64.b64decode(thumbnail))) as preview:
+        assert preview.format == "WEBP"
+        assert preview.size == (256, 128)
+    original = base64.b64encode(source.getvalue()).decode("ascii")
+    assert result.content[-1]["image_url"]["url"] == f"data:image/png;base64,{original}"
+    assert thumbnail not in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_previews_leaves_the_load_slots_free(monkeypatch):
+    waiting = asyncio.Barrier(5)
+    release = asyncio.Event()
+
+    async def preview(_content):
+        await waiting.wait()
+        await release.wait()
+
+    monkeypatch.setattr(multimodal, "read_thumbnail", preview)
+
+    async def read(path, content):
+        mw = MultimodalMiddleware(sandbox=_Sandbox(content))
+        request = types.SimpleNamespace(
+            tool_call={"name": "Read", "id": "call-1", "args": {"file_path": path}}
+        )
+
+        async def handler(_request):
+            return _ack()
+
+        return await mw.awrap_tool_call(request, handler)
+
+    async with asyncio.TaskGroup() as group:
+        for i in range(4):
+            group.create_task(read(f"{i}.png", _png_bytes()))
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        pdf = await asyncio.wait_for(read("other.pdf", _pdf_bytes()), timeout=2)
+        assert pdf.content[-1]["type"] == "file"
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_large_preview_skips_the_render_queue_and_keeps_the_image(monkeypatch):
+    monkeypatch.setattr(image_fit, "_MAX_PREVIEW_PIXELS", 3)
+    queued = []
+    monkeypatch.setattr(image_fit._RENDER_POOL, "submit", lambda *args: queued.append(args))
+    mw = MultimodalMiddleware(sandbox=_Sandbox(_png_bytes()))
+    result = await mw._handle_sandbox_content("chart.png", _ack(), "call-1")
+    assert not queued
+    assert result.content[-1]["type"] == "image_url"
+    assert "read_thumbnail" not in result.additional_kwargs
+
+
+@pytest.mark.asyncio
+async def test_a_busy_renderer_can_skip_the_preview_without_failing_the_read(monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(image_fit, "_PREVIEW_SLOTS", slots)
+    decoded = []
+    monkeypatch.setattr(image_fit, "_thumbnail", lambda content: decoded.append(content))
+    release = threading.Event()
+    blocked = asyncio.get_running_loop().run_in_executor(image_fit._RENDER_POOL, release.wait, 5)
+    try:
+        mw = MultimodalMiddleware(sandbox=_Sandbox(_png_bytes()))
+        result = await asyncio.wait_for(
+            mw._handle_sandbox_content("chart.png", _ack(), "call-1"), timeout=2
+        )
+        assert result.content[-1]["type"] == "image_url"
+        assert "read_thumbnail" not in result.additional_kwargs
+        # The timed-out job still holds the source until the worker drains it.
+        assert not slots.acquire(blocking=False)
+        assert await image_fit.read_thumbnail(_png_bytes()) is None
+    finally:
+        release.set()
+        await blocked
+    await asyncio.get_running_loop().run_in_executor(image_fit._RENDER_POOL, lambda: None)
+    assert not decoded
+    assert slots.acquire(blocking=False)
 
 
 class TestTheWriteSideNeverJudgesTheModel:
@@ -362,6 +465,7 @@ class TestContentIsTypedByItsBytes:
         assert isinstance(result, ToolMessage)
         assert isinstance(result.content, str)
         assert "not a readable image or PDF" in result.content
+        assert "read_thumbnail" not in result.additional_kwargs
 
     @pytest.mark.asyncio
     async def test_a_sandbox_pdf_named_png_is_read_as_a_pdf(self):
@@ -373,6 +477,7 @@ class TestContentIsTypedByItsBytes:
         blocks = result.content
         assert [b["type"] for b in blocks] == ["text", "file"]
         assert blocks[-1]["mime_type"] == "application/pdf"
+        assert "read_thumbnail" not in result.additional_kwargs
 
     @pytest.mark.asyncio
     async def test_an_extensionless_url_serving_a_pdf_is_not_judged_as_an_image(

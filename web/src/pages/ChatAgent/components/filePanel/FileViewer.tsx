@@ -239,7 +239,7 @@ export function FileViewer(props: FileViewerProps): React.ReactElement {
       {viewer === 'image' && imageUrl ? (
         <>
           <ImageFile src={imageUrl} alt={fileName} comments={comments} onOpen={() => setLightboxOpen(true)} />
-          <ImageLightbox src={imageUrl} alt={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
+          <ImageLightbox src={imageUrl} fileName={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
         </>
       ) : viewer === 'other' ? (
         <div className="markdown-print-content">

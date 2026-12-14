@@ -28,7 +28,7 @@ from langgraph.types import Command
 from harness.agent.middleware.background_subagent.middleware import current_background_tool_call_id
 from harness.agent.middleware.background_subagent.registry import BackgroundTaskRegistry
 from src.llms.reasoning_payload import is_unfinished_reply
-from src.llms.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content, tool_result_fields
 
 logger = structlog.get_logger(__name__)
 
@@ -78,22 +78,14 @@ def _tool_message_to_event_data(msg: ToolMessage, agent_id: str) -> dict:
     in one place so the two code paths can't drift.
     """
     content = _visible_text(msg.content)
-    data: dict = {
+    return {
         "agent": agent_id,
         "id": getattr(msg, "id", ""),
         "role": "assistant",
-        "tool_call_id": msg.tool_call_id,
+        **tool_result_fields(msg),
         "content": _truncate_content(content),
         "content_type": "text",
     }
-    # The whole status travels, not just the failing one. An explicit success
-    # is what stops a client from reading prose that merely looks like a failure.
-    status = getattr(msg, "status", None)
-    if status:
-        data["status"] = status
-    if getattr(msg, "artifact", None) is not None:
-        data["artifact"] = msg.artifact
-    return data
 
 
 def _agent_id(registry: BackgroundTaskRegistry, tool_call_id: str) -> str:

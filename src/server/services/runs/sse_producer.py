@@ -29,6 +29,7 @@ from harness.agent.middleware.wakeups import QuietMark, quiet_result
 
 from src.llms.content_normalizer import (
     normalize_text_content,
+    tool_result_fields,
     is_thinking_status_signal,
 )
 from src.server.utils.pg_sanitize import finite_json_dumps
@@ -1585,25 +1586,7 @@ class RunSSEProducer:
 
         # Handle different message types
         if isinstance(message_chunk, ToolMessage):
-            # Tool Message - Return the result of the tool call
-            event_stream_message["tool_call_id"] = message_chunk.tool_call_id
-
-            # The whole status travels, not just the failing one. An explicit
-            # success is what stops a client from reading prose that merely
-            # looks like a failure.
-            tool_status = getattr(message_chunk, "status", None)
-            if tool_status:
-                event_stream_message["status"] = tool_status
-
-            # Check for artifact (native LangChain pattern for metadata)
-            # Artifact contains complete metadata (URLs, favicons, images) for frontend
-            # while message content is filtered for LLM consumption
-            if hasattr(message_chunk, 'artifact') and message_chunk.artifact:
-                event_stream_message["artifact"] = message_chunk.artifact
-                logger.debug(
-                    f"[TOOL_ARTIFACT] agent={agent_name} tool_call_id={message_chunk.tool_call_id} "
-                    f"artifact_keys={list(message_chunk.artifact.keys()) if isinstance(message_chunk.artifact, dict) else 'non-dict'}"
-                )
+            event_stream_message.update(tool_result_fields(message_chunk))
 
             # Emit task artifact as a dedicated artifact SSE event
             task_artifact = message_chunk.additional_kwargs.get("task_artifact")

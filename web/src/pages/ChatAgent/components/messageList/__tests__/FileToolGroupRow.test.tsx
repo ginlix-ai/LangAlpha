@@ -16,6 +16,53 @@ const read = (args: Record<string, unknown>): ToolActivityItem => ({
 });
 
 describe('FileToolGroupRow', () => {
+  it('keeps the snapshots of successive reads in order, even for one filename', () => {
+    const onOpenFile = vi.fn();
+    const snapshots = ['first', 'second'].map((id) => ({
+      ...read({ file_path: 'charts/per_regime.png' }), id, toolCallId: id,
+      toolCallResult: { artifact: { read_thumbnail: id } },
+    }));
+    renderWithProviders(<FileToolGroupRow items={snapshots} onOpenFile={onOpenFile} />);
+    const images = screen.getAllByRole('img', { name: 'per_regime.png' });
+    expect(images.map((img) => img.getAttribute('src'))).toEqual([
+      'data:image/webp;base64,first', 'data:image/webp;base64,second',
+    ]);
+    fireEvent.click(images[1]);
+    expect(onOpenFile).toHaveBeenCalledWith('charts/per_regime.png');
+  });
+
+  it('uses the same destination for each pill and snapshot in a mixed group', () => {
+    const onOpenFile = vi.fn();
+    const onToolCallClick = vi.fn();
+    const url = 'https://example.com/chart.png';
+    const items = ['charts/local.png', url, url, '.agents/drive/personal/notes/graph.png'].map((path, i) => ({
+      ...read({ file_path: path }), id: String(i), toolCallId: String(i),
+      toolCallResult: { artifact: { read_thumbnail: `snapshot-${i}` } },
+    }));
+    renderWithProviders(<FileToolGroupRow items={items} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} />);
+    const local = screen.getAllByTitle('Open in Workspace');
+    expect(local).toHaveLength(2);
+    local.forEach((button) => fireEvent.click(button));
+    expect(onOpenFile.mock.calls).toEqual([['charts/local.png'], ['charts/local.png']]);
+
+    const drive = screen.getAllByTitle('Open in Drive');
+    expect(drive).toHaveLength(2);
+    fireEvent.click(drive[1]);
+    expect(onOpenFile).toHaveBeenLastCalledWith('.agents/drive/personal/notes/graph.png');
+
+    const remote = screen.getAllByTitle('Tool Call');
+    expect(remote).toHaveLength(3);
+    remote.forEach((button) => fireEvent.click(button));
+    expect(onToolCallClick.mock.calls).toEqual([[items[1]], [items[1]], [items[2]]]);
+  });
+
+  it('never fetches a preview from the path when a Read has no snapshot', () => {
+    renderWithProviders(<FileToolGroupRow items={[
+      read({ file_path: 'chart.png' }), read({ file_path: 'https://example.com/chart.png' }),
+    ]} />);
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
   it('opens a file read on this computer', () => {
     const onOpenFile = vi.fn();
     const onToolCallClick = vi.fn();
@@ -68,7 +115,7 @@ describe('FileToolGroupRow', () => {
         <FileToolGroupRow items={[item]} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} />
       </LinkActionsContext>,
     );
-    fireEvent.click(screen.getByTitle('Open in Drive'));
+    fireEvent.click(screen.getByTitle('Tool Call'));
     expect(onOpenFile).not.toHaveBeenCalled();
     expect(onToolCallClick).toHaveBeenCalledWith(item);
   });
