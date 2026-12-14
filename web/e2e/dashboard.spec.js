@@ -10,6 +10,7 @@ import {
   configureSSE,
 } from './fixtures.js';
 import {
+  defaultResponses,
   sampleIndexSnapshot,
   sampleNewsArticle,
   sampleWatchlistItem,
@@ -116,9 +117,9 @@ function holdingsWidget(page) {
  * WidgetFrame, after which a cell reports a smaller height and starts to slide.
  */
 async function gridSettled(page) {
-  await expect(page.locator('.react-grid-layout').locator('[data-fit-hold], .animate-pulse')).toHaveCount(0);
+  await expect(page.locator('[data-widget-type]').locator('[data-fit-hold], .animate-pulse')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => new Promise((resolve) => {
-    const cells = () => Array.from(document.querySelectorAll('.react-grid-item'), (cell) => {
+    const cells = () => Array.from(document.querySelectorAll('[data-widget-type]'), (cell) => {
       const r = cell.getBoundingClientRect();
       return `${r.x},${r.y},${r.width},${r.height}`;
     }).join(' ');
@@ -144,7 +145,206 @@ test.beforeEach(async ({ page }) => {
   await suppressOnboarding(page);
 });
 
+test('a holdings-only dashboard skips index and news requests', async ({ page }) => {
+  const requests = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (/\/(news|market-data\/(snapshots|intraday)\/indexes)(\/|$)/.test(pathname)) requests.push(pathname);
+  });
+  const prefs = defaultResponses['GET /users/me/preferences'];
+  const dashboard = {
+    version: 2,
+    widgets: [{ id: 'list', type: 'personal.portfolioWatchlist', config: {} }],
+    layouts: { lg: [{ i: 'list', x: 0, y: 0, w: 12, h: 14 }] },
+  };
+  await mockAPI(page, dashboardOverrides({
+    'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, dashboard } },
+    'GET /users/me/watchlists/*/items': { items: [sampleWatchlistItem({ symbol: 'TSLA' })], total: 1 },
+  }));
+  await page.goto('/dashboard');
+  await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+  await gridSettled(page);
+  expect(requests).toEqual([]);
+});
+
+// Hold each response until the preceding widget has rendered. Measure from the
+// first frame, including any movement that reverses before the last response.
+async function expectSteadyReload(page, symbol) {
+  const markets = Promise.withResolvers();
+  const brief = Promise.withResolvers();
+  const lists = Promise.withResolvers();
+  const delay = (gate) => async (route) => {
+    await gate.promise;
+    await route.fallback();
+  };
+  await page.route('**/market-data/snapshots/indexes*', delay(markets));
+  await page.route('**/insights/today*', delay(brief));
+  await page.route('**/users/me/watchlists/*/items*', delay(lists));
+  await page.route('**/users/me/portfolio*', delay(lists));
+  await page.addInitScript(() => {
+    const ranges = {};
+    const measure = () => {
+      for (const type of ['news.feed', 'calendar.earnings']) {
+        const widget = document.querySelector(`[data-widget-type="${type}"]`);
+        if (!widget) continue;
+        const { top } = widget.getBoundingClientRect();
+        const range = ranges[type] ??= { min: top, max: top };
+        range.min = Math.min(range.min, top);
+        range.max = Math.max(range.max, top);
+      }
+      requestAnimationFrame(measure);
+    };
+    window.widgetRanges = ranges;
+    requestAnimationFrame(measure);
+  });
+
+  try {
+    await page.reload();
+    await expect(holdingsWidget(page).locator('[data-fit-hold]').first()).toBeVisible();
+    markets.resolve();
+    await expect(widget(page, 'markets.overview').getByText('5,500.25').first()).toBeVisible();
+    brief.resolve();
+    await expect(widget(page, 'insight.brief').locator('[data-fit-hold]')).toHaveCount(0);
+    lists.resolve();
+    await expect(holdingsWidget(page).getByTitle(symbol)).toBeVisible();
+    await gridSettled(page);
+    const ranges = await page.evaluate(() => window.widgetRanges);
+    for (const type of ['news.feed', 'calendar.earnings']) {
+      const { min, max } = ranges[type];
+      expect(max - min, type).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    markets.resolve();
+    brief.resolve();
+    lists.resolve();
+  }
+}
+
+const longWatchlist = ['TSLA', 'NVDA', 'AMD', 'AVGO', 'IBM', 'QCOM', 'INTC', 'MSFT', 'GOOG', 'META', 'AMZN', 'BAC']
+  .map((symbol) => sampleWatchlistItem({ symbol, watchlist_item_id: symbol }));
+
+test('the phone calendar holds its latest height when the date changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-12-13T12:00:00Z'));
+  const data = Array.from({ length: 10 }, (_, i) => ({ symbol: `SYM${i}`, date: '2026-12-15' }));
+  await mockAPI(page, dashboardOverrides({ 'GET /calendar/earnings': { data } }));
+  await page.goto('/dashboard');
+  const calendar = widget(page, 'calendar.earnings');
+  await expect(calendar.getByText('SYM0', { exact: true })).toBeVisible();
+  await gridSettled(page);
+  const height = await calendar.evaluate((el) => el.offsetHeight);
+
+  const nextDay = Promise.withResolvers();
+  await page.route('**/calendar/earnings*', async (route) => {
+    await nextDay.promise;
+    await route.fallback();
+  });
+  try {
+    await page.clock.setFixedTime(new Date('2026-12-14T12:00:00Z'));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(calendar.locator('[data-fit-hold]')).toBeVisible();
+    await expect(calendar.getByText('SYM0', { exact: true })).toHaveCount(0);
+    expect(await calendar.evaluate((el) => el.offsetHeight)).toBe(height);
+  } finally {
+    nextDay.resolve();
+  }
+});
+
 for (const width of [390, 1280]) {
+  test.describe(`widget loading at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test.beforeEach(async ({ page }) => {
+      await mockAPI(page, dashboardOverrides({
+        'GET /market-data/snapshots/indexes': { snapshots: allIndexSnapshots },
+        'GET /users/me/watchlists/*/items': { items: longWatchlist, total: longWatchlist.length },
+        'GET /users/me/portfolio': { holdings: [samplePortfolioHolding()] },
+      }));
+    });
+
+    test('a list taller than the storage limit reloads at its scroll height cap', async ({ page }) => {
+      const items = Array.from({ length: 500 }, (_, i) =>
+        sampleWatchlistItem({ symbol: `S${i}`, watchlist_item_id: String(i) }));
+      await page.route('**/users/me/watchlists/*/items*', (route) =>
+        route.fulfill({ json: { items, total: items.length } }));
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page).getByTitle('S499')).toBeAttached();
+      await gridSettled(page);
+      expect(await holdingsWidget(page).locator('table').evaluate((el) => el.offsetHeight)).toBeGreaterThan(10_000);
+      await expect(holdingsWidget(page)).toHaveAttribute('data-fit-capped', '');
+      await expectSteadyReload(page, 'S499');
+    });
+
+    test('a failed read preserves the previous list height', async ({ page }) => {
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+
+      const items = '**/users/me/watchlists/*/items*';
+      const fail = (route) => route.fulfill({ status: 500, json: { detail: 'Unavailable' } });
+      await page.route(items, fail);
+      await page.reload();
+      await expect(holdingsWidget(page).locator('[data-fit-error]')).toBeVisible();
+      await gridSettled(page);
+      await page.unroute(items, fail);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('a previously empty list remembers its new height', async ({ page }) => {
+      await page.route('**/users/me/watchlists/*/items*', (route) =>
+        route.fulfill({ json: { items: [], total: 0 } }), { times: 1 });
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page)).toBeVisible();
+      await gridSettled(page);
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toHaveCount(0);
+      await page.reload();
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('expanding earlier briefs keeps the collapsed height for the next visit', async ({ page }) => {
+      const insights = Array.from({ length: 4 }, (_, i) => ({
+        market_insight_id: String(i),
+        type: 'market_update',
+        headline: `Market update ${i}`,
+        summary: 'Technology shares rose in early trading.',
+        completed_at: new Date(Date.now() - i * 3600000).toISOString(),
+      }));
+      await page.route('**/insights/today*', (route) => route.fulfill({ json: { insights } }));
+      await page.goto('/dashboard');
+      const brief = widget(page, 'insight.brief');
+      await expect(brief.getByText('Market update 0', { exact: true })).toBeVisible();
+      await gridSettled(page);
+      await brief.locator('button[aria-expanded="false"]').click();
+      await expect(brief.getByText('Market update 3', { exact: true })).toBeVisible();
+      await gridSettled(page);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('switching to Holdings remembers the selected tab’s height', async ({ page }) => {
+      let prefs = defaultResponses['GET /users/me/preferences'];
+      await page.route('**/users/me/preferences', (route) => {
+        if (route.request().method() === 'PUT') {
+          const patch = route.request().postDataJSON();
+          prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
+        }
+        return route.fulfill({ json: prefs });
+      });
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+      const saved = page.waitForResponse((r) =>
+        r.url().endsWith('/users/me/preferences') && r.request().method() === 'PUT'
+        && !!r.request().postDataJSON().other_preference?.dashboard);
+      await holdingsWidget(page).getByRole('button', { name: 'Holdings', exact: true }).click();
+      await expect(holdingsWidget(page).getByTitle('AAPL')).toBeVisible();
+      await saved;
+      await gridSettled(page);
+      await expectSteadyReload(page, 'AAPL');
+    });
+  });
+
   test(`navigation removes dashboard actions while the next section loads at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await mockAPI(page, dashboardOverrides());
