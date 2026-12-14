@@ -175,7 +175,7 @@ describe('the composer on a thread-owned model', () => {
     mocks.updateThread.mockReturnValueOnce(fallback.promise).mockReturnValueOnce(y.promise);
     const onSend = renderHost(THREAD);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Model Fallback' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch model' }));
     expect(screen.getByText('pill:model-fallback')).toBeInTheDocument();
     await waitFor(() => expect(cachedModel()).toBe('model-fallback'));
 
@@ -189,7 +189,7 @@ describe('the composer on a thread-owned model', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
     // The suggestion is not cleared, but it is about a send on the troubled
     // model, so it says nothing while the composer names another.
-    expect(screen.queryByRole('button', { name: 'Switch to Model Fallback' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Switch model' })).toBeNull();
 
     send('next');
     expect(onSend.mock.calls[0][0].modelOptions).toMatchObject({ model: 'model-y' });

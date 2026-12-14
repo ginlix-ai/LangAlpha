@@ -9,6 +9,7 @@ import { focusIsLost } from '@/lib/inputModality';
 import { userSessionStorage } from '@/lib/userStorage';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverAnchor, PopoverContent } from './popover';
+import { noticeLabel } from './chat-input.helpers';
 
 /** How long an offer stays up while the pointer and focus are elsewhere. */
 export const OFFER_EXPIRES_MS = 8000;
@@ -16,8 +17,10 @@ export const OFFER_EXPIRES_MS = 8000;
 interface NoticeBase {
   /** Who the notice is. A key not seen before opens its popover once on its own. */
   key: string;
-  /** The sentence, which the marked control also carries for a screen reader. */
+  title?: string;
   text: string;
+  /** Fit short, separately worded lines instead of reserving the full reading width. */
+  fitContent?: boolean;
   /** The sentence and its actions, drawn with `NoticeBody`, which reads the
    *  sentence from the frame. */
   content: ReactNode;
@@ -63,9 +66,8 @@ export interface ComposerNotices {
   summary: DueSummary | null;
 }
 
-interface NoticeFrame {
+interface NoticeFrame extends Pick<NoticeBase, 'title' | 'text'> {
   tone: ComposerNotice['tone'];
-  text: string;
   /** One line with the action at its end, as a row of the picker it heads;
    *  otherwise the actions go under the sentence, as in a popover. */
   row?: boolean;
@@ -83,7 +85,7 @@ const ROW_BUTTON = '-my-0.5 px-1.5 py-0.5 [--tap-target-h:2rem]';
 
 /** A notice's sentence, with its actions under it, the way out first where the frame has one. */
 export function NoticeBody({ children }: { children?: ReactNode }) {
-  const { tone, text, wayOut, row } = use(NoticeFrameContext);
+  const { tone, title, text, wayOut, row } = use(NoticeFrameContext);
   const Icon = tone === 'warning' ? AlertTriangle : Info;
   return (
     <div className={row ? 'flex items-start gap-3' : 'flex flex-col gap-2.5'}>
@@ -92,7 +94,10 @@ export function NoticeBody({ children }: { children?: ReactNode }) {
           aria-hidden
           className={cn('mt-0.5 h-3.5 w-3.5 flex-none', tone === 'warning' ? 'text-(--color-warning)' : 'text-(--color-text-tertiary)')}
         />
-        <span className="min-w-0 text-pretty">{text}</span>
+        <span className="min-w-0 text-pretty wrap-anywhere">
+          {title && <strong className="block font-medium text-(--color-text-primary)">{title}</strong>}
+          <span className={title ? 'mt-1 block whitespace-pre-line text-xs leading-relaxed' : undefined}>{text}</span>
+        </span>
       </p>
       {(children || wayOut) && (
         <div className={cn('flex flex-wrap items-center justify-end gap-1.5', row && 'ml-auto flex-none')}>
@@ -155,11 +160,11 @@ export function NoticeHeader({ notice, onClose, onHide }: {
   /** Runs after the warning's hide, for the host to place focus. */
   onHide?: () => void;
 }) {
-  const { tone, text, hide } = notice;
+  const { tone, title, text, hide } = notice;
   const frame = useMemo<NoticeFrame>(() => ({
-    tone, text, close: onClose, row: true,
+    tone, title, text, close: onClose, row: true,
     wayOut: hide && { label: hide.label, run: () => { hide.run(); onHide?.(); } },
-  }), [tone, text, onClose, hide, onHide]);
+  }), [tone, title, text, onClose, hide, onHide]);
   // Untinted: the pill under the picker already carries the warning's color,
   // and a tinted block here read as a banner pasted over the list.
   return (
@@ -360,6 +365,7 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
   const frame: NoticeFrame | null = shown
     ? {
       tone: shown.tone,
+      title: shown.title,
       text: shown.text,
       wayOut: hide
         ? { label: hide.label, run: () => { close('dismiss'); hide.run(); } }
@@ -368,6 +374,7 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
     }
     : null;
 
+  const width = edges ? Math.min(POPOVER_MAX_W, edges.width) : POPOVER_MAX_W;
   return (
     // Shut by `blocked`, it is not let go: it shows again once that clears.
     <Popover open={open} onOpenChange={(next) => { if (!next && open) close('expire'); }}>
@@ -381,8 +388,11 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
           collisionPadding={edges
             ? { top: 16, bottom: 16, left: Math.max(16, edges.left), right: Math.max(16, edges.right) }
             : 16}
-          style={edges ? { width: Math.min(POPOVER_MAX_W, edges.width) } : undefined}
-          aria-label={shown.text}
+          style={{
+            width: shown.fitContent ? 'max-content' : width,
+            maxWidth: `min(${width}px, 100vw - 32px)`,
+          }}
+          aria-label={noticeLabel(shown)}
           // The draft keeps focus: the notice is read beside it, not instead.
           onOpenAutoFocus={(e) => e.preventDefault()}
           // Focus goes back only from inside the popover, where its removal
@@ -422,7 +432,7 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
           // Part of the composer for a floating composer that collapses on a
           // press outside itself (a phone's market view); it is portaled out.
           data-click-outside-ignore
-          className="notice-pop w-80 max-w-[calc(100vw-32px)] rounded-lg p-3"
+          className="notice-pop rounded-lg p-3"
         >
           <NoticeFrameContext value={frame}>{shown.content}</NoticeFrameContext>
         </PopoverContent>

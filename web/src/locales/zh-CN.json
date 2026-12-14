@@ -1425,9 +1425,10 @@
       "offline": "未运行",
       "private": "私有 · 仅所有者可以打开"
     },
-    "modelTroubleSuggestion": "{{from}} 出现问题，本次回答由 {{to}} 完成。",
-    "switchToModel": "切换到 {{model}}",
-    "switchToModelPaid": "切换到 {{model}}（{{payer}}）",
+    "modelTroubleTitle": "{{from}} 出现问题",
+    "modelFallbackAnswer": "本次由 {{to}} 回答。",
+    "switchModel": "切换模型",
+    "switchModelPayer": "切换后将使用 {{payer}}。",
     "threadSubagents": {
       "offerOff": "此对话已关闭子 Agent，你的默认设置是开启。",
       "offerOn": "此对话已开启子 Agent，你的默认设置是关闭。",
@@ -1440,10 +1441,11 @@
       "lapsed": "你的 {{account}} 登录已过期。重新连接后即可使用 {{model}}。",
       "notConnected": "你的 {{account}} 订阅尚未连接。连接后即可使用 {{model}}，或换一个模型。",
       "connect": "连接",
-      "offer": "此对话使用 {{model}}，新对话默认使用 {{defaultModel}}。",
+      "offer": "将 {{model}} 设为默认模型？",
+      "currentDefault": "当前默认模型是 {{defaultModel}}。",
       "handoff": "OpenAI 已将此对话的一部分压缩成只有其模型能读取的摘要。之前的模型正在为 {{model}} 把它写成文字，下一条消息可能要稍等片刻才会开始。",
       "brief": "正在把这段对话的上下文交接给 {{model}}，好让它接着往下做。下一条消息可能要稍等片刻才会开始。",
-      "makeDefault": "将 {{model}} 设为默认"
+      "makeDefault": "设为默认"
     },
     "backgroundTasksRunning": "后台任务仍在运行",
     "taskReportBackPending": "等待子代理结果汇报",
