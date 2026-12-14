@@ -30,20 +30,21 @@ from src.server.services.thread_output import (
     _truncate_single,
 )
 from src.server.contracts.wakeup_clock import user_zone_of
+from src.server.services.history.committed import CommittedTexts, reply_text
 
 _RECENT = "src.server.services.thread_output.get_recent_responses_for_thread"
 _UTC = user_zone_of("UTC")
 
 
-_COMMITTED = "src.server.services.thread_output.committed_texts"
+_COMMITTED = "src.server.services.thread_output.read_committed_texts"
 
-# Each run's committed text by response id, as ``_response`` built it.
+# What each run committed by response id, as ``_response`` built it.
 _TEXT: dict[str, str] = {}
 
 
 def _response(turn_index: int, *texts: str, **fields) -> dict:
     if texts:
-        _TEXT[f"r-{turn_index}"] = "".join(texts)
+        _TEXT[f"r-{turn_index}"] = reply_text(fields.pop("posted", ()), "".join(texts))
     return {
         "conversation_response_id": f"r-{turn_index}",
         "conversation_thread_id": "t-1",
@@ -60,7 +61,7 @@ def _committed():
     _TEXT.clear()
 
     async def read(thread_id, turns):
-        return {i: _TEXT[i] for i in turns if i in _TEXT}
+        return CommittedTexts({i: _TEXT[i] for i in turns if i in _TEXT}, frozenset())
 
     with patch(_COMMITTED, AsyncMock(side_effect=read)):
         yield
@@ -71,6 +72,34 @@ def _ids(runs: list[dict]) -> list[str]:
 
 
 # --- _runs_to_read: which runs a read shows ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_bot_turn_that_posted_reads_as_its_messages_not_its_closing_prose():
+    """The chat shows a posting bot turn's messages and hides its closing
+    prose as work; the output reads what the chat shows."""
+    recent = AsyncMock(
+        return_value=[_response(9, "Sent.", posted=("On it.", "Revenue rose 12%."))]
+    )
+    with patch(_RECENT, recent):
+        runs = await _runs_to_read("t-1", turns=1)
+    assert [r["main_text"] for r in runs] == ["On it.\n\nRevenue rose 12%."]
+
+
+@pytest.mark.asyncio
+async def test_a_bot_turn_the_chat_draws_nothing_of_has_no_reply():
+    """Regression: a wake turn that posted nothing is stamped silent and the
+    chat draws nothing of it, so its closing prose is no reply; the read
+    falls back to the newest turn the chat did show."""
+    silent = _response(10, "Nothing new; checking again at 3pm.", metadata={"posted_nothing": True})
+    shown = _response(9, "Sent.", posted=("Revenue rose 12%.",))
+    recent = AsyncMock(side_effect=[[silent], [shown, silent]])
+    with patch(_RECENT, recent):
+        runs = await _runs_to_read("t-1", turns=1)
+    assert [(r["conversation_response_id"], r["main_text"]) for r in runs] == [
+        ("r-9", "Revenue rose 12%."),
+        ("r-10", ""),
+    ]
 
 
 @pytest.mark.asyncio
@@ -345,7 +374,9 @@ def test_join_multi_turn_huge_newest_keeps_newest_head():
 
 @pytest.mark.asyncio
 async def test_a_run_reads_the_text_its_turn_committed():
-    committed = AsyncMock(return_value={"r-1": "committed text"})
+    committed = AsyncMock(
+        return_value=CommittedTexts({"r-1": "committed text"}, frozenset())
+    )
     with patch(_RECENT, AsyncMock(return_value=[_response(1)])), patch(
         _COMMITTED, committed
     ):

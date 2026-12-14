@@ -508,6 +508,34 @@ async def test_delete_workspace_soft(ws_mock_db, mock_cursor):
     assert "folder_cleanup_pending" in sql
 
 
+@pytest.mark.asyncio
+async def test_a_delete_takes_its_bots_with_it_under_the_rows_lock(ws_mock_db, mock_cursor):
+    """A deleted workspace is never restored, so a bot living there could never
+    be opened again, and one handing work there would hand it nowhere. Both
+    are settled in the tombstone's transaction, after the row is locked."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+
+    assert await delete_workspace("ws-1") is True
+
+    sqls = [call.args for call in mock_cursor.execute.call_args_list]
+    tombstone = next(i for i, (sql, *_) in enumerate(sqls) if "status = 'deleted'" in sql)
+    locked = next(i for i, (sql, *_) in enumerate(sqls) if "FROM bots" in sql)
+    unmarked = next(i for i, (sql, *_) in enumerate(sqls) if "bot_role = NULL" in sql)
+    removed = next(i for i, (sql, *_) in enumerate(sqls) if "DELETE FROM bots" in sql)
+    cleared = next(i for i, (sql, *_) in enumerate(sqls) if "UPDATE bots" in sql)
+    # Their threads lose both marks before the bots go, under the bots' locks.
+    assert tombstone < locked < unmarked < removed < cleared
+    assert "FOR UPDATE" in sqls[locked][0]
+    for step in (locked, unmarked, removed):
+        assert "reach = 'workspace'" in sqls[step][0] and sqls[step][1] == ("ws-1",)
+    assert "workspace_id = NULL" in sqls[cleared][0] and "reach = 'all'" in sqls[cleared][0]
+    assert sqls[cleared][1] == ("ws-1",)
+
+
 def _delete_update(mock_cursor):
     return next(
         call.args for call in mock_cursor.execute.call_args_list
@@ -600,7 +628,7 @@ async def test_pending_folder_cleanup_only_selects_running_computers(
 def _thread_unshares(mock_cursor):
     return [
         call.args for call in mock_cursor.execute.call_args_list
-        if "UPDATE conversation_threads" in call.args[0]
+        if "UPDATE conversation_threads SET is_shared" in call.args[0]
     ]
 
 
@@ -623,7 +651,7 @@ async def test_a_delete_turns_off_its_threads_public_links(ws_mock_db, mock_curs
     assert params == ("ws-1",)
     statements = [call.args[0] for call in mock_cursor.execute.call_args_list]
     tombstone = next(i for i, s in enumerate(statements) if "UPDATE workspaces" in s)
-    unshare = next(i for i, s in enumerate(statements) if "UPDATE conversation_threads" in s)
+    unshare = next(i for i, s in enumerate(statements) if "SET is_shared = FALSE" in s)
     assert unshare > tombstone
 
 

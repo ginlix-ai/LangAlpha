@@ -4,6 +4,7 @@ from the checkpoint inside the steering message that carried it."""
 
 from __future__ import annotations
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from src.server.services.history.projector import (
@@ -81,3 +82,43 @@ def test_a_notice_a_live_turn_took_in_replays_from_the_checkpoint():
     assert delivered[0]["data"]["messages"][0]["wakeup"] == _NOTICES["notices"][0]
     # The notice never shows up as something the user typed.
     assert not any(i["event"] == "user_message" for i in sse)
+
+
+def _bot_turn_response(status, metadata):
+    return {
+        "conversation_response_id": "11111111-1111-1111-1111-111111111111",
+        "status": status,
+        "metadata": metadata,
+    }
+
+
+@pytest.mark.parametrize(
+    "status, metadata, expected",
+    [
+        # The settle stamped it: the chat draws nothing of it.
+        ("completed", {"posted_nothing": True}, True),
+        # Settled without the stamp: what it wrote is shown.
+        ("completed", {}, False),
+        # A stop the finalize adopted keeps a stamp it no longer means.
+        ("cancelled", {"posted_nothing": True}, False),
+        ("error", {}, False),
+    ],
+)
+def test_a_settled_turn_says_whether_the_chat_draws_it(status, metadata, expected):
+    """The server is the one authority on which turns are silent, so a
+    settled turn's replay carries its verdict either way."""
+    item = _user_message_item(
+        "t-1",
+        {"type": "wakeup", "turn_index": 3, "content": "", "metadata": {}},
+        _bot_turn_response(status, metadata),
+    )
+    assert item["data"]["posted_nothing"] is expected
+
+
+def test_a_running_turn_carries_no_verdict_yet():
+    item = _user_message_item(
+        "t-1",
+        {"type": "wakeup", "turn_index": 3, "content": "", "metadata": {}},
+        _bot_turn_response("in_progress", {}),
+    )
+    assert "posted_nothing" not in item["data"]

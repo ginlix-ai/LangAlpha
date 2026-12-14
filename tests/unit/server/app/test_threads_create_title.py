@@ -65,6 +65,17 @@ async def test_a_named_title_wins_over_the_first_query():
 
 
 @pytest.mark.asyncio
+async def test_a_named_title_gives_the_thread_its_handle_at_once():
+    # No title call will name it, so its handle is written where it is made.
+    with patch(f"{CREATE_MOD}.issue_new", AsyncMock()) as issue:
+        resp, _, _ = await _create({"workspace_id": "ws-1", "title": "Getting started"})
+    issue.assert_awaited_once_with(resp.json()["thread_id"], "Getting started")
+    with patch(f"{CREATE_MOD}.issue_new", AsyncMock()) as issue:
+        await _create({"workspace_id": "ws-1", "first_query": "hello"})
+    issue.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_without_one_the_first_query_is_stamped_and_generated_from():
     resp, create, generate = await _create({"workspace_id": "ws-1", "first_query": "hello"})
 

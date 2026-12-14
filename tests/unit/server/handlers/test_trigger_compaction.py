@@ -1156,7 +1156,7 @@ class TestSessionAcquireIdentity:
 
         with (
             patch(
-                "src.server.database.conversation.get_thread_with_summary",
+                "src.server.database.conversation.get_thread_by_id",
                 new_callable=AsyncMock,
                 return_value={"workspace_id": "ws-1"},
             ),
@@ -1213,7 +1213,7 @@ class TestSessionAcquireIdentity:
 
         with (
             patch(
-                "src.server.database.conversation.get_thread_with_summary",
+                "src.server.database.conversation.get_thread_by_id",
                 new=AsyncMock(return_value={"workspace_id": "ws-1"}),
             ),
             patch(
@@ -1294,7 +1294,7 @@ class TestTheBackendsFolder:
 
         with ExitStack() as stack:
             for target, new in (
-                ("src.server.database.conversation.get_thread_with_summary",
+                ("src.server.database.conversation.get_thread_by_id",
                  AsyncMock(return_value={"workspace_id": "ws-1"})),
                 ("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                  MagicMock(return_value=manager)),
@@ -1368,7 +1368,7 @@ async def test_the_session_is_acquired_with_the_workspace_id_as_a_str(base_confi
 
     with (
         patch(
-            "src.server.database.conversation.get_thread_with_summary",
+            "src.server.database.conversation.get_thread_by_id",
             new=AsyncMock(return_value={"workspace_id": workspace_id}),
         ),
         patch(

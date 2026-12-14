@@ -750,6 +750,37 @@ class TestTheDeliveryRulesRideWhenTheyAreNews:
         )
 
     @pytest.mark.asyncio
+    async def test_caller_rules_on_a_chat_langalpha_draws_are_restated_not_taken_back(self):
+        """Caller text on the web, or on no surface, is no channel's: a turn
+        that changes it (another device, a client that names no surface)
+        restates the text, and nothing it said is taken back."""
+        desk, phone = "Surface web, on a desktop: bubbles.", "Surface web, on a phone: bubbles."
+        first = await _row(platform="web", surface_rules=desk)
+        bare = await _row(surface_rules="Surface web: bubbles.", state=_state([first]))
+        back = await _row(platform="web", surface_rules=desk, state=_state([first, bare]))
+        moved = await _row(platform="web", surface_rules=phone, state=_state([first, bare, back]))
+
+        for row, text in ((bare, "Surface web: bubbles."), (back, desk), (moved, phone)):
+            assert text in row.content
+            assert "do not apply" not in row.content
+            assert "default shape" not in row.content
+
+    @pytest.mark.asyncio
+    async def test_caller_rules_on_an_agents_turn_are_not_a_channels(self):
+        """A turn an agent sent with `la` carries surface `cli`, which no
+        gateway draws: caller text on it is restated by the web turn after
+        it, and nothing it said is taken back."""
+        desk, bare = "Surface web, on a desktop: bubbles.", "Surface web: bubbles."
+        first = await _row(platform="web", surface_rules=desk)
+        sent = await _row(platform="cli", surface_rules=bare, state=_state([first]))
+        back = await _row(platform="web", surface_rules=desk, state=_state([first, sent]))
+
+        for row, text in ((sent, bare), (back, desk)):
+            assert text in row.content
+            assert "do not apply" not in row.content
+            assert "default shape" not in row.content
+
+    @pytest.mark.asyncio
     async def test_a_web_thread_without_a_channel_states_no_take_back(self):
         web = await _row(platform="web")
         market = await _row(platform="market_view:AAPL", state=_state([web]))
@@ -1372,3 +1403,11 @@ class TestRunLineOrigin:
             'Started by the automation "Morning brief", saved from thread t-7'
             in text
         )
+
+    @pytest.mark.asyncio
+    async def test_a_thread_with_a_handle_is_shown_by_it(self):
+        hand_off = TurnOrigin("agent", "chief_of_staff", thread_id="t-1", thread_handle="ada-9976")
+        saved = TurnOrigin("automation", name="Brief", saved_from="t-7", saved_from_handle="brief-1234")
+
+        assert "from thread ada-9976" in (await _row(origin=hand_off)).content
+        assert "saved from thread brief-1234" in (await _row(origin=saved)).content

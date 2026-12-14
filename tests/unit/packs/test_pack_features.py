@@ -35,6 +35,8 @@ FINANCE = ("market_watch", "order_wakeups", "a_share_pack")
 WITH_FINANCE = (
     "agent_plan",
     "market_watch",
+    "bots",
+    "thread_handles",
     "browser",
     "site_crawl",
     "finder_sync",

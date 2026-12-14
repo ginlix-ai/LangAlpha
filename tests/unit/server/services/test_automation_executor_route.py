@@ -282,3 +282,18 @@ async def test_a_handed_firing_keeps_its_thread_unless_it_was_deleted(thread_met
         assert await _handed_thread_holds(
             _automation(workspace_id=_WS), _THREAD, _Place(_PROJECT, _THREAD, _THREAD)
         ) is holds
+
+
+@pytest.mark.asyncio
+async def test_a_pre_created_thread_gets_its_handle_from_its_title():
+    """Its title is its own, so no title call names it: the handle is written
+    where it is made."""
+    executor = AutomationExecutor()
+    automation = {"automation_id": "auto-1", "name": "Morning brief", "timezone": "UTC"}
+    with (
+        patch("src.server.database.conversation.create_thread", new=AsyncMock()) as create,
+        patch("src.server.services.thread_handles.issue_new", new=AsyncMock()) as issue,
+    ):
+        await executor._precreate_titled_thread(automation, _THREAD, _WS)
+
+    issue.assert_awaited_once_with(_THREAD, create.await_args.kwargs["title"])

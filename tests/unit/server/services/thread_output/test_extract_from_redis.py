@@ -123,3 +123,47 @@ async def test_xrevrange_failure_returns_empty():
         text = await _extract_from_redis("thread-1", "run-1")
 
     assert text == ""
+
+
+def _frame(seq: int, event: str, data: dict) -> bytes:
+    return f"id: {seq}\nevent: {event}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+
+
+def _send(seq: int, call_id: str, text: str, agent: str = "model:1") -> bytes:
+    call = {"name": "send_message", "args": {"text": text}, "id": call_id, "type": "tool_call"}
+    return _frame(seq, "tool_calls", {"agent": agent, "tool_calls": [call]})
+
+
+def _posted(seq: int, call_id: str, agent: str = "tools") -> bytes:
+    data = {"agent": agent, "tool_call_id": call_id, "artifact": {"type": "conversation_message"}}
+    return _frame(seq, "tool_call_result", data)
+
+
+@pytest.mark.asyncio
+async def test_a_live_bot_turn_that_posted_reads_as_its_messages_so_far():
+    """The live read follows the settled one (``committed.posted_messages``):
+    the messages posted so far, a blank line apart, and not the prose around
+    them, nor a subagent lane's send. The shapes are the stream's own."""
+    cache = MagicMock()
+    cache.enabled = True
+    cache.client = MagicMock()
+    frames = [
+        _send(1, "c1", "On it."),
+        _posted(2, "c1"),
+        _sse(3, "Working on it"),
+        _send(4, "c2", "From a subagent.", agent="task:abc"),
+        _posted(5, "c2", agent="task:abc"),
+        _send(6, "c3", "Revenue rose 12%."),
+        _posted(7, "c3"),
+        _sse(8, "Sent."),
+    ]
+    cache.client.xrevrange = AsyncMock(
+        return_value=[(f"{i}-0".encode(), {b"event": f}) for i, f in reversed(list(enumerate(frames, 1)))]
+    )
+
+    with patch(
+        "src.server.services.thread_output.get_cache_client", return_value=cache
+    ):
+        text = await _extract_from_redis("thread-1", "run-1")
+
+    assert text == "On it.\n\nRevenue rose 12%."

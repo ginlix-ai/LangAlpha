@@ -389,6 +389,41 @@ async def test_a_thread_publish_carries_what_its_commit_asks_again(client, monke
     asked.assert_not_awaited()
 
 
+BOT_CONVERSATION = {**THREAD, "bot_id": "b-1", "bot_role": "conversation"}
+
+
+@pytest.mark.asyncio
+async def test_a_bots_own_conversation_is_refused_before_anything_is_asked(client, monkeypatch):
+    """Its replies are messages its page would not hold, so it is never
+    published; the refusal comes before a computer's publish asks the user."""
+    monkeypatch.setattr(
+        "src.server.app.knowledge.get_thread_by_id", AsyncMock(return_value=BOT_CONVERSATION)
+    )
+    async with client.make(COMPUTER) as c:
+        resp = await c.post(
+            f"{URL}/publish", json={"source": {"kind": "thread", "thread_id": THREAD_ID}}
+        )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["type"] == "forbidden"
+    assert client.asks == []
+    client.publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_what_a_bots_conversation_was_published_as_reads_without_refusing(
+    client, monkeypatch
+):
+    """A page that opens it must not error: it was published nowhere."""
+    monkeypatch.setattr(
+        "src.server.app.knowledge.get_thread_by_id", AsyncMock(return_value=BOT_CONVERSATION)
+    )
+    monkeypatch.setattr(knowledge.drive, "spaces", AsyncMock(return_value=[KB_ALPHA]))
+    monkeypatch.setattr(knowledge.publications, "published_as", AsyncMock(return_value=[]))
+    async with client.make(SESSION) as c:
+        resp = await c.get(f"/api/v1/knowledge/published-as?thread_id={THREAD_ID}")
+    assert resp.status_code == 200 and resp.json() == {"knowledge_bases": []}
+
+
 # --- unpublishing --------------------------------------------------------------------
 
 

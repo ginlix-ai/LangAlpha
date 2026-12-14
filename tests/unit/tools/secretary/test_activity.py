@@ -252,6 +252,26 @@ def test_every_thread_carries_its_place_status_and_id():
     ) in lines
 
 
+def test_a_thread_with_a_handle_is_shown_by_it():
+    lines = _render(
+        workspaces=WORKSPACES,
+        workspace_total=7,
+        threads=THREADS,
+        runs=RUNS,
+        handles={"t-home": "morning-catch-4821", "t-run": "market-pulse-1234"},
+    ).splitlines()
+    assert (
+        '- "Morning catch-up" in Home: finished, 2026-10-05 (thread `morning-catch-4821`)'
+    ) in lines
+    assert (
+        "- 05:42 Market pulse, finished: Futures flat ahead of CPI (thread `market-pulse-1234`)"
+    ) in lines
+    # A thread with none keeps its id.
+    assert (
+        '- "Untitled" in Semis: waiting for an answer, 2026-10-05 (thread_id `t-semis`)'
+    ) in lines
+
+
 def test_runs_read_in_the_users_clock_and_failures_say_what_to_do():
     lines = _full().splitlines()
     assert (

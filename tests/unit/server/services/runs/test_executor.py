@@ -2500,9 +2500,9 @@ class TestAppendRunEndEvent:
     @pytest.fixture(autouse=True)
     def images(self):
         with patch(
-            "src.server.services.runs.finalization.settled_images",
+            "src.server.services.runs.finalization.settled_run",
             new_callable=AsyncMock,
-            return_value={},
+            return_value=({}, None),
         ) as read:
             yield read
 
@@ -2514,7 +2514,7 @@ class TestAppendRunEndEvent:
 
         btm = _make_btm()
         btm.event_storage_backend = "redis"
-        images.return_value = {"charts/a.png": "https://cdn.example/a.png"}
+        images.return_value = ({"charts/a.png": "https://cdn.example/a.png"}, None)
         calls: list = []
 
         with patch(

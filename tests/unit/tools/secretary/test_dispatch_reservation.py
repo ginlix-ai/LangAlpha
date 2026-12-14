@@ -535,16 +535,9 @@ def _seed_predecessor(cache) -> None:
 def _continuation_patches(
     post_exc: Exception | None = None, resp: FakeResp | None = None
 ) -> list:
-    owner = AsyncMock(return_value=USER_ID)
-    by_id = AsyncMock(
-        return_value={
-            "conversation_thread_id": ANALYST_THREAD_ID,
-            "workspace_id": CONT_WORKSPACE_ID,
-        }
-    )
+    meta = AsyncMock(return_value={"user_id": USER_ID, "workspace_id": CONT_WORKSPACE_ID})
     return [
-        patch("src.server.database.conversation.threads_read.get_thread_owner_id", owner),
-        patch("src.server.database.conversation.threads_read.get_thread_by_id", by_id),
+        patch("src.server.database.conversation.threads_read.get_thread_auth_meta", meta),
         patch("src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})),
         patch(
             "aiohttp.ClientSession",

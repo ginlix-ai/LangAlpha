@@ -56,6 +56,7 @@ def test_literal_endpoint_segments_allowlisted():
     # POST /threads/messages and /workspaces/{home,reorder} are endpoints, not ids.
     assert find_malformed_route_ids("/api/v1/threads/messages") == []
     assert find_malformed_route_ids("/api/v1/threads/dispatches/liveness") == []
+    assert find_malformed_route_ids("/api/v1/threads/by-handle/nvda-margins-4821") == []
     assert find_malformed_route_ids("/api/v1/workspaces/home") == []
     assert find_malformed_route_ids("/api/v1/workspaces/reorder") == []
 

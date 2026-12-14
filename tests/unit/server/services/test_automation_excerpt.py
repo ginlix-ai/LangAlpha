@@ -40,8 +40,12 @@ def test_a_long_answer_is_cut_at_a_word():
 _READER = "src.server.services.history.reader.CheckpointHistoryReader.get_instance"
 
 
-def _send(call_id, text="", files=None):
-    args = {"text": text, **({"files": files} if files else {})}
+def _send(call_id, text="", files=None, target=None):
+    args = {
+        "text": text,
+        **({"files": files} if files else {}),
+        **({"target": target} if target else {}),
+    }
     return AIMessage(
         content="",
         tool_calls=[{"name": "send_message", "args": args, "id": call_id, "type": "tool_call"}],
@@ -89,6 +93,83 @@ async def test_an_answer_shows_its_images_as_their_captures():
     ))
 
     assert answer.text == "Markets rose.\n\n![chart](https://cdn/spx.png)"
+
+
+def _posted(call_id):
+    return ToolMessage(
+        content="status: sent\nto: this conversation",
+        tool_call_id=call_id,
+        artifact={"type": "conversation_message"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_run_in_a_bots_conversation_answers_with_what_it_posted():
+    """The chat shows the posted messages as the reply and hides the closing
+    prose, so the answer is the messages, by the rule search reads
+    (``committed.posted_messages``)."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        AIMessage("Sent."),
+    )
+
+    assert answer.text == "On it.\n\nRevenue rose 12%."
+    # The chats its agent did not reach are owed the whole reply, not the
+    # last message of it.
+    assert answer.sent is None
+
+
+@pytest.mark.asyncio
+async def test_a_send_to_a_chat_with_a_posted_messages_words_is_still_the_result():
+    """Regression: the run ended on a send to a chat app, so the chats it
+    didn't reach are owed that send, though its words match a post here.
+    The send is told apart by its call, not its text."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        _send("c3", "Revenue rose 12%.", target="slack:T/C"),
+        _result("c3", "sent"),
+        AIMessage("Sent."),
+    )
+
+    assert answer == RunAnswer(text="On it.\n\nRevenue rose 12%.", sent="Revenue rose 12%.")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_post_here_after_posts_is_no_result():
+    """Regression: the run posted, then ended on a send here the tool
+    refused (it carried a file). The refused draft reached no one and no
+    chat is owed it: the chats are owed what it posted."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        _send("c3", "Here is the sheet.", files=["results/q3.xlsx"]),
+        _result("c3", "failed", artifact=False),
+        AIMessage("Sent."),
+    )
+
+    assert answer == RunAnswer(text="On it.\n\nRevenue rose 12%.", sent=None)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_post_here_leaves_an_earlier_send_to_a_chat_the_result():
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%.", target="slack:T/C"),
+        _result("c2", "failed"),
+        _send("c3", "Here is the sheet.", files=["results/q3.xlsx"]),
+        _result("c3", "failed", artifact=False),
+    )
+
+    assert answer.sent == "Revenue rose 12%."
 
 
 @pytest.mark.asyncio

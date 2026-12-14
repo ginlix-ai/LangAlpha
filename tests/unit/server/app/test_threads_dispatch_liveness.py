@@ -45,6 +45,7 @@ def _row(
         "last_activity_at": last_activity_at,
         "title": "Size the market",
         "workspace_name": "Semis",
+        "handle": "market-size-4821",
     }
 
 
@@ -76,6 +77,7 @@ async def test_live_run_maps_to_running_with_reconnect(threads_client):
                 "last_activity_at": STARTED.isoformat(),
                 "title": "Size the market",
                 "workspace_name": "Semis",
+                "handle": "market-size-4821",
             }
         ],
         "runs": [],
@@ -114,6 +116,7 @@ async def test_cancel_requested_maps_to_stopping_still_reconnectable(threads_cli
             "last_activity_at": STARTED.isoformat(),
             "title": "Size the market",
             "workspace_name": "Semis",
+            "handle": "market-size-4821",
         }
     ]
 
@@ -153,6 +156,7 @@ async def test_terminal_attempt_maps_to_public_vocabulary(
                 "last_activity_at": SETTLED.isoformat(),
                 "title": "Size the market",
                 "workspace_name": "Semis",
+                "handle": "market-size-4821",
             }
         ],
         "runs": [],

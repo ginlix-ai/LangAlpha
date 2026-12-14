@@ -1,7 +1,8 @@
 """The sample pack: its routes and its tool keep one reading list in the
 store, refuse past its limit with the pack's own code, and tell the user's
-feed of each change; its profile file shows the list, and beside finance its
-tool follows finance's. The pages a job's code publishes come back after the
+feed of each change; its tool records the turn the server made for the
+pack; its profile file shows the list, and beside finance its tool follows
+finance's. The pages a job's code publishes come back after the
 call's result and in a handed-off command's report.
 
 Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``.
@@ -10,7 +11,9 @@ Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,10 +21,13 @@ from psycopg.pq import TransactionStatus
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
+from harness.agent.parts import AgentPart, ToolBuild
 from harness.agent.tools.command_handoff import take_job_outbox
 from harness.core.sandbox.jobs.protocol import Outbox
 from harness.core.sandbox.livefs_mount import CallContext
+from src.packs import TurnIds, turn_inputs
 from src.packs.example import reading_list
+from src.packs.example.agent import AGENT
 from src.packs.example.routes import router
 from src.packs.example.tool import make_add_reading_item
 from src.packs.example.user_data import READING_LIST_FILE, ReadingListFile
@@ -35,7 +41,7 @@ from src.server.services.commands import outbox as command_outbox
 from src.server.services.profile_files import profile_files
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
-from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build
+from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build, _direct_build
 
 USER = "test-user-123"
 GONE, THEIRS = "1" * 32, "2" * 32
@@ -238,6 +244,64 @@ async def test_the_tool_refuses_past_the_limit_in_its_own_words(store, published
     )
     assert len(await reading_list.list_items(USER)) == reading_list.LIMIT
     published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_records_the_turn_the_server_made_for_the_pack(store, published):
+    """``turn_inputs`` makes the turn from its ids, and the tool keeps it on
+    the row; a tool built with none adds the row without it."""
+    made = turn_inputs(TurnIds(USER, "ws-1", "thread-1", "run-1", 3))["example"]
+
+    await make_add_reading_item(USER, made).ainvoke({"url": "https://example.com/a", "title": "A"})
+    await make_add_reading_item(USER).ainvoke({"url": "https://example.com/b", "title": "B"})
+
+    rows = {row.value["url"]: row.value for row in await store.asearch(reading_list.namespace(USER))}
+    assert made == reading_list.AddedIn(thread_id="thread-1", turn_index=3)
+    assert rows["https://example.com/a"]["added_in"] == {"thread_id": "thread-1", "turn_index": 3}
+    assert "added_in" not in rows["https://example.com/b"]
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize("handed", [True, False], ids=["handed", "none"])
+@pytest.mark.asyncio
+async def test_the_samples_tool_is_built_with_its_own_turn_input_alone(
+    installing, store, published, handed
+):
+    """Each part's tool builder gets its own ``part_inputs`` entry and never
+    another part's; with no entry it gets None and still builds the tool,
+    which then adds pages with no turn on them."""
+    seen: dict[str, Any] = {}
+
+    def recording(name: str, tool_sets: Any) -> Any:
+        def record(build: ToolBuild) -> Any:
+            sets = tool_sets(build)
+            seen[name] = (build.inputs, [t for s in sets for t in s.tools])
+            return sets
+
+        return record
+
+    other = AgentPart(name="other", tool_sets=lambda build: ())
+    installing(
+        (
+            replace(AGENT, tool_sets=recording("example", AGENT.tool_sets)),
+            replace(other, tool_sets=recording("other", other.tool_sets)),
+        )
+    )
+    added_in = reading_list.AddedIn(thread_id="thread-1", turn_index=3)
+
+    _direct_build(
+        [], part_inputs={"example": added_in, "other": "other's"} if handed else None
+    )
+    (handed_in, (tool,)), other_seen = seen["example"], seen["other"]
+    await tool.ainvoke({"url": "https://example.com/a", "title": "A"})
+
+    (row,) = await store.asearch(reading_list.namespace("parts-user"))
+    assert (handed_in, tool.name) == (added_in if handed else None, "AddReadingItem")
+    assert other_seen == ("other's" if handed else None, [])
+    assert row.value.get("added_in") == (
+        {"thread_id": "thread-1", "turn_index": 3} if handed else None
+    )
 
 
 @pytest.mark.pack("example")
