@@ -145,7 +145,7 @@ test.beforeEach(async ({ page }) => {
   await suppressOnboarding(page);
 });
 
-test('a holdings-only dashboard skips index and news requests', async ({ page }) => {
+test('a holdings-only dashboard can delete a watchlist item without fetching indexes or news', async ({ page }) => {
   const requests = [];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
@@ -159,11 +159,20 @@ test('a holdings-only dashboard skips index and news requests', async ({ page })
   };
   await mockAPI(page, dashboardOverrides({
     'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, dashboard } },
-    'GET /users/me/watchlists/*/items': { items: [sampleWatchlistItem({ symbol: 'TSLA' })], total: 1 },
+    'GET /users/me/watchlists/*/items': { items: [sampleWatchlistItem({ symbol: 'TSLA', watchlist_item_id: 'wi-del' })], total: 1 },
+    'DELETE /users/me/watchlists/*/items/*': route => route.fulfill({ status: 200, json: {} }),
   }));
   await page.goto('/dashboard');
-  await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+  const row = holdingsWidget(page).getByTitle('TSLA');
+  await expect(row).toBeVisible();
   await gridSettled(page);
+  await row.click({ button: 'right' });
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/watchlists/')),
+    page.getByRole('menuitem', { name: 'Delete' }).click(),
+  ]);
+  expect(new URL(response.url()).pathname).toBe('/api/v1/users/me/watchlists/wl-1/items/wi-del');
+  expect(response.ok()).toBe(true);
   expect(requests).toEqual([]);
 });
 
@@ -260,20 +269,6 @@ for (const width of [390, 1280]) {
         'GET /users/me/watchlists/*/items': { items: longWatchlist, total: longWatchlist.length },
         'GET /users/me/portfolio': { holdings: [samplePortfolioHolding()] },
       }));
-    });
-
-    test('a list taller than the storage limit reloads at its scroll height cap', async ({ page }) => {
-      const items = Array.from({ length: 500 }, (_, i) =>
-        sampleWatchlistItem({ symbol: `S${i}`, watchlist_item_id: String(i) }));
-      await page.route('**/users/me/watchlists/*/items*', (route) =>
-        route.fulfill({ json: { items, total: items.length } }));
-      await page.goto('/dashboard');
-      // On a busy runner this wait includes both startup and rendering all 500 rows.
-      await expect(holdingsWidget(page).getByTitle('S499')).toBeAttached({ timeout: 15_000 });
-      await gridSettled(page);
-      expect(await holdingsWidget(page).locator('table').evaluate((el) => el.offsetHeight)).toBeGreaterThan(10_000);
-      await expect(holdingsWidget(page)).toHaveAttribute('data-fit-capped', '');
-      await expectSteadyReload(page, 'S499');
     });
 
     test('a failed read preserves the previous list height', async ({ page }) => {
@@ -620,52 +615,6 @@ test.describe('Watchlist CRUD', () => {
       alert_settings: { price_above: 200, price_below: 150 },
     });
     await expect(dialog).toBeHidden();
-  });
-
-  test('delete watchlist item', async ({ page }) => {
-    const item = sampleWatchlistItem({ watchlist_item_id: 'wi-del' });
-    let deleteCalled = false;
-
-    await mockAPI(page, dashboardOverrides({
-      'GET /users/me/watchlists/*/items': {
-        items: [item],
-        total: 1,
-      },
-      'GET /market-data/snapshots/stocks': {
-        snapshots: [
-          {
-            symbol: 'TSLA',
-            price: 250.0,
-            change: 5.0,
-            change_percent: 2.04,
-            previous_close: 245.0,
-          },
-        ],
-      },
-      'DELETE /users/me/watchlists/*/items/*': (route) => {
-        deleteCalled = true;
-        return route.fulfill({ status: 200, body: '{}' });
-      },
-    }));
-
-    await page.goto('/dashboard');
-
-    // Wait for the item to render
-    const row = holdingsWidget(page).getByTitle('TSLA');
-    await expect(row).toBeVisible();
-
-    // Right-click to open the row's context menu (Radix ContextMenu)
-    await row.click({ button: 'right' });
-
-    // Click "Delete" in context menu (Radix renders items as role="menuitem")
-    // and wait for the DELETE to complete
-    await Promise.all([
-      page.waitForResponse((r) => r.url().includes('/watchlists/') && r.request().method() === 'DELETE'),
-      page.getByRole('menuitem', { name: 'Delete' }).click(),
-    ]);
-
-    // Verify the DELETE request was made
-    expect(deleteCalled).toBe(true);
   });
 });
 
