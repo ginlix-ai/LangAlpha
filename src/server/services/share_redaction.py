@@ -41,7 +41,8 @@ _DROPPED_EVENTS = frozenset({"provenance", "tool_call_chunks", "interrupt", "err
 _ERROR_TEXT_EVENTS = frozenset({"workflow_lifecycle", "model_fallback"})
 # The packs name their own private keys (``ServerPart.private_artifact_keys``),
 # the order receipt among them.
-_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance"})
+# A file the agent inspected is not necessarily part of the shared answer.
+_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance", "read_thumbnail"})
 # The owner's own turn, and the resume that answers an approval names every
 # order it decided by the attempt's ledger id. A viewer cannot answer one and
 # must not read which of the owner's orders were approved. A report-back's

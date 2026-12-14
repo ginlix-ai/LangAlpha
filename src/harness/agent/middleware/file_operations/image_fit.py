@@ -22,6 +22,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import logging
 import re
 import struct
 import threading
@@ -171,6 +172,11 @@ _MEMO = _Memo(budget=64 * 1024 * 1024)
 # peaks around 720 MiB, and renders run one at a time per process so that bound
 # is the process's too. A JPEG is held to it at the scale libjpeg decodes it.
 _MAX_DECODE_PIXELS = 8000 * 6000
+# A running preview cannot be preempted by a model render. Keep a tighter
+# budget for optional work while still accepting 4K screenshots and charts.
+_MAX_PREVIEW_PIXELS = 16_000_000
+# Keep at most four image sources (5 MiB each) queued or rendering per process.
+_PREVIEW_SLOTS = threading.BoundedSemaphore(4)
 _RENDER_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-fit")
 _JPEG_SCALES = (1, 2, 4, 8)
 
@@ -450,6 +456,103 @@ def _resample(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     return img.resize(size, Image.Resampling.LANCZOS, reducing_gap=3.0)
 
 
+def _fit_size(size: tuple[int, int], limit: int | None) -> tuple[int, int]:
+    if limit is None or max(size) <= limit:
+        return size
+    scale = limit / max(size)
+    return (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
+
+
+def _resize_upright(
+    img: Image.Image, limit: int | None
+) -> tuple[Image.Image, tuple[int, int]] | None:
+    """Resize within the decode budget and report the upright source dimensions."""
+    width, height = img.size
+    size = _fit_size(img.size, limit)
+    if img.format in ("JPEG", "MPO"):
+        # libjpeg decodes at 1/2, 1/4 or 1/8 scale: the smallest the
+        # target allows, and no larger than the ceiling allows, which
+        # can leave the result under the limit rather than at it.
+        least = _least_scale(width, height) or 8
+        request = (min(size[0], width // least), min(size[1], height // least))
+        img.draft(img.mode, request)
+        size = (min(size[0], img.size[0]), min(size[1], img.size[1]))
+    if img.size[0] * img.size[1] > _MAX_DECODE_PIXELS:
+        return None
+    out = _resample(img, size)
+    # Read once decoded, not before: Pillow's TIFF loader turns the
+    # image upright itself and drops the tag (its size is upright from
+    # the open), and a second turn would undo the first.
+    turn = _UPRIGHT.get(_orientation(img))
+    if turn is not None:
+        out = out.transpose(turn)
+        if turn in _SWAPS_SIDES:
+            width, height = height, width
+    return out, (width, height)
+
+
+def _thumbnail(content: bytes) -> str | None:
+    with Image.open(io.BytesIO(content)) as img:
+        resized = _resize_upright(img, 256)
+        if resized is None:
+            return None
+        small, _ = resized
+        # Bound the base64 carried by the stream and every replay to 24 KiB.
+        # Noisy photos and alpha channels may need a smaller second pass.
+        for limit in (None, 96):
+            if limit:
+                small = _resample(small, _fit_size(small.size, limit))
+            buffer = io.BytesIO()
+            small.save(buffer, "WEBP", quality=75)
+            if buffer.tell() <= 18 * 1024:
+                return base64.b64encode(buffer.getvalue()).decode("ascii")
+    return None
+
+
+async def read_thumbnail(content: bytes) -> str | None:
+    """A preview may miss its deadline, but must never fail the Read."""
+    # Check before queuing. JPEG can decode at a fraction of its size.
+    if not content.startswith(b"\xff\xd8\xff"):
+        try:
+            probe = _sniff(lambda offset, size: content[offset : offset + size])
+        except (IndexError, struct.error):
+            return None
+        if not probe or not probe[1]:
+            return None
+        width, height = probe[1]
+        if width * height > _MAX_PREVIEW_PIXELS:
+            return None
+
+    if not _PREVIEW_SLOTS.acquire(blocking=False):
+        return None
+    expired = threading.Event()
+
+    def render() -> str | None:
+        try:
+            return None if expired.is_set() else _thumbnail(content)
+        except Exception:
+            logging.getLogger(__name__).debug("Read preview failed", exc_info=True)
+            return None
+        finally:
+            _PREVIEW_SLOTS.release()
+
+    try:
+        future = asyncio.get_running_loop().run_in_executor(_RENDER_POOL, render)
+    except RuntimeError:  # Executor shutdown.
+        _PREVIEW_SLOTS.release()
+        return None
+
+    # Cancelling an executor future leaves the bytes in its queue. Let the
+    # worker drain expired jobs without decoding and release their slots.
+    try:
+        async with asyncio.timeout(0.15):
+            return await asyncio.shield(future)
+    except TimeoutError:
+        return None
+    finally:
+        expired.set()
+
+
 def _render(data: str, limit: int | None, convert: bool) -> _Fitted | None:
     """Re-encode an image so neither side exceeds ``limit`` (None keeps its
     size), as PNG when ``convert`` says the route does not take its format.
@@ -469,26 +572,8 @@ def _render(data: str, limit: int | None, convert: bool) -> _Fitted | None:
     try:
         with Image.open(io.BytesIO(base64.b64decode(data))) as img:
             fmt = img.format
-            width, height = img.size
-            size = (width, height)
-            if limit is not None and max(width, height) > limit:
-                scale = limit / max(width, height)
-                size = (
-                    max(1, min(limit, round(width * scale))),
-                    max(1, min(limit, round(height * scale))),
-                )
             icc = img.info.get("icc_profile")
             options: dict[str, Any] = {"icc_profile": icc} if icc else {}
-            if fmt in ("JPEG", "MPO"):
-                # libjpeg decodes at 1/2, 1/4 or 1/8 scale: the smallest the
-                # target allows, and no larger than the ceiling allows, which
-                # can leave the result under the limit rather than at it.
-                least = _least_scale(width, height) or 8
-                request = (min(size[0], width // least), min(size[1], height // least))
-                img.draft(img.mode, request)
-                size = (min(size[0], img.size[0]), min(size[1], img.size[1]))
-            if img.size[0] * img.size[1] > _MAX_DECODE_PIXELS:
-                return None
             jpeg = fmt in ("JPEG", "MPO") and not convert
             if jpeg:
                 if img.quantization:
@@ -496,15 +581,10 @@ def _render(data: str, limit: int | None, convert: bool) -> _Fitted | None:
                 sampling = JpegImagePlugin.get_sampling(img)
                 if sampling != -1:
                     options["subsampling"] = sampling
-            out = _resample(img, size)
-            # Read once decoded, not before: Pillow's TIFF loader turns the
-            # image upright itself and drops the tag (its size is upright from
-            # the open), and a second turn would undo the first.
-            turn = _UPRIGHT.get(_orientation(img))
-            if turn is not None:
-                out = out.transpose(turn)
-                if turn in _SWAPS_SIDES:
-                    width, height = height, width
+            resized = _resize_upright(img, limit)
+            if resized is None:
+                return None
+            out, original = resized
             buffer = io.BytesIO()
             if jpeg:
                 out.save(buffer, "JPEG", **options)
@@ -524,7 +604,7 @@ def _render(data: str, limit: int | None, convert: bool) -> _Fitted | None:
     fitted = _Fitted(
         data=base64.b64encode(buffer.getvalue()).decode("ascii"),
         mime=mime,
-        original=(width, height),
+        original=original,
         size=out.size,
     )
     _MEMO.put(key, fitted)

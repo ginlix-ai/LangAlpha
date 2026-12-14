@@ -12,11 +12,30 @@ SSE-specific features:
 Core extraction logic is provided by src.llms.content_utils.extract_content_with_type
 """
 
-from typing import Any, Optional, Tuple, Dict
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Dict
 import logging
 from src.llms.content_utils import extract_content_with_type
 
+if TYPE_CHECKING:
+    from langchain_core.messages import ToolMessage
+
 logger = logging.getLogger(__name__)
+
+
+def tool_result_fields(message: "ToolMessage") -> dict[str, Any]:
+    """The result metadata live and replay send alongside the tool's text."""
+    fields: dict[str, Any] = {"tool_call_id": message.tool_call_id}
+    # Explicit success stops clients guessing failure from the tool's prose.
+    if status := getattr(message, "status", None):
+        fields["status"] = status
+    # Only readers that redact Read previews on public shares opt into them.
+    artifact = getattr(message, "artifact", None)
+    preview = message.additional_kwargs.get("read_thumbnail")
+    if preview and (artifact is None or isinstance(artifact, dict)):
+        artifact = {**(artifact or {}), "read_thumbnail": preview}
+    if artifact:
+        fields["artifact"] = artifact
+    return fields
 
 
 def normalize_text_content(content: Any) -> Tuple[Optional[str], Optional[str]]:
