@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   advanceWatermark,
+  barRequestDate,
   centerLatestBarView,
   computeInitialLoadRange,
   dedupeMergeByTime,
@@ -13,6 +14,16 @@ import {
   shouldSkipPollWhileWsHealthy,
 } from '../chartDataLoaders';
 import { WS_RECONCILE_POLL_MS, WS_STALE_WINDOW_MS } from '../chartConstants';
+
+it('uses the trading calendar of each symbol on a local or shared UTC axis', () => {
+  const at = (hour: number) => Date.UTC(2026, 0, 6, hour) / 1000;
+  expect(barRequestDate('BTC-USD', at(19))).toBe('2026-01-07');
+  expect(barRequestDate('BTC-USD', at(19), 'UTC')).toBe('2026-01-06');
+  expect(barRequestDate('BTCUSD', at(19))).toBe('2026-01-07');
+  expect(barRequestDate('EURUSD', at(0), 'UTC')).toBe('2026-01-06');
+  expect(barRequestDate('AAPL', at(22))).toBe('2026-01-07');
+  expect(barRequestDate('AAPL', at(22), 'UTC')).toBe('2026-01-06');
+});
 
 describe('dedupeMergeByTime', () => {
   it('returns existing unchanged for empty incoming', () => {
@@ -100,6 +111,13 @@ describe('etDateStr', () => {
 
 describe('computeInitialLoadRange', () => {
   const now = new Date(Date.UTC(2025, 5, 10, 16, 0)); // Jun 10 noon ET
+
+  it('counts both endpoints in a 60-day UTC intraday window across the fall clock change', () => {
+    const now = new Date('2026-12-14T00:30:00Z');
+    expect(computeInitialLoadRange('15min', { now, tz: 'UTC' })).toEqual({
+      days: 60, fromStr: '2026-10-16', toStr: '2026-12-14',
+    });
+  });
 
   it('prefers STAGE1_LOAD_DAYS over INITIAL_LOAD_DAYS', () => {
     // '1min' has STAGE1_LOAD_DAYS = 2 (vs INITIAL_LOAD_DAYS = 7)

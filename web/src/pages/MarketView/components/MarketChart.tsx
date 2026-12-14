@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState, useImperativeHandle, useCa
 import { useTranslation } from 'react-i18next';
 import { createChart, createTextWatermark, ColorType, CrosshairMode, PriceScaleMode, LineType, LineStyle, AreaSeries, BaselineSeries, LineSeries } from 'lightweight-charts';
 import { createPricePane } from '@/packs/finance/marketLayouts/pricePane';
-import { type PriceDisplay, pricePaint } from '@/packs/finance/marketLayouts/priceDisplay';
+import { type PriceDisplay, displayStyle, pricePaint } from '@/packs/finance/marketLayouts/priceDisplay';
 import { PriceStylePicker } from '@/packs/finance/marketLayouts/PriceStylePicker';
 import * as z from 'zod/mini';
 import { candleTypes, volumeTypes, type PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
@@ -16,9 +16,9 @@ import { fetchStockData } from '../utils/api';
 import {
   defaultBarsView,
   type DefaultBarsView,
-  computeInitialLoadRange,
+  fetchInitialBars,
   dedupeMergeByTime,
-  rangeBeforeOldest,
+  fetchEarlierBars,
 } from '../utils/chartDataLoaders';
 import { dailyCandle, dailySource, type DailySource } from '@/lib/bars/dailyCandle';
 import { chartPriceFormat, deriveMarketSession, foldMinuteBar, useCurrencyDisplay, useLiveBars, symbolTradeDate, symbolTradeDateOfChartSec } from '@/lib/bars';
@@ -291,9 +291,7 @@ const MarketChart = React.memo(function MarketChart({
     return saved.success ? saved.data : { candle: 'standard', volumeOverlays: ['session'] };
   });
   // No finer source exists at 1m. Keep the preference for the next interval.
-  const priceStyle = useMemo<PriceStyle>(() =>
-    interval === '1min' && preferredStyle.candle === 'volume-profile'
-      ? { ...preferredStyle, candle: 'standard' } : preferredStyle, [interval, preferredStyle]);
+  const priceStyle = useMemo(() => displayStyle(preferredStyle, interval), [interval, preferredStyle]);
   const showVolume = priceStyle.volumeOverlays?.includes('session') ?? true;
   const displayRef = useRef<PriceDisplay | null>(null);
   const priceStyleRef = useRef(priceStyle);
@@ -977,9 +975,8 @@ const MarketChart = React.memo(function MarketChart({
     olderLoadRef.current = load;
     const fetchAndPrepend = async (days: number) => {
       if (!oldestDateRef.current) return;
-      const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days, timezoneForSymbol(symbol));
       try {
-        const result = await fetchStockData(symbol, interval, fromStr, toStr);
+        const result = await fetchEarlierBars(symbol, interval, oldestDateRef.current, days);
         // A symbol, interval or history revision change invalidates the request.
         if (olderLoadRef.current === load) mergePrependedData(result.data);
       } catch (err) {
@@ -1380,12 +1377,8 @@ const MarketChart = React.memo(function MarketChart({
 
       try {
         const maxMaPeriod = Math.max(...enabledMaPeriodsRef.current, 0);
-        const { fromStr: fromDate, toStr: toDate } = computeInitialLoadRange(interval, {
-          maxMaPeriod, tz: timezoneForSymbol(symbol),
-        });
-
         const started = Date.now();
-        const result = await fetchStockData(symbol, interval, fromDate, toDate, { signal: abortController.signal });
+        const result = await fetchInitialBars(symbol, interval, { maxMaPeriod, signal: abortController.signal });
 
         if (abortController.signal.aborted) return;
 
@@ -1448,10 +1441,9 @@ const MarketChart = React.memo(function MarketChart({
               // --- Backwards backfill: fetch prior days (+ MA lookback overhead) ---
               const maxMaPeriod = Math.max(...enabledMaPeriodsRef.current, 0);
               const maOverhead = Math.ceil((maxMaPeriod / (BARS_PER_DAY[interval] || 1)) * 1.5);
-              const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current!, backfillDays + maOverhead, timezoneForSymbol(capturedSym));
-
               try {
-                const result = await fetchStockData(capturedSym, interval, fromStr, toStr, { signal: stage2Abort.signal });
+                const result = await fetchEarlierBars(capturedSym, interval, oldestDateRef.current!,
+                  backfillDays + maOverhead, { signal: stage2Abort.signal });
                 if (stage2Abort.signal.aborted || symbolRef.current !== capturedSym) return;
                 if (result?.data?.length > 0) {
                   mergePrependedData(result.data);
@@ -1698,7 +1690,7 @@ const MarketChart = React.memo(function MarketChart({
 
   const profile = useCandleProfiles(chartRef, displayRef, chartDataForHooks, symbol, interval,
     isCustom && !showBaseline && preferredStyle.candle === 'volume-profile', chart);
-  const profileMode = preferredStyle.candle === 'volume-profile' && interval !== '1min';
+  const profileMode = priceStyle.candle === 'volume-profile';
   const previousProfile = useRef(profileMode);
   useEffect(() => {
     if (previousProfile.current !== profileMode && !activeRange) applyDefaultView();

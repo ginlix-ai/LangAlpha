@@ -116,6 +116,6 @@ export const chartTabKind: PackTabKind<ChartSpec, ChartAsk> = {
     return chart && ask.comment ? { kind: 'chart', path: chart, commentId: ask.comment } : null;
   },
   picked: (view, workspaceId) => rememberChartSymbol(workspaceId, view),
-  label: (spec, t) => ({ name: spec.symbol, detail: `${t('filePanel:chartTab')} · ${spec.layoutId ? '1day' : spec.timeframe}` }),
+  label: (spec, t) => ({ name: spec.symbol, detail: `${t('filePanel:chartTab')} · ${spec.layoutId ? t('marketView:layouts.picker') : spec.timeframe}` }),
   icon: CandlestickChart,
 };

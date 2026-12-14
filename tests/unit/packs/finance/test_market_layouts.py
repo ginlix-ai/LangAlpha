@@ -27,6 +27,21 @@ def test_agent_example_and_picker_presets_are_publishable():
         assert layouts.Layout.model_validate(item).model_dump(exclude_none=True) == item
 
 
+def test_layout_shares_one_timeframe_and_keeps_calendar_panels_daily():
+    draft = {k: v for k, v in EXAMPLE.items() if k != "panels"}
+    assert layouts.Layout.model_validate(draft).timeframe == "1day"
+    intraday = {**draft, "timeframe": "15min"}
+    assert layouts.Layout.model_validate(intraday).model_dump(exclude_none=True) == intraday
+    for override in [
+        {"timeframe": "2min"},
+        {"panes": [{"symbol": "$symbol", "study": "price", "timeframe": "1hour"}]},
+        {"panels": ["monthly-returns"]},
+        {"panels": ["similar-periods"]},
+    ]:
+        with pytest.raises(ValidationError):
+            layouts.Layout.model_validate({**intraday, **override})
+
+
 @pytest.mark.parametrize(
     "fields",
     [

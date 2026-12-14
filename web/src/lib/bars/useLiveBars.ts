@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useRef } from 'react';
 import type { RefObject } from 'react';
 import {
-  advanceWatermark,
+  nextBarsCursor,
   dedupeMergeByTime,
   fetchBarsDelta,
   shouldSkipPollWhileWsHealthy,
 } from './chartDataLoaders';
-import { DELTA_POLL_CADENCE_MS, INTERVAL_SECONDS } from './chartConstants';
+import { DELTA_POLL_CADENCE_MS } from './chartConstants';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from './seriesBasis';
 import type { Freshness } from '@/types/market';
@@ -241,8 +241,10 @@ export function useLiveBars(
         // A rebuilt series answers `after=` with its new tail only; merged, it
         // would sit next to history on the old basis and corrupt returns and
         // indicators. Hand it to a full reload instead.
-        const served = basisOf(delta.meta);
-        if (isRebuilt(basisRef.current, served)) {
+        const { basis: served, watermark, rebuilt } = nextBarsCursor(iv, {
+          basis: basisRef.current, watermark: watermarkRef.current,
+        }, delta.meta);
+        if (rebuilt) {
           // A reload for this very basis came back on another: the loader and
           // the poll read different series. Reloading again would loop and
           // merging would mix the two, so the polls hold until either moves.
@@ -254,14 +256,8 @@ export function useLiveBars(
           return;
         }
         reloadedForRef.current = null;
-        basisRef.current = fillBasis(basisRef.current, served);
-
-        // Forward-only against jitter, but a watermark a full bucket older means
-        // the server envelope was rebuilt — adopt it or the cursor strands past
-        // every server bar (see advanceWatermark).
-        watermarkRef.current = advanceWatermark(
-          watermarkRef.current, delta.meta.watermark, INTERVAL_SECONDS[iv] ?? 60,
-        );
+        basisRef.current = served;
+        watermarkRef.current = watermark;
         if (delta.meta.currency) {
           onMetaRef.current?.({
             currency: delta.meta.currency,

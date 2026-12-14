@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { rowsToChartBars } from '@/lib/bars/barsClient';
+import { dailyIndex, windowTime } from '../layoutFrame';
 import { fetchStockData } from '@/lib/bars';
 import { queryKeys } from '@/lib/queryKeys';
 import { chartHistory } from '../queryKeys';
@@ -38,7 +40,7 @@ it('a refresh revises the last bar and appends a session without losing backfill
     await act(async () => { await result.current.loadOlder(); });
     await waitFor(() => expect(result.current.prepended).toBe(1));
     await act(async () => {
-      await client.invalidateQueries({ queryKey: chartHistory.daily('GOOGL', 550) });
+      await client.invalidateQueries({ queryKey: chartHistory.bars('GOOGL', '1day', 550) });
     });
     await waitFor(() => expect(result.current.history?.data.GOOGL.map(b => b.close)).toEqual([9, 10, 12, 13]));
     expect(result.current.prepended).toBe(1);
@@ -147,7 +149,7 @@ it('keeps a trade newer than an in-flight poll, then accepts a later correction 
     },
   );
   const head = () => result.current.history?.data[symbol].at(-1);
-  const refresh = () => client.invalidateQueries({ queryKey: chartHistory.daily(symbol, 550) });
+  const refresh = () => client.invalidateQueries({ queryKey: chartHistory.bars(symbol, '1day', 550) });
   try {
     await waitFor(() => expect(head()?.close).toBe(11));
     const request = refresh();
@@ -197,7 +199,7 @@ it.each([{ revision: 2 }, { priceTreatment: 'raw' }])('replaces the entire serie
     await waitFor(() => expect(closes()).toEqual([10, 12]));
     await act(async () => { await result.current.loadOlder(); });
     await waitFor(() => expect(closes()).toEqual([8, 10, 12]));
-    await act(async () => { await client.invalidateQueries({ queryKey: chartHistory.daily('GOOGL', 550) }); });
+    await act(async () => { await client.invalidateQueries({ queryKey: chartHistory.bars('GOOGL', '1day', 550) }); });
     await waitFor(() => expect(closes()).toEqual([5, 6]));
     await act(async () => { await result.current.loadOlder(); });
     await waitFor(() => expect(closes()).toEqual([4, 5, 6]));
@@ -205,6 +207,25 @@ it.each([{ revision: 2 }, { priceTreatment: 'raw' }])('replaces the entire serie
     await waitFor(() => expect(result.current.olderFailed).toBe(true));
     expect(closes()).toEqual([4, 5, 6]);
   } finally {
+    unmount();
+    client.clear();
+  }
+});
+
+it('keeps a one-minute MA layout within the initial week without a replay', async () => {
+  const client = new QueryClient();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.UTC(2026, 0, 14, 17));
+  const fetch = vi.mocked(fetchStockData).mockReset().mockResolvedValue({ data: [bar(14, 10)] });
+  const grid: Layout = { ...layout, timeframe: '1min', panes: [{ symbol: '$symbol', study: 'price', ma: [200] }] };
+  const { result, unmount } = renderHook(() => useLayoutBars(grid, 'COMP'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.history).toBeTruthy());
+    expect(fetch.mock.calls[0].slice(0, 4)).toEqual(['COMP', '1min', '2026-01-07', '2026-01-14']);
+  } finally {
+    vi.useRealTimers();
     unmount();
     client.clear();
   }
@@ -335,6 +356,121 @@ it('pairs by trading date across the weekend and reports the same relative retur
   expect(lastSession(crypto, prices, from, cutoff)).toBeUndefined();
   const reverse = paneSeries({ ...pane, benchmark: 'AAPL' }, 'BTC-USD', crypto, prices, cutoff, crypto[0].time);
   expect(reverse.bars).toEqual([crypto[0]]);
+});
+
+it('matches only simultaneous intraday observations and reports minute precision to chat', () => {
+  const rows = [100, 101, 110].map((close, i) => ({ ...bar(6, close), time: bar(6, close).time + i * 900 }));
+  const peer = [rows[0], { ...rows[2], close: 105 }];
+  const pane = { study: 'strength' as const, symbol: '$symbol', period: 1, benchmark: 'SPY' };
+  const start = rows[0].time, end = rows[2].time;
+  const series = paneSeries(pane, 'AAPL', rows, peer, end, start, true);
+  expect(series.bars).toEqual([rows[0], rows[2]]);
+  expect(lastSession(rows, peer, start, end, rows[1].time, true)).toBe(start);
+  expect(paneContext(pane, 'AAPL', series, start, end, end)).toMatchObject({
+    from: '2026-01-06T00:00', asOf: '2026-01-06T00:30', value: expect.closeTo(5),
+  });
+});
+
+it('keeps both repeated hours and replays the same instant after adding a second venue', async () => {
+  const client = new QueryClient();
+  const grid: Layout = { ...layout, timeframe: '15min' };
+  const times = ['2026-11-01T05:15Z', '2026-11-01T06:15Z', '2026-12-01T09:30Z', '2026-12-01T14:30Z'];
+  vi.mocked(fetchStockData).mockReset().mockImplementation(async (symbol, _interval, _from, _to, options) => ({
+    data: rowsToChartBars(times.slice(symbol === 'BTC-USD' ? 0 : 2).map(time => ({
+      ...bar(1, 100), time: Date.parse(time),
+    })), options?.chartTz ?? 'America/New_York'),
+  }));
+  const { result, rerender, unmount } = renderHook(({ spec, symbol }) => useLayoutBars(spec, symbol), {
+    initialProps: { spec: grid, symbol: 'BTC-USD' },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.history?.dates).toEqual(times.map(t => Date.parse(t) / 1000)));
+    rerender({ spec: grid, symbol: 'AAPL' });
+    await waitFor(() => expect(result.current.history?.dates).toHaveLength(2));
+    expect(result.current.timezone).toBe('America/New_York');
+    const captured = windowTime(result.current.history!.dates[1]);
+    rerender({ spec: { ...grid, panes: [...grid.panes, { symbol: 'VOD.L', study: 'price' }] }, symbol: 'AAPL' });
+    await waitFor(() => expect(result.current.history?.data['VOD.L']).toHaveLength(2));
+    expect(result.current.timezone).toBe('UTC');
+    expect(captured).toBe('2026-12-01T14:30:00');
+    expect(dailyIndex(result.current.history!.dates, captured)).toBe(1);
+  } finally {
+    unmount();
+    client.clear();
+  }
+});
+
+it('folds new minutes once and reconciles intraday bars without changing the cached seed', async () => {
+  const client = new QueryClient();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const seed = bar(6, 100);
+  const rolled = { ...bar(6, 103), time: seed.time + 900 };
+  const received = Date.now();
+  const fetch = vi.mocked(fetchStockData).mockReset().mockResolvedValueOnce({ data: [seed] })
+    .mockResolvedValueOnce({ data: [{ ...seed }] })
+    .mockResolvedValueOnce({ data: [{ ...seed, close: 102, high: 102, volume: 110 }] })
+    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: [{ ...seed, close: 102, high: 102, volume: 120 }] })
+    .mockResolvedValueOnce({ data: [rolled] });
+  const refresh = async () => {
+    vi.setSystemTime(Date.now() + 5000);
+    await act(() => client.invalidateQueries({ queryKey: chartHistory.bars('AAPL', '15min', 60, 'UTC') }));
+    await waitFor(() => expect(result.current.checked).toBe(Date.now()));
+  };
+  const grid: Layout = { ...layout, timeframe: '15min' };
+  const { result, rerender, unmount } = renderHook((minute: number) => {
+    const time = seed.time + minute * 60;
+    const tick = { symbol: 'AAPL', price: 101, timestamp: time * 1000, receivedAt: received + minute * 1000,
+      ...bar(6, 101), change: null, changePercent: null, barData: { ...bar(6, 101), time, volume: 5 } };
+    return useLayoutBars(grid, 'AAPL', { prices: new Map([['AAPL', tick]]), subscribe: vi.fn(), unsubscribe: vi.fn() });
+  }, { initialProps: 1, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  try {
+    await waitFor(() => expect(result.current.history?.data.AAPL[0].volume).toBe(105));
+    rerender(1);
+    expect(result.current.history?.data.AAPL[0].volume).toBe(105);
+    await refresh();
+    expect(result.current.history?.data.AAPL[0]).toMatchObject({ close: 101, volume: 105 });
+    await refresh();
+    expect(result.current.history?.data.AAPL[0]).toMatchObject({ close: 102, volume: 110 });
+    rerender(15);
+    expect(result.current.history?.dates).toEqual([seed.time, seed.time + 900]);
+    expect(seed.volume).toBe(100);
+    await refresh();
+    expect(result.current.history?.data.AAPL[1]).toMatchObject({ close: 101, volume: 5 });
+    rerender(16);
+    await refresh();
+    await waitFor(() => expect(result.current.history?.data.AAPL[0].volume).toBe(120));
+    expect(result.current.history?.data.AAPL[1]).toMatchObject({ close: 101, volume: 10 });
+    await refresh();
+    expect(result.current.history?.data.AAPL.slice(1)).toEqual([rolled]);
+    expect(fetch.mock.calls.map(call => call[1])).toEqual(Array(6).fill('15min'));
+  } finally {
+    vi.useRealTimers();
+    unmount();
+    client.clear();
+  }
+});
+
+it.each(['BTCUSD', 'EURUSD'])('loads and refreshes %s by UTC date before New York midnight', async symbol => {
+  const client = new QueryClient();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.UTC(2026, 0, 6, 0, 30));
+  const fetch = vi.mocked(fetchStockData).mockReset().mockResolvedValue({ data: [bar(6, 100)] });
+  const grid: Layout = { ...layout, timeframe: '15min' };
+  const { result, unmount } = renderHook(() => useLayoutBars(grid, symbol), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.history).toBeTruthy());
+    await act(() => client.invalidateQueries());
+    expect(fetch.mock.calls.map(call => call[3])).toEqual(['2026-01-06', '2026-01-06']);
+    expect(result.current.timezone).toBe('UTC');
+  } finally {
+    unmount();
+    client.clear();
+    vi.useRealTimers();
+  }
 });
 
 it('requests the current crypto date before the New York date rolls over', async () => {

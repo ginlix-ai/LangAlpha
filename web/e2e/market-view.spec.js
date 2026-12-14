@@ -381,7 +381,7 @@ test('Sync can be disabled while a pane loads older sessions and re-enabled from
   } finally {
     release();
   }
-  await expect(page.getByRole('img', { name: /Loading daily bars/ })).toBeHidden();
+  await expect(page.getByRole('img', { name: /Loading bars/ })).toBeHidden();
   await expect.poll(() => inspect(0)).toBeLessThan(464);
   await expect(sync).toHaveAttribute('aria-pressed', 'false');
   await page.reload();
@@ -909,6 +909,17 @@ function panelPixels(page, png, ids) {
   }, { png, ids });
 }
 
+async function sendLayoutQuestion(page) {
+  await page.locator('.layout-switch').click();
+  await page.locator('.layout-ask').click();
+  const composer = page.getByRole('textbox', { name: 'Message to the agent' });
+  await composer.fill('Inspect my layout');
+  await page.route('**/threads/**/messages', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'));
+  await composer.press('Enter');
+  return (await sent).postDataJSON();
+}
+
 test('only the sending layout replies with a chart and sandboxed panels', async ({ page }) => {
   const daily = Array.from({ length: 365 }, (_, i) => ({
     time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
@@ -947,14 +958,7 @@ test('only the sending layout replies with a chart and sandboxed panels', async 
     await expect(tab.locator('.layout-pane output')).toHaveText('$465.00', { timeout: 15000 });
     await tab.frameLocator('[data-panel="monthly-returns"]').getByRole('button', { name: /2025-05/ }).click();
     await expect(tab.locator('.history-return')).toContainText('2025-05-31');
-    await tab.locator('.layout-switch').click();
-    await tab.locator('.layout-ask').click();
-    const composer = tab.getByRole('textbox', { name: 'Message to the agent' });
-    await composer.fill('Inspect my layout');
-    await tab.route('**/threads/**/messages', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
-    const sent = tab.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/messages'));
-    await composer.press('Enter');
-    return (await sent).postDataJSON();
+    return sendLayoutQuestion(tab);
   }
   const [payload, second] = await Promise.all([openLayout(page), openLayout(other)]);
   expect(payload.additional_context.filter(c => c.type === 'skills')).toEqual([
@@ -1402,6 +1406,66 @@ test('the chart remembers the candle type and each volume toggle', async ({ page
   });
   await intervals.getByRole('button', { name: '1D', exact: true }).click();
   await expect(picker).toHaveAttribute('title', /Volume profile candles .*Volume bars/);
+});
+
+test('one-minute layout chat describes the drawn candles and sends UTC replay coordinates', async ({ page }) => {
+  const layout = {
+    name: 'Minutes', arrangement: 'stack', sessions: 20, timeframe: '1min',
+    panes: [{ symbol: '$symbol', study: 'price', candle: 'volume-profile' }],
+  };
+  const data = Array.from({ length: 20 }, (_, i) => ({
+    time: Date.UTC(2026, 11, 1, 14, 30 + i), open: 100, high: 102, low: 99, close: 101, volume: 50,
+  }));
+  await page.clock.setFixedTime(new Date('2026-12-01T14:50:00Z'));
+  await mockAPI(page, {
+    'GET /workspaces': { workspaces: [WORKSPACE], total: 1, limit: 50, offset: 0 },
+    'GET /users/me/market-layouts': route => route.fulfill({ json: [{ id: 'minutes', revision: 1, layout }] }),
+    'GET /market-data/intraday/stocks/AAPL': { data },
+  });
+  await page.setViewportSize({ width: 1800, height: 1100 });
+  await page.goto('/market?symbol=AAPL&layout=minutes&ws=ws-mine');
+  await expect(page.locator('.layout-pane output')).toHaveText('$101.00');
+  await expect(page.locator('.layout-date')).toHaveText('2026-12-01 09:49');
+  const payload = await sendLayoutQuestion(page);
+  const instruction = payload.additional_context.find(c => c.type === 'skills').instruction;
+  const context = JSON.parse(instruction.split('Visible data: ')[1]);
+  expect(context.panes[0]).toMatchObject({ candle: 'standard', asOf: '2026-12-01T09:49' });
+  expect(payload.chart_views[0].to).toBe('2026-12-01T09:49:00');
+  expect(payload.chart_views[0].layout.windows[0][1]).toBe('2026-12-01T14:49:00');
+});
+
+test('switching a layout interval updates both panes and keeps intraday panel selections distinct', async ({ page }) => {
+  const layout = {
+    name: 'Intraday', arrangement: 'stack', sessions: 20,
+    panes: [{ symbol: '$symbol', study: 'price' }, { symbol: '$symbol', study: 'rsi', period: 5 }],
+    panels: [{ id: 'custom-times', title: 'Times',
+      render: "hit({x:0,y:0,w:180,h:44,label:bars.at(-2).date,start:6,end:8})" }],
+  };
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+    'GET /users/me/market-layouts': route => route.fulfill({ json: [{ id: 'times', revision: 1, layout }] }),
+    'GET /market-data/intraday/stocks/AAPL': route => {
+      const params = new URL(route.request().url()).searchParams;
+      const start = Date.parse(params.get('to') + 'T14:30:00Z');
+      const data = params.get('interval') === '15min' ? Array.from({ length: 20 }, (_, i) => ({
+        time: start + i * 900000, open: 99 + i, high: 101 + i, low: 98 + i, close: 100 + i, volume: 50,
+      })) : [];
+      return route.fulfill({ json: { data } });
+    },
+  });
+  await page.setViewportSize({ width: 1800, height: 1100 });
+  await page.goto('/market?symbol=AAPL&layout=times');
+  const picker = page.getByRole('button', { name: /Layout interval/ });
+  await expect(picker).toHaveText('1D');
+  await picker.click();
+  await page.getByRole('menuitemradio', { name: '15m', exact: true }).click();
+  await expect(page.locator('.layout-pane output')).toHaveText(['$119.00', '100.00']);
+  await page.frameLocator('.market-panel-frame').getByRole('button', { name: /T\d\d:00$/ }).click();
+  await expect(page.locator('.layout-pane output').first()).toHaveText('$108.00');
+  await expect(page.locator('.history-return').first()).toHaveText(/:00 – .*:30/);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(picker).toHaveText('1D');
+  await expect(page.locator('.history-return')).toHaveCount(0);
 });
 
 test('a pane style change keeps the selected month and only saves on request', async ({ page }) => {

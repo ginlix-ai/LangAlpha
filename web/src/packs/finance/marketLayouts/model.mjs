@@ -13,7 +13,7 @@ function fields(value, allowed) {
 
 function checkLayout(layout) {
   const ticker = value => typeof value === 'string' && /^[A-Z0-9^][A-Z0-9.^=_:-]{0,39}$/.test(value);
-  fields(layout, ['name', 'arrangement', 'sessions', 'panes', 'description']);
+  fields(layout, ['name', 'arrangement', 'sessions', 'timeframe', 'panes', 'description']);
   if ('description' in layout) check(typeof layout.description === 'string' &&
     [...layout.description].length <= 160 && !/\p{Cc}/u.test(layout.description), 'Use a one-line description of up to 160 characters.');
   check(
@@ -23,8 +23,10 @@ function checkLayout(layout) {
     'Use a name of 1–38 characters starting with a letter or number.',
   );
   check(['stack', 'grid'].includes(layout.arrangement), 'Choose stack or grid.');
+  if ('timeframe' in layout) check(['1min', '5min', '15min', '30min', '1hour', '4hour', '1day'].includes(layout.timeframe),
+    'Choose a supported chart timeframe.');
   check(Number.isInteger(layout.sessions) && layout.sessions >= 10 && layout.sessions <= 1260,
-    'Choose 10 to 1260 daily sessions.');
+    'Choose 10 to 1260 bars.');
   check(Array.isArray(layout.panes) && layout.panes.length > 0 && layout.panes.length <= 4, 'Use 1–4 panes.');
   layout.panes.forEach((pane, i) => {
     const prefix = 'Pane ' + (i + 1) + ': ';
@@ -74,7 +76,10 @@ export function validateMarketLayout(value) {
   );
   check(Array.isArray(panels) && panels.length >= 1 && panels.length <= 2, 'Choose one or two panels.');
   const ids = panels.map(panel => {
-    if (panel === 'similar-periods' || panel === 'monthly-returns') return panel;
+    if (panel === 'similar-periods' || panel === 'monthly-returns') {
+      check(!layout.timeframe || layout.timeframe === '1day', 'Monthly returns and similar periods require daily bars.');
+      return panel;
+    }
     fields(panel, ['id', 'title', 'render']);
     check(typeof panel.id === 'string' && /^custom-[a-z0-9-]{1,32}$/.test(panel.id) &&
       typeof panel.title === 'string' && [...panel.title].length >= 1 && [...panel.title].length <= 64 &&
@@ -114,7 +119,7 @@ const dot = (a, b) => a.reduce((total, v, i) => total + v * b[i], 0);
 
 // Reads only bars available at the cursor. All series share a session grid.
 // An interactive chart can load bars before its visible baseline for panning.
-export function compute(pane, selected, data, end, count, baseline = end - count) {
+export function compute(pane, selected, data, end, count, baseline = end - count, annualize = true) {
   const { study, period: n, benchmark } = pane;
   const symbol = pane.symbol === '$symbol' ? selected : pane.symbol;
   const a = data[symbol],
@@ -146,7 +151,7 @@ export function compute(pane, selected, data, end, count, baseline = end - count
         return { value: 100 * (close / peak - 1) };
       case 'volatility': {
         const r = center(returns(a.slice(i - n, i + 1)));
-        return { value: 100 * Math.sqrt((252 * dot(r, r)) / (n - 1)) };
+        return { value: 100 * Math.sqrt(((annualize ? 252 : 1) * dot(r, r)) / (n - 1)) };
       }
       case 'correlation': {
         const r = center(returns(a.slice(i - n, i + 1)));

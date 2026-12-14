@@ -12,6 +12,7 @@
  * error these introduce. All functions return a NEW array and never mutate.
  */
 import type { ChartBar } from './marketProtocol';
+import { isRebuilt, type SeriesBasis } from './seriesBasis';
 
 /**
  * The subset of a snapshot quote row {@link applyQuoteToDailyBar} reads. Kept
@@ -90,6 +91,49 @@ export function foldMinuteBar(
     volume: minuteBar.volume || 0,
   };
   return [...bars, newBar];
+}
+
+interface IntradaySeed {
+  bars: ChartBar[];
+  basis: SeriesBasis;
+  headChangedAt: number;
+}
+
+export interface LiveProjection {
+  seed: IntradaySeed;
+  bars: ChartBar[];
+  tick: number;
+}
+
+// A REST correction replaces its own bucket. Keep every later bucket opened
+// by the socket, even if a successful poll returned only older corrections.
+export function projectIntraday(seed: IntradaySeed, previous: LiveProjection | undefined,
+  tick: { timestamp: number; receivedAt?: number; barData: ChartBar } | undefined,
+  intervalSec: number): LiveProjection | undefined {
+  if (!seed.bars.length) return;
+  const prev = previous && !isRebuilt(previous.seed.basis, seed.basis) ? previous : undefined;
+  let bars = seed.bars;
+  if (prev) {
+    if (prev.seed.bars === bars && prev.seed.headChangedAt === seed.headChangedAt) {
+      bars = prev.bars;
+    } else {
+      const head = bars.at(-1)!.time;
+      let first = prev.bars.length;
+      while (first && prev.bars[first - 1].time > head) first--;
+      // An older correction can change the seed without covering its head.
+      if (seed.headChangedAt === prev.seed.headChangedAt && prev.bars[first - 1]?.time === head) {
+        bars = [...bars.slice(0, -1), ...prev.bars.slice(first - 1)];
+      } else if (first < prev.bars.length) {
+        bars = [...bars, ...prev.bars.slice(first)];
+      }
+    }
+  }
+  // Only reapply a tick on a replaced bucket if it arrived during the fetch.
+  if (tick && (tick.receivedAt ?? tick.timestamp) > seed.headChangedAt &&
+      (bars === seed.bars || !prev || tick.timestamp > prev.tick)) {
+    bars = foldMinuteBar(bars, { ...tick.barData, time: Math.floor(tick.timestamp / 1000) }, intervalSec);
+  }
+  if (bars !== seed.bars) return { seed, bars, tick: Math.max(prev?.tick ?? 0, tick?.timestamp ?? 0) };
 }
 
 /**

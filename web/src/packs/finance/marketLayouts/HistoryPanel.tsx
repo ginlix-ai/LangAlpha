@@ -18,6 +18,7 @@ const templates = { 'similar-periods': similar, 'monthly-returns': monthly };
 export interface Selection { from: number; to: number; panel: PanelId; match?: { time: number; length: number } }
 
 interface Props {
+  timezone?: string;
   panel: Panel;
   symbol: string;
   bars: ChartBar[];
@@ -25,13 +26,9 @@ interface Props {
   onSelect: (period: Selection) => void;
 }
 
-function panelBar({ time, tradeDay, open, high, low, close, volume }: ChartBar) {
-  return { date: day(tradeDay ?? time), open, high, low, close, volume };
-}
-
 // This frame receives only the bars for the displayed ticker. It has no
 // network or storage grant and may only select dates in its own series.
-export function HistoryPanel({ panel, symbol, bars: current, selection, onSelect }: Props) {
+export function HistoryPanel({ timezone, panel, symbol, bars: current, selection, onSelect }: Props) {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const [initialPalette] = useState(() => readTheme(theme));
@@ -52,17 +49,19 @@ export function HistoryPanel({ panel, symbol, bars: current, selection, onSelect
       bars.some((bar, i) => i < bars.length - 1 && bar !== current[i])) setHistory({ bars: current, version: version + 1 });
   const customPanel = typeof panel === 'object';
   const frameBars = customPanel ? initialBars : bars;
+  const panelBar = useCallback(({ time, tradeDay, open, high, low, close, volume }: ChartBar) =>
+    ({ date: day(tradeDay ?? time, undefined, timezone), open, high, low, close, volume }), [timezone]);
   const updateHistory = useCallback(() => {
     if (!customPanel || !version) return;
     frame.current?.contentWindow?.postMessage({ type: 'market:history', version, bars: bars.map(panelBar) }, '*');
-  }, [customPanel, bars, version]);
+  }, [customPanel, bars, version, panelBar]);
   useLayoutEffect(updateHistory, [updateHistory]);
   const updateHead = useCallback(() => {
     if (!frame.current) return;
     const bar = panelBar(head);
     frame.current.dataset.head = JSON.stringify(bar);
     frame.current.contentWindow?.postMessage({ type: 'market:head', bar }, '*');
-  }, [head]);
+  }, [head, panelBar]);
   useLayoutEffect(updateHead, [updateHead]);
   const id = typeof panel === 'string' ? panel : panel.id;
   const title = typeof panel === 'object' ? panel.title : id === 'similar-periods' ? t('marketView:historyPanels.similar') : t('marketView:historyPanels.monthly');
@@ -84,7 +83,7 @@ export function HistoryPanel({ panel, symbol, bars: current, selection, onSelect
   useLayoutEffect(updateLocale, [updateLocale]);
 
   const srcDoc = useMemo(() => {
-    const rows = frameBars.map(bar => [day(bar.tradeDay ?? bar.time), bar.close]);
+    const rows = frameBars.map(bar => [panelBar(bar).date, bar.close]);
     const context = {
       rows, theme: initialPalette,
       ...(typeof panel === 'object' ? {
@@ -111,7 +110,7 @@ export function HistoryPanel({ panel, symbol, bars: current, selection, onSelect
     };
     return base.replace('<!--PANEL-->', () => typeof panel === 'string' ? templates[panel] : custom)
       .replace('/*CONTEXT*/', () => JSON.stringify(context).replaceAll('<', '\\u003c'));
-  }, [panel, symbol, frameBars, locale, initialPalette, initialCopy, title, t]);
+  }, [panel, symbol, frameBars, panelBar, locale, initialPalette, initialCopy, title, t]);
 
   const lookback = useRef<number | null>(null);
   const selectedInFrame = useRef(false);

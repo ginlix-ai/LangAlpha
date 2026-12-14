@@ -40,7 +40,7 @@ class LayoutSelection(BaseModel):
 
 
 class LayoutView(BaseModel):
-    """The originating tab and pane windows for daily layout previews."""
+    """The originating tab and pane windows for layout previews."""
 
     id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     linked: bool

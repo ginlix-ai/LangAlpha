@@ -1,8 +1,16 @@
 import { drawShapes, type Drawing } from './drawings';
 import type { IChartApiBase, IPrimitivePaneView, Time, UTCTimestamp } from 'lightweight-charts';
 import { candleStyle, type ChartThemeColors } from '@/pages/MarketView/utils/chartConstants';
-import type { PriceStyle } from './model.mjs';
+import type { Pane, PriceStyle } from './model.mjs';
 import type { CandleProfiles } from './candleProfiles';
+
+// Resolve once for drawing, framing and chat. Keep the preference intact
+// so switching back to a coarser interval restores the profile.
+export function displayStyle(style: Pane, interval: string): Pane;
+export function displayStyle(style: PriceStyle, interval: string): PriceStyle;
+export function displayStyle(style: PriceStyle, interval: string): PriceStyle {
+  return interval === '1min' && style.candle === 'volume-profile' ? { ...style, candle: 'standard' } : style;
+}
 
 export interface PriceBar {
   time: number;

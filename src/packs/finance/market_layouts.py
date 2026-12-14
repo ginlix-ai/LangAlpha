@@ -3,6 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
+from chartkit.schema import Timeframe
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -96,6 +97,7 @@ class Layout(Strict):
         default=None, max_length=160, pattern=r"^[^\p{Cc}]*$"
     )
     arrangement: Literal["grid", "stack"]
+    timeframe: Timeframe = Field(default="1day", exclude_if=lambda v: v == "1day")
     sessions: int = Field(strict=True, ge=10, le=1260)
     panes: list[Pane] = Field(min_length=1, max_length=4)
     onSelect: dict[str, SelectionRule] | None = Field(default=None, min_length=1)
@@ -105,6 +107,8 @@ class Layout(Strict):
     def check_layout(self):
         if self.name.strip() != self.name:
             raise ValueError("Remove trailing spaces from the name")
+        if self.timeframe != "1day" and any(isinstance(p, str) for p in self.panels or []):
+            raise ValueError("Monthly returns and similar periods require daily bars")
         ids = [p if isinstance(p, str) else p.id for p in self.panels or []]
         if self.onSelect and not set(self.onSelect).issubset(ids):
             raise ValueError("Each onSelect key must name a panel in this layout")

@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   onUSTradeCalendar,
+  onUTCTradeCalendar,
   deriveMarketSession,
   effectivePhase,
   getExtendedHoursType,
@@ -449,6 +450,16 @@ describe('US_SESSION_BOUNDS', () => {
     expect(getExtendedHoursType(at(US_SESSION_BOUNDS.close))).toBe('post');
     expect(getExtendedHoursType(at(US_SESSION_BOUNDS.postEnd))).toBe('overnight');
   });
+});
+
+it('recognizes protocol pair spellings without treating commodity codes as currencies', () => {
+  for (const pair of ['BTCUSD', 'btcusdt', 'SHIBUSD', 'EURUSD', 'USDJPY', 'AUDNZD', 'ETH-BTC', 'EUR-CHF']) {
+    expect(onUTCTradeCalendar(pair), pair).toBe(true);
+    expect(onUSTradeCalendar(pair), pair).toBe(false);
+  }
+  for (const symbol of ['RTYUSD', 'MGCUSD', 'BRK-B', 'BTC', 'USDC', 'BTCUSD.XNAS']) {
+    expect(onUTCTradeCalendar(symbol), symbol).toBe(false);
+  }
 });
 
 describe('onUSTradeCalendar', () => {

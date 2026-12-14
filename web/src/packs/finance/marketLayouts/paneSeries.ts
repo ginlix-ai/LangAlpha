@@ -1,3 +1,4 @@
+import { utcMsToChartSec } from '@/lib/utils';
 import type { ChartBar } from '@/lib/bars/marketProtocol';
 import { calculateMA, calculateRSI } from '@/pages/MarketView/utils/chartHelpers';
 import { compute, type Pane, type Point, type Study } from './model.mjs';
@@ -7,7 +8,11 @@ export const units: Partial<Record<Study, string>> = {
 };
 // A selection and a viewport store chart coordinates. Only the labels
 // and calendar calculations should use the corresponding trading dates.
-export function day(time: number, bars?: readonly ChartBar[]) {
+export function day(time: number, bars?: readonly ChartBar[], timezone?: string) {
+  if (timezone) {
+    const local = timezone === 'UTC' ? time : utcMsToChartSec(time * 1000, timezone);
+    return new Date(local * 1000).toISOString().slice(0, 16);
+  }
   const date = bars?.find(bar => bar.time === time)?.tradeDay ?? time;
   return new Date(date * 1000).toISOString().slice(0, 10);
 }
@@ -20,15 +25,16 @@ export const session = (bar: Pick<ChartBar, 'time' | 'tradeDay'>) => bar.tradeDa
 // Only the two legs of a comparison share a calendar. Warmup rows stay
 // on the axis as whitespace so a long lookback never hides another pane.
 export function paneSeries(spec: Pane, symbol: string, source: ChartBar[], peer: ChartBar[] | undefined,
-  through: number, since: number) {
+  through: number, since: number, intraday = false) {
+  const key = intraday ? (bar: ChartBar) => bar.time : session;
   const byDate = peer && new Map<number, ChartBar>();
   if (peer && byDate) {
     for (const bar of peer) {
       if (bar.time > through) break;
-      byDate.set(session(bar), bar);
+      byDate.set(key(bar), bar);
     }
   }
-  const bars = source.filter(b => b.time <= through && (!byDate || byDate.has(session(b))));
+  const bars = source.filter(b => b.time <= through && (!byDate || byDate.has(key(b))));
   const first = bars.findIndex(b => b.time >= since);
   const baseline = first < 0 ? bars.length - 1 : first;
   const warmup = Math.min(spec.period ?? 0, bars.length);
@@ -38,25 +44,26 @@ export function paneSeries(spec: Pane, symbol: string, source: ChartBar[], peer:
       rows.push(...calculateRSI(bars, spec.period).data);
     } else {
       const data = { [symbol]: bars };
-      if (spec.benchmark && byDate) data[spec.benchmark] = bars.map(b => byDate.get(session(b))!);
-      rows.push(...compute(spec, symbol, data, bars.length, bars.length - warmup, baseline));
+      if (spec.benchmark && byDate) data[spec.benchmark] = bars.map(b => byDate.get(key(b))!);
+      rows.push(...compute(spec, symbol, data, bars.length, bars.length - warmup, baseline, !intraday));
     }
   }
   const averages = spec.ma?.map(n => calculateMA(bars, n)) ?? [];
-  return { bars, rows, averages, baseline: bars[baseline]?.time };
+  return { bars, rows, averages, intraday, baseline: bars[baseline]?.time };
 }
 
 // Idle readouts follow the last actual observation inside the window.
-export function lastSession(source: ChartBar[], peer: ChartBar[] | undefined, from: number, through: number, cutoff = through) {
+export function lastSession(source: ChartBar[], peer: ChartBar[] | undefined, from: number, through: number, cutoff = through, intraday = false) {
+  const key = intraday ? (bar: ChartBar) => bar.time : session;
   let j = (peer?.length ?? 0) - 1;
   while (peer && j >= 0 && peer[j].time > cutoff) j--;
   for (let i = source.length - 1; i >= 0 && source[i].time >= from; i--) {
     const time = source[i].time;
     if (time > through) continue;
     if (!peer) return time;
-    const date = session(source[i]);
-    while (j >= 0 && session(peer[j]) > date) j--;
-    if (j >= 0 && session(peer[j]) === date) return time;
+    const date = key(source[i]);
+    while (j >= 0 && key(peer[j]) > date) j--;
+    if (j >= 0 && key(peer[j]) === date) return time;
   }
 }
 
@@ -66,18 +73,18 @@ export function paneReading(series: ReturnType<typeof paneSeries>, time: number 
 }
 
 export function paneContext({ draw, ...spec }: Pane, symbol: string, series: ReturnType<typeof paneSeries>,
-  from: number, through: number, time: number) {
+  from: number, through: number, time: number, timezone = series.intraday ? 'UTC' : undefined) {
   if (symbol === spec.benchmark) return { ...spec, error: 'same benchmark' };
   const { bar, row } = paneReading(series, time);
-  const window = { ...spec, ...(draw && { drawing: true }), from: day(from, series.bars),
-    through: day(through, series.bars), asOf: day(bar?.tradeDay ?? time) };
+  const window = { ...spec, ...(draw && { drawing: true }), from: day(from, series.bars, timezone),
+    through: day(through, series.bars, timezone), asOf: day(bar?.tradeDay ?? time, undefined, timezone) };
   if (!row || !bar) return { ...window, error: 'no session on this date' };
   const price = isCandlePane(spec) ? {
     open: bar.open, high: bar.high, low: bar.low, volume: bar.volume,
     averages: spec.ma?.map((_, i) => series.averages[i].find(p => p.time === time)?.value),
   } : undefined;
   return { ...window, value: row.value, price,
-    benchmarkValue: row.other, unit: units[spec.study], upper: row.upper, lower: row.lower };
+    benchmarkValue: row.other, unit: spec.study === 'volatility' && series.intraday ? '% per bar' : units[spec.study], upper: row.upper, lower: row.lower };
 }
 
 export function canUpdateTail(prev: { bars: ChartBar[]; rows: Point[] }, bars: ChartBar[], rows: Point[]) {

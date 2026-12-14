@@ -300,15 +300,17 @@ def test_layout_snapshot_uses_the_requested_symbol_for_each_pane(monkeypatch):
     assert set(job.sources) == {"NVDA", "SMH"}
 
 
-def test_layout_profile_detail_does_not_replace_daily_bars(monkeypatch):
+@pytest.mark.parametrize("tf, fine", [("1day", "5min"), ("4hour", "5min"), ("15min", "1min")])
+def test_layout_profile_detail_does_not_replace_main_bars(monkeypatch, tf, fine):
     from dataclasses import replace
 
-    job = replace(_job(), layout={"panes": [{"study": "price", "candle": "volume-profile"}]})
+    job = replace(_job(tf=tf), layout={"panes": [{"study": "price", "candle": "volume-profile"}]})
     monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
     path = "/api/v1/market-data/intraday/stocks/NVDA"
-    api(job, "/api/v1/market-data/daily/stocks/NVDA", {}, [])
-    status, body = api(job, path, {"interval": ["5min"]}, [])
-    assert status == 200 and body["interval"] == "5min"
-    assert job.sources["NVDA"].tf == "1day"
-    assert job.sources["NVDA/5min"].tf == "5min"
+    primary = path.replace("intraday", "daily") if tf == "1day" else path
+    assert api(job, primary, {"interval": [tf]}, [])[0] == 200
+    status, body = api(job, path, {"interval": [fine]}, [])
+    assert status == 200 and body["interval"] == fine
+    assert job.sources["NVDA"].tf == tf
+    assert job.sources[f"NVDA/{fine}"].tf == fine
     assert api(job, path, {"interval": ["1hour"]}, [])[0] == 404

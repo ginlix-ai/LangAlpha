@@ -1,3 +1,4 @@
+import type { Timeframe } from '@/lib/bars/chartId';
 import type { ChartBar } from '@/lib/bars/marketProtocol';
 
 export type Study = Pane['study'];
@@ -34,6 +35,7 @@ export interface Layout {
   name: string;
   description?: string;
   arrangement: 'stack' | 'grid';
+  timeframe?: Timeframe;
   sessions: number;
   panes: Pane[];
 }
@@ -44,4 +46,4 @@ export interface Point {
   other?: number;
 }
 export function validateMarketLayout(layout: unknown): Layout;
-export function compute(pane: Exclude<Pane, { study: 'rsi' }>, selected: string, data: Record<string, ChartBar[]>, end: number, count: number, baseline?: number): Point[];
+export function compute(pane: Exclude<Pane, { study: 'rsi' }>, selected: string, data: Record<string, ChartBar[]>, end: number, count: number, baseline?: number, annualize?: boolean): Point[];

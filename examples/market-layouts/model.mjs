@@ -19,6 +19,7 @@ function assertDemo(ok, message) {
 
 export function validate(layout) {
   validateMarketLayout(layout);
+  assertDemo(!layout.timeframe || layout.timeframe === '1day', 'The sample viewer uses daily bars.');
   assertDemo([21, 63, 126].includes(layout.sessions), 'Use 21, 63 or 126 sessions.');
   assertDemo(!('description' in layout || 'panels' in layout), 'Unsupported prototype fields.');
   for (const pane of layout.panes) {

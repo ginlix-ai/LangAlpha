@@ -111,7 +111,7 @@ function AccountPicker({ library, ask }: PickerProps) {
             onChange={e => setEditing({ ...editing, name: e.target.value })} /></label>
           <label>{t('description')}<input disabled={pending} value={editing.description ?? ''}
             onChange={e => setEditing({ ...editing, description: e.target.value })} /></label>
-          <label>{t('sessions')}<input disabled={pending} type="number" min={10} max={1260} value={editing.sessions || ''}
+          <label>{t(editing.timeframe && editing.timeframe !== '1day' ? 'bars' : 'sessions')}<input disabled={pending} type="number" min={10} max={1260} value={editing.sessions || ''}
             onChange={e => setEditing({ ...editing, sessions: Number(e.target.value) })} /></label>
           {editing.panes.map((pane, i) => {
             const patch = (fields: { symbol?: string; period?: number; benchmark?: string }) => setEditing({

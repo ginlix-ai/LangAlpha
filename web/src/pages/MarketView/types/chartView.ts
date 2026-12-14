@@ -8,12 +8,13 @@ import type { Timeframe } from '@/lib/bars/chartId';
  * `chart_views`, invisible to the user; the server hands it to the sandbox's
  * snapshot.
  *
- * Times are the chart's own convention (exchange wall clock, no zone):
- * Single charts use dates on 1day and minute precision otherwise. Layouts
- * preserve seconds across venues. `to` may lie past the last bar
+ * Top-level times are exchange wall clock. Intraday layout windows and
+ * selections use UTC so a change of venue mix preserves the same instants.
+ * Daily layouts keep their chart coordinates. `to` may lie past the last bar
  * when the user left room on the right.
  */
 export interface LayoutWindow {
+  id: string;
   linked: boolean;
   windows: [string, string][];
   right?: number[];
@@ -32,5 +33,5 @@ export type ChartView = {
   /** CSS px of the chart's canvas region: every pane and both axes, no toolbar. */
   width: number;
   height: number;
-  layout?: LayoutWindow & { id: string };
+  layout?: LayoutWindow;
 };
