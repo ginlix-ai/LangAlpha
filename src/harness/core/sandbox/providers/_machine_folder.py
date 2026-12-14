@@ -5,10 +5,13 @@ The agent runs as the machine's user, in the computer's root folder, with the
 Python runtime the bootstrap installs under ``~/.langalpha``. A computer's own
 state sits beside it in ``~/.langalpha/computers/<id>/``:
 
+- ``runtime``: the id of the runtime the computer uses, which only the install
+  writes (see ``_ssh_bootstrap``).
 - ``state``: ``running <boot key>`` or ``stopped``. Read on every command, so
   a stop in one worker reaches every other at once, and a ``running`` written
   before the machine last rebooted reads as stopped.
 - ``env.sh`` and ``env.json``: the computer's env, sourced by every command.
+  ``env.sh`` reads ``runtime`` each time.
 - ``execs/``: one record per command whose process group may still be alive.
 - ``sessions/``: background sessions, as ``ExecSessionRuntime`` keeps them.
 
@@ -232,7 +235,10 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
 
         A create that fails after taking the root takes its folder off the
         machine again: a root whose mark names a computer with a folder is
-        refused as that computer's, and the retry comes with a new id.
+        refused as that computer's, and the retry comes with a new id. The
+        runtime it was installing stays, named by no computer, and the retry
+        takes it up where the install stopped, unless a complete runtime of
+        its recipe is there to join (``bootstrap``).
         """
         link = await self._lifecycle_link()
         # First: a folder the user cannot have fails before anything is
@@ -371,7 +377,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         self, link: L, *, timeout: int, creating: bool = False
     ) -> None:
         groups = self._install_groups()
-        out = await self._run(link, bootstrap.stamp_check_script(groups))
+        out = await self._run(link, bootstrap.stamp_check_script(self._id, groups))
         if out.strip() == "current":
             return
         started = time.monotonic()
@@ -385,7 +391,9 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
             # Waiting on another install gives up before this call does, so
             # the error says what held it.
             bootstrap.bootstrap_script(
-                lock_wait_s=max(timeout // 2, timeout - 30), groups=groups
+                lock_wait_s=max(timeout // 2, timeout - 30),
+                computer=self._id,
+                groups=groups,
             ),
             timeout=timeout,
             computer=False,
@@ -403,8 +411,8 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
                 failed_in=bootstrap.last_phase(output),
             )
         if result.timed_out:
-            # The install keeps the layers it finished, and a failed create
-            # leaves no computer to start.
+            # The install keeps the layers it finished: a start resumes them,
+            # and a failed create's retry takes up the runtime it left.
             again = "Adding" if creating else "Starting"
             raise RuntimeError(
                 f"Installing the Python runtime on {self._host} took longer "
@@ -502,7 +510,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
 
     async def _write_env(self, link: L, env: dict[str, str]) -> None:
         env = check_env(env)
-        script = env_file(env, self._home(link), self._working_dir)
+        script = env_file(env, self._home(link), self._working_dir, self._id)
         # Both hold the computer's env, which may carry credentials.
         await self._write_private(
             link,

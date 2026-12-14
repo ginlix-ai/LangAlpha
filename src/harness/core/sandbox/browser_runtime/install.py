@@ -60,11 +60,13 @@ _LAUNCHER = "chrome"
 _LOG = "install.log"
 _VIDEO_LOG = "video-install.log"
 #: Where the video's wheel unpacks, in the environment whose Python takes it,
-#: so every computer on one login shares it and it goes with that environment.
+#: so every computer on that runtime shares it and it goes with that environment.
 _WHEEL_ROOT = "langalpha-toolset"
-#: When the video's last converge started, and how long that holds the next off:
-#: counted from the start, so a converge under way, or one that died without a
-#: word (out of memory, the machine asleep), holds it off as one that failed does.
+#: When the video's last converge started, and into which environment, and how
+#: long that holds the next off: counted from the start, so a converge under
+#: way, or one that died without a word (out of memory, the machine asleep),
+#: holds it off as one that failed does. One into another environment holds
+#: nothing off: a computer that moved to another runtime has no wheel in it yet.
 _VIDEO_TRIED = "video-tried"
 _VIDEO_RETRY_S = 3600
 
@@ -191,7 +193,7 @@ def start_video() -> None:
     if not due:
         return
     try:
-        write_state(_VIDEO_TRIED, str(time.time()))
+        write_state(_VIDEO_TRIED, f"{time.time()} {sys.prefix}")
         daemon.detach("install", "video", log=_VIDEO_LOG)
     except OSError:
         # The frames need none of it: a setup or a bridge carries on without.
@@ -207,10 +209,12 @@ def _video_due() -> bool:
     if found is None or toolset_runtime("converge").current(found[0], found[1].units[0]):
         return False
     try:
-        tried_at = float(state_file(_VIDEO_TRIED).read_text())
+        tried_at, _, prefix = state_file(_VIDEO_TRIED).read_text().partition(" ")
+        if prefix != sys.prefix:
+            return True
+        return time.time() - float(tried_at) >= _VIDEO_RETRY_S
     except (OSError, ValueError):
         return True
-    return time.time() - tried_at >= _VIDEO_RETRY_S
 
 
 def _answer(chrome: str | None, refused: InstallRefusal | None) -> dict[str, object]:

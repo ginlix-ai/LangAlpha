@@ -806,6 +806,7 @@ def test_the_uninstall_takes_what_langalpha_made_and_gives_back_the_owners(tmp_p
     _set_aside(root, "notes-20261024120000-a1b2c3", "set aside\n")
     # A deleted workspace's folder the owner kept, set aside by its id.
     _set_aside(root, "0b7c4f6e-1d2a-4e3b-9c8d-7f6e5d4c3b2a", "kept\n")
+    (home / ".langalpha" / "runtime" / "r1" / "venv").mkdir(parents=True)
 
     files = _uninstall(home, str(root))
 

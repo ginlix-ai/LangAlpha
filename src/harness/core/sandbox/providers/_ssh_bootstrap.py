@@ -8,16 +8,67 @@ No browser is downloaded: Chromium is about 600 MB on disk, and most machines
 have a browser of their own. Where Playwright looks for its Chromium, the
 install leaves a launcher that runs the machine's Chrome, Chromium, Edge or
 Brave, found when it starts, so a browser installed later is used too and any
-Playwright code works unchanged. A machine with none says so at launch. A
-machine that got Chromium from an earlier install keeps it.
+Playwright code works unchanged. A machine with none says so at launch.
 
-The install is stamped with a hash of this recipe, so a start finds a current
-machine with one read, and a changed recipe reinstalls on the next start. A
-reinstall redoes only the layers whose inputs changed: uv and ripgrep by their
-version, Python by the venv's interpreter, the packages by a hash in
-``.bootstrap.layers``. Concurrent installs (two computers on one
-login, two workers) queue on a lock, and the one that waited usually finds
-nothing left to do.
+One login may hold computers of several deployments at different versions, so
+a runtime is a folder of its own, ``~/.langalpha/runtime/<id>/``, and each
+computer names the one it uses in ``computers/<id>/runtime``, which its
+``env.sh`` reads each time it is sourced. A runtime holds what a recipe pins:
+uv and ripgrep (by version), the venv, Playwright's browsers and matplotlib's
+font cache. Shared at the top are the stores their tools key by content and
+lock themselves: uv's cache and the uv-managed Pythons, side by side.
+
+Both are a contract between versions, since one version's collector runs for
+another's computers on the same login: a record holds a bare runtime id on its
+first line, a runtime is a direct child of ``runtime/``, and an id is the 8
+letters and digits ``mktemp`` makes. The collector removes only entries of that
+form, so a later format is left alone, and keeps any that a named runtime's
+``.bootstrap.layers`` names as ``from=<path>``. A computer no start under this
+layout has reached has no record.
+
+A runtime's stamp (``.bootstrap``, the recipe hash) is written last and taken
+away before anything the recipe installed in it changes, so a start whose
+computer names a runtime stamped with its recipe goes on with two reads,
+without the lock. Anything else happens under the lock, and the first of these
+that applies is taken:
+
+1. A complete runtime of the recipe exists: the computer joins it, so computers
+   on one runtime stay on one across upgrades.
+2. No other computer names its runtime: it is upgraded in place, redoing only
+   the layers whose inputs changed (uv and ripgrep by their version, Python by
+   the venv's interpreter, the packages and browsers by hashes in
+   ``.bootstrap.layers``), so what the agent installed there stays.
+3. A runtime no computer names exists (a create that failed part way, or one a
+   removed computer left): the computer takes it up and the layered install
+   finishes or upgrades it.
+4. Otherwise a new one.
+
+Wherever the computer moves, the packages its former venv held beyond the
+recipe (the top-level one's for a computer older code started) are installed
+again, only ever added: an install whose dry run would take out a package the
+target holds, or replace it with another build, is refused. So a join
+adds to a shared runtime as an agent's ``pip install`` would. A join carries
+before it writes the record; elsewhere the record is written before the
+install, naming the carry's source as ``from=`` in ``.bootstrap.layers``, so an
+install cut short leaves a named runtime that the next start resumes in place,
+and the collector keeps that source until the carry is done. Last, what no
+computer names is collected (``GC_SH``).
+
+Every install asks uv's cache first and the package index only for what the
+cache lacks, so a login that started before still starts with no reach to the
+index when the recipe's packages did not change and its cache still holds them.
+That includes the first start under this layout, which installs a runtime of
+the computer's own: a login whose cache was cleared needs the index for it, and
+until then its computers do not start. A new runtime copies uv and
+ripgrep from its former one where their versions match, and Playwright's own
+browsers, as hard links where it can, when the browsers layer is the same. A
+venv is never copied: it holds absolute paths.
+
+The runtime at the top of ``~/.langalpha`` (``bin``, ``venv``, ...) is the one
+older code installs and its computers use, as does a computer no start under
+this layout has reached. Nothing here installs into it, and only the removal of
+the login's last computer takes it away, so a login keeps one stale copy until
+then.
 
 The script reports each phase as ``__phase <name> <epoch seconds>`` when it
 begins, and ``__phase end`` when done, so the caller can time them.
@@ -26,8 +77,7 @@ A computer on the machine the server runs on may leave out what its owner does
 not want (``INSTALL_GROUPS``). A changed selection reinstalls by the same layer
 hashes, and ``uv pip install`` only adds: taking a group out of the selection
 leaves its packages, and any Chromium, in place until the runtime is removed.
-Naming no groups installs everything but Chromium, as it always has, and hashes
-as it always has, so no machine reinstalls.
+Naming no groups installs everything but Chromium, and hashes as it always has.
 """
 
 from __future__ import annotations
@@ -46,7 +96,15 @@ from harness.core.sandbox._defaults import (
 
 # Everything this module installs, relative to the login's home.
 STATE_DIR = ".langalpha"
-STAMP = f"{STATE_DIR}/.bootstrap"
+# Each computer's own folder, which names its runtime in ``RUNTIME_RECORD``.
+COMPUTERS = f"{STATE_DIR}/computers"
+RUNTIME_RECORD = "runtime"
+# The runtimes, by id, each with its own ``STAMP_FILE`` and ``.layers``.
+RUNTIMES = f"{STATE_DIR}/runtime"
+STAMP_FILE = ".bootstrap"
+# A ``case`` pattern for a record that names no runtime in ``RUNTIMES``: none,
+# or a name that would reach outside it.
+NO_RUNTIME = '""|.*|*/*'
 PHASE_MARK = "__phase "
 
 UV_VERSION = "0.12.24"
@@ -155,6 +213,31 @@ with sync_playwright() as p:
 """
 
 
+# What a former runtime's venv holds beyond the new one's, as requirement
+# lines, run by the new venv's Python over ``uv pip list --format json`` of
+# both and ``uv pip freeze`` of the former. By distribution name, since a
+# requirement for a name the new venv holds would replace it, an editable even
+# at the same version; an editable goes from where it points, a direct
+# reference from its URL.
+_CARRIED = r"""import json, re, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+def key(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+have = {key(p["name"]) for p in json.loads((d / "is.json").read_text())}
+urls = {}
+for line in (d / "was").read_text().splitlines():
+    name, at, _ = line.partition(" @ ")
+    if at:
+        urls[key(name)] = line
+for p in json.loads((d / "was.json").read_text()):
+    k = key(p["name"])
+    if k in have:
+        continue
+    where = p.get("editable_project_location")
+    print("-e " + Path(where).as_uri() if where else urls.get(k) or p["name"] + "==" + p["version"])
+"""
+
 # What every script that changes the runtime holds while it does: an install,
 # and an uninstall deleting it (``_ssh_shell.uninstall_script``). Each opens the
 # file on descriptor 9 and then calls ``lock <seconds to wait>``.
@@ -172,6 +255,68 @@ LOCK_SH = """lock() {
   perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; my $end = time + shift;
     until (flock($f, LOCK_EX | LOCK_NB)) { exit 1 if time >= $end; select(undef, undef, undef, 0.2) }' "$1"
 }
+"""
+
+
+# Removing a few GB without holding the caller up: ``trash DIR`` makes a trash
+# in DIR, on its disk, and ``drop PATH`` moves PATH into it, a rename, or
+# deletes it in place where no trash could be made, setting ``f=1`` when it did
+# not go. ``gone`` deletes, detached, every trash beside the last one made,
+# one a killed delete left too, without the lock's descriptor 9, which would
+# keep the lock held until the delete ends.
+TRASH_SH = """trash() {
+  t=$(mktemp -d "$1/.langalpha-removing.XXXXXX" 2>/dev/null) || t=
+}
+drop() {
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  if [ -n "$t" ]; then mv -- "$1" "$t"/ 2>/dev/null && return 0; fi
+  rm -rf -- "$1" && return 0
+  f=1; return 1
+}
+gone() {
+  [ -n "$t" ] || return 0
+  for _x in "${t%/*}"/.langalpha-removing.*; do
+    [ -d "$_x" ] && { nohup rm -rf -- "$_x" >/dev/null 2>&1 9>&- & }
+  done
+  return 0
+}
+"""
+# Run under the lock, with ``TRASH_SH``. ``la_ours PATH`` says whether PATH's
+# name is a runtime id (see the module docstring); ``la_shared STATE ID ME``
+# whether a computer but ME names runtime ID; ``la_held STATE ID`` whether any
+# computer names it or a named runtime's carry is still to take from it;
+# ``la_gc STATE`` removes every runtime of ours none holds. One a computer
+# names stays with nothing of it running, since the computer may start on it
+# at any time without the lock. The runtime at the top of STATE is never
+# collected: older code may install into it or point a computer's env back at
+# it at any time.
+_ID = "[[:alnum:]]" * 8
+GC_SH = f"""la_ours() {{ case "${{1##*/}}" in {_ID}) return 0 ;; esac; return 1; }}
+la_shared() {{
+  for _d in "$1"/computers/*/; do
+    _n=${{_d%/}}; _n=${{_n##*/}}; [ "$_n" = "$3" ] && continue
+    _h=; {{ read -r _h < "${{_d}}{RUNTIME_RECORD}"; }} 2>/dev/null || :
+    [ "$_h" = "$2" ] && return 0
+  done
+  return 1
+}}
+la_held() {{
+  la_shared "$1" "$2" "" && return 0
+  for _l in "$1"/runtime/*/{STAMP_FILE}.layers; do
+    grep -qxF "from=$1/runtime/$2" "$_l" 2>/dev/null || continue
+    _l=${{_l%/*}}; la_shared "$1" "${{_l##*/}}" "" && return 0
+  done
+  return 1
+}}
+la_gc() {{
+  trash "$1"
+  for _r in "$1"/runtime/*/; do
+    _r=${{_r%/}}; [ -d "$_r" ] && la_ours "$_r" || continue
+    la_held "$1" "${{_r##*/}}" || drop "$_r" || :
+  done
+  rmdir -- "$1"/runtime 2>/dev/null || :
+  gone
+}}
 """
 
 
@@ -273,9 +418,12 @@ def failure_tail(output: str) -> str:
 @dataclass(frozen=True)
 class RuntimePaths:
     """Where the installed pieces live, as the install script and ``env.sh``
-    both name them, so the two cannot drift apart."""
+    both name them, so the two cannot drift apart: ``root`` is the runtime's
+    own folder, ``base`` holds the stores every runtime shares. Both are
+    shell words, which each script sets."""
 
     base: str
+    root: str
     bin: str
     venv: str
     venv_bin: str
@@ -286,23 +434,19 @@ class RuntimePaths:
     matplotlib: str
 
     @classmethod
-    def under(cls, base: str) -> RuntimePaths:
+    def of(cls, base: str, root: str) -> RuntimePaths:
         return cls(
             base=base,
-            bin=f"{base}/bin",
-            venv=f"{base}/venv",
-            venv_bin=f"{base}/venv/bin",
+            root=root,
+            bin=f"{root}/bin",
+            venv=f"{root}/venv",
+            venv_bin=f"{root}/venv/bin",
             python=f"{base}/python",
             cache=f"{base}/cache",
             uv_cache=f"{base}/cache/uv",
-            browsers=f"{base}/ms-playwright",
-            matplotlib=f"{base}/matplotlib",
+            browsers=f"{root}/ms-playwright",
+            matplotlib=f"{root}/matplotlib",
         )
-
-
-def paths(home: str) -> RuntimePaths:
-    """The installed pieces under *home*."""
-    return RuntimePaths.under(f"{home}/{STATE_DIR}")
 
 
 def _mac_exclusions_sh(base: str) -> str:
@@ -346,8 +490,22 @@ def _launcher_steps(p: RuntimePaths, recorded: str) -> str:
 
 def _chromium_steps(p: RuntimePaths, recorded: str) -> str:
     """Downloads Playwright's own Chromium, unstamped and not failing the
-    install when the download does, as the launcher's steps are."""
-    return f"""  if PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -m {_CHROMIUM_INSTALL}; then
+    install when the download does, as the launcher's steps are.
+
+    A new runtime whose former one holds this same layer takes its browsers
+    first, as hard links, else clones or a copy, and Playwright then finds
+    them installed. Its browsers are never written in place: an upgrade
+    installs another version beside them and unlinks the old one.
+    """
+    was = RuntimePaths.of(p.base, "$from").browsers
+    return f"""  if [ -n "$from" ] && [ -z "$(ls -A "$B")" ] && [ -d "{was}" ] &&
+    grep -qxF "browsers={recorded}" "$from/{STAMP_FILE}.layers" 2>/dev/null; then
+    for c in "cp -al" "cp -Rpc" "cp -Rp"; do
+      if $c "{was}/." "$B/" 2>/dev/null; then echo "Took the browsers ($c)"; break; fi
+      rm -rf "$B"; mkdir -p "$B"
+    done
+  fi
+  if PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -m {_CHROMIUM_INSTALL}; then
     record browsers {recorded}
   else
     echo "Playwright's Chromium was not downloaded." >&2
@@ -369,7 +527,7 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
   mkdir -p "$B"
   # Whatever was installed is about to go, so neither the stamp nor the record
   # may say it is there until these steps put it back.
-  rm -f "$L/.bootstrap"
+  rm -f "$R/{STAMP_FILE}"
   record browsers ""
   # Launchers from an earlier install go first, so the probe sees only
   # Playwright's own browsers. One that `playwright install` has since
@@ -382,7 +540,7 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
 
 
 def _stamp(want: str, browsers: str) -> str:
-    write = f'echo {want} > "$L/.bootstrap.new" && mv "$L/.bootstrap.new" "$L/.bootstrap"'
+    write = f'echo {want} > "$R/{STAMP_FILE}.new" && mv "$R/{STAMP_FILE}.new" "$R/{STAMP_FILE}"'
     if not browsers:
         return write
     # A browsers layer that did not install leaves the stamp unwritten, so the
@@ -391,33 +549,158 @@ def _stamp(want: str, browsers: str) -> str:
 
 
 def bootstrap_script(
-    *, lock_wait_s: int, groups: frozenset[str] | None = None
+    *, lock_wait_s: int, computer: str, groups: frozenset[str] | None = None
 ) -> str:
-    """Bash that installs the runtime once, safe to run again at any time.
+    """Bash that makes *computer*'s runtime one of this recipe, installing
+    only what it lacks, and collects what no computer names; safe to run again.
 
-    Exits 0 at once when the stamp is current. Another install holding the
-    lock is waited on for up to *lock_wait_s*, and usually leaves nothing to do.
+    Another install holding the lock is waited on for up to *lock_wait_s*, and
+    usually leaves nothing to do.
     """
     want = recipe_hash(groups)
     layers = layer_hashes(groups)
     uv_sha = " ".join(f"{a}={s}" for a, s in _UV_SHA256.items())
     rg_sha = " ".join(f"{a}={s}" for a, s in _RIPGREP_SHA256.items())
     packages = " ".join(shlex.quote(p) for p in _packages(groups))
-    # The script names its folders under $L, which it sets to the base.
-    p = RuntimePaths.under("$L")
+    # The script names the shared stores under $L and the runtime's own
+    # folders under $R, which it sets once it has chosen the runtime.
+    p = RuntimePaths.of("$L", "$R")
+    me = shlex.quote(computer)
+    record = f'"$D"/{RUNTIME_RECORD}'
     return f"""set -euo pipefail
-L="{paths("$HOME").base}"
+L="$HOME/{STATE_DIR}"; D="$HOME/{COMPUTERS}/"{me}
 now() {{ if [ -n "${{EPOCHREALTIME:-}}" ]; then echo "${{EPOCHREALTIME/,/.}}"; else date +%s; fi; }}
 phase() {{ echo "{PHASE_MARK}$1 $(now)"; }}
-mkdir -p "{p.bin}" "{p.cache}"
+mkdir -p "$L"
 chmod 700 "$L"
 {_mac_exclusions_sh("$L")}exec 9>"$L/{LOCK_FILE}"
-{LOCK_SH}phase lock
+{LOCK_SH}{TRASH_SH}{GC_SH}phase lock
 lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
-# Again, under the lock: a removal that held it may have taken them.
-mkdir -p "{p.bin}" "{p.cache}"
+# Under the lock, so a removal that held it may have taken them.
+mkdir -p "{p.cache}" "$L/runtime"
+# What an install or a carry left under a runtime is a dead one's: each runs
+# under the lock, which this start now holds.
+rm -rf "$L"/runtime/*/.install.*
+export UV_PYTHON_INSTALL_DIR="{p.python}" UV_CACHE_DIR="{p.uv_cache}" UV_NO_CONFIG=1
+# uv from its cache first, and from the index only for what the cache lacks.
+uvo() {{
+  UV_OFFLINE=1 "$@" 2>/dev/null && return
+  echo "Fetching what uv's cache does not hold"
+  "$@"
+}}
+# carry FROM TO: what FROM's venv holds beyond TO's goes into TO's, at FROM's
+# versions where they go with TO's packages, else at any, never moving or
+# replacing one TO holds. Editable and direct-reference installs go too, from
+# where they point.
+# One by one when they do not go in together; best effort.
+carry() {{
+  [ -n "$1" ] || return 0
+  [ -x "$1/venv/bin/python" ] || {{
+    [ "$1" = "$L" ] || echo "The former runtime $1 is gone; its packages were not installed again." >&2
+    return 0
+  }}
+  _u="$2/bin/uv"; _py="$2/venv/bin/python"; _k=; _off=
+  # Under TO, where the next start clears what a killed one left. Every
+  # distribution TO holds is pinned at its version, an editable or a URL one
+  # too, which uv refuses as a requirement in a constraints file. Failing
+  # here is a carry not done, which the caller tries again.
+  _c=$(mktemp -d "$2/.install.carry.XXXXXX") &&
+    "$_u" pip list -q --python "$_py" --format json > "$_c/is.json" &&
+    "$_u" pip list -q --python "$_py" --format freeze > "$_c/pins" || {{
+    echo "Could not read the packages of the runtime $2 to add those of $1 to it." >&2
+    return 1
+  }}
+  # Only ever adds: an install whose dry run would take out anything TO
+  # holds, another build of the same version too, is refused. Read without
+  # color, which a login's FORCE_COLOR would otherwise put around the mark.
+  _in() {{
+    _o=$("$_u" pip install --python "$_py" -c "$_c/pins" --dry-run --color never "$@" 2>&1 </dev/null) || return 1
+    case "
+$_o" in *"
+ - "*) return 1 ;; esac
+    "$_u" pip install --python "$_py" -c "$_c/pins" "$@" </dev/null
+  }}
+  if "$_u" pip freeze -q --python "$1/venv/bin/python" > "$_c/was" &&
+    "$_u" pip list -q --python "$1/venv/bin/python" --format json > "$_c/was.json" &&
+    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" > "$_c/more"; then
+    if [ -s "$_c/more" ] && ! uvo _in -r "$_c/more"; then
+      _one() {{ if [ -n "$_off" ]; then UV_OFFLINE=1 _in "$@"; else _in "$@"; fi; }}
+      # A direct reference goes whole: its URL may hold == too.
+      _each() {{
+        case "$1" in
+          "-e "*) _one -e "${{1#-e }}" ;;
+          *" @ "*) _one "$1" ;;
+          *==*) _one "$1" || _one "${{1%%==*}}" ;;
+          *) _one "$1" ;;
+        esac
+      }}
+      # One by one, from the cache first; the index only within a minute in
+      # all, since uv retries each failed fetch and an unreachable index
+      # would otherwise hold the start for that long per package.
+      _t=$(($(date +%s) + 60))
+      while IFS= read -r _p; do
+        _off=1; _each "$_p" 2>/dev/null && continue
+        _off=
+        if [ "$(date +%s)" -lt "$_t" ] && _each "$_p"; then continue; fi
+        case "$_p" in "-e "*) _k="$_k $_p" ;; *) _p=${{_p%% @ *}}; _k="$_k ${{_p%%==*}}" ;; esac
+      done < "$_c/more"
+    fi
+  else
+    _k=" (none: the former venv could not be read)"
+  fi
+  rm -rf "$_c"
+  [ -z "$_k" ] || echo "Not installed again from the former runtime:$_k" >&2
+}}
+name() {{
+  [ ! -d {record} ] || {{ echo "The computer's runtime record is a folder: $D/{RUNTIME_RECORD}" >&2; exit 1; }}
+  {{ echo "${{1##*/}}" > {record}.new && mv -f {record}.new {record}; }} ||
+    {{ echo "The computer's folder is gone." >&2; exit 1; }}
+}}
 phase check
-if [ "$(cat "$L/.bootstrap" 2>/dev/null)" = {want} ]; then phase end; exit 0; fi
+stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ]; }}
+r=; {{ read -r r < {record}; }} 2>/dev/null || :
+case "$r" in {NO_RUNTIME}) R= ;; *) R="$L/runtime/$r"; [ -d "$R" ] || R= ;; esac
+if [ -n "$R" ] && stamped "$R"; then la_gc "$L" || :; phase end; exit 0; fi
+# The venv whose packages go along wherever the computer moves: its runtime's,
+# or the top-level one's if older code started it.
+o=$R
+[ -n "$o$r" ] || [ ! -e "$D/env.sh" ] || o=$L
+# 1. A complete runtime of this recipe. The carry goes first, so a join cut
+# short leaves the computer on its former runtime, which then stays.
+n=
+for x in "$L"/runtime/*/; do
+  x=${{x%/}}; if la_ours "$x" && stamped "$x"; then n=$x; break; fi
+done
+if [ -n "$n" ]; then
+  if [ -n "$o" ]; then
+    phase carry
+    # A former runtime cut short before its own carry ran still owes the one
+    # from where it came; the record moving lets the collector take both.
+    p=$(sed -n 's/^from=//p' "$o/{STAMP_FILE}.layers" 2>/dev/null) || p=
+    if ! {{ [ -z "$p" ] || [ "$p" = "$o" ] || [ "$p" = "$n" ] || carry "$p" "$n"; }} ||
+      ! carry "$o" "$n"; then
+      echo "The computer stays on its former runtime until its packages can go along." >&2
+      exit 1
+    fi
+  fi
+  name "$n"; la_gc "$L" || :; phase end; exit 0
+fi
+# 2. Its runtime, in place, when no other computer names it. Else 3. one no
+# computer holds, or 4. a new one, either named before the install, so one cut
+# short is resumed, with the carry's source, which the collector then keeps.
+if [ -z "$R" ] || la_shared "$L" "$r" {me}; then
+  R=
+  for x in "$L"/runtime/*/; do
+    x=${{x%/}}; if la_ours "$x" && ! la_held "$L" "${{x##*/}}"; then R=$x; break; fi
+  done
+  [ -n "$R" ] || R=$(mktemp -d "$L/runtime/XXXXXXXX")
+  {{ grep -v "^from=" "$R/{STAMP_FILE}.layers" 2>/dev/null || :; [ -z "$o" ] || echo "from=$o"; }} > "$R/{STAMP_FILE}.layers.new"
+  mv -f "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
+  name "$R"
+fi
+# The stamp may say the runtime is complete no longer.
+rm -f "$R/{STAMP_FILE}"
+mkdir -p "{p.bin}"
 case "$(uname -m)" in
   x86_64|amd64) a=x86_64 ;;
   aarch64|arm64) a=aarch64 ;;
@@ -437,52 +720,64 @@ verify() {{
   if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$1"); else h=$(shasum -a 256 "$1"); fi
   [ "${{h%% *}}" = "$2" ] || {{ echo "${{1##*/}} does not match its pinned SHA-256." >&2; return 1; }}
 }}
-current() {{ grep -qxF "$1=$2" "$L/.bootstrap.layers" 2>/dev/null; }}
+current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
 record() {{
-  {{ grep -v "^$1=" "$L/.bootstrap.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$L/.bootstrap.layers.new"
-  mv "$L/.bootstrap.layers.new" "$L/.bootstrap.layers"
+  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
+  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
 }}
-t=$(mktemp -d "$L/.install.XXXXXX")
-trap 'rm -rf "$t"' EXIT
+w=$(mktemp -d "$R/.install.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+# The former runtime of a computer that moved here: its uv and ripgrep spare
+# a download where their versions are right, and its packages go along below.
+from=$(sed -n 's/^from=//p' "$R/{STAMP_FILE}.layers" 2>/dev/null) || from=
+for b in uv uvx rg; do
+  [ -z "$from" ] || [ -e "{p.bin}/$b" ] || [ ! -x "$from/bin/$b" ] || cp -p "$from/bin/$b" "{p.bin}/" || :
+done
 
 if [ "$("{p.bin}/uv" --version 2>/dev/null | cut -d" " -f2)" != {UV_VERSION} ]; then
   phase uv
   echo "Installing uv {UV_VERSION}"
   n="uv-$a"
-  fetch "https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/$n.tar.gz" "$t/uv.tgz"
-  verify "$t/uv.tgz" "$(sha_for "$a" "{uv_sha}")"
-  tar -xzf "$t/uv.tgz" -C "$t"
-  install -m 0755 "$t/$n/uv" "$t/$n/uvx" "{p.bin}/"
+  fetch "https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/$n.tar.gz" "$w/uv.tgz"
+  verify "$w/uv.tgz" "$(sha_for "$a" "{uv_sha}")"
+  tar -xzf "$w/uv.tgz" -C "$w"
+  install -m 0755 "$w/$n/uv" "$w/$n/uvx" "{p.bin}/"
 fi
 
 if [ "$("{p.bin}/rg" --version 2>/dev/null | head -1 | cut -d" " -f2)" != {RIPGREP_VERSION} ]; then
   phase ripgrep
   echo "Installing ripgrep {RIPGREP_VERSION}"
   n="ripgrep-{RIPGREP_VERSION}-$a"
-  fetch "https://github.com/BurntSushi/ripgrep/releases/download/{RIPGREP_VERSION}/$n.tar.gz" "$t/rg.tgz"
-  verify "$t/rg.tgz" "$(sha_for "$a" "{rg_sha}")"
-  tar -xzf "$t/rg.tgz" -C "$t"
-  install -m 0755 "$t/$n/rg" "{p.bin}/rg"
+  fetch "https://github.com/BurntSushi/ripgrep/releases/download/{RIPGREP_VERSION}/$n.tar.gz" "$w/rg.tgz"
+  verify "$w/rg.tgz" "$(sha_for "$a" "{rg_sha}")"
+  tar -xzf "$w/rg.tgz" -C "$w"
+  install -m 0755 "$w/$n/rg" "{p.bin}/rg"
 fi
 
-export UV_PYTHON_INSTALL_DIR="{p.python}" UV_CACHE_DIR="{p.uv_cache}" UV_NO_CONFIG=1
 # The venv is kept while its interpreter is the right Python and still runs.
 if ! "{p.venv_bin}/python" -c "import sys; raise SystemExit('%d.%d' % sys.version_info[:2] != '{PYTHON_VERSION}')" 2>/dev/null; then
   phase python
   echo "Installing Python {PYTHON_VERSION}"
   # --no-bin: by default uv also links python3.X into ~/.local/bin, on the
   # owner's own PATH, where it would shadow theirs.
-  "{p.bin}/uv" python install --no-bin {PYTHON_VERSION}
-  rm -rf "{p.venv}"
-  "{p.bin}/uv" venv --seed --python {PYTHON_VERSION} --python-preference only-managed "{p.venv}"
+  uvo "{p.bin}/uv" python install --no-bin {PYTHON_VERSION}
+  # The packages go with the venv they were installed in.
   record packages ""
+  venv() {{ rm -rf "{p.venv}"; "{p.bin}/uv" venv --seed --python {PYTHON_VERSION} --python-preference only-managed "{p.venv}"; }}
+  uvo venv
 fi
 
 if ! current packages {layers["packages"]}; then
   phase packages
   echo "Installing packages"
-  "{p.bin}/uv" pip install --python "{p.venv_bin}/python" --compile-bytecode {packages}
+  uvo "{p.bin}/uv" pip install --python "{p.venv_bin}/python" --compile-bytecode {packages}
   record packages {layers["packages"]}
+fi
+
+if [ -n "$from" ]; then
+  phase carry
+  carry "$from" "$R" || exit 1
+  record from ""
 fi
 
 {_browsers_layer(p, groups, layers["browsers"])}
@@ -507,15 +802,23 @@ fi
 phase prune
 "{p.bin}/uv" cache prune >/dev/null 2>&1 || true
 {_stamp(want, layers["browsers"])}
+la_gc "$L" || :
 phase end
 echo "Runtime ready"
 """
 
 
-def stamp_check_script(groups: frozenset[str] | None = None) -> str:
-    """Prints ``current`` when the installed runtime matches this recipe."""
+def stamp_check_script(computer: str, groups: frozenset[str] | None = None) -> str:
+    """Prints ``current`` when *computer*'s record names a runtime stamped with
+    this recipe. Read without the lock: a runtime a computer names is never
+    removed, and its stamp goes before anything the recipe put in it changes
+    (a join's carry only adds packages)."""
+    want = recipe_hash(groups)
+    record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
     return (
-        _mac_exclusions_sh(paths("$HOME").base)
-        + f'[ "$(cat "$HOME/{STAMP}" 2>/dev/null)" = {recipe_hash(groups)} ] '
-        "&& echo current || echo stale\n"
+        _mac_exclusions_sh(f"$HOME/{STATE_DIR}")
+        + f"h=; s=; {{ read -r h < {record}; }} 2>/dev/null; "
+        + f'case "$h" in {NO_RUNTIME}) ;; *) '
+        + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null ;; esac; '
+        + f'[ "$s" = {want} ] && echo current || echo stale\n'
     )

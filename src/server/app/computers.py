@@ -861,7 +861,9 @@ async def remove_computer(
         description=(
             f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
-            "and the runtime in ~/.langalpha when no other computer uses it"
+            "and the runtime it used in ~/.langalpha unless another computer uses it "
+            "(all of ~/.langalpha when no other computer is on the login). Left unset, "
+            "that runtime still goes, at the next runtime install on the login"
         ),
     ),
     body: Optional[ComputerRemoveRequest] = None,
