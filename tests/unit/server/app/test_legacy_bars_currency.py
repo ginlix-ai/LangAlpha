@@ -60,6 +60,7 @@ async def test_intraday_carries_currency_timezone_and_treatment(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["currency"] == "CNY"
+    assert body["display_decimals"] == 2
     assert body["timezone"] == "Asia/Shanghai"
     assert body["price_treatment"] == "raw"
     # A live chart reloads rather than splices when a poll shows a new revision.
@@ -83,6 +84,17 @@ async def test_daily_carries_currency_and_timezone(client):
     # No envelope header names a publisher, so the conservative default stands.
     assert body["price_treatment"] == "split_adjusted"
     assert body["cache"]["revision"] is None
+
+
+@pytest.mark.parametrize("symbol,places", [("VOD.L", 4), ("510300.SH", 3), ("EUR-USD", 4), ("AAPL", 2)])
+async def test_daily_carries_the_served_price_precision(client, symbol, places):
+    svc = MagicMock()
+    svc.get_stock_daily = AsyncMock(return_value=_result(symbol, interval="1day"))
+    with patch("src.server.app.market_data.DailyCacheService.get_instance", return_value=svc):
+        resp = await client.get(f"/api/v1/market-data/daily/stocks/{symbol}")
+
+    assert resp.status_code == 200
+    assert resp.json()["display_decimals"] == places
 
 
 async def test_daily_on_an_unknown_venue_names_no_currency(client):

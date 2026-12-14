@@ -52,7 +52,7 @@ from src.server.services.cache.profile_cache_service import get_profiles
 from src.data_client.freshness import measure_bars, measure_daily, measure_quote
 from src.packs.finance.market_hours import us_market_status
 from market_protocol import (
-    InstrumentRef, display_spelling, is_family_index, to_canonical, to_legacy_api,
+    InstrumentRef, display_spelling, is_family_index, served_display_decimals, to_canonical, to_legacy_api,
 )
 from market_protocol.enums import AssetClass
 
@@ -163,6 +163,7 @@ def _series_meta(symbol: str, result, *, is_index: bool = False, equity: bool = 
     return _SeriesMeta(
         fields={
             "currency": listing_currency(ref),
+            "display_decimals": served_display_decimals(ref) if ref else None,
             "timezone": ref.tz if ref else None,
             "price_treatment": header.get("price_treatment") or treatment,
         },
