@@ -347,6 +347,7 @@ src.server.pack_api.home_fold.PackFold.prepare: field #3 Callable[[Any, Mapping[
 src.server.pack_api.home_fold.PackFold.stays: field #2 Mapping[str, str] = ...
 src.server.pack_api.http: module
 src.server.pack_api.http.CurrentUserId: alias Annotated[str, ...]
+src.server.pack_api.http.PersonalAgentUserId: alias Annotated[str, ...]
 src.server.pack_api.http.Refusal: exception
 src.server.pack_api.http.pack_refusal: def (pack: str, name: str, message: str, /, *, status_code: int = 409, **fields: Any) -> Refusal
 src.server.pack_api.mcp: module

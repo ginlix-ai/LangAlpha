@@ -235,6 +235,7 @@ async def _brokerage_marks() -> AsyncIterator[None]:
 
 
 def _http() -> HttpPart:
+    from src.packs.finance.market_layouts import router as market_layouts_router
     from src.server.app.bars import router as bars_router
     from src.server.app.calendar import router as calendar_router
     from src.server.app.chart_annotations import router as chart_annotations_router
@@ -252,6 +253,7 @@ def _http() -> HttpPart:
 
     return HttpPart(
         routers=(
+            market_layouts_router,
             chart_annotations_router,  # /api/v1/workspaces/{id}/chart-annotations - Agent-drawn chart annotations
             market_data_router,  # /api/v1/market-data/* - Market data proxy
             logos_router,  # /api/v1/market-data/logos/{symbol} - Public logo relay

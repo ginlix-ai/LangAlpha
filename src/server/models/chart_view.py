@@ -22,6 +22,34 @@ _VIEW_TIME = r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$"
 _LOCALE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 
 
+ViewDate = Annotated[str, Field(pattern=_VIEW_TIME)]
+
+
+class LayoutMatch(BaseModel):
+    time: int = Field(ge=-62135596800, le=253402300799)
+    length: Literal[10, 20, 40]
+
+
+class LayoutSelection(BaseModel):
+    panel: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")
+    from_: int = Field(alias="from", ge=-62135596800, le=253402300799)
+    to: int = Field(ge=-62135596800, le=253402300799)
+    match: LayoutMatch | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+
+class LayoutView(BaseModel):
+    """The originating tab and pane windows for daily layout previews."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    linked: bool
+    selection: LayoutSelection | None = Field(default=None, exclude_if=lambda v: v is None)
+    manual: list[bool] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
+    windows: list[tuple[ViewDate, ViewDate]] = Field(min_length=1, max_length=4)
+    right: list[Annotated[float, Field(ge=0, le=20_000)]] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
+
+
 class ChartView(BaseModel):
     """One chart on screen: symbol, interval, theme, language, visible range and size."""
 
@@ -38,6 +66,7 @@ class ChartView(BaseModel):
     # client that sends none, or one that is not a language tag, leaves it to
     # the snapshot's default rather than losing the view.
     locale: Optional[str] = None
+    layout: LayoutView | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("locale", mode="before")
     @classmethod
