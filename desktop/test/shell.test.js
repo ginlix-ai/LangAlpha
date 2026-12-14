@@ -2660,6 +2660,11 @@ describe('the committed package is unsigned and un-notarized', () => {
     assert.match(read('electron-builder.yml'), /^ {2}sign: true$/m, 'dmg signing is off')
   })
 
+  test('the updater skips disk images that change when stapled', () => {
+    const dmg = read('electron-builder.yml').split(/^dmg:\r?$/m)[1].split(/^\S/m)[0]
+    assert.match(dmg, /^ {2}writeUpdateInfo: false$/m)
+  })
+
   // The DMG is a separate submission from the .app, and the failure it prevents
   // is silent: the app staples fine, the build goes green, and the file people
   // actually download is the one that is refused.

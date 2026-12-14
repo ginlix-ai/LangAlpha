@@ -53,7 +53,11 @@ function controller({ run, config, remote, confirm, openFolder, openSettings }) 
   }
 
   async function handle(request, win) {
-    const { account, origin, action, computer } = request
+    const { account, action, computer } = request
+    // A hosted page using relative API paths reports its own origin. The
+    // native confirmation and File Provider must use the paired API directly.
+    const origin = config.isSaas && config.appOrigin && request.origin === config.appOrigin
+      ? config.pairingOrigin : request.origin
     const fingerprint = pairedKey(remote.status())
     const scope = { account, origin, fingerprint }
     if (state.phase === 'retiring') await retire()
