@@ -101,7 +101,8 @@ describe('FilePanel new tab menu', () => {
 
     await screen.findByTestId('chart-surface');
     expect(tabNames()).toHaveLength(2);
-    expect(document.querySelector('.file-panel-tree')).toBeNull();
+    // The chart can mount before the tree's exit animation finishes.
+    await waitFor(() => expect(document.querySelector('.file-panel-tree')).toBeNull());
   });
 
   it("opens the thread's Status once, however often it is picked", async () => {
