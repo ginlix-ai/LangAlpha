@@ -175,7 +175,8 @@ async def get_workspace_threads(
 
     `archived`: the two views are disjoint — False (default) lists only
     active threads, True lists only archived ones. Active listings sort
-    pinned-first ahead of the requested sort.
+    pinned-first ahead of the requested sort. A bot's conversation is never
+    listed (``_sql.listed``).
     """
     # Validate sort parameters
     valid_sort_fields = ["created_at", "updated_at", "thread_index"]
@@ -191,10 +192,10 @@ async def get_workspace_threads(
     inner_order = "" if archived else "is_pinned DESC, "
     outer_order = "" if archived else "t.is_pinned DESC, "
 
-    where_extra = ""
+    where_extra = f" AND {_sql.listed('conversation_threads')}"
     extra_params: List[Any] = []
     if platform_prefix:
-        where_extra = " AND platform LIKE %s ESCAPE '\\'"
+        where_extra += " AND platform LIKE %s ESCAPE '\\'"
         extra_params.append(f"{like_escape(platform_prefix)}%")
 
     try:
@@ -216,7 +217,8 @@ async def get_workspace_threads(
                 # Page the thread rows FIRST, then one lifecycle LATERAL over
                 # the paged set only — bounded by page size, never thread count.
                 query = f"""
-                    SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+                    SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS},
+                           h.handle
                     FROM (
                         SELECT {_sql._THREAD_COLUMNS}, last_seen_run_seq
                         FROM conversation_threads
@@ -227,6 +229,7 @@ async def get_workspace_threads(
                     ) t
                     {TURN_COUNT_LATERAL}
                     {LATEST_ATTEMPT_LATERAL}
+                    {_sql.CURRENT_HANDLE_JOIN}
                     ORDER BY {outer_order}t.{sort_by} {sort_order.upper()},
                              t.conversation_thread_id DESC
                 """
@@ -247,14 +250,18 @@ async def get_threads_for_user(
     sort_by: str = "updated_at",
     sort_order: str = "desc",
     platform_prefix: Optional[str] = None,
+    work_of_bot: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Get all threads for a user across all workspaces.
 
     Archived threads are always excluded — the cross-workspace recency view
     has no archived counterpart (the workspace listing serves that). Pinning
-    does not reorder here either: pin scope is within a workspace.
+    does not reorder here either: pin scope is within a workspace. A bot's
+    conversation is never listed (``_sql.listed``).
 
     `platform_prefix`: optional prefix match on `platform` (e.g. "market_view").
+
+    `work_of_bot`: only the threads that bot handed work to (``idx_threads_bot``).
     """
     sort_fields = {
         "created_at": "t.created_at",
@@ -269,11 +276,14 @@ async def get_threads_for_user(
 
     order_by = sort_fields[sort_by]
 
-    where_extra = ""
+    where_extra = f" AND {_sql.listed()}"
     extra_params: List[Any] = []
     if platform_prefix:
-        where_extra = " AND t.platform LIKE %s ESCAPE '\\'"
+        where_extra += " AND t.platform LIKE %s ESCAPE '\\'"
         extra_params.append(f"{like_escape(platform_prefix)}%")
+    if work_of_bot is not None:
+        where_extra += " AND t.bot_id = %s"
+        extra_params.append(work_of_bot)
 
     try:
         async with pool.get_db_connection() as conn:
@@ -295,7 +305,8 @@ async def get_threads_for_user(
                 # set only (first-query preview + lifecycle columns).
                 query = f"""
                     SELECT t.*, fq.content AS first_query_content,
-                           tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+                           tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS},
+                           h.handle
                     FROM (
                         SELECT {_sql._THREAD_COLUMNS_T}, t.last_seen_run_seq
                         FROM conversation_threads t
@@ -315,6 +326,7 @@ async def get_threads_for_user(
                     ) fq ON TRUE
                     {TURN_COUNT_LATERAL}
                     {LATEST_ATTEMPT_LATERAL}
+                    {_sql.CURRENT_HANDLE_JOIN}
                     ORDER BY t.{sort_by} {sort_order.upper()},
                              t.conversation_thread_id DESC
                 """
@@ -332,7 +344,8 @@ async def get_recent_threads_for_user(
 ) -> List[Dict[str, Any]]:
     """The user's most recently active conversations, newest first.
 
-    Leaves out threads an automation started, which its runs already list, and
+    Leaves out threads an automation started, which its runs already list,
+    and a bot's conversation, which is the bot's to continue, and
     names an untitled thread by its first message, since a hand-off's thread
     runs before its title is written. Each row carries the latest attempt's
     ``latest_*`` columns for ``project_lifecycle``, read over the page alone.
@@ -343,7 +356,7 @@ async def get_recent_threads_for_user(
                 f"""
                 SELECT t.conversation_thread_id, t.workspace_id, t.updated_at,
                        t.workspace_name, {_sql.TITLE_OR_FIRST_QUERY} AS title,
-                       {LATEST_ATTEMPT_LATERAL_COLS}
+                       {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
                 FROM (
                     SELECT t.conversation_thread_id, t.workspace_id, t.title,
                            t.updated_at, w.name AS workspace_name
@@ -354,10 +367,12 @@ async def get_recent_threads_for_user(
                       AND t.conversation_thread_id IS DISTINCT FROM %s::uuid
                       AND (t.metadata->'origin'->>'type')
                           IS DISTINCT FROM 'automation'
+                      AND {_sql.listed()}
                     ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
                     LIMIT %s
                 ) t
                 {LATEST_ATTEMPT_LATERAL}
+                {_sql.CURRENT_HANDLE_JOIN}
                 ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
                 """,
                 (user_id, exclude_thread_id, limit),
@@ -368,7 +383,8 @@ async def get_recent_threads_for_user(
 async def get_thread_labels(
     thread_ids: List[str], user_id: str
 ) -> List[Dict[str, Any]]:
-    """Workspace and title labels for ``thread_ids``, oldest thread first.
+    """Workspace, title and current handle labels for ``thread_ids``, oldest
+    thread first.
 
     Threads of another user or in a deleted workspace are left out. Non-UUID
     ids are dropped pre-bind.
@@ -382,9 +398,10 @@ async def get_thread_labels(
                 f"""
                 SELECT t.conversation_thread_id, t.workspace_id,
                        w.name AS workspace_name,
-                       {_sql.TITLE_OR_FIRST_QUERY} AS title
+                       {_sql.TITLE_OR_FIRST_QUERY} AS title, h.handle
                 FROM conversation_threads t
                 JOIN workspaces w ON t.workspace_id = w.workspace_id
+                {_sql.CURRENT_HANDLE_JOIN}
                 WHERE t.conversation_thread_id = ANY(%s)
                   AND w.user_id = %s AND w.status != 'deleted'
                 ORDER BY t.created_at ASC, t.conversation_thread_id ASC
@@ -397,6 +414,7 @@ async def get_thread_labels(
                     "workspace_id": str(row["workspace_id"]),
                     "workspace_name": row["workspace_name"],
                     "title": row["title"],
+                    "handle": row["handle"],
                 }
                 for row in await cur.fetchall()
             ]
@@ -529,64 +547,6 @@ async def count_attention(snapshot: str, params: Any) -> int:
     return count
 
 
-async def get_thread_with_summary(
-    conversation_thread_id: str,
-) -> Optional[Dict[str, Any]]:
-    """Get thread with enriched summary data (pair count, costs, etc.)."""
-    try:
-        async with pool.get_db_connection() as conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                # Get thread basic info
-                await cur.execute(
-                    """
-                    SELECT conversation_thread_id, workspace_id, current_status, thread_index, created_at, updated_at
-                    FROM conversation_threads
-                    WHERE conversation_thread_id = %s
-                """,
-                    (conversation_thread_id,),
-                )
-
-                thread = await cur.fetchone()
-                if not thread:
-                    return None
-
-                thread = dict(thread)
-
-                # Aggregates: pair/time/error over the settled attempt per
-                # turn (superseded attempts must not inflate them), but cost
-                # over ALL usage rows — spend on failed attempts is real.
-                await cur.execute(
-                    f"""
-                    SELECT
-                        COUNT(q.turn_index) as pair_count,
-                        (SELECT COALESCE(SUM((u.token_usage->>'total_cost')::float), 0)
-                         FROM conversation_usages u
-                         WHERE u.conversation_thread_id = %s) as total_cost,
-                        COALESCE(SUM(r.execution_time), 0) as total_execution_time,
-                        MAX(q.type) as last_query_type,
-                        BOOL_OR(COALESCE(array_length(r.errors, 1), 0) > 0) as has_errors
-                    FROM conversation_queries q
-                    LEFT JOIN ({_sql._SETTLED_ATTEMPTS}) r ON q.turn_index = r.turn_index
-                    WHERE q.conversation_thread_id = %s
-                """,
-                    (
-                        conversation_thread_id,
-                        conversation_thread_id,
-                        conversation_thread_id,
-                    ),
-                )
-
-                stats = await cur.fetchone()
-                if stats:
-                    thread.update(dict(stats))
-
-                return thread
-
-    except Exception as e:
-        logger.error(f"Error getting thread with summary: {e}")
-        raise
-
-
 @dataclass(frozen=True)
 class ThreadPrefixes:
     """A workspace's thread id prefixes, which key its per-thread sandbox dirs.
@@ -691,12 +651,14 @@ async def list_computer_threads(
                    t.updated_at, w.workspace_id,
                    w.name AS workspace_name, w.dir_name,
                    t.metadata->'fork' AS fork,
+                   cur.handle,
                    EXISTS (
                        SELECT 1 FROM thread_transcripts s
                        WHERE s.conversation_thread_id = t.conversation_thread_id
                    ) AS has_transcript
             FROM conversation_threads t
             JOIN workspaces w ON w.workspace_id = t.workspace_id
+            {_sql.current_handle_join("cur")}
             WHERE w.computer_id = %(computer)s AND w.status <> 'deleted'
               AND {served_on_computer_sql('t')}
           UNION ALL
@@ -704,6 +666,7 @@ async def list_computer_threads(
                    t.updated_at, h.workspace_id,
                    h.name AS workspace_name, si.dir_name,
                    t.metadata->'fork' AS fork,
+                   cur.handle,
                    EXISTS (
                        SELECT 1 FROM thread_transcripts s
                        WHERE s.conversation_thread_id = t.conversation_thread_id
@@ -711,6 +674,7 @@ async def list_computer_threads(
             FROM workspaces si
             JOIN workspaces h ON h.workspace_id = {home_id_sql("si.user_id")}
             JOIN conversation_threads t ON t.workspace_id = h.workspace_id
+            {_sql.current_handle_join("cur")}
             WHERE si.computer_id = %(computer)s AND si.status <> 'deleted'
               AND si.workspace_id = {stand_in_id_sql("si.user_id")}
               AND h.status <> 'deleted'
@@ -768,7 +732,8 @@ async def get_thread_by_id(conversation_thread_id: str) -> Optional[Dict[str, An
                 await cur.execute(
                     f"""
                     SELECT {_sql._THREAD_COLUMNS},
-                           share_token, share_permissions, shared_at
+                           share_token, share_permissions, shared_at,
+                           {_sql.current_handle("conversation_threads")} AS handle
                     FROM conversation_threads
                     WHERE conversation_thread_id = %s
                 """,
@@ -854,7 +819,7 @@ async def thread_person(thread_id: str) -> Optional[str]:
 async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """Owner ``user_id`` + ``is_shared`` + ``msg_type`` + ``workspace_id`` +
     ``llm_model`` + ``reasoning_effort`` + ``fast_mode`` + ``title`` +
-    ``created_at`` in one query.
+    ``created_at`` + ``bot_id`` + ``bot_role`` in one query.
 
     Lets ``/status`` authorize the caller and read share state from a single
     round-trip, and lets a send authorize, find its workspace and read the
@@ -873,7 +838,7 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                     """
                     SELECT w.user_id, t.is_shared, t.msg_type, t.workspace_id,
                            t.llm_model, t.reasoning_effort, t.fast_mode, t.title,
-                           t.created_at
+                           t.created_at, t.bot_id, t.bot_role
                     FROM conversation_threads t
                     JOIN workspaces w ON w.workspace_id = t.workspace_id
                     WHERE t.conversation_thread_id = %s

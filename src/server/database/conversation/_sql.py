@@ -21,11 +21,59 @@ _THREAD_COLUMN_NAMES = (
     "conversation_thread_id", "workspace_id", "current_status", "msg_type",
     "thread_index", "title", "platform", "metadata", "is_shared", "is_pinned",
     "archived_at", "llm_model", "subagents_allowed", "reasoning_effort",
-    "fast_mode", "created_at", "updated_at",
+    "fast_mode", "bot_id", "bot_role", "created_at", "updated_at",
 )
 _THREAD_COLUMNS = ", ".join(_THREAD_COLUMN_NAMES)
 # For a query that joins another table under the ``t`` alias.
 _THREAD_COLUMNS_T = ", ".join(f"t.{c}" for c in _THREAD_COLUMN_NAMES)
+
+
+#: ``conversation_threads.bot_role`` (migration 172): a bot's own
+#: conversation, or a thread a bot handed work to.
+BOT_CONVERSATION = "conversation"
+BOT_WORK = "work"
+
+
+def bot_conversation(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a bot's own conversation. Spelled as
+    ``uq_threads_bot_conversation``'s predicate, so that index serves it."""
+    return f"{alias}.bot_role = '{BOT_CONVERSATION}'"
+
+
+def conversation_of(bot_id_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is the conversation of the bot
+    ``bot_id_sql`` names: one thread at most."""
+    return f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+
+
+def listed(alias: str = "t") -> str:
+    """Whether thread ``alias`` belongs in a thread list: a bot's own
+    conversation is reached through its bot, so no list shows it."""
+    return f"({bot_conversation(alias)}) IS NOT TRUE"
+
+
+def current_handle_join(alias: str = "h", thread: str = "t") -> str:
+    """The join a list query reads each thread's current handle through:
+    select ``<alias>.handle``, and join it after the page is cut, beside the
+    lifecycle laterals. ``uq_thread_handles_current`` makes it one row at
+    most, so it never widens the rows."""
+    return (
+        f"LEFT JOIN thread_handles {alias}"
+        f" ON {alias}.thread_id = {thread}.conversation_thread_id AND {alias}.is_current"
+    )
+
+
+CURRENT_HANDLE_JOIN = current_handle_join()
+
+
+def current_handle(thread: str) -> str:
+    """The current handle of the one thread ``thread`` names (an alias, or
+    the table), as a scalar: for a single-row read, where a join would be
+    the only one in the query."""
+    return (
+        "(SELECT th.handle FROM thread_handles th"
+        f" WHERE th.thread_id = {thread}.conversation_thread_id AND th.is_current)"
+    )
 
 def first_query(*, untitled_only: bool = False) -> str:
     """The first message of thread ``t``, which an untitled thread shows as

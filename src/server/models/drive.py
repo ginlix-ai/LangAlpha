@@ -37,6 +37,9 @@ class ModifiedByOut(PersonOut):
     #: thread they may not, one gone, or none. Filled on a single entry, the
     #: memos list, versions and the record; null in folder listings.
     thread_title: str | None = None
+    #: The thread's handle, where ``thread_title`` is filled and the
+    #: thread has one.
+    thread_handle: str | None = None
 
 
 class MemoMarkOut(_Read):

@@ -159,6 +159,50 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # Off in every deployment until one turns it on; then each person opts in.
+    # Off, every bots route answers 404, and the bots a person made keep their
+    # rows and threads until it is on again.
+    "bots": FeatureSpec(
+        key="bots",
+        label="Bots",
+        description=(
+            "Make bots: colleagues you describe in a few words and give a "
+            "name, each with one conversation that keeps going. A bot hands "
+            "longer work to threads, which show under it in the sidebar."
+        ),
+        enabled=False,
+        gate=FeatureGate.OPT_IN,
+        category=FeatureCategory.CHAT,
+        preview=True,
+        guide=FeatureGuide(
+            on_if=(
+                "you come back to the same kind of work often, like a morning "
+                "brief or keeping up with a few projects, and want one place to "
+                "ask for it."
+            ),
+            off_if="you would rather start each piece of work in a thread of its own.",
+            cost="Each message to a bot is a turn, as in any chat",
+            good_to_know=(
+                "Work a bot hands off runs as ordinary threads in your "
+                "workspaces, and stays there if you delete the bot."
+            ),
+        ),
+    ),
+    # On for everyone; a deployment turns it off in config.yaml. It gates
+    # issuing handles alone: off, the title call is as it was, and neither a
+    # new thread nor a hand-off draws one. Handles already given are still
+    # shown and resolved, so one given out keeps working
+    # (``services/thread_handles``).
+    "thread_handles": FeatureSpec(
+        key="thread_handles",
+        label="Thread handles",
+        description=(
+            "Gives each thread a handle, like launch-plan-4821, that you "
+            "and the agent can use wherever a thread's id is asked for."
+        ),
+        enabled=True,
+        gate=FeatureGate.NONE,
+    ),
     # The image and the wrapper are on every cloud computer either way: off, the
     # agent is not offered the skill and no one is shown the browser, which keeps
     # it unused rather than out of reach.

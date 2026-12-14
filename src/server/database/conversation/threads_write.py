@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, NamedTuple, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -15,33 +15,12 @@ from src.server.contracts.status import (
 )
 from src.server.database import pool
 from src.server.database.conversation import _sql, errors
+from src.server.database.conversation.thread_existence import forget_thread_exists
 from src.server.database.share_codes import mint_share_code
 from src.server.database.sql_fences import advisory_key
 from src.server.utils.pg_sanitize import normalize_uuid
-from src.server.utils.thread_stamp import stamped_title
 
 logger = logging.getLogger(__name__)
-
-
-# Cache key helpers — single source of truth for key format.
-# Invalidation sites import these instead of hardcoding the prefix.
-_EXISTS_TTL = 86400  # 24h — freshness via explicit invalidation
-
-
-def ws_exists_key(workspace_id: str) -> str:
-    return f"ws_exists:{workspace_id}"
-
-
-def thread_exists_key(thread_id: str) -> str:
-    return f"thread_exists:{thread_id}"
-
-
-async def forget_workspace_exists(workspace_id: str) -> None:
-    """Drop the stamp a thread write trusts in place of the workspace's row,
-    once the row is deleted."""
-    from src.utils.cache.redis_cache import get_cache_client
-
-    await get_cache_client().delete(ws_exists_key(workspace_id))
 
 
 def next_thread_index_sql(workspace_id_sql: str) -> str:
@@ -72,6 +51,36 @@ async def lock_thread_index(cur, workspace_id: str) -> None:
     )
 
 
+class HandedOff(NamedTuple):
+    """A new thread's first message, sent by an agent from ``thread_id`` for
+    ``by``: an origin the request names, so a claim the insert checks."""
+
+    thread_id: str
+    by: str
+
+
+class BotConversation(NamedTuple):
+    """The thread is ``bot_id``'s own conversation."""
+
+    bot_id: str
+
+
+# The bot of the thread that handed a new thread its first message, while
+# that thread, its bot and the new thread's workspace are all the sender's:
+# binds the sending thread's id, the sender, the new thread's workspace and
+# the sender again.
+_HANDED_OFF_BOT = """(
+    SELECT b.bot_id
+      FROM conversation_threads s
+      JOIN bots b ON b.bot_id = s.bot_id
+      JOIN workspaces sw ON sw.workspace_id = s.workspace_id AND sw.user_id = b.user_id
+     WHERE s.conversation_thread_id = %s AND b.user_id = %s
+       AND EXISTS (
+           SELECT 1 FROM workspaces w WHERE w.workspace_id = %s AND w.user_id = %s
+       )
+)"""
+
+
 async def create_thread(
     conversation_thread_id: str,
     workspace_id: str,
@@ -86,6 +95,8 @@ async def create_thread(
     fast_mode: Optional[bool] = None,
     created_by: Optional[str] = None,
     shared_with_workspace: bool = False,
+    llm_model: Optional[str] = None,
+    bot: BotConversation | HandedOff | None = None,
     conn=None,
 ) -> Dict[str, Any]:
     """
@@ -110,7 +121,12 @@ async def create_thread(
     `subagents_allowed` None, or the side the owner's default is on, stores
     NULL, which follows the default (see ``_sql.stored_subagents_allowed``).
     `reasoning_effort` and `fast_mode` are the thread's own picks; None stores
-    NULL, which follows the user's Settings.
+    NULL, which follows the user's Settings. `llm_model` likewise, None
+    following the account default.
+    `bot` a ``BotConversation`` makes the thread a bot's conversation. A
+    ``HandedOff``, the thread an agent sent this one its first message from,
+    marks it as work that thread's bot handed off, decided in the insert:
+    only where that thread, its bot and this workspace are all the sender's.
 
     A concurrent create that loses the `(platform, external_id)` dedup index
     raises ``errors.ExternalIdConflictError`` (routes map it to a 409 / an in-stream
@@ -157,6 +173,9 @@ async def create_thread(
     if fast_mode is not None:
         columns.append("fast_mode")
         params.append(fast_mode)
+    if llm_model is not None:
+        columns.append("llm_model")
+        params.append(llm_model)
     if created_by is not None:
         # Only in a shared workspace: who started the thread.
         columns.append("created_by")
@@ -164,6 +183,18 @@ async def create_thread(
         if shared_with_workspace:
             columns.extend(("workspace_shared_at", "workspace_shared_by"))
             params.extend((datetime.now(timezone.utc), created_by))
+    if isinstance(bot, BotConversation):
+        columns.extend(("bot_id", "bot_role"))
+        params.extend((bot.bot_id, _sql.BOT_CONVERSATION))
+    elif isinstance(bot, HandedOff) and normalize_uuid(bot.thread_id):
+        columns.extend(("bot_id", "bot_role"))
+        expressions["bot_id"] = _HANDED_OFF_BOT
+        # A role only beside the bot the claim found; one statement reads
+        # the claim the same both times.
+        expressions["bot_role"] = (
+            f"CASE WHEN {_HANDED_OFF_BOT} IS NOT NULL THEN '{_sql.BOT_WORK}' END"
+        )
+        params.extend((normalize_uuid(bot.thread_id), bot.by, workspace_id, bot.by) * 2)
 
     col_str = ", ".join(columns)
     placeholders = ", ".join(expressions.get(c, "%s") for c in columns)
@@ -219,7 +250,8 @@ async def update_thread_external_id(
     ``idx_conversation_threads_external``; that is caught and re-raised as
     ``errors.ExternalIdConflictError`` instead of escaping as a 500.
 
-    Returns the updated thread dict, or ``None`` when no matching thread was found.
+    Returns the updated thread dict with its current ``handle``, or ``None``
+    when no matching thread was found.
     """
     try:
         async with pool.get_db_connection() as conn:
@@ -229,7 +261,8 @@ async def update_thread_external_id(
                     UPDATE conversation_threads
                     SET platform = %s, external_id = %s, updated_at = NOW()
                     WHERE conversation_thread_id = %s
-                    RETURNING {_sql._THREAD_COLUMNS}
+                    RETURNING {_sql._THREAD_COLUMNS},
+                              {_sql.current_handle("conversation_threads")} AS handle
                 """,
                     (platform, external_id, thread_id),
                 )
@@ -341,152 +374,6 @@ async def advance_thread_checkpoint_id(
     except Exception as e:
         logger.error(f"Error advancing thread checkpoint_id: {e}")
         return False
-
-
-async def ensure_thread_exists(
-    workspace_id: str,
-    conversation_thread_id: str,
-    user_id: str,
-    initial_query: str,
-    initial_status: str = "in_progress",
-    external_id: Optional[str] = None,
-    platform: Optional[str] = None,
-    metadata: Optional[Dict[str, Any]] = None,
-    subagents_allowed: Optional[bool] = None,
-    resume: bool = True,
-) -> bool:
-    """
-    Ensure conversation_threads row exists before workflow starts.
-
-    Uses a single database connection for all operations to reduce connection churn.
-    Workspace must already exist (created via POST /workspaces).
-
-    Args:
-        workspace_id: Workspace ID (must exist)
-        conversation_thread_id: Thread ID to create/resume
-        user_id: User ID for logging
-        initial_query: Initial query text (used as thread title)
-        initial_status: Initial thread status
-        external_id: Optional external thread identifier (e.g. "chat_id:topic_id")
-        platform: Optional platform identifier (e.g. "telegram", "slack")
-        metadata: Optional thread metadata (see create_thread; e.g. origin
-            provenance). Applied only when this call creates the row —
-            resume never rewrites it.
-        subagents_allowed: Applied only when this call creates the row;
-            None, or the side the owner's default is on, follows the default.
-        resume: Whether an existing row takes ``initial_status``. False for a
-            send that makes the thread ahead of its admission, which may yet
-            be refused and must leave a thread it found as it was.
-
-    Returns:
-        True if this call created the thread row, False if it already existed.
-    """
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-
-    # Pre-flight cache reads — no DB connection needed on full cache hit
-    ws_key = ws_exists_key(workspace_id)
-    thread_key = thread_exists_key(conversation_thread_id)
-    ws_cached = False
-    thread_cached = False
-    if cache.enabled and cache.client:
-        try:
-            ws_cached = (await cache.client.get(ws_key)) == b"1"
-        except Exception:
-            pass
-        try:
-            thread_cached = (await cache.client.get(thread_key)) == b"1"
-        except Exception:
-            pass
-
-    # Fast path: both cached and thread exists → just update status, no pool checkout
-    # needed for existence checks
-    if ws_cached and thread_cached:
-        if resume:
-            await update_thread_status(conversation_thread_id, initial_status)
-            logger.debug(
-                f"Resumed thread {conversation_thread_id}, updated status to {initial_status}"
-            )
-        return False
-
-    # Slow path: at least one cache miss — need a connection.
-    #
-    # Existence stamps are collected here and written after the connection is
-    # released. A blocking cache pool queues instead of failing, so a Redis
-    # stall inside this block would hold a Postgres connection for the whole
-    # acquire timeout — turning Redis contention into Postgres exhaustion for
-    # endpoints that never touch Redis. The stamps are pure cache warming and
-    # have no ordering relationship to the transaction.
-    stamp_exists: list[str] = []
-    async with pool.get_db_connection() as conn:
-        # Step 1: Verify workspace exists
-        if not ws_cached:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT workspace_id FROM workspaces WHERE workspace_id = %s
-                """,
-                    (workspace_id,),
-                )
-                workspace = await cur.fetchone()
-
-            if not workspace:
-                raise ValueError(
-                    f"Workspace {workspace_id} does not exist. Create it first via POST /workspaces"
-                )
-            stamp_exists.append(ws_key)
-
-        # Step 2: Check if thread already exists
-        thread_exists = thread_cached
-        if not thread_cached:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT conversation_thread_id FROM conversation_threads WHERE conversation_thread_id = %s
-                """,
-                    (conversation_thread_id,),
-                )
-                thread_exists = await cur.fetchone()
-
-        # Step 3: Create thread if it doesn't exist
-        created = False
-        if not thread_exists:
-            title = stamped_title(initial_query) if initial_query else None
-            await create_thread(
-                conversation_thread_id=conversation_thread_id,
-                workspace_id=workspace_id,
-                current_status=initial_status,
-                title=title,
-                external_id=external_id,
-                platform=platform,
-                metadata=metadata,
-                subagents_allowed=subagents_allowed,
-                conn=conn,
-            )
-            # Cache the new thread's existence
-            stamp_exists.append(thread_key)
-            created = True
-        else:
-            # Thread exists (resume scenario), update status
-            if resume:
-                await update_thread_status(
-                    conversation_thread_id, initial_status, conn=conn
-                )
-                logger.debug(
-                    f"Resumed thread {conversation_thread_id}, updated status to {initial_status}"
-                )
-            # Cache thread existence on resume too (in case cache was cold)
-            if not thread_cached:
-                stamp_exists.append(thread_key)
-
-    if stamp_exists and cache.enabled and cache.client:
-        for key in stamp_exists:
-            try:
-                await cache.client.set(key, b"1", ex=_EXISTS_TTL)
-            except Exception:
-                pass
-    return created
 
 
 async def truncate_thread_from_turn(
@@ -659,21 +546,8 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
     return deleted
 
 
-async def forget_thread_exists(conversation_thread_id: str) -> None:
-    """Drop a deleted thread's cached existence, once its delete committed:
-    a send under the id would otherwise take the row for there and skip
-    making it."""
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    if cache.enabled and cache.client:
-        try:
-            await cache.client.delete(thread_exists_key(conversation_thread_id))
-        except Exception:
-            logger.debug("Evicting a removed thread's existence failed", exc_info=True)
-
-
 _UNSET = object()
+
 
 # Archiving marks the latest attempt seen, in the same statement as the
 # archive flag. An archived row is absent from the feed snapshot, and below
@@ -683,7 +557,7 @@ _UNSET = object()
 # a live-LIKE latest attempt (in_progress/interrupted, filtered out below)
 # simply leaves the cursor alone: on unarchive its unseen dot legitimately
 # reflects work that settled while archived.
-_ARCHIVE_SEEN_STAMP = f"""last_seen_run_seq = GREATEST(
+ARCHIVE_SEEN_STAMP = f"""last_seen_run_seq = GREATEST(
         last_seen_run_seq,
         (SELECT la.run_seq
          FROM (
@@ -716,9 +590,10 @@ async def update_thread_fields(
     Only title bumps ``updated_at``: pin, archive, model, the subagent
     switch and the thread's tuning must not reorder the recency sort (same reasoning as
     ``stamp_thread_seen``). Archiving also
-    advances the seen cursor in the SAME statement (see ``_ARCHIVE_SEEN_STAMP``).
-    Returns the updated row, or None when the thread doesn't exist / nothing
-    to set.
+    advances the seen cursor in the SAME statement (see ``ARCHIVE_SEEN_STAMP``).
+    Returns the updated row with its current ``handle``, or None when the
+    thread doesn't exist / nothing to set. The route refuses a title or an
+    archive for a bot's conversation before it calls this.
     """
     sets: List[str] = []
     params: List[Any] = []
@@ -732,7 +607,7 @@ async def update_thread_fields(
     if archived is not _UNSET:
         if archived:
             sets.append("archived_at = NOW()")
-            sets.append(_ARCHIVE_SEEN_STAMP)
+            sets.append(ARCHIVE_SEEN_STAMP)
             params.append(conversation_thread_id)
         else:
             sets.append("archived_at = NULL")
@@ -760,7 +635,8 @@ async def update_thread_fields(
                     UPDATE conversation_threads
                     SET {", ".join(sets)}
                     WHERE conversation_thread_id = %s
-                    RETURNING {_sql._THREAD_COLUMNS}, last_seen_run_seq
+                    RETURNING {_sql._THREAD_COLUMNS}, last_seen_run_seq,
+                              {_sql.current_handle("conversation_threads")} AS handle
                 """,
                     (*params, conversation_thread_id),
                 )

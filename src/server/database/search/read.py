@@ -110,6 +110,12 @@ class ThreadMatch:
     is_pinned: bool
     #: Whether the thread has a title of its own, not its first message.
     has_title: bool
+    #: The thread's current handle, None for none yet.
+    handle: str | None
+    #: The bot the thread belongs to, and as what (``models.bot.bot_fields``
+    #: reads the two).
+    bot_id: str | None = None
+    bot_role: str | None = None
 
     @property
     def key(self) -> tuple[datetime, str]:
@@ -124,11 +130,27 @@ async def search_threads(
     workspace_id: str | None = None,
     after: Sequence[Any] | None = None,
     shared: Sequence[str] = (),
+    handle_start: str | None = None,
 ) -> list[ThreadMatch]:
     """The user's threads whose shown title holds every term, most recently
-    updated first. ``BadKey`` for an ``after`` that is no thread's key."""
+    updated first. ``BadKey`` for an ``after`` that is no thread's key.
+
+    With ``handle_start`` (lower case, a handle's characters only), also those
+    whose handle starts with it, or is it whole: a placeholder
+    (``thread-4821``) only whole, current or since replaced. Asked of each
+    thread the caller's own filter keeps, by the thread's handles alone."""
     match = Terms(terms)
     params: dict[str, Any] = {**match.params, "limit": limit}
+    title_match = match.on("COALESCE(NULLIF(t.title, ''), first_query.content)")
+    if handle_start:
+        params["handle_start"] = handle_start
+        params["handle_like"] = f"{handle_start}%"
+        title_match = f"""({title_match} OR EXISTS (
+            SELECT 1 FROM thread_handles th
+            WHERE th.thread_id = t.conversation_thread_id
+              AND th.handle LIKE %(handle_like)s
+              AND (th.handle = %(handle_start)s
+                   OR (th.is_current AND NOT th.placeholder))))"""
     owned = _owned(params, user_id, workspace_id, shared=shared)
     keyset = _THREAD_PAGE.after(after, params)
     # ``TITLE_OR_FIRST_QUERY``, its first message read once, for the match
@@ -141,12 +163,15 @@ async def search_threads(
                COALESCE(NULLIF(t.title, ''), first_query.content, '') AS title,
                {_AUTOMATION_NAME} AS automation_name,
                {_THREAD_RECENCY} AS updated_at,
-               t.is_pinned, NULLIF(t.title, '') IS NOT NULL AS has_title
+               t.is_pinned, NULLIF(t.title, '') IS NOT NULL AS has_title,
+               h.handle,
+               t.bot_id::text AS bot_id, t.bot_role
         FROM conversation_threads t
         JOIN workspaces w ON w.workspace_id = t.workspace_id
         LEFT JOIN LATERAL ({_sql.first_query(untitled_only=True)}) first_query ON TRUE
+        {_sql.CURRENT_HANDLE_JOIN}
         WHERE {owned}
-          AND {match.on("COALESCE(NULLIF(t.title, ''), first_query.content)")}
+          AND {title_match}
           {keyset}
         ORDER BY {_THREAD_PAGE.order_by}
         LIMIT %(limit)s
@@ -176,6 +201,9 @@ class TurnMatch:
     is_pinned: bool
     #: Whether the turn's thread has a title of its own, not its first message.
     has_title: bool
+    #: The turn's thread's bot, as on ``ThreadMatch``.
+    bot_id: str | None = None
+    bot_role: str | None = None
 
     @property
     def key(self) -> tuple[datetime, str, int]:
@@ -258,7 +286,8 @@ async def search_turns(
                t.workspace_id::text AS workspace_id, w.name AS workspace_name,
                p.turn_index, p.turn_at, p.in_user,
                CASE WHEN p.in_user THEN s.user_text ELSE s.answer_text END AS text,
-               t.is_pinned, NULLIF(t.title, '') IS NOT NULL AS has_title
+               t.is_pinned, NULLIF(t.title, '') IS NOT NULL AS has_title,
+               t.bot_id::text AS bot_id, t.bot_role
         FROM page p
         JOIN thread_search_turns s
           ON s.conversation_thread_id = p.conversation_thread_id

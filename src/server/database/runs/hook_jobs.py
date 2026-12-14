@@ -12,7 +12,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, NotRequired, Optional, TypedDict
 
 from src.config import env
-from src.server.contracts.status import is_restart_interrupted, to_public
+from src.server.contracts.status import (
+    POSTED_NOTHING_META,
+    is_restart_interrupted,
+    to_public,
+)
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
 
 
@@ -206,6 +210,13 @@ def is_unchanged_quiet(meta: Mapping[str, Any]) -> bool:
     was. A check that changed the plan is shown like any turn."""
     quiet = meta.get(WAKEUP_QUIET_META)
     return isinstance(quiet, dict) and quiet.get("changed") is False
+
+
+def is_news_to_nobody(meta: Mapping[str, Any]) -> bool:
+    """Whether a completed run leaves the thread as seen as it was and owes
+    no notice: a quiet check that changed nothing, or a turn the server
+    posted in a bot's conversation that posted nothing (``POSTED_NOTHING_META``)."""
+    return is_unchanged_quiet(meta) or meta.get(POSTED_NOTHING_META) is True
 
 
 def build_finalize_jobs(
