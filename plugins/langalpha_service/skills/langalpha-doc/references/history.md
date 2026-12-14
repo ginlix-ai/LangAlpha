@@ -18,7 +18,7 @@ Each thread's transcript sits in the workspace the thread belongs to:
 
 `<thread>` is the first 8 characters of the thread id. A task id is 6 characters and can start with `-`, which a command reads as an option even when quoted, so use the task's full path, never the bare id.
 
-`../.agents/threads.jsonl` lists every thread on this computer, sibling workspaces included, newest first. Each line has `thread_id`, `title`, `workspace` (its display name, not its folder), `workspace_id`, `created_at`, `updated_at` and `transcript`, the thread's transcript folder as an absolute path, or `null` when none is saved yet (a thread whose first turn has not completed), so there is nothing to search.
+`../.agents/threads.jsonl` lists every thread on this computer, sibling workspaces included, newest first. Each line has `thread_id`, `handle` (what tools and `la` take in place of the id, where the thread has one), `title`, `workspace` (its display name, not its folder), `workspace_id`, `created_at`, `updated_at` and `transcript`, the thread's transcript folder as an absolute path, or `null` when none is saved yet (a thread whose first turn has not completed), so there is nothing to search.
 
 ## Event lines
 

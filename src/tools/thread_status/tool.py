@@ -19,7 +19,6 @@ import asyncio
 import inspect
 import logging
 import re
-import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -35,8 +34,10 @@ from harness.core.paths import SandboxLayout
 from src.server.database import automation
 from src.server.database.runs import command_runs, subagent_runs
 from src.server.database.wakeups import read as wakeups_db
+from src.server.services import thread_handles
 from src.server.services.commands import control
 from src.server.services.report_back.handoff import status as handoff_status
+from src.server.utils.pg_sanitize import normalize_uuid
 from src.tools.thread_status import listing
 from src.tools.thread_status.listing import (
     RECENT,
@@ -63,7 +64,7 @@ Use it before waiting on, restarting, or answering a question about work already
 Args:
     type: Only this type: command (Bash and ExecuteCode), task, wakeup, automation or analyst.
     status: Only this status: running, pending (set to report back later), completed, failed or stopped.
-    id: One item's id as the listing shows it (bg-…, Task-…, w_…, or an automation's file name), for its detail.
+    id: One item's id as the listing shows it (bg-…, Task-…, w_…, an analyst's thread handle, or an automation's file name), for its detail.
     stop: A background command's id to stop it. A stopped command does not report back.
 
 Omit type, status and id for the full view.
@@ -478,24 +479,33 @@ class _Analysts:
     r: _Reader
     type: ClassVar[ItemType] = "analyst"
 
+    async def _owed(self) -> list[handoff_status.OwedThread]:
+        return await handoff_status.read_owed_analysts(self.r.thread_id, self.r.user_id)
+
     async def items(self) -> list[Item]:
-        owed = await handoff_status.read_owed_analysts(self.r.thread_id, self.r.user_id)
-        return [listing.analyst_item(label, self.r.now) for label in owed]
+        return [listing.analyst_item(label, self.r.now) for label in await self._owed()]
 
     def claims(self, item_id: str) -> bool:
-        try:
-            uuid.UUID(item_id)
-        except ValueError:
-            return False
-        return True
+        return self.owns(item_id) or thread_handles.is_handle(item_id)
 
     def owns(self, item_id: str) -> bool:
-        return self.claims(item_id)
+        # A handle may as well be an automation file's name.
+        return normalize_uuid(item_id) is not None
 
     async def find(self, item_id: str) -> Shown | None:
-        owed = await handoff_status.read_owed_analysts(self.r.thread_id, self.r.user_id)
-        wanted = item_id.lower()
-        label = next((a for a in owed if str(a.get("thread_id")).lower() == wanted), None)
+        # A handle, a placeholder since replaced among them, names its thread
+        # as ``resolve`` reads it; the analyst is then found by that id.
+        wanted = (
+            await thread_handles.thread_id_of(self.r.user_id, item_id)
+            if self.r.user_id
+            else normalize_uuid(item_id.strip())
+        )
+        if wanted is None:
+            return None
+        label = next(
+            (a for a in await self._owed() if normalize_uuid(a.get("thread_id")) == wanted),
+            None,
+        )
         return None if label is None else Shown(listing.analyst_detail(label), "running")
 
 

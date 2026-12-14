@@ -19,7 +19,7 @@ from harness.agent.middleware.runtime_context.epoch import MACHINE_PHRASES
 from src.server.database.automation_executions import list_settled_since
 from src.server.database.conversation.threads_read import get_recent_threads_for_user
 from src.server.database.workspace import get_workspaces_for_user
-from src.server.services import user_data_parts
+from src.server.services import thread_handles, user_data_parts
 from src.server.contracts.thread_lifecycle import project_lifecycle
 from src.tools.secretary.utils import ComputerPlacement, PlacedComputer
 from src.server.contracts.wakeup_clock import Zone, user_zone_of, zone_name
@@ -117,11 +117,13 @@ async def read_activity(
             ),
             timeout=_READ_TIMEOUT_S,
         )
+        handles = await _handles(threads, runs)
         return render_activity(
             workspaces=workspaces,
             workspace_total=total,
             threads=threads,
             runs=runs,
+            handles=handles,
             sections=sections,
             home_id=home_id,
             placement=ComputerPlacement.from_rows(computers),
@@ -131,6 +133,20 @@ async def read_activity(
     except Exception:  # noqa: BLE001 - context is never worth failing a turn for
         logger.warning("[activity] read or render failed", exc_info=True)
         return None
+
+
+async def _handles(threads: list[dict[str, Any]], runs: list[dict[str, Any]]) -> dict[str, str]:
+    """The handles of the threads the block lists: a recent thread's from
+    its row, an automation run's thread's read here."""
+    found = {str(t["conversation_thread_id"]): t["handle"] for t in threads if t.get("handle")}
+    run_ids = [r["conversation_thread_id"] for r in runs if r.get("conversation_thread_id")]
+    return found | (await thread_handles.handles(run_ids) if run_ids else {})
+
+
+def _thread_ref(thread_id: Any, handles: Mapping[str, str]) -> str:
+    """A thread as the block shows it: by its handle, else its id."""
+    handle = handles.get(str(thread_id))
+    return f"thread `{handle}`" if handle else f"thread_id `{thread_id}`"
 
 
 def render_activity(
@@ -144,6 +160,7 @@ def render_activity(
     today: date,
     placement: ComputerPlacement = ComputerPlacement(),
     sections: Sequence[str] = (),
+    handles: Mapping[str, str] | None = None,
 ) -> str:
     """The block's text: byte-identical for equal rows, and empty for none.
 
@@ -151,8 +168,10 @@ def render_activity(
     something happened rather than when the clock did. A workspace names its
     folder and its computer as ``placement`` has them, so with none it names
     neither. ``sections`` are the running packs' own, in pack order, each
-    left out when empty.
+    left out when empty. ``handles`` are the threads' handles, which show
+    them where they have one.
     """
+    handles = handles or {}
     parts: list[str] = []
     if placement.computers:
         parts.append(_computers_section(placement.computers.values()))
@@ -174,7 +193,7 @@ def render_activity(
             "\n".join(
                 [
                     "Recent threads, this one aside:",
-                    *(_thread_line(thread, home_id, zone) for thread in threads),
+                    *(_thread_line(thread, home_id, zone, handles) for thread in threads),
                 ]
             )
         )
@@ -183,7 +202,7 @@ def render_activity(
             "\n".join(
                 [
                     f"Automation runs today, {today.isoformat()} ({zone_name(zone)}):",
-                    *(_run_line(run, zone) for run in runs),
+                    *(_run_line(run, zone, handles) for run in runs),
                 ]
             )
         )
@@ -250,7 +269,9 @@ def _workspace_line(
     return f"- {name}{f': {described}' if described else ''} ({', '.join(facts)})"
 
 
-def _thread_line(thread: dict[str, Any], home_id: str, zone: Zone) -> str:
+def _thread_line(
+    thread: dict[str, Any], home_id: str, zone: Zone, handles: Mapping[str, str]
+) -> str:
     where = (
         "Home"
         if str(thread["workspace_id"]) == home_id
@@ -261,11 +282,11 @@ def _thread_line(thread: dict[str, Any], home_id: str, zone: Zone) -> str:
     return (
         f'- "{title}" in {where}: {status}, '
         f"{_date(thread['updated_at'], zone)} "
-        f"(thread_id `{thread['conversation_thread_id']}`)"
+        f"({_thread_ref(thread['conversation_thread_id'], handles)})"
     )
 
 
-def _run_line(run: dict[str, Any], zone: Zone) -> str:
+def _run_line(run: dict[str, Any], zone: Zone, handles: Mapping[str, str]) -> str:
     name = one_line(run.get("automation_name"), _TITLE_CHARS) or "Untitled"
     status = str(run["status"])
     said = (
@@ -279,7 +300,7 @@ def _run_line(run: dict[str, Any], zone: Zone) -> str:
         f"{_RUN_STATUS.get(status, status)}{f': {said}' if said else ''}"
     )
     thread = run.get("conversation_thread_id")
-    return f"{line} (thread_id `{thread}`)" if thread else line
+    return f"{line} ({_thread_ref(thread, handles)})" if thread else line
 
 
 def _date(value: datetime, zone: Zone) -> str:

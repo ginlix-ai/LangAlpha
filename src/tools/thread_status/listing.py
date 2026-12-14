@@ -423,10 +423,16 @@ def automation_detail(row: Mapping[str, Any], now: datetime, automations_dir: st
 # -- Analysts -------------------------------------------------------------------
 
 
+def _analyst_id(label: Mapping[str, Any]) -> str:
+    """An analyst as ThreadStatus names it: its thread's handle where it has
+    one, else the thread id."""
+    return str(label.get("handle") or label.get("thread_id"))
+
+
 def analyst_item(label: Mapping[str, Any], now: datetime) -> Item:
     handed = label.get("handed_at")
     return Item(
-        id=str(label.get("thread_id")),
+        id=_analyst_id(label),
         type="analyst",
         status="running",
         text=_parts(_one_line(label.get("workspace_name")), _one_line(label.get("title")), "working"),
@@ -438,7 +444,7 @@ def analyst_item(label: Mapping[str, Any], now: datetime) -> Item:
 def analyst_detail(label: Mapping[str, Any]) -> str:
     return "\n".join(
         [
-            f"{label.get('thread_id')}  analyst · "
+            f"{_analyst_id(label)}  analyst · "
             + _parts(_one_line(label.get("workspace_name")), _one_line(label.get("title"))),
             "Status: working",
         ]

@@ -19,7 +19,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
-from src.tools.agent_messages.target import parse_thread_target
+from src.tools.agent_messages.target import thread_ref
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ _REST = """\
 An idle conversation starts a turn to read the message, so send only what is worth that turn.
 
 Args:
-    to: The conversation's thread id (`../.agents/threads.jsonl` lists them), or a link to it.
+    to: The conversation's handle or thread id (`../.agents/threads.jsonl` lists both), or a link to it.
     message: What to say, complete on its own: the reader starts without this conversation.
 
 Returns:
@@ -58,12 +58,12 @@ DESCRIPTIONS = {
 #: What the model reads back, by the server's refusal.
 _SENT = "Sent to thread {to}."
 _NOT_SENT = {
-    "not_found": "Not sent: no conversation has the id {to}; ../.agents/threads.jsonl lists them.",
+    "not_found": "Not sent: no conversation has the thread id {to}; ../.agents/threads.jsonl lists them.",
     "self": "Not sent: {to} is this conversation.",
     "other_computer": "Not sent: that conversation is on another computer, which messages do not reach.",
     "analyst_thread": "Not sent: that is an analyst's conversation. Use delegate_to_analyst to give it work.",
     "archived": "Not sent: that conversation is archived or deleted.",
-    "bad_target": 'Not sent: "to" is neither a thread id nor a link to a conversation.',
+    "bad_target": 'Not sent: "to" is not a handle, a thread id or a link to a conversation.',
     "loop_limit": (
         "Not sent: these two conversations have exchanged {n} messages since the user "
         "last wrote in either, the most allowed. Leave the rest to the user."
@@ -116,6 +116,19 @@ def result_line(refusal: str | None, to: str | None) -> str:
     return _NOT_SENT[refusal].format(to=to, n=PAIR_LIMIT)
 
 
+def _artifact(result: Any) -> dict[str, Any]:
+    """What the app reads of a send (``agent_messages.SendResult``)."""
+    return {
+        "thread_id": result.thread_id,
+        "status": "sent" if result.sent else "not_sent",
+        "reason": result.refusal,
+        "message_id": result.message_id,
+        "title": result.title,
+        "workspace_name": result.workspace_name,
+        "home": result.home,
+    }
+
+
 def build_message_agent_tool(role: str) -> BaseTool:
     """The tool for a main agent of ``role``, which picks its description and
     the reach the server checks."""
@@ -127,16 +140,31 @@ def build_message_agent_tool(role: str) -> BaseTool:
         config: RunnableConfig,
         state: Optional[dict] = None,
     ) -> tuple[str, dict[str, Any]]:
-        from src.server.services import agent_messages
+        from src.server.services import agent_messages, thread_handles
         from src.server.services.turn_origin import CONFIG_KEY
+        from src.server.utils.pg_sanitize import normalize_uuid
 
         configurable = (config or {}).get("configurable") or {}
         user_id = configurable.get("user_id")
         sender = configurable.get("thread_id")
         run_id = configurable.get("run_id")
-        target = parse_thread_target(to)
+        ref = thread_ref(to)
         made_by = calling_message_id((state or {}).get("messages"), tool_call_id)
         message_id = message_id_for(made_by, run_id, tool_call_id) or str(uuid.uuid4())
+        # A thread id names itself; a handle, bare or as the link the agent
+        # writes for a thread, is resolved, and shown as it resolved.
+        target, handle = normalize_uuid(ref), None
+
+        def unknown_handle() -> tuple[str, dict[str, Any]]:
+            refused = agent_messages.SendResult(None, "not_found")
+            why = thread_handles.unknown(ref)
+            return f"Not sent: {why[:1].lower()}{why[1:]}", _artifact(refused)
+
+        if target is None and ref is not None and user_id:
+            found = await thread_handles.resolve(str(user_id), ref)
+            if found is None:
+                return unknown_handle()
+            target, handle = found.thread_id, found.handle
         if not user_id or not sender:
             result = agent_messages.SendResult(target, "failed")
         else:
@@ -156,16 +184,16 @@ def build_message_agent_tool(role: str) -> BaseTool:
                     f"[AGENT_MESSAGE] Sending from {sender} to {to!r} failed", exc_info=True
                 )
                 result = agent_messages.SendResult(target, "failed")
-        artifact = {
-            "thread_id": result.thread_id,
-            "status": "sent" if result.sent else "not_sent",
-            "reason": result.refusal,
-            "message_id": result.message_id,
-            "title": result.title,
-            "workspace_name": result.workspace_name,
-            "home": result.home,
-        }
-        return result_line(result.refusal, result.thread_id), artifact
+        if handle is not None and result.refusal == "not_found":
+            # A handle resolves across the shared workspaces the user reaches;
+            # one the send cannot find reads as one that names nothing, so
+            # neither its existence nor its thread id is given away.
+            return unknown_handle()
+        shown = result.thread_id
+        if result.refusal in (None, "self") and result.thread_id:
+            # Shown to the agent as every thread is, by its handle.
+            shown = handle or await thread_handles.shown_one(result.thread_id)
+        return result_line(result.refusal, shown), _artifact(result)
 
     return StructuredTool.from_function(
         coroutine=message_agent,

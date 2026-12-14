@@ -1,8 +1,11 @@
-"""Reading ``message_agent``'s ``to``: a thread id, or a link to the thread.
+"""Reading ``message_agent``'s ``to``: a thread id or handle, or a link to the
+thread.
 
 The app's "Copy link" gives ``https://<host>/chat/t/<thread id>``, and the
-agent links a thread as ``[title](/chat/t/<thread id>)``, so any text holding
-``/chat/t/<uuid>`` names that thread, whatever comes before or after it.
+agent links a thread as ``[title](/chat/t/<handle or thread id>)``, so any
+text holding ``/chat/t/<uuid>`` names that thread, whatever comes before or
+after it, and one holding ``/chat/t/<handle>`` names the thread of that
+handle, which the caller resolves.
 """
 
 from __future__ import annotations
@@ -10,18 +13,29 @@ from __future__ import annotations
 import re
 import uuid
 
+from src.server.services.thread_handles import is_handle
+
 _UUID = r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}"
-_LINK = re.compile(rf"/chat/t/({_UUID})(?![0-9a-fA-F-])")
+# A link's thread: an id, which no hex digit or hyphen may follow, else the
+# words a handle is spelled in.
+_LINK = re.compile(rf"/chat/t/(?:({_UUID})(?![0-9a-fA-F-])|([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*))")
 
 
-def parse_thread_target(to: str) -> str | None:
-    """The thread id ``to`` names, canonical, or None when it names none."""
-    text = (to or "").strip().strip("<>").strip()
+def thread_ref(to: str | None) -> str | None:
+    """The thread ``to`` names: its id, canonical, where ``to`` is one or a
+    link anywhere in it holds one; else the handle ``to`` is, or the first
+    link holds, as written. None when it names neither."""
+    to = to or ""
+    text = to.strip().strip("<>").strip()
     if not text:
         return None
-    found = _LINK.search(text)
-    candidate = found.group(1) if found else text
+    links = list(_LINK.finditer(text))
+    linked_id = next((link.group(1) for link in links if link.group(1)), None)
     try:
-        return str(uuid.UUID(candidate))
+        return str(uuid.UUID(linked_id or text))
     except ValueError:
-        return None
+        pass
+    if is_handle(to):
+        return to.strip()
+    linked = links[0].group(2) if links else None
+    return linked if linked and is_handle(linked) else None

@@ -1,4 +1,5 @@
-"""What the hand-off tool answers with, and the checks it runs before acting.
+"""What the hand-off tool answers with, and the approval it asks for before
+acting.
 
 Every answer is a ``Command`` carrying one ``ToolMessage``, and a hand-off
 pauses on ``interrupt()`` for the user's approval, the same pattern the
@@ -6,7 +7,6 @@ onboarding tools use.
 """
 
 import json
-import logging
 from typing import Any
 
 from langchain_core.messages import ToolMessage
@@ -17,8 +17,6 @@ try:
 except ImportError:
     from langchain_core.tools import InjectedToolCallId
 
-logger = logging.getLogger(__name__)
-
 __all__ = [
     "HANDOFF_INTERRUPT_TYPE",
     "HANDOFF_TOOL_NAME",
@@ -27,7 +25,6 @@ __all__ = [
     "error_command",
     "hitl_confirm",
     "success_command",
-    "verify_thread_owner",
 ]
 
 #: The one Chief of Staff tool left, and the one that puts a card to the user.
@@ -114,19 +111,3 @@ def error_command(error: str, tool_call_id: str, **fields: Any) -> Command:
     )
 
 
-async def verify_thread_owner(
-    thread_id: str, user_id: str, tool_call_id: str
-) -> Command | None:
-    """Return error Command if user doesn't own thread, else None."""
-    from src.server.database.conversation.threads_read import get_thread_owner_id
-
-    try:
-        owner_id = await get_thread_owner_id(thread_id)
-        if owner_id != user_id:
-            return error_command(
-                "thread not found or not owned by user", tool_call_id
-            )
-    except Exception as e:
-        logger.error(f"Failed to verify thread ownership: {e}")
-        return error_command("thread not found", tool_call_id)
-    return None
