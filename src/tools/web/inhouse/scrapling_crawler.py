@@ -29,7 +29,7 @@ import logging
 from typing import Literal, Optional
 
 from mcp_servers._browser import PageTooLarge, fetch_fast, fetch_with_session, make_session
-from mcp_servers._extract import to_markdown
+from mcp_servers._extract import extract_markdown
 from src.utils.egress_guard import (
     EgressBlockedError,
     EgressResolutionError,
@@ -79,9 +79,16 @@ def _log_close_failure(exc: BaseException, post_cancel: bool) -> None:
         logger.warning(f"Browser session close failed (init will reap if present): {exc}")
 
 
+_MAX_FULL_PAGE_CHARS = 400_000
+
+
 def _html_to_markdown(html: str) -> str:
-    """Shared extraction with this module's logger wired to its decision trace."""
-    return to_markdown(html, trace=logger.debug)
+    """Bound noisy fallback pages before they reach the direct tool."""
+    page = extract_markdown(html, trace=logger.debug)
+    if page.full_page and len(page.text) > _MAX_FULL_PAGE_CHARS:
+        logger.debug("Truncating full-page fallback of %d characters", len(page.text))
+        return page.text[:_MAX_FULL_PAGE_CHARS] + "\n\n[... truncated: page exceeded ~100K tokens ...]"
+    return page.text
 
 
 def _needs_browser(html_body: str, status: int) -> bool:

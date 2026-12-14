@@ -460,3 +460,60 @@ async def test_tools_charge_teardown_to_the_call_budget(monkeypatch):
         after = _time.monotonic()
         deadline = seen["close_deadline"]
         assert before + srv._CALL_BUDGET_S <= deadline <= after + srv._CALL_BUDGET_S
+
+
+@pytest.mark.parametrize("mode", ["markdown", "html", "text"])
+def test_large_table_reports_original_length(monkeypatch, mode):
+    from .conftest import sandbox_tools
+    from pathlib import Path
+    from mcp_servers import _extract
+
+    template = Path(__file__).with_name("fixtures").joinpath("table.html").read_text()
+    row = "<tr><td>1</td><td>Annual revenue</td></tr>"
+    html = template.replace(row, "\n".join(
+        row.replace(">1<", f">{i}<").replace("Annual revenue", "Revenue " * 105)
+        for i in range(1, 504)
+    ))
+
+    async def fetch(*args, **kwargs):
+        return html, 200
+
+    monkeypatch.setattr(srv, "_fetch_html", fetch)
+    monkeypatch.setattr(_extract, "_try_trafilatura", lambda *_: None)
+    monkeypatch.setattr(srv, "to_text", _extract._plain_text)
+    if mode == "markdown":
+        expected = _extract._try_full_page(html, lambda _: None)
+    else:
+        expected = html if mode == "html" else srv.to_text(html)
+    assert len(expected) > 400_000
+    url = "https://example.com/table"
+    tools = sandbox_tools(srv.mcp)
+    single = tools.scrape_page(url, extraction=mode)
+    bulk = tools.scrape_pages([url], extraction=mode)
+    assert single == bulk["results"][0]
+    assert single["truncated"] and single["full_length"] == len(expected)
+    note, prefix = single["content"].split("\n", 1)
+    assert "truncated" in note and str(len(expected)) in note
+    assert prefix == expected[:400_000]
+    assert "same" in note and "extraction" in note
+    tail = tools.scrape_page(url, extraction=mode, offset=single["next_offset"])
+    assert "truncated" not in tail and prefix + tail["content"] == expected
+
+
+@pytest.mark.asyncio
+async def test_bulk_multibyte_excerpts_fit_the_mcp_reply(monkeypatch):
+    from mcp.client import Client
+
+    html = "日" * 400_000
+
+    async def fetch(*args, **kwargs):
+        return html, 200
+
+    monkeypatch.setattr(srv, "_fetch_html", fetch)
+    urls = ["https://example.com/table"] * 10
+    async with Client(srv.mcp) as client:
+        result = await client.call_tool("scrape_pages", {"urls": urls, "extraction": "html"})
+    assert len(result.model_dump_json().encode()) < 16 * 1024 * 1024
+    for page in result.structured_content["results"]:
+        assert page["truncated"] and page["full_length"] == len(html)
+        assert page["content"].split("\n", 1)[1] == html[:page["next_offset"]]

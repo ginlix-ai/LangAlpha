@@ -95,3 +95,37 @@ def frozen_clock(at: datetime):
             return at.astimezone(tz) if tz else at
 
     return patch("data_client.normalize.datetime", _Frozen)
+
+
+def sandbox_tools(server):
+    """Run generated sync wrappers through the in-memory MCP SDK and sandbox decoder."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from mcp.client import Client
+    from harness.core.mcp_schema import MCPToolInfo
+    from harness.core.sandbox import mcp_client_runtime as runtime
+    from harness.core.tool_generator import ToolFunctionGenerator
+
+    async def discover():
+        async with Client(server) as client:
+            return (await client.list_tools()).tools
+
+    async def call(name, args):
+        async with Client(server) as client:
+            result = await client.call_tool(name, args)
+            assert not result.is_error, result.content
+            return result.model_dump_json(by_alias=True, exclude_none=True)
+
+    def dispatch(server_name, name, args):
+        payload = asyncio.run(call(name, args))
+        wire = '{"jsonrpc":"2.0","id":1,"result":' + payload + '}\n'
+        assert len(wire.encode()) <= runtime._REPLY_MAX_BYTES
+        return runtime._settle_reply(json.loads(wire), server_name, name, args)
+
+    tools = [MCPToolInfo(t.name, t.description, t.input_schema, "test") for t in asyncio.run(discover())]
+    namespace = {}
+    exec(ToolFunctionGenerator().generate_tool_module("test", tools), namespace)
+    namespace["_call_mcp_tool"] = dispatch
+    return SimpleNamespace(**{t.name: namespace[t.name] for t in tools})
