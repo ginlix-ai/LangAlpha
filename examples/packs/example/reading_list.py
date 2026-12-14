@@ -62,6 +62,16 @@ class ReadingItem:
     added_at: str
 
 
+@dataclass(frozen=True)
+class AddedIn:
+    """The turn a page was put on the list in, which only the server knows
+    (``pack._turn_inputs``). The tool keeps it with the row, so the page can
+    be traced back to the conversation that saved it."""
+
+    thread_id: str
+    turn_index: int
+
+
 def namespace(user_id: str) -> tuple[str, ...]:
     # The last label keeps one user's prefix from matching another's, since
     # the Postgres store matches a namespace as a string prefix.
@@ -96,8 +106,11 @@ def is_item_id(value: str) -> bool:
     return re.fullmatch(r"[0-9a-f]{32}", value) is not None
 
 
-async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
-    """Put a page on the list. Raises ``NotAddable`` for a page that is not
+async def add_item(
+    user_id: str, url: str, title: str, *, added_in: AddedIn | None = None
+) -> ReadingItem:
+    """Put a page on the list, with the turn it was added in where there is
+    one. Raises ``NotAddable`` for a page that is not
     an http or https address or has no title, and ``ListFull`` at ``LIMIT``.
 
     Two adds at once can each read the list one short of the limit and both
@@ -118,7 +131,9 @@ async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
         title=title,
         added_at=datetime.now(UTC).isoformat(),
     )
-    value = {k: v for k, v in asdict(item).items() if k != "id"}
+    value: dict[str, Any] = {k: v for k, v in asdict(item).items() if k != "id"}
+    if added_in is not None:
+        value["added_in"] = asdict(added_in)
     await _bounded(_store().aput(namespace(user_id), item.id, value))
     await publish_pack_event(user_id, PACK, CHANGED_EVENT, change="added", item_id=item.id)
     return item

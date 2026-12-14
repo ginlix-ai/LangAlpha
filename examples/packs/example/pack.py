@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from src.packs import HttpPart, Pack, ServerPart
+from src.packs import HttpPart, Pack, ServerPart, TurnIds
 from src.packs.example.agent import AGENT
 
 if TYPE_CHECKING:
@@ -55,6 +55,13 @@ def _command_outbox() -> Mapping[str, CommandOutboxTaker]:
     return {KIND: FoundPagesOutbox()}
 
 
+def _turn_inputs(ids: TurnIds) -> Any:
+    """The turn the tool records on an item it adds."""
+    from src.packs.example.reading_list import AddedIn
+
+    return AddedIn(thread_id=ids.thread_id, turn_index=ids.turn_index)
+
+
 def _caller_values() -> Mapping[str, CallerValue]:
     from src.packs.example.caller import TENANT_NAME
 
@@ -71,6 +78,7 @@ PACK = Pack(
         argument_sources=_argument_sources,
         audience_sources=_audience_sources,
         caller_values=_caller_values,
+        turn_inputs=_turn_inputs,
         # The pages a handed-off command's job found, for its report; the
         # agent part reads them back for a call that saw its job end.
         command_outbox=_command_outbox,

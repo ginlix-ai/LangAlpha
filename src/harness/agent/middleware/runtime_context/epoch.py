@@ -35,6 +35,7 @@ from harness.agent.middleware.runtime_context.harness_blocks import (
 from harness.agent.middleware.runtime_context.profile import (
     ProfileSnapshot,
     profile_diff_lines,
+    profile_return_lines,
 )
 from harness.agent.middleware.runtime_context.restate import (
     restate,
@@ -995,7 +996,9 @@ def _profile_row(
     if current_sha == frozen_sha:
         # Back to what the block already says. Still a row: it supersedes an
         # earlier "changed" notice that is now wrong.
-        text = "Every field is back to the value in <user_profile>."
+        seen = _seen_profile(epoch)
+        lines = profile_return_lines(seen, frozen) if seen is not None else []
+        text = "\n".join([*lines, "Every field is back to the value in <user_profile>."])
     else:
         text = "\n".join(profile_diff_lines(frozen, current))
     return DurableUpdate(

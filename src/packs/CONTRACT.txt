@@ -168,6 +168,7 @@ harness.agent.parts.ToolBuild: dataclass frozen
 harness.agent.parts.ToolBuild.computers: required field #7 ComputerReach | None
 harness.agent.parts.ToolBuild.feature_enabled: required field #1 FeatureEnabled
 harness.agent.parts.ToolBuild.filesystem_backend: required field #2 Any
+harness.agent.parts.ToolBuild.inputs: field #13 Any = None
 harness.agent.parts.ToolBuild.on_signed_url: required field #12 Any
 harness.agent.parts.ToolBuild.own_data: required field #4 bool
 harness.agent.parts.ToolBuild.role: required field #3 AgentRole

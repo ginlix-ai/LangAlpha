@@ -255,6 +255,26 @@ class ProfileSnapshot:
         return replace(self, user_profile=profile)
 
 
+def profile_return_lines(
+    seen: ProfileSnapshot, frozen: ProfileSnapshot
+) -> list[str]:
+    """The fields an earlier row moved that are back to the frozen block's
+    values, each stated again: a bare "back to the block" leaves the model
+    to find which of the block's lines an older row had overridden."""
+    before = seen.fields()
+    after = frozen.fields()
+    lines: list[str] = []
+    for label in sorted(before.keys() | after.keys()):
+        was, now = before.get(label), after.get(label)
+        if was == now:
+            continue
+        if now is None:
+            lines.append(f"{label}: no longer set, as in the frozen block")
+        else:
+            lines.append(f"{label}: {now} (as the frozen block says)")
+    return lines
+
+
 def profile_diff_lines(
     frozen: ProfileSnapshot, current: ProfileSnapshot
 ) -> list[str]:

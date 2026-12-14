@@ -21,12 +21,16 @@ _PROMPTS = Path(__file__).parent / "prompts"
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
+    from src.packs.example.reading_list import AddedIn
     from src.packs.example.tool import NAME, make_add_reading_item
 
+    # The pack's turn inputs: the turn the build is for, None where the build
+    # was handed none.
+    added_in = build.inputs if isinstance(build.inputs, AddedIn) else None
     return (
         ToolSet(
             name="example",
-            tools=(make_add_reading_item(build.user_id),),
+            tools=(make_add_reading_item(build.user_id, added_in),),
             free_of_computer=(NAME,),
         ),
     )

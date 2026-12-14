@@ -63,6 +63,7 @@ from harness.agent.middleware.runtime_context.state import STATE_BASELINE, state
 from harness.agent.middleware.runtime_context.surface import (
     BUILT_IN_SURFACES,
     Surface,
+    names_chat_app,
     parse_surface,
 )
 from harness.agent.middleware.runtime_context.templates import render_template
@@ -417,10 +418,14 @@ class TurnContextMiddleware(AgentMiddleware):
             # A built-in surface's paragraph, its own line or a caller's
             # rules for it, replaces a channel's without saying so, and the
             # channel's told the model to reply with send_message, so the
-            # paragraph says the earlier rules no longer apply.
+            # paragraph says the earlier rules no longer apply. A channel's is
+            # caller text on a chat app. Caller text on a built-in surface, on
+            # none or on an agent's (the `la` CLI) describes a chat langalpha
+            # draws, so a change of device or client restates it rather than
+            # takes it back.
             leaves_channel = (
                 standing is not None
-                and standing.digest is not None
+                and names_chat_app(standing.surface)
                 and surface.name in BUILT_IN_SURFACES
             )
             if key is None:
