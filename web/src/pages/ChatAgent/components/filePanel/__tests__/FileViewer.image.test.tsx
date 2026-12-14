@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { FileViewer, type FileViewerProps } from '../FileViewer';
 
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
@@ -24,6 +24,15 @@ const props = (path: string, text: string): FileViewerProps => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe('FileViewer images', () => {
+  it('shows the filename without its folder while the image is full screen', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test/png');
+    render(<FileViewer {...props('charts/per_regime.png', 'png')} />);
+    fireEvent.click(screen.getByAltText('per_regime.png'));
+    expect(screen.getByText('per_regime.png').title).toBe('per_regime.png');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('per_regime.png')).toBeNull();
+  });
+
   it('shows an SVG through a data: URL, never a blob: of the app\'s origin', () => {
     const mint = vi.spyOn(URL, 'createObjectURL');
     render(<FileViewer {...props('charts/evil.svg', SVG)} />);
