@@ -510,3 +510,39 @@ async def test_failed_repair_still_bounds_the_cached_answer(_intraday_night, mon
         assert result.cached and result.data == bars[:-1]
         assert result.watermark == bars[-2]["time"]
     repair.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("daily", [False, True], ids=["intraday", "daily"])
+@pytest.mark.parametrize("tier", ["delayed_15m", "realtime"])
+async def test_bounded_session_waits_for_its_feed_after_rollover(request, monkeypatch, daily, tier):
+    # Wednesday at 21:01 New York is already Thursday's session.
+    evening = dt.datetime(2026, 12, 9, 21, tzinfo=_US.tz)
+    monkeypatch.setattr(core, "_MON_NIGHT", evening + dt.timedelta(minutes=1))
+    if daily:
+        core._freeze_night(monkeypatch)
+        svc, cache = request.getfixturevalue("_daily_svc")
+        read = svc.get_stock_daily
+    else:
+        svc, cache = request.getfixturevalue("_intraday_night")
+        read = svc.get_stock_intraday
+
+    wednesday = "2026-12-09"
+    bars = [_bar(_US.trading_day_start_ms(day), 100) for day in (_MONDAY, wednesday)]
+    fetch = AsyncMock(return_value=core._fetch(bars, "langalpha-data", core._stated(tier=tier)))
+    monkeypatch.setattr(svc, "_fetch_chain", fetch)
+    early = await read("AAPL", to_date=wednesday)
+    assert early.data == bars and early.header["tier"] == tier
+    assert early.complete is (tier == "realtime")
+    assert not cache.store[early.cache_key]["complete"]
+
+    if not daily:
+        data, errors, stats = await svc.get_batch_stocks(["AAPL"], to_date=wednesday)
+        assert not errors and stats["cache_hits"] == 1 and data["AAPL"] == bars
+
+    older = await read("AAPL", to_date=_MONDAY)
+    assert older.data == bars[:1] and older.complete
+    monkeypatch.setattr(core, "_MON_NIGHT", evening + dt.timedelta(minutes=15))
+    settled = await read("AAPL", to_date=wednesday)
+    assert settled.cached and settled.complete and settled.data == bars
+    assert not cache.store[settled.cache_key]["complete"]

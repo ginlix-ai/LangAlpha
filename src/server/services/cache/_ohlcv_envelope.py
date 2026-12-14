@@ -319,14 +319,21 @@ def bars_in_window(
     if to_date and bars:
         # The next trade date can start this evening, before local midnight.
         tomorrow = date.fromisoformat(to_date[:10]) + timedelta(days=1)
-        stop = bisect_left(bars, clock.trading_day_start_ms(tomorrow.isoformat()), key=_bar_time)
+        end_ms = clock.trading_day_start_ms(tomorrow.isoformat())
+        stop = bisect_left(bars, end_ms, key=_bar_time)
+        # A live envelope can outlast this window. Only promote the window
+        # once its end has passed on the feed's delayed clock.
+        if not complete and start < stop:
+            now = datetime.now(timezone.utc)
+            complete = (
+                to_date[:10] < clock.current_trading_date(now)
+                and int(now.timestamp() * 1000) >= end_ms + _tier_delay_ms(header)
+            )
     data = bars[start:stop] if start or stop < len(bars) else bars
     tail = data if to_date else bars
     watermark = _bar_time(tail[-1]) if tail else 0
     if to_date:
-        # Earlier sessions are final even when the fetch ended exactly at
-        # the requested date. The current session keeps its settlement check.
-        complete = bool(data) and (complete or to_date[:10] < clock.current_trading_date())
+        complete = bool(data) and complete
         if header is not None:
             header = {**header, "watermark": watermark, "latest_trading_date": bar_trading_date(watermark, clock)}
     return BarWindow(data, watermark, complete, header, stop < len(bars))
@@ -733,7 +740,7 @@ def is_watermark_stale(
     expected_ms = clock.expected_latest_bar_ms(interval, now)
     if expected_ms <= 0:
         return False
-    tolerance_ms = interval_seconds(interval) * 2 * 1000 + _tier_delay_ms(envelope)
+    tolerance_ms = interval_seconds(interval) * 2 * 1000 + _tier_delay_ms(envelope.get("header"))
     return watermark_ms < expected_ms - tolerance_ms
 
 
@@ -744,10 +751,9 @@ def is_watermark_stale(
 _TIER_DELAY_MS: Dict[str, int] = {Tier.DELAYED_15M.value: 15 * 60 * 1000}
 
 
-def _tier_delay_ms(envelope: Dict[str, Any]) -> int:
-    """Watermark allowance (ms) for the envelope's declared feed tier."""
-    tier = (envelope.get("header") or {}).get("tier")
-    return _TIER_DELAY_MS.get(tier, 0)
+def _tier_delay_ms(header: Optional[Dict[str, Any]]) -> int:
+    """Publication delay in milliseconds for the declared feed tier."""
+    return _TIER_DELAY_MS.get((header or {}).get("tier"), 0)
 
 
 def _envelope_tier(envelope: Dict[str, Any]) -> Tier:
