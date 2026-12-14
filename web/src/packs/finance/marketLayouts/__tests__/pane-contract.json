@@ -1,0 +1,24 @@
+{
+  "valid": [
+    {"study":"price","symbol":"$symbol","ma":[3,200],"candle":"volume-profile","volumeOverlays":["session","profile","bubbles"]},
+    {"study":"breakout","symbol":"NVDA","period":20,"draw":"return []"},
+    {"study":"strength","symbol":"$symbol","benchmark":"XLK","period":10},
+    {"study":"index","symbol":"$symbol","benchmark":"SMH"},
+    {"study":"rsi","symbol":"$symbol","period":14},
+    {"study":"volume","symbol":"BRK.B","period":3},
+    {"study":"correlation","symbol":"$symbol","period":200,"benchmark":"SPY"},
+    {"study":"volatility","symbol":"$symbol","period":21},
+    {"study":"drawdown","symbol":"$symbol"}
+  ],
+  "invalid": [
+    {"study":"price","symbol":"$symbol","period":3},
+    {"study":"rsi","symbol":"$symbol","period":14,"candle":"standard"},
+    {"study":"index","symbol":"$symbol"},
+    {"study":"strength","symbol":"$symbol","benchmark":"SPY"},
+    {"study":"volume","symbol":"$symbol","period":201},
+    {"study":"drawdown","symbol":"$symbol","ma":[3]},
+    {"study":"correlation","symbol":"$symbol","benchmark":"SPY","period":2},
+    {"study":"price","symbol":"$symbol","volumeOverlays":["profile","profile"]},
+    {"study":"breakout","symbol":"NVDA","period":20,"ma":[20,20]}
+  ]
+}

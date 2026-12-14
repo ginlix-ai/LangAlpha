@@ -786,6 +786,22 @@ describe('MarketChatPanel', () => {
     ]));
   });
 
+  it('does not claim the single chart is visible while a layout is unavailable', () => {
+    renderPanel({ readLayout: () => null });
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    expect(h.handleSendMessage.mock.calls[0][1][0].instruction).toBeUndefined();
+  });
+
+  it('reads the current visible layout at send time', () => {
+    let through = '2026-01-10';
+    renderPanel({ readLayout: () => JSON.stringify({ through, benchmark: 'SMH' }) });
+    through = '2026-02-20';
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    const [skill] = h.handleSendMessage.mock.calls[0][1];
+    expect(skill.instruction).toContain('2026-02-20');
+    expect(skill.instruction).toContain('SMH');
+  });
+
   it('does not double-inject chart-annotation when typed explicitly', () => {
     renderPanel();
     const onSend = ci.props!.onSend as OnSend;

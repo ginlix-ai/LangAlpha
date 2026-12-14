@@ -153,11 +153,12 @@ async def test_the_check_warns_on_an_unknown_revision(notebook, declared, caplog
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version_tables", [{}, {"alembic_version_finance": ()}])
-async def test_the_check_runs_against_finance_as_it_is_on_disk(caplog, version_tables):
-    """Finance's 0001 adopts: a database built by ``alembic upgrade head``
-    alone holds its tables and no record, and one stepped down to base an
-    empty record; either starts with a warning."""
+@pytest.mark.parametrize(
+    "version_tables",
+    [{}, {"alembic_version_finance": ()}, {"alembic_version_finance": ("0001",)}],
+)
+async def test_the_check_runs_against_finance_as_it_is_on_disk(version_tables):
+    """0002 creates a new table, so adopting the original nine no longer suffices."""
     from src.packs import pack_tables
     from src.packs.migrate import pack_chains
 
@@ -165,12 +166,8 @@ async def test_the_check_runs_against_finance_as_it_is_on_disk(caplog, version_t
     if not chains:
         pytest.skip("finance keeps no chain on disk")
     cursor = _Cursor(version_tables, set(pack_tables()["finance"]))
-    with caplog.at_level(logging.WARNING, logger=pack_migrations.__name__):
+    with pytest.raises(PackMigrationsBehind, match="the pack 'finance' is behind"):
         await check_pack_migrations(_Pool(cursor), chains)
-    assert "the pack 'finance' has its tables and no revision in alembic_version_finance" in (
-        caplog.text
-    )
-    # Without its tables the same database is behind.
     with pytest.raises(PackMigrationsBehind, match="the pack 'finance' is behind"):
         await check_pack_migrations(_Pool(_Cursor(version_tables, set())), chains)
 
@@ -326,7 +323,8 @@ chains = pack_chains()
 assert chains, "no pack on disk keeps a chain"
 tables = {table for names in pack_tables().values() for table in names}
 asyncio.run(check_base_migration(_Pool(_Cursor({"alembic_version": (BASE_HEAD,)}, set()))))
-asyncio.run(check_pack_migrations(_Pool(_Cursor({}, tables)), chains))
+versions = {chain.version_table: (chain.files().order[-1],) for chain in chains}
+asyncio.run(check_pack_migrations(_Pool(_Cursor(versions, tables)), chains))
 print(sorted(name for name in ("alembic", "sqlalchemy") if name in sys.modules))
 """
     done = subprocess.run(

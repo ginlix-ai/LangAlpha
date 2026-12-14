@@ -90,8 +90,8 @@ def test_some_present_refuses_naming_both_lists(revision, monkeypatch):
     assert op.statements == []
 
 
-def test_the_tables_are_finances_nine(revision):
+def test_finance_table_ownership(revision):
     from src.packs import pack_tables
 
-    assert sorted(revision.TABLES) == sorted(pack_tables()["finance"])
+    assert set(revision.TABLES) | {"finance_market_layouts"} == set(pack_tables()["finance"])
     assert len(revision.TABLES) == 9

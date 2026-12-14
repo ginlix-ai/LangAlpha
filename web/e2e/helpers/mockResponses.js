@@ -5,6 +5,7 @@
 
 // All endpoints the app calls on page load, with minimal valid responses.
 export const defaultResponses = {
+  'GET /users/me/market-layouts': [],
   'GET /users/me': {
     user_id: 'local-dev-user',
     name: 'Test User',
