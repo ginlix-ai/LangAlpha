@@ -633,6 +633,7 @@ PACK = Pack(
         home_fold=_home_fold,
         # Created by its own chain, ``migrations/versions``.
         tables=(
+            "finance_market_layouts",
             "order_attempts",
             "watchlists",
             "watchlist_items",
