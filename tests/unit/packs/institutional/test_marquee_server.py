@@ -176,16 +176,16 @@ async def test_a_marquee_service_the_gateway_does_not_route_is_named(server):
     assert res["detail"] == "Goldman has not enabled MarketView Widgets for this app; request it on developer.gs.com"
 
 
-def test_keys_come_from_the_environment_then_from_the_persons_vault(server, monkeypatch, tmp_path):
-    """A computer made before the deployment set its keys never sees them in
-    its environment; the vault, rewritten in a running computer, still does."""
+def test_the_persons_own_keys_win_over_the_deployments(server, monkeypatch, tmp_path):
+    """On a deployment many people share, each reads Marquee under their own
+    entitlement; the deployment's keys serve only whoever brought none."""
     vault = tmp_path / ".vault_secrets.json"
     monkeypatch.setattr(server, "VAULT_FILE", vault)
     assert server._credentials() == ("id", "secret")
-    monkeypatch.delenv("GS_MARQUEE_CLIENT_ID")
-    monkeypatch.delenv("GS_MARQUEE_CLIENT_SECRET")
-    assert server._credentials() is None
     vault.write_text(json.dumps({"GS_MARQUEE_CLIENT_ID": "vid", "GS_MARQUEE_CLIENT_SECRET": "vsecret", "OTHER": "x"}))
     assert server._credentials() == ("vid", "vsecret")
     vault.write_text(json.dumps({"GS_MARQUEE_CLIENT_ID": "vid"}))
+    assert server._credentials() == ("id", "secret")
+    monkeypatch.delenv("GS_MARQUEE_CLIENT_ID")
+    monkeypatch.delenv("GS_MARQUEE_CLIENT_SECRET")
     assert server._credentials() is None

@@ -46,8 +46,14 @@ mcp:
    the deployment shares the application's entitlements.
 2. `.env`: `GS_MARQUEE_CLIENT_ID` and `GS_MARQUEE_CLIENT_SECRET`.
 
-The credentials reach the server through `mcp.json`'s `env`, as `FMP_API_KEY`
-reaches `price_data`, so code on a computer can read them. Where that matters:
+Each person can bring their own instead: the same two names in their vault
+(Settings → Vault) win over the deployment's, so on a deployment many people
+share, each reads Marquee under their own firm's entitlement. The vault also
+reaches a computer made before the deployment set its keys.
+
+The deployment's keys reach the server through `mcp.json`'s `env`, as
+`FMP_API_KEY` reaches `price_data`, so code on a computer can read them. Where
+that matters:
 - **Daytona or E2B:** declare them as a platform secret (`PlatformSecretDefinition`
   in `agent_config.yaml`) for `idfs.gs.com`. The server sends them as one Basic
   `Authorization` header, so the sandbox holds a placeholder that is swapped for
@@ -82,6 +88,35 @@ pass through as Goldman sends them until a live read shows their shape.
 Catalog and entitlement answers are cached for six hours per server process.
 Errors follow the contract: a dataset the app may not read is `auth_failed`,
 unset credentials `client_unavailable`.
+
+## Many people on one deployment
+
+The platform keeps every person's data, computers and vault apart; what a
+connector's licence allows is the operator's to match:
+
+- **Marquee** reads each person's own keys from their vault first. On a shared
+  deployment leave `GS_MARQUEE_CLIENT_ID`/`_SECRET` out of `.env`, so no one
+  reads under a firm's entitlement that isn't theirs.
+- **J.P. Morgan DataQuery and Bloomberg** sign in with the deployment's
+  credentials, which are a firm's licence. Offer them only to the people it
+  covers, with an `audience` (everyone else gets none of the server's tools,
+  prompt text or skills, and the relay refuses their calls):
+
+  ```yaml
+  # agent_config.<env>.yaml
+  mcp:
+    servers:
+      - name: jpm_dataquery
+        audience:
+          users: ["<user id>", "<user id>"]
+      - name: bloomberg
+        audience:
+          users: ["<the Terminal's user>"]
+  ```
+
+  A firm that wants its data and its licences kept wholly apart runs a
+  deployment of its own (`deploy/k8s/`), with its credentials in that
+  deployment's environment.
 
 ## J.P. Morgan DataQuery
 

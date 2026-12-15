@@ -121,15 +121,21 @@ def _from_vault() -> tuple[str, str] | None:
 
 
 def _credentials() -> tuple[str, str] | None:
-    """The deployment's keys when it set them, else the person's own from the
-    vault. Read at every sign-in, so a key added later is used without a
-    restart; a computer made before the deployment set its keys never sees
-    them in its environment, which is why the vault is asked too."""
+    """The person's own keys from the vault, else the deployment's.
+
+    The person's come first: on a deployment many people share, each reads
+    Marquee under their own firm's entitlement, and the deployment's keys
+    are only the default for whoever brought none. Read at every sign-in,
+    so a key added later is used without a restart.
+    """
+    own = _from_vault()
+    if own is not None:
+        return own
     pair = tuple(os.getenv(name, "").strip() for name in CREDENTIAL_NAMES)
     # An unset ${VAR} in mcp.json arrives spelled as itself.
     if all(pair) and not any(v.startswith("${") for v in pair):
         return pair  # type: ignore[return-value]
-    return _from_vault()
+    return None
 
 
 def _http() -> httpx.AsyncClient:
