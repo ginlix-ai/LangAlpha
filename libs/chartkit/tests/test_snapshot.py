@@ -289,6 +289,19 @@ def test_a_driver_started_for_a_failed_chromium_launch_is_stopped(monkeypatch):
     assert stopped == [True]
 
 
+def test_layout_snapshot_separates_one_tickers_intervals_and_profile_detail(monkeypatch):
+    from dataclasses import replace
+
+    job = replace(_job(), layout={"panes": [{}, {"timeframe": "1hour"}, {"timeframe": "15min"}]})
+    monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
+    path = "/api/v1/market-data/intraday/stocks/NVDA"
+    assert api(job, path.replace("intraday", "daily"), {}, [])[0] == 200
+    for interval in ("1hour", "15min", "1min", "5min", "1hour"):
+        assert api(job, path, {"interval": [interval]}, [])[0] == 200
+    assert {s.tf for s in job.sources.values()} == {"1day", "1hour", "15min", "1min", "5min"}
+    assert api(job, path, {"interval": ["30min"]}, [])[0] == 404
+
+
 def test_layout_snapshot_uses_the_requested_symbol_for_each_pane(monkeypatch):
     from dataclasses import replace
 

@@ -29,12 +29,13 @@ interface HeaderProps {
   wsDataLevel?: DataLevel;
   onSwitchSymbol?: (symbol: string, hit?: unknown) => void;
   chartFreshness?: Freshness | null;
+  barFeeds?: React.ComponentProps<typeof StockHeader>['barFeeds'];
   onOpenWatchlist?: () => void;
 }
 
 // The header prints a model the host derives; the tests build it from the
 // same inputs the host would, so each case still reads as raw quote data.
-function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, onOpenWatchlist }: HeaderProps): React.ReactElement {
+function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, barFeeds, onOpenWatchlist }: HeaderProps): React.ReactElement {
   const merged = { ...baseInputs, ...inputs };
   return (
     <StockHeader
@@ -46,6 +47,7 @@ function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, onOp
       wsDataLevel={wsDataLevel}
       onSwitchSymbol={onSwitchSymbol}
       chartFreshness={chartFreshness}
+      barFeeds={barFeeds}
       onOpenWatchlist={onOpenWatchlist}
     />
   );
@@ -129,19 +131,52 @@ describe('StockHeader measured freshness', () => {
     expect(screen.queryByText(/1440/)).not.toBeInTheDocument();
   });
 
-  it('a measured stale quote never reads Realtime', () => {
+  it.each([
+    [4000, 'Delayed 67 min'],
+    [7200, 'Stale'],
+  ] as const)('shows a measured lag of %i seconds as %s', (lag_s, label) => {
     render(
       <Header
         inputs={{
           marketPhase: 'open',
           snapshot: {
             symbol: 'AMD', price: 120, source: 'fmp', tier: 'realtime',
-            freshness: measured({ label: 'stale', lag_s: 4000, source: 'fmp' }),
+            freshness: measured({ label: 'stale', lag_s, source: 'fmp' }),
           },
         }}
       />,
     );
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it('reports known chart states when the quote has no measurement or tier', () => {
+    const inputs = { marketPhase: 'open' };
+    const feed = { symbol: 'AMD', interval: '5m', failed: false };
+    const live = { ...feed, freshness: measured({}) };
+    const stale = { ...feed, freshness: measured({ label: 'stale', lag_s: 9200, interval: '5min' }) };
+    const { container, rerender } = render(<Header inputs={inputs} barFeeds={[{ ...feed, failed: true }]} />);
+    expect(screen.getByText('Refresh failed')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} barFeeds={[live, { ...feed, interval: '1D' }]} />);
+    expect(screen.getByText('Chart live')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--realtime')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={stale.freshness} />);
     expect(screen.getByText('Stale')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} barFeeds={[live, { ...stale, symbol: 'SPY' }]} />);
+    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+  });
+
+  it('shows Mixed only when freshness differs, including across providers', () => {
+    const inputs = { snapshot: { symbol: 'AMD', source: 'fmp', price: 120, freshness: measured({}) } };
+    const { rerender } = render(<Header inputs={inputs} chartFreshness={measured({ source: 'yfinance' })} />);
+    expect(screen.queryByText('Mixed')).not.toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', interval: '5min', lag_s: 3600 })} />);
+    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(screen.getByText('Chart: Yahoo Finance · delayed 60 min')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', closed: true, lag_s: 3600 })} />);
+    expect(screen.getByText('Chart: Yahoo Finance · Stale')).toBeInTheDocument();
   });
 
   it('an unmeasured row keeps the declared tier', () => {

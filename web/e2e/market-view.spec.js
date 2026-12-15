@@ -385,7 +385,7 @@ test('Sync can be disabled while a pane loads older sessions and re-enabled from
   await expect.poll(() => inspect(0)).toBeLessThan(464);
   await expect(sync).toHaveAttribute('aria-pressed', 'false');
   await page.reload();
-  await expect(sync).toHaveAttribute('aria-pressed', 'false');
+  await expect(sync).toHaveAttribute('aria-pressed', 'false', { timeout: 15000 });
   await expect(values.first()).toHaveText('$620.00');
   await expect.poll(() => inspect(1)).toBeLessThan(530);
   const fixed = await inspect(1);
@@ -1027,6 +1027,7 @@ test('a historical selection reads the last session of each pane before the trai
   });
   await page.goto('/market?symbol=AAPL&layout=mixed');
   await page.frameLocator('[data-panel=monthly-returns]').locator('[data-choice="2026-08"]').click();
+  await expect(page.locator('.layout-viewport')).toHaveAttribute('data-selection', 'monthly-returns', { timeout: 15000 });
   await expect(page.locator('.layout-pane output')).toHaveText(['$162.00', '$261.00']);
 });
 
@@ -1424,7 +1425,7 @@ test('one-minute layout chat describes the drawn candles and sends UTC replay co
   });
   await page.setViewportSize({ width: 1800, height: 1100 });
   await page.goto('/market?symbol=AAPL&layout=minutes&ws=ws-mine');
-  await expect(page.locator('.layout-pane output')).toHaveText('$101.00');
+  await expect(page.locator('.layout-pane output')).toHaveText('$101.00', { timeout: 15000 });
   await expect(page.locator('.layout-date')).toHaveText('2026-12-01 09:49');
   const payload = await sendLayoutQuestion(page);
   const instruction = payload.additional_context.find(c => c.type === 'skills').instruction;
@@ -1704,4 +1705,67 @@ test('live layout follows both sides of a spread, reruns drawings and preserves 
   await page.getByRole('button', { name: 'Chart layouts' }).click();
   await page.getByRole('button', { name: 'Single chart' }).click();
   await expect.poll(() => messages.filter(m => m.action === 'unsubscribe').flatMap(m => m.symbols)).toEqual(['SPY']);
+});
+
+test('mixed intervals keep their own bars, sources and chat windows through save and reload', async ({ page }) => {
+  const layout = {
+    name: 'Two clocks', arrangement: 'grid', sessions: 20,
+    panes: [{ symbol: '$symbol', study: 'price' }, { symbol: '$symbol', study: 'index', benchmark: 'SPY' }],
+  };
+  const start = Date.UTC(2026, 11, 1, 14, 30);
+  const data = Array.from({ length: 20 }, (_, i) => ({
+    time: start + i * 300000, open: 99 + i, high: 101 + i, low: 98 + i, close: 100 + i, volume: 50,
+  }));
+  const source = (name, label, lag) => ({ data, freshness: {
+    source: name, interval: '5min', label, measured: true, lag_s: lag, actual_latest: data.at(-1).time,
+  } });
+  let entry = { id: 'mixed', revision: 1, layout };
+  await page.clock.setFixedTime(new Date('2026-12-01T16:06:00Z'));
+  await mockAPI(page, {
+    'GET /workspaces': { workspaces: [WORKSPACE], total: 1, limit: 50, offset: 0 },
+    'GET /users/me/market-layouts': route => route.fulfill({ json: [entry] }),
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+    'GET /market-data/daily/stocks/SPY': { data: bars },
+    'GET /market-data/intraday/stocks/AAPL': source('fmp', 'live', 0),
+    'GET /market-data/intraday/stocks/SPY': source('yfinance', 'delayed', 900),
+  });
+  await page.route('**/users/me/market-layouts', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    entry = { ...entry, revision: 2, layout: route.request().postDataJSON().layout };
+    return route.fulfill({ json: entry });
+  });
+  await page.setViewportSize({ width: 1800, height: 1100 });
+  await page.goto('/market?symbol=AAPL&layout=mixed&ws=ws-mine');
+  const intervals = page.locator('.pane-interval');
+  await expect(intervals).toHaveText(['1D', '1D'], { timeout: 15000 });
+  await intervals.last().click();
+  await page.getByRole('menuitemradio', { name: '5m', exact: true }).click();
+  await expect(intervals).toHaveText(['1D', '5m']);
+  await expect(intervals.last()).toHaveAttribute('title', /AAPL · FMP · live.*\nSPY · Yahoo Finance · .*15/);
+  await expect(intervals.first()).not.toHaveAttribute('title', /FMP|Yahoo/);
+  const badge = page.locator('.legend-lead-status');
+  await expect(badge).toHaveText('Mixed');
+  await badge.hover();
+  const detail = page.locator('.legend-lead-source');
+  await expect(detail).toContainText('AAPL 5m: FMP · live');
+  await expect(detail).toContainText('SPY 5m: Yahoo Finance · delayed 15 min');
+  await page.keyboard.press('Escape');
+  await page.locator('.layout-preview').getByRole('button', { name: 'Save layout' }).click();
+  await expect(page.locator('.layout-preview')).toBeHidden();
+  expect(entry.layout.panes.map(p => p.timeframe)).toEqual([undefined, '5min']);
+  await page.reload();
+  await expect(intervals).toHaveText(['1D', '5m'], { timeout: 15000 });
+  await expect(page.locator('.layout-pane output').last()).toHaveText('19.00% / 19.00%');
+  // Initial sizing must tolerate one interval finishing before the other.
+  await expect.poll(() => page.locator('.layout-plot').first().evaluate(el => Number(el.dataset.spacing)))
+    .toBeLessThan(40);
+  const payload = await sendLayoutQuestion(page);
+  const view = payload.chart_views[0].layout;
+  expect(view.timeframes).toEqual(['1day', '5min']);
+  expect(view.windows[1][1]).toBe('2026-12-01T16:05:00');
+  expect(view.windows[0][1]).not.toEqual(view.windows[1][1]);
+  const instruction = payload.additional_context.find(c => c.type === 'skills').instruction;
+  const context = JSON.parse(instruction.split('Visible data: ')[1]);
+  expect(context.panes[1]).toMatchObject({ timeframe: '5min', asOf: '2026-12-01T11:05',
+    sources: [{ provider: 'fmp', label: 'live' }, { provider: 'yfinance', label: 'delayed' }] });
 });

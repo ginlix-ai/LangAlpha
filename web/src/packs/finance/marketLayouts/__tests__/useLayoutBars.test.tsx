@@ -7,7 +7,9 @@ import { fetchStockData } from '@/lib/bars';
 import { queryKeys } from '@/lib/queryKeys';
 import { chartHistory } from '../queryKeys';
 import { paneSeries, paneContext, canUpdateTail, lastSession } from '../paneSeries';
-import { timeline, useLayoutBars } from '../useLayoutBars';
+import { linkedTime } from '../paneAxis';
+import { resolveLayout } from '../resolveLayout';
+import { timeline, usePaneBars, type LayoutFeed } from '../useLayoutBars';
 import type { LogicalRange } from 'lightweight-charts';
 import { useLayoutNavigation } from '../useLayoutNavigation';
 import type { Layout } from '../model.mjs';
@@ -17,6 +19,10 @@ vi.mock('@/lib/bars/legacyBars', () => ({ fetchStockData: vi.fn() }));
 const layout: Layout = {
   name: 'History', arrangement: 'stack', sessions: 21, panes: [{ symbol: '$symbol', study: 'price' }],
 };
+
+function useLayoutBars(spec: Layout, symbol: string, feed?: LayoutFeed, windows?: [string, string][]) {
+  return usePaneBars(resolveLayout(spec, symbol, windows && { windows }), feed)[0];
+}
 
 function bar(day: number, close: number) {
   return { time: Date.UTC(2026, 0, day) / 1000, open: close, high: close, low: close, close, volume: 100 };
@@ -250,7 +256,7 @@ it('includes the earliest unlinked pane and its warmup when replaying a backfill
 it('keeps the visible session through a rolling history and ignores calendar changes after a click', () => {
   const preset = { from: 0, to: 3 };
   const { result, rerender } = renderHook(
-    dates => useLayoutNavigation(layout, dates, preset, 'rolling'),
+    dates => useLayoutNavigation([{ timeframe: '1day', dates, preset }], 'rolling'),
     { initialProps: [10, 20, 30, 40] },
   );
   act(() => result.current.navigate(0, { from: 0.5, to: 2.5 } as LogicalRange));
@@ -268,7 +274,7 @@ it('keeps the visible session through a rolling history and ignores calendar cha
 it('anchors both ends across inserted sessions and uses the preset while either end is missing', () => {
   const preset = { from: 1, to: 2 };
   const { result, rerender } = renderHook(
-    dates => useLayoutNavigation(layout, dates, preset, 'rebuild'),
+    dates => useLayoutNavigation([{ timeframe: '1day', dates, preset }], 'rebuild'),
     { initialProps: [10, 20, 30, 40] },
   );
   act(() => result.current.navigate(0, { from: 1, to: 3 } as LogicalRange));
@@ -284,7 +290,7 @@ it('anchors both ends across inserted sessions and uses the preset while either 
 
 it('preserves partial bars and right whitespace when history fills a gap and appends a new session', () => {
   const { result, rerender } = renderHook(
-    dates => useLayoutNavigation(layout, dates, { from: 0, to: 3 }, 'gutter'),
+    dates => useLayoutNavigation([{ timeframe: '1day', dates, preset: { from: 0, to: 3 } }], 'gutter'),
     { initialProps: [10, 20, 40] },
   );
   act(() => result.current.navigate(0, { from: 0.75, to: 4.5 } as LogicalRange));
@@ -492,4 +498,125 @@ it('requests the current crypto date before the New York date rolls over', async
     client.clear();
     vi.useRealTimers();
   }
+});
+
+it('links the containing candle across intervals and leaves missing sessions alone', () => {
+  const start = Date.UTC(2026, 0, 7, 14, 30) / 1000;
+  const fine = { symbol: 'NVDA', timeframe: '5min', bars: [{ time: start + 300 }] } as const;
+  const coarse = { symbol: 'NVDA', timeframe: '15min', bars: [{ time: start }, { time: start + 1800 }] } as const;
+  expect(linkedTime(start + 300, fine, coarse)).toBe(start);
+  expect(linkedTime(start + 900, fine, coarse)).toBeUndefined();
+  const day = Date.UTC(2026, 0, 7) / 1000;
+  const daily = { symbol: 'BTC-USD', timeframe: '1day', bars: [{ time: day - 18000, tradeDay: day }] } as const;
+  expect(linkedTime(start, coarse, daily)).toBe(day - 18000);
+  expect(linkedTime(day - 18000, daily, coarse)).toBe(start + 1800);
+  expect(linkedTime(start + 86400, coarse, daily)).toBeUndefined();
+});
+
+it('linked zoom follows peers at one interval and survives a change on another axis', () => {
+  const dates = [10, 20, 30, 40];
+  const preset = { from: 0, to: 3 };
+  const { result, rerender } = renderHook((tf: '1day' | '1hour' | '5min') =>
+    useLayoutNavigation([{ timeframe: tf, dates, preset }, { timeframe: '5min', dates, preset },
+      { timeframe: '5min', dates, preset }], 'multi'), { initialProps: '1day' as '1day' | '1hour' | '5min' });
+  act(() => result.current.navigate(1, { from: 1, to: 2 } as LogicalRange));
+  rerender('1hour');
+  expect(result.current.views.map(v => v.manual)).toEqual([false, true, true]);
+  expect(result.current.views[1]).toEqual(result.current.views[2]);
+  rerender('5min');
+  expect(result.current.views[0]).toEqual(result.current.views[1]);
+  rerender('1day');
+  act(() => result.current.toggle());
+  act(() => result.current.navigate(2, { from: 2, to: 3 } as LogicalRange));
+  expect(result.current.views.map(v => v.from)).toEqual([0, 1, 2]);
+});
+
+it('shares a subscription across intervals and keeps freshness scoped to each bar source', async () => {
+  const grid: Layout = { ...layout, timeframe: '15min', panes: [
+    { symbol: 'SPY', study: 'price' }, { symbol: '$symbol', study: 'index', benchmark: 'SPY' },
+    { symbol: 'SPY', study: 'price', timeframe: '5min' },
+  ] };
+  const client = new QueryClient();
+  const fetch = vi.mocked(fetchStockData).mockClear();
+  const feed = { prices: new Map(), subscribe: vi.fn(), unsubscribe: vi.fn() };
+  fetch.mockImplementation(async (symbol, interval) => ({
+    data: [bar(6, 101)],
+    meta: { currency: 'USD', watermark: null, complete: true, marketPhase: null,
+      freshness: { label: interval === '5min' ? 'stale' : 'live', source: symbol === 'SPY' ? 'fmp' : 'yfinance', measured: true } },
+  }));
+  const { result, unmount } = renderHook(() => usePaneBars(resolveLayout(grid, 'NVDA', {
+    timeframes: ['15min', '15min', '1day'], windows: [['2026-01-05', '2026-01-06'], ['2026-01-05', '2026-01-06'], ['2001-01-01', '2001-01-02']],
+  }), feed), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  try {
+    await waitFor(() => expect(result.current.every(g => g.history)).toBe(true));
+    expect(feed.subscribe.mock.calls).toEqual([[['SPY']]]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const [, , from, to] = fetch.mock.calls.find(([, tf]) => tf === '5min')!;
+    expect(Date.parse(to!) - Date.parse(from!)).toBeLessThan(40 * 86400000);
+    const [shared, fast] = result.current;
+    expect(shared.status.SPY.freshness?.label).toBe('live');
+    expect(shared.status.NVDA.freshness?.source).toBe('yfinance');
+    expect(fast.status.SPY.freshness?.label).toBe('stale');
+    fetch.mockImplementation(async (_, interval) => interval === '5min' ? { data: [], error: 'offline' } : { data: [] });
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(result.current[1].status.SPY.failed).toBe(true));
+    expect(result.current[0].status.SPY.freshness?.label).toBe('live');
+    expect(result.current[0].stale).toBe(false);
+  } finally {
+    unmount();
+    expect(feed.unsubscribe.mock.calls).toEqual([[['SPY']]]);
+    fetch.mockReset();
+    client.clear();
+  }
+});
+
+it('retains all five-minute ticks when a preceding pane joins its interval', async () => {
+  const client = new QueryClient();
+  const seed = bar(7, 100);
+  const fetch = vi.mocked(fetchStockData).mockReset().mockResolvedValue({ data: [seed] });
+  const received = Date.now() + 1000;
+  const { result, rerender, unmount } = renderHook(({ joined, minute }) => {
+    const grid: Layout = { ...layout, timeframe: joined ? '5min' : '15min',
+      panes: [...layout.panes, { study: 'price', symbol: '$symbol', timeframe: '5min' }] };
+    const time = seed.time + minute * 60;
+    const candle = { ...bar(7, minute === 5 ? 105 : 107), time, volume: 5 };
+    const tick = { ...candle, symbol: 'SPY', price: candle.close, timestamp: time * 1000,
+      receivedAt: received + minute, change: null, changePercent: null, barData: candle };
+    return usePaneBars(resolveLayout(grid, 'SPY'), { prices: new Map([['SPY', tick]]), subscribe: vi.fn(), unsubscribe: vi.fn() });
+  }, { initialProps: { joined: false, minute: 5 },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  try {
+    await waitFor(() => expect(result.current[1].history?.dates).toHaveLength(2));
+    rerender({ joined: false, minute: 10 });
+    const before = result.current[1].history!.data.SPY;
+    expect(before.map(b => b.close)).toEqual([100, 105, 107]);
+    rerender({ joined: true, minute: 10 });
+    expect(result.current).toHaveLength(1);
+    expect(result.current[0].history?.data.SPY).toEqual(before);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    unmount();
+    fetch.mockReset();
+    client.clear();
+  }
+});
+
+it('keeps the manual window from another interval when re-enabling sync', () => {
+  const axis = { dates: [10, 20, 30, 40], preset: { from: 0, to: 3 } };
+  const { result } = renderHook(() => useLayoutNavigation([
+    { ...axis, timeframe: '1day' }, { ...axis, timeframe: '5min' }, { ...axis, timeframe: '5min' },
+  ], 'relink'));
+  act(() => result.current.toggle());
+  act(() => result.current.navigate(2, { from: 1, to: 2 } as LogicalRange));
+  act(() => result.current.setActive(0));
+  act(() => result.current.toggle());
+  expect(result.current.views.map(v => v.from)).toEqual([0, 1, 1]);
+});
+
+it('flags a legacy layout window on a changed interval without applying it', () => {
+  const grid: Layout = { ...layout, panes: [...layout.panes, { ...layout.panes[0], timeframe: '5min' }] };
+  const windows: [string, string][] = [['2026-01-01', '2026-01-05']];
+  const plan = resolveLayout(grid, 'NVDA', { id: 'original', linked: true, windows });
+  expect(plan.panes[1].replay).toBe('unmatched');
+  expect(resolveLayout(grid, 'NVDA', { linked: true, windows }).panes[1].replay).toBeUndefined();
 });
