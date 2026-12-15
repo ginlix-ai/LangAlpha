@@ -1,0 +1,9 @@
+{
+  "tool": {
+    "trackPlan": "Put the plan on the Desk"
+  },
+  "inProgress": {
+    "trackingPlan": "putting the {{instrument}} plan on the Desk...",
+    "trackingAPlan": "putting the plan on the Desk..."
+  }
+}

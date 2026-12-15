@@ -1,4 +1,4 @@
-# Institutional pack: Goldman Sachs Marquee and Bloomberg
+# Institutional pack: Goldman Sachs Marquee, J.P. Morgan DataQuery and Bloomberg
 
 Two data connectors for institutional sources, opt-in as a pack. Each follows
 the platform's pattern for where its data lives:
@@ -6,6 +6,7 @@ the platform's pattern for where its data lives:
 | Server | Source | What it is | Where it runs |
 |---|---|---|---|
 | `gs_marquee` | Marquee REST API (developer.gs.com), OAuth client credentials | `plugins/goldman_sachs_marquee/marquee_mcp_server.py`, a data server like `price_data` | On the computer, launched by the platform |
+| `jpm_dataquery` | J.P. Morgan DataQuery (the data behind J.P. Morgan Markets), OAuth client credentials | J.P. Morgan's own hosted MCP server, `api-dataquery.jpmchase.com/research/dataquery-authe/v2/mcp` | At J.P. Morgan; the relay signs each call in |
 | `bloomberg` | Bloomberg API (`blpapi`): Terminal Desktop API, Server API or B-PIPE | `bloomberg_bridge/blp_bridge.py`, reached as a remote server | Where the Bloomberg API answers (for a Terminal, the Terminal's own PC), behind the egress relay |
 
 Marquee is an internet API, so its server is staged into the sandbox and runs
@@ -81,6 +82,28 @@ pass through as Goldman sends them until a live read shows their shape.
 Catalog and entitlement answers are cached for six hours per server process.
 Errors follow the contract: a dataset the app may not read is `auth_failed`,
 unset credentials `client_unavailable`.
+
+## J.P. Morgan DataQuery
+
+J.P. Morgan hosts a DataQuery MCP server of its own, so nothing of ours runs:
+the bundle points at it, and the pack's `jpm_dataquery` credential kind signs
+every relayed call in. It buys an access token from J.P. Morgan's sign-in
+(`authe.jpmorgan.com`, client credentials, the DataQuery audience) with the
+deployment's client, keeps it until five minutes before it expires, and sends
+it as the call's `Authorization`. The client secret stays in the backend.
+
+1. Get a DataQuery API client (client ID and secret) from J.P. Morgan, through
+   your J.P. Morgan Markets or DataQuery contact.
+2. `.env`: `JPM_DATAQUERY_CLIENT_ID` and `JPM_DATAQUERY_CLIENT_SECRET`, and
+   `EGRESS_RELAY_SECRET` (the relay carries the calls). Set
+   `JPM_DATAQUERY_AUD` only when J.P. Morgan provisioned your client with an
+   audience other than the production DataQuery one.
+3. Restart the backend.
+
+Unset, the server is turned off at startup with one line naming what is
+missing. The tools are J.P. Morgan's, discovered from their server; the
+`jpm-dataquery` skill teaches the workflow (search first, group ids, `DB(...)`
+expressions, relative dates) rather than tool names.
 
 ## Bloomberg
 

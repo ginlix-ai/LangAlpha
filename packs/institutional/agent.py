@@ -1,4 +1,4 @@
-"""What the institutional pack adds to an agent: the two connector bundles.
+"""What the institutional pack adds to an agent: its connector bundles.
 
 Each bundle's server description and instruction are its prompt surface. The
 Marquee bundle also ships the ``goldman-marquee`` skill, which reaches the
@@ -13,7 +13,7 @@ from harness.agent.parts import AgentPart
 
 
 def _bundles() -> tuple[str, ...]:
-    return ("goldman-sachs-marquee", "bloomberg")
+    return ("goldman-sachs-marquee", "jpmorgan-dataquery", "bloomberg")
 
 
 AGENT = AgentPart(name="institutional", bundles=_bundles)

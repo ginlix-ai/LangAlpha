@@ -3,10 +3,7 @@
   "mcpServers": {
     "bloomberg": {
       "type": "streamable-http",
-      "url": "${BLOOMBERG_MCP_URL}",
-      "headers": {
-        "Authorization": "Bearer ${BLOOMBERG_MCP_TOKEN}"
-      }
+      "url": "${BLOOMBERG_MCP_URL}"
     }
   }
 }

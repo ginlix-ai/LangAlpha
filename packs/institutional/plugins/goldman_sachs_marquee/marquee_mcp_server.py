@@ -30,10 +30,12 @@ except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
 import asyncio
+import json
 import os
 import re
 import time
 from datetime import date
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -96,15 +98,38 @@ _catalog: tuple[float, dict[str, dict[str, Any]]] | None = None
 _readable: dict[str, tuple[float, bool]] = {}
 
 
-def _credentials() -> tuple[str, str] | None:
-    pair = (
-        os.getenv("GS_MARQUEE_CLIENT_ID", ""),
-        os.getenv("GS_MARQUEE_CLIENT_SECRET", ""),
-    )
-    # An unset ${VAR} in mcp.json arrives spelled as itself.
-    if not all(pair) or any(v.startswith("${") for v in pair):
+CREDENTIAL_NAMES = ("GS_MARQUEE_CLIENT_ID", "GS_MARQUEE_CLIENT_SECRET")
+#: The computer's vault, where a person keeps their own keys
+#: (`harness.core.paths.WorkspaceLayout.VAULT_SECRETS_FILE`). Staged servers
+#: sit in `mcp_servers/` under the computer's root, so it is a level up.
+VAULT_FILE = (
+    Path(__file__).resolve().parent.parent / "_internal" / ".vault_secrets.json"
+)
+
+
+def _from_vault() -> tuple[str, str] | None:
+    """The person's own keys from the computer's vault, which the platform
+    rewrites in a running computer whenever they change."""
+    try:
+        secrets = json.loads(VAULT_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
-    return pair
+    if not isinstance(secrets, dict):
+        return None
+    pair = tuple(str(secrets.get(name) or "").strip() for name in CREDENTIAL_NAMES)
+    return pair if all(pair) else None  # type: ignore[return-value]
+
+
+def _credentials() -> tuple[str, str] | None:
+    """The deployment's keys when it set them, else the person's own from the
+    vault. Read at every sign-in, so a key added later is used without a
+    restart; a computer made before the deployment set its keys never sees
+    them in its environment, which is why the vault is asked too."""
+    pair = tuple(os.getenv(name, "").strip() for name in CREDENTIAL_NAMES)
+    # An unset ${VAR} in mcp.json arrives spelled as itself.
+    if all(pair) and not any(v.startswith("${") for v in pair):
+        return pair  # type: ignore[return-value]
+    return _from_vault()
 
 
 def _http() -> httpx.AsyncClient:
@@ -123,7 +148,7 @@ async def _bearer(refresh: bool = False) -> str:
         if pair is None:
             raise MarqueeError(
                 503,
-                "Marquee is not configured: set GS_MARQUEE_CLIENT_ID and GS_MARQUEE_CLIENT_SECRET",
+                "Marquee is not configured: add GS_MARQUEE_CLIENT_ID and GS_MARQUEE_CLIENT_SECRET to your vault",
             )
         reply = await _http().post(
             TOKEN_URL,

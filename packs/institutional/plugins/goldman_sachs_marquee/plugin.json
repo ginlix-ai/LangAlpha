@@ -18,7 +18,23 @@
           "description": "Goldman Sachs Marquee: GIR economic, FX and commodity forecasts, GS indicators (financial conditions, risk appetite, current activity, FX fair value), FX, swap and swaption curves, GS baskets, and Goldman's published notes where Content Services is enabled.",
           "instruction": "Use when the user asks for Goldman Sachs, GS or GIR data, forecasts or indicators, or a view these sets inform (FX fair value, financial conditions, growth nowcasts, risk appetite, commodity forecasts). Read skills/goldman-marquee/ before the first call: it maps questions to datasets and keeps rows in code. Cite Marquee and the dataset.",
           "tool_exposure_mode": "summary",
-          "icon": "gs.com"
+          "icon": "gs.com",
+          "vault_blueprints": [
+            {
+              "name": "GS_MARQUEE_CLIENT_ID",
+              "label": "Goldman Sachs Marquee client ID",
+              "description": "The client ID of your application on developer.gs.com (Applications → your app). Paste it alone.",
+              "docs_url": "https://developer.gs.com/docs/",
+              "regex": "^[A-Za-z0-9_-]{8,128}$"
+            },
+            {
+              "name": "GS_MARQUEE_CLIENT_SECRET",
+              "label": "Goldman Sachs Marquee client secret",
+              "description": "The client secret of the same application on developer.gs.com. Paste it alone, with no spaces.",
+              "docs_url": "https://developer.gs.com/docs/",
+              "regex": "^[A-Za-z0-9_-]{16,256}$"
+            }
+          ]
         }
       },
       "icon": "gs.com"

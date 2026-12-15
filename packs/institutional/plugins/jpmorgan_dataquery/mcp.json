@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "jpm_dataquery": {
+      "type": "streamable-http",
+      "url": "https://api-dataquery.jpmchase.com/research/dataquery-authe/v2/mcp"
+    }
+  }
+}

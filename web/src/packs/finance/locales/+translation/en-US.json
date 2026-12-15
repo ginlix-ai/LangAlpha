@@ -17,11 +17,11 @@
       "chat": {
         "greeting": "Hi {{name}}.",
         "greetingNoName": "Hi there.",
-        "intro": "I'm your {{brand}} Chief of Staff. I help you coordinate your AI analysts and manage your workspaces.",
-        "introNext": "First, a few questions about your portfolio and how you invest.",
+        "intro": "I'm your {{brand}} Chief of Staff. I research markets for you and turn ideas into trade plans with entries, stops and targets.",
+        "introNext": "First, a few quick questions about how you trade.",
         "editIntro": "Here's your investing profile. Change any answer, then save.",
         "lead": {
-          "brokerage": "Connect a brokerage account so I can work from your actual holdings, or continue without one for now.",
+          "brokerage": "If you like, connect a brokerage so I work from your real holdings. It's optional: skip it and connect one later.",
           "elsewhere": "Which brokerages do you use? Then choose how you'd like to add your holdings.",
           "experience": "Which best describes you? It helps me explain things at the right level.",
           "risk": "How much risk are you comfortable with? It guides how I balance potential gains against losses.",

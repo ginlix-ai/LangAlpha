@@ -40,4 +40,18 @@ def test_bloomberg_is_reached_only_through_the_relay(monkeypatch):
     assert bloomberg.transport == "http"
     assert bloomberg.relay is True
     assert bloomberg.readiness == "optional"
-    assert bloomberg.headers == {"Authorization": "Bearer ${BLOOMBERG_MCP_TOKEN}"}
+    # The token comes from the pack's credential kind, so an unset one turns
+    # the server off at startup rather than failing its discovery.
+    assert bloomberg.auth == "bloomberg_bridge"
+    assert bloomberg.headers == {}
+
+
+def test_dataquery_is_jpmorgans_hosted_server_signed_in_by_the_relay(monkeypatch):
+    dataquery = _servers(monkeypatch)["jpm_dataquery"]
+    assert dataquery.transport == "http"
+    assert dataquery.url == "https://api-dataquery.jpmchase.com/research/dataquery-authe/v2/mcp"
+    # The token is minted in the backend from the deployment's client; the
+    # client secret never rides in a header the computer could read.
+    assert dataquery.auth == "jpm_dataquery"
+    assert dataquery.headers == {}
+    assert dataquery.readiness == "optional"

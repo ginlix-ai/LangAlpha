@@ -22,7 +22,8 @@
           "relay": true,
           "readiness": "optional",
           "timeout_seconds": 120,
-          "icon": "bloomberg.com"
+          "icon": "bloomberg.com",
+          "auth": "bloomberg_bridge"
         }
       },
       "icon": "bloomberg.com"

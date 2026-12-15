@@ -1,0 +1,8 @@
+{
+  "sidebar": {
+    "desk": "交易台"
+  },
+  "deskRefusals": {
+    "notFound": "这份计划已不在交易台上。"
+  }
+}

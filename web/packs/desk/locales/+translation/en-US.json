@@ -1,0 +1,8 @@
+{
+  "sidebar": {
+    "desk": "Desk"
+  },
+  "deskRefusals": {
+    "notFound": "That plan is no longer on the Desk."
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "jpmorgan-dataquery",
+  "version": "1.0.0",
+  "description": "J.P. Morgan DataQuery, the data behind J.P. Morgan Markets, through J.P. Morgan's own hosted MCP server: dataset search, instruments and attributes, time series by expression, and grids such as volatility surfaces.",
+  "homepage": "https://www.jpmorgan.com/dataquery",
+  "license": "Apache-2.0",
+  "keywords": ["jpmorgan", "dataquery", "jpm-markets", "institutional", "time-series"],
+  "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "jpm_dataquery": {
+          "description": "J.P. Morgan DataQuery: rates, credit, FX, commodity and equity time series and grids from J.P. Morgan Markets, as far as the deployment's client is entitled.",
+          "instruction": "Use when the user asks for J.P. Morgan, JPM Markets or DataQuery data, or for a series DataQuery carries (government bond yields and curves, swap rates, index returns, CUSIP or ISIN histories, volatility surfaces). Read skills/jpm-dataquery/ before the first call: search before pulling, and keep series in code. Cite J.P. Morgan DataQuery and the expression.",
+          "tool_exposure_mode": "summary",
+          "auth": "jpm_dataquery",
+          "readiness": "optional",
+          "timeout_seconds": 180,
+          "icon": "jpmorgan.com"
+        }
+      },
+      "icon": "jpmorgan.com"
+    }
+  }
+}

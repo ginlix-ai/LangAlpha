@@ -1,0 +1,75 @@
+{
+  "title": "交易台",
+  "lead": "你要的每份交易计划都会出现在这里，在有效期内对照实时价格。同一市场的新计划会替换旧计划。交易台跟踪的是价格，不是你的成交。",
+  "loading": "正在加载你的计划",
+  "tabs": {
+    "label": "计划",
+    "open": "进行中",
+    "closed": "已结束"
+  },
+  "empty": {
+    "title": "交易台上还没有计划",
+    "body": "让助手为任意市场制定交易计划。你会得到入场、止损和目标，计划会出现在这里，随价格跟踪。",
+    "closed": "你关闭的计划会出现在这里。"
+  },
+  "starters": {
+    "gold": "给我本周黄金的交易思路，包括入场、止损和目标",
+    "stock": "未来两周 NVDA 的波段交易机会",
+    "fx": "本周 EURUSD 的交易价位，以及重要数据前后如何操作"
+  },
+  "plan": {
+    "meta": "{{venue}} · 有效至 {{date}}",
+    "expired": "已过有效期",
+    "via": "来自 {{symbol}}",
+    "priceLoading": "正在获取实时价格…",
+    "noFeed": "这里没有 {{venue}} 的实时价格，价位不附实时价显示。",
+    "rulesAndCalendar_one": "规则与日历（{{count}}）",
+    "rulesAndCalendar_other": "规则与日历（{{count}}）",
+    "rules": "规则",
+    "calendar": "日历"
+  },
+  "side": {
+    "long": "做多",
+    "short": "做空"
+  },
+  "setup": {
+    "counterTrend": "逆势，减小仓位",
+    "killIf": "若{{what}}则取消"
+  },
+  "levels": {
+    "entry": "入场",
+    "stop": "止损",
+    "targets": "目标",
+    "target": "目标 {{n}}",
+    "reward": "回报"
+  },
+  "rail": {
+    "label": "止损、入场区间、目标与实时价格在一条线上"
+  },
+  "state": {
+    "noPrice": "无实时价格",
+    "inZone": "处于入场区间",
+    "pastStop": "已越过止损",
+    "target": "已到目标 {{n}}",
+    "expired": "已过有效期",
+    "aboveEntry": "高于入场 {{away}}",
+    "belowEntry": "低于入场 {{away}}",
+    "trigger": "等待触发条件",
+    "running": "已越过入场，朝目标 {{n}}"
+  },
+  "actions": {
+    "openChat": "打开对话",
+    "update": "更新计划",
+    "updatePrompt": "对照今天的价格检查我进行中的 {{instrument}} 计划：哪些会成交、现在该怎么处理，以及有效期内剩余时间的交易机会。然后把更新后的计划放上我的交易台。",
+    "close": "关闭计划",
+    "reopen": "重新打开",
+    "delete": "删除"
+  },
+  "inline": {
+    "openDesk": "在交易台查看"
+  },
+  "errors": {
+    "load": "无法加载你的计划，请稍后再试。",
+    "chatUnavailable": "无法打开对话，请稍后再试。"
+  }
+}

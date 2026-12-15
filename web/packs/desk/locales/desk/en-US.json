@@ -1,0 +1,75 @@
+{
+  "title": "Desk",
+  "lead": "Every trade plan you ask for lands here, set against the live price until its window closes. A newer plan on the same market replaces the old one. The Desk follows prices, not your fills.",
+  "loading": "Loading your plans",
+  "tabs": {
+    "label": "Plans",
+    "open": "Open",
+    "closed": "Past"
+  },
+  "empty": {
+    "title": "No plans on the Desk yet",
+    "body": "Ask for a trade plan on any market. You get entries, stops and targets, and the plan appears here to watch against the price.",
+    "closed": "Plans you close show up here."
+  },
+  "starters": {
+    "gold": "Give me trade ideas for gold this week, with entries, stops and targets",
+    "stock": "Swing-trade setups on NVDA for the next two weeks",
+    "fx": "EURUSD levels to trade this week, around the big data releases"
+  },
+  "plan": {
+    "meta": "{{venue}} · until {{date}}",
+    "expired": "Window closed",
+    "via": "via {{symbol}}",
+    "priceLoading": "Getting the live price…",
+    "noFeed": "No live price for {{venue}} here, so levels are shown without one.",
+    "rulesAndCalendar_one": "Rules and calendar ({{count}})",
+    "rulesAndCalendar_other": "Rules and calendar ({{count}})",
+    "rules": "Rules",
+    "calendar": "Calendar"
+  },
+  "side": {
+    "long": "Long",
+    "short": "Short"
+  },
+  "setup": {
+    "counterTrend": "counter-trend, smaller size",
+    "killIf": "off if {{what}}"
+  },
+  "levels": {
+    "entry": "Entry",
+    "stop": "Stop",
+    "targets": "Targets",
+    "target": "Target {{n}}",
+    "reward": "Reward"
+  },
+  "rail": {
+    "label": "Stop, entry zone, targets and the live price on one line"
+  },
+  "state": {
+    "noPrice": "No live price",
+    "inZone": "In the entry zone",
+    "pastStop": "Past the stop",
+    "target": "At target {{n}}",
+    "expired": "Window closed",
+    "aboveEntry": "{{away}} above the entry",
+    "belowEntry": "{{away}} below the entry",
+    "trigger": "Waiting for the trigger",
+    "running": "Past the entry, toward target {{n}}"
+  },
+  "actions": {
+    "openChat": "Open the chat",
+    "update": "Update the plan",
+    "updatePrompt": "Check my open {{instrument}} plan against today's price: what would have filled, what to do with it now, and the setups for the rest of its window. Then put the updated plan on my Desk.",
+    "close": "Close plan",
+    "reopen": "Reopen",
+    "delete": "Delete"
+  },
+  "inline": {
+    "openDesk": "On your Desk"
+  },
+  "errors": {
+    "load": "Your plans couldn't be loaded. Try again in a moment.",
+    "chatUnavailable": "The chat couldn't be opened. Try again in a moment."
+  }
+}

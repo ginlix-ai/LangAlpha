@@ -35,6 +35,8 @@ const shell: ShellPart = {
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
         'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'toolArtifact',
+        // Its chat panel draws every pack's message blocks, as the chat does.
+        ...__PACK_COPY_CHAT__,
       ]),
       warm: { after: 'chat' },
     },

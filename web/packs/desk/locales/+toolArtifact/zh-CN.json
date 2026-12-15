@@ -1,0 +1,9 @@
+{
+  "tool": {
+    "trackPlan": "将计划放上交易台"
+  },
+  "inProgress": {
+    "trackingPlan": "正在将 {{instrument}} 计划放上交易台...",
+    "trackingAPlan": "正在将计划放上交易台..."
+  }
+}
