@@ -137,6 +137,66 @@ class TestEnsureThreadExists:
         assert threads[0]["current_status"] == "in_progress"
 
 
+@pytest.mark.parametrize("refused", [False, True])
+async def test_handoff_settings_commit_with_start(seed_workspace, refused):
+    from src.server.database.conversation import create_thread, get_thread_auth_meta
+    from src.server.database.conversation.thread_settings import Pick, Tuning, remember_picks
+    from src.server.database.runs.lifecycle import start_run
+
+    thread_id = str(uuid.uuid4())
+    await create_thread(
+        thread_id, str(seed_workspace["workspace_id"]), "completed", fast_mode=True
+    )
+
+    async def save(conn):
+        tuning = await remember_picks(
+            thread_id, model=Pick("m-a", None), effort=Pick("none", None), conn=conn
+        )
+        assert tuning == Tuning("m-a", "none", True)
+        # Neither stale pick can replace a newer edit or emit a false hint.
+        assert await remember_picks(
+            thread_id, model=Pick("m-b", None), effort=Pick("high", None), conn=conn
+        ) is None
+        if refused:
+            raise RuntimeError("refused at START")
+
+    start = start_run(
+        run_id=str(uuid.uuid4()), thread_id=thread_id,
+        request_key=str(uuid.uuid4()), before_commit=save,
+    )
+    if refused:
+        with pytest.raises(RuntimeError, match="refused at START"):
+            await start
+    else:
+        await start
+
+    row = await get_thread_auth_meta(thread_id)
+    assert (row["llm_model"], row["reasoning_effort"]) == (
+        (None, None) if refused else ("m-a", "none")
+    )
+
+
+@pytest.mark.parametrize("changed", ["model", "effort"])
+async def test_handoff_preserves_a_newer_edit_only_on_its_field(seed_workspace, changed):
+    from src.server.database.conversation import create_thread, get_thread_auth_meta
+    from src.server.database.conversation.thread_settings import Pick, Tuning, remember_picks
+
+    thread_id = str(uuid.uuid4())
+    await create_thread(thread_id, str(seed_workspace["workspace_id"]), "completed", fast_mode=False)
+    await remember_picks(
+        thread_id,
+        model=Pick("edited", None) if changed == "model" else None,
+        effort=Pick("low", None) if changed == "effort" else None,
+    )
+    tuning = await remember_picks(
+        thread_id, model=Pick("proposed", None), effort=Pick("xhigh", None)
+    )
+    row = await get_thread_auth_meta(thread_id)
+    assert row["llm_model"] == ("edited" if changed == "model" else "proposed")
+    assert row["reasoning_effort"] == ("low" if changed == "effort" else "xhigh")
+    assert tuning == Tuning(row["llm_model"], row["reasoning_effort"], False)
+
+
 class TestQueryCRUD:
     """Test query creation and retrieval."""
 

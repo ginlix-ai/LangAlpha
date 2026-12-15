@@ -40,11 +40,9 @@ from src.server.contracts.turn_kinds import (
 from src.server.database import conversation as qr_db
 from src.server.models.bot import conversation_bot_id
 from src.server.services.bots.profile import BotTurn
-from src.server.database.conversation.threads_write import remember_thread_llm_model
 from src.server.services.forks.model import ForkLineage
 from src.server.services.turn_origin import CONFIG_KEY as TURN_ORIGIN_KEY
 from src.server.services.turn_origin import turn_origin
-from src.server.services.llm.thread_model import NamedModel
 from src.server.services.runs.pending_input import (
     PENDING_INPUT_KEY,
     cache_clock_attempt,
@@ -623,21 +621,6 @@ async def _ensure_thread_row(
     if request.subagents_allowed is not None:
         ensure_kwargs["subagents_allowed"] = request.subagents_allowed
     return await qr_db.ensure_thread_exists(**ensure_kwargs)
-
-
-async def keep_named_model(thread_id: str, named_model: NamedModel | None) -> None:
-    """Keep the model a client named on its thread, once the turn is admitted.
-
-    Called after START commits and the run is attached, so a send refused
-    before admission leaves the thread as it was, and the committed run
-    always has an owner when this waits on the database. A hand-off steered
-    into a running turn calls it too: it steers only a turn on the model it
-    named (``wait_or_steer``'s ``on_model``).
-    """
-    if named_model:
-        await remember_thread_llm_model(
-            thread_id, named_model.name, seen=named_model.seen
-        )
 
 
 def build_turn_context(

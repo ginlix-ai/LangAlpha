@@ -394,18 +394,21 @@ async def test_thread_model_writers_never_touch_updated_at(
 ):
     """Recording, clearing and moving a thread's model are not activity; a
     clear is conditional on the name read, so a newer pick survives it."""
-    from src.server.database.conversation.threads_write import (
+    from src.server.database.conversation.thread_settings import (
+        Pick,
         clear_thread_llm_model,
-        remember_thread_llm_model,
+        remember_picks,
     )
 
-    mock_cursor.rowcount = 1
-    assert await remember_thread_llm_model("t-1", "m-a", seen=None) is True
+    assert await remember_picks(
+        "t-1", model=Pick("m-a", "m-a"), effort=Pick("high", "high")
+    ) is None
+    mock_cursor.execute.assert_not_called()
+    mock_cursor.fetchone.return_value = None
+    await remember_picks("t-1", model=Pick("m-a", None), effort=None)
     sql, params = mock_cursor.execute.call_args[0]
     assert "updated_at" not in sql
-    assert "llm_model IS DISTINCT FROM %s" in sql
-    assert "llm_model IS NOT DISTINCT FROM %s" in sql
-    assert params == ("m-a", "t-1", "m-a", None)
+    assert params["model"] == "m-a" and params["seen_model"] is None
 
     mock_cursor.rowcount = 0
     assert await clear_thread_llm_model("t-1", "m-a") is False
@@ -421,7 +424,7 @@ async def test_reassign_thread_models_moves_threads_off_the_old_default(
     mock_db_connection, mock_cursor
 ):
     """Only threads on exactly the old name move, whatever their type."""
-    from src.server.database.conversation.threads_write import (
+    from src.server.database.conversation.thread_settings import (
         reassign_thread_llm_models,
     )
 

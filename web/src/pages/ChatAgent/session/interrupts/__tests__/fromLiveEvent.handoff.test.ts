@@ -39,16 +39,18 @@ describe('a hand-off asking for approval', () => {
     const { rt, refs, read } = build([
       { id: 'a-1', role: 'assistant', content: '', contentSegments: [] } as unknown as ChatMessage,
     ]);
+    const destination = { model: 'deepseek-flash', effort: 'low' };
     const event = {
       type: 'interrupt',
       interrupt_id: 'int-1',
-      action_requests: [{ type, question: 'Q', model: 'gpt-6.1-terra', effort: 'max' }],
+      action_requests: [{ type, question: 'Q', thread_id: 'thread-a', thread_settings: destination, model: 'gpt-6.1-terra', effort: 'max' }],
     } as unknown as SSEEvent;
 
     projectLiveInterrupt(rt, event, 'a-1', refs);
 
     const message = read()[0] as AssistantMessage;
     expect(message.contentSegments).toMatchObject([{ type: 'delegate_to_analyst', proposalId: 'int-1' }]);
-    expect(message.analystProposals?.['int-1']).toMatchObject({ status: 'pending', model: 'gpt-6.1-terra', effort: 'max' });
+    expect(message.analystProposals?.['int-1']).toMatchObject({ status: 'pending', destination, model: 'gpt-6.1-terra', effort: 'max' });
+    expect(message.analystProposals?.['int-1']?.thread_id).toBeUndefined();
   });
 });

@@ -118,6 +118,14 @@ class HITLOverrides(BaseModel):
         default=None,
         description="A hand-off's report-back, as the approval card's switch left it",
     )
+    model: Optional[str] = Field(
+        default=None,
+        description="Analyst model chosen on approval. An empty string restores the thread or account default.",
+    )
+    effort: ReasoningLevel | Literal[""] | None = Field(
+        default=None,
+        description="Effort chosen for the analyst's thread. An empty string keeps the thread or account setting.",
+    )
 
 
 class HITLDecision(BaseModel):
@@ -598,9 +606,9 @@ class ChatRequest(BaseModel):
     # into a 422 the caller cannot act on.
     reasoning_effort: Optional[ReasoningLevel] = Field(
         default=None,
-        description="Reasoning effort for this turn only. Omitted, the turn "
-        "runs the thread's own (PATCH /threads/{id}), else the user's "
-        "Settings. Never stored on the thread.",
+        description="Reasoning effort for this turn. An analyst hand-off also "
+        "saves an explicit effort on the destination thread. Omit to use the "
+        "thread's effort or the user's Settings.",
     )
 
     fast_mode: Optional[bool] = Field(

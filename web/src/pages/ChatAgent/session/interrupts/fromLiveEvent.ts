@@ -8,6 +8,7 @@
 import type { AssistantMessage } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
 import { interruptCardType, setCardStatus } from './buckets';
+import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import { isToolApprovalInterrupt, toolApprovalCards } from './toolApprovalCard';
 import type { PendingInterrupt, SSEEvent, StreamProcessorRefs } from '../types';
@@ -145,20 +146,7 @@ export function projectLiveInterrupt(
         contentSegments: appendCardSegment(msg.contentSegments, { type: 'delegate_to_analyst' as const, proposalId, order }),
         analystProposals: {
           ...(msg.analystProposals || {}),
-          [proposalId]: {
-            workspace_id: proposalData.workspace_id,
-            workspace_name: proposalData.workspace_name,
-            question: proposalData.question ?? '',
-            report_back: proposalData.report_back ?? true,
-            model: proposalData.model ?? null,
-            effort: proposalData.effort ?? null,
-            interruptId: event.interrupt_id,
-            // Persist tool_call_id ON the proposal so the clicked card
-            // self-identifies for backfill — never read from
-            // `pendingInterrupt`, which N parallel dispatches overwrite.
-            tool_call_id: proposalData.tool_call_id,
-            status: 'pending',
-          },
+          [proposalId]: handoffCard(proposalData, event.interrupt_id),
         },
         isStreaming: false,
       }; })

@@ -7,7 +7,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { AUTO_APPROVE, useApproveAlways } from '@/hooks/useAutoApprove';
+import type { useApproveAlways } from '@/hooks/useAutoApprove';
 import { cn } from '@/lib/utils';
 import Markdown from '../Markdown';
 import { plainBrief, type ProposalData } from './handoffModel';
@@ -80,8 +80,9 @@ export interface Approvals {
  * buttons (`children`), which carry the report-back choice. `className` pads
  * and fills the footer, `labelClassName` colors the checkbox's label.
  */
-export function HandoffAnswers({ proposal, onApprove, onReject, className, labelClassName, children }: {
+export function HandoffAnswers({ proposal, always, onApprove, onReject, className, labelClassName, children }: {
   proposal: ProposalData;
+  always: ReturnType<typeof useApproveAlways>;
   onApprove?: (overrides?: { report_back?: boolean }) => void;
   onReject?: () => void;
   className: string;
@@ -90,7 +91,7 @@ export function HandoffAnswers({ proposal, onApprove, onReject, className, label
 }) {
   const { t } = useTranslation();
   const [reportBack, setReportBack] = useState(proposal.report_back ?? true);
-  const { approveAlways, saving } = useApproveAlways(AUTO_APPROVE.handoffs);
+  const { approveAlways, saving } = always;
   const approve = () => onApprove?.({ report_back: reportBack });
 
   return (

@@ -612,6 +612,22 @@ describe('threadLifecycleFeed — thread_tuning', () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.threads.detail('t3') });
   });
 
+  it('rereads an analyst thread when a hand-off changed only its model', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const key = queryKeys.threads.detail('t1');
+    const tuning = { reasoning_effort: 'low', fast_mode: null };
+    queryClient.setQueryData(key, { thread_id: 't1', llm_model: 'old', ...tuning });
+    invalidate.mockClear();
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'thread_tuning', thread_id: 't1',
+      llm_model: 'new', ...tuning,
+    });
+    await flush(400);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
+  });
+
   it("only marks the row stale while this tab's own pick on it is saving", async () => {
     const getThread = vi.fn().mockResolvedValue({ thread_id: 't1', reasoning_effort: 'low' });
     const key = queryKeys.threads.detail('t1');

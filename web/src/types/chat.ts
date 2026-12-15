@@ -2,6 +2,7 @@
 
 import type {
   Attachment,
+  HandoffThreadSettings,
   ToolCallData,
   ToolCallResultData,
   ProvenanceEnvelopeKey,
@@ -505,6 +506,9 @@ export interface AnalystProposalState {
   interruptId?: string;
   /** The call that made the hand-off, which names it in the transcript. */
   tool_call_id?: string;
+  /** A continuation's settings when proposed. Null means an older card
+   *  without a snapshot. Only the result supplies thread_id for tracking. */
+  destination?: HandoffThreadSettings | null;
   report_back?: boolean;
   /** The model the hand-off names for its turn; absent when it runs the
    *  thread's own or the user's default. */

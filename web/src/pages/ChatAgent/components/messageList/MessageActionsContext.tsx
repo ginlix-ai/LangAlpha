@@ -17,6 +17,7 @@ import React from 'react';
 import type { FeedbackResult, SubagentInfo } from './types';
 import type { ThumbDownFollowUp, ThumbDownFollowUpOutcome } from '../../hooks/useChatFeedback';
 import type { AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
+import type { HandoffOverrides } from '@/types/api';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import type { PackTarget } from '../filePanel/types';
 import type { ArtifactCommentOpeners } from '../artifactComments/artifactCommentReply';
@@ -74,7 +75,7 @@ export interface MessageActions {
   onRejectCreateWorkspace?: (proposalData: Record<string, unknown>) => void;
   onApproveStartQuestion?: (proposalData: Record<string, unknown>) => void;
   onRejectStartQuestion?: (proposalData: Record<string, unknown>) => void;
-  onApproveAnalyst?: (proposal: AnalystProposalState, overrides: { report_back?: boolean } | undefined, proposalId: string, interruptId: string) => void;
+  onApproveAnalyst?: (proposal: AnalystProposalState, overrides: HandoffOverrides | undefined, proposalId: string, interruptId: string) => void;
   onRejectAnalyst?: (proposal: AnalystProposalState, proposalId: string, interruptId: string) => void;
   onApproveSecretaryAction?: (proposalData: Record<string, unknown>) => void;
   onRejectSecretaryAction?: (proposalData: Record<string, unknown>) => void;

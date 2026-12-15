@@ -31,20 +31,28 @@ export interface ModelTuning {
    *  value. */
   defaultEffort: string | null;
   onReasoningEffortChange: (effort: string | null) => void;
+  /** A handoff can inherit an unknown thread setting, or explicitly pin
+   *  even the level that happens to be the account default today. */
+  inheritLabel?: string;
   /** Null while the thread's own value is not known, which checks neither. */
   fastMode: boolean | null;
-  /** Absent where no speed is kept (a bot's model), which lists none. */
+  /** Absent where no speed is kept, such as a bot or a hand-off. */
   onFastModeChange?: (fast: boolean) => void;
 }
+
+const INHERIT = 'inherit';
 
 /** What the pane and the strip both list: each level the model offers with
  *  its "Default" tag and costs, and, on a Codex model, the two speeds. */
 function tuningRows(
-  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange }: ModelTuning,
+  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEffort, inheritLabel }: ModelTuning,
   meta: ModelMetadataEntry | undefined,
   t: TFunction,
 ) {
   const levels = tuningMenuLevels(meta?.reasoning_efforts ?? []);
+  // An explicit pick can still be cleared on a model with no known levels.
+  if (inheritLabel && (levels.length || reasoningEffort)) levels.unshift(INHERIT);
+  const resetLevel = inheritLabel ? INHERIT : defaultEffort;
   const taskCost = meta?.task_cost;
   // The figure printed is a multiple of the level marked "Default", so it
   // compares this model's levels and nothing else; the bar is drawn from
@@ -57,10 +65,11 @@ function tuningRows(
     ]
     : [];
   return {
+    selectedLevel: reasoningEffort ?? (inheritLabel ? INHERIT : null),
     levels: levels.map((level) => ({
       level,
-      label: t(EFFORT_LABELS[level]),
-      isDefault: level === defaultEffort,
+      label: level === INHERIT && inheritLabel ? inheritLabel : t(EFFORT_LABELS[level]),
+      isDefault: !inheritLabel && level === defaultEffort,
       relative: relative[level],
       absolute: taskCost?.[level],
     })),
@@ -68,9 +77,7 @@ function tuningRows(
     speeds,
     /** The checked speed's id, none while the thread's is not known. */
     speed: speeds.find((row) => row.fast === fastMode)?.id ?? null,
-    // Picking the level Settings gives clears the thread's own instead of
-    // pinning today's default as a permanent choice.
-    pick: (level: string) => onReasoningEffortChange(level === defaultEffort ? null : level),
+    pick: (level: string) => onReasoningEffortChange(level === resetLevel ? null : level),
   };
 }
 
@@ -123,12 +130,12 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
   const locale = useLocale();
   const menuRef = useRef<HTMLDivElement>(null);
   const noteId = useId();
-  const { levels, showCosts, speeds, speed, pick } = tuningRows(tuning, meta, t);
+  const { selectedLevel, levels, showCosts, speeds, speed, pick } = tuningRows(tuning, meta, t);
   const hasMenu = levels.length + speeds.length > 0;
   // Keyed on the menu being there: a pick can turn "Nothing to tune" into a
   // menu while the picker stays open, and the ref alone never changes.
   useFocusCheckedRow(menuRef, hasMenu);
-  const { reasoningEffort, onFastModeChange } = tuning;
+  const { onFastModeChange } = tuning;
   const price = paysPerToken(payer) ? meta?.pricing : undefined;
 
   const onSpeed = (keys: Selection) => {
@@ -154,7 +161,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
             <MenuSection
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={reasoningEffort ? [`${EFFORT}${reasoningEffort}`] : []}
+              selectedKeys={selectedLevel ? [`${EFFORT}${selectedLevel}`] : []}
               className={MENU_SECTION}
             >
               <Header className={cn(SECTION_HEADER, 'flex items-center justify-between gap-2')}>
@@ -271,8 +278,8 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const ids = useId();
-  const { levels, speeds, speed, pick } = tuningRows(tuning, meta, t);
-  const { reasoningEffort, onFastModeChange } = tuning;
+  const { selectedLevel, levels, speeds, speed, pick } = tuningRows(tuning, meta, t);
+  const { onFastModeChange } = tuning;
   if (levels.length + speeds.length === 0) return null;
   const defaultLabel = levels.find((row) => row.isDefault)?.label;
   const costLine = (cost: TaskCost | undefined) => cost && t(
@@ -294,10 +301,10 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
             aria-label={t('chat.modelSelector.reasoning')}
             selectionMode="single"
             disallowEmptySelection
-            selectedKeys={reasoningEffort ? [reasoningEffort] : []}
+            selectedKeys={selectedLevel ? [selectedLevel] : []}
             isDisabled={disabled}
             data-slot="segmented"
-            className={SEGMENTS}
+            className={cn(SEGMENTS, tuning.inheritLabel && levels.length > 5 && 'grid auto-rows-[2rem] grid-cols-4')}
           >
             {levels.map((row) => {
               const line = costLine(row.relative);

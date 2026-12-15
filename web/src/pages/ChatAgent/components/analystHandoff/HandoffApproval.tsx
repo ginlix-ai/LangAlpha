@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { AUTO_APPROVE, useApproveAlways } from '@/hooks/useAutoApprove';
+import type { HandoffOverrides } from '@/types/api';
+import { HandoffModelPicker } from './HandoffModelPicker';
 import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { effortLabelFor } from '@/lib/effortLabels';
@@ -18,7 +22,7 @@ const RUN_CARD =
 
 interface HandoffApprovalProps {
   proposal: ProposalData;
-  onApprove?: (overrides?: { report_back?: boolean }) => void;
+  onApprove?: (overrides?: HandoffOverrides) => void;
   onReject?: () => void;
 }
 
@@ -40,12 +44,24 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
   const name = proposal.workspace_name?.trim();
   const modelName = useModelName();
 
+  const [model, setModel] = useState(proposal.model ?? '');
+  const [effort, setEffort] = useState(proposal.effort ?? '');
+  const always = useApproveAlways(AUTO_APPROVE.handoffs);
+  const approve = (answers?: HandoffOverrides) => onApprove?.({
+    ...answers,
+    ...(model !== (proposal.model ?? '') ? { model } : {}),
+    ...(effort !== (proposal.effort ?? '') ? { effort } : {}),
+  });
+
   // What the turn is asked to run on, so a costly level is seen before it is approved.
-  const effort = effortLabelFor(t, proposal.effort ?? null);
+  const effortLabel = effortLabelFor(t, effort);
   const runsOn = [
-    proposal.model ? t('chat.analystCard.onModel', { model: modelName(proposal.model) }) : null,
-    effort ? t('chat.analystCard.atEffort', { effort }) : null,
+    model ? t('chat.analystCard.onModel', { model: modelName(model) }) : null,
+    effortLabel ? t('chat.analystCard.atEffort', { effort: effortLabel }) : null,
   ].filter(Boolean);
+  const summary = runsOn.length > 0 && (
+    <p className="text-xs text-(--color-text-secondary)">{runsOn.join(' · ')}</p>
+  );
 
   return (
     <div data-handoff-approval className={cn(RUN_CARD, '@container')}>
@@ -67,9 +83,17 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
               )}
             </span>
           </p>
-          {runsOn.length > 0 && (
-            <p className="text-xs text-(--color-text-secondary)">{runsOn.join(' · ')}</p>
-          )}
+          {onApprove ? (
+            <HandoffModelPicker
+              proposal={proposal}
+              model={model}
+              effort={effort}
+              onModelChange={setModel}
+              onEffortChange={setEffort}
+              disabled={always.saving}
+              fallback={summary}
+            />
+          ) : summary}
           <HandoffBrief question={proposal.question} className="mt-0.5" />
         </div>
         <span className="flex h-7 items-center gap-1.5 text-xs text-(--color-text-secondary)">
@@ -80,7 +104,8 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
 
       <HandoffAnswers
         proposal={proposal}
-        onApprove={onApprove}
+        always={always}
+        onApprove={approve}
         onReject={onReject}
         className="bg-(--color-bg-subtle) py-[9px] pr-3 pl-3.5"
         labelClassName="text-(--color-text-primary)"

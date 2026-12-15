@@ -57,7 +57,6 @@ async def test_a_turn_reads_the_sender_for_the_person_and_the_owner_for_the_mach
         patch(f"{AGENT_RUN}._fire_and_forget"),
         patch(f"{AGENT_RUN}.update_workspace_activity"),
         patch(f"{AGENT_RUN}.BackgroundRegistryStore") as registry_cls,
-        patch(f"{AGENT_RUN}.keep_named_model", new=AsyncMock()),
         patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
         patch("src.server.services.thread_agent.AgentInputs.read", inputs),
     ):
