@@ -247,6 +247,15 @@ def _with_receipt(
     return result
 
 
+def _resolved_stamp(
+    stamp: Mapping[str, Any], intent: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Carry just the resolved action and mode on the call's provenance."""
+    if not intent or not intent.get("action") or not intent.get("mode"):
+        return dict(stamp)
+    return {**stamp, "order": {"action": intent["action"], "mode": intent["mode"]}}
+
+
 def _order_phrase(stamp: Mapping[str, Any]) -> str:
     order = _order_of(stamp) or {}
     mode = order.get("mode") or ""
@@ -308,7 +317,8 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         reason: str,
         receipt: Mapping[str, Any] | None = None,
     ) -> ToolMessage:
-        return refused_message(tool_call, reason, stamp, receipt=receipt)
+        resolved = _resolved_stamp(stamp, (receipt or {}).get(RECEIPT_KEY))
+        return refused_message(tool_call, reason, resolved, receipt=receipt)
 
     def _refuse_all(
         self, last_ai: AIMessage, calls: list[dict[str, Any]], why: str
@@ -406,7 +416,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         messages: list[ToolMessage] = []
         for call in awaiting:
             stamp = self._stamps[call["name"]]
-            attempt_id = proposals[call["id"]].attempt_id
+            proposal = proposals[call["id"]]
+            attempt_id = proposal.attempt_id
+            stamp = _resolved_stamp(stamp, proposal.summary)
             verdict = decisions.get(attempt_id)
             kind = verdict.get("type") if isinstance(verdict, Mapping) else None
             message = verdict.get("message") if isinstance(verdict, Mapping) else None
@@ -527,6 +539,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         settled = await self._ledger.complete(
             attempt_id, result, declined=tuple(asked.declined)
         )
+        resolved = _resolved_stamp(stamp, (settled.receipt or {}).get(RECEIPT_KEY))
         return _with_receipt(
-            stamp_result(_with_note(result, settled.note), dict(stamp)), settled.receipt
+            stamp_result(_with_note(result, settled.note), resolved), settled.receipt
         )

@@ -410,10 +410,11 @@ def phase2(monkeypatch) -> SimpleNamespace:
         env.write_conns.append(conn)
         return []
 
-    monkeypatch.setattr(
-        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
-        _refuse_open_orders,
-    )
+    if runs("finance"):
+        monkeypatch.setattr(
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
+            _refuse_open_orders,
+        )
     monkeypatch.setattr(connect, "own_description_scope", AsyncMock(return_value=[]))
     monkeypatch.setattr(connect, "drop_descriptions", AsyncMock())
     monkeypatch.setattr(
@@ -2851,3 +2852,43 @@ class TestConsentReachesTheLiveGrants:
             f"{DEFAULT_RETURN_TO}?mcp_error=internal&server={SERVER_NAME_Q}"
         )
         assert phase2.bumps == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected,requested,issued,stored", [
+    (["account"], "trade:read", "trade:read", ["account"]),
+    (["account", "trading"], "trade:read order:write", "trade:read", ["account"]),
+    (["account", "trading"], "trade:read order:write", "trade:read order:write", ["account", "trading"]),
+    (["account"], "trade:read", "order:write", None),
+    (["account"], "trade:read", "trade:read order:write", ["account"]),
+])
+async def test_connector_scopes(
+    monkeypatch, redis, phase1, phase2, selected, requested, issued, stored
+):
+    from src.server.services.connector_families import Curation, Curated, Group
+
+    policy = Curated(
+        {"account": Group("account", 0), "trading": Group("trading", 1, requires=("account",))},
+        Curation(
+            tools={"account": ("view",), "trading": ("submit",)},
+            oauth_scopes={"account": ("trade:read",), "trading": ("order:write",)},
+        ),
+    )
+    monkeypatch.setattr(connect.connector_families, "member_for_url", lambda url: "demo")
+    monkeypatch.setattr(connect.connector_families, "curated", lambda member: policy)
+    advertised = ["trade:read", "order:write", "ranking:read", "research:write"]
+    phase1.as_metadata = _as_metadata(scopes_supported=advertised)
+    phase1.client_info = _client_info(scope=" ".join(advertised))
+    phase2.payload = _token_payload(scope=issued)
+    register = AsyncMock(wraps=connect._register_client)
+    monkeypatch.setattr(connect, "_register_client", register)
+    started = await start_connect(USER_ID, SERVER_NAME, granted_capabilities=selected)
+    assert register.await_args.kwargs["client_metadata"].scope == requested
+    assert _query(started.authorize_url)["scope"] == requested
+    assert redis.only_record()["scope"] == requested
+    await _callback(started, code="auth-code")
+    if stored is None:
+        assert not phase2.upserts
+    else:
+        [connection] = phase2.upserts
+        assert connection["granted_capabilities"] == stored

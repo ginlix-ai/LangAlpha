@@ -351,7 +351,7 @@ class DirectMCPBinding:
         if refusal := await gate.own_server(url, server=server, tool=tool):
             return refusal
         denied = connector_families.denied_tools(vendor, granted)
-        if denied and folded_contains(denied, tool):
+        if not connector_families.curated(vendor).permits(tool, denied):
             return f"the connection to {server} does not permit {tool}"
         if refusal := await gate.family_rule(vendor, tool, server=server):
             return refusal

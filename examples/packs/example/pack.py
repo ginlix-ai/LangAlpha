@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         CredentialKind,
     )
     from src.server.pack_api.commands import CommandOutboxTaker
+    from src.server.pack_api.connectors import ConnectorFamily
     from src.server.pack_api.user_data import UserData
 
 
@@ -29,6 +30,12 @@ def _user_data() -> UserData:
     from src.packs.example.user_data import ExampleUserData
 
     return ExampleUserData()
+
+
+def _connector_families() -> tuple[ConnectorFamily, ...]:
+    from src.packs.example.library import Library
+
+    return (Library(),)
 
 
 def _credential_kinds() -> Mapping[str, CredentialKind]:
@@ -74,6 +81,7 @@ PACK = Pack(
     server=ServerPart(
         http=_http,
         user_data=_user_data,
+        connector_families=_connector_families,
         credential_kinds=_credential_kinds,
         argument_sources=_argument_sources,
         audience_sources=_audience_sources,

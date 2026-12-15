@@ -354,7 +354,12 @@ class BrokerOrder(_Record):
 
     vendor: Text = ""
     account_ref: Text = ""
-    mode: OrderMode = OrderMode.LIVE
+    mode: OrderMode | None = OrderMode.LIVE
+    # A multi-action tool resolves its intent from the request. Its approval
+    # setting may be stricter than the account's actual execution mode.
+    action: OrderAction | None = None
+    approval_mode: OrderMode | None = None
+    submission_id: OptionalText = None
     #: The vendor's id for the order this call acts on, when it acts on one:
     #: what a cancel, a replace, a confirm or an unstage names. A placement
     #: creates an id rather than naming one, and leaves this None.
@@ -375,6 +380,14 @@ class BrokerOrder(_Record):
     note: OptionalText = None
     extras: JsonDict = Field(default_factory=dict)
     raw: JsonDict = Field(default_factory=dict)
+
+    def to_json(self) -> dict[str, Any]:
+        record = super().to_json()
+        # Legacy records omit mode to mean live. An unverified account must
+        # remain unverified even after a round trip through the ledger.
+        if self.mode is None:
+            record["mode"] = None
+        return record
 
 
 class OrderOutcome(_Record):

@@ -73,7 +73,8 @@ async def test_only_unasked_attempts_no_frame_has_carried_are_refused():
     assert (user_id, modes, server) == ("user-1", ["live", "staged"], "moomoo")
     assert waiting == ["approved"]
     assert (
-        "WHERE user_id = %s AND NOT approval_required AND mode = ANY(%s) "
+        "WHERE user_id = %s AND NOT approval_required "
+        "AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s) "
         "AND (%s::text IS NULL OR server = %s) AND (status = ANY(%s) "
         "OR (status = 'submitting' AND (dispatched_at IS NULL OR failure IS NULL)))"
     ) in conn.sql

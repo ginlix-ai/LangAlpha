@@ -417,17 +417,11 @@ async def prepare_relay(
                 RelayError.POLICY_MISSING,
                 "this connection's capability policy has not been computed",
             )
-        # Membership, not absence from a permitted set. The policy names the
-        # curated tools whose capability group the user declined; a tool no
-        # capability group classifies is allowed and logged just below, as a
-        # gap of ours rather than a choice of theirs. Compared case- and width-folded because the denial is exact
-        # strings while the vendor decides what it considers the same name, and
-        # under an allowlist a variant spelling failed shut where here it would
-        # sail through.
-        if denylist and folded_contains(denylist, canonical.tool_name):
+        # Recheck the current catalog even for grants issued before discovery.
+        if not connector_families.curated(member).permits(canonical.tool_name or "", denylist):
             refused(
                 logger, "relay.tool_blocked",
-                "refused tool %r on grant %s (%s): the user declined its capability group",
+                "refused tool %r on grant %s (%s): the connector policy or grant forbids it",
                 canonical.tool_name, _grant_label(grant), member or "no family",
                 key=(_grant_label(grant), canonical.tool_name),
             )

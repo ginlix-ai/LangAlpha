@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.server.services import connector_families
-from src.server.services.egress.naming import fold_tool_name
 
 
 @dataclass(frozen=True)
@@ -105,11 +104,9 @@ def described_tools(scope: Scope, tools: Iterable[dict[str, Any]]) -> list[dict[
     the server does what the agent cannot call. A release that changes the
     curation changes the set, and with it the digest.
     """
-    refused = {
-        fold_tool_name(t)
-        for t in connector_families.denied_tools(scope.brokerage, scope.groups) or ()
-    }
-    return [t for t in tools if fold_tool_name(t.get("name") or "") not in refused]
+    policy = connector_families.curated(scope.brokerage)
+    refused = policy.denied_tools(scope.groups)
+    return [t for t in tools if policy.permits(t.get("name") or "", refused)]
 
 
 def _sha(payload: Any) -> str:

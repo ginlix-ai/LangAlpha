@@ -122,7 +122,9 @@ class GovernedAction:
     """What a governed tool does, in the words the tool's stamp carries:
     ``action`` (``place``, ``cancel``, ...) and ``mode`` (``live``, ...)."""
 
-    action: str
+    # None means the request determines the action. The mode here selects
+    # the approval setting, independent of the resolved execution account.
+    action: str | None
     mode: str
 
 
@@ -143,6 +145,17 @@ class Curation:
     always_denied: frozenset[str] = frozenset()
     overlays: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     actions: Mapping[str, GovernedAction] = field(default_factory=dict)
+    # An explicit mapping limits the OAuth request to selected groups. An
+    # unmapped member keeps using the provider's advertised scopes.
+    oauth_scopes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    allow_unclassified: bool = True
+
+    def __post_init__(self) -> None:
+        if self.oauth_scopes and (
+            self.oauth_scopes.keys() != self.tools.keys()
+            or not all(self.oauth_scopes.values())
+        ):
+            raise ValueError("OAuth scopes must cover every capability group")
 
     # Built once per curation rather than scanned per tool: a tools listing
     # annotates a whole vendor list in one pass. Keyed folded because the
@@ -303,6 +316,27 @@ class Curated:
     def _tools(self) -> Mapping[str, tuple[str, ...]] | None:
         return self.curation.tools if self.curation is not None else None
 
+    def requested_scope(self, selected: Iterable[str]) -> str | None:
+        if not self.curation or not self.curation.oauth_scopes:
+            return None
+        scopes = self.curation.oauth_scopes
+        return " ".join(dict.fromkeys(
+            scope for key in self.effective_capabilities(selected)
+            for scope in scopes[key]
+        ))
+
+    def granted_groups(
+        self, selected: list[str] | None, scope: str | None
+    ) -> list[str] | None:
+        """Intersect the original selection with the token and its dependencies."""
+        if not self.curation or not self.curation.oauth_scopes:
+            return selected
+        issued = set((scope or "").split())
+        scopes = self.curation.oauth_scopes
+        return list(self.effective_capabilities(
+            key for key in selected or () if key in scopes and issued.issuperset(scopes[key])
+        ))
+
     def groups_for(self) -> tuple[Group, ...]:
         """The groups to offer, in display order: only those the member has
         tools in, so a member none of whose order tools are carried is never
@@ -366,8 +400,9 @@ class Curated:
     def denied_tools(self, granted: Iterable[str]) -> frozenset[str] | None:
         """The curated tools this grant refuses: what enforcement reads.
 
-        A tool in no group is in no denial, so one published after curation
-        passes; a tool read and kept away (``always_denied``) is refused at
+        This finite set cannot include future tools. At discovery and call
+        time also check is_always_denied for closed catalogs. A tool read
+        and kept away (``always_denied``) is refused at
         every grant. A mistake here fails permissive, which is why callers
         still record that a policy was computed. None only with no policy; a
         member known but not curated yet denies nothing.
@@ -415,13 +450,23 @@ class Curated:
             and not self.is_always_denied(tool)
         )
 
+    def permits(self, tool: str, denied: Iterable[str] | None) -> bool:
+        """Apply a saved grant and the current catalog to a discovered name."""
+        from src.server.services.egress.naming import folded_contains
+
+        return not self.is_always_denied(tool) and not folded_contains(denied, tool)
+
     def is_always_denied(self, tool: str) -> bool:
         """Whether a tool is refused whatever is granted: read and kept away,
         never merely unclassified. Folded as ``group_of_tool`` is."""
         from src.server.services.egress.naming import fold_tool_name
 
-        denied = self.curation.always_denied_folded if self.curation is not None else frozenset()
-        return fold_tool_name(tool) in denied
+        if self.curation is None:
+            return False
+        name = fold_tool_name(tool)
+        return name in self.curation.always_denied_folded or (
+            not self.curation.allow_unclassified and name not in self.curation.group_by_tool
+        )
 
     def governed_action(self, tool: str) -> GovernedAction | None:
         """What a governed tool does, None for any other tool.

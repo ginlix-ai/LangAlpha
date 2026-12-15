@@ -541,3 +541,31 @@ async def test_an_order_in_a_message_with_no_id_is_refused(monkeypatch):
     assert raised == []
     assert ledger.attempts == {}
     assert "no id" in out["messages"][1].content
+
+
+@pytest.mark.asyncio
+async def test_refusal_names_resolved_intent(monkeypatch):
+    ledger = _FakeLedger()
+    async def propose(*args):
+        return Proposed(
+            attempt_id="att-1", awaiting_decision=True,
+            summary={"vendor": "moomoo", "action": "cancel", "mode": "paper"},
+        )
+    ledger.status["att-1"] = "proposed"
+    monkeypatch.setattr(ledger, "propose", propose)
+    _answer(monkeypatch, {"order_decisions": {"att-1": {"type": "reject"}}})
+    out = await OrderGovernanceMiddleware(ledger, [_tool()]).aafter_model(_state(), None)
+    blocked = out["messages"][1]
+    assert "paper cancel" in blocked.content
+    assert blocked.artifact["direct_mcp"]["order"] == {"action": "cancel", "mode": "paper"}
+
+
+@pytest.mark.asyncio
+async def test_executed_order_provenance_uses_the_receipt(monkeypatch):
+    ledger = _FakeLedger(approval_required=False)
+    mw = OrderGovernanceMiddleware(ledger, [_tool()])
+    await mw.aafter_model(_state(), None)
+    intent = {"action": "replace", "mode": "paper"}
+    monkeypatch.setattr(ledger, "_receipt", lambda _: {RECEIPT_KEY: {**intent, "account_ref": "a"}})
+    result = await mw.awrap_tool_call(_Request(), _Handler())
+    assert result.artifact["direct_mcp"]["order"] == intent
