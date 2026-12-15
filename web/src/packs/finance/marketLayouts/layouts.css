@@ -164,3 +164,16 @@
   color: var(--color-text-secondary);
 }
 .layout-viewport { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; background: var(--color-bg-card); }
+
+.pane-interval { flex: none; padding: 2px 3px; }
+.layout-pane[data-active] .pane-interval {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.pane-source-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-tertiary); }
+.pane-source-dot[data-tone="live"] { background: var(--color-profit); }
+.pane-source-dot[data-tone="warning"] { background: var(--color-warning); }
+@media (pointer: coarse) {
+  .pane-interval { min-width: 44px; min-height: 28px; }
+}

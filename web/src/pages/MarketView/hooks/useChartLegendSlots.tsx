@@ -6,6 +6,8 @@
  */
 
 import React, { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { headerStatus } from './useQuoteSourceLines';
 import { useLocale } from '@/hooks/useLocale';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import { LegendLead, LegendStats, type LegendSource } from '../components/StockLegendStrip';
@@ -33,7 +35,8 @@ export function useChartLegendSlots({
   symbol, quote, onSwitchSymbol, source, detail = 'compact',
 }: ChartLegendSlotsInputs): ChartLegendSlots {
   const locale = useLocale();
-  const { wsStatus, wsHasData, wsDataLevel, chartFreshness } = source;
+  const { t } = useTranslation();
+  const { wsStatus, wsHasData, wsDataLevel, barFeeds, chartFreshness } = source;
   // Memoized so MarketChart's React.memo holds while the feed is idle: fresh
   // slot JSX each render would re-render the chart on every unrelated tick.
   const toolbarLead = useMemo(
@@ -43,14 +46,14 @@ export function useChartLegendSlots({
         quote={quote}
         onSwitchSymbol={onSwitchSymbol}
         showName
-        source={{ wsStatus, wsHasData, wsDataLevel, chartFreshness }}
+        source={{ wsStatus, wsHasData, wsDataLevel, barFeeds, chartFreshness }}
       />
     ),
-    [symbol, quote, onSwitchSymbol, wsStatus, wsHasData, wsDataLevel, chartFreshness],
+    [symbol, quote, onSwitchSymbol, wsStatus, wsHasData, wsDataLevel, barFeeds, chartFreshness],
   );
   const toolbarSubrow = useMemo(() => <LegendStats quote={quote} detail={detail} />, [quote, detail]);
   // The lead re-renders on every tick; the toolbar only needs to re-measure
   // when its width can have moved.
-  const toolbarLeadKey = legendLeadShapeKey(symbol, quote, locale);
+  const toolbarLeadKey = legendLeadShapeKey(symbol, quote, locale) + '|' + headerStatus(t, quote, source).label;
   return { toolbarLead, toolbarLeadKey, measureToolbarLead: legendLeadDemand, toolbarSubrow };
 }

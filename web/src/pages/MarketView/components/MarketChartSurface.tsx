@@ -157,7 +157,7 @@ function MarketChartSurfaceInner({
     symbol,
     quote: q,
     onSwitchSymbol: handleSwitchSymbol,
-    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness: library?.keyId ? null : chartFreshness },
+    source: { wsStatus, wsHasData, wsDataLevel, barFeeds: library?.barFeeds, chartFreshness: library?.keyId ? null : chartFreshness },
   });
 
   return (

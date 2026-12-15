@@ -58,7 +58,7 @@ import { TradingViewAttribution } from '@/pages/Dashboard/widgets/framework/Trad
 import { useChartAnnotations } from '../hooks/useChartAnnotations';
 import { useChartOverlays } from '../hooks/useChartOverlays';
 import { useChartLayerDrawing, useChartLayerIntegration } from '../hooks/useChartLayerIntegration';
-import type { ChartView } from '../types/chartView';
+import type { SingleChartView } from '../types/chartView';
 import type { LayerFrameReporter } from '../utils/chartLayer/layerReport';
 import { chartIdFor, chartKeyFor } from '@/lib/bars/chartId';
 import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
@@ -160,7 +160,7 @@ export interface MarketChartHandle {
    * (`chart_views`). Null in the Advanced (TradingView) mode, before bars load, and
    * while the chart has no size.
    */
-  getViewForContext: () => ChartView | null;
+  getViewForContext: () => SingleChartView | null;
   /**
    * Frame visible layers of the chart, named by their ids, by the shared
    * rule (`layerFrame`). False until they and the bars are there.
