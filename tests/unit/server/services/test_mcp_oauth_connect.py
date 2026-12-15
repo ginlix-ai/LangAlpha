@@ -410,10 +410,11 @@ def phase2(monkeypatch) -> SimpleNamespace:
         env.write_conns.append(conn)
         return []
 
-    monkeypatch.setattr(
-        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
-        _refuse_open_orders,
-    )
+    if runs("finance"):
+        monkeypatch.setattr(
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
+            _refuse_open_orders,
+        )
     monkeypatch.setattr(connect, "own_description_scope", AsyncMock(return_value=[]))
     monkeypatch.setattr(connect, "drop_descriptions", AsyncMock())
     monkeypatch.setattr(
