@@ -7,7 +7,7 @@ description: Design, inspect or revise a reusable MarketView layout with chart p
 
 A layout follows the user's account across workspaces and computers. A preview is private. The user chooses whether to save it or apply an update.
 
-All panes share one timeframe. Set the layout’s `timeframe` for intraday bars. Monthly returns and Similar periods require daily bars. ChartKit layers and comments open the single chart. Put reusable rules in the layout's `draw` so they follow the ticker and new bars.
+Set `timeframe` on the layout and override it on individual panes as needed. Monthly returns and Similar periods require a daily layout default. ChartKit layers and comments open the single chart. Put reusable rules in the layout's `draw` so they follow the ticker and new bars.
 
 Panel clicks can select chart dates. Native candle clicks and other panels cannot drive a custom panel. Put clickable controls and their results together in one canvas panel using hit regions.
 

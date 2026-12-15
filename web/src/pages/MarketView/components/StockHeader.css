@@ -150,10 +150,12 @@
 
 .data-source-tooltip {
   display: none;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  white-space: nowrap;
+  white-space: normal;
   font-size: 0.6875rem;
   padding: 6px 10px;
   border-radius: 6px;
@@ -161,7 +163,7 @@
   color: var(--color-text-secondary);
   border: 1px solid var(--color-border-elevated);
   box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-  z-index: 20;
+  z-index: 24; /* Multi-pane details can extend over .chart-tools (23). */
   flex-direction: column;
   gap: 2px;
 }

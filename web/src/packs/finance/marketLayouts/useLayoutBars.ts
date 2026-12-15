@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { queryOptions, useInfiniteQuery, useQueries, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
-  BARS_PER_DAY, dedupeMergeByTime, DELTA_POLL_CADENCE_MS, fetchBarsDelta,
+  INTERVAL_LABEL, BARS_PER_DAY, dedupeMergeByTime, DELTA_POLL_CADENCE_MS, fetchBarsDelta,
   INITIAL_LOAD_DAYS, INTERVAL_SECONDS, symbolTradeDate,
-  fetchStockData, isIndexFamilySpelling, onUSTradeCalendar, onUTCTradeCalendar,
+  fetchStockData, isIndexFamilySpelling, onUTCTradeCalendar,
   rangeBeforeOldest, resolveDisplayCurrency, SCROLL_CHUNK_DAYS, timezoneForSymbol, type DisplayCurrency,
 } from '@/lib/bars';
+import type { BarFeed } from '@/pages/MarketView/hooks/useQuoteSourceLines';
+import type { Freshness } from '@/types/market';
 import type { ChartBar } from '@/lib/bars/marketProtocol';
 import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from '@/lib/bars/seriesBasis';
 import { projectIntraday, type LiveProjection } from '@/lib/bars/formingBar';
@@ -15,12 +17,13 @@ import { quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
 import { dailyCandle, dailySource, type DailySource, type PreviousCandle } from '@/lib/bars/dailyCandle';
 import type { UseMarketDataWSReturn } from '@/pages/MarketView/hooks/useMarketDataWS';
 import { chartHistory } from './queryKeys';
-import type { Layout } from './model.mjs';
+import type { ResolvedLayout, IntervalGroup } from './resolveLayout';
 
 export type LayoutFeed = Pick<UseMarketDataWSReturn, 'prices' | 'subscribe' | 'unsubscribe'>;
 interface History {
   bars: ChartBar[];
   source?: DailySource;
+  freshness?: Freshness | null;
   watermark: number | null;
   checked: number;
   headChangedAt: number;
@@ -69,7 +72,9 @@ function barHistory(symbol: string, interval: string, days: number, chartTz?: st
       const headChangedAt = prior && last && last.time === head.time && last.open === head.open &&
         last.high === head.high && last.low === head.low && last.close === head.close && last.volume === head.volume
         ? prior.headChangedAt : now;
-      return { bars, basis, source, display, watermark, checked: now, headChangedAt };
+      // An empty delta may omit the measurement. Never carry it across a rebuild.
+      const freshness = result.meta?.freshness ?? (result.data.length ? null : prior?.freshness);
+      return { bars, basis, source, display, watermark, checked: now, headChangedAt, freshness };
     },
     staleTime: cadence,
     refetchInterval: cadence,
@@ -98,30 +103,64 @@ async function fetchOlder(symbols: string[], bases: SeriesBasis[], before: numbe
   return timeline(Object.fromEntries(rows));
 }
 
-export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed, windows?: [string, string][]) {
-  const symbols = useMemo(() => [...new Set(layout.panes.flatMap(pane => [
-    pane.symbol === '$symbol' ? symbol : pane.symbol, ...(pane.benchmark ? [pane.benchmark] : []),
-  ]))], [layout, symbol]);
-  const interval = layout.timeframe ?? '1day';
-  const daily = interval === '1day';
-  // Every intraday axis uses instants, including single-venue layouts.
-  // Only labels depend on the venue mix.
-  const chartTz = daily ? undefined : 'UTC';
-  const zones = new Set(symbols.map(s => onUTCTradeCalendar(s) ? 'UTC' : timezoneForSymbol(s)));
-  const timezone = daily ? undefined : zones.size === 1 ? [...zones][0] : 'UTC';
+export type FeedListener = (feeds?: BarFeed[]) => void;
+interface Projections {
+  intraday: Map<string, LiveProjection>;
+  daily: Map<string, PreviousCandle>;
+}
+
+export function usePaneBars({ groups, symbol, pins }: ResolvedLayout, feed?: LayoutFeed, onFeeds?: FeedListener) {
   // Both hosts already subscribe the header ticker. Snapshot renders have
   // no feed, and never subscribe or request quotes.
-  const { subscribe, unsubscribe, prices } = feed ?? {};
-  const pins = symbols.filter(s => s !== symbol && onUSTradeCalendar(s)).join(',');
+  const { subscribe, unsubscribe } = feed ?? {};
+  const subscription = pins.join(',');
   useEffect(() => {
-    if (!pins || !subscribe || !unsubscribe) return;
-    const extra = pins.split(',');
+    if (!subscription || !subscribe || !unsubscribe) return;
+    const extra = subscription.split(',');
     subscribe(extra);
     return () => unsubscribe(extra);
-  }, [pins, subscribe, unsubscribe]);
+  }, [subscription, subscribe, unsubscribe]);
+  // Hook positions can change as panes join or leave an interval. All
+  // groups read the same last committed projection, keyed by feed.
+  const projections = useRef<Projections>({ intraday: new Map(), daily: new Map() });
+  // The schema allows four panes. Each group needs its own infinite query.
+  const axes = [
+    useAxisBars(groups[0], symbol, feed, projections),
+    useAxisBars(groups[1], symbol, feed, projections),
+    useAxisBars(groups[2], symbol, feed, projections),
+    useAxisBars(groups[3], symbol, feed, projections),
+  ];
+  // Drop retired feeds only after all slots have read the previous commit.
+  useLayoutEffect(() => {
+    const { daily, intraday } = projections.current;
+    const active = new Set(groups.flatMap(g => g.symbols.map(s => g.timeframe + ':' + s)));
+    for (const s of daily.keys()) if (!active.has('1day:' + s)) daily.delete(s);
+    for (const key of intraday.keys()) if (!active.has(key)) intraday.delete(key);
+  }, [groups]);
+  // Publish each symbol/interval just once, only when the query metadata
+  // changes. Quote ticks and crosshair motion do not refresh the header.
+  const [first, second, third, fourth] = axes.map(a => a.status);
+  useLayoutEffect(() => {
+    if (!onFeeds) return;
+    const statuses = [first, second, third, fourth];
+    onFeeds(groups.flatMap(({ timeframe }, i) => Object.entries(statuses[i]).map(([symbol, data]) =>
+      ({ symbol, interval: INTERVAL_LABEL[timeframe], ...data }))));
+    return () => onFeeds(undefined);
+  }, [groups, first, second, third, fourth, onFeeds]);
+  return groups.map((group, i) => ({ ...axes[i], ...group }));
+}
+
+const noSymbols: string[] = [];
+
+function useAxisBars(group: IntervalGroup | undefined, symbol: string, feed: LayoutFeed | undefined,
+  projections: RefObject<Projections>) {
+  const symbols = group?.symbols ?? noSymbols;
+  const prices = feed?.prices;
+  const interval = group?.timeframe ?? '1day';
+  const daily = interval === '1day';
+  const chartTz = daily ? undefined : 'UTC';
   // Keep the live projection outside the polling cache. A tick should neither
   // reschedule the next reconcile nor mark a failed REST poll as successful.
-  const live = useRef(new Map<string, LiveProjection>());
   const combine = useCallback((results: UseQueryResult<History>[]) => {
     const failed = results.findIndex(r => r.isError && !r.data);
     const recent = results.every(r => r.data || r.isError)
@@ -132,19 +171,21 @@ export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed,
     const sources = results.map(({ data }) => data?.source);
     const bases = results.map(({ data }) => data?.basis ?? {});
     const seeds = results.map(r => r.data);
-    return { recent, sources, bases, seeds, error: symbols[failed], stale: results.some(r => r.isError), checked: Math.min(...seeds.map(s => s?.checked ?? 0)) };
+    const status = Object.fromEntries(results.map((r, i) =>
+      [symbols[i], { freshness: r.data?.freshness, failed: r.isError }]));
+    return { recent, sources, bases, seeds, status, error: symbols[failed], stale: results.some(r => r.isError), checked: Math.min(...seeds.map(s => s?.checked ?? 0)) };
   }, [symbols]);
-  const extra = Math.max(...layout.panes.flatMap(p => [p.period ?? 0, ...p.ma ?? []]));
+  const extra = group?.warmup ?? 0;
   // Replay can start years before the initial page. Request the earliest
   // visible pane plus warmup in one fetch, without waiting for scroll events.
   const [openedAt] = useState(Date.now);
-  const replayDays = windows?.map(([from]) => Math.ceil((openedAt - Date.parse(from.slice(0, 10))) / 86400000))
+  const replayDays = group?.replayStarts.map(from => Math.ceil((openedAt - Date.parse(from.slice(0, 10))) / 86400000))
     .filter(Number.isFinite) ?? [];
   const daysFor = (n: number) => Math.ceil(n * 1.6 / BARS_PER_DAY[interval]);
   const replaySpan = replayDays.length ? Math.max(0, ...replayDays) + daysFor(extra) + 7 : 0;
-  const days = Math.max(daily ? (layout.panels ? 7 * 366 : 550) : INITIAL_LOAD_DAYS[interval],
-    daysFor(layout.sessions + extra), replaySpan);
-  const { recent, sources, bases, seeds, error, checked, stale } = useQueries({
+  const days = Math.max(daily ? (group?.panels ? 7 * 366 : 550) : INITIAL_LOAD_DAYS[interval],
+    daysFor((group?.sessions ?? 0) + extra), replaySpan);
+  const { recent, sources, bases, seeds, status, error, checked, stale } = useQueries({
     queries: symbols.map(s => barHistory(s, interval, days, chartTz)),
     combine,
   });
@@ -156,14 +197,13 @@ export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed,
     symbols.forEach((s, i) => {
       const seed = seeds[i];
       if (!seed) return;
-      const row = projectIntraday(seed, live.current.get(s), prices.get(s), INTERVAL_SECONDS[interval]);
+      const row = projectIntraday(seed, projections.current.intraday.get(interval + ':' + s), prices.get(s), INTERVAL_SECONDS[interval]);
       if (!row) return;
-      next.set(s, row);
+      next.set(interval + ':' + s, row);
       data[s] = row.bars;
     });
     return { next, timeline: next.size ? timeline(data, recent.display) : recent };
-  }, [daily, prices, recent, seeds, symbols, interval]);
-  useLayoutEffect(() => { live.current = projected?.next ?? new Map(); }, [projected]);
+  }, [daily, prices, recent, seeds, symbols, interval, projections]);
   const latest = projected?.timeline ?? recent;
   // Historical pages are immutable during navigation. Keep them out of the
   // polling query, and stop at the first page with no trading dates.
@@ -187,7 +227,6 @@ export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed,
   }, [latest, older.data, symbols]);
   // Combine reuses the unchanged symbol arrays. A benchmark print should
   // recompute relative studies without rerunning the ticker's drawing worker.
-  const previous = useRef(new Map<string, PreviousCandle>());
   const fold = useCallback((quotes: UseQueryResult<QuoteRow | null>[]) => {
     if (!base || !quotes.length) return base;
     const data = { ...base.data };
@@ -200,13 +239,13 @@ export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed,
       const bar = dailyCandle(s, sources[i], quote, tick && {
         timestamp: tick.timestamp, receivedAt: tick.receivedAt, price: tick.price,
         high: tick.barData.high, low: tick.barData.low,
-      }, previous.current.get(s));
+      }, projections.current.daily.get(s));
       if (bar.close !== head.close || bar.high !== head.high || bar.low !== head.low || bar.volume !== head.volume) {
         data[s] = [...bars.slice(0, -1), bar];
       }
     });
     return { ...base, data };
-  }, [base, sources, prices, symbols]);
+  }, [base, sources, prices, symbols, projections]);
   const history = useQueries({
     queries: feed && daily ? symbols.map(s => {
       const isIndex = isIndexFamilySpelling(s);
@@ -218,19 +257,26 @@ export function useLayoutBars(layout: Layout, symbol: string, feed?: LayoutFeed,
     combine: fold,
   });
   useLayoutEffect(() => {
-    const candles = previous.current;
-    candles.clear();
+    if (!history || !prices) return;
+    const cache = projections.current;
     symbols.forEach((s, i) => {
-      const bar = history?.data[s]?.at(-1);
-      const source = sources[i];
-      if (bar && source) candles.set(s, { bar, source });
+      if (daily) {
+        const bar = history.data[s]?.at(-1);
+        const source = sources[i];
+        if (bar && source) cache.daily.set(s, { bar, source });
+      } else {
+        const key = interval + ':' + s;
+        const row = projected?.next.get(key);
+        if (row) cache.intraday.set(key, row);
+        else cache.intraday.delete(key);
+      }
     });
-  }, [history, symbols, sources]);
-  const native = layout.panels ? history?.data[symbol] : undefined;
+  }, [history, prices, projections, daily, interval, sources, projected, symbols]);
+  const native = group?.panels ? history?.data[symbol] : undefined;
   const start = recent?.data[symbol]?.[0]?.time;
   const panelBars = useMemo(() => start == null ? undefined : native?.filter(bar => bar.time >= start), [native, start]);
   return {
-    history, error, checked, stale, panelBars, timezone,
+    history, error, checked, stale, status, panelBars,
     prepended: (history?.dates.length ?? 0) - (latest?.dates.length ?? 0),
     loadOlder: older.fetchNextPage, loadingOlder: older.isFetching, olderFailed: older.isError,
     hasOlder: !!before && (!older.data || older.hasNextPage),

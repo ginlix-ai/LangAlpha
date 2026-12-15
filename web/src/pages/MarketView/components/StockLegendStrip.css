@@ -113,11 +113,12 @@
   margin-left: 4px;
 }
 
-.legend-lead-status {
+.legend-lead-quote > .legend-lead-status {
   display: inline;
+  vertical-align: baseline;
   cursor: default;
   border-radius: 4px;
-  font-size: 0.6875rem;
+  font-size: inherit;
   color: var(--color-text-secondary);
 }
 

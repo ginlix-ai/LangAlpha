@@ -1,5 +1,6 @@
 export const candleTypes = ['standard', 'hollow', 'heikin-ashi', 'ohlc', 'volume-profile'];
 export const volumeTypes = ['session', 'profile', 'bubbles'];
+const timeframes = ['1min', '5min', '15min', '30min', '1hour', '4hour', '1day'];
 const studies = ['price', 'breakout', 'index', 'strength', 'volume', 'drawdown', 'correlation', 'volatility', 'rsi'];
 function check(ok, message) {
   if (!ok) throw Error(message);
@@ -23,14 +24,15 @@ function checkLayout(layout) {
     'Use a name of 1–38 characters starting with a letter or number.',
   );
   check(['stack', 'grid'].includes(layout.arrangement), 'Choose stack or grid.');
-  if ('timeframe' in layout) check(['1min', '5min', '15min', '30min', '1hour', '4hour', '1day'].includes(layout.timeframe),
+  if ('timeframe' in layout) check(timeframes.includes(layout.timeframe),
     'Choose a supported chart timeframe.');
   check(Number.isInteger(layout.sessions) && layout.sessions >= 10 && layout.sessions <= 1260,
     'Choose 10 to 1260 bars.');
   check(Array.isArray(layout.panes) && layout.panes.length > 0 && layout.panes.length <= 4, 'Use 1–4 panes.');
   layout.panes.forEach((pane, i) => {
     const prefix = 'Pane ' + (i + 1) + ': ';
-    fields(pane, ['study', 'symbol', 'period', 'benchmark', 'ma', 'candle', 'volumeOverlays', 'draw']);
+    fields(pane, ['study', 'symbol', 'period', 'benchmark', 'ma', 'candle', 'volumeOverlays', 'draw', 'timeframe']);
+    if ('timeframe' in pane) check(timeframes.includes(pane.timeframe), prefix + 'choose a supported chart timeframe.');
     if ('draw' in pane || 'candle' in pane || 'volumeOverlays' in pane) {
       check(['price', 'breakout'].includes(pane.study), prefix + 'Candle types, drawings and volume overlays require a price or breakout pane.');
       if ('draw' in pane) check(typeof pane.draw === 'string' && [...pane.draw].length > 0 && [...pane.draw].length <= 16000,
@@ -71,8 +73,8 @@ export function validateMarketLayout(value) {
   const { panels, onSelect, ...base } = value;
   const layout = checkLayout(base);
   check(
-    layout.panes.some(p => ['price', 'breakout'].includes(p.study) && p.symbol === '$symbol'),
-    'History panels need a price or breakout chart following the selected symbol.',
+    layout.panes.some(p => ['price', 'breakout'].includes(p.study) && p.symbol === '$symbol' && !p.timeframe),
+    'History panels need a price or breakout chart following the selected symbol and layout interval.',
   );
   check(Array.isArray(panels) && panels.length >= 1 && panels.length <= 2, 'Choose one or two panels.');
   const ids = panels.map(panel => {

@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { storageUser, subscribeStorageUser, userLocalStorage, useStorageUser } from '@/lib/userStorage';
+import type { BarFeed } from '@/pages/MarketView/hooks/useQuoteSourceLines';
 import { chartHistory } from './queryKeys';
 import { validateMarketLayout, type Layout, type PriceStyle } from './model.mjs';
 import { layoutHistory, listLayouts, removeLayout, saveLayout, staleLayout, type Entry } from './library';
@@ -69,6 +70,7 @@ export function useMarketLayouts(symbol: string) {
 
 export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => void, opened: string | object | null, symbol: string) {
   const user = useStorageUser();
+  const [barFeeds, setBarFeeds] = useState<BarFeed[]>();
   const client = useQueryClient();
   const cacheKey = chartHistory.layouts(user);
   const library = useQuery({
@@ -101,7 +103,8 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     if (!original) return;
     setDraft(prev => {
       const base = prev?.owner === owner ? prev : { owner, version, layout: original };
-      const next = apply(base.layout);
+      // Undoing a pin clears the draft only when all other edits are undone too.
+      const next = replaceEqualDeep(original, apply(base.layout));
       return next === original ? null : { ...base, layout: next };
     });
   }, [original, owner, version]);
@@ -109,9 +112,21 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     ...layout, panes: layout.panes.map((pane, i) =>
       i === index && (pane.study === 'price' || pane.study === 'breakout') ? { ...pane, ...style } : pane),
   })), [edit]);
-  const changeTimeframe = useCallback((timeframe: NonNullable<Layout['timeframe']>) => edit(layout =>
-    original && original.panes === layout.panes && (original.timeframe ?? '1day') === timeframe
-      ? original : { ...layout, timeframe }), [edit, original]);
+  const changePaneTimeframe = useCallback((index: number, timeframe?: Layout['timeframe']) => edit(layout => {
+    const panes = layout.panes.map((pane, i) => {
+      if (i !== index) return pane;
+      const next = { ...pane };
+      if (timeframe) next.timeframe = timeframe;
+      else delete next.timeframe;
+      return next;
+    });
+    return { ...layout, panes };
+  }), [edit]);
+  const changeTimeframe = useCallback((timeframe: NonNullable<Layout['timeframe']>) => edit(layout => {
+    const next: Layout = { ...layout, timeframe };
+    if (!original?.timeframe && timeframe === '1day') delete next.timeframe;
+    return next;
+  }), [edit, original]);
   const resetStyle = useCallback(() => setDraft(null), []);
   // A pending write may update the library, but must not undo a later
   // selection, route change or tab close.
@@ -232,8 +247,8 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
   }, [local, user, select]);
 
   return useMemo(() => ({
-    user, keyId: key, saving, conflict, original, changeStyle, changeTimeframe, resetStyle, layout, entry, examples, local: local.items, entries,
+    barFeeds, setBarFeeds, user, keyId: key, saving, conflict, original, changeStyle, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, examples, local: local.items, entries,
     loading: library.isFetching, failed: library.isError, select, update, remove, refresh, forgetLocal,
-  }), [user, key, saving, conflict, original, changeStyle, changeTimeframe, resetStyle, layout, entry, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
+  }), [barFeeds, user, key, saving, conflict, original, changeStyle, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
 }
 export type Library = ReturnType<typeof useMarketLayouts>;

@@ -86,9 +86,16 @@ def test_independent_layout_windows_follow_the_turn():
         "linked": False,
         "selection": {"panel": "monthly-returns", "from": 1767312000, "to": 1769731200},
         "manual": [False, True],
+        "timeframes": ["1day", "15min"],
         "windows": [["2026-01-02", "2026-02-12"], ["2026-04-01", "2026-07-01"]],
     }
     assert _views(_view(layout=layout))[0]["layout"] == layout
+    partial = {**layout, "windows": [layout["windows"][0], None]}
+    assert _views(_view(layout=partial))[0]["layout"] == partial
+    no_primary = {**_view(), "from": None, "to": None}
+    assert not _request(no_primary).chart_views
+    partial["windows"] = [None, layout["windows"][1]]
+    assert _views({**no_primary, "layout": partial})[0]["layout"] == partial
     assert not _request(_view(layout={**layout, "windows": layout["windows"] * 3})).chart_views
 
 

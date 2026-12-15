@@ -16,22 +16,27 @@ import type { Timeframe } from '@/lib/bars/chartId';
 export interface LayoutWindow {
   id: string;
   linked: boolean;
-  windows: [string, string][];
+  /** Keep the pane index even when its interval has no bars. */
+  windows: ([string, string] | null)[];
   right?: number[];
   selection?: { panel: string; from: number; to: number; match?: { time: number; length: number } };
+  timeframes?: Timeframe[];
   manual?: boolean[];
 }
 
-export type ChartView = {
+type ViewInfo = {
   symbol: string;
   timeframe: Timeframe;
   theme: 'dark' | 'light';
   /** The reader's language, so the snapshot's labels read as theirs do. */
   locale: Locale;
-  from: string;
-  to: string;
   /** CSS px of the chart's canvas region: every pane and both axes, no toolbar. */
   width: number;
   height: number;
-  layout?: LayoutWindow;
 };
+
+export type SingleChartView = ViewInfo & { from: string; to: string; layout?: undefined };
+// A layout can have healthy panes even when the primary interval has no bars.
+export type ChartView = SingleChartView | (ViewInfo & { layout: LayoutWindow } & (
+  { from: string; to: string } | { from: null; to: null }
+));

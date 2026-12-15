@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { Pin } from 'lucide-react';
 import { usePaneDrawing } from './usePaneDrawing';
 import { useCandleProfiles } from './useCandleProfiles';
@@ -28,7 +28,8 @@ const labels = {
 export const axisWidth = 58;
 const maColor = (n: number, i: number) => (MA_CONFIGS.find(c => c.period === n) ?? MA_CONFIGS[i]).color;
 export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected, history, end, cursor, inspecting, follower, onHover, onLatest, focus, rule,
-  index, view, driverRef, onNavigate, onStyle }: {
+  index, view, driverRef, onNavigate, onStyle, intervalControl, onActivate, active }: {
+  intervalControl: ReactNode; onActivate: (index: number) => void; active: boolean;
   onStyle?: (index: number, style: PriceStyle) => void;
   timeframe: string; timezone?: string; preferredStyle: PriceStyle; spec: Pane; selected: string; history: History; end: number; onLatest?: () => void;
   focus?: Selection; rule?: SelectionRule; inspecting: boolean; follower: boolean;
@@ -239,7 +240,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
 
   const stamp = (time: number) => day(time, source, timezone).replace('T', ' ');
   const profile = useCandleProfiles(chartRef, displayRef, bars, symbol, timeframe, spec.candle === 'volume-profile', setup, intraday ? 'UTC' : undefined);
-  const activate = () => { driverRef.current = index; };
+  const activate = () => { driverRef.current = index; onActivate(index); };
   const { index: i, row } = paneReading(series, cursor);
   const format = (value: number | null | undefined) => {
     if (value == null || !Number.isFinite(value)) return '—';
@@ -248,11 +249,12 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
   const missing = !source.length ? symbol : peer && !peer.length ? benchmark : undefined;
   const insufficient = !bars.length || (!candles && bars.length <= (period ?? 0));
   return (
-    <section className={candles ? 'layout-pane layout-candles' : 'layout-pane'}>
+    <section data-active={active || undefined} data-timeframe={timeframe} onFocusCapture={() => onActivate(index)} className={candles ? 'layout-pane layout-candles' : 'layout-pane'}>
       <header data-drawing={spec.draw ? !drawn ? 'pending' : drawn.error ? 'error' : 'ready' : undefined}>
         {pinned && <Pin size={12} aria-label={t('marketView:layouts.pinned')} />}
         {candles && onStyle && <PriceStylePicker compact allowProfile={timeframe !== '1min'} style={preferredStyle} onChange={style => onStyle(index, style)} />}
         <strong>{symbol}</strong>
+        {intervalControl}
         {drawn?.error && <span role="alert" title={drawn.error}>{drawn.error}</span>}
         <span className={profile ? 'profile-kind' : undefined}>{spec.candle && spec.candle !== 'standard'
           ? t(`marketView:priceStyle.${spec.candle === 'heikin-ashi' ? 'actual' : spec.candle}`) : t(intraday && study === 'volatility' ? 'marketView:layouts.barVolatility' : labels[study])}{period && ' · ' + period}{benchmark && ' / ' + benchmark}</span>

@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from src.tools.chart_annotation.schemas import Timeframe
 
@@ -45,8 +45,9 @@ class LayoutView(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     linked: bool
     selection: LayoutSelection | None = Field(default=None, exclude_if=lambda v: v is None)
+    timeframes: list[Timeframe] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
     manual: list[bool] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
-    windows: list[tuple[ViewDate, ViewDate]] = Field(min_length=1, max_length=4)
+    windows: list[tuple[ViewDate, ViewDate] | None] = Field(min_length=1, max_length=4)
     right: list[Annotated[float, Field(ge=0, le=20_000)]] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
 
 
@@ -56,8 +57,8 @@ class ChartView(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=32)
     timeframe: Timeframe
     theme: Literal["dark", "light"]
-    from_: str = Field(..., alias="from", pattern=_VIEW_TIME)
-    to: str = Field(..., pattern=_VIEW_TIME)
+    from_: ViewDate | None = Field(alias="from")
+    to: ViewDate | None
     # Bounded so a crafted request cannot bloat every job's launch; chartkit
     # clamps to what it renders.
     width: int = Field(..., gt=0, le=20_000)
@@ -67,6 +68,14 @@ class ChartView(BaseModel):
     # the snapshot's default rather than losing the view.
     locale: Optional[str] = None
     layout: LayoutView | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _primary_window(self):
+        # A partial layout can still replay the other intervals.
+        if self.from_ is None or self.to is None:
+            if self.from_ != self.to or not self.layout or not any(self.layout.windows):
+                raise ValueError("Missing chart window")
+        return self
 
     @field_validator("locale", mode="before")
     @classmethod

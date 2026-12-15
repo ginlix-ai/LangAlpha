@@ -26,6 +26,11 @@ def snapshot(
     timeframe = layout.get("timeframe", "1day")
     if timeframe not in TIMEFRAMES:
         raise ValueError("Choose a supported chart timeframe.")
+    # With every pane pinned, the first pane supplies the chart view's clock.
+    panes = layout.get("panes")
+    if isinstance(panes, list) and panes and all(isinstance(p, dict) and p.get("timeframe") in TIMEFRAMES for p in panes):
+        if all(p["timeframe"] != timeframe for p in panes):
+            timeframe = panes[0]["timeframe"]
     user, others = user_view(symbol, timeframe)
     if view == "mobile":
         width, height = width or 390, height or 500

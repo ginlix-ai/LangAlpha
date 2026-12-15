@@ -353,3 +353,27 @@ it('only loads history for revised layouts and cancels a stale editor request', 
   unmount();
   client.clear();
 });
+
+it('clears the draft when the last pane interval edit is undone', async () => {
+  const client = new QueryClient();
+  vi.mocked(listLayouts).mockResolvedValue([{
+    id: 'saved', revision: 1, updated_at: 'a',
+    layout: { name: 'Prices', arrangement: 'grid', sessions: 100, panes: [{ study: 'price', symbol: '$symbol' }] },
+  }]);
+  const { result, unmount } = renderHook(() => useLayoutLibrary('saved', () => {}, null, 'NVDA'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.layout?.name).toBe('Prices'));
+    act(() => result.current.changePaneTimeframe(0, '5min'));
+    expect(result.current.layout).not.toBe(result.current.original);
+    act(() => result.current.changePaneTimeframe(0));
+    expect(result.current.layout).toBe(result.current.original);
+    act(() => result.current.changeTimeframe('15min'));
+    act(() => result.current.changePaneTimeframe(0, '5min'));
+    act(() => result.current.changePaneTimeframe(0));
+    expect(result.current.layout?.timeframe).toBe('15min');
+    act(() => result.current.changeTimeframe('1day'));
+    expect(result.current.layout).toBe(result.current.original);
+  } finally { unmount(); client.clear(); }
+});

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useId } from 'react';
 import { Info, List, ChevronDown } from 'lucide-react';
 import { TickerLogo } from '@/components/TickerLogo';
 import { SymbolSwitcher } from './SymbolSwitcher';
@@ -7,11 +7,11 @@ import { ExtendedHoursPair } from './ExtendedHoursPair';
 import './StockHeader.css';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import { DASH, compactNumberFixed2, createDateFormatter, signedFixed2 } from '@/lib/format';
-import { priceOrDash, quoteDotState, quoteSessionText, type StockQuoteModel } from '../hooks/useStockQuoteModel';
+import { priceOrDash, type StockQuoteModel } from '../hooks/useStockQuoteModel';
 import { fixedUpTo, venueLabelForSymbol } from '@/lib/bars';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { useQuoteSourceLines } from '../hooks/useQuoteSourceLines';
+import { headerStatus, useQuoteSourceLines, type BarFeed } from '../hooks/useQuoteSourceLines';
 import type { Freshness } from '@/types/market';
 import type { ConnectionStatus, DataLevel } from '../hooks/useMarketDataWS';
 
@@ -29,6 +29,7 @@ interface StockHeaderProps {
   /** Measured freshness of the chart's bars — a different surface, often a
    *  different provider, from the quote row's. */
   chartFreshness?: Freshness | null;
+  barFeeds?: BarFeed[];
 }
 
 const tickTimeFormat = createDateFormatter({ hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -39,7 +40,7 @@ function venueStatusLabel(sym: string, statusLabel: string): string {
 }
 
 /** The phone's stock header: on a desktop the ticker, quote and figures ride the chart's toolbar (`useChartLegendSlots`). */
-const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsStatus, wsHasData = false, wsDataLevel = null, onSwitchSymbol, chartFreshness = null }: StockHeaderProps) => {
+const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsStatus, wsHasData = false, wsDataLevel = null, onSwitchSymbol, barFeeds, chartFreshness = null }: StockHeaderProps) => {
   const { t } = useTranslation();
   const locale = useLocale();
   const {
@@ -49,19 +50,10 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
   } = q;
   const fmt = (n: number | null | undefined): string => priceOrDash(n, places, locale);
   const hasDayRange = high != null && low != null;
-  const sourceLines = useQuoteSourceLines({ symbol, quote: q, wsStatus, wsHasData, wsDataLevel, chartFreshness });
+  const sourceLines = useQuoteSourceLines({ symbol, quote: q, wsStatus, wsHasData, wsDataLevel, chartFreshness, barFeeds });
+  const { label, dot, quoteSession } = headerStatus(t, q, { barFeeds, chartFreshness });
   const [metricsCollapsed, setMetricsCollapsed] = useState(false);
   const sourceDetailId = useId();
-
-  const [tickTime, setTickTime] = useState<Date | null>(null);
-  useEffect(() => {
-    if (tickAt) setTickTime(new Date(tickAt));
-  }, [tickAt]);
-
-  const formatTickTime = (date: Date | null): string | null => {
-    if (!date) return null;
-    return tickTimeFormat(date, locale);
-  };
 
   return (
     <div className={`stock-header rule-b${metricsCollapsed ? ' stock-header--compact' : ''}`}>
@@ -86,11 +78,11 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
             {/* A tab stop so the source lines open by keyboard and by tap, not
                 only under a hovering pointer; they describe the session label. */}
             <span className="stock-data-source stock-data-source--inline" tabIndex={0} aria-describedby={sourceDetailId}>
-              <span className={`data-source-dot data-source-dot--${quoteDotState(q)}`} />
+              <span className={`data-source-dot data-source-dot--${dot}`} />
               <span className="data-source-label">
-                {status === 'live' ? quoteSessionText(t, q) : venueStatusLabel(symbol, quoteSessionText(t, q))}
+                {quoteSession && status !== 'live' ? venueStatusLabel(symbol, label) : label}
               </span>
-              {status === 'live' && tickTime && <span className="data-source-time">{formatTickTime(tickTime)}</span>}
+              {quoteSession && status === 'live' && tickAt != null && <span className="data-source-time">{tickTimeFormat(new Date(tickAt), locale)}</span>}
               <span className="data-source-tooltip" role="tooltip" id={sourceDetailId}>
                 {sourceLines.map((line) => <span key={line}>{line}</span>)}
               </span>

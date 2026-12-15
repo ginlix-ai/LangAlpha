@@ -15,6 +15,7 @@ import { sessionFields } from '@/lib/quotes/quoteAdapters';
 import { resolveDualName, type SymbolDisplayOverride } from '@/lib/displayName';
 import { providerLabel } from '@/lib/providerLabels';
 import { FRESHNESS_TONE, freshnessSpecText, isLiveRow, resolveFreshnessBadge, type FreshnessSpec } from '@/lib/freshness';
+import { marketViewFreshness } from '../utils/marketViewFreshness';
 import { isUSEquity } from '../utils/chartConstants';
 import type { StockInfo, RealTimePrice, SnapshotData } from '@/types/market';
 import type { PriceUpdate, ConnectionStatus } from './useMarketDataWS';
@@ -134,7 +135,7 @@ export function deriveStockQuote({
   const nameSource = displayOverride ?? { name: stockInfo?.Name, nameLocal: stockInfo?.NameLocal, nameEn: stockInfo?.NameEn };
   const { primary: displayName, secondary: displaySecondaryName, named: hasName } = resolveDualName(nameSource, symbol);
   const quoteFreshness = snapshot?.freshness ?? null;
-  const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
+  const quoteFields = { tier: snapshot?.tier, freshness: marketViewFreshness(quoteFreshness) };
 
   return {
     price: early ? early.price : price,
@@ -169,6 +170,14 @@ export function deriveStockQuote({
   };
 }
 
+export function quotePhaseText(t: TFunction, q: StockQuoteModel): string | null {
+  if (q.status === 'closed') return t('marketView:quote.closed');
+  if (q.phase === 'overnight') return t('marketView:quote.overnight');
+  if (q.phase === 'pre') return t('marketView:quote.preMarket');
+  if (q.phase === 'post') return t('marketView:quote.afterHours');
+  return null;
+}
+
 /**
  * The session word both presentations print. Outside the regular session the
  * venue's calendar phase names it, and the dot beside it says how fresh the
@@ -177,10 +186,8 @@ export function deriveStockQuote({
  * and with nothing stated it reads delayed, never realtime.
  */
 export function quoteSessionText(t: TFunction, q: StockQuoteModel): string {
-  if (q.status === 'closed') return t('marketView:quote.closed');
-  if (q.phase === 'overnight') return t('marketView:quote.overnight');
-  if (q.phase === 'pre') return t('marketView:quote.preMarket');
-  if (q.phase === 'post') return t('marketView:quote.afterHours');
+  const phase = quotePhaseText(t, q);
+  if (phase) return phase;
   if (q.status === 'live') return t('marketView:quote.live');
   return freshnessSpecText(t, q.quoteBadge) ?? t('marketView:quote.delayed');
 }

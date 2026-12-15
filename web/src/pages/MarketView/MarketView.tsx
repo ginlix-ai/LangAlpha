@@ -7,6 +7,7 @@ import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
 import './MarketView.css';
 import StockHeader from './components/StockHeader';
+import { primaryInterval } from '@/packs/finance/marketLayouts/resolveLayout';
 import { useMarketLayouts } from '@/packs/finance/marketLayouts/useMarketLayouts';
 import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
 import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
@@ -157,7 +158,8 @@ function MarketViewInner() {
   });
   const layouts = useMarketLayouts(selectedStock);
   const { layout, select: selectLayout } = layouts;
-  const visibleInterval = layouts.keyId ? layout?.timeframe ?? '1day' : selectedInterval;
+  const layoutInterval = layout ? primaryInterval(layout) : '1day';
+  const visibleInterval = layouts.keyId ? layoutInterval : selectedInterval;
   const contextRef = useRef<(() => string) | null>(null);
   const readLayout = useCallback(() => layouts.keyId ? contextRef.current?.() ?? null : undefined, [layouts.keyId]);
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -455,7 +457,7 @@ function MarketViewInner() {
     symbol: selectedStock,
     quote,
     onSwitchSymbol: handleStockSearch,
-    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness: layouts.keyId ? null : chartFreshness },
+    source: { wsStatus, wsHasData, wsDataLevel, barFeeds: layouts.barFeeds, chartFreshness: layouts.keyId ? null : chartFreshness },
     detail: 'full',
   });
   // The reveal leads the chart's toolbar, the page's top row; memoized as
@@ -517,7 +519,7 @@ function MarketViewInner() {
         const image = await captureLayoutContext(target, readLayout);
         if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
         setChartImage(image.png);
-        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layout.timeframe ?? '1day']].join(' · ') + '\n' + image.context + '\n' + image.report);
+        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + image.context + '\n' + image.report);
       } catch {
         if (request !== captureRequest.current || target !== layoutRef.current) return;
         toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
@@ -573,7 +575,7 @@ function MarketViewInner() {
 
     setChartImage(dataUrl);
     setChartImageDesc(parts.join('\n'));
-  }, [layout, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
+  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
 
   const handleCaptureChartForContext = useCallback(async () => {
     const request = ++captureRequest.current;
@@ -769,6 +771,7 @@ function MarketViewInner() {
             wsStatus={wsStatus}
             wsHasData={wsHasData}
             wsDataLevel={wsDataLevel}
+            barFeeds={layouts.barFeeds}
             chartFreshness={layouts.keyId ? null : chartFreshness}
           />
 

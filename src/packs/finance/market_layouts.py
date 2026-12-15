@@ -34,6 +34,7 @@ class Pane(Strict):
         "rsi",
     ]
     symbol: Literal["$symbol"] | Ticker
+    timeframe: Timeframe | None = None
     benchmark: Ticker | None = None
     period: Period | None = None
     ma: list[Period] | None = Field(default=None, min_length=1, max_length=4)
@@ -115,12 +116,12 @@ class Layout(Strict):
         if self.panels and (
             len(set(ids)) != len(ids)
             or not any(
-                p.study in {"price", "breakout"} and p.symbol == "$symbol"
+                p.study in {"price", "breakout"} and p.symbol == "$symbol" and p.timeframe is None
                 for p in self.panes
             )
         ):
             raise ValueError(
-                "Use distinct panels with a price or breakout pane following $symbol"
+                "Use distinct panels with a price or breakout pane following $symbol and the layout interval"
             )
         return self
 

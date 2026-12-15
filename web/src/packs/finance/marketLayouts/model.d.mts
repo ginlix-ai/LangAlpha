@@ -12,7 +12,7 @@ export interface PriceStyle {
 }
 type Candles = PriceStyle & { ma?: number[]; draw?: string };
 type Indicator = { ma?: never; draw?: never; candle?: never; volumeOverlays?: never };
-export type Pane = { symbol: string } & (
+export type Pane = { symbol: string; timeframe?: Timeframe } & (
   | (Candles & { study: 'price'; period?: never; benchmark?: never })
   | (Candles & { study: 'breakout'; period: number; benchmark?: never })
   | (Indicator & { study: 'drawdown'; period?: never; benchmark?: never })

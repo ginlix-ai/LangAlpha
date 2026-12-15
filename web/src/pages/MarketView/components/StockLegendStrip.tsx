@@ -13,8 +13,8 @@ import { useTranslation } from 'react-i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { SymbolSwitcher } from './SymbolSwitcher';
 import { ExtendedHoursPair } from './ExtendedHoursPair';
-import { priceOrDash, quoteDotState, quoteSessionText, quoteSourceText, type StockQuoteModel } from '../hooks/useStockQuoteModel';
-import { useQuoteSourceLines, type QuoteSourceInputs } from '../hooks/useQuoteSourceLines';
+import { priceOrDash, quoteSourceText, type StockQuoteModel } from '../hooks/useStockQuoteModel';
+import { headerStatus, useQuoteSourceLines, type QuoteSourceInputs } from '../hooks/useQuoteSourceLines';
 import { headlineChange } from './legendLeadShape';
 import { DASH, compactNumberFixed2, signedFixed2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
@@ -50,16 +50,17 @@ export function LegendLead({ symbol, quote: q, onSwitchSymbol, showName = false,
   const { headline, places } = q;
   const fullName = [q.displayName, q.displaySecondaryName].filter(Boolean).join(' ');
 
+  const { label, dot } = headerStatus(t, q, source);
   const status = (
     <span
-      className={`legend-lead-status legend-lead-status--${quoteDotState(q)}`}
+      className={`legend-lead-status legend-lead-status--${dot}`}
       title={source ? undefined : t('marketView:quote.source', { label: quoteSourceText(t, q) })}
       // A tab stop so the provenance opens by keyboard and by tap too.
       tabIndex={source ? 0 : undefined}
       data-no-drag={source ? '' : undefined}
     >
       <span className="legend-lead-dot" />
-      {quoteSessionText(t, q)}
+      {label}
     </span>
   );
 

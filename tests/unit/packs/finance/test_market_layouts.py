@@ -27,14 +27,19 @@ def test_agent_example_and_picker_presets_are_publishable():
         assert layouts.Layout.model_validate(item).model_dump(exclude_none=True) == item
 
 
-def test_layout_shares_one_timeframe_and_keeps_calendar_panels_daily():
+def test_layout_inherits_timeframes_and_keeps_calendar_panels_daily():
     draft = {k: v for k, v in EXAMPLE.items() if k != "panels"}
     assert layouts.Layout.model_validate(draft).timeframe == "1day"
     intraday = {**draft, "timeframe": "15min"}
     assert layouts.Layout.model_validate(intraday).model_dump(exclude_none=True) == intraday
+    hourly = {"symbol": "$symbol", "study": "price", "timeframe": "1hour"}
+    mixed = {**EXAMPLE, "panes": [{"symbol": "$symbol", "study": "price"}, hourly]}
+    assert layouts.Layout.model_validate(mixed).model_dump(exclude_none=True) == mixed
+    with pytest.raises(ValidationError):
+        layouts.Layout.model_validate({**mixed, "panes": [hourly], "panels": ["monthly-returns"]})
     for override in [
         {"timeframe": "2min"},
-        {"panes": [{"symbol": "$symbol", "study": "price", "timeframe": "1hour"}]},
+        {"panes": [{**hourly, "timeframe": "2min"}]},
         {"panels": ["monthly-returns"]},
         {"panels": ["similar-periods"]},
     ]:

@@ -8,13 +8,13 @@ Open `/market?symbol=GOOGL&layout=trend-vs-market` or use **Layouts** in the cha
 
 Use `la layouts publish regime.json --symbol GOOGL --json` for a preview. Open the returned path in the app and choose **Save layout**. The [agent guide](../../plugins/langalpha_deliverables/skills/chart-layout/SKILL.md) links to the schema, panel API and revision flow. To restore an earlier version, choose **Edit layout**, then **Load revision** for the version you want. Saving creates a new revision. The last ten revisions and their accepted preview links are retained. Each user can keep 50 layouts and 50 previews.
 
-Choose an interval in the toolbar or set `"timeframe": "15min"` in the layout JSON. All panes, drawings and custom panels use that interval. **Save layout** keeps the change. **Reset** restores the saved settings. Layouts default to daily bars. Monthly returns and Similar periods require daily bars.
+Choose an interval in the toolbar or set `"timeframe": "15min"` in the layout JSON. Panes inherit that interval. Click the interval beside a pane’s ticker to see the bar providers and freshness, choose a different interval or return to **Follow layout**. Each study and drawing uses its pane’s bars. History panels act on the default interval and need one price or breakout pane on `$symbol` that follows the layout. **Save layout** keeps the change. **Reset** restores the saved settings. Layouts default to daily bars. Monthly returns and Similar periods require daily bars.
 
 Market View loads the symbols used by the layout and fetches earlier bars as you pan left. Each symbol keeps its own bars. Pair studies match trading dates on daily charts and timestamps on intraday charts. Intraday layouts spanning time zones use UTC. A price pane can include moving averages and a drawing program. RSI runs in its own pane. The single chart keeps its manual drawing and annotation tools.
 
 Layouts with a `price` or `breakout` pane open in **Auto**. Market View uses candle spacing and the right margin to choose how many bars fit in the narrowest column, up to the layout’s `sessions` limit. Drag any native pane to pan through loaded history. Use the wheel or pinch to zoom. **Latest** restores the last selected range. Daily presets cover **1M**, **3M** or **6M**. Intraday presets show **50**, **100** or **200** bars. Choose **Auto** to follow pane width again.
 
-**Sync** links pan, zoom and hover readouts by default. Turn it off to inspect each pane independently. Turn it on again to align the other panes with the last one you moved. Market View remembers Sync and the preset range for each layout in your browser. Range buttons and **Latest** still apply to the whole layout.
+**Sync** links crosshairs by time. Pan and zoom move together within each interval. Turn Sync off to inspect panes independently. Range buttons and **Latest** apply to the active pane’s interval. Your browser remembers one Sync setting per layout and a separate range preset for each interval within it.
 
 ### HTML panels in Market View
 
