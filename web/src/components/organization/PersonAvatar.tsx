@@ -51,14 +51,15 @@ export function PersonAvatar({ name, email, avatarUrl, size = 20, className, edg
 
 interface AvatarStackProps {
   people: { user_id: string; name: string | null; email?: string | null; avatar_url?: string | null }[];
+  total?: number;
   max?: number;
   size?: number;
 }
 
 /** The first few people of a workspace, overlapped, and how many more. */
-export function AvatarStack({ people, max = 4, size = 20 }: AvatarStackProps) {
+export function AvatarStack({ people, total = people.length, max = 4, size = 20 }: AvatarStackProps) {
   const shown = people.slice(0, max);
-  const more = people.length - shown.length;
+  const more = total - shown.length;
   return (
     <span className="inline-flex items-center" aria-hidden="true">
       {shown.map((p, i) => (

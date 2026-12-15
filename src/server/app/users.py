@@ -427,7 +427,7 @@ async def membership_changed(
             stop_shared_work_if_gone_soon,
         )
 
-        stop_shared_work_if_gone_soon(user_id)
+        stop_shared_work_if_gone_soon(user_id, change.epoch)
         # A team change moves no workspace's row, so no workspace event
         # tells their open feeds; this one does.
         await publish_reach_changed(user_id)

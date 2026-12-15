@@ -221,12 +221,14 @@ class TestTheManagersChoice:
         record, told = MagicMock(), AsyncMock()
         stored = AsyncMock(return_value=self._shared().row)
         with (
-            patch("src.server.database.shared_workspaces.update_settings", stored),
+            patch.object(service, "_commit", stored),
             patch("src.server.services.activity.record", record),
             patch.object(service, "publish_workspace_changed", told),
         ):
-            await service.update_settings(self._shared(), sharing="none", member_context=False)
-        stored.assert_awaited_once_with("ws-1", share_out="none", member_context=False, by=ANA)
+            await service.update_sharing(self._shared(), SharingUpdate(sharing="none", member_context=False))
+        stored.assert_awaited_once()
+        edits = stored.await_args.args[1]
+        assert edits.sharing == "none" and edits.member_context is False
         record.assert_called_once()
         assert record.call_args.args[1] == "shared_workspace.sharing_changed"
         assert record.call_args.kwargs["detail"] == {
@@ -237,20 +239,19 @@ class TestTheManagersChoice:
 
     @pytest.mark.asyncio
     async def test_only_what_changed_is_recorded(self):
-        # Measured against the row the update found, so a request that read
-        # it before another manager's save still has its own written.
         from src.server.services.shared_workspaces import service
 
         record, told = MagicMock(), AsyncMock()
-        stored = AsyncMock(side_effect=[self._shared().row, self._shared(False).row])
+        stored = AsyncMock(return_value=False)
         with (
-            patch("src.server.database.shared_workspaces.update_settings", stored),
+            patch.object(service.db, "get_shared_workspace", AsyncMock(return_value=self._shared(False).row)),
+            patch.object(service, "_commit", stored),
             patch("src.server.services.activity.record", record),
             patch.object(service, "publish_workspace_changed", told),
         ):
-            await service.update_settings(self._shared(), sharing="managers", member_context=False)
-            await service.update_settings(self._shared(), member_context=False)
-        assert stored.await_count == 2
+            await service.update_sharing(self._shared(), SharingUpdate(sharing="managers", member_context=False))
+            await service.update_sharing(self._shared(False), SharingUpdate(member_context=False))
+        stored.assert_awaited_once()
         record.assert_called_once()
         assert record.call_args.kwargs["detail"] == {"member_context": False, "was_member_context": True}
         told.assert_awaited_once()
@@ -264,8 +265,7 @@ class TestTheManagersChoice:
         view = object()
         with (
             patch.object(routes, "_shared", found),
-            patch.object(routes.service, "update_settings", AsyncMock()) as changed,
-            patch.object(routes.service, "set_audience", AsyncMock()) as audience,
+            patch.object(routes.service, "update_sharing", AsyncMock()) as changed,
             patch.object(routes.service, "members_view", AsyncMock(return_value=view)),
         ):
             got = await routes.update_sharing(
@@ -275,8 +275,7 @@ class TestTheManagersChoice:
             )
         assert got is view
         assert found.await_args_list[0].kwargs == {"manage": True}
-        changed.assert_awaited_once_with(shared, sharing=None, member_context=False)
-        audience.assert_not_awaited()
+        changed.assert_awaited_once_with(shared, SharingUpdate(member_context=False))
 
     @pytest.mark.asyncio
     async def test_a_computer_token_cannot_change_it(self):
@@ -284,7 +283,7 @@ class TestTheManagersChoice:
 
         with (
             patch.object(routes, "_shared", AsyncMock(return_value=self._shared())),
-            patch.object(routes.service, "update_settings", AsyncMock()) as changed,
+            patch.object(routes.service, "update_sharing", AsyncMock()) as changed,
             pytest.raises(HTTPException) as refused,
         ):
             await routes.update_sharing(

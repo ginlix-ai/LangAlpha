@@ -72,6 +72,7 @@ _REACH_MAX_AGE_S = {PROGRESS_EVENT: PROGRESS_REACH_S}
 class Reach:
     org_id: str
     workspace_ids: frozenset[str]
+    team_ids: tuple[str, ...] = ()
 
 
 async def reach_of(user_id: str, *, unknown_raises: bool = False) -> Optional[Reach]:
@@ -94,7 +95,7 @@ async def reach_of(user_id: str, *, unknown_raises: bool = False) -> Optional[Re
     if seat is None:
         return None
     rows = await db.list_for_member(user_id, seat.org_id, seat.team_ids)
-    return Reach(seat.org_id, frozenset(shared.workspace_id for shared, _ in rows))
+    return Reach(seat.org_id, frozenset(shared.workspace_id for shared, _ in rows), tuple(sorted(seat.team_ids)))
 
 
 async def _deleted(workspace_id: str, user_id: str) -> bool:
@@ -171,7 +172,7 @@ class SharedFeed:
     def workspace_ids(self) -> list[str]:
         return sorted(self.reach.workspace_ids)
 
-    async def _refresh(self, max_age_s: float = 0.0) -> Optional[frozenset[str]]:
+    async def _refresh(self, max_age_s: float = 0.0) -> Optional[Reach]:
         """The reach read again, or as last read when that was under
         ``max_age_s`` ago; None when the read failed (nothing is passed on
         until one succeeds). An account that cannot be read just now is such
@@ -179,7 +180,7 @@ class SharedFeed:
         access had ended. Another organization than the one this connection
         listens to reaches nothing on it."""
         if self._read_at is not None and time.monotonic() - self._read_at < max_age_s:
-            return self.reach.workspace_ids
+            return self.reach
         try:
             reach = await reach_of(self.user_id, unknown_raises=True)
         except Exception:
@@ -187,21 +188,21 @@ class SharedFeed:
             return None
         self._read_at = time.monotonic()
         if reach is None:
-            return frozenset()
+            return Reach(self.reach.org_id, frozenset())
         if reach.org_id != self.reach.org_id:
             self._moved = reach
-            return frozenset()
-        return reach.workspace_ids
+            return Reach(self.reach.org_id, frozenset())
+        return reach
 
     async def _settle(
-        self, now: frozenset[str], *, told: frozenset[str] = frozenset()
+        self, now: Reach, *, told: frozenset[str] = frozenset()
     ) -> list[dict]:
         """Take ``now`` as the reach; the workspaces it lost, as frames. A
         lost workspace that was deleted is told as deleted: the reach can be
         read between the delete and its event, which then finds nothing left
         to tell."""
-        lost = self.reach.workspace_ids - now - told
-        self.reach = Reach(self.reach.org_id, now)
+        lost = self.reach.workspace_ids - now.workspace_ids - told
+        self.reach = now
         frames = []
         for w in sorted(lost):
             if await _deleted(w, self.user_id):
@@ -255,7 +256,7 @@ class SharedFeed:
             frames = [self._for_viewer(event)] if told else []
             return frames + await self._settle(now, told=told)
         frames = await self._settle(now)
-        shown = self._thread_view(event) if workspace_id in now else None
+        shown = self._thread_view(event) if workspace_id in now.workspace_ids else None
         if shown is not None:
             frames.append(self._for_viewer(shown))
         return frames

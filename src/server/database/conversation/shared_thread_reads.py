@@ -21,7 +21,7 @@ from src.server.utils.pg_sanitize import normalize_uuid
 
 
 async def stamp_member_seen(
-    thread_id: str, user_id: str, run_id: str
+    thread_id: str, user_id: str, run_id: str, *, team_ids: tuple[str, ...] = ()
 ) -> Optional[Dict[str, Any]]:
     """``stamp_thread_seen`` for one member: their cursor to the observed
     run's seq, when the run is this thread's and has ended. Returns the
@@ -55,13 +55,13 @@ async def stamp_member_seen(
                 (SELECT COALESCE(MAX(run_seq), 0) FROM conversation_responses
                  WHERE conversation_thread_id = %(thread)s) AS latest_run_seq
             """,
-            {"run": run_id, "thread": thread_id, "user": user_id},
+            {"teams": list(team_ids), "run": run_id, "thread": thread_id, "user": user_id},
         )
         row = await cur.fetchone()
     return dict(row) if row else None
 
 
-async def set_member_pin(thread_id: str, user_id: str, pinned: bool) -> None:
+async def set_member_pin(thread_id: str, user_id: str, pinned: bool, *, team_ids: tuple[str, ...] = ()) -> None:
     """A member's first row starts at the cursor they read with none, so a
     pin changes the order only."""
     async with get_db_connection() as conn, conn.cursor() as cur:
@@ -76,7 +76,7 @@ async def set_member_pin(thread_id: str, user_id: str, pinned: bool) -> None:
             ON CONFLICT (conversation_thread_id, user_id) DO UPDATE
                SET is_pinned = EXCLUDED.is_pinned, updated_at = now()
             """,
-            {"thread": thread_id, "user": user_id, "pinned": pinned},
+            {"thread": thread_id, "user": user_id, "pinned": pinned, "teams": list(team_ids)},
         )
 
 

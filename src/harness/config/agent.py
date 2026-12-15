@@ -649,6 +649,7 @@ class AgentConfig(BaseModel):
     # which are the workspace's, not the sender's. None elsewhere, and while
     # no account could be read.
     holder_features: dict[str, bool] | None = Field(default=None, exclude=True)
+    holder_drive: bool = Field(default=False, exclude=True)
     # Per-user skill tier, set by ``resolve_llm_config``: uploaded skill specs
     # (duck-typed name/description/command), the host dir materializing their
     # bodies, and builtin skill names the user disabled. Not to be confused

@@ -597,6 +597,9 @@ async def load_user_context(
         else None
     )
     config.holder_features = owner_features if holder else None
+    config.holder_drive = bool(
+        holder and shared and shared.has_drive and owner_features and owner_features.get("drive")
+    )
     audience = await skill_audience(
         owner, flags=owner_features, shared=shared, sender=user_id, disabled_servers=bundle.disabled_servers
     )

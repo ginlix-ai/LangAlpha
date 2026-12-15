@@ -369,33 +369,36 @@ def create_test_app(*routers) -> FastAPI:
         ChatAuthResult,
         enforce_computer_limit,
     )
-    from src.server.dependencies.principal import Principal, get_principal
+    from src.server.dependencies.principal import Principal, _drive_principal, get_principal
     from src.server.utils.api import get_current_user_id, get_user_id_any_state
 
     app = FastAPI()
     for router in routers:
         app.include_router(router)
 
-    # Override auth. The scoped routes read the caller through get_principal,
-    # which follows whatever user a test pins on get_current_user_id, as a
-    # session, and runs for real once a test drops that override.
+    # Scoped routes follow the pinned session. Dropping the override restores
+    # each route's own credential checks, including workspace Drive tokens.
     app.dependency_overrides[get_current_user_id] = lambda: "test-user-123"
 
-    async def principal_as_session(
-        request: Request,
-        credentials: HTTPAuthorizationCredentials | None = Depends(
-            HTTPBearer(auto_error=False)
-        ),
-    ) -> Principal:
-        pinned = request.app.dependency_overrides.get(get_current_user_id)
-        if pinned is None:
-            return await get_principal(request, credentials)
-        user = pinned()
-        return Principal(
-            user_id=await user if inspect.isawaitable(user) else user, auth="session"
-        )
+    def as_session(resolve):
+        async def principal_as_session(
+            request: Request,
+            credentials: HTTPAuthorizationCredentials | None = Depends(
+                HTTPBearer(auto_error=False)
+            ),
+        ) -> Principal:
+            pinned = request.app.dependency_overrides.get(get_current_user_id)
+            if pinned is None:
+                return await resolve(request, credentials)
+            user = pinned()
+            return Principal(
+                user_id=await user if inspect.isawaitable(user) else user, auth="session"
+            )
 
-    app.dependency_overrides[get_principal] = principal_as_session
+        return principal_as_session
+
+    for resolve in (get_principal, _drive_principal):
+        app.dependency_overrides[resolve] = as_session(resolve)
 
     async def any_state_as_pinned(
         request: Request,

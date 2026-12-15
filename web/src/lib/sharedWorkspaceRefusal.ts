@@ -20,10 +20,18 @@ export function sharedRefusal(err: unknown, email?: string): SharedRefusal {
   const type = typeof detail?.type === 'string' ? detail.type : null;
   const status = apiErrorStatus(err);
   switch (type) {
+    case 'workspace_folder_moving':
+      return { kind: 'text', key: 'workspace.folderMoving' };
+    case 'workspace_access_changed':
+      return { kind: 'text', key: 'sharedWorkspace.drive.changed' };
+    case 'drive_access_required':
+      return { kind: 'text', key: 'sharedWorkspace.drive.required' };
     case 'member_not_found':
       return { kind: 'text', key: 'sharedWorkspace.refusal.notInOrganization', values: { email: (detail?.email as string) ?? email ?? '' } };
     case 'already_member':
       return { kind: 'text', key: 'sharedWorkspace.refusal.alreadyMember' };
+    case 'invalid_successor':
+      return { kind: 'text', key: 'sharedWorkspace.refusal.invalidSuccessor' };
     case 'last_manager':
       return { kind: 'text', key: 'sharedWorkspace.refusal.lastManager' };
     case 'shared_workspace_manager_only':

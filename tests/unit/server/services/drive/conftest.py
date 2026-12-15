@@ -50,7 +50,7 @@ def entry(**fields: Any) -> Entry:
 def drive_client(monkeypatch) -> Callable[..., AsyncClient]:
     """A client of the Drive routes for a principal, the feature on."""
     from src.server.app.drive import router
-    from src.server.dependencies.principal import get_principal
+    from src.server.dependencies.principal import _drive_principal
     from src.server.services.drive import service as drive
     from tests.conftest import create_test_app
 
@@ -58,7 +58,7 @@ def drive_client(monkeypatch) -> Callable[..., AsyncClient]:
 
     def client(principal) -> AsyncClient:
         app = create_test_app(router)
-        app.dependency_overrides[get_principal] = lambda: principal
+        app.dependency_overrides[_drive_principal] = lambda: principal
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
     return client

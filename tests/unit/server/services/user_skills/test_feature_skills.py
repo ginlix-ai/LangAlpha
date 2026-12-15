@@ -168,7 +168,7 @@ async def test_with_no_owner_every_skill_a_feature_limits_is_left_out(needs):
 
 SHARED = SharedRow(
     workspace_id="w", holder_id=HOLDER, org_id="o1", everyone=False, created_by="u",
-    share_out="members", team_id="t1",
+    share_out="members", team_ids=("t1",),
 )
 
 

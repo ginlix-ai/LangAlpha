@@ -1,9 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Users, X } from 'lucide-react';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { Users, X } from 'lucide-react';
+import { MentionField } from './MentionField';
+import { SelectionField } from './SelectionField';
 import type { AccountTeam } from '@/types/api';
 import type { AudienceTeam } from '@/hooks/useSharedWorkspaces';
 
@@ -39,74 +38,103 @@ function TeamMark({ size }: { size: number }) {
   );
 }
 
-/**
- * The team a shared workspace names, as the People dialog's first section:
- * its name and how many people it brings, read from the auth service when
- * the dialog opens, and for whoever may manage the workspace, a menu to
- * name another of their own teams or none. A workspace naming no team shows
- * the row only to a manager who has a team to name.
- */
-export function TeamSection({ team, canManage, myTeams, busy, onChange }: {
-  team: AudienceTeam | null;
-  canManage: boolean;
-  /** The caller's own teams: the only ones they may name. */
+export function TeamPicker({ id, myTeams, selected, busy, onChange, children }: {
+  id: string;
   myTeams: AccountTeam[];
+  selected: string[];
   busy: boolean;
-  onChange: (teamId: string | null) => void;
+  onChange: (ids: string[]) => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const name = team ? team.name ?? t('sharedWorkspace.team.unnamed') : t('sharedWorkspace.team.none');
-  const count = team?.people?.length ?? 0;
-  const sub = !team
-    ? t('sharedWorkspace.team.noneBody')
-    : team.failed
-      ? t('sharedWorkspace.team.loadFailed')
-      : team.loading && !team.people
-        ? ' '
-        : t('sharedWorkspace.team.people', { count });
-  const offered = canManage && (myTeams.length > 0 || !!team);
+  const [value, setValue] = useState('');
+  const [open, setOpen] = useState(false);
+  const available = myTeams.filter((team) => !selected.includes(team.id));
+  if (!available.length || selected.length >= 32) {
+    return (
+      <SelectionField>
+        {children ?? (
+          <input id={id} disabled className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-base placeholder:text-muted-foreground sm:text-sm"
+            placeholder={t(available.length ? 'sharedWorkspace.update.teamLimit' : 'sharedWorkspace.update.allTeams')} />
+        )}
+      </SelectionField>
+    );
+  }
 
+  const query = value.trim().replace(/^@/, '').trim().toLowerCase();
+  const matches = open ? available.filter((team) => team.name.toLowerCase().includes(query)) : [];
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <SectionLabel>{t('sharedWorkspace.team.label')}</SectionLabel>
-      <div className="flex min-w-0 items-center gap-3 py-2.5" data-testid="shared-team-row">
-        <TeamMark size={28} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium" style={{ color: team ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}>{name}</span>
-          <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} aria-live="polite">{sub}</span>
-        </div>
-        {offered && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+    <MentionField
+      id={id}
+      label={t('sharedWorkspace.team.label')}
+      placeholder={t(children && selected.length ? 'sharedWorkspace.create.shortPlaceholder' : 'sharedWorkspace.team.placeholder')}
+      busy={busy}
+      open={open}
+      setOpen={(next) => {
+        setOpen(next);
+        if (!next) setValue('');
+      }}
+      value={value}
+      onChange={setValue}
+      onEnter={() => setOpen(true)}
+      onPick={(teamId) => onChange([...selected, teamId])}
+      empty={t('sharedWorkspace.team.noMatches')}
+      options={matches.map((team) => ({
+        id: team.id,
+        content: (
+          <>
+            <TeamMark size={26} />
+            <span className="truncate">{team.name}</span>
+          </>
+        ),
+      }))}
+    >
+      {children}
+    </MentionField>
+  );
+}
+
+export function TeamSection({ teams, canManage, myTeams, busy, onChange }: {
+  teams: AudienceTeam[];
+  canManage: boolean;
+  myTeams: AccountTeam[];
+  busy: boolean;
+  onChange: (teamIds: string[]) => void;
+}) {
+  const { t } = useTranslation();
+  const pickerId = useId();
+  const selected = teams.map((team) => team.id);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <SectionLabel><label htmlFor={pickerId}>{t('sharedWorkspace.team.label')}</label></SectionLabel>
+      {canManage && <TeamPicker id={pickerId} myTeams={myTeams} selected={selected} busy={busy} onChange={onChange} />}
+      {teams.map((team) => {
+        const name = team.name ?? t('sharedWorkspace.team.unnamed');
+        return (
+          <div key={team.id} className="flex min-w-0 items-center gap-3 py-2" data-testid="shared-team-row">
+            <TeamMark size={28} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium">{name}</span>
+              <span className="min-h-4 text-xs text-(--color-text-tertiary)" aria-live="polite">
+                {team.failed ? t('sharedWorkspace.team.loadFailed')
+                  : team.people ? t('sharedWorkspace.team.people', { count: team.people.length })
+                    : !team.loading && t('sharedWorkspace.update.pending')}
+              </span>
+            </div>
+            {canManage && (
               <button
                 type="button"
-                className="tap-target shrink-0 rounded-md px-2 py-1 text-xs font-medium hover:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring"
-                style={{ color: 'var(--color-text-secondary)' }}
+                className="tap-target rounded-md p-1 hover:bg-(--color-bg-hover)"
                 disabled={busy}
-                aria-label={t('sharedWorkspace.team.optionsLabel')}
+                aria-label={t('sharedWorkspace.removeSelection', { name })}
+                onClick={() => onChange(selected.filter((id) => id !== team.id))}
               >
-                {team ? t('sharedWorkspace.team.change') : t('sharedWorkspace.team.choose')}
+                <X size={16} />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={4} className="min-w-48">
-              {myTeams.map((mine) => (
-                <DropdownMenuItem key={mine.id} onSelect={() => { if (mine.id !== team?.id) onChange(mine.id); }}>
-                  <Users className="h-4 w-4" />
-                  <span className="min-w-0 flex-1 truncate">{mine.name}</span>
-                  {mine.id === team?.id && <Check aria-label={t('sharedWorkspace.team.current')} className="ml-auto h-4 w-4" />}
-                </DropdownMenuItem>
-              ))}
-              {team && myTeams.length > 0 && <DropdownMenuSeparator />}
-              {team && (
-                <DropdownMenuItem onSelect={() => onChange(null)}>
-                  <X className="h-4 w-4" />
-                  {t('sharedWorkspace.team.remove')}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

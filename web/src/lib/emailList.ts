@@ -3,3 +3,7 @@
 export function parseEmails(text: string): string[] {
   return [...new Set(text.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean))];
 }
+
+export function validAddress(value: string) {
+  return /^[^@,;\s]+@[^@,;\s]+$/.test(value.trim());
+}

@@ -398,11 +398,10 @@ HOLDER = "shared-00000000-0000-4000-8000-000000000000"
 
 @pytest.mark.parametrize("ref", ["personal", "org", "team-alpha", ORG.space_id])
 @pytest.mark.asyncio
-async def test_a_shared_workspaces_holder_reaches_no_space(ref):
+async def test_a_holder_without_a_workspace_reaches_no_space(ref):
     """A holder is no person: its synthetic account is in the workspace's
     organization, which must not hand it that organization's space, nor a
-    personal space of its own. By id it reads the row, which is no
-    knowledge base, and nothing else."""
+    personal space of its own. No orphaned token grants access."""
     rows = {
         name: AsyncMock(side_effect=AssertionError(f"{name} read"))
         for name in ("personal_space", "org_space", "team_by_folder", "team_space", "team_spaces")
@@ -412,7 +411,7 @@ async def test_a_shared_workspaces_holder_reaches_no_space(ref):
         patch.multiple(READS, **rows),
         patch(
             "src.server.database.shared_workspaces.shared_of_holder",
-            AsyncMock(side_effect=AssertionError("shared row read")),
+            AsyncMock(return_value=None),
         ),
         patch(MEMBER_OF, AsyncMock(return_value=_member())),
         patch(f"{SERVICE}.enabled", AsyncMock(return_value=True)),

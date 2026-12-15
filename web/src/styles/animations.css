@@ -248,6 +248,24 @@
   animation: sheet-out var(--motion-exit) var(--ease-out);
 }
 
+@keyframes drawer-in {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+
+@keyframes drawer-out {
+  from { transform: translateX(0); }
+  to   { transform: translateX(100%); }
+}
+
+.drawer-in[data-state='open'] {
+  animation: drawer-in var(--motion-enter) var(--ease-out);
+}
+
+.drawer-in[data-state='closed'] {
+  animation: drawer-out var(--motion-exit) var(--ease-out);
+}
+
 /* --- Toasts enter from whichever edge the viewport is pinned to (top on a
        phone, bottom from `sm` up) and leave to the right, the same direction a
        swipe sends them. --- */

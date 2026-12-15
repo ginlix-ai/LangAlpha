@@ -368,7 +368,7 @@ export const drive: Command[] = [
         folder: s.folder,
         name: s.name,
         kind: s.kind,
-        access: s.read_only ? "read-only (knowledge base)" : "",
+        access: s.read_only ? (s.purpose === "knowledge" ? "read-only (knowledge base)" : "read-only") : "",
         used: bytesOf(s.usage.bytes),
         left: bytesOf(roomLeft(s.usage)),
       }));

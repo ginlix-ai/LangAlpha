@@ -485,7 +485,7 @@ async def test_a_clear_wakes_the_feed_only_when_it_dropped_a_version(monkeypatch
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", AsyncMock(return_value=(dropped, 0)))
     monkeypatch.setattr(feed, "announce", announced)
-    space = SimpleNamespace(space_id="s", manager=True, writable=True)
+    space = SimpleNamespace(space_id="s", manager=True, writable=True, grant_workspace_id=None)
     person = drive.Actor(kind="person", user_id="u", via="app")
     assert await drive.clear_history(space, str(uuid.UUID(int=1)), actor=person) == (dropped, 0)
     assert announced.await_count == (1 if woken else 0)
@@ -518,7 +518,7 @@ async def test_a_clear_is_bound_to_the_pinned_final_its_caller_was_shown(
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", cleared)
     monkeypatch.setattr(feed, "announce", AsyncMock())
-    space = SimpleNamespace(space_id="s", manager=True, writable=True)
+    space = SimpleNamespace(space_id="s", manager=True, writable=True, grant_workspace_id=None)
     person = drive.Actor(kind="person", user_id="u", via="app")
     call = drive.clear_history(space, str(uuid.UUID(int=1)), before=7, pinned=shown, actor=person)
     if refused:
@@ -593,3 +593,22 @@ def test_a_space_the_user_may_not_know_is_named_by_its_ref(mount, monkeypatch):
     record = _filed(monkeypatch)
     mount.post(f"/api/v1/livefs/drive/trash?space={TEAM_ID}&path=a.md", headers={"X-Livefs-Call": "c1"})
     assert record.await_args.args[2]["path"] == f"/root/.agents/drive/{TEAM_ID}/a.md"
+
+
+@pytest.mark.asyncio
+async def test_downgrade_allows_completion_receipts_and_only_the_senders_cleanup(monkeypatch):
+    space = replace(team(), read_only=True, grant_workspace_id="ws")
+    row = {"upload_id": "job", "user_id": "shared-owner", "state": "done"}
+    monkeypatch.setattr(uploads, "owned", AsyncMock(return_value=row))
+    monkeypatch.setattr(uploads, "status", AsyncMock(side_effect=lambda r: r["state"]))
+    monkeypatch.setattr(uploads.rows, "end", AsyncMock(return_value={"state": "aborted"}))
+    monkeypatch.setattr(uploads, "_clean", AsyncMock())
+    assert await uploads.complete(space, "job") == "done"
+    row["state"] = "uploading"
+    with pytest.raises(DriveError):
+        await uploads.complete(space, "job")
+    with pytest.raises(DriveError):
+        await uploads.cancel(space, "job", caller="shared-other")
+    uploads.rows.end.assert_not_awaited()
+    assert await uploads.cancel(space, "job", caller="shared-owner") == "aborted"
+    uploads._clean.assert_awaited_once()

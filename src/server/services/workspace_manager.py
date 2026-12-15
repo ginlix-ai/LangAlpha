@@ -307,11 +307,11 @@ class WorkspaceManager(ComputerManager):
                 self._catch_up_soon(
                     binding,
                     session,
-                    lambda: self._keep_computer_tokens(computer_id, user_id, sandbox),
+                    lambda: self._keep_computer_tokens(computer_id, user_id, sandbox, owner_id=binding.user_id),
                     what="tokens",
                 )
             else:
-                await self._keep_computer_tokens(computer_id, user_id, sandbox)
+                await self._keep_computer_tokens(computer_id, user_id, sandbox, owner_id=binding.user_id)
             await self._settle_folders(
                 binding.computer_id, runtime, root=binding.root_dir, own_run_id=run_id
             )

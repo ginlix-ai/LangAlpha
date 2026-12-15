@@ -330,6 +330,8 @@ async def admit(
     token_digest: bytes,
     load_row: Callable[[], Awaitable[dict[str, Any] | None]],
     who_of_row: Callable[[dict[str, Any]], Any],
+    *,
+    recheck_cached: Callable[[Any], bool] | None = None,
 ) -> Admitted:
     """Admit a token by the mirror, or by the row when there is no mirror,
     and take from the computer's rate. ``Refused`` for one not live,
@@ -354,7 +356,12 @@ async def admit(
         else:
             if int(answer[0]) == 1:
                 who = json.loads(text(answer[1]).partition("|")[2])
-                return _rated(computer_id, who, answer[2])
+                admitted = _rated(computer_id, who, answer[2])
+                if recheck_cached is None or not recheck_cached(who):
+                    return admitted
+                # Already rate-limited. Verify against the authoritative row
+                # without charging twice or repopulating a stale mirror.
+                client = None
             if int(answer[0]) == 2:
                 raise Refused
             seen = text(answer[1])

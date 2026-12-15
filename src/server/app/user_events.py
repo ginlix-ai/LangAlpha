@@ -79,7 +79,7 @@ _PING = ": ping\n\n"
 async def _read_snapshot(user_id: str, shared: SharedFeed | None = None) -> dict:
     if shared is not None and shared.workspace_ids:
         rows, as_of_seq = await shared_lifecycle_rows(
-            user_id, shared.workspace_ids, unseen_cap=_UNSEEN_CAP
+            user_id, shared.workspace_ids, team_ids=shared.reach.team_ids, unseen_cap=_UNSEEN_CAP
         )
     else:
         rows, as_of_seq = await get_thread_lifecycle_rows(

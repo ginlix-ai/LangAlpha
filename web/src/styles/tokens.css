@@ -603,7 +603,7 @@ html {
      and it rings on the field's behalf. Such a container carries
      `owns-its-edge` too, its sibling opt-out for the focused-field edge below.
 
-     Scoped to a direct-child input so a button sharing the container -- a clear
+     Scoped to a direct-child input or select so a sibling button -- a clear
      affordance, a chip's remove -- still rings itself instead of lighting the
      whole box. Held off under the pointer like everything else here, and for
      the same reason: the field inside matches :focus-visible for either
@@ -615,17 +615,17 @@ html {
      Split, the fallback is not a ring in the wrong place, it is no ring at
      all. Together they degrade to the baseline, which rings the field. */
   @supports selector(:has(*)) {
-    .rings-within > input:focus-visible {
+    .rings-within > :is(input, select):focus-visible {
       outline: none;
     }
 
-    .rings-within:has(> input:focus-visible) {
+    .rings-within:has(> :is(input, select):focus-visible) {
       outline: 2px solid var(--color-focus-ring);
       outline-offset: 2px;
     }
 
     /* Transparent for the reason the rule at the end of this layer is. */
-    :root[data-pointer-focus] .rings-within:has(> input:focus-visible) {
+    :root[data-pointer-focus] .rings-within:has(> :is(input, select):focus-visible) {
       outline-color: transparent;
     }
   }

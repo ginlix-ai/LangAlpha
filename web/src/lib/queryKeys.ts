@@ -515,8 +515,11 @@ export const queryKeys = {
   sharedWorkspaces: {
     all:     ['sharedWorkspaces'],
     list:    () => [...queryKeys.sharedWorkspaces.all, 'list'],
+    people: (userId: string | undefined, orgId: string | null | undefined, teamIds: string[]) =>
+      [...queryKeys.sharedWorkspaces.all, 'people', userId, orgId, teamIds],
     members: (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'members', wsId],
     team:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'team', wsId],
+    roster:  (wsId: string, teamId: string) => [...queryKeys.sharedWorkspaces.team(wsId), teamId],
   },
   orders: {
     all:    ['orders'],

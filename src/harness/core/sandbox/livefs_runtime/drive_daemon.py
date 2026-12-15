@@ -37,7 +37,7 @@ from .drive_effects import Signals
 from .drive_libfuse import Kernel, fuse_class, keep_listings
 from .drive_notices import Notices, deliver
 from .drive_ops import DriveFS
-from .drive_protocol import FSNAME, GENERATIONS, MOUNT, PRIVATE, PROCESS_PREFIX, SETTLE_WAIT_S
+from .drive_protocol import FSNAME, GENERATIONS, MOUNT, PRIVATE, PROCESS_PREFIX, SETTLE_WAIT_S, spaces_digest
 from .drive_sync import WARM_DEFAULT_BYTES, Sync, load_spaces
 from .lifecycle import (
     Paths,
@@ -428,6 +428,12 @@ def serve(args, paths: DrivePaths) -> None:
     client = DriveClient(paths.config)
     t0 = time.monotonic()
     spaces = load_spaces(client)
+    # The launcher records the requested digest only on successful startup.
+    # Never acknowledge a different set of permissions read during startup.
+    if args.spaces and args.spaces != spaces_digest(
+        (s.ref, s.name + ("/ro" if s.read_only else "")) for s in spaces
+    ):
+        raise RuntimeError("Drive access changed during startup")
     loaded_s = time.monotonic() - t0
     free = shutil.disk_usage(paths.store).free
     reserve = settings.get("store_reserve")

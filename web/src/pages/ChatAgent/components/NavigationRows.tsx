@@ -202,7 +202,7 @@ function WorkspaceTreeRowImpl({
     menu === 'context' ? requestRename : canRename ? () => rename.onStart(wsId, ws.name || '') : undefined
   );
   const menuItems = (menu: 'dropdown' | 'context') => (shared ? (
-    <SharedWorkspaceMenuItems workspaceId={wsId} menu={menu} onRename={onRenameRow(menu)} onOpenPeople={() => shared.onOpenPeople(wsId)} />
+    <SharedWorkspaceMenuItems workspaceId={wsId} menu={menu} canManage={shared.canManage} onOpenPeople={() => shared.onOpenPeople(wsId)} />
   ) : (
     <WorkspaceMenuItems
       workspace={ws}

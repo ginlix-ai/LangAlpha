@@ -161,7 +161,7 @@ async def require(user_id: str) -> None:
 async def _opened(user_id: str) -> None:
     """The feature, for a surface that has not checked it. A shared
     workspace's holder has no Drive of its own, so no feature to check: it
-    reaches only knowledge bases, to read (``access.holder_reaches``)."""
+    reaches granted files and knowledge bases through its organization."""
     if not is_holder(user_id):
         await require(user_id)
 
@@ -179,8 +179,7 @@ async def open_spaces(user_id: str, listing: Listing = "files") -> list[Space]:
 
 
 def refuse_read_only(space: Space) -> None:
-    """Refuse a change to a space that changes only by publishing
-    (``read_only``): where a change takes the space's lock (``changing``),
+    """Protect knowledge bases and read-only grants at the space lock (``changing``),
     before a save's bytes move (``room_for``), and for the changes that take
     no such lock (clearing a file's versions, a move's original going to the
     trash)."""
@@ -567,6 +566,8 @@ async def clear_history(
     # It only frees, so it is never refused for room. A clear that dropped
     # anything is a change to the file, which the feed carries.
     async with writes.upkeep(space.space_id, await limits(space)) as tx:
+        if space.grant_workspace_id:
+            await space_rows.hold_grant(tx.cur, space)
         found = await tx.file(entry_id)
         if pinned is not ... and (found.memo.final_seq if found.memo else None) != pinned:
             raise DriveError(
@@ -646,23 +647,28 @@ async def changing(
     if not publishing:
         refuse_read_only(space)
     async with writes.locked(space.space_id, bounds or await limits(space)) as tx:
+        if space.grant_workspace_id:
+            await space_rows.hold_grant(tx.cur, space)
         yield tx
     await _handed_on(space, tx)
 
 
 @asynccontextmanager
 async def _changing_both(
-    space: Space, to: Space, *, publishing: bool = False
+    space: Space, to: Space, *, publishing: bool = False, moving: bool = False
 ) -> AsyncIterator[tuple[writes.Tx, writes.Tx]]:
     """``changing`` for a change that reads ``space`` and writes ``to``:
     one transaction under both locks, the same one twice when they are one
     space. ``to`` must be writable, or this a publish; ``space`` is only
-    read here."""
+    read here unless moving the original."""
     if not publishing:
         refuse_read_only(to)
     spaces = {space.space_id: space, to.space_id: to}
     bounds = {space_id: await limits(each) for space_id, each in spaces.items()}
     async with writes.locked_all(bounds, pooled=_share_allowance(space, to)) as txs:
+        for key, each in sorted(spaces.items()):
+            if each.grant_workspace_id:
+                await space_rows.hold_grant(txs[key].cur, each, write=moving or key == to.space_id)
         yield txs[space.space_id], txs[to.space_id]
     for space_id, tx in txs.items():
         await _handed_on(spaces[space_id], tx)
@@ -822,10 +828,11 @@ async def room_for(
     ``ref`` names the bytes by digest where it is known and by a name no
     digest has where it is not."""
     refuse_read_only(space)
-    await writes.trial(
-        space.space_id,
-        bounds,
-        lambda tx: tx.save(
+
+    async def preflight(tx: writes.Tx) -> None:
+        if space.grant_workspace_id:
+            await space_rows.hold_grant(tx.cur, space)
+        await tx.save(
             normalize(path),
             ref,
             actor,
@@ -835,8 +842,9 @@ async def room_for(
             if_match=if_match,
             if_none_match=if_none_match,
             note=note_of(note),
-        ),
-    )
+        )
+
+    await writes.trial(space.space_id, bounds, preflight)
 
 
 async def mkdir(space: Space, path: str, *, expected_parent_id: str | None = None) -> Entry:
@@ -889,7 +897,7 @@ async def move_between(
     refuse_read_only(space)
     src, dst = normalize(src), normalize(dst)
     return await landing(
-        space, to, lambda a, b: copies.move(a, b, src, dst, actor, owner=to.bytes_owner)
+        space, to, lambda a, b: copies.move(a, b, src, dst, actor, owner=to.bytes_owner), moving=True
     )
 
 
@@ -899,6 +907,7 @@ async def landing[T: copies.Landed | Published](
     land: Callable[[writes.Tx, writes.Tx], Awaitable[T]],
     *,
     publishing: bool = False,
+    moving: bool = False,
 ) -> T:
     """Commit what ``land`` writes from ``space`` into ``to``, once ``to``'s
     owner holds every byte of the store's that it names. A pass that finds
@@ -911,7 +920,7 @@ async def landing[T: copies.Landed | Published](
             await _bytes.hold_copies(to.bytes_owner, lacking)
             held.update(blob.sha256 for blob in lacking)
         try:
-            async with _changing_both(space, to, publishing=publishing) as (a, b):
+            async with _changing_both(space, to, publishing=publishing, moving=moving) as (a, b):
                 landed = await land(a, b)
                 lacking = [blob for blob in landed.blobs if blob.sha256 not in held]
                 # Rolled back only once the commit's checks pass, so its own
@@ -968,6 +977,8 @@ async def purge(space: Space, trash_id: str | None = None) -> int:
     if trash_id is not None:
         trash_id = canonical_id(trash_id, "Nothing in the trash under that id")
     async with writes.upkeep(space.space_id, await limits(space)) as tx:
+        if space.grant_workspace_id:
+            await space_rows.hold_grant(tx.cur, space)
         purged = await trash_rows.purge(tx, trash_id, None)
     if tx.changed:
         await feed.announce(space.space_id)

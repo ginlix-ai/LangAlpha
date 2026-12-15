@@ -186,7 +186,7 @@ _pending: set[asyncio.Task] = set()
 
 _MAX_KEYS = 16
 _MAX_TEXT = 256
-_MAX_LIST = 32
+MAX_DETAIL_LIST = 32
 #: A key whose name says it holds a credential; such an entry is never kept.
 _SECRET_KEY = re.compile(
     r"secret|token|passw|credential|api_?key|authoriz|bearer|cookie|private|"
@@ -207,7 +207,7 @@ def _allowed(key: Any, value: Any) -> bool:
     if not isinstance(key, str) or not key or _SECRET_KEY.search(key):
         return False
     if isinstance(value, (list, tuple)):
-        return len(value) <= _MAX_LIST and all(_scalar(v) for v in value)
+        return len(value) <= MAX_DETAIL_LIST and all(_scalar(v) for v in value)
     return _scalar(value)
 
 

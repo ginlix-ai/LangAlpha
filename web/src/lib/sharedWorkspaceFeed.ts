@@ -15,7 +15,7 @@ import { refreshArtifactThreads } from '@/lib/artifactCache';
 import { threadStanding } from '@/lib/sharedThreads';
 import { dropThreadFromViews, threadRowsOf } from '@/lib/threadListCache';
 import type { Thread, User } from '@/types/api';
-import type { SharedWorkspaceList } from '@/types/sharedWorkspaces';
+import type { MembersView, SharedWorkspaceList } from '@/types/sharedWorkspaces';
 import { pruneThread } from './threadLifecycle/store';
 import type { WorkspaceGone } from './sharedGone';
 
@@ -141,6 +141,7 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   }
   qc.removeQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+  qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
   void qc.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
   try {
@@ -188,6 +189,29 @@ export interface SharedWorkspaceEvent {
   shared?: boolean;
 }
 
+async function refreshMembers(qc: QueryClient, id: string) {
+  const queryKey = queryKeys.sharedWorkspaces.members(id);
+  const rosters = queryKeys.sharedWorkspaces.team(id);
+  // Cancel reads started before the event, including initial reads with no
+  // cached data. Otherwise their responses can clear the invalidation.
+  void qc.cancelQueries({ queryKey });
+  void qc.cancelQueries({ queryKey: rosters });
+  void qc.invalidateQueries({ queryKey: rosters, refetchType: 'none' });
+  await qc.invalidateQueries({ queryKey });
+  const result = qc.getQueryState<MembersView>(queryKey);
+  if (!result?.data || result.isInvalidated) {
+    // A failed members read still leaves the previous teams on screen.
+    void qc.refetchQueries({ queryKey: rosters, type: 'active', stale: true }, { cancelRefetch: false });
+    return;
+  }
+  const teams = result.data.teams ?? (result.data.team ? [result.data.team] : []);
+  for (const team of teams) {
+    void qc.refetchQueries({
+      queryKey: queryKeys.sharedWorkspaces.roster(id, team.id), type: 'active', stale: true,
+    }, { cancelRefetch: false });
+  }
+}
+
 export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceEvent): void {
   if (evt.type === 'shared_reach') {
     // The account's organization or teams changed: its teams are read again
@@ -201,13 +225,7 @@ export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceE
   if (!workspaceId) return;
   switch (evt.type) {
     case 'shared_members':
-      // Someone joined, left or changed role, the workspace opened to
-      // everyone or closed, or it names another team. The caller's own entry
-      // (their role, a workspace just shared with them), the people list and
-      // the team's roster are read again: the roster is keyed by workspace
-      // alone, so a cached one of the old team would stay and be refused.
-      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
+      void refreshMembers(qc, workspaceId);
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       return;
     case 'shared_workspace':

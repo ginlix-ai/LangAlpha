@@ -87,9 +87,13 @@ async def _seed(conn) -> SimpleNamespace:
                 (workspace, owner, name, name),
             )
         await cur.execute(
-            "INSERT INTO shared_workspaces (workspace_id, holder_id, org_id, created_by,"
-            " team_id, team_since) VALUES (%s, %s, %s, %s, %s, now())",
-            (ws, HOLDER, ORG, MAYA, TEAM),
+            "INSERT INTO shared_workspaces (workspace_id, holder_id, org_id, created_by)"
+            " VALUES (%s, %s, %s, %s)",
+            (ws, HOLDER, ORG, MAYA),
+        )
+        await cur.execute(
+            "INSERT INTO shared_workspace_teams(workspace_id, team_id, position) VALUES (%s, %s, 1)",
+            (ws, TEAM),
         )
         for uid, role in ((MAYA, "member"), (LEE, "member"), (NATE, "manager")):
             await cur.execute(

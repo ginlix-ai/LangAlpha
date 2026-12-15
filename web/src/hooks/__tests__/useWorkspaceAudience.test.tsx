@@ -40,16 +40,26 @@ describe('useWorkspaceAudience', () => {
   it('counts each active person once across the list and the team, and names the team from its roster', async () => {
     const { result } = renderHook(() => useWorkspaceAudience(entry({ id: 't1', name: null }), { people: true, roster: true }), { wrapper });
     await waitFor(() => expect(result.current.reach).toBe(3));
-    expect(result.current.team).toMatchObject({ id: 't1', name: 'Semis desk', failed: false });
-    expect(result.current.team?.people).toHaveLength(3);
+    expect(result.current.teams[0]).toMatchObject({ id: 't1', name: 'Semis desk', failed: false });
+    expect(result.current.teams[0]?.people).toHaveLength(3);
     expect(result.current.listed).toHaveLength(3);
     expect(result.current.inTeam('nate')).toBe(true);
     expect(result.current.inTeam('maya')).toBe(false);
   });
 
+  it('counts overlapping team members once and includes people from the second team', async () => {
+    api.getMembers.mockResolvedValue({ teams: [{ id: 't1' }, { id: 't2' }], members: [person('lee')] });
+    api.getTeam.mockImplementation(async (_ws, id) => ({
+      id, name: id, people: [person('lee'), person(id === 't1' ? 'ada' : 'maya')],
+    }));
+    const { result } = renderHook(() => useWorkspaceAudience(entry(null), { people: true, roster: true }), { wrapper });
+    await waitFor(() => expect(result.current.reach).toBe(3));
+    expect(result.current.inTeam('maya')).toBe(true);
+  });
+
   it('reads no roster for a team the list already names, unless asked', async () => {
     const { result } = renderHook(() => useWorkspaceAudience(entry({ id: 't1', name: 'Semis desk' }), { people: false, roster: 'to name' }), { wrapper });
-    expect(result.current.team?.name).toBe('Semis desk');
+    expect(result.current.teams[0]?.name).toBe('Semis desk');
     expect(result.current.reach).toBeNull();
     expect(api.getTeam).not.toHaveBeenCalled();
     expect(api.getMembers).not.toHaveBeenCalled();
@@ -58,12 +68,12 @@ describe('useWorkspaceAudience', () => {
   it('names no team while the roster cannot be read', async () => {
     api.getTeam.mockRejectedValue(new Error('Request failed with status code 503'));
     const { result } = renderHook(() => useWorkspaceAudience(entry({ id: 't1', name: null }), { people: false, roster: 'to name' }), { wrapper });
-    await waitFor(() => expect(result.current.team?.failed).toBe(true));
-    expect(result.current.team?.name).toBeNull();
+    await waitFor(() => expect(result.current.teams[0]?.failed).toBe(true));
+    expect(result.current.teams[0]?.name).toBeNull();
   });
 
   it('is empty outside a shared workspace', () => {
     const { result } = renderHook(() => useWorkspaceAudience(null, { people: true, roster: true }), { wrapper });
-    expect(result.current).toMatchObject({ team: null, listed: undefined, reach: null });
+    expect(result.current).toMatchObject({ teams: [], listed: undefined, reach: null });
   });
 });

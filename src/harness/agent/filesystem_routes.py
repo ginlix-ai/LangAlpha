@@ -57,7 +57,7 @@ class DriveView:
 
     # The user's own Drive (``IdentityGates.drive``).
     personal: bool = False
-    # Its team and organization spaces; only with the personal Drive.
+    # The person's or workspace's team and organization files.
     shared: bool = False
     # The knowledge bases: with the Drive, or alone for a shared workspace's holder.
     knowledge: bool = False
@@ -65,7 +65,7 @@ class DriveView:
     @property
     def any(self) -> bool:
         """Whether there is a Drive section to render at all."""
-        return self.personal or self.knowledge
+        return self.personal or self.shared or self.knowledge
 
     def prompt_vars(self) -> dict[str, bool]:
         """The prompt templates' variables for it."""
@@ -96,10 +96,8 @@ class IdentityGates:
     channels: bool = False
     # The user's Drive, when they have the feature on.
     drive: bool = False
-    # The Drive's knowledge bases alone, to read: what a shared workspace's
-    # holder reaches where the Drive is on. A build with ``drive`` has them
-    # within it.
-    knowledge: bool = False
+    # The shared computer's Drive route for knowledge bases and granted files.
+    workspace_drive: bool = False
 
     @property
     def memory(self) -> bool:
@@ -133,7 +131,7 @@ def resolve_identity_gates(
         # which has no person behind it. Only the workspace's own memory is
         # there; nothing of any one member's (their memory, profile
         # and automation files, workflows, chat-app settings, Drive) is.
-        # The knowledge bases its holder reaches are no one's own.
+        # Its holder reaches the workspace's grants and knowledge bases.
         return IdentityGates(
             user_memory=False,
             workspace_memory=identified and bool(workspace_id),
@@ -142,7 +140,7 @@ def resolve_identity_gates(
             workflow_fs=False,
             workflow_tool=False,
             channels=False,
-            knowledge=drive and bool(user_id),
+            workspace_drive=drive and bool(user_id),
         )
     return IdentityGates(
         user_memory=identified,

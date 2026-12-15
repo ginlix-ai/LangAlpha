@@ -117,10 +117,16 @@ async def test_no_data_token_is_minted_as_a_holder():
 
 
 @pytest.mark.asyncio
-async def test_no_cli_token_is_kept_on_a_holders_computer():
+async def test_a_holder_cli_token_has_only_drive_scopes():
     from src.server.services import cli_tokens
 
-    assert await cli_tokens.keep("c-1", HOLDER, "sb-1", "daytona", AsyncMock()) is False
+    with (
+        patch.object(cli_tokens.core, "parse", return_value=("c-1", b"digest")),
+        patch.object(cli_tokens.core, "admit", AsyncMock(return_value=SimpleNamespace(who=HOLDER))),
+    ):
+        identity = await cli_tokens.authenticate("token")
+    assert identity.user_id == HOLDER
+    assert identity.scopes == ("drive:read", "drive:write")
 
 
 @pytest.mark.asyncio

@@ -54,9 +54,8 @@ def member_baseline_sql(user: str) -> str:
     Reach starts when they were listed (``added_at``) or, through everyone,
     at the later of the workspace opening to everyone and their account being
     made (migration 143). Someone neither listed nor reaching it through
-    everyone reaches it through its team, every caller here having checked
-    that they reach it: from the later of the team being named and their
-    account being made (migration 147)."""
+    everyone reaches it through a team. Only teams this viewer belongs to
+    contribute to their earliest access date (migration 175)."""
     return f"""COALESCE((
         SELECT MAX(cr.run_seq) FROM conversation_responses cr
          WHERE cr.conversation_thread_id = ct.conversation_thread_id
@@ -69,8 +68,12 @@ def member_baseline_sql(user: str) -> str:
                           sm.added_at,
                           CASE WHEN sw.everyone
                                THEN GREATEST(sw.everyone_since, su.created_at) END,
-                          CASE WHEN sm.user_id IS NULL AND NOT sw.everyone AND sw.team_id IS NOT NULL
-                               THEN GREATEST(sw.team_since, su.created_at) END
+                          CASE WHEN sm.user_id IS NULL AND NOT sw.everyone THEN (
+                              SELECT GREATEST(MIN(t.added_at), su.created_at)
+                                FROM shared_workspace_teams t
+                               WHERE t.workspace_id = sw.workspace_id
+                                 AND t.team_id = ANY(%(teams)s::text[])
+                          ) END
                       )
                  FROM shared_workspaces sw
                  LEFT JOIN shared_workspace_members sm
@@ -157,6 +160,7 @@ async def workspace_threads_for_member(
     workspace_id: str,
     member: str,
     *,
+    team_ids: Sequence[str] = (),
     limit: int = 20,
     offset: int = 0,
     sort_by: str = "updated_at",
@@ -168,6 +172,7 @@ async def workspace_threads_for_member(
     it, ordered by their own pin."""
     sort_by, sort_order = _order(sort_by, sort_order)
     params: dict[str, Any] = {
+        "teams": list(team_ids),
         "ws": workspace_id, "member": member, "limit": limit, "offset": offset
     }
     where = (
@@ -200,6 +205,7 @@ async def threads_with_shared(
     user_id: str,
     shared_workspace_ids: Sequence[str],
     *,
+    team_ids: Sequence[str] = (),
     limit: int = 20,
     offset: int = 0,
     sort_by: str = "updated_at",
@@ -210,6 +216,7 @@ async def threads_with_shared(
     ones they reach, each shared thread with their own pin and cursor."""
     sort_by, sort_order = _order(sort_by, sort_order)
     params: dict[str, Any] = {
+        "teams": list(team_ids),
         "user": user_id,
         "shared": list(shared_workspace_ids),
         "limit": limit,
@@ -247,7 +254,7 @@ async def threads_with_shared(
     )
 
 
-async def get_thread_for_viewer(thread_id: str, viewer: str) -> Optional[dict[str, Any]]:
+async def get_thread_for_viewer(thread_id: str, viewer: str, *, team_ids: Sequence[str] = ()) -> Optional[dict[str, Any]]:
     thread_id = normalize_uuid(thread_id)
     if thread_id is None:
         return None
@@ -257,7 +264,7 @@ async def get_thread_for_viewer(thread_id: str, viewer: str) -> Optional[dict[st
                 f"SELECT t.*, {_sql.current_handle('t')} AS handle"
                 f" FROM {viewer_threads('%(viewer)s')} t"
                 " WHERE t.conversation_thread_id = %(thread)s",
-                {"viewer": viewer, "thread": thread_id},
+                {"viewer": viewer, "thread": thread_id, "teams": list(team_ids)},
             )
             row = await cur.fetchone()
     return dict(row) if row else None
@@ -302,19 +309,19 @@ _SHARED_SNAPSHOT_SQL = snapshot_sql(owned_threads("%(user)s") + _SHARED_ARM, "%(
 
 
 async def shared_lifecycle_rows(
-    user_id: str, shared_workspace_ids: Sequence[str], *, unseen_cap: int = 256
+    user_id: str, shared_workspace_ids: Sequence[str], *, team_ids: Sequence[str] = (), unseen_cap: int = 256
 ) -> tuple[list[dict[str, Any]], int]:
     """``get_thread_lifecycle_rows`` with the shared workspaces' threads."""
     return await read_snapshot(
         _SHARED_SNAPSHOT_SQL,
-        {"user": user_id, "shared": list(shared_workspace_ids), "cap": unseen_cap + 1},
+        {"user": user_id, "teams": list(team_ids), "shared": list(shared_workspace_ids), "cap": unseen_cap + 1},
     )
 
 
-async def count_shared_attention(user_id: str, shared_workspace_ids: Sequence[str]) -> int:
+async def count_shared_attention(user_id: str, shared_workspace_ids: Sequence[str], *, team_ids: Sequence[str] = ()) -> int:
     """``count_threads_needing_attention`` with the shared workspaces'
     threads, by the user's own cursor and only their own paused turns."""
     return await count_attention(
         _SHARED_SNAPSHOT_SQL,
-        {"user": user_id, "shared": list(shared_workspace_ids), "cap": None},
+        {"user": user_id, "teams": list(team_ids), "shared": list(shared_workspace_ids), "cap": None},
     )

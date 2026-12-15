@@ -6,8 +6,8 @@ Asked whenever the computer's file mount serves (a turn's acquire), off the
 turn's path, and never raises: the Drive is a second daemon beside the file
 mount, so a start that fails costs the Drive, not the file mount or the turn.
 Due only where the file mount is (``mounts_livefs``), whose token it uses;
-a shared workspace's computer, which holds no one's own files, mounts only
-the knowledge bases its holder reads.
+a shared workspace's computer, which holds no one's own files, mounts its
+granted files and knowledge bases.
 
 What was last brought about is remembered in Redis per computer, so a turn
 whose computer already has it asks the sandbox nothing. The memory names the
@@ -162,9 +162,7 @@ class NotDue(enum.Enum):
 
 async def wanted(user_id: str | None) -> str | NotDue:
     """The digest of the spaces ``user_id``'s computers show the Drive on,
-    knowledge bases included, or why they show none. A shared workspace's
-    holder has no Drive of its own but reads its knowledge bases, so its
-    computer mounts once it reaches one."""
+    including workspace grants and knowledge bases, or why they show none."""
     if not user_id:
         return NotDue.OFF
     try:
@@ -173,7 +171,12 @@ async def wanted(user_id: str | None) -> str | NotDue:
         return NotDue.UNREAD if exc.code == "unavailable" else NotDue.OFF
     if not found:
         return NotDue.OFF
-    return drive_mount.spaces_digest((s.space_id, s.folder) for s in found)
+    # The daemon loads permissions at startup. A downgrade or upgrade must
+    # replace it even when the set of visible folders stays the same.
+    return drive_mount.spaces_digest(
+        (s.space_id, s.folder + ("" if s.writable else "/ro"))
+        for s in found
+    )
 
 
 async def due(sandbox: Any, user_id: str | None) -> str | NotDue:

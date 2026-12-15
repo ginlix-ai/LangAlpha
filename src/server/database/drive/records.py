@@ -100,6 +100,8 @@ def kb_publish_how_to(folder: str) -> str:
 def read_only(space: Space) -> DriveError:
     """A change to a knowledge base other than a publish, with how one is
     made."""
+    if space.purpose == "files":
+        return DriveError("read_only", f"{space.folder} is read-only in this workspace.")
     return DriveError(
         "read_only", f"{kb_read_only(space.folder)} {kb_publish_how_to(space.folder)}"
     )
@@ -229,12 +231,15 @@ class Space:
     #: false on a row read for no caller (the sweep, ``get_space``).
     manager: bool = False
     purpose: SpacePurpose = "files"
+    # A workspace's grant, never inherited by the members' own Drives.
+    grant_workspace_id: str | None = None
+    grantor: str | None = None
+    read_only: bool = False
 
     @property
     def writable(self) -> bool:
-        """Whether a change may be made here: anywhere but a knowledge base,
-        which only a publish opens (``drive.changing(..., publishing=True)``)."""
-        return self.purpose == "files"
+        """Knowledge bases require publishing. Workspace grants can limit files to reads."""
+        return self.purpose == "files" and not self.read_only
 
     @property
     def bytes_owner(self) -> str:

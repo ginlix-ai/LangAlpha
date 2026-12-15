@@ -40,8 +40,7 @@ def route_for(path: str) -> type[DbJsonRoute] | None:
 
 def file_routes(build: RouteBuild) -> tuple[Any, ...]:
     """The routes a build's gates let it have, and the Drive's refusal where
-    it has no Drive. A shared workspace's holder has the knowledge bases it
-    reads, which is all the Drive's service lets it reach."""
+    it has no Drive. Its service resolves workspace grants on each call."""
     gates, root = build.gates, build.sandbox_root
     routes: list[Any] = []
     if gates.user_data:
@@ -66,7 +65,7 @@ def file_routes(build: RouteBuild) -> tuple[Any, ...]:
         )
 
     drive_prefix = f"{root}/{SandboxLayout.DRIVE_DIR}/"
-    if gates.drive or gates.knowledge:
+    if gates.drive or gates.workspace_drive:
         assert build.user_id is not None
         routes.append(
             DriveRoute(
@@ -86,7 +85,7 @@ def file_routes(build: RouteBuild) -> tuple[Any, ...]:
                 why=MEMOS_ARE_DRIVE_FILES,
             )
         )
-    elif not gates.knowledge:
+    elif not gates.workspace_drive:
         # A write here would make a real folder where the Drive's link goes.
         routes.append(NothingHere(root_prefix=drive_prefix))
     return tuple(routes)

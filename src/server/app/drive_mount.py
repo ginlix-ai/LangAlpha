@@ -37,6 +37,7 @@ from harness.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer
+from src.server.database.shared_workspaces import is_holder
 from src.server.models.drive import UploadIn, UploadSignIn
 from src.server.services.drive import service as drive
 from src.server.database.drive import aside
@@ -235,7 +236,7 @@ async def list_spaces(identity: LivefsIdentity = Depends(_caller)) -> Any:
     """Every space the user reaches, each by its id, which a team's rename
     leaves as it is, and shown as its folder; a knowledge base marked
     ``read_only``, since every change to it is refused but a publish. A
-    shared workspace's holder reaches knowledge bases only."""
+    shared computer also marks files granted read-only."""
     try:
         found = await drive.open_spaces(identity.user_id, "all")
     except DriveError as exc:
@@ -384,7 +385,11 @@ async def notices(request: Request, identity: LivefsIdentity = Depends(_caller))
     """The daemon's notices about saves the server never answered
     (``drive_notices``), filed under their calls, each once."""
     try:
-        await drive.require(identity.user_id)
+        if is_holder(identity.user_id):
+            if not await drive.open_spaces(identity.user_id):
+                raise DriveError("not_found", "No such space")
+        else:
+            await drive.require(identity.user_id)
         body = json.loads(await _json_body(request))
     except DriveError as exc:
         return _error(exc)
@@ -753,7 +758,7 @@ async def cancel_upload(
     ``state`` once it has ended (``done``: the save stands)."""
     try:
         sp = await drive.open(identity.user_id, space)
-        out = await uploads.cancel(sp, upload_id)
+        out = await uploads.cancel(sp, upload_id, caller=identity.user_id)
     except DriveError as exc:
         return _upload_error(exc)
     return await _answer(sp, out)

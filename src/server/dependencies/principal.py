@@ -37,6 +37,7 @@ from starlette.types import Scope
 
 from src.server.auth import computer_token_core, oauth_resource, pats
 from src.server.database import turn_targets
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_workspace
 from src.server.models.chat import ChatRequest, ThreadOrigin
@@ -186,7 +187,21 @@ async def get_principal(
     account, as ``get_current_user_id`` refuses a session, before the call is
     noted, so a refused call is recorded nowhere (``cli_calls``).
     """
+    return await _admit(request, await _principal(request, credentials))
+
+
+async def _drive_principal(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> Principal:
+    # Only the Drive routes opt in. A holder has no account to admit.
+    # Drive.open checks the workspace's organization and grant on each call.
     principal = await _principal(request, credentials)
+    if principal.auth == "computer" and is_holder(principal.user_id):
+        return principal
+    return await _admit(request, principal)
+
+
+async def _admit(request: Request, principal: Principal) -> Principal:
     refuse_holder_credential(principal.user_id)
     try:
         await admit_caller(request, principal.user_id)
@@ -367,6 +382,7 @@ def require_scopes(
     own_thread: bool = True,
     adds_computer: bool = False,
     gated: bool = False,
+    workspace_drive: bool = False,
 ):
     """A dependency answering the caller once it holds every one of ``scopes``.
 
@@ -384,7 +400,7 @@ def require_scopes(
     """
 
     async def dependency(
-        request: Request, principal: Principal = Depends(get_principal)
+        request: Request, principal: Principal = Depends(_drive_principal if workspace_drive else get_principal)
     ) -> Principal:
         if principal.unlimited:
             return principal

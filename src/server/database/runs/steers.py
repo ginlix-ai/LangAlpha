@@ -1133,7 +1133,9 @@ async def keep_unanswered_steers(thread_id: str, run_id: str) -> None:
             )
 
 
-async def drop_former_member_steers(workspace_id: str, user_id: Optional[str]) -> int:
+async def drop_former_member_steers(
+    workspace_id: str, user_id: Optional[str], *, revision: int | None = None,
+) -> int:
     """Drop the messages still queued in a shared workspace's threads by
     ``user_id``, or with None by anyone not listed on it now; how many.
 
@@ -1143,7 +1145,8 @@ async def drop_former_member_steers(workspace_id: str, user_id: Optional[str]) -
     goes too: that run is being stopped, and its ending would only park it
     again. The file comments they carried go back to unsent."""
     who = former_member_sql(
-        "o.payload->>'member'", "%(ws)s::uuid", "%(user)s" if user_id is not None else None
+        "o.payload->>'member'", "%(ws)s::uuid", "%(user)s" if user_id is not None else None,
+        "%(revision)s" if revision is not None else None,
     )
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -1158,7 +1161,7 @@ async def drop_former_member_steers(workspace_id: str, user_id: Optional[str]) -
                   AND o.payload ? 'member' AND {who}
                 RETURNING o.payload, o.conversation_thread_id
                 """,
-                {"ws": workspace_id, "user": user_id, "outcome": "dropped"},
+                {"ws": workspace_id, "user": user_id, "revision": revision, "outcome": "dropped"},
             )
             dropped = [dict(r) for r in await cur.fetchall()]
         by_thread: Dict[str, List[Dict[str, Any]]] = {}

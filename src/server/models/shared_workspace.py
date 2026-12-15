@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
+from uuid import UUID
 
-from pydantic import BaseModel, Field, StrictBool, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from src.server.database.shared_workspaces import Role, ShareOut
 from src.server.models.workspace import WorkspaceResponse
@@ -26,7 +27,17 @@ class TeamRef(BaseModel):
     name: Optional[str] = None
 
 
+class CardAvatar(BaseModel):
+    user_id: str
+    name: str | None
+    email: str | None
+    avatar_url: str | None
+
+
 class SharedBlock(BaseModel):
+    # The list includes a preview. Other responses leave the count unset.
+    member_count: int | None = None
+    avatars: list[CardAvatar] = Field(default_factory=list)
     #: The caller's role: ``manager`` or ``member``.
     role: str
     can_manage: bool
@@ -46,6 +57,7 @@ class SharedBlock(BaseModel):
     listed: bool = True
     #: The team it names, beside its listed people; None for none.
     team: Optional[TeamRef] = None
+    teams: list[TeamRef] = Field(default_factory=list)
     #: The caller is an admin of that team, so manages it without being
     #: listed as a manager.
     team_admin: bool = False
@@ -65,19 +77,61 @@ class SharedWorkspaceList(BaseModel):
     can_create: bool
 
 
-class SharedWorkspaceCreate(BaseModel):
+class DriveConfirmation(BaseModel):
+    # Echo the warning for this change after the manager confirms.
+    drive_confirmation: str | None = Field(None, max_length=64)
+
+
+class DriveGrant(BaseModel):
+    space_id: UUID
+    writable: StrictBool
+
+
+class DriveChange(DriveConfirmation):
+    # Null removes the space.
+    writable: StrictBool | None
+
+
+class DriveGrantView(DriveGrant):
+    name: str
+    team_id: str | None
+    outside_team: bool | None
+    grantor_has_access: bool | None
+
+
+class TeamSelection(DriveConfirmation):
+    # Keep accepting a single team from existing clients.
+    team_id: Optional[str] = Field(None, min_length=1, max_length=TEAM_ID_MAX)
+    team_ids: list[Annotated[str, Field(min_length=1, max_length=TEAM_ID_MAX)]] = Field(
+        default_factory=list, max_length=32
+    )
+
+    @property
+    def selected_teams(self) -> tuple[str, ...]:
+        return (self.team_id,) if self.team_id else tuple(self.team_ids)
+
+    @model_validator(mode="after")
+    def _selection(self) -> "TeamSelection":
+        if {"team_id", "team_ids"} <= self.model_fields_set:
+            raise ValueError("send team_ids or team_id, not both")
+        if len(set(self.team_ids)) != len(self.team_ids):
+            raise ValueError("send each team once")
+        return self
+
+
+class SharedWorkspaceCreate(TeamSelection):
+    drive: list[DriveGrant] = Field(default_factory=list)
     name: str = Field(..., min_length=1, max_length=100)
     description: Optional[str] = Field(None, max_length=1000)
     everyone: bool = False
     #: Email addresses of active members of the caller's organization.
     members: list[str] = Field(default_factory=list, max_length=MAX_MEMBERS_AT_CREATE)
-    #: A team the caller is in, whose people reach it beside the listed
-    #: ones. Not with ``everyone``.
-    team_id: Optional[str] = Field(None, min_length=1, max_length=TEAM_ID_MAX)
 
     @model_validator(mode="after")
     def _team_or_everyone(self) -> "SharedWorkspaceCreate":
-        if self.everyone and self.team_id is not None:
+        if len({g.space_id for g in self.drive}) != len(self.drive):
+            raise ValueError("send each Drive space once")
+        if self.everyone and self.selected_teams:
             raise ValueError("a workspace open to everyone names no team")
         return self
 
@@ -102,6 +156,7 @@ class Member(BaseModel):
 
 class You(BaseModel):
     role: str
+    team_admin: bool = False
     can_manage: bool
     can_share_out: bool
     can_change_links: bool
@@ -123,6 +178,10 @@ class MemberContextView(BaseModel):
 
 
 class MembersView(BaseModel):
+    name: str
+    description: str | None = None
+    access_revision: int = 0
+    drive: list[DriveGrantView] = Field(default_factory=list)
     workspace_id: str
     everyone: bool
     #: Who may share its work outside it (``SharedBlock.sharing``).
@@ -132,6 +191,7 @@ class MembersView(BaseModel):
     #: The team it names (``SharedBlock.team``); its people come from
     #: ``GET .../team``.
     team: Optional[TeamRef] = None
+    teams: list[TeamRef] = Field(default_factory=list)
     member_context: MemberContextView
 
 
@@ -156,7 +216,7 @@ class TeamView(BaseModel):
     people: list[TeamPerson]
 
 
-class MemberAdd(BaseModel):
+class MemberAdd(DriveConfirmation):
     email: str = Field(..., min_length=3, max_length=320)
     role: Role = "member"
 
@@ -165,21 +225,57 @@ class MemberUpdate(BaseModel):
     role: Role
 
 
-class SharingUpdate(BaseModel):
+class ManagerTransfer(BaseModel):
+    successor_id: str = Field(min_length=1)
+    access_revision: int = Field(ge=0)
+
+
+class WorkspaceEdits(DriveConfirmation):
+    """The reviewed workspace settings, audience and Drive changes."""
+
+    name: str | None = Field(None, min_length=1, max_length=80)
+    description: str | None = Field(None, max_length=1000)
+    access_revision: int = Field(ge=0)
+    everyone: StrictBool
+    team_ids: list[Annotated[str, Field(min_length=1, max_length=TEAM_ID_MAX)]] = Field(max_length=32)
+    sharing: ShareOut | None = None
+    member_context: StrictBool | None = None
+    add: list[Annotated[str, Field(min_length=3, max_length=320)]] = Field(
+        default_factory=list, max_length=MAX_MEMBERS_AT_CREATE
+    )
+    # Null removes a listed person or disconnects a Drive.
+    roles: dict[str, Role | None] = Field(default_factory=dict)
+    drive: dict[UUID, StrictBool | None] = Field(default_factory=dict)
+
+    @field_validator("drive", mode="wrap")
+    @classmethod
+    def _distinct_drives(cls, value, validate):
+        parsed = validate(value)
+        if len(parsed) != len(value):
+            raise ValueError("send each Drive once")
+        return parsed
+
+    @model_validator(mode="after")
+    def _audience(self) -> "WorkspaceEdits":
+        if self.everyone and self.team_ids:
+            raise ValueError("a workspace open to everyone names no team")
+        if len(set(self.team_ids)) != len(self.team_ids):
+            raise ValueError("send each team once")
+        return self
+
+
+class SharingUpdate(TeamSelection):
     everyone: Optional[bool] = None
     #: Who may share the workspace's work outside it.
     sharing: Optional[ShareOut] = None
-    #: The team it names: one the caller is in, or null for none. Left out,
-    #: unchanged. Naming one closes it to everyone; opening it to everyone
-    #: clears it.
-    team_id: Optional[str] = Field(None, min_length=1, max_length=TEAM_ID_MAX)
+    access_revision: int | None = Field(None, ge=0)
     #: False keeps members' own context out of this workspace; true follows
     #: the organization's grant.
     member_context: Optional[StrictBool] = None
 
     @property
     def changes_team(self) -> bool:
-        return "team_id" in self.model_fields_set
+        return bool({"team_id", "team_ids"} & self.model_fields_set)
 
     @property
     def changes_settings(self) -> bool:
@@ -189,7 +285,7 @@ class SharingUpdate(BaseModel):
     def _something(self) -> "SharingUpdate":
         if self.everyone is None and not (self.changes_settings or self.changes_team):
             raise ValueError("send everyone, sharing, team_id or member_context")
-        if self.everyone and self.team_id is not None:
+        if self.everyone and self.selected_teams:
             raise ValueError("a workspace open to everyone names no team")
         return self
 
@@ -214,6 +310,7 @@ class ConsoleSharedWorkspace(BaseModel):
     #: The team it names, beside the listed people, as the auth service ids
     #: it; None for none.
     team_id: Optional[str] = None
+    team_ids: list[str] = Field(default_factory=list)
     #: Who its managers let share its work outside it: ``managers``,
     #: ``members`` or ``none``; applied only while ``everyone`` is false.
     sharing: ShareOut

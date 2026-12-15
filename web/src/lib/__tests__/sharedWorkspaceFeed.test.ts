@@ -60,17 +60,55 @@ describe('applySharedWorkspaceEvent', () => {
   it('a members change reads the people, the team and the shared list again', () => {
     qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W));
     qc.setQueryData(queryKeys.sharedWorkspaces.members(W), []);
-    qc.setQueryData(queryKeys.sharedWorkspaces.team(W), {});
-    qc.setQueryData(queryKeys.sharedWorkspaces.team(W2), {});
+    qc.setQueryData([...queryKeys.sharedWorkspaces.team(W), 'research'], {});
+    qc.setQueryData([...queryKeys.sharedWorkspaces.team(W2), 'research'], {});
 
     applySharedWorkspaceEvent(qc, { type: 'shared_members', workspace_id: W });
 
     expect(invalidated(queryKeys.sharedWorkspaces.members(W))).toBe(true);
     expect(invalidated(queryKeys.sharedWorkspaces.list())).toBe(true);
-    // Another tab named another team: the old roster is keyed by workspace.
-    expect(invalidated(queryKeys.sharedWorkspaces.team(W))).toBe(true);
-    expect(invalidated(queryKeys.sharedWorkspaces.team(W2))).toBe(false);
+    // Another tab named another team: only this workspace’s rosters are stale.
+    expect(invalidated([...queryKeys.sharedWorkspaces.team(W), 'research'])).toBe(true);
+    expect(invalidated([...queryKeys.sharedWorkspaces.team(W2), 'research'])).toBe(false);
     expect(gone).toEqual([]);
+  });
+
+  it.each(['during', 'after', 'failed'])('replaces a pre-event roster read (%s members refresh)', async (timing) => {
+    const members = queryKeys.sharedWorkspaces.members(W);
+    const roster = queryKeys.sharedWorkspaces.roster(W, 'research');
+    const other = queryKeys.sharedWorkspaces.roster(W, 'trading');
+    qc.setQueryData(members, { teams: [{ id: 'research' }, { id: 'trading' }] });
+    qc.setQueryData(other, ['old']);
+    let finishMembers!: () => void;
+    const refreshing = new Promise<void>((resolve) => { finishMembers = resolve; });
+    const membership = new QueryObserver(qc, {
+      queryKey: members, staleTime: Infinity, queryFn: async () => {
+        await refreshing;
+        if (timing === 'failed') throw new Error('offline');
+        return { teams: [{ id: 'research' }] };
+      },
+    });
+    let finishRoster!: (value: string[]) => void;
+    const old = new Promise<string[]>((resolve) => { finishRoster = resolve; });
+    const read = vi.fn().mockReturnValueOnce(old).mockResolvedValue(['new']);
+    const observers = [
+      membership.subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: roster, staleTime: 30_000, queryFn: read }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: other, staleTime: 30_000, queryFn: async () => ['updated'] }).subscribe(() => {}),
+    ];
+    expect(read).toHaveBeenCalledOnce();
+    applySharedWorkspaceEvent(qc, { type: 'shared_members', workspace_id: W });
+    if (timing === 'during') {
+      finishRoster(['old']);
+      await old;
+    }
+    finishMembers();
+    await vi.waitFor(() => expect(qc.getQueryData(roster)).toEqual(['new']));
+    finishRoster(['old']);
+    await old;
+    expect(qc.getQueryData(roster)).toEqual(['new']);
+    expect(qc.getQueryData(other)).toEqual(timing === 'failed' ? ['updated'] : ['old']);
+    observers.forEach((stop) => stop());
   });
 
   it('a rename reads the workspace again', () => {

@@ -59,6 +59,7 @@ class FakeDb:
         self.events.append("mark_held")
         self._maybe_fail("mark_held")
         self.held.append((computer_id, sandbox_id, expires_at))
+        return True
 
     async def delete_token(self, computer_id):
         self.events.append("delete")
@@ -482,3 +483,10 @@ async def test_a_token_the_mirror_admits_acts_for_the_user_it_holds(monkeypatch)
     identity = await cli_tokens.authenticate(f"lac1.{COMPUTER}.secret")
 
     assert identity == cli_tokens.CliIdentity(COMPUTER, USER, cli_tokens.SCOPES)
+
+
+@pytest.mark.asyncio
+async def test_keep_reports_when_rotation_supersedes_the_sandbox_write(h, monkeypatch):
+    monkeypatch.setattr(h.db, "mark_held", AsyncMock(return_value=False))
+    assert await h.keep() is False
+    assert "write" in h.events

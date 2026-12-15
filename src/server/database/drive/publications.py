@@ -559,7 +559,7 @@ async def settle(tx: Tx, root_entry_id: str) -> dict[str, Any] | None:
 #: Drive source in a knowledge base the threads its entry carries
 #: (``carried``). A cause holds one of them ``FOR UPDATE`` (a thread,
 #: ``thread_reach.set_shared``; a shared row,
-#: ``shared_workspaces.update_settings`` and ``set_audience``, after its
+#: ``shared_workspaces.set_audience``, after its
 #: anchor thread; a workspace, ``workspace.delete_workspace``; member rows,
 #: by user, ``shared_workspaces.set_role`` and ``remove_member``), then
 #: updates ``kb_entries`` rows (``_owe``), and takes no space row; its job's

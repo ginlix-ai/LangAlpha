@@ -16,7 +16,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from tests.unit.packs.deployment import runs
 from src.server.auth.jwt_bearer import AuthInfo, get_current_auth_info
-from src.server.dependencies.principal import ReadPrincipal, get_principal
+from src.server.dependencies.principal import ReadPrincipal, _drive_principal, get_principal
 from src.server.services.account import ACCOUNT_SUSPENDED, Standing
 from src.server.services.account_contract import NO_ORG, Account, Org
 from src.server.utils import api
@@ -50,6 +50,7 @@ def _gated() -> set:
         api.get_viewer,
         api.get_stamp_auth,
         get_principal,
+        _drive_principal,
         livefs._caller,
         finder.caller,
         drive_mount._caller,
@@ -250,6 +251,10 @@ def _app() -> FastAPI:
     async def viewer(viewer: PageViewer):
         return {"user": viewer.user_id}
 
+    @app.get("/drive-principal")
+    async def drive_principal(principal=Depends(_drive_principal)):
+        return {"user": principal.user_id}
+
     @app.get("/principal")
     async def principal(principal: ReadPrincipal):
         return {"user": principal.user_id}
@@ -295,6 +300,8 @@ def _refused(resp):
         ("/stamp", SERVICE),
         ("/principal", SESSION),
         ("/principal", SERVICE),
+        ("/drive-principal", SESSION),
+        ("/drive-principal", SERVICE),
     ],
 )
 async def test_every_resolver_refuses_a_suspended_account(path, headers):

@@ -34,7 +34,7 @@ HOLDER = "shared-0000"
 WS = "ws-1"
 SHARED_ROW = SharedRow(WS, HOLDER, ORG, everyone=False, created_by="g", share_out="managers")
 TEAM = "team-semis"
-TEAM_ROW = replace(SHARED_ROW, team_id=TEAM)
+TEAM_ROW = replace(SHARED_ROW, team_ids=(TEAM,))
 
 
 def _account(

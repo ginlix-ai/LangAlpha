@@ -222,7 +222,7 @@ def _read_only_refusal(error: DriveError, shown: str, folder: str, bash: bool, h
     """The server's refusal, which says how an entry is changed with ``la``,
     where the caller can run ``la`` and publish with it; else what it can do
     in its place."""
-    if bash and not holder:
+    if not folder.startswith("kb-") or (bash and not holder):
         return f"{shown} was not saved: {error.message}"
     said = f"{shown} was not saved: {kb_read_only(folder)}"
     if not bash:
@@ -271,8 +271,8 @@ class DriveRoute:
 
     One per agent build, shared by the main agent and its subagents: who a
     save is recorded as made by is read from the run each call is made in,
-    never fixed here. A shared workspace's holder reaches the knowledge
-    bases alone, as the service answers it.
+    never fixed here. A shared workspace reaches its connected files and
+    knowledge bases through its holder.
     """
 
     takes_walk = True
@@ -376,12 +376,14 @@ class DriveRoute:
         folder, inner = self._split(path)
         if folder is not None and inner and (space := await self._space(folder)) is not None:
             return _Target(space, folder, inner, path)
-        if self._holder:
-            raise DriveRefused(f"{self._shown(path)} was not saved: {KNOWLEDGE_ONLY}")
         try:
             names = [s.folder for s in await self._drive.spaces(self._user_id)]
-        except DriveError:
+        except DriveError as e:
+            if self._holder:
+                raise DriveRefused(refusal(e, self._shown(path), holder=True), e.code) from None
             names = [DRIVE_PERSONAL]
+        if not names:
+            raise DriveRefused(f"{self._shown(path)} was not saved: {KNOWLEDGE_ONLY}")
         tops = [f"{self._shown(self._absolute(name, '')).rstrip('/')}/" for name in names]
         listed = tops[0] if len(tops) == 1 else f"{', '.join(tops[:-1])} or {tops[-1]}"
         raise DriveRefused(

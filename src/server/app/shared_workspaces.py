@@ -1,7 +1,7 @@
 """Shared workspaces: create one, list yours, and manage who is in it.
 
 A shared workspace belongs to an organization. Its people (those listed on
-it, and those in the one team it may name, or everyone in the organization)
+it, and those in any of its teams, or everyone in the organization)
 each run their own turns in it, under their own account, and see each
 other's shared threads and files. Every route answers 404 unless the ``shared_workspaces`` flag resolves
 on for the caller, which needs ``teams`` and the organization's grant, and
@@ -22,17 +22,22 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Optional
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from src.server.app.workspaces import workspace_response
 from src.server.database import shared_workspaces_console as console_db
 from src.server.database.workspace import get_workspace as db_get_workspace
+from src.server.database.workspace_folders import WorkspaceFolderMoving
+from src.server.database.workspace_names import WorkspaceNameInvalid, WorkspaceNameTaken
 from src.server.dependencies.principal import ReadPrincipal, WorkspaceWritePrincipal
 from src.server.models.shared_workspace import (
     ConsoleMember,
     ConsoleSharedWorkspace,
     ConsoleSharedWorkspacePage,
+    DriveChange,
+    ManagerTransfer,
     MemberAdd,
     MembersView,
     MemberUpdate,
@@ -43,11 +48,13 @@ from src.server.models.shared_workspace import (
     SharingUpdate,
     TeamUsage,
     TeamView,
+    WorkspaceEdits,
 )
 from src.server.services.policy import SHARED_WORKSPACES_CREATE
 from src.server.services.account import require_policy
 from src.server.services.shared_workspaces import service
 from src.server.services.shared_workspaces.access import (
+    NoAccess,
     SharedAccess,
     workspace_access,
     standing,
@@ -69,11 +76,6 @@ async def create_shared_workspace(
     computer of its own, with the caller as its first manager and the
     people named as members."""
     _no_computer_token(principal)
-    from src.server.database.workspace_names import (
-        WorkspaceNameInvalid,
-        WorkspaceNameTaken,
-    )
-
     try:
         workspace, shared = await service.create(
             principal.user_id,
@@ -81,7 +83,9 @@ async def create_shared_workspace(
             description=body.description,
             everyone=body.everyone,
             member_emails=body.members,
-            team_id=body.team_id,
+            team_ids=body.selected_teams,
+            grants=body.drive,
+            confirmation=body.drive_confirmation,
         )
     except (WorkspaceNameInvalid, WorkspaceNameTaken) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
@@ -154,36 +158,79 @@ async def list_members(workspace_id: str, principal: ReadPrincipal) -> MembersVi
 
 
 @router.get("/api/v1/workspaces/{workspace_id}/team", response_model=TeamView)
-async def get_team(workspace_id: str, principal: ReadPrincipal) -> TeamView:
+async def get_team(workspace_id: str, principal: ReadPrincipal, team_id: str | None = None) -> TeamView:
     """The team the workspace names and its people, as the auth service
     says now, for anyone who reaches the workspace. 404 when it names none;
     503 when the auth service cannot say."""
-    return await service.team_view(await _shared(workspace_id, principal.user_id))
+    return await service.team_view(await _shared(workspace_id, principal.user_id), team_id)
+
+
+_SAVED_WITHOUT_VIEW = {204: {"description": "Saved, but the updated view could not be loaded"}}
+
+
+async def _saved_members(
+    workspace_id: str, caller: str, *, report_access_loss: bool = False,
+) -> MembersView | Response | None:
+    # Only the read may be retried. A second write could repeat an invite
+    # or apply an edit against an obsolete access revision.
+    try:
+        return await service.members_view(await _shared(workspace_id, caller))
+    except NoAccess:
+        # The combined editor distinguishes losing access from a failed refresh.
+        if report_access_loss:
+            return None
+    except Exception:
+        logger.exception("Could not reload shared workspace %s after save", workspace_id)
+    return Response(status_code=204)
 
 
 @router.post(
     "/api/v1/workspaces/{workspace_id}/members",
     response_model=MembersView,
     status_code=201,
+    responses=_SAVED_WITHOUT_VIEW,
 )
 async def add_member(
     workspace_id: str, body: MemberAdd, principal: WorkspaceWritePrincipal
-) -> MembersView:
+) -> MembersView | Response | None:
     """Add an active member of the organization, by email address (manager)."""
     shared = await _shared(workspace_id, principal.user_id, manage=True)
-    await service.add_member(shared, body.email, body.role)
-    return await service.members_view(shared)
+    await service.add_member(shared, body.email, body.role, body.drive_confirmation)
+    return await _saved_members(workspace_id, principal.user_id)
 
 
-@router.patch("/api/v1/workspaces/{workspace_id}/members", response_model=MembersView)
+@router.put(
+    "/api/v1/workspaces/{workspace_id}/members",
+    response_model=MembersView | None,
+    responses=_SAVED_WITHOUT_VIEW,
+)
+async def save_members(
+    workspace_id: str, body: WorkspaceEdits, principal: WorkspaceWritePrincipal
+) -> MembersView | None | Response:
+    """Commit the workspace editor once, including any change to the audience of shared files."""
+    _no_computer_token(principal)
+    shared = await _shared(workspace_id, principal.user_id, manage=True)
+    try:
+        await service.save_edits(shared, body)
+    except (WorkspaceNameInvalid, WorkspaceNameTaken) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    except WorkspaceFolderMoving:
+        raise HTTPException(status_code=409, detail={"type": "workspace_folder_moving"}) from None
+    return await _saved_members(workspace_id, principal.user_id, report_access_loss=True)
+
+
+@router.patch(
+    "/api/v1/workspaces/{workspace_id}/members", response_model=MembersView,
+    responses=_SAVED_WITHOUT_VIEW,
+)
 async def update_sharing(
     workspace_id: str, body: SharingUpdate, principal: WorkspaceWritePrincipal
-) -> MembersView:
+) -> MembersView | Response | None:
     """Open the workspace to everyone in the organization, or only to the
-    listed people and its team; name a team the caller is in, or none;
+    listed people and selected teams; choose teams the caller is in, or none;
     choose who may share its work outside it; and keep members' own context
     out of it or let it follow the organization's grant (manager). Naming a
-    team closes it to everyone, and opening it clears the team. Whoever
+    team closes it to everyone, and opening it clears all teams. Whoever
     reached it only through what was taken away has their turns there
     stopped."""
     if body.member_context is not None:
@@ -191,28 +238,36 @@ async def update_sharing(
         # computer's token, which an agent's commands carry, never makes it.
         _no_computer_token(principal)
     shared = await _shared(workspace_id, principal.user_id, manage=True)
-    if body.changes_settings:
-        await service.update_settings(
-            shared, sharing=body.sharing, member_context=body.member_context
-        )
-    if body.everyone is not None or body.changes_team:
-        await service.set_audience(
-            shared, everyone=body.everyone, team_id=body.team_id, names_team=body.changes_team
-        )
-    return await service.members_view(await _shared(workspace_id, principal.user_id))
+    await service.update_sharing(shared, body)
+    return await _saved_members(workspace_id, principal.user_id)
+
+
+@router.put(
+    "/api/v1/workspaces/{workspace_id}/drive/{space_id}", response_model=MembersView,
+    responses=_SAVED_WITHOUT_VIEW,
+)
+async def change_drive(
+    workspace_id: str, space_id: UUID, body: DriveChange, principal: WorkspaceWritePrincipal
+) -> MembersView | Response | None:
+    """Connect a files space, change its mode, or disconnect it (manager)."""
+    _no_computer_token(principal)
+    shared = await _shared(workspace_id, principal.user_id, manage=True)
+    await service.change_drive(shared, space_id, body.writable, body.drive_confirmation)
+    return await _saved_members(workspace_id, principal.user_id)
 
 
 @router.patch(
-    "/api/v1/workspaces/{workspace_id}/members/{user_id}", response_model=MembersView
+    "/api/v1/workspaces/{workspace_id}/members/{user_id}", response_model=MembersView,
+    responses=_SAVED_WITHOUT_VIEW,
 )
 async def update_member(
     workspace_id: str, user_id: str, body: MemberUpdate, principal: WorkspaceWritePrincipal
-) -> MembersView:
+) -> MembersView | Response | None:
     """Change a member's role (manager). The last active manager cannot be
-    made a member while others remain."""
+    made a member without a successor."""
     shared = await _shared(workspace_id, principal.user_id, manage=True)
     await service.set_role(shared, user_id, body.role)
-    return await service.members_view(await _shared(workspace_id, principal.user_id))
+    return await _saved_members(workspace_id, principal.user_id)
 
 
 @router.delete("/api/v1/workspaces/{workspace_id}/members/{user_id}", status_code=204)
@@ -224,6 +279,15 @@ async def remove_member(
     leaving = user_id == principal.user_id
     shared = await _shared(workspace_id, principal.user_id, manage=not leaving)
     await service.remove_member(shared, user_id)
+
+
+@router.post("/api/v1/workspaces/{workspace_id}/members/transfer-and-leave", status_code=204)
+async def transfer_and_leave(
+    workspace_id: str, body: ManagerTransfer, principal: WorkspaceWritePrincipal,
+) -> None:
+    _no_computer_token(principal)
+    shared = await _shared(workspace_id, principal.user_id, manage=True)
+    await service.transfer_and_leave(shared, body.successor_id, body.access_revision)
 
 
 # --- the console -------------------------------------------------------------
@@ -239,7 +303,8 @@ def _console_entry(row: dict[str, Any]) -> ConsoleSharedWorkspace:
         created_by_name=row.get("created_by_name"),
         created_at=row["created_at"],
         everyone=bool(row["everyone"]),
-        team_id=row.get("team_id"),
+        team_id=next(iter(row["team_ids"]), None),
+        team_ids=row["team_ids"],
         sharing=row["share_out"],
         members=members,
         managers=[m.user_id for m in members if m.role == "manager"],
@@ -314,12 +379,16 @@ async def make_manager_for_console(
     user_id: str,
     org_id: str = Query(..., min_length=1),
     actor_id: str = Query(..., min_length=1, max_length=255),
+    drive_confirmation: Optional[str] = Query(None, max_length=64),
 ) -> ConsoleSharedWorkspace:
     """Make someone a manager of one of the organization's shared workspaces,
     as the owner or admin ``actor_id`` asked in the console; someone not
     listed is added, once they are an active member of the organization.
+    A 409 drive_warning needs the admin's approval before resubmitting
+    with drive_confirmation. A 409 workspace_access_changed needs a fresh
+    workspace read and a new decision.
     404 for another organization's workspace."""
-    await service.make_manager_for_console(workspace_id, org_id, actor_id, user_id)
+    await service.make_manager_for_console(workspace_id, org_id, actor_id, user_id, drive_confirmation)
     return await _console_entry_of(workspace_id, org_id)
 
 

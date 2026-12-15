@@ -743,11 +743,11 @@ async def test_the_badge_counts_the_shared_threads_the_user_reaches(db, monkeypa
     from src.server.services.shared_workspaces import feed
 
     async def _reach(user_id):
-        return feed.Reach("org", frozenset({"ws-b", "ws-a"}))
+        return feed.Reach("org", frozenset({"ws-b", "ws-a"}), ("team-a",))
 
     shared_badge = AsyncMock(return_value=4)
     monkeypatch.setattr(notify, "reach_of", _reach)
     monkeypatch.setattr(notify, "count_shared_attention", shared_badge)
     assert await notify._badge(SENDER) == 4
-    shared_badge.assert_awaited_once_with(SENDER, ["ws-a", "ws-b"])
+    shared_badge.assert_awaited_once_with(SENDER, ["ws-a", "ws-b"], team_ids=("team-a",))
     db["badge"].assert_not_awaited()

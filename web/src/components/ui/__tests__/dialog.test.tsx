@@ -7,6 +7,26 @@ import { Dialog, DialogContent, DialogTitle } from '../dialog';
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: vi.fn(() => false) }));
 
 describe('DialogContent', () => {
+  it('keeps a drawer draft mounted across the mobile breakpoint', () => {
+    const drawer = () => (
+      <Dialog open>
+        <DialogContent variant="drawer">
+          <DialogTitle>New workspace</DialogTitle>
+          <input aria-label="Name" />
+        </DialogContent>
+      </Dialog>
+    );
+    vi.mocked(useIsMobile).mockReturnValue(false);
+    const { rerender } = render(drawer());
+    const name = screen.getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Lab' } });
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    rerender(drawer());
+    expect(screen.getByLabelText('Name')).toBe(name);
+    expect(name).toHaveValue('Lab');
+  });
+
+
   // jsdom lays nothing out, so this holds the class that does it. Without it a
   // long file name widened the desktop dialog's column to over twice the dialog.
   it.each([

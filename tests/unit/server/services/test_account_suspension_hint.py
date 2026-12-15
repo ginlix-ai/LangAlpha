@@ -415,3 +415,12 @@ async def test_users_me_with_nothing_on_record_and_no_hint_is_still_503():
     ):
         await users.get_current_user.__wrapped__("u", refresh_tier=False)
     assert refused.value.status_code == 503
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_invite_cannot_assume_missing_notice_counters_are_zero(enabled):
+    with patch("src.utils.cache.redis_cache.get_cache_client") as get_cache:
+        get_cache.return_value.enabled = enabled
+        get_cache.return_value.client = object() if not enabled else None
+        with pytest.raises(RuntimeError, match="notice counters unavailable"):
+            await membership.membership_epochs(("u",))
