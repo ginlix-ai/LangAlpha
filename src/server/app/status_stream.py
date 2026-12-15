@@ -31,7 +31,7 @@ EVENTS_TERMINAL = {"running", "error", "deleted"}
 # None means the subject row is gone.
 ReadStatusFn = Callable[[], Awaitable[Optional[str]]]
 # Frame callback accepts status, sandbox_state=None, error=None, stage=None and
-# start_failure=None.
+# start_failure=None and runtime_progress=None.
 FrameFn = Callable[..., str]
 SubscribeFn = Callable[[], AbstractAsyncContextManager[Any]]
 SubscriptionKeyFn = Callable[[], object]
@@ -44,6 +44,7 @@ def sse_status_event(
     error: Optional[str] = None,
     stage: Optional[str] = None,
     start_failure: Optional[Dict[str, Any]] = None,
+    runtime_progress: dict | None = None,
 ) -> str:
     """subject carries ids only, never status."""
     data: Dict[str, Any] = {**subject, "status": status}
@@ -53,6 +54,8 @@ def sse_status_event(
         data["error"] = error
     if stage:
         data["stage"] = stage
+    if runtime_progress:
+        data["runtime_progress"] = runtime_progress
     if start_failure:
         data["start_failure"] = start_failure
     return f"event: status\ndata: {json.dumps(data)}\n\n"
@@ -68,12 +71,14 @@ async def status_event_stream(
 ) -> AsyncIterator[str]:
     """Fall back to keepalive-paced DB polling when Redis fails so no sidecar poller is needed."""
     started = time.monotonic()
+    last_read = started
     last_status = initial_status
     last_sandbox_state: str | None = None
     last_stage: str | None = None
 
     async def reconcile() -> tuple[str | None, bool]:
-        nonlocal last_status
+        nonlocal last_status, last_read
+        last_read = time.monotonic()
         status = await read_status()
         if status is None:
             return None, True
@@ -116,6 +121,13 @@ async def status_event_stream(
                             return
                         yield ": ping\n\n"
                         continue
+                    progress = payload.get("runtime_progress")
+                    if isinstance(progress, dict) and last_status == "starting":
+                        yield frame(last_status, runtime_progress=progress)
+                        # Progress never changes state. Avoid a DB read per tick,
+                        # but still reconcile periodically if a terminal hint is lost.
+                        if time.monotonic() - last_read < EVENTS_KEEPALIVE_S:
+                            continue
                     # Sub-state hints are not persisted; forward them for the slow-restore spinner
                     # even when a background warm owns the start.
                     sandbox_state = payload.get("sandbox_state")

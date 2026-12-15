@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable, Iterator, Optional, TypeVar
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.requests import ClientDisconnect
 
@@ -36,6 +36,8 @@ from src.server.models.computer import (
     ComputerSSHTunnelRequest,
 )
 from src.server.services import ssh_pairing
+from src.config.ssh_release import helper_release
+from src.server.services.ssh_pairing import linux_helper, state
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 from src.server.services.ssh_computers import (
     SSH_KIND,
@@ -289,6 +291,38 @@ async def connect_ssh_pairing(
 
 def _shell_message(message: str) -> str:
     return f"#!/bin/sh\necho {shlex.quote(message)} >&2\nexit 1\n"
+
+
+@router.get("/pairings/{token}/linux-helper", response_class=PlainTextResponse)
+async def linux_helper_script(token: str):
+    await _ssh_settings(None)
+    pairing = await state.load(token)
+    if not pairing:
+        script = _shell_message(state.expired())
+    elif not linux_helper.available():
+        script = _shell_message("Linux helper downloads are unavailable.")
+    else:
+        script = await linux_helper.render(pairing)
+    return PlainTextResponse(script, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/pairings/{token}/linux-helper/download", response_class=FileResponse)
+async def linux_helper_download(token: str, request: Request):
+    await _ssh_settings(None)
+    if linux_helper.available() and await state.load(token):
+        for arch in linux_helper.ARCHES:
+            artifact = helper_release(arch)
+            if (
+                artifact
+                and artifact.digest == request.headers.get("X-Helper-Digest")
+                and artifact.path.is_file()
+            ):
+                return FileResponse(
+                    artifact.path,
+                    media_type="application/gzip",
+                    headers={"Cache-Control": "no-store"},
+                )
+    raise HTTPException(status_code=404)
 
 
 @router.get("/pairings/{token}/script", response_class=PlainTextResponse)

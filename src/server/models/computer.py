@@ -24,7 +24,7 @@ from src.server.models.computer_browser import (  # noqa: F401
     BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
 )
 from src.server.models.computer_ssh import (  # noqa: F401
-    _MAX_FORM_FIELD, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
+    _MAX_FORM_FIELD, ComputerRuntimeChoice, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
     ComputerSSHPairingMachine, ComputerSSHPairingReport, ComputerSSHPairingResponse,
     ComputerSSHPairingStatus, ComputerSSHPairingTarget, ComputerSSHProbeResponse,
     ComputerSSHTunnelRequest, _ScriptForm,
@@ -178,7 +178,7 @@ class ComputerSSHPinnedTarget(ComputerSSHTarget):
         return f"{match.group(1)} {match.group(2)}"
 
 
-class ComputerSSHSpec(ComputerSSHPinnedTarget):
+class ComputerSSHSpec(ComputerSSHPinnedTarget, ComputerRuntimeChoice):
     """The SSH machine a new computer runs on, as the probe confirmed it."""
 
     root_dir: Optional[str] = Field(

@@ -34,6 +34,7 @@ from src.server.database.computer import (
     get_computers_for_user,
 )
 from src.config.encryption import encryption_configured
+from src.config.ssh_release import profiles_available
 from src.server.database.ssh_key_line import record_key_line_note
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
@@ -261,7 +262,8 @@ def probe_response(
 ) -> ComputerSSHProbeResponse:
     """What a probe found, as POST /ssh/probe and a ready pairing answer it."""
     return ComputerSSHProbeResponse(
-        **asdict(found), suggested_root_dir=suggested_root_dir
+        **asdict(found), suggested_root_dir=suggested_root_dir,
+        runtime_profiles=profiles_available(found.os, found.arch),
     )
 
 
@@ -275,6 +277,8 @@ def provider_config_for(
     tunnel_id: Optional[str] = None,
     helper: bool = False,
     os: str = "",
+    runtime_profile: str = "full",
+    reuse_dependencies: bool = False,
 ) -> Dict[str, Any]:
     """What a new ssh computer is built from. The key owner is always the caller.
 
@@ -292,6 +296,10 @@ def provider_config_for(
         "tunnel": tunnel_id or "",
         "helper": helper,
     }
+    if runtime_profile != "full":
+        config["runtime_profile"] = runtime_profile
+    if reuse_dependencies:
+        config["reuse_dependencies"] = True
     if os:
         config["os"] = os
     return config
@@ -680,6 +688,8 @@ async def plan_create(
             "unsupported",
             " ".join(found.problems) or f"{spec.host} cannot host a computer.",
         )
+    if (spec.runtime_profile != "full" or spec.reuse_dependencies) and not profiles_available(found.os, found.arch):
+        raise SSHConnectError("unsupported", "Runtime choices are unavailable for this machine.")
     return SSHCreatePlan(
         spec=spec,
         provider_config=provider_config_for(
@@ -691,6 +701,8 @@ async def plan_create(
             tunnel_id=spec.tunnel_id,
             helper=found.helper,
             os=found.os,
+            runtime_profile=spec.runtime_profile,
+            reuse_dependencies=spec.reuse_dependencies,
         ),
         root_dir=root_dir,
         default_name=found.hostname or spec.host,

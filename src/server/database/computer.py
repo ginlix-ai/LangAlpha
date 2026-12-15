@@ -187,6 +187,8 @@ def bind_provider_ref_statement(
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
+            "                    config = CASE WHEN c.kind = 'ssh' THEN\n"
+            "                        c.config - 'ssh_runtime_before_upgrade' ELSE c.config END,\n"
             "                    toolset_version = NULL,\n"
             "                    start_claim_id = NULL"
         ),
@@ -1151,9 +1153,24 @@ async def update_computer_status(
         )
     if merge_config:
         config_value = f"({config_value}) || %(merge)s::jsonb"
+    # Settle the upgrade in the same fenced write as the start (including
+    # cancellation and the abandoned-start reaper). A late worker cannot
+    # roll back a later choice. A fresh provider bind also settles success.
+    settle_upgrade = status in ("running", "stopped")
+    if settle_upgrade:
+        config_value = (
+            f"CASE WHEN c.kind = 'ssh' THEN ({config_value}) - 'ssh_runtime_before_upgrade'"
+            f" ELSE {config_value} END"
+        )
     config_clause = (
-        f", config = {config_value}" if drop_config_key or merge_config else ""
+        f", config = {config_value}" if drop_config_key or merge_config or settle_upgrade else ""
     )
+    if status == "stopped":
+        config_clause += """
+            , provider_config = CASE
+                WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
+                THEN c.provider_config || '{"runtime_profile":"minimal"}'::jsonb
+                ELSE c.provider_config END"""
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
     # the clock going and the failure shown, or says why it stopped.
@@ -1680,6 +1697,43 @@ async def fence_running_computer(
             (computer_id,),
         )
         return cur.rowcount > 0
+
+
+async def update_ssh_runtime(
+    computer_id: str, *, user_id: str, expected: dict, choice: dict, decision_locked: bool = False
+) -> Optional[Dict[str, Any]]:
+    """Serialize with starts and reconnects. Keep any unrelated repair warning."""
+    upgrading = (
+        decision_locked
+        and choice.get("runtime_profile") == "full"
+        and expected.get("runtime_profile") == "minimal"
+    )
+    async with get_db_connection() as conn, conn.transaction():
+        async with _computer_cursor(conn) as cur:
+            if not decision_locked:
+                await cur.execute(
+                    "SELECT pg_try_advisory_xact_lock(%s) AS locked",
+                    (computer_advisory_key(computer_id),),
+                )
+                if not (await cur.fetchone())["locked"]:
+                    return None
+            await cur.execute(
+                f"""
+                UPDATE computers
+                SET provider_config = provider_config || %s::jsonb,
+                    config = CASE WHEN %s THEN jsonb_set(
+                        COALESCE(config, '{{}}'::jsonb), '{{ssh_runtime_before_upgrade}}',
+                        provider_config->'runtime_profile')
+                        ELSE config - 'ssh_runtime_before_upgrade' END,
+                    updated_at = NOW()
+                WHERE computer_id = %s AND user_id = %s AND kind = 'ssh'
+                  AND status = 'stopped' AND provider_config = %s::jsonb
+                  AND {FENCE_NOT_DELETED}
+                RETURNING {_COMPUTER_COLS}
+                """,
+                (Json(choice), upgrading, computer_id, user_id, Json(expected)),
+            )
+            return await cur.fetchone()
 
 
 async def rename_computer(

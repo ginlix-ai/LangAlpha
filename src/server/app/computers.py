@@ -80,6 +80,7 @@ from src.server.models.computer import (
     ComputerRemoveRequest,
     ComputerRemoveResponse,
     ComputerRenameRequest,
+    ComputerRuntimeChoice,
     ComputerResponse,
     ComputerSessionResponse,
     ComputerSpecRequest,
@@ -123,6 +124,7 @@ from src.server.services.ssh_computers import (
     SSHUnavailable,
     plan_create,
 )
+from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, save_runtime_choice
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
@@ -793,6 +795,37 @@ async def get_computer_details(computer_id: str, x_user_id: ReadUserId):
     return await _counted_response(computer, owner=computer["user_id"] == x_user_id)
 
 
+@router.put("/{computer_id}/ssh/runtime", response_model=ComputerResponse)
+async def set_ssh_runtime(
+    computer_id: str, request: ComputerRuntimeChoice, principal: ComputerWritePrincipal
+):
+    """Change the next start's recipe only while no workspace is running."""
+    if not principal.unlimited:
+        raise HTTPException(status_code=403, detail="Change the runtime in the app.")
+    computer = await owned_computer(computer_id, principal.user_id)
+    try:
+        updated = await save_runtime_choice(computer, user_id=principal.user_id, choice=request)
+    except RuntimeSettingsConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _counted_response(updated)
+
+
+@router.post("/{computer_id}/ssh/runtime/upgrade", response_model=ComputerActionResponse, status_code=202)
+async def upgrade_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
+    """Only the owner can explicitly restart all workspaces on Full."""
+    if not principal.unlimited:
+        raise HTTPException(status_code=403, detail="Change the runtime in the app.")
+    async with _computer_action_errors("upgrade", computer_id):
+        computer = await owned_computer(computer_id, principal.user_id)
+        info = ssh_info(computer)
+        if not info or info.runtime_profile != "minimal":
+            raise HTTPException(status_code=409, detail="Minimal runtime required.")
+        start = _RepairStart(computer_id)
+        with _repair_refusals(), computer_cause("repair"):
+            await _computer_manager().upgrade_ssh_runtime(computer, start=start)
+        return await start.accepted("Full runtime requested")
+
+
 @router.patch("/{computer_id}", response_model=ComputerResponse)
 async def rename_computer(
     computer_id: str,
@@ -1040,6 +1073,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
         error: str | None = None,
         stage: str | None = None,
         start_failure: dict | None = None,
+        runtime_progress: dict | None = None,
     ) -> str:
         return sse_status_event(
             {"computer_id": computer_id},
@@ -1048,6 +1082,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
             error,
             stage,
             start_failure,
+            runtime_progress,
         )
 
     async def _read_status() -> str | None:

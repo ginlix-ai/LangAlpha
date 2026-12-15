@@ -17,7 +17,11 @@ from harness.core.sandbox.providers import (
     builds_computers,
     provider_class,
 )
-from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import (
+    SandboxGoneError,
+    SandboxTransientError,
+    runtime_progress,
+)
 from harness.core.session import Session, SessionManager
 
 
@@ -1413,13 +1417,23 @@ class MachineLifecycleMixin:
         try:
             if on_start_claimed is not None:
                 on_start_claimed()
-            async with self._computer_start_heartbeat(computer_id, start_claim):
-                return await self._build_machine_session(
-                    computer,
-                    user_id=user_id,
-                    on_state_observed=on_state_observed,
-                    start_claim=start_claim,
+
+            async def report(progress: Mapping[str, object]) -> None:
+                await publish_computer_status_change(
+                    computer_id, ComputerStatus.STARTING, extra={"runtime_progress": progress}
                 )
+
+            async with self._computer_start_heartbeat(computer_id, start_claim):
+                token = runtime_progress.set(report)
+                try:
+                    return await self._build_machine_session(
+                        computer,
+                        user_id=user_id,
+                        on_state_observed=on_state_observed,
+                        start_claim=start_claim,
+                    )
+                finally:
+                    runtime_progress.reset(token)
         except (Exception, asyncio.CancelledError) as e:
             # CancelledError is a BaseException: a client dropping mid
             # provision would otherwise leave the machine at 'starting'

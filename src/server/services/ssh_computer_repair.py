@@ -22,6 +22,7 @@ from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolder
 from src.config.product import get_product
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
+from src.config.ssh_release import profiles_available
 from src.server.models.computer import (
     CLAIMABLE_FOR_START,
     ComputerStatus,
@@ -467,6 +468,18 @@ async def plan_reconnect(
             "was on. Move the computer there to go on; workspace files come "
             "back from their backup.",
         )
+    linux = (found.os or config.get("os")) == "Linux"
+    profile = config.get("runtime_profile", "full") if linux else "full"
+    reuse = bool(
+        same and linux and machine.username == config.get("username")
+        and config.get("reuse_dependencies")
+    )
+    if (profile == "minimal" or reuse) and not profiles_available("Linux", found.arch):
+        raise SSHConnectError(
+            "unsupported",
+            "This machine cannot use the selected Python environment. "
+            "Choose Full without reuse on the stopped computer or reconnect to a machine with a matching release.",
+        )
     return ReconnectPlan(
         provider_config=provider_config_for(
             config.get("key_owner") or user_id,
@@ -477,6 +490,8 @@ async def plan_reconnect(
             tunnel_id=machine.tunnel_id,
             helper=found.helper,
             os=found.os or config.get("os") or "",
+            runtime_profile=profile,
+            reuse_dependencies=reuse,
         ),
         tunnel_id=machine.tunnel_id,
         take_over=owner,

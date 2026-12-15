@@ -104,3 +104,36 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: helper/langalpha-helper
+
+  linux-release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools
+          target="$(uname -m)-unknown-linux-musl"
+          cd helper
+          rustup toolchain install
+          rustup target add "$target"
+          cargo build --locked --release --target "$target"
+          cp "target/$target/release/langalpha-helper" ../langalpha-helper
+      - run: |
+          helper/scripts/linux-sftp.sh dist/sftp
+          uv run --locked python scripts/linux_release.py --export "$(uname -m)"
+          python3 scripts/linux_release.py --helper langalpha-helper
+          helper/scripts/linux-smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-helper-${{ matrix.runner }}
+          path: dist/linux/
+          compression-level: 0
+          if-no-files-found: error
