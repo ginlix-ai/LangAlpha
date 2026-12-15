@@ -11,6 +11,7 @@ import contextlib
 import functools
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
@@ -1711,10 +1712,14 @@ async def test_computer_events_forwards_a_failed_start_with_its_reason(
 
 
 @pytest.mark.asyncio
-async def test_computer_events_forwards_the_archived_refinement(
-    client, sample_computer_dict
+@pytest.mark.parametrize("hint", [
+    {"sandbox_state": "archived"},
+    {"runtime_progress": {"phase": "downloading", "downloaded": 3, "total": 10, "reused": 2}},
+])
+async def test_computer_events_forwards_start_hints(
+    client, sample_computer_dict, hint
 ):
-    """A slow-restore hint is emitted without a DB re-read and carries the
+    """A start hint is emitted without a DB re-read and carries the
     payload's own status, the same contract the workspace stream has."""
     from contextlib import asynccontextmanager
 
@@ -1731,7 +1736,7 @@ async def test_computer_events_forwards_the_archived_refinement(
                 {
                     "computer_id": computer_id,
                     "status": "starting",
-                    "sandbox_state": "archived",
+                    **hint,
                 },
                 {"computer_id": computer_id, "status": "running"},
             ]
@@ -1760,7 +1765,7 @@ async def test_computer_events_forwards_the_archived_refinement(
     assert events[1][1] == {
         "computer_id": COMPUTER_ID,
         "status": "starting",
-        "sandbox_state": "archived",
+        **hint,
     }
     assert events[2][1] == {"computer_id": COMPUTER_ID, "status": "running"}
 
@@ -4071,3 +4076,89 @@ async def test_a_computer_token_cannot_create_a_computer():
     assert resp.status_code == 403
     assert "add or pair a computer" in resp.json()["detail"]["message"]
     config.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, saved, code", [
+    ("running", False, 409), ("stopped", False, 409), ("stopped", True, 200)
+])
+async def test_ssh_runtime_change(client, computer, status, saved, code):
+    previous = {"host": "machine", "username": "me", "os": "Linux"}
+    row = {**computer, "computer_id": UUID(COMPUTER_ID), "kind": "ssh", "status": status, "provider_config": previous}
+    choice = {"runtime_profile": "minimal", "reuse_dependencies": True}
+    updated = {**row, "provider_config": {**previous, **choice}}
+    with (
+        patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.services.ssh_runtime_settings.update_ssh_runtime", AsyncMock(return_value=updated if saved else None)) as write,
+        patch("src.server.app.computers.count_live_workspaces_by_computer", AsyncMock(return_value={})),
+    ):
+        resp = await client.put(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime", json=choice)
+    assert resp.status_code == code
+    if status == "running":
+        write.assert_not_awaited()
+    else:
+        write.assert_awaited_once_with(COMPUTER_ID, user_id=USER, expected=previous, choice=choice)
+    if saved:
+        assert resp.json()["ssh"]["runtime_profile"] == "minimal"
+        assert resp.json()["ssh"]["reuse_dependencies"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy", [False, True])
+async def test_upgrade_minimal_runtime(client, computer, busy):
+    from contextlib import asynccontextmanager
+    from src.server.services.computer_manager._repair import ComputerRepairMixin
+    from src.server.services.computer_manager._lifecycle import ComputerHasWork
+
+    previous = {"host": "machine", "username": "me", "os": "Linux",
+                "runtime_profile": "minimal", "reuse_dependencies": True}
+    row = {**computer, "kind": "ssh", "status": "running", "provider_config": previous}
+    stopped = {**row, "status": "stopped"}
+
+    @asynccontextmanager
+    async def lock(_):
+        yield True
+
+    manager = ComputerRepairMixin()
+    manager._machine_decision_lock = lock
+    manager.stop_computer = AsyncMock(side_effect=ComputerHasWork("busy") if busy else None)
+    manager.retire_computer_session_if_present = AsyncMock()
+    with (
+        patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager._repair.get_computer", AsyncMock(side_effect=[row, stopped])),
+        patch("src.server.services.computer_manager._repair.update_ssh_runtime", AsyncMock(return_value=stopped)) as write,
+        patch("src.server.app.computers._schedule_claimed_start", AsyncMock(return_value="starting")) as start,
+    ):
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/upgrade")
+    if busy:
+        assert resp.status_code == 409
+        write.assert_not_awaited()
+        start.assert_not_awaited()
+    else:
+        assert resp.status_code == 202 and resp.json()["status"] == "starting"
+        write.assert_awaited_once_with(COMPUTER_ID, user_id=USER, expected=previous,
+                                      choice={"runtime_profile": "full"}, decision_locked=True)
+        start.assert_awaited_once_with(COMPUTER_ID)
+
+
+@pytest.mark.asyncio
+async def test_upgrade_preserves_start_failure_when_rollback_fails(computer):
+    from contextlib import nullcontext
+    from src.server.services.computer_manager import _repair
+
+    manager = _repair.ComputerRepairMixin()
+    manager._machine_decision_lock = lambda _: nullcontext(True)
+    manager._repair_row = AsyncMock(return_value={"provider_config": {"runtime_profile": "minimal"}})
+    manager._forget_machine_handles = AsyncMock()
+    start = AsyncMock(side_effect=RuntimeError("start failed"))
+    with (
+        patch.object(_repair, "update_ssh_runtime", AsyncMock(side_effect=[
+            {"provider_config": {"runtime_profile": "full"}}, RuntimeError("rollback failed")
+        ])) as write,
+        pytest.raises(RuntimeError, match="start failed"),
+    ):
+        await manager.upgrade_ssh_runtime(computer, start=start)
+    assert write.await_count == 2

@@ -23,8 +23,8 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'packs/finance/locales/marketView/zh-CN.json': [1, '"LangAlpha Data", a data source\'s own name'],
   'locales/setup/en-US.json': [2, '"LangAlpha.ai", the hosted service by its address'],
   'locales/setup/zh-CN.json': [2, '"LangAlpha.ai", the hosted service by its address'],
-  'locales/en-US.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
-  'locales/zh-CN.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/en-US.json': [5, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/zh-CN.json': [5, '"~/.langalpha", the runtime\'s folder on a computer'],
 };
 
 /**

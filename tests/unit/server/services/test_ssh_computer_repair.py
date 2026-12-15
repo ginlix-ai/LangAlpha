@@ -377,6 +377,21 @@ def _target(**overrides):
 
 
 @pytest.mark.asyncio
+async def test_reconnect_checks_minimal_on_the_destination(machine, monkeypatch):
+    row = _computer()
+    row["provider_config"].update(os="Linux", runtime_profile="minimal")
+    machine.probe.return_value = _found(os="Linux", arch="aarch64", knows_computer=True)
+    available = MagicMock(return_value=False)
+    monkeypatch.setattr(repair, "profiles_available", available)
+    with pytest.raises(SSHConnectError, match="matching release"):
+        await repair.plan_reconnect(row, _target(), settings=SETTINGS)
+    available.assert_called_once_with("Linux", "aarch64")
+    available.return_value = True
+    plan = await repair.plan_reconnect(row, _target(), settings=SETTINGS)
+    assert plan.provider_config["runtime_profile"] == "minimal"
+
+
+@pytest.mark.asyncio
 async def test_a_reconnect_points_the_computer_at_the_new_pairing(machine):
     plan = await repair.plan_reconnect(_computer(), _target(), settings=SETTINGS)
 

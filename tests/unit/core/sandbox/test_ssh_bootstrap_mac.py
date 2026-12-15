@@ -20,7 +20,8 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
     and retries a Time Machine exclusion tmutil refused."""
     home = tmp_path / "home"
     runtime = home / bootstrap.RUNTIMES / "r1"
-    runtime.mkdir(parents=True)
+    (runtime / "venv/bin").mkdir(parents=True)
+    (runtime / "venv/bin/python").symlink_to("/bin/sh")
     (runtime / bootstrap.STAMP_FILE).write_text(recipe_hash())
     (home / bootstrap.COMPUTERS / "c1").mkdir(parents=True)
     (home / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD).write_text("r1\n")
@@ -50,7 +51,8 @@ def test_a_current_install_on_a_mac_is_still_kept_out_of_backups(tmp_path):
     assert not (base / ".tm-excluded").exists()
     assert check() == "current\n"
     assert (base / ".tm-excluded").exists()
-    check()
+    (runtime / "venv/bin/python").unlink()
+    assert check() == "stale\n"
     assert (tmp_path / "excluded").read_text() == f"addexclusion {base}\n"
 
 

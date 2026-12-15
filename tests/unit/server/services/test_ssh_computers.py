@@ -1066,3 +1066,34 @@ async def test_any_other_refused_key_stays_auth_failed(monkeypatch, server_versi
 
     assert caught.value.code == "auth_failed"
     assert str(caught.value) == "refused"
+
+
+@pytest.mark.asyncio
+async def test_linux_profile_requires_a_release_and_survives_create(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
+    from src.server.models.computer import ComputerSSHSpec
+    from src.server.services import ssh_computers
+
+    found = SSHProbe(
+        host_key=_KEY, fingerprint="SHA256:x", os="Linux", arch="x86_64",
+        distro="Ubuntu", home="/home/dev", shell="/bin/bash", is_root=False,
+        has_sudo=False, disk_free_bytes=None, supported=True, root_dir="/home/dev/la",
+    )
+    _plan_create_against(monkeypatch, computers=[], probe=AsyncMock(return_value=found))
+    spec = ComputerSSHSpec(
+        host="203.0.113.10", username="dev", host_key=_KEY, root_dir=found.root_dir,
+    )
+    monkeypatch.delenv("SSH_RELEASE_DIR", raising=False)
+    assert spec.runtime_profile == "full" and not spec.reuse_dependencies
+    plan = await ssh_computers.plan_create("user-1", spec, settings=SSHConfig())
+    assert "runtime_profile" not in plan.provider_config
+    choice = spec.model_copy(update={"runtime_profile": "minimal", "reuse_dependencies": True})
+    with pytest.raises(SSHConnectError, match="unavailable"):
+        await ssh_computers.plan_create("user-1", choice, settings=SSHConfig())
+    monkeypatch.setattr(ssh_computers, "profiles_available", lambda os, arch: True)
+    plan = await ssh_computers.plan_create("user-1", choice, settings=SSHConfig())
+    assert plan.provider_config["runtime_profile"] == "minimal"
+    assert plan.provider_config["reuse_dependencies"] is True

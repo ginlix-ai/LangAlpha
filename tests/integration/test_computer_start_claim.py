@@ -19,6 +19,7 @@ from src.server.database.computer import (
     try_bind_computer_provider_ref,
     try_claim_computer_for_start,
     update_computer_status,
+    update_ssh_runtime,
 )
 from src.server.database.workspace import (
     create_workspace_on_computer,
@@ -299,3 +300,36 @@ async def test_a_reaped_start_cannot_write_the_reclaimed_tier(seed_user, test_db
         computer_id, "standard", start_claim=second
     )
     assert (await get_computer(computer_id))["resource_tier"] == "standard"
+
+
+@pytest.mark.parametrize("outcome", ["running", "stopped"])
+async def test_only_the_owning_start_settles_an_upgrade(seed_user, test_db_pool, outcome):
+    from uuid import uuid4
+
+    user_id = seed_user["user_id"]
+    previous = {"runtime_profile": "minimal", "reuse_dependencies": True}
+    row = await create_computer(
+        user_id, kind="ssh", name=f"Upgrade {outcome}", provider_config=previous
+    )
+    computer_id = str(row["computer_id"])
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='stopped', provider_ref='old-sandbox'"
+            " WHERE computer_id=%s",
+            (computer_id,),
+        )
+    assert await update_ssh_runtime(
+        computer_id, user_id=user_id, expected=previous,
+        choice={"runtime_profile": "full"}, decision_locked=True,
+    )
+    claim = await try_claim_computer_for_start(computer_id)
+    assert not await update_computer_status(computer_id, "stopped", start_claim=str(uuid4()))
+    assert (await get_computer(computer_id))["provider_config"]["runtime_profile"] == "full"
+    assert await update_computer_status(computer_id, outcome, start_claim=claim["start_claim_id"])
+    if outcome == "running":
+        assert await update_computer_status(computer_id, "stopped")
+    settled = await get_computer(computer_id)
+    assert "ssh_runtime_before_upgrade" not in settled["config"]
+    assert settled["provider_config"] == {
+        **previous, "runtime_profile": "full" if outcome == "running" else "minimal",
+    }

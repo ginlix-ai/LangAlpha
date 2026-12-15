@@ -122,6 +122,8 @@ NO_USER_CREDENTIAL = {
     ("POST", "/api/v1/setup/complete"),
     # A machine's side of pairing; only the owner's gated route adds it.
     ("GET", "/api/v1/computers/ssh/pairings/{token}/script"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper/download"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),

@@ -13,11 +13,10 @@ import pytest
 from harness.core.sandbox._shared import EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES
 from harness.core.sandbox.jobs import runner as jobs
 from tests.unit.harness.agent.job_fakes import outcome
-from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
-    _launch_env,
-    runtime,
-    sandbox,
-)
+from tests.unit.harness.core.sandbox.test_turn_cwd import _launch_env, runtime, sandbox
+
+# Re-export the shared fixtures for pytest.
+__all__ = ["runtime", "sandbox"]
 
 
 def _tb(name: str) -> str:
@@ -73,3 +72,15 @@ async def test_a_code_job_names_its_exception_file_in_its_state_directory(sandbo
     earlier = PREVIOUS_ENV_NAMES[EXCEPTION_FILE_ENV]
     assert re.search(r"/\.system/jobs/bg-[0-9a-f]{12}/raised$", env[earlier])
     assert EXCEPTION_FILE_ENV not in env
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raised", [None, "pandas", "cv2", "pyarrow"])
+async def test_minimal_offers_full_only_for_recorded_import(sandbox, raised):
+    sandbox.runtime.full_only_imports = frozenset({"pandas", "cv2", "pyarrow"})
+    failed = dataclasses.replace(outcome(exit_code=1, output=_tb("pandas")), raised=raised)
+    sandbox._install_package = AsyncMock()
+    with patch.object(jobs, "run_job", new=AsyncMock(return_value=failed)):
+        result = await sandbox.start_code_job("import pandas", wait_s=60)
+    sandbox._install_package.assert_not_awaited()
+    assert result.full_import == raised

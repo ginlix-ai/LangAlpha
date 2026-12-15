@@ -15,6 +15,8 @@ export async function computersApi() {
     getWorkspaces: vi.fn(),
     getComputerStorage: vi.fn(),
     createComputer: vi.fn(),
+    setComputerRuntime: vi.fn(),
+    upgradeComputerRuntime: vi.fn(),
     renameComputer: vi.fn(),
     startComputer: vi.fn(),
     stopComputer: vi.fn(),

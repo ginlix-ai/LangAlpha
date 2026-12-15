@@ -344,6 +344,19 @@ class TestExecuteCodeTool:
         return _Backend()
 
     @pytest.mark.asyncio
+    async def test_full_upgrade_artifact_names_the_machine_that_ran_the_code(self, redis):
+        from dataclasses import replace
+        from harness.agent.tools.code_execution import create_execute_code_tool
+
+        failed = replace(outcome(exit_code=1), full_import="pandas")
+        tool = create_execute_code_tool(
+            self._backend(redis, [], failed), None,
+            session=SimpleNamespace(computer_id="comp-1", resource_tier="standard"),
+        )
+        reply = await tool.ainvoke(tool_call(tool.name, code="import pandas"))
+        assert reply.artifact["runtime_upgrade"] == {"computer_id": "comp-1", "module": "pandas"}
+
+    @pytest.mark.asyncio
     async def test_a_session_bound_run_holds_a_slot_for_its_machine(self, redis):
         from harness.agent.tools.code_execution import create_execute_code_tool
 
