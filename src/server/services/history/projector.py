@@ -32,7 +32,6 @@ from harness.agent.middleware.compaction.utils import (
     parse_summary_message,
 )
 from harness.agent.middleware.compaction.usage_event import token_usage_fields
-from harness.agent.middleware.plan_close_out import is_close_out_reply
 from harness.agent.middleware.tool.argument_parsing import parse_tool_args
 from harness.agent.tools.computer_reach import ran_elsewhere
 from harness.agent.tools.plan import (
@@ -43,10 +42,9 @@ from harness.agent.tools.plan import (
 )
 from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
-from src.llms.content_utils import extract_content_with_type
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
-from src.server.utils.text_phase import agreed_phase, block_phase
+from src.server.utils.assistant_content import visible_ai_content
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta
@@ -315,11 +313,7 @@ def _project_ai_message(
     # A compaction before this call: live, its signal fires before the call
     # streams, so the notice sits between the calls it fell between.
     events.extend(_stamped_summary(message, agent))
-    text, reasoning, phase = split_content_blocks(message.content)
-    if is_close_out_reply(message):
-        # Live the plan's close-out is never streamed, and its reasoning is
-        # kept only for the provider: its plan calls alone are shown.
-        text = reasoning = None
+    text, reasoning, phase = visible_ai_content(message)
     tool_calls = _filter_tool_calls(message.tool_calls or [])
 
     if reasoning:
@@ -500,44 +494,6 @@ def todo_plan_payload(todos: Any) -> dict[str, Any] | None:
         if isinstance(t, dict)
     ]
     return plan_payload(settled(steps)) if steps else None
-
-
-def split_content_blocks(content: Any) -> tuple[str | None, str | None, str | None]:
-    """Split final-message content into (text, reasoning, phase) parts.
-
-    Unlike ``extract_content_with_type`` on a whole list (which merges every
-    block into one string), replay needs reasoning and text separated so they
-    render in their own channels. The joined text carries a ``phase`` only
-    when every text block agrees on one, since the join collapses them.
-    """
-    if content is None:
-        return None, None, None
-    if isinstance(content, str):
-        return (content or None), None, None
-    blocks = content if isinstance(content, list) else [content]
-    texts: list[str] = []
-    reasonings: list[str] = []
-    phases: list[str | None] = []
-    for block in blocks:
-        if isinstance(block, str):
-            if block:
-                texts.append(block)
-                phases.append(None)
-            continue
-        extracted, content_type = extract_content_with_type(block)
-        if not extracted:
-            continue
-        if content_type == "reasoning":
-            reasonings.append(extracted)
-        else:
-            texts.append(extracted)
-            phases.append(block_phase(block))
-    phase = agreed_phase(phases)
-    return (
-        ("".join(texts) or None),
-        ("\n\n".join(reasonings) or None),
-        phase,
-    )
 
 
 def _filter_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:

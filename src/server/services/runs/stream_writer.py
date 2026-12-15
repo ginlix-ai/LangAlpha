@@ -10,6 +10,7 @@ import json
 import logging
 from typing import Any, Dict, Optional, Sequence
 
+from src.server.services.answer_model import ReplyModel
 from src.server.services.thread_status import UNREAD
 from src.utils.cache.redis_cache import get_cache_client
 from src.utils.cache.stream_append import (
@@ -182,6 +183,7 @@ async def append_run_end_event(
     next_summary: Optional[Dict[str, Any]] | object = UNREAD,
     images: Optional[Dict[str, str]] = None,
     posted_nothing: Optional[bool] = None,
+    reply_model: ReplyModel | None | object = UNREAD,
     closing_frames: Sequence[str] = (),
     stopped_by: Optional[str] = None,
     redis_event_ttl: int,
@@ -272,6 +274,8 @@ async def append_run_end_event(
         # live view swaps them in, as a reload of the turn would show it.
         if images:
             frame_data["images"] = images
+        if reply_model is not UNREAD:
+            frame_data["reply_model"] = reply_model
         # Whether the chat draws nothing of the run, said either way as a
         # replay's ``user_message`` says it, so the view it ended in draws
         # what a reload will.

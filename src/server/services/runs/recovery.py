@@ -33,6 +33,7 @@ from src.server.database.runs import credit_ledger
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs import lifecycle as tl_db
+from src.server.services.answer_model import ReplyModel, reply_model_fields
 from src.server.services.runs import fence_presence
 
 logger = logging.getLogger(__name__)
@@ -505,9 +506,9 @@ class RecoveryScanner:
         status, interrupt_reason, errors, newest, stamped = (
             await self._classify(run, run_id, thread_id)
         )
-        (record, quality), images = await asyncio.gather(
+        (record, quality), (images, model) = await asyncio.gather(
             self._salvage(thread_id, run_id, status),
-            self._salvage_images(thread_id, run_id),
+            self._salvage_reply(thread_id, run_id),
         )
 
         from src.server.services.runs.coordinator import RunCoordinator, RunOutcome
@@ -526,6 +527,7 @@ class RecoveryScanner:
                 metadata={
                     "recovery": "scanner",
                     "recovery_quality": quality,
+                    **({"reply_model": model} if model else {}),
                     **stamped,
                 },
                 errors=errors,
@@ -649,11 +651,10 @@ class RecoveryScanner:
 
     # --------------------------------------------------------------- salvage
 
-    async def _salvage_images(self, thread_id: str, run_id: str) -> Dict[str, str]:
-        """Where the images the dead run's saved messages name were captured,
-        which its row holds for the run_end and a replay: no finalize of its
-        own gathered them. None on a failed read, which leaves the live view
-        the file as it is now."""
+    async def _salvage_reply(
+        self, thread_id: str, run_id: str
+    ) -> tuple[dict[str, str], ReplyModel | None]:
+        """Recover the reply's images and writer from the same committed steps."""
         from harness.agent.middleware.image_capture import recorded_images
         from src.server.services.history.reader import CheckpointHistoryReader
 
@@ -661,16 +662,19 @@ class RecoveryScanner:
             turn = await CheckpointHistoryReader.get_instance().aget_run_turn(
                 thread_id, run_id
             )
+            if not turn:
+                return {}, None
+            images = {
+                path: url
+                for message in turn.messages
+                for path, url in recorded_images(message).items()
+            }
+            return images, reply_model_fields(None, turn.messages).get("reply_model")
         except Exception:
             logger.warning(
-                f"[RecoveryScanner] images of run {run_id} unreadable", exc_info=True
+                f"[RecoveryScanner] reply of run {run_id} unreadable", exc_info=True
             )
-            return {}
-        return {
-            path: url
-            for message in (turn.messages if turn else ())
-            for path, url in recorded_images(message).items()
-        }
+            return {}, None
 
     async def _salvage(
         self, thread_id: str, run_id: str, status: str

@@ -13,7 +13,8 @@ from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Set, Tupl
 
 import json_repair
 
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, RemoveMessage, ToolMessage
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Overwrite
 
 from harness.agent.middleware.image_capture import (
@@ -38,6 +39,7 @@ from src.server.contracts.conversation_messages import marks_post
 from src.server.contracts.status import classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
+from src.server.services.answer_model import AnswerModel
 from src.server.services.runs.credit_usage import build_credit_usage_data
 from src.server.services.runs.reasoning_facts import ReasoningDurations
 from src.server.services.runs.stream_errors import (
@@ -262,6 +264,7 @@ class RunSSEProducer:
         self.thread_id = thread_id
         self.run_id = run_id
         self.announced = dict(announced or {})
+        self.answer_model = AnswerModel()
         # How a wake turn ended quietly, for the finalize to record; reset
         # if the main agent speaks again after it.
         self.quiet: Optional[QuietMark] = None
@@ -815,7 +818,7 @@ class RunSSEProducer:
                 if stream_mode == "updates":
                     if not agent_from_stream and isinstance(event_data, dict):
                         self._reasoning.node_updated(event_data)
-                        self._note_saved_images(event_data)
+                        self._note_saved_messages(event_data)
                     continue
 
                 # Process message chunks (stream_mode="messages")
@@ -876,6 +879,7 @@ class RunSSEProducer:
                     agent_name,
                     message_metadata,
                     is_compaction=is_compaction_chunk,
+                    main_lane=not agent_from_stream,
                 ):
                     yield event
 
@@ -1196,6 +1200,7 @@ class RunSSEProducer:
         message_metadata: dict[str, Any] | None = None,
         *,
         is_compaction: bool = False,
+        main_lane: bool = True,
     ) -> AsyncGenerator[StreamFrame, None]:
         """Process a single message chunk and yield its built frames.
 
@@ -1633,6 +1638,10 @@ class RunSSEProducer:
         # Handle different message types
         if isinstance(message_chunk, ToolMessage):
             event_stream_message.update(tool_result_fields(message_chunk))
+            if main_lane and not is_compaction and marks_post(message_chunk.artifact):
+                # A successful send is visible before the tools step commits.
+                self.answer_model.observe(message_chunk)
+                event_stream_message["reply_model"] = self.answer_model.reply
 
             # Emit task artifact as a dedicated artifact SSE event
             task_artifact = message_chunk.additional_kwargs.get("task_artifact")
@@ -1694,6 +1703,14 @@ class RunSSEProducer:
                 if has_content:
                     if is_chunk and event_stream_message.get("content"):
                         self._streamed_content_ids.add(message_id)
+                    if (
+                        main_lane and not is_compaction
+                        and event_stream_message.get("content_type") == "text"
+                        and event_stream_message["content"].strip()
+                    ):
+                        event_stream_message.update(
+                            self.answer_model.streamed_prose(message_chunk, message_metadata or {})
+                        )
                     yield self._build_sse_event(chunk_event_type, event_stream_message)
 
     def _filter_tool_calls(self, tool_calls: list) -> list:
@@ -1750,7 +1767,7 @@ class RunSSEProducer:
                     self._reasoning.closed(message_id, data["elapsed_ms"])
         return self._build_sse_event(event_type, data)
 
-    def _note_saved_images(self, update: dict) -> None:
+    def _note_saved_messages(self, update: dict) -> None:
         for output in update.values():
             if not isinstance(output, dict):
                 continue
@@ -1759,7 +1776,14 @@ class RunSSEProducer:
                 continue  # the window trim, restating earlier turns' messages
             if not isinstance(messages, (list, tuple)):
                 messages = [messages]
+            # Claude Code repairs an unanswered tool call by rewriting the
+            # history. Its images still count, but its writers belong to prior turns.
+            restating = False
             for message in messages:
+                if isinstance(message, RemoveMessage) and message.id == REMOVE_ALL_MESSAGES:
+                    restating = True
+                if not restating:
+                    self.answer_model.observe(message)
                 if isinstance(message, AIMessage) and message.id:
                     captured = recorded_images(message)
                     self._saved_images[message.id] = {

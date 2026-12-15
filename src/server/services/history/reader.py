@@ -325,18 +325,18 @@ class CheckpointHistoryReader:
         Found by the run, not the thread's tip, which a later turn may have
         moved past it or compacted.
         """
-        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
-        newest = [
-            tup
-            async for tup in self._checkpointer.alist(
-                config, filter={"run_id": run_id}, limit=1
-            )
-        ]
-        if not newest:
+        checkpoint = await self._run_tail_id(thread_id, run_id)
+        if checkpoint is None:
             return None
-        return await self._aget_state_at(
-            thread_id, newest[0].config["configurable"]["checkpoint_id"]
-        )
+        return await self._aget_state_at(thread_id, checkpoint)
+
+    async def _run_tail_id(self, thread_id: str, run_id: str) -> str | None:
+        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        async for step in self._checkpointer.alist(
+            config, filter={"run_id": run_id}, limit=1
+        ):
+            return step.config["configurable"]["checkpoint_id"]
+        return None
 
     async def aget_task_history(
         self, thread_id: str, task_id: str
@@ -400,11 +400,21 @@ class CheckpointHistoryReader:
 
         Found by its run rather than taken as the newest, since a later turn
         may have started by the time it is asked for: only its own boundary
-        and its end are materialized. A resume anchor names no run, so only
-        the turn the run opened can match.
+        and its end are materialized. A resume starts on the interrupted
+        run's checkpoint, so match the resume by the last step it saved.
         """
         anchors, _ = await self.aget_turn_anchors(thread_id)
         anchor = next((a for a in reversed(anchors) if a.run_id == run_id), None)
+        if anchor is None and any(a.is_resume for a in anchors):
+            tail = await self._run_tail_id(thread_id, run_id)
+            if tail:
+                anchor = next(
+                    (
+                        a for a in anchors
+                        if a.is_resume and a.tail_checkpoint_id == tail and a.input_checkpoint_id != tail
+                    ),
+                    None,
+                )
         if anchor is None:
             return None
         (turn,) = await self.aget_turn_slices(thread_id, [anchor])

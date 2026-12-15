@@ -85,7 +85,7 @@ def project_turn(
     response_id = str(response.get("conversation_response_id")) if response else None
 
     segment = [
-        items._user_message_item(thread_id, q, response)
+        items._user_message_item(thread_id, q, response, messages=turn.messages)
         for q in inputs.queries_by_turn.get(turn_index, [])
     ]
 

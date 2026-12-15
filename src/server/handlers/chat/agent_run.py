@@ -519,6 +519,11 @@ async def astream_agent_workflow(
             feedback_action = None
             query_content = user_input
             effective_model = config.llm.name if config and config.llm else None
+            effective_effort = (
+                run_effort(getattr(config, "llm_client", None), effective_model)
+                if effective_model
+                else None
+            )
             # Off the resolved credential, not off ``is_byok``: that flag answers
             # which ladder to try, and an automation with only an OAuth token
             # passes it false while still paying its own vendor bill.
@@ -665,6 +670,7 @@ async def astream_agent_workflow(
                     # Per attempt, since a retry or an automation's turn may
                     # run another model than the turn's query row recorded.
                     **({"llm_model": effective_model} if effective_model else {}),
+                    **({"reasoning_effort": effective_effort} if effective_effort else {}),
                     **firing,
                     # The bot whose own conversation this is, for the
                     # after-turn work only such a thread has.
@@ -1110,12 +1116,7 @@ async def astream_agent_workflow(
             announced={
                 **announced(query_metadata),
                 **identity.announced(user_profile),
-                **_announced_model(
-                    effective_model,
-                    run_effort(getattr(config, "llm_client", None), effective_model)
-                    if effective_model
-                    else None,
-                ),
+                **_announced_model(effective_model, effective_effort),
                 # What `la` shows the thread by in the hints it prints.
                 **({"handle": prior_thread.handle} if prior_thread.handle else {}),
             },
