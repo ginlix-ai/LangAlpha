@@ -129,6 +129,7 @@ interface ClientState {
   vaultGeneration: string | null | undefined;
   /** An automation joined or left a thread's line since the last flush. */
   pendingAutomations: boolean;
+  pendingBotConversations: boolean;
   /** A turn ended in a shared workspace since the last flush: the shared
    *  list says per workspace whether one is unread, so it is read again. */
   pendingSharedUnread: boolean;
@@ -156,6 +157,7 @@ const client: ClientState =
     pendingFullInvalidate: false,
     vaultGeneration: undefined,
     pendingAutomations: false,
+    pendingBotConversations: false,
     pendingSharedUnread: false,
     invalidateTimer: null,
     unsubscribeCache: null,
@@ -198,6 +200,29 @@ function refetchCacheOnlyLists(qc: QueryClient, queryKey: readonly unknown[]): v
   }
 }
 
+function refreshBotConversation(threadId: string): void {
+  const qc = getLifecycleQueryClient();
+  if (!qc) return;
+  const read = () => qc.getQueryData(queryKeys.threads.botConversations());
+  const hasConversation = () => threadRowsOf(read()).some((row) => row.thread_id === threadId);
+  if (hasConversation()) {
+    client.pendingBotConversations = true;
+    return;
+  }
+
+  // A pending list read may introduce a new bot even when older rows are cached.
+  // Wait for it to identify the thread before scheduling a fresh read.
+  const pending = qc.getQueryCache().find({ queryKey: queryKeys.bots.list(), exact: true });
+  const generation = client.generation;
+  if (pending?.state.fetchStatus === 'fetching') {
+    void pending.promise?.then(() => {
+      if (client.generation !== generation || !hasConversation()) return;
+      client.pendingBotConversations = true;
+      scheduleInvalidate();
+    }, () => { /* A failed read installed no stale conversation. */ });
+  }
+}
+
 /** Debounced list invalidation: a settle burst (parallel dispatched runs)
  * coalesces into one refetch per touched workspace + the recent lists. */
 function scheduleInvalidate(workspaceId?: string | null): void {
@@ -209,6 +234,12 @@ function scheduleInvalidate(workspaceId?: string | null): void {
     if (!qc) return;
     const full = client.pendingFullInvalidate;
     client.pendingFullInvalidate = false;
+    // Only the bots list refills the conversation rows (model, turn count
+    // and dates). Invalidating the cache-only thread rows cannot refresh them.
+    if (full || client.pendingBotConversations) {
+      client.pendingBotConversations = false;
+      void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
+    }
     const automations = client.pendingAutomations;
     client.pendingAutomations = false;
     if (client.pendingSharedUnread) {
@@ -368,6 +399,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     case 'run_started':
     case 'run_settled': {
       applyFeedEvent(raw as Parameters<typeof applyFeedEvent>[0]);
+      if (evt.thread_id) refreshBotConversation(evt.thread_id);
       scheduleInvalidate(evt.workspace_id);
       // Settled while the user is looking at the thread: stamp seen so the
       // dot never appears for a watched finish.
@@ -750,6 +782,7 @@ export function stopThreadLifecycleFeed(): void {
   client.resyncOnSnapshot = false;
   client.vaultGeneration = undefined;
   client.pendingFullInvalidate = false;
+  client.pendingBotConversations = false;
   client.pendingSharedUnread = false;
   client.backoffMs = BACKOFF_START_MS;
 }

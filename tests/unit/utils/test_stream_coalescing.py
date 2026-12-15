@@ -237,3 +237,13 @@ def test_discard_drops_the_hold() -> None:
     coalescer.offer(_text("gone"))
     coalescer.discard()
     assert coalescer.drain() == []
+
+
+def test_new_reply_writer_stays_on_the_text_it_wrote() -> None:
+    writer = {"id": "fallback", "effort": "low"}
+    out = _feed(
+        DeltaCoalescer(clock=_Clock()),
+        [_text(" "), _text("new", reply_model=writer), _text(" text")],
+    )
+    assert [f.data["content"] for f in out] == [" ", "new text"]
+    assert out[-1].data["reply_model"] == writer

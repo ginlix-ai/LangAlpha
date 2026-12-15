@@ -76,6 +76,51 @@ describe('BotsSection', () => {
     expect(screen.queryByTestId('bot-row')).toBeNull();
   });
 
+  it.each(['hover', 'focus'])('shows the last run on %s even with a new selection', async (trigger) => {
+    const client = botsClient({ bots: [makeBot()] });
+    client.setQueryData(queryKeys.threads.botConversations(), { threads: [{
+      thread_id: 't-bot', llm_model: 'other', reasoning_effort: 'low',
+      latest_run_model: 'claude-sonnet-4-6',
+    }] });
+    client.setQueryData(queryKeys.models.all, {
+      model_metadata: { 'claude-sonnet-4-6': { display_name: 'Claude Sonnet 4.6', provider: 'anthropic' } },
+    });
+    renderSection(client);
+    const row = screen.getByTestId('bot-row');
+    if (trigger === 'hover') await userEvent.hover(row);
+    else {
+      await userEvent.tab();
+      await userEvent.tab();
+      expect(row).toHaveFocus();
+    }
+    const name = await screen.findByText('Sonnet 4.6');
+    expect(name).toBeVisible();
+    expect(name.previousElementSibling?.tagName).toBe('IMG');
+    if (trigger === 'focus') {
+      await userEvent.tab();
+      await waitFor(() => expect(name).not.toBeInTheDocument());
+    }
+    expect(listBots).not.toHaveBeenCalled();
+  });
+
+  it('keeps the card open through a pointer press when the title has focus', async () => {
+    const user = userEvent.setup();
+    const client = botsClient({ bots: [makeBot()] });
+    client.setQueryData(queryKeys.threads.botConversations(), {
+      threads: [{ thread_id: 't-bot', handle: 'scout-1234' }],
+    });
+    renderSection(client);
+    await user.tab();
+    await user.tab();
+    expect(screen.getByTestId('bot-row')).toHaveFocus();
+    await user.hover(screen.getByTestId('bot-row'));
+    const copy = await screen.findByTestId('thread-handle');
+    await user.pointer({ target: copy, keys: '[MouseLeft>]' });
+    expect(copy).toBeVisible();
+    await user.pointer({ target: copy, keys: '[/MouseLeft]' });
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe('scout-1234'));
+  });
+
   it('leads with the section, then the header it is handed', () => {
     const header = <div data-testid="ws-header" />;
     function Lead() {

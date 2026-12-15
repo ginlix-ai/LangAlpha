@@ -238,6 +238,8 @@ export interface BotRowFacts {
   leftOut: ReadonlySet<number>;
   /** Per visible entry, whether it is its turn's last bubble. */
   tails: readonly boolean[];
+  /** The same settlement time the reply footer shows, even on a split turn. */
+  turnEnds?: ReadonlyMap<number, number>;
   /** Whether a bubble holds a block its turn keeps whole (`RETAINED_TYPES`,
    *  an ask card). */
   retains: (at: number) => boolean;
@@ -246,16 +248,16 @@ export interface BotRowFacts {
   draws: (at: number) => boolean;
 }
 
-/** A row of the list: the entry, and the local day it opens when it is that
- *  day's first. */
+const BOT_TIME_GAP_MS = 5 * 60_000;
+
 export interface ListRow {
   entry: ListEntry;
-  day: number | null;
+  dividerAt: number | null;
 }
 
 /**
- * The rows a bot's chat draws, in order, each with the local day it opens
- * when it is that day's first drawn row. Housekeeping is left out, and so is
+ * A bot's chat groups messages until a pause or a change of local day.
+ * Housekeeping is left out, and so is
  * a turn that draws nothing (`ConversationVoice.unposted`), which nobody
  * asked for and which says nothing: no row for what opened it and no foot,
  * only the blocks it keeps whole and any row of the person's. While it runs its last bubble stays, to carry the
@@ -263,7 +265,7 @@ export interface ListRow {
  * turn. Its prose is not reachable from the chat, as a quiet check's is not.
  *
  * A row that draws nothing keeps its place, so its bubble stays mounted for
- * when its turn opens, but opens no day and is not counted.
+ * when its turn opens, but starts no group and is not counted.
  *
  * `counted` holds the ids of the messages the rows draw once every turn has
  * settled: the rows drawn less those kept only for a live bubble.
@@ -272,15 +274,15 @@ export function planBotRows(
   entries: readonly ListEntry[],
   items: readonly QuietPlanItem[],
   visible: readonly ProjectedMessage[],
-  { unposted, leftOut, tails, retains, draws }: BotRowFacts,
+  { unposted, leftOut, tails, turnEnds, retains, draws }: BotRowFacts,
 ): { rows: ListRow[]; counted: ReadonlySet<string> } {
   const rows: ListRow[] = [];
   const counted = new Set<string>();
-  let lastDay: number | null = null;
+  let previous: number | undefined;
   for (const entry of entries) {
     const item = items[entry.item];
     if (isHousekeeping(item, visible)) continue;
-    let day: number | null = null;
+    let dividerAt: number | null = null;
     if (item.kind === 'entry') {
       const { message, turnIndex } = visible[item.index];
       let forLive = false;
@@ -294,15 +296,23 @@ export function planBotRows(
         }
       }
       if (!draws(item.index)) {
-        rows.push({ entry, day: null });
+        rows.push({ entry, dividerAt });
         continue;
       }
       if (!forLive && typeof message.id === 'string') counted.add(message.id);
-      const ms = messageTimeMs(message.timestamp);
-      day = ms === undefined ? null : localDayStart(ms);
+      // Replay opens a reply with its question's timestamp. Use the
+      // completion time when available, as the reply's footer does.
+      const end = turnIndex !== null && tails[item.index] ? turnEnds?.get(turnIndex) : undefined;
+      const ms = end ?? (message.timestampEstimated ? undefined : messageTimeMs(message.timestamp));
+      // A hidden continuation can put the reply's completion above an older steer.
+      if (ms !== undefined && (previous === undefined || ms > previous)) {
+        if (previous === undefined || ms - previous >= BOT_TIME_GAP_MS || localDayStart(ms) !== localDayStart(previous)) {
+          dividerAt = ms;
+        }
+        previous = ms;
+      }
     }
-    rows.push({ entry, day: day !== lastDay ? day : null });
-    if (day !== null) lastDay = day;
+    rows.push({ entry, dividerAt });
   }
   return { rows, counted };
 }

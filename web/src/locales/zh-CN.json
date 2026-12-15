@@ -180,6 +180,7 @@
     "copyLinkFailed": "无法复制链接",
     "threadUpdated": "更新于",
     "threadCreated": "创建于",
+    "threadModel": "模型",
     "threadTurns": "轮次",
     "threadNeedsInput": "等待您的输入",
     "threadUnseen": "已完成，尚未查看",

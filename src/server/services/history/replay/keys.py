@@ -57,8 +57,11 @@ def projection_sources() -> list[Path]:
             # it, the credit payload so a field it hides stays hidden.
             _SRC / "utils/error_text.py",
             _SRC / "llms/content_normalizer.py",
+            _SRC / "server/utils/assistant_content.py",
             _SRC / "server/utils/text_phase.py",
             _SRC / "server/database/provenance.py",
+            _SRC / "server/services/answer_model.py",
+            _SRC / "server/contracts/conversation_messages.py",
             _SRC / "server/services/runs/credit_usage.py",
             _SRC / "server/contracts/status.py",
             # The spellings status.py classifies with.

@@ -278,6 +278,10 @@ async def test_a_lost_run_is_finalized_with_its_saved_messages_durations():
         config={"configurable": {"checkpoint_id": "cp-tip"}},
         pending_writes=[],
     )
+    reader = _reader(_SAVED_STATE)
+    reader.aget_run_turn = AsyncMock(return_value=SimpleNamespace(messages=[
+        AIMessage("Answer", response_metadata={"catalog_model": "fallback", "catalog_effort": "low"}),
+    ]))
     finalize = AsyncMock(return_value=SimpleNamespace(applied=True, run={}))
     with (
         patch(
@@ -294,13 +298,15 @@ async def test_a_lost_run_is_finalized_with_its_saved_messages_durations():
         ),
         patch(
             "src.server.services.history.reader.CheckpointHistoryReader.get_instance",
-            return_value=_reader(_SAVED_STATE),
+            return_value=reader,
         ),
     ):
         await RecoveryScanner()._recover_run({}, RUN, THREAD)
 
     outcome = finalize.await_args.args[2]
     assert outcome.status == "error"
+    assert outcome.metadata["reply_model"] == {"id": "fallback", "effort": "low"}
+    reader.aget_run_turn.assert_awaited_once_with(THREAD, RUN)
     assert outcome.record.reasoning_ms == {"ai-1": [291], "ai-2": [117]}
     assert [e["data"]["tool_call_id"] for e in outcome.record.provenance] == ["tc-1"]
 
@@ -320,8 +326,9 @@ async def test_a_lost_run_keeps_where_its_images_were_captured():
         "src.server.services.history.reader.CheckpointHistoryReader.get_instance",
         return_value=reader,
     ):
-        images = await RecoveryScanner()._salvage_images(THREAD, RUN)
+        images, model = await RecoveryScanner()._salvage_reply(THREAD, RUN)
 
+    assert model is None
     assert images == {"charts/a.png": "https://cdn/a.png"}
     reader.aget_run_turn.assert_awaited_once_with(THREAD, RUN)
 

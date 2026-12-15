@@ -13,6 +13,12 @@ from typing import Any
 #: name) that wrote an answer, which a transcript records. The provider's own
 #: ``model_name`` is an API id, and the same id can sit behind several rows.
 CATALOG_MODEL_KEY = "catalog_model"
+CATALOG_EFFORT_KEY = "catalog_effort"
+
+#: The ``response_metadata`` key naming the fallback that wrote an answer. Its
+#: usage counts that model's tokens, so compaction measures nothing for the
+#: primary by it.
+FALLBACK_KEY = "model_fallback"
 
 
 def model_label(name: str | None, effort: str | None = None) -> str:

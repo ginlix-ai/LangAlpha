@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import type { ChatMessage } from '@/types/chat';
+import type { ChatMessage, TurnModel } from '@/types/chat';
 import type { ActionRequest, ToolCallData } from '@/types/sse';
 import type { ReportSource } from '@/types/api';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
@@ -108,6 +108,8 @@ interface SSEEvent {
   /** Whether a bot's chat draws nothing of the turn, as the server decided
    *  it, on a settled turn's `user_message` and on a `run_end` frame. */
   posted_nothing?: boolean;
+  /** The model that wrote the reply, on visible text, bot posts, run_end and replayed user_message. */
+  reply_model?: TurnModel | null;
   [key: string]: unknown;
 }
 

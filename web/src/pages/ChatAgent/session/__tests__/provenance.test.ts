@@ -303,7 +303,7 @@ describe('handleHistorySteeringDelivered provenance', () => {
         ],
       },
       pairIndex: 4,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[4, 'history-assistant-4']]),
       pairStateByPair: new Map(),
       refs: { newMessagesStartIndexRef: { current: 0 } },
       setMessages: (updater) => {
@@ -324,7 +324,7 @@ describe('handleHistorySteeringDelivered report entries', () => {
     handleHistorySteeringDelivered({
       event: { event: 'steering_delivered', messages: messagesIn },
       pairIndex: 4,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[4, 'history-assistant-4']]),
       pairStateByPair: new Map(),
       refs: { newMessagesStartIndexRef: { current: 0 } },
       setMessages: (updater) => {

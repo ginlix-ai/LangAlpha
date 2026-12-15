@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -9,6 +10,7 @@ from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import TERMINAL_STATUSES, drew_nothing, unreachable_facts
 from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
+from src.server.services.answer_model import reply_model_fields
 from src.server.services.history.replay import facts as replay_facts
 from src.server.services.history.replay import legacy
 from src.server.services.history.replay import stopped
@@ -22,6 +24,8 @@ def _user_message_item(
     query: dict[str, Any],
     response: dict[str, Any] | None = None,
     open_run: str | None = None,
+    *,
+    messages: Iterable[Any] = (),
 ) -> dict[str, Any]:
     payload = {
         "thread_id": thread_id,
@@ -30,6 +34,8 @@ def _user_message_item(
         "timestamp": query.get("created_at"),
         "metadata": query.get("metadata"),
     }
+    # Keep the query's model selection intact for the composer's recent list.
+    payload.update(reply_model_fields(response, messages))
     # Turns nobody typed: a report-back, a wake, or a type this server does
     # not know (a pack's that no longer runs). The client draws them apart
     # from user bubbles.

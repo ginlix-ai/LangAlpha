@@ -37,6 +37,8 @@ from src.server.database.runs.lifecycle import (
     RunOutcome,
     get_run_settled,
 )
+from src.server.services.answer_model import AnswerModel, ReplyModel, reply_model_fields
+from src.server.services.thread_status import UNREAD
 from src.server.services.runs.stream_errors import (
     COMPUTER_UNREACHABLE,
     failure_kind_metadata,
@@ -208,6 +210,9 @@ async def assemble_finalize_artifacts(
     if interrupt_reason == INTERRUPT_REASON_CREDIT_PAUSE:
         persist_metadata["credit_pause_message"] = pause_message
     persist_metadata.update(_silence(handler, status))
+    answer = getattr(handler, "answer_model", None)
+    if isinstance(answer, AnswerModel):
+        persist_metadata.update(answer.settled_metadata(status=status))
     # Whether the completed turn owes the idle compaction job: only for a
     # user who opted in, so no one else's turn writes or reads anything for it.
     agent_config = getattr(handler, "agent_config", None)
@@ -290,23 +295,29 @@ async def _turn_images(key: tuple, metadata: dict, handler) -> dict[str, str]:
     }
 
 
-async def settled_run(run_id: str) -> tuple[dict[str, str], Optional[bool]]:
-    """What the finalize recorded on the run's row that its ``run_end``
-    carries: the image URLs, and whether the chat draws nothing of the run.
-    The verdict is ``_silence``'s stamp read back by ``drew_nothing``, as a
-    replay of the turn reads it, so the view the turn ended in and a reload
-    draw it alike. A failed read sends neither, which costs the live view its
-    pinned images and verdict rather than the frame they ride on."""
+@dataclass(frozen=True)
+class SettledRun:
+    images: dict[str, str] | None = None
+    posted_nothing: bool | None = None
+    model: ReplyModel | None | object = UNREAD
+
+
+async def settled_run(run_id: str) -> SettledRun:
+    """Read the winning finalize's row for run_end, whoever emits it.
+    A read fault costs the extra fields, never the terminal frame."""
     from src.server.services.history.replay.facts import images_of
 
     try:
         row = await get_run_settled(run_id)
     except Exception:
         logger.warning(f"[Finalize] settled row of run {run_id} unreadable", exc_info=True)
-        return {}, None
+        return SettledRun()
     if row is None:
-        return {}, None
-    return images_of(row.get("replay_facts")), drew_nothing(row)
+        return SettledRun()
+    return SettledRun(
+        images_of(row.get("replay_facts")), drew_nothing(row),
+        reply_model_fields(row).get("reply_model", UNREAD),
+    )
 
 
 async def _late_images(key: tuple, metadata: dict, handler) -> dict[str, str]:

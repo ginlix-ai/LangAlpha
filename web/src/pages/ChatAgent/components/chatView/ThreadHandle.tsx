@@ -61,7 +61,7 @@ export function ThreadHandleCopy({ handle, className }: { handle: string; classN
       aria-label={`${label}: ${handle}`}
       data-testid="thread-handle"
       className={cn(
-        'tap-target flex shrink-0 items-center rounded px-1 -mx-1 py-0.5 text-(--color-text-tertiary) whitespace-nowrap',
+        'tap-target flex max-w-full shrink-0 items-center rounded px-1 -mx-1 py-0.5 text-(--color-text-tertiary) whitespace-nowrap',
         'transition-colors hover:text-(--color-text-secondary) hover:bg-(--color-border-muted)',
         'outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
         className,
@@ -69,7 +69,8 @@ export function ThreadHandleCopy({ handle, className }: { handle: string; classN
     >
       <InPlaceSwap
         swapped={copied}
-        from={<span className="font-mono text-[0.6875rem] leading-4">{handle}</span>}
+        className="min-w-0 grid-cols-1"
+        from={<span className="truncate font-mono text-[0.6875rem] leading-4">{handle}</span>}
         to={<span className="inline-flex items-center gap-1 text-xs leading-4"><Check aria-hidden className="h-3 w-3" />{t('common.copied')}</span>}
       />
       <span role="status" aria-live="polite" className="sr-only">{copied ? t('common.copied') : ''}</span>

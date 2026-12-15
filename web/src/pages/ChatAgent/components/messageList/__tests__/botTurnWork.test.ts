@@ -158,14 +158,44 @@ describe('planBotRows: rows that draw nothing', () => {
   it('keeps its place but opens no day and is not counted, so the day opens on the next row drawn', () => {
     const { rows, counted } = plan((at) => at !== 1);
     expect(rows.map(({ entry }) => entry.item)).toEqual([0, 1, 2, 3]);
-    expect(rows.map(({ day }) => day !== null)).toEqual([true, false, true, false]);
-    expect(rows[2].day).toBe(new Date(2026, 11, 13).getTime());
+    expect(rows.map(({ dividerAt }) => dividerAt !== null)).toEqual([true, false, true, false]);
+    expect(rows[2].dividerAt).toBe(day('2026-12-13T00:01:00').getTime());
     expect([...counted]).toEqual(['u0', 's0', 'a1']);
+  });
+
+  it('starts a new group after five minutes of silence, measured from the reply', () => {
+    const start = day('2026-12-13T10:00:00').getTime();
+    const minute = 60_000;
+    const messages = [0, 0, 6, 6].map((offset, i) => row({
+      role: i % 2 ? 'assistant' : 'user', timestamp: new Date(start + offset * minute),
+    }, Math.floor(i / 2)));
+    const { rows } = planBotRows(entries, items, messages, {
+      unposted: new Set(), leftOut: new Set(), tails: [false, true, false, true],
+      turnEnds: new Map([[0, start + 2 * minute], [1, start + 11 * minute]]),
+      retains: () => false, draws: () => true,
+    });
+    expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, null, null, start + 11 * minute]);
+  });
+
+  it('keeps the later completion time when a steer follows a reply with a hidden continuation', () => {
+    const start = day('2026-12-13T10:00:00').getTime();
+    const at = (minutes: number) => new Date(start + minutes * 60_000);
+    const messages = [
+      row({ role: 'user', timestamp: at(0) }, 0),
+      row({ role: 'assistant', timestamp: at(0) }, 0),
+      row({ role: 'user', steeringDelivered: true, timestamp: at(5) }, 0),
+      row({ role: 'user', timestamp: at(12) }, 1),
+    ];
+    const { rows } = planBotRows(entries, items, messages, {
+      unposted: new Set(), leftOut: new Set(), tails: [false, true, false, false],
+      turnEnds: new Map([[0, at(10).getTime()]]), retains: () => false, draws: () => true,
+    });
+    expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, at(10).getTime(), null, null]);
   });
 
   it('opens the day itself once its turn is open and it draws', () => {
     const { rows, counted } = plan(() => true);
-    expect(rows.map(({ day }) => day !== null)).toEqual([true, true, false, false]);
+    expect(rows.map(({ dividerAt }) => dividerAt !== null)).toEqual([true, true, false, false]);
     expect(counted.has('a0')).toBe(true);
   });
 });

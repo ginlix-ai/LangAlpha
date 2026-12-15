@@ -39,6 +39,10 @@ EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
         "Stores and reads the slices and lines themselves.",
     ),
     "src/server/database/pool.py": (ANY, "Connections."),
+    "src/llms/model_identity.py": (
+        frozenset({"CATALOG_MODEL_KEY", "CATALOG_EFFORT_KEY", "FALLBACK_KEY"}),
+        "Names of the catalog stamps already carried by saved messages.",
+    ),
     "src/llms/claude_code.py": (
         frozenset({"PLAN_NOTICE_KEY", "QUEUE_EVENT_TYPE"}),
         "Names the response_metadata key a Claude Code reply's plan notice is "

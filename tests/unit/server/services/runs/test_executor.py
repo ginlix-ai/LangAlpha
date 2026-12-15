@@ -33,6 +33,7 @@ from harness.agent.middleware.background_subagent.registry import (
     RunTasksKilled,
 )
 from src.server.services.runs import subagent_collection
+from src.server.services.runs.finalization import SettledRun
 from src.server.services.runs.teardown import StopTeardown
 from src.llms.claude_code import COMPUTER_LOST, ClaudeTurnFailed
 
@@ -2502,7 +2503,7 @@ class TestAppendRunEndEvent:
         with patch(
             "src.server.services.runs.finalization.settled_run",
             new_callable=AsyncMock,
-            return_value=({}, None),
+            return_value=SettledRun(),
         ) as read:
             yield read
 
@@ -2514,7 +2515,7 @@ class TestAppendRunEndEvent:
 
         btm = _make_btm()
         btm.event_storage_backend = "redis"
-        images.return_value = ({"charts/a.png": "https://cdn.example/a.png"}, None)
+        images.return_value = SettledRun(images={"charts/a.png": "https://cdn.example/a.png"})
         calls: list = []
 
         with patch(

@@ -180,6 +180,7 @@
     "copyLinkFailed": "Could not copy the link",
     "threadUpdated": "Updated",
     "threadCreated": "Created",
+    "threadModel": "Model",
     "threadTurns": "Turns",
     "threadNeedsInput": "Waiting for your input",
     "threadUnseen": "Finished, not yet viewed",

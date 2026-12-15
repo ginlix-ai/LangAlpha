@@ -149,8 +149,8 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     handed.
     """
     from src.server.services.history.committed import posted_in, reply_text
-    from src.server.services.history.projector import split_content_blocks
     from src.server.services.history.reader import CheckpointHistoryReader
+    from src.server.utils.assistant_content import visible_ai_content
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
@@ -171,7 +171,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     for message in reversed(turn.messages):
         if not isinstance(message, AIMessage):
             continue
-        written, _, _ = split_content_blocks(message.content)
+        written, _, _ = visible_ai_content(message)
         if written and written.strip():
             # The chats it goes to have no sandbox: the images show as their
             # captures.
