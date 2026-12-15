@@ -246,6 +246,8 @@ class Ended(_Outcome):
     raised: str | None = None
     # What it wrote to its outbox, for the call that ran it to publish.
     outbox: Outbox = Outbox()
+    # A missing top-level import supplied by this machine's optional Full profile.
+    full_import: str | None = None
 
 
 FailReason = Literal["timeout", "transport", "lost", "not_launched"]

@@ -2,7 +2,9 @@
 
 Everything lands under ``~/.langalpha`` on the machine and nothing outside it
 changes: a pinned uv, a uv-managed Python 3.12, a venv holding the sandbox's
-default packages and a static ripgrep. No system package is installed.
+default packages and a static ripgrep. Linux releases also offer a smaller
+package set and opt-in reuse of system Python and verified local wheels.
+No system package is installed.
 
 No browser is downloaded: Chromium is about 600 MB on disk, and most machines
 have a browser of their own. Where Playwright looks for its Chromium, the
@@ -54,7 +56,11 @@ install cut short leaves a named runtime that the next start resumes in place,
 and the collector keeps that source until the carry is done. Last, what no
 computer names is collected (``GC_SH``).
 
-Every install asks uv's cache first and the package index only for what the
+A deployment can pin a Linux archive. Its digest enters the recipe and the
+packages layer. The script verifies it again under the lock and installs the
+baseline from local wheels offline. User additions may still need a registry.
+
+Without an archive the install asks uv's cache first and the package index only for what the
 cache lacks, so a login that started before still starts with no reach to the
 index when the recipe's packages did not change and its cache still holds them.
 That includes the first start under this layout, which installs a runtime of
@@ -89,6 +95,8 @@ import shlex
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from src.config.ssh_release import RuntimeBundle
+from ._ssh_unpack import unpack_bundle
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_PLAYWRIGHT_VERSION,
@@ -129,6 +137,12 @@ _RIPGREP_SHA256 = {
 # zoneinfo falls back to this package.
 _MACHINE_PACKAGES = ("tzdata",)
 _PACKAGES = (*DEFAULT_DEPENDENCIES, *_MACHINE_PACKAGES)
+MINIMAL_PACKAGES = (
+    next(p for p in _PACKAGES if p.startswith("mcp==")),
+    "httpx[http2]", "requests", "tzdata", "pyyaml", "aiohttp",
+)
+JOIN_MISSED = 76
+MINIMAL_GROUPS = frozenset({"minimal"})
 
 # What the owner of a computer on the server's own machine picks at setup.
 # ``core`` is everything no group names, and its sizes count uv, ripgrep and
@@ -225,6 +239,11 @@ d = Path(sys.argv[1])
 def key(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 have = {key(p["name"]) for p in json.loads((d / "is.json").read_text())}
+baseline = set()
+if len(sys.argv) > 2 and Path(sys.argv[2]).is_file():
+    baseline = {key(p["name"]) for p in json.loads(Path(sys.argv[2]).read_text())}
+elif len(sys.argv) > 3:
+    baseline = {key(name) for name in json.loads(sys.argv[3])}
 urls = {}
 for line in (d / "was").read_text().splitlines():
     name, at, _ = line.partition(" @ ")
@@ -232,7 +251,7 @@ for line in (d / "was").read_text().splitlines():
         urls[key(name)] = line
 for p in json.loads((d / "was.json").read_text()):
     k = key(p["name"])
-    if k in have:
+    if k in have or k in baseline:
         continue
     where = p.get("editable_project_location")
     print("-e " + Path(where).as_uri() if where else urls.get(k) or p["name"] + "==" + p["version"])
@@ -312,7 +331,13 @@ la_gc() {{
   trash "$1"
   for _r in "$1"/runtime/*/; do
     _r=${{_r%/}}; [ -d "$_r" ] && la_ours "$_r" || continue
-    la_held "$1" "${{_r##*/}}" || drop "$_r" || :
+    la_held "$1" "${{_r##*/}}" && continue
+    # Keep unreadable user additions outside the eight-character ID
+    # namespace once no computer needs the original path.
+    case " ${{2:-}} " in
+      *" ${{_r##*/}} "*) mv -T "$_r" "$_r.unreadable" || : ;;
+      *) drop "$_r" || : ;;
+    esac
   done
   rmdir -- "$1"/runtime 2>/dev/null || :
   gone
@@ -347,6 +372,8 @@ def _distribution(requirement: str) -> str:
 
 
 def _packages(groups: frozenset[str] | None) -> tuple[str, ...]:
+    if groups == MINIMAL_GROUPS:
+        return MINIMAL_PACKAGES
     if groups is None:
         return _PACKAGES
     left_out = frozenset().union(
@@ -355,7 +382,7 @@ def _packages(groups: frozenset[str] | None) -> tuple[str, ...]:
     return tuple(p for p in _PACKAGES if _distribution(p) not in left_out)
 
 
-def recipe_hash(groups: frozenset[str] | None = None) -> str:
+def recipe_hash(groups: frozenset[str] | None = None, *, bundle: str = "") -> str:
     """Changes exactly when what the bootstrap installs changes."""
     recipe = {
         "uv": [UV_VERSION, _UV_SHA256],
@@ -365,6 +392,8 @@ def recipe_hash(groups: frozenset[str] | None = None) -> str:
         "browsers": layer_hashes(groups)["browsers"],
         "revision": 2,
     }
+    if bundle:
+        recipe["bundle"] = bundle
     return hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -524,7 +553,7 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
     return f"""if ! current browsers {recorded}; then
   phase browsers
   B="{p.browsers}"
-  mkdir -p "$B"
+  mkdir -p "$B" || {{ echo "Could not create the browser directory." >&2; return 0; }}
   # Whatever was installed is about to go, so neither the stamp nor the record
   # may say it is there until these steps put it back.
   rm -f "$R/{STAMP_FILE}"
@@ -540,7 +569,10 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
 
 
 def _stamp(want: str, browsers: str) -> str:
-    write = f'echo {want} > "$R/{STAMP_FILE}.new" && mv "$R/{STAMP_FILE}.new" "$R/{STAMP_FILE}"'
+    write = (
+        f'[ ! -d "$R/{STAMP_FILE}" ] && echo {want} > "$R/{STAMP_FILE}.new" && '
+        f'mv "$R/{STAMP_FILE}.new" "$R/{STAMP_FILE}" || exit 1'
+    )
     if not browsers:
         return write
     # A browsers layer that did not install leaves the stamp unwritten, so the
@@ -548,8 +580,36 @@ def _stamp(want: str, browsers: str) -> str:
     return f"if current browsers {browsers}; then\n  {write}\nfi"
 
 
+def package_sources(home: str, computer_dir: str) -> str:
+    """Read URLs as data. Never source a user-writable file as a script."""
+    return f"""for __la_dir_src in {home} {computer_dir}; do
+  for __la_kind in python-index npm-registry; do
+    __la_src="$__la_dir_src/$__la_kind"
+    [ -f "$__la_src" ] || continue
+    __la_url=
+    IFS= read -r __la_url < "$__la_src" || :
+    case "$__la_url" in
+      *[!a-zA-Z0-9.:_~/-]*|https:///*|https://) continue ;;
+      https://*) ;;
+      *) continue ;;
+    esac
+    case "$__la_kind" in
+      python-index) export UV_DEFAULT_INDEX="$__la_url" PIP_INDEX_URL="$__la_url" ;;
+      npm-registry) export npm_config_registry="$__la_url" ;;
+    esac
+  done
+done
+unset __la_dir_src __la_src __la_kind __la_url"""
+
+
 def bootstrap_script(
-    *, lock_wait_s: int, computer: str, groups: frozenset[str] | None = None
+    *,
+    lock_wait_s: int,
+    computer: str,
+    groups: frozenset[str] | None = None,
+    bundle: str = "",
+    plan: RuntimeBundle | None = None,
+    join_only: bool = False,
 ) -> str:
     """Bash that makes *computer*'s runtime one of this recipe, installing
     only what it lacks, and collects what no computer names; safe to run again.
@@ -557,10 +617,20 @@ def bootstrap_script(
     Another install holding the lock is waited on for up to *lock_wait_s*, and
     usually leaves nothing to do.
     """
-    want = recipe_hash(groups)
+    if plan:
+        if bundle or groups is not None:
+            raise ValueError("The install plan already specifies its packages and digest")
+        groups, bundle = plan.groups, plan.digest
+    system = plan and plan.system_python
+    interpreter = "/usr/bin/python3.12" if system else f"{PYTHON_VERSION} --python-preference only-managed"
+    want = recipe_hash(groups, bundle=bundle)
     layers = layer_hashes(groups)
     uv_sha = " ".join(f"{a}={s}" for a, s in _UV_SHA256.items())
     rg_sha = " ".join(f"{a}={s}" for a, s in _RIPGREP_SHA256.items())
+    if bundle:
+        if not re.fullmatch("[0-9a-f]{64}", bundle):
+            raise ValueError("Invalid runtime digest")
+        layers["packages"] = _hash(layers["packages"], bundle)
     packages = " ".join(shlex.quote(p) for p in _packages(groups))
     # The script names the shared stores under $L and the runtime's own
     # folders under $R, which it sets once it has chosen the runtime.
@@ -581,6 +651,7 @@ mkdir -p "{p.cache}" "$L/runtime"
 # What an install or a carry left under a runtime is a dead one's: each runs
 # under the lock, which this start now holds.
 rm -rf "$L"/runtime/*/.install.*
+{package_sources('"$L"', '"$D"')}
 export UV_PYTHON_INSTALL_DIR="{p.python}" UV_CACHE_DIR="{p.uv_cache}" UV_NO_CONFIG=1
 # uv from its cache first, and from the index only for what the cache lacks.
 uvo() {{
@@ -588,11 +659,13 @@ uvo() {{
   echo "Fetching what uv's cache does not hold"
   "$@"
 }}
+unreadable=
 # carry FROM TO: what FROM's venv holds beyond TO's goes into TO's, at FROM's
 # versions where they go with TO's packages, else at any, never moving or
 # replacing one TO holds. Editable and direct-reference installs go too, from
 # where they point.
-# One by one when they do not go in together; best effort.
+# One by one when they do not go in together. A split release must keep
+# the former runtime available for retry if any user packages are missing.
 carry() {{
   [ -n "$1" ] || return 0
   [ -x "$1/venv/bin/python" ] || {{
@@ -621,8 +694,8 @@ $_o" in *"
     "$_u" pip install --python "$_py" -c "$_c/pins" "$@" </dev/null
   }}
   if "$_u" pip freeze -q --python "$1/venv/bin/python" > "$_c/was" &&
-    "$_u" pip list -q --python "$1/venv/bin/python" --format json > "$_c/was.json" &&
-    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" > "$_c/more"; then
+    "$_u" pip list -q --python "$1/venv/bin/python" --format json > "$_c/was.json"; then
+    "$_py" -I -c {shlex.quote(_CARRIED)} "$_c" "$1/.baseline.json" {shlex.quote(json.dumps(plan.legacy_baseline if plan else []))} > "$_c/more" || {{ rm -rf "$_c"; return 1; }}
     if [ -s "$_c/more" ] && ! uvo _in -r "$_c/more"; then
       _one() {{ if [ -n "$_off" ]; then UV_OFFLINE=1 _in "$@"; else _in "$@"; fi; }}
       # A direct reference goes whole: its URL may hold == too.
@@ -646,21 +719,53 @@ $_o" in *"
       done < "$_c/more"
     fi
   else
-    _k=" (none: the former venv could not be read)"
+    echo "Not installed again from the former runtime: $1 could not be read." >&2
+    if {"true" if plan else "false"} && [ "$1" != "$L" ] && la_ours "$1"; then
+      unreadable="$unreadable ${{1##*/}}"
+    fi
   fi
   rm -rf "$_c"
-  [ -z "$_k" ] || echo "Not installed again from the former runtime:$_k" >&2
+  if [ -n "$_k" ]; then
+    echo "Not installed again from the former runtime:$_k" >&2
+    {"return 1" if plan else ":"}
+  fi
+}}
+# A cut-short install may itself owe packages from an earlier runtime.
+# Take them before the immediate source, while its record protects both.
+carry_all() {{
+  _pending=$(sed -n 's/^from=//p' "$1/{STAMP_FILE}.layers" 2>/dev/null) || _pending=
+  if [ -n "$_pending" ] && [ "$_pending" != "$1" ] && [ "$_pending" != "$2" ]; then
+    carry "$_pending" "$2" || return 1
+  fi
+  carry "$1" "$2"
 }}
 name() {{
   [ ! -d {record} ] || {{ echo "The computer's runtime record is a folder: $D/{RUNTIME_RECORD}" >&2; exit 1; }}
   {{ echo "${{1##*/}}" > {record}.new && mv -f {record}.new {record}; }} ||
     {{ echo "The computer's folder is gone." >&2; exit 1; }}
 }}
+current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
+record() {{
+  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
+  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
+}}
+setup_browsers() {{
+  {_browsers_layer(p, groups, layers["browsers"]) or ":"}
+}}
 phase check
-stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ]; }}
+stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ] && [ -x "$1/venv/bin/python" ]; }}
 r=; {{ read -r r < {record}; }} 2>/dev/null || :
 case "$r" in {NO_RUNTIME}) R= ;; *) R="$L/runtime/$r"; [ -d "$R" ] || R= ;; esac
 if [ -n "$R" ] && stamped "$R"; then la_gc "$L" || :; phase end; exit 0; fi
+# A verified split runtime can run without the optional browser. Retry
+# only that layer, without rebuilding the venv or dropping user additions.
+if [ -n "$R" ] && [ -x "$R/venv/bin/python" ] && current pending_browser {want}; then
+  setup_browsers
+  {_stamp(want, layers["browsers"])}
+  if stamped "$R"; then record pending_browser ""; fi
+  phase end
+  exit 0
+fi
 # The venv whose packages go along wherever the computer moves: its runtime's,
 # or the top-level one's if older code started it.
 o=$R
@@ -674,21 +779,26 @@ done
 if [ -n "$n" ]; then
   if [ -n "$o" ]; then
     phase carry
-    # A former runtime cut short before its own carry ran still owes the one
-    # from where it came; the record moving lets the collector take both.
-    p=$(sed -n 's/^from=//p' "$o/{STAMP_FILE}.layers" 2>/dev/null) || p=
-    if ! {{ [ -z "$p" ] || [ "$p" = "$o" ] || [ "$p" = "$n" ] || carry "$p" "$n"; }} ||
-      ! carry "$o" "$n"; then
+    if ! carry_all "$o" "$n"; then
       echo "The computer stays on its former runtime until its packages can go along." >&2
       exit 1
     fi
   fi
-  name "$n"; la_gc "$L" || :; phase end; exit 0
+  name "$n"; la_gc "$L" "$unreadable" || :; phase end; exit 0
 fi
+{f"exit {JOIN_MISSED}" if join_only else ""}
 # 2. Its runtime, in place, when no other computer names it. Else 3. one no
 # computer holds, or 4. a new one, either named before the install, so one cut
 # short is resumed, with the carry's source, which the collector then keeps.
-if [ -z "$R" ] || la_shared "$L" "$r" {me}; then
+if {"true" if plan else "false"}; then
+  # A killed installer cannot run its EXIT trap. Collect abandoned venvs
+  # before allocating another, keeping every named runtime and carry source.
+  la_gc "$L" || :
+  mkdir -p "$L/runtime"
+  # Keep the former record valid until the new venv passes verification.
+  R=$(mktemp -d "$L/runtime/XXXXXXXX")
+  if [ -n "$o" ]; then echo "from=$o" > "$R/{STAMP_FILE}.layers"; fi
+elif [ -z "$R" ] || la_shared "$L" "$r" {me}; then
   R=
   for x in "$L"/runtime/*/; do
     x=${{x%/}}; if la_ours "$x" && ! la_held "$L" "${{x##*/}}"; then R=$x; break; fi
@@ -700,6 +810,7 @@ if [ -z "$R" ] || la_shared "$L" "$r" {me}; then
 fi
 # The stamp may say the runtime is complete no longer.
 rm -f "$R/{STAMP_FILE}"
+if grep -q "^pending_browser=" "$R/{STAMP_FILE}.layers" 2>/dev/null; then record pending_browser ""; fi
 mkdir -p "{p.bin}"
 case "$(uname -m)" in
   x86_64|amd64) a=x86_64 ;;
@@ -713,6 +824,7 @@ case "$(uname -s)" in
 esac
 sha_for() {{ for kv in $2; do [ "${{kv%%=*}}" = "$1" ] && echo "${{kv#*=}}"; done; }}
 fetch() {{
+  {'[ -f "$2" ] || exit 1; return 0' if bundle else ""}
   if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$2" "$1"
   else wget -q -O "$2" "$1"; fi
 }}
@@ -720,13 +832,14 @@ verify() {{
   if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$1"); else h=$(shasum -a 256 "$1"); fi
   [ "${{h%% *}}" = "$2" ] || {{ echo "${{1##*/}} does not match its pinned SHA-256." >&2; return 1; }}
 }}
-current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
-record() {{
-  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
-  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
-}}
 w=$(mktemp -d "$R/.install.XXXXXX")
-trap 'rm -rf "$w"' EXIT
+cleanup_install() {{
+  # A split install owns a fresh directory until it is published. Never
+  # remove an existing runtime being repaired in place.
+  {f'if ! grep -qxF "${{R##*/}}" {record} 2>/dev/null; then rm -rf "$R"; return; fi' if plan else ""}
+  rm -rf "$w"
+}}
+trap cleanup_install EXIT
 # The former runtime of a computer that moved here: its uv and ripgrep spare
 # a download where their versions are right, and its packages go along below.
 from=$(sed -n 's/^from=//p' "$R/{STAMP_FILE}.layers" 2>/dev/null) || from=
@@ -734,6 +847,7 @@ for b in uv uvx rg; do
   [ -z "$from" ] || [ -e "{p.bin}/$b" ] || [ ! -x "$from/bin/$b" ] || cp -p "$from/bin/$b" "{p.bin}/" || :
 done
 
+{unpack_bundle(bundle, plan)}
 if [ "$("{p.bin}/uv" --version 2>/dev/null | cut -d" " -f2)" != {UV_VERSION} ]; then
   phase uv
   echo "Installing uv {UV_VERSION}"
@@ -760,10 +874,10 @@ if ! "{p.venv_bin}/python" -c "import sys; raise SystemExit('%d.%d' % sys.versio
   echo "Installing Python {PYTHON_VERSION}"
   # --no-bin: by default uv also links python3.X into ~/.local/bin, on the
   # owner's own PATH, where it would shadow theirs.
-  uvo "{p.bin}/uv" python install --no-bin {PYTHON_VERSION}
+  {":" if system else f'uvo "{p.bin}/uv" python install --no-bin {PYTHON_VERSION}'}
   # The packages go with the venv they were installed in.
   record packages ""
-  venv() {{ rm -rf "{p.venv}"; "{p.bin}/uv" venv --seed --python {PYTHON_VERSION} --python-preference only-managed "{p.venv}"; }}
+  venv() {{ rm -rf "{p.venv}"; "{p.bin}/uv" venv --seed --python {interpreter} "{p.venv}"; }}
   uvo venv
 fi
 
@@ -771,16 +885,18 @@ if ! current packages {layers["packages"]}; then
   phase packages
   echo "Installing packages"
   uvo "{p.bin}/uv" pip install --python "{p.venv_bin}/python" --compile-bytecode {packages}
+  {f'"{p.bin}/uv" pip list --python "{p.venv_bin}/python" --format json > "$R/.baseline.json"' if plan else ""}
   record packages {layers["packages"]}
 fi
 
+{"unset UV_NO_INDEX UV_FIND_LINKS UV_OFFLINE" if bundle else ""}
 if [ -n "$from" ]; then
   phase carry
-  carry "$from" "$R" || exit 1
+  {"carry_all" if plan else "carry"} "$from" "$R" || exit 1
   record from ""
 fi
 
-{_browsers_layer(p, groups, layers["browsers"])}
+setup_browsers
 if [ "$(uname -s)" = Darwin ]; then
   phase fonts
   # matplotlib 3.11 lists a Mac's fonts with system_profiler, which returns
@@ -799,26 +915,46 @@ subprocess.check_output = check_output
 import matplotlib.font_manager' || echo "The matplotlib font cache was not built." >&2
 fi
 
+{f'"{p.bin}/uv" pip check --python "{p.venv_bin}/python" && "{p.venv_bin}/python" -I -c "import mcp, httpx, yaml, aiohttp" || exit 1' if plan else ""}
 phase prune
 "{p.bin}/uv" cache prune >/dev/null 2>&1 || true
 {_stamp(want, layers["browsers"])}
-la_gc "$L" || :
+{f'if ! current browsers {layers["browsers"]}; then record pending_browser {want}; fi' if plan and layers["browsers"] else ''}
+{'name "$R" || exit 1' if plan else ''}
+la_gc "$L" "$unreadable" || :
 phase end
 echo "Runtime ready"
 """
 
 
-def stamp_check_script(computer: str, groups: frozenset[str] | None = None) -> str:
+def stamp_check_script(
+    computer: str, groups: frozenset[str] | None = None, bundle: str = "", *, check_shared: bool = False
+) -> str:
     """Prints ``current`` when *computer*'s record names a runtime stamped with
     this recipe. Read without the lock: a runtime a computer names is never
     removed, and its stamp goes before anything the recipe put in it changes
     (a join's carry only adds packages)."""
-    want = recipe_hash(groups)
+    want = recipe_hash(groups, bundle=bundle)
     record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
+    shared = ""
+    if check_shared:
+        shared = f"""
+if [ -x "$HOME/{RUNTIMES}/$h/venv/bin/python" ] &&
+  grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null; then
+  echo join; exit 0
+fi
+for x in "$HOME"/{RUNTIMES}/{_ID}; do
+  if [ -x "$x/venv/bin/python" ] && grep -qxF {want} "$x/{STAMP_FILE}" 2>/dev/null; then
+    echo join; exit 0
+  fi
+done
+"""
     return (
         _mac_exclusions_sh(f"$HOME/{STATE_DIR}")
-        + f"h=; s=; {{ read -r h < {record}; }} 2>/dev/null; "
+        + f"h=; s=; {{ read -r h < {record}; }} 2>/dev/null || :; "
         + f'case "$h" in {NO_RUNTIME}) ;; *) '
-        + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null ;; esac; '
-        + f'[ "$s" = {want} ] && echo current || echo stale\n'
+        + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac; '
+        + f'if [ "$s" = {want} ] && [ -x "$HOME/{RUNTIMES}/$h/venv/bin/python" ]; then echo current; exit 0; fi\n'
+        + shared
+        + "echo stale\n"
     )

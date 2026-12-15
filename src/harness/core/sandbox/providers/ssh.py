@@ -62,6 +62,7 @@ from harness.core.sandbox.providers._ssh_shell import (
     stop_script,
 )
 from harness.core.sandbox.providers._ssh_pool import pool
+from harness.core.sandbox.providers._ssh_preflight import preflight
 from harness.core.sandbox.providers._ssh_transport import (
     TRANSPORT_ERRORS,
     Link,
@@ -87,6 +88,7 @@ from harness.core.sandbox.runtime import (
     SandboxTransientError,
 )
 from src.config.product import get_product
+from src.config.ssh_release import RuntimeChoice
 
 __all__ = [
     "ClientKeyLoader",
@@ -291,6 +293,7 @@ class SSHProbe:
     # The default folders (``default_root_dirs``) another computer's mark
     # holds, each with that computer's id on the machine.
     root_marks: dict[str, str] = field(default_factory=dict)
+    runtime_estimate: dict | None = None
 
     def machine(self) -> dict[str, Any]:
         """The facts kept on the computer for its details, only those read."""
@@ -365,6 +368,8 @@ async def probe_ssh_target(
             result = _probe_result(
                 line, fingerprint, facts, sftp_ok, helper=answered_by_helper(link.conn)
             )
+            if result.supported and result.os == "Linux" and not (root_dir or known_as):
+                result = replace(result, runtime_estimate=await preflight(link, result.arch))
             if known_as and result.home:
                 result = replace(
                     result,
@@ -921,6 +926,7 @@ class SSHProvider(SandboxProvider):
             load_key=load_key,
             bootstrap_timeout=self._config.bootstrap_timeout,
             login_from=tuple(self._config.login_from),
+            choice=RuntimeChoice(self._config.runtime_profile, self._config.reuse_dependencies),
         )
 
     # -- SandboxProvider interface --

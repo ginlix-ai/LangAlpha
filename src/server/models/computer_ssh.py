@@ -22,6 +22,25 @@ class ComputerSSHKeyResponse(BaseModel):
     )
 
 
+class ComputerRuntimeChoice(BaseModel):
+    """A release profile and permission to use matching files on this login."""
+
+    runtime_profile: Literal["full", "minimal"] = "full"
+    reuse_dependencies: bool = False
+
+
+class RuntimeDownload(BaseModel):
+    download_bytes: int
+    reuse_bytes: int
+    matches: int
+
+
+class RuntimeEstimate(BaseModel):
+    system_python: bool
+    full: RuntimeDownload
+    minimal: RuntimeDownload
+
+
 class ComputerSSHProbeResponse(BaseModel):
     """What a probe found on the machine, for the user to confirm before adding it."""
 
@@ -31,6 +50,8 @@ class ComputerSSHProbeResponse(BaseModel):
     fingerprint: str = Field(description="SHA256 fingerprint of the host key")
     os: str
     arch: str
+    runtime_profiles: bool = False
+    runtime_estimate: RuntimeEstimate | None = None
     distro: str
     home: str
     shell: str
@@ -79,6 +100,7 @@ class ComputerSSHPairingResponse(BaseModel):
     command: str = Field(
         description="One line to run on the machine as the account the agent will use"
     )
+    linux_helper_command: str | None = None
     script_url: str = Field(
         description="The script the command runs, for reading first"
     )
@@ -295,6 +317,8 @@ class ComputerSSHInfo(BaseModel):
     host: str
     port: int
     username: str
+    runtime_profile: Literal["full", "minimal"] | None = None
+    reuse_dependencies: bool = False
     fingerprint: Optional[str] = Field(
         None, description="SHA256 fingerprint of the pinned host key"
     )

@@ -28,7 +28,7 @@ vi.mock('../../utils/api', () => ({
 
 import { getComputers, streamComputerEvents, streamWorkspaceEvents } from '../../utils/api';
 import { removeComputerRow, useComputerStatusFanout } from '../useComputers';
-import { usePrepareStage } from '../computerPreparation';
+import { usePrepareStage, useRuntimeProgress } from '../computerPreparation';
 
 const mockGetComputers = getComputers as Mock;
 type ComputerOnFrame = (frame: StatusFrame) => void;
@@ -130,6 +130,22 @@ describe('useComputerStatusFanout', () => {
     mount([]);
     await waitFor(() => expect(mockStreamComputer).toHaveBeenCalledTimes(1));
     expect(mockStreamComputer.mock.calls[0][0]).toBe(COMPUTER_ID);
+  });
+
+  it('keeps transfer counts across reads and clears them at the next stage', async () => {
+    mockGetComputers.mockResolvedValue(computer('starting'));
+    const progress = { phase: 'downloading' as const, downloaded: 42, total: 100, reused: 7 };
+    let emit: ComputerOnFrame | undefined;
+    mockStreamComputer.mockImplementation(async (_id: string, onFrame: ComputerOnFrame) => {
+      emit = onFrame;
+      onFrame({ status: 'starting', runtime_progress: progress });
+      await new Promise(() => {});
+    });
+    mount([]);
+    const { result } = renderHookWithProviders(() => useRuntimeProgress(COMPUTER_ID));
+    await waitFor(() => expect(result.current).toEqual(progress));
+    emit!({ status: 'starting', stage: 'tools' });
+    await waitFor(() => expect(result.current).toBeUndefined());
   });
 
   it("holds a new sandbox's build stage from the stream", async () => {

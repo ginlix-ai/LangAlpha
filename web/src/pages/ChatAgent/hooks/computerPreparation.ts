@@ -13,9 +13,11 @@ import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
 import { createValueStore } from '@/lib/valueStore';
 
+import type { RuntimeProgress } from '../utils/api/statusStream';
 import { prepareStageIndex } from '../utils/computerStatus';
 
 interface PrepareFrames {
+  progress?: RuntimeProgress;
   stage?: string;
   /** The reason an `error` frame gave, kept until the list shows the failure. */
   failure?: string;
@@ -42,6 +44,14 @@ export function recordPrepareStage(computerId: string, stage: string): void {
   const prev = prepareStageIndex(held);
   if (next >= 0 && prev >= 0 && next < prev) return;
   patchFrames(computerId, { stage });
+}
+
+export function recordRuntimeProgress(id: string, progress?: RuntimeProgress): void {
+  if (progress || frames.get()[id]?.progress) patchFrames(id, { progress });
+}
+
+export function useRuntimeProgress(id: string): RuntimeProgress | undefined {
+  return useSyncExternalStore(frames.subscribe, () => frames.get()[id]?.progress);
 }
 
 export function recordPrepareFailure(computerId: string, reason: string): void {

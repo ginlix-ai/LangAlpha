@@ -17,9 +17,10 @@ vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 
 vi.mock('../../utils/api', () => import('./computersDialogApi').then((m) => m.computersApi()));
 
+import { recordRuntimeProgress } from '../../hooks/computerPreparation';
 import { toast } from '@/components/ui/use-toast';
-import { getComputerProviders, getComputers, getComputerStorage, renameComputer } from '../../utils/api';
-import { DAYTONA_ONLY, LIVE_LIST, PRIMARY_ID, SECOND_ID, openDetails, openDialog as open } from './computersDialogHarness';
+import { getComputerProviders, getComputers, getComputerStorage, renameComputer, setComputerRuntime } from '../../utils/api';
+import { DAYTONA_ONLY, LIVE_LIST, PRIMARY_ID, SECOND_ID, withSecond, openDetails, openDialog as open } from './computersDialogHarness';
 
 const mockGetComputers = getComputers as Mock;
 const mockProviders = getComputerProviders as Mock;
@@ -185,6 +186,38 @@ describe('ComputersDialog: details', () => {
       expect.stringContaining('Small one'),
       expect.stringContaining('System, caches and shared files'),
     ]);
+  });
+
+  it('shows runtime progress on a starting SSH computer', async () => {
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status: 'starting', name: 'Ubuntu WSL',
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
+    }));
+    recordRuntimeProgress(SECOND_ID, { phase: 'downloading', downloaded: 12011520, total: 21742244, reused: 50 });
+    const view = open({ view: 'details', computerId: SECOND_ID });
+    await waitFor(() => expect(screen.getByText('Reused 50 packages')).toBeVisible());
+    expect(screen.getByRole('progressbar')).toHaveAttribute('max', '21742244');
+    view.unmount();
+    recordRuntimeProgress(SECOND_ID);
+  });
+
+  it.each(['running', 'stopped'])('allows runtime changes only while stopped (%s)', async (status) => {
+    const user = userEvent.setup();
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status,
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
+    }));
+    open({ view: 'details', computerId: SECOND_ID });
+    const full = await screen.findByRole('button', { name: 'Full' });
+    if (status === 'running') {
+      expect(full).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Upgrade to Full and restart' })).toBeEnabled();
+    } else {
+      await user.click(full);
+      await waitFor(() => expect(setComputerRuntime).toHaveBeenCalledWith(SECOND_ID, {
+        runtime_profile: 'full', reuse_dependencies: true,
+      }));
+    }
   });
 
   it('says to start a stopped machine to see its storage by workspace', async () => {

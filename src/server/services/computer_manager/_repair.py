@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-from src.server.database.computer import clear_computer_start_failure, get_computer
+from src.server.database.computer import clear_computer_start_failure, get_computer, update_ssh_runtime
 from src.server.database.computer_root import move_computer_root, repoint_computer_machine
 from src.server.database.workspace_folders import workspace_folders_lock
 from src.server.models.computer import (
@@ -51,6 +51,38 @@ def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
 
 
 class ComputerRepairMixin:
+    async def upgrade_ssh_runtime(self, decided: dict, *, start: RepairStart) -> None:
+        """Keep the SSH login, folder and reuse consent across a profile change."""
+        computer_id = str(decided["computer_id"])
+        async with self._machine_decision_lock(computer_id) as locked:
+            if not locked:
+                raise ComputerRepairRefused("busy", _BUSY)
+            fresh = await self._repair_row(computer_id, decided)
+            updated = await update_ssh_runtime(
+                computer_id,
+                user_id=str(decided["user_id"]),
+                expected=fresh["provider_config"],
+                choice={"runtime_profile": "full"},
+                decision_locked=True,
+            )
+            if updated is None:
+                raise ComputerRepairRefused("busy", _BUSY)
+            try:
+                await self._forget_machine_handles(computer_id, "upgraded Python environment")
+                await start()
+            except BaseException:
+                # No claim may have been acquired. Once claimed, its owner
+                # alone settles the upgrade and this stopped-only CAS misses.
+                try:
+                    await update_ssh_runtime(
+                        computer_id, user_id=str(decided["user_id"]),
+                        expected=updated["provider_config"], choice={"runtime_profile": "minimal"},
+                        decision_locked=True,
+                    )
+                except Exception:
+                    logger.exception("Could not restore Minimal for computer %s", computer_id)
+                raise
+
     async def _repair_row(self, computer_id: str, decided: Dict[str, Any]) -> Dict[str, Any]:
         """The row again under the decision lock, stopped first when the
         repair found the machine up, and refused if it moved since the dial

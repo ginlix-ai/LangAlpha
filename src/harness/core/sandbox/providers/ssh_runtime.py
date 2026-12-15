@@ -25,6 +25,8 @@ from harness.core.sandbox.providers._machine_folder import (
     MachineFolderRuntime,
     too_large,
 )
+from src.config.ssh_release import RuntimeChoice, runtime_release
+from ._ssh_installer import RuntimeInstaller
 from harness.core.sandbox.providers._ssh_authorized_key import (
     admits,
     converge_script,
@@ -58,6 +60,7 @@ from harness.core.sandbox.providers._ssh_transport import (
 )
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.runtime import (
+    runtime_progress,
     DOWNLOAD_MAX_BYTES,
     STREAM_CHUNK_BYTES,
     ExecResult,
@@ -128,6 +131,7 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         load_key: Callable[[], Awaitable[str]],
         bootstrap_timeout: int,
         login_from: tuple[str, ...] = (),
+        choice: RuntimeChoice = RuntimeChoice(),
     ) -> None:
         super().__init__(
             sandbox_id=sandbox_id,
@@ -137,6 +141,8 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         self._target = target
         self._load_key = load_key
         self._login_from = login_from
+        self._choice = choice
+        self._release_arch = None
 
     @property
     def _host(self) -> str:
@@ -182,6 +188,11 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                 f"{self._target.host} runs {facts.os} on {facts.arch}; only Linux "
                 "or macOS on x86_64 or arm64 can host a computer.",
             )
+        if self._choice.profile == "minimal" and self._release_arch != facts.arch:
+            release = runtime_release(facts.arch)
+            if release and release.minimal:
+                self.full_only_imports = release.full_only_imports
+                self._release_arch = facts.arch
         return link
 
     async def link(self) -> Link:
@@ -237,18 +248,24 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         )
 
     async def _script(
-        self, link: Link, script: str, *, timeout: float = SHORT_S, root: bool = False
+        self, link: Link, script: str, *, timeout: float = SHORT_S,
+        root: bool = False, long: bool = False,
     ) -> ScriptResult:
         """Run a management script, a slow one or a lost connection raised as
         the transient failure a caller may retry."""
         try:
-            return await link.run(script, timeout=timeout, root=root)
+            return await link.run(script, timeout=timeout, root=root, long=long)
         except TimeoutError as e:
             raise SandboxTransientError(
                 f"{self._target.host} did not finish a command within {int(timeout)} seconds"
             ) from e
         except TRANSPORT_ERRORS as e:
             raise self._lost(link, e) from e
+
+    async def _run_transfer(self, link: Link, script: str, *, timeout: float) -> str:
+        """Keep the pooled control slot free for sibling computers' state reads."""
+        result = await self._script(link, script, timeout=timeout, long=True)
+        return self._checked_stdout(result)
 
     # -- Lifecycle --
 
@@ -274,6 +291,17 @@ class SSHRuntime(MachineFolderRuntime[Link]):
                 link, ConnectionError("the command ended without a status")
             )
         super()._refuse_root(link, result)
+
+    async def _install_runtime(self, link: Link, timeout: int) -> FramedResult | None:
+        facts = link.facts
+        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        if self._choice != RuntimeChoice() and not (release and release.minimal):
+            raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
+        if not release:
+            return await super()._install_runtime(link, timeout)
+        self.full_only_imports = release.full_only_imports if self._choice.profile == "minimal" else frozenset()
+        installer = RuntimeInstaller(self, link, timeout, runtime_progress.get())
+        return await installer.install(release, self._choice)
 
     async def _prepare(self, link: Link) -> None:
         await self._ensure_key_line(link)

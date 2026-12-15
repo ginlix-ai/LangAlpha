@@ -228,7 +228,11 @@ def create_execute_code_tool(
 
     async def _result(outcome: Ended | Failed) -> tuple[str, dict[str, Any]]:
         """An ended run's output, as the call returns it."""
-        artifact = {"mcp_trace": list(outcome.trace)}
+        artifact: dict[str, Any] = {"mcp_trace": list(outcome.trace)}
+        if isinstance(outcome, Ended) and outcome.full_import and getattr(session, "computer_id", None):
+            artifact["runtime_upgrade"] = {
+                "computer_id": str(session.computer_id), "module": outcome.full_import,
+            }
         output = await command_handoff.settle(backend, outcome, hand_off)
         if isinstance(outcome, Ended) and outcome.exit_code == 0:
             logger.info("Code executed successfully", output_length=len(output))

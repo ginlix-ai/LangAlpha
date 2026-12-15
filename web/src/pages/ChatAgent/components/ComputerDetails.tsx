@@ -22,6 +22,7 @@ import type { Computer } from '@/types/api';
 import { useBrowserHere } from '../hooks/useBrowserHere';
 import { useComputerProviders, useComputerStorage } from '../hooks/useComputers';
 import type { ThisMac } from '../hooks/useRemoteControl';
+import { RuntimeSetting } from './RuntimeChoice';
 import { BrowserQualitySetting } from './BrowserQualitySetting';
 import { BrowserSigninsSetting } from './BrowserSigninsSetting';
 import { BrowserWindowSetting } from './BrowserWindowSetting';
@@ -218,6 +219,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
           </section>
 
           <ComputerConnection computer={computer} />
+          {computer.ssh?.runtime_profile && <RuntimeSetting key={computer.computer_id} computer={computer} />}
 
           <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
 

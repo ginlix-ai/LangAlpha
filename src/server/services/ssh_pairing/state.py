@@ -493,6 +493,8 @@ async def create_pairing(
     Raises:
         SSHUnavailable: Keys cannot be stored here, or Redis is off.
     """
+    from src.server.services.ssh_pairing import linux_helper
+
     await ensure_client_key(user_id)
     token = secrets.token_hex(16)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=PAIRING_TTL_S)
@@ -510,6 +512,9 @@ async def create_pairing(
         # echo is the shell's own, so no process holds the token in its
         # arguments.
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
+        linux_helper_command=linux_helper.command(url)
+        if linux_helper.available()
+        else None,
         script_url=url,
         expires_at=expires_at,
         local_only=base_is_local(base),

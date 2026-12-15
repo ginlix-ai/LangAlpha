@@ -596,12 +596,18 @@ async def start_code_job(
     reruns = _INSTALL_RERUNS
     while True:
         outcome = await _run_code(sandbox, code, left, context, carried, until)
-        if not isinstance(outcome, _jobs.Ended) or outcome.exit_code == 0 or not reruns:
+        if not isinstance(outcome, _jobs.Ended) or outcome.exit_code == 0:
             return outcome
         # Never the output: it carries what the code printed and what its
         # subprocesses wrote, and a name read here is installed.
         package = mcp_setup.missing_import(outcome.raised)
         if package is None:
+            return outcome
+        # Respect Minimal even when the public package index is reachable.
+        # Names come from the exception record, never from printed output.
+        if outcome.raised == package and package in getattr(sandbox.runtime, "full_only_imports", ()):
+            return dataclasses.replace(outcome, full_import=package)
+        if not reruns:
             return outcome
         logger.info(
             "Attempting auto-install and retry",

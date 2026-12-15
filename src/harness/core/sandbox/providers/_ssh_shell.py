@@ -433,6 +433,7 @@ def env_file(env: Mapping[str, str], home: str, root: str, computer: str) -> str
         # Where the install leaves the font cache a Mac needs (see bootstrap).
         f'export MPLCONFIGDIR="{p.matplotlib}"',
         "unset __la_R __la_n",
+        bootstrap.package_sources(q(base), q(computer_dir(home, computer))),
         f"export LANGALPHA_DATA_TOKEN_FILE={q(SandboxLayout(root).mcp_tokens)}",
         # A client synced before the rename reads only the former name, and the
         # env is rewritten before the asset sync replaces it, which can fail.

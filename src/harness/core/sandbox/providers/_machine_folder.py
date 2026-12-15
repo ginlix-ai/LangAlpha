@@ -221,6 +221,9 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
     ) -> str:
         """A management script's stdout; raises on a nonzero exit."""
         result = await self._script(link, script, timeout=timeout, root=root)
+        return self._checked_stdout(result)
+
+    def _checked_stdout(self, result: ScriptResult) -> str:
         if result.exit_code != 0:
             detail = (result.stderr or result.stdout).decode(errors="replace").strip()
             raise RuntimeError(
@@ -373,31 +376,24 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
             )
         self._set_state(RuntimeState.RUNNING)
 
+    async def _install_runtime(self, link: L, timeout: int) -> FramedResult | None:
+        groups = self._install_groups()
+        check = bootstrap.stamp_check_script(self._id, groups)
+        if (await self._run(link, check)).strip() == "current":
+            return None
+        return await self._framed(
+            link, bootstrap.bootstrap_script(
+                lock_wait_s=max(timeout // 2, timeout - 30), computer=self._id, groups=groups
+            ), timeout=timeout, computer=False,
+        )
+
     async def _bootstrap(
         self, link: L, *, timeout: int, creating: bool = False
     ) -> None:
-        groups = self._install_groups()
-        out = await self._run(link, bootstrap.stamp_check_script(self._id, groups))
-        if out.strip() == "current":
-            return
         started = time.monotonic()
-        logger.info(
-            f"Installing the {self.noun} runtime",
-            **self._log_fields(),
-            **({} if groups is None else {"groups": sorted(groups)}),
-        )
-        result = await self._framed(
-            link,
-            # Waiting on another install gives up before this call does, so
-            # the error says what held it.
-            bootstrap.bootstrap_script(
-                lock_wait_s=max(timeout // 2, timeout - 30),
-                computer=self._id,
-                groups=groups,
-            ),
-            timeout=timeout,
-            computer=False,
-        )
+        result = await self._install_runtime(link, timeout)
+        if result is None:
+            return
         elapsed = time.monotonic() - started
         output = result.stdout.decode(errors="replace")
         phases = bootstrap.phase_seconds(output)

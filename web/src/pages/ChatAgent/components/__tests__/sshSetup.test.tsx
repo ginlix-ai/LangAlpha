@@ -111,6 +111,21 @@ beforeEach(() => {
 });
 
 describe('pairing', () => {
+  it('switches the command and preview together without minting another token', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), local_only: true, linux_helper_command: 'install-helper' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('install-helper')).toBeInTheDocument();
+    expect(screen.getByText(/on the computer running/)).toBeInTheDocument();
+    expect(screen.getByText(/Using a mirror/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View script' })).toHaveAttribute('href', pairing('tok1').script_url.replace('/script', '/linux-helper'));
+    await user.click(screen.getByRole('button', { name: 'SSH server' }));
+    expect(screen.getByText(pairing('tok1').command)).toBeInTheDocument();
+    expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
   it('mints one command once SSH is picked and waits for the machine', async () => {
     const user = userEvent.setup();
     open();
@@ -138,6 +153,44 @@ describe('pairing', () => {
     open();
     await pickSsh(user);
     expect(await screen.findByText('me@devbox checked in. Connecting...')).toBeInTheDocument();
+  });
+
+  it('shows the detected savings before opting in and recalculates both profiles', async () => {
+    mockStatus.mockResolvedValue({ ...READY, probe: probe({
+      runtime_profiles: true,
+      runtime_estimate: {
+        system_python: true,
+        full: { download_bytes: 544577749, reuse_bytes: 430512344, matches: 58 },
+        minimal: { download_bytes: 78216932, reuse_bytes: 35076390, matches: 26 },
+      },
+    }) });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    expect(await screen.findByText('Full 519 MB · Minimal 75 MB')).toBeVisible();
+    expect(screen.getByText(/We recommend reuse/)).toBeVisible();
+    expect(screen.getByText(/System Python 3.12 detected.*58 package matches.*109 MB/)).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Reuse Python and local packages' }));
+    expect(screen.getByText('Full 411 MB · Minimal 33 MB')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Minimal' }));
+    expect(screen.getByText(/26 package matches.*41 MB/)).toBeVisible();
+  });
+
+  it('defaults to Full and submits Minimal with opt-in reuse on supported machines', async () => {
+    mockStatus.mockResolvedValue({ ...READY, probe: probe({ runtime_profiles: true }) });
+    const user = userEvent.setup();
+    const submit = open();
+    await pickSsh(user);
+    expect(await screen.findByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true');
+    const reuse = screen.getByRole('checkbox', { name: 'Reuse Python and local packages' });
+    expect(reuse).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Minimal' }));
+    await user.click(reuse);
+    expect(screen.getByText(/~\/.langalpha\/wheels/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add computer' }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      ssh: expect.objectContaining({ runtime_profile: 'minimal', reuse_dependencies: true }),
+    }));
   });
 
   it('shows the machine once ready and adds it with the pinned key, the prefilled name and folder', async () => {

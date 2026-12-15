@@ -14,6 +14,7 @@ import type { Computer, ComputerStartFailure } from '@/types/api';
 
 import type { ThisMac } from '../hooks/useRemoteControl';
 import type { PowerAction } from '../hooks/useComputerActions';
+import { RuntimeProgressNote } from './RuntimeProgressNote';
 import { usePrepareStage } from '../hooks/computerPreparation';
 import {
   isComputerInMotion,
@@ -232,7 +233,10 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
       </p>,
     );
   }
-  if (isComputerPreparing(computer)) {
+  const settingUpPython = computer.status === 'starting' && !!computer.ssh?.runtime_profile;
+  if (settingUpPython) {
+    notes.push(<RuntimeProgressNote key="runtime" computerId={computer.computer_id} hintId={prepareHintId} />);
+  } else if (isComputerPreparing(computer)) {
     notes.push(
       <p key="preparing" id={prepareHintId} className="computer-card-note">
         {t(
@@ -253,7 +257,7 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
   return (
     <>
       {notes}
-      <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake} />
+      {!settingUpPython && <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake} />}
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}
       {computer.ssh?.key_line_note && (

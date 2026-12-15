@@ -21,7 +21,14 @@ export type ComputerStatus =
   | 'deleted';
 
 /** Where an `ssh` computer lives. */
+export interface SshRuntimeChoice {
+  runtime_profile: 'full' | 'minimal';
+  reuse_dependencies: boolean;
+}
+
 export interface ComputerSsh {
+  runtime_profile?: SshRuntimeChoice['runtime_profile'] | null;
+  reuse_dependencies?: boolean;
   host: string;
   port: number;
   username: string;
@@ -485,7 +492,7 @@ export interface ComputerCreate {
   /** Omitted means the deployment's default provider. */
   kind?: string;
   /** The target of an `ssh` computer, with the host key it answered with when the server connected. */
-  ssh?: SshTarget & {
+  ssh?: SshTarget & Partial<SshRuntimeChoice> & {
     host_key: string;
     root_dir?: string;
     /** The owner a 409 `folder_marked` named, whose folder the user chose to take over. */
@@ -515,7 +522,21 @@ export interface SshKeyResponse {
 }
 
 /** `POST /api/v1/computers/ssh/probe` success. */
+interface RuntimeDownload {
+  download_bytes: number;
+  reuse_bytes: number;
+  matches: number;
+}
+
+export interface RuntimeEstimate {
+  full: RuntimeDownload;
+  minimal: RuntimeDownload;
+  system_python: boolean;
+}
+
 export interface SshProbeResult {
+  runtime_estimate?: RuntimeEstimate | null;
+  runtime_profiles?: boolean;
   host_key: string;
   fingerprint: string;
   os: string;
@@ -564,6 +585,7 @@ export interface SshPairing {
   token: string;
   /** `echo 'url = "<script_url>"' | curl -fsSL -K - | sh`, run on the machine as the login to use. */
   command: string;
+  linux_helper_command?: string | null;
   script_url: string;
   expires_at: string;
   /** The command reaches the server only from the machine running it, so it adds that machine alone. */

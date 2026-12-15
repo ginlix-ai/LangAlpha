@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { queryKeys } from '@/lib/queryKeys';
-import type { SshErrorCode, SshPairingMachine, SshTarget } from '@/types/api';
+import type { SshRuntimeChoice, SshErrorCode, SshPairingMachine, SshTarget } from '@/types/api';
 
 import { useSshKey, useSshPairingMint, useSshPairingStatus } from '../hooks/useComputers';
 import { connectSshPairing, probeSsh } from '../utils/api';
@@ -124,6 +124,8 @@ function machineAddress(machine: SshPairingMachine | null): string {
 
 /** What the ready step shows and sets; `startOver` is offered only where another machine can be picked. */
 export interface SshReadyStep {
+  runtime: SshRuntimeChoice;
+  setRuntime: (runtime: SshRuntimeChoice) => void;
   folder: string;
   setFolder: (folder: string) => void;
   folderOpen: boolean;
@@ -146,14 +148,17 @@ export function useSshReadyFields(ready: SshReady | null) {
   const [folderOpen, setFolderOpen] = useState(false);
   // On unless the user says otherwise: a folder lost on their machine can then
   // be restored.
+  const [runtime, setRuntime] = useState<SshRuntimeChoice>({ runtime_profile: 'full', reuse_dependencies: false });
   const [filesBackup, setFilesBackup] = useState(true);
 
   const folder = typedFolder ?? ready?.probe.suggested_root_dir ?? '';
   // The machine's part of the create body, or null until a supported one is in.
   const body = sshCreateBody(ready, folder);
+  if (body && ready?.probe.runtime_profiles) Object.assign(body, runtime);
   const create = body ? { ssh: body, files_backup: filesBackup } : null;
 
   const step: SshReadyStep = {
+    runtime, setRuntime,
     folder,
     setFolder: setTypedFolder,
     folderOpen,
@@ -169,6 +174,7 @@ export function useSshReadyFields(ready: SshReady | null) {
     defaultName: ready ? sshDefaultName(ready) : null,
     /** Back to the prefill, for another machine. */
     reset: () => {
+      setRuntime({ runtime_profile: 'full', reuse_dependencies: false });
       setTypedFolder(null);
       setFolderOpen(false);
     },
@@ -353,6 +359,7 @@ export function useSshSetup(
       limitMessage: mint.isError ? sshLimitMessage(mint.error, t) : null,
       command: token ? mint.data?.command ?? null : null,
       localOnly: mint.data?.local_only ?? false,
+      linuxCommand: token ? mint.data?.linux_helper_command ?? null : null,
       scriptUrl: token ? mint.data?.script_url ?? null : null,
       status: pairing,
       expired,

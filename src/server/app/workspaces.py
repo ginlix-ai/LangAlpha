@@ -402,6 +402,7 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
         error: str | None = None,
         stage: str | None = None,
         start_failure: dict | None = None,
+        runtime_progress: dict | None = None,
     ) -> str:
         return sse_status_event(
             {"workspace_id": workspace_id, "computer_id": computer_id},
@@ -410,6 +411,7 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
             error,
             stage,
             start_failure,
+            runtime_progress,
         )
 
     async def _read_status() -> str | None:

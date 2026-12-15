@@ -28,6 +28,7 @@ ConnectErrorCode = Literal[
     "unsupported",
     "private_address",
     "root_dir",
+    "runtime_unavailable",
 ]
 # The codes of a machine that did not answer, as against one that answered and
 # refused. ``not_connected`` is a tunneled machine with no tunnel up, and

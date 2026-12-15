@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, Literal, Mapping, Optional
 
 from pydantic import ValidationError
 
+from src.config.ssh_release import profiles_available
 from src.server.contracts import tunnel_health
 from src.server.database.ssh_key_line import KEY_LINE_NOTE
 from src.server.database.ssh_tunnels import gateway_settled, get_tunnels
@@ -173,6 +174,12 @@ def ssh_info(
             tunnel_id, tunnels.get(tunnel_id) or {}, helper=bool(config.get("helper"))
         )
     return ComputerSSHInfo(
+        runtime_profile=(
+            config.get("runtime_profile", "full")
+            if profiles_available(config.get("os") or "", machine.get("arch") or "")
+            else None
+        ),
+        reuse_dependencies=bool(config.get("reuse_dependencies")),
         host=config.get("host") or "",
         port=int(config.get("port") or 22),
         username=config.get("username") or "",

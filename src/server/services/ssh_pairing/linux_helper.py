@@ -1,0 +1,57 @@
+"""A per-gateway Linux installation, offered only on configured deployments."""
+
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import shlex
+from importlib.resources import files
+
+from src.config.ssh_release import helper_release
+from src.server.services.ssh_pairing import state
+from src.server.services.ssh_tunnels import deployment_tunnel_name, tunnels_enabled
+
+ARCHES = ("x86_64", "aarch64")
+
+
+def available() -> bool:
+    if not tunnels_enabled():
+        return False
+    try:
+        artifacts = [helper_release(a) for a in ARCHES]
+    except (OSError, KeyError, ValueError, TypeError):
+        logging.getLogger(__name__).exception("Invalid Linux helper release")
+        return False
+    return any(a and (a.mirror or a.path.is_file()) for a in artifacts)
+
+
+def command(url: str) -> str:
+    config = shlex.quote(
+        state.curl_url_line(url.removesuffix("/script") + "/linux-helper")
+    )
+    return f"printf '%s\\n' {config} | curl -q -fsS -K - | sh"
+
+
+async def render(pairing: state.PairingState) -> str:
+    url = state.script_url(pairing.token, pairing.base)
+    deployment = await deployment_tunnel_name()
+    artifacts = [helper_release(arch) for arch in ARCHES]
+    values = {
+        "AMD_DIGEST": artifacts[0].digest if artifacts[0] else "",
+        "ARM_DIGEST": artifacts[1].digest if artifacts[1] else "",
+        "DEPLOYMENT": deployment,
+        "MIRROR": next(a.mirror for a in artifacts if a),
+        "PAIR_URL": url,
+        "DOWNLOAD_CONFIG": state.curl_url_line(
+            url.removesuffix("/script") + "/linux-helper/download"
+        ),
+        "REQUEST_ID": secrets.token_hex(12),
+        "RECONNECT": "yes" if pairing.computer_id else "no",
+    }
+    template = (files(__package__) / "scripts/linux_helper.sh").read_text()
+    return re.sub(
+        r"\b(" + "|".join(values) + r")\b",
+        lambda m: shlex.quote(values[m[0]]),
+        template,
+    )
