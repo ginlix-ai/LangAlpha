@@ -1,0 +1,30 @@
+{
+  "section": { "usage": "用量" },
+  "definition": { "usage": "按日期、模型和工作区查看你的对话花费" },
+  "usagePage": {
+    "range": "时间范围",
+    "lastDays_other": "{{count}} 天",
+    "allTime": "全部",
+    "spend": "花费",
+    "estimate": "按各模型的标价估算，实际以服务商账单为准。",
+    "loading": "正在加载用量…",
+    "failed": "无法加载用量，请稍后再试。",
+    "empty": "该时间范围内还没有对话。",
+    "cost": "估算花费",
+    "ownKeys": "{{share}} 使用你自己的密钥",
+    "turns": "对话轮次",
+    "input": "输入 tokens",
+    "cached": "{{share}} 来自缓存",
+    "output": "输出 tokens",
+    "dailyLabel": "每日花费",
+    "peak": "单日最高 {{value}}",
+    "turnCount_other": "{{count}} 轮",
+    "byModel": "按模型",
+    "modelLine": "{{calls}} 次调用 · 输入 {{input}} · 输出 {{output}}",
+    "byWorkspace": "按工作区",
+    "unnamed": "无工作区",
+    "deleted": "已删除",
+    "byService": "工具与服务",
+    "callCount_other": "{{value}} 次调用"
+  }
+}

@@ -14,6 +14,7 @@ import type {
 } from '@/types/automation';
 import { buildRateLimitError, type PageLinkSpec } from '@/utils/rateLimitError';
 import { listens } from './triggerKinds';
+import { PLATFORM_URL } from '@/config/supportLinks';
 
 export function isRunLive(status: ExecutionStatus): boolean {
   return status === 'running' || status === 'pending';
@@ -233,9 +234,6 @@ export function automationActions(a: Automation): AutomationActions {
     canDismiss: needsAttention(a) && !!a.last_execution && isRunFailed(a.last_execution.status),
   };
 }
-
-/** The same fallback every caller of the quota denial builder uses. */
-const PLATFORM_URL = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
 
 /** Where a run a usage limit stopped sends the reader: the plan and usage
  *  pages every quota denial offers, from the builder that words them, so an

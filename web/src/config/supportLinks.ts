@@ -9,10 +9,11 @@ import { isPlatformMode } from './hostMode';
 /**
  * The account portal's base, from `VITE_PLATFORM_URL`: a path on this origin or
  * an absolute URL, with no trailing slash. Null outside platform mode, where the
- * portal does not exist even if the variable is set.
+ * portal does not exist even if the variable is set, and for a platform build
+ * that sets it empty: one that signs people in but runs no portal of its own.
  */
 export const PLATFORM_URL: string | null = isPlatformMode
-  ? import.meta.env.VITE_PLATFORM_URL || '/account'
+  ? productPage(import.meta.env.VITE_PLATFORM_URL, '/account')
   : null;
 
 /** A page of the account portal, by its path (`plans`, `integrations`); null

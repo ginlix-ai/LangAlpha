@@ -112,7 +112,7 @@ A pack is a product area the build may carry: its pages, cards, settings, copy a
 | `VITE_CDN_BASE` | `/` | Asset base for CDN builds. **Disables stale-build recovery** — every layer assumes same-origin `/assets/` (see Landmines) |
 | `VITE_COOKIE_DOMAIN` | (unset = host-only) | Parent domain to share auth/locale cookies across subdomains |
 | `VITE_APP_ENTRY_PATH` | `/app` (platform) / `/` (oss) | Where the SPA entry (login + anonymous bounce) mounts; set `/` on a dedicated app subdomain |
-| `VITE_PLATFORM_URL` | `/account` | Platform console origin/path for account, plans and integrations links. Absolute origin on a split-host deploy; **no trailing slash** (call sites concatenate) |
+| `VITE_PLATFORM_URL` | `/account` | Platform console origin/path for account, plans and integrations links. Absolute origin on a split-host deploy; **no trailing slash** (call sites concatenate). Set empty, a platform build runs no portal: the account menu's console items, the Settings sections that only lead there and every quota denial's plan links are left out. Read through `PLATFORM_URL` (`config/supportLinks.ts`), never the variable |
 | `VITE_CONTACT_EMAILS` | (unset = no contact rows) | Comma-separated support addresses; the first is the spec dialog's "Contact support" link |
 | `VITE_SUPPORT_CONTACT_ENABLED` | (unset = off) | Set `true` in platform mode to add a "Contact support" row to the account menu's Help submenu, linking to the portal's `support/contact` page. Without it the submenu lists only the documentation links |
 | `VITE_PRIVACY_URL` | (unset = no privacy link) | Address of the privacy policy. The sign-in and legal pages link to it, and `/privacy` forwards to it |

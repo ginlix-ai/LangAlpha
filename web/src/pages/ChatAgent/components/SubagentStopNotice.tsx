@@ -4,16 +4,14 @@ import { PauseCircle } from 'lucide-react';
 import { ErrorLink } from '@/components/ui/error-banner';
 import { CREDIT_STOP_ERROR_TYPE } from '@/types/sse';
 import { buildRateLimitError } from '@/utils/rateLimitError';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import { useSubagentTelemetries } from './SubagentTelemetryContext';
 import { clampReason } from './messageList/subagentRun/text';
 
 function accountLinks(reason: string) {
   // Same builder the pause card uses, so the two surfaces send the user to the
   // same pages with the same wording rather than growing a second answer.
-  return buildRateLimitError(
-    { message: reason },
-    (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account',
-  ).links;
+  return buildRateLimitError({ message: reason }, PLATFORM_URL).links;
 }
 
 /**

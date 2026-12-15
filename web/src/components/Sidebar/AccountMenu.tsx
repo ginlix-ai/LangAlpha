@@ -23,6 +23,9 @@ import type { ReportSubject } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
 import { usePortalHost } from '@/components/AccountPortal/PortalHost';
+import shellParts from 'virtual:packs/shell';
+import { ownerOffered } from '@/packs/offered';
+import { useServerPacks } from '@/hooks/useServerPacks';
 
 // Lazy: the menu is on every page and the report form opens from it rarely.
 const ReportDialog = lazy(() => import('@/components/report/ReportDialog'));
@@ -41,6 +44,9 @@ const CONSOLE_ITEMS = [
   { href: PLATFORM_URL, icon: CreditCard, labelKey: 'sidebar.account' },
   { href: INTEGRATIONS_URL, icon: Plug, labelKey: 'sidebar.integrations' },
 ];
+
+/** What the packs add to this menu, with the pack that adds each. */
+const PACK_ITEMS = shellParts.flatMap(({ pack, part }) => (part.accountMenu ?? []).map((item) => ({ pack, ...item })));
 
 /** The sidebar's bottom row: the avatar and name, opening the account menu. */
 const AccountMenu: React.FC = () => {
@@ -64,6 +70,8 @@ const AccountMenu: React.FC = () => {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const reportsEnabled = useReportsEnabled();
+  const offered = useServerPacks();
+  const packItems = PACK_ITEMS.filter(({ pack }) => ownerOffered(pack, offered));
 
   const avatarUrl = useMemo(() => {
     const url = user?.avatar_url;
@@ -205,6 +213,13 @@ const AccountMenu: React.FC = () => {
                   {t(labelKey)}
                 </span>
               </a>
+            </DropdownMenuItem>
+          ))}
+
+          {packItems.map(({ pack, id, to, icon: Icon, labelKey }) => (
+            <DropdownMenuItem key={`${pack}.${id}`} onSelect={() => navigate(to)}>
+              <Icon className="h-4 w-4" />
+              {t(labelKey)}
             </DropdownMenuItem>
           ))}
 

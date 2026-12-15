@@ -1152,6 +1152,7 @@ web.slot.settingsMeta: SettingsMetaPart from slots/settings.ts
 web.slot.settingsMeta.sections: optional field
 web.slot.settingsMeta.settings: optional field
 web.slot.shell: ShellPart from slots/shell.ts
+web.slot.shell.accountMenu: optional field
 web.slot.shell.feedEvents: optional field
 web.slot.shell.forgetWorkspace: optional field
 web.slot.shell.keptOnPreferenceReset: optional field

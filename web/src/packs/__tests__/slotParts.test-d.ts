@@ -50,4 +50,7 @@ export type SlotParts = [
   Holds<Fills<typeof import('../../../packs/desk/slots/chat'), typeof import('virtual:packs/chat')>>,
   Holds<Fills<typeof import('../../../packs/desk/slots/chatTools'), typeof import('virtual:packs/chatTools')>>,
   Holds<Fills<typeof import('../../../packs/desk/slots/refusals'), typeof import('virtual:packs/refusals')>>,
+  Holds<Fills<typeof import('../../../packs/usage/slots/shell'), typeof import('virtual:packs/shell')>>,
+  Holds<Fills<typeof import('../../../packs/usage/slots/settingsMeta'), typeof import('virtual:packs/settingsMeta')>>,
+  Holds<Fills<typeof import('../../../packs/usage/slots/settings'), typeof import('virtual:packs/settings')>>,
 ];

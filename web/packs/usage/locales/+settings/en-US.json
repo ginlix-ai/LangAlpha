@@ -1,0 +1,33 @@
+{
+  "section": { "usage": "Usage" },
+  "definition": { "usage": "What your turns cost, by day, model and workspace" },
+  "usagePage": {
+    "range": "Range",
+    "lastDays_one": "{{count}} day",
+    "lastDays_other": "{{count}} days",
+    "allTime": "All time",
+    "spend": "Spend",
+    "estimate": "Estimated from each model's list price. Your provider's bill is the record.",
+    "loading": "Loading usage…",
+    "failed": "Usage could not be loaded. Try again in a moment.",
+    "empty": "No turns in this range yet.",
+    "cost": "Estimated cost",
+    "ownKeys": "{{share}} on your own keys",
+    "turns": "Turns",
+    "input": "Input tokens",
+    "cached": "{{share}} from cache",
+    "output": "Output tokens",
+    "dailyLabel": "Cost per day",
+    "peak": "Peak day {{value}}",
+    "turnCount_one": "{{count}} turn",
+    "turnCount_other": "{{count}} turns",
+    "byModel": "By model",
+    "modelLine": "{{calls}} calls · {{input}} in · {{output}} out",
+    "byWorkspace": "By workspace",
+    "unnamed": "No workspace",
+    "deleted": "Deleted",
+    "byService": "Tools and services",
+    "callCount_one": "{{value}} call",
+    "callCount_other": "{{value}} calls"
+  }
+}

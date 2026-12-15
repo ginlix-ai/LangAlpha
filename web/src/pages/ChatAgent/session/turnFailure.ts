@@ -11,6 +11,7 @@ import type { AccountStanding } from '@/lib/accountRules';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import { holdsDraft, othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
 import { buildRateLimitError, type PageLinkSpec, type StructuredError } from '@/utils/rateLimitError';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import { BUSY_REFUSAL_KEYS, isBusyCode } from '../hooks/utils/forkRefusal';
 import { isNeedsComputer, needsBackupError, needsBackupOf, needsComputerError } from '../utils/needsComputer';
 
@@ -62,8 +63,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   if (packWords !== null) return answer(packWords, false);
   if (errObj.status === 429) {
     const info = (errObj.rateLimitInfo || {}) as Record<string, unknown>;
-    const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-    return answer(buildRateLimitError(info, platformUrl), true);
+    return answer(buildRateLimitError(info, PLATFORM_URL), true);
   }
   const errorInfo = errObj.errorInfo as Record<string, unknown> | undefined;
   const refusal = readTurnRefusal(errorInfo);

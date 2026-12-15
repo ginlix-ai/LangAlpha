@@ -30,6 +30,7 @@ import { useReportBackWatch } from './useReportBackWatch';
 import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
 import { buildRateLimitError, type StructuredError } from '@/utils/rateLimitError';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import { holdsDraft, readTurnRefusal } from '@/lib/turnRefusal';
 import { packTurnRefusal, readTurnFailure, type TurnFailure } from '../session/turnFailure';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -3086,8 +3087,7 @@ export function useChatMessages(
         const info = (errObj.rateLimitInfo ||
           errObj.errorInfo ||
           {}) as Record<string, unknown>;
-        const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-        setMessageError(buildRateLimitError(info, platformUrl));
+        setMessageError(buildRateLimitError(info, PLATFORM_URL));
         setMessages((prev) =>
           updateMessage(prev, assistantMessageId, (msg) => finalizeAssistantMessage(msg, wasInterruptedRef.current ? 'paused' : 'completed'))
         );

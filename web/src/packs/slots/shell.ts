@@ -31,6 +31,17 @@ export interface PackNavItem extends Omit<NavItem, 'requires' | 'gate'> {
   gate?: string;
 }
 
+/** An item a pack adds to the account menu, above Settings: an in-app place. */
+export interface PackAccountMenuItem {
+  /** Unique within the pack. */
+  id: string;
+  /** An in-app path, such as a Settings section's `/settings?tab=<id>`. */
+  to: string;
+  icon: NavItem['icon'];
+  /** A main-catalog key (`+translation`): the menu draws before any lazy namespace loads. */
+  labelKey: string;
+}
+
 export interface PackMenuCommand {
   route: string;
   /** Declared to the shell only on a settled `true` for this name from the pack's `useGates`. */
@@ -60,6 +71,7 @@ export type FeedEventHandler = (
 export interface ShellPart {
   routes?: readonly PackRoute[];
   nav?: readonly PackNavItem[];
+  accountMenu?: readonly PackAccountMenuItem[];
   menuCommands?: Partial<Record<DesktopMenuCommand, PackMenuCommand>>;
   /** The page the app opens on; at most one selected pack may name one, unless the product names the page (`VITE_OPENING`). */
   opening?: string;

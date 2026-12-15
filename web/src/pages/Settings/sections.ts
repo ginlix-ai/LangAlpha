@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import settingsMetaParts from 'virtual:packs/settingsMeta';
 import { isPlatformMode } from '@/config/hostMode';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import { canDesktopSettings } from '@/lib/desktop';
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
@@ -152,7 +153,10 @@ export function sectionShown(section: Section, offered: OfferedPacks = BUILD_PAC
   const meta = SECTIONS[section];
   if (!ownerOffered(PACK_SECTION_OWNERS.get(section), offered)) return false;
   if (meta.desktopOnly && !canDesktopSettings()) return false;
-  return isPlatformMode ? !meta.selfHostedOnly : !meta.platformOnly;
+  // A section that only leads into the account portal needs one: a platform
+  // build that signs people in may still run none (`VITE_PLATFORM_URL=`).
+  if (meta.platformOnly) return PLATFORM_URL !== null;
+  return !(isPlatformMode && meta.selfHostedOnly);
 }
 
 /** Whether the section is offered in Settings' rail, its search and the
