@@ -31,6 +31,7 @@ from market_protocol import AssetClass, served_display_decimals, to_canonical
 from ._bars_source import ChartBars
 from ._util import first_line, tz_for_symbol
 from ._view import RANGE_PRESETS, Frame, UserView, preset_window
+from .schema import TIMEFRAMES
 
 RENDER_DIR = Path(__file__).with_name("render")
 ENTRY = "chart-render.html"
@@ -151,15 +152,19 @@ def api(job: SnapshotJob, path: str, query: dict, unanswered: list[str]) -> tupl
             daily = kind == "daily"
             timeframe = "1day" if daily else q.get("interval")
             # Match useCandleProfiles without confusing detail with the main series.
-            fine = "5min" if job.timeframe in ("1day", "4hour") else "1min"
-            detail = job.layout is not None and timeframe == fine != job.timeframe
-            if not detail and (daily != (job.timeframe == "1day") or timeframe != job.timeframe):
+            intervals = {job.timeframe}
+            if job.layout is not None:
+                panes = job.layout.get("panes")
+                if isinstance(panes, list):
+                    intervals.update(p["timeframe"] for p in panes if isinstance(p, dict) and p.get("timeframe") in TIMEFRAMES)
+                intervals |= {"5min" if tf in ("1day", "4hour") else "1min" for tf in intervals}
+            if timeframe not in intervals or daily != (timeframe == "1day"):
                 unanswered.append(f"bars at another timeframe ({path}?interval={q.get('interval')})")
                 return 404, {"detail": "Not Found"}
             bars = job.bars
             if job.layout is not None:
                 ticker = parts[-1]
-                key = f"{ticker}/{timeframe}" if detail else ticker
+                key = f"{ticker}/{timeframe}" if timeframe != job.timeframe else ticker
                 if key not in job.sources:
                     job.sources[key] = ChartBars(ticker, timeframe, tz_for_symbol(ticker), None)
                 bars = job.sources[key]
