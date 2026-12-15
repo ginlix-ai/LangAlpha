@@ -64,12 +64,19 @@ reaches `price_data`, so code on a computer can read them. Where that matters:
 | `resolve_assets` | Bloomberg ids, tickers or RICs to Marquee asset ids |
 | `get_basket_constituents` | members of a GS basket or index (third-party index members are refused) |
 | `search_research_widgets` | the questions Goldman's analysts chart in MarketView, with the datasets behind each |
+| `list_research_content` | Goldman's published content from Content Services (GS Publishing, `api.gspublishing.com`) between two dates |
 
 The `goldman-marquee` skill (`plugins/goldman_sachs_marquee/skills/`) maps
 questions to datasets and has the agent read in code, so rows stay in the
 sandbox and only the numbers an answer uses reach the model. The server's
 instruction points the agent to it. Its dataset map was checked against one
 app's entitlements; `search_datasets` is the live answer for yours.
+
+Content Services is served by GS Publishing (`api.gspublishing.com`), on the
+same OAuth token, and needs its own entitlement: the `read_content` scope
+alone is not enough. GS Publishing accepts an unentitled app's token and
+answers every read 403, which the tool reports as `auth_failed`. Its records
+pass through as Goldman sends them until a live read shows their shape.
 
 Catalog and entitlement answers are cached for six hours per server process.
 Errors follow the contract: a dataset the app may not read is `auth_failed`,

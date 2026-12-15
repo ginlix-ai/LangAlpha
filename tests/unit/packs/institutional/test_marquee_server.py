@@ -124,9 +124,53 @@ def test_docstrings_keep_the_agent_contract():
         if isinstance(node, ast.AsyncFunctionDef)
         and any(getattr(d, "func", None) is not None for d in node.decorator_list)
     ]
-    assert len(tools) == 6
+    assert len(tools) == 7
     for node in tools:
         doc = ast.get_docstring(node) or ""
         assert re.search(r"^Returns:\n\s+dict:", doc, re.MULTILINE), node.name
         assert not re.search(r"^\s*(Examples?|Note):", doc, re.MULTILINE), node.name
         assert len(doc) <= 920, node.name
+
+
+@pytest.mark.asyncio
+async def test_content_is_read_from_gs_publishing_with_the_dates_it_requires(server):
+    """Content Services lives on GS Publishing, not Marquee's data host, and
+    refuses a read without toDate; records come back as Goldman sends them."""
+    records = [{"id": "c1", "title": "Gold: raising the path"}]
+    sent = _marquee(server, {("GET", "/content"): httpx.Response(200, json={"data": records})})
+    res = await server.list_research_content("2026-12-08", "2026-12-15", limit=5)
+    assert res["data"] == records and res["count"] == 1
+    request = next(r for r in sent if r.url.path == "/v1/content")
+    assert request.url.host == "api.gspublishing.com"
+    assert dict(request.url.params) == {
+        "fromDate": "2026-12-08",
+        "toDate": "2026-12-15",
+        "offset": "0",
+        "limit": "5",
+        "language": "en",
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_app_gs_publishing_has_not_entitled_is_told_the_scope_is_not_enough(server):
+    # GS Publishing accepts the token, then answers a bare HTML 403.
+    _marquee(server, {("GET", "/content"): httpx.Response(403, text="<html>Forbidden</html>")})
+    res = await server.list_research_content("2026-12-08", "2026-12-15")
+    assert res["error"] == "auth_failed"
+    assert "read_content scope alone does not grant it" in res["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_marquee_service_the_gateway_does_not_route_is_named(server):
+    refusal = {
+        "messages": [
+            "This router is configured to route only to APIs or endpoints tagged with certain tags, "
+            "and the API or endpoint for this request is not.",
+            "Service ID: mq-widgets",
+            "API Title: MarketView Widgets",
+        ]
+    }
+    _marquee(server, {("GET", "/marketview/widgets"): httpx.Response(403, json=refusal)})
+    res = await server.search_research_widgets("gold")
+    assert res["error"] == "auth_failed"
+    assert res["detail"] == "Goldman has not enabled MarketView Widgets for this app; request it on developer.gs.com"

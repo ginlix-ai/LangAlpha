@@ -11,6 +11,7 @@ Tools:
 - resolve_assets: identifiers to Marquee asset ids
 - get_basket_constituents: a GS basket's members
 - search_research_widgets: the questions Goldman's analysts chart
+- list_research_content: Goldman's published content (Content Services, GS Publishing)
 
 The app signs in with OAuth client credentials sent as a Basic header, the
 form a platform secret can stand in for. The catalog and each dataset's
@@ -142,10 +143,19 @@ async def _bearer(refresh: bool = False) -> str:
 
 def _message(reply: httpx.Response) -> str:
     try:
-        messages = reply.json().get("messages") or []
-    except ValueError:
+        payload = reply.json()
+        messages = payload.get("messages") or [payload.get("message")]
+    except (ValueError, AttributeError):
         messages = []
     said = [m for m in messages if isinstance(m, str) and not m.startswith("Request:")]
+    # Goldman's gateway refuses a service the app is not subscribed to before
+    # any scope is read, naming the service in a later line.
+    if said and said[0].startswith("This router is configured"):
+        title = next(
+            (m.split(":", 1)[1].strip() for m in said if m.startswith("API Title:")),
+            "this service",
+        )
+        return f"Goldman has not enabled {title} for this app; request it on developer.gs.com"
     return (said[0] if said else reply.reason_phrase or "Marquee request failed")[:300]
 
 
@@ -695,6 +705,90 @@ async def search_research_widgets(query: str, limit: int = 10) -> _OUT_WIDGETS:
         for w in body.get("results") or []
     ]
     return make_response(rows, source=SOURCE, query=query)
+
+
+#: GS Publishing, where Goldman serves Content Services: another host than
+#: Marquee's data APIs, on the same OAuth token.
+PUBLISHING = "https://api.gspublishing.com/v1/content"
+
+_OUT_CONTENT = output_model(
+    "ListResearchContentOut",
+    envelope_schema(
+        described(
+            RECORDS,
+            "Content records as GS Publishing sends them; field names are vendor-native.",
+        ),
+        echo={
+            "from_date": described(STR, "First publication date read."),
+            "to_date": described(STR, "Last publication date read."),
+            "offset": described(INT, "Records skipped before this page."),
+        },
+    ),
+)
+
+
+@mcp.tool()
+async def list_research_content(
+    from_date: str,
+    to_date: str,
+    language: str = "en",
+    limit: int = 10,
+    offset: int = 0,
+) -> _OUT_CONTENT:
+    """Goldman's published content from Content Services (GS Publishing) between
+    two dates. Needs Goldman to have entitled the app to GS Publishing content.
+
+    Args:
+        from_date: First publication date, "YYYY-MM-DD".
+        to_date: Last publication date, "YYYY-MM-DD".
+        language: Content language (default "en").
+        limit: 1 to 50 (default 10).
+        offset: Records to skip, for the next page.
+
+    Returns:
+        dict: {from_date, to_date, offset, count, data, source}. data: content
+        records as GS Publishing sends them (field names vendor-native); print
+        one record's keys before relying on a field. On error:
+        {error: <code>, detail}; an app not entitled is auth_failed.
+    """
+    limit = max(1, min(limit, 50))
+    offset = max(0, offset)
+    params = {
+        "fromDate": from_date,
+        "toDate": to_date,
+        "offset": offset,
+        "limit": limit,
+        "language": language,
+    }
+    try:
+        body = await _call("GET", PUBLISHING, params=params)
+    except MarqueeError as e:
+        if e.status_code == 403:
+            # GS Publishing answers an app without the entitlement with a bare
+            # 403 page, after the token is accepted.
+            return make_error(
+                "auth_failed",
+                "Goldman has not entitled this app to GS Publishing content (Content Services); "
+                "the read_content scope alone does not grant it",
+            )
+        return _error(e)
+    records = body
+    if isinstance(body, dict):
+        records = next(
+            (
+                body[k]
+                for k in ("data", "results", "content", "items")
+                if isinstance(body.get(k), list)
+            ),
+            [body],
+        )
+    return make_response(
+        records if isinstance(records, list) else [records],
+        source=SOURCE,
+        from_date=from_date,
+        to_date=to_date,
+        offset=offset,
+    )
 
 
 if __name__ == "__main__":

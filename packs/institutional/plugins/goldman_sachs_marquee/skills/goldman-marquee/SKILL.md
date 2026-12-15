@@ -80,6 +80,20 @@ for w in search_research_widgets(query="gold")["data"]:
     print(w["widget_id"], "|", w["title"], "|", w["datasets"])
 ```
 
+## Goldman's published content
+
+`list_research_content(from_date, to_date)` reads Goldman's published content from Content Services (GS Publishing), a separate entitlement from the datasets. Where the app lacks it, every call is `auth_failed` saying so: say that once and answer from the datasets. Records come back as Goldman sends them, so look at one record's keys before relying on a field, and keep the text in code:
+
+```python
+from tools.gs_marquee import list_research_content
+
+res = list_research_content(from_date="2026-12-08", to_date="2026-12-15", limit=20)
+if "error" in res:
+    print(res["error"], res["detail"])          # not entitled: no content to cite
+elif res["data"]:
+    print(sorted(res["data"][0]))               # the fields, before reading any
+```
+
 ## Citing
 
 Give the source as Goldman Sachs Marquee, then the dataset name and its latest date: "GIR Commodities Research Forecasts (Marquee), 2026-12-15".
