@@ -160,14 +160,51 @@ async def test_submission_followed_to_terminal_answer(user_id, db_conn, status, 
     assert final["completed_at"] is not None
 
 
-async def test_revocation_uses_approval_setting_for_a_paper_execution(user_id, db_conn):
-    from src.packs.finance.database.order_attempts import insert_attempt, refuse_unasked_attempts
-    from src.server.services.brokerage_orders.models import AttemptStatus, BrokerOrder
+@pytest.mark.parametrize(
+    "execution,approval_mode,refused_by",
+    [
+        ("paper", "live", "live"),
+        ("live", "paper", "paper"),
+        ("paper", None, "paper"),
+        ("live", None, "live"),
+    ],
+)
+async def test_revocation_uses_the_approval_mode_recorded_at_proposal(
+    user_id, db_conn, monkeypatch, execution, approval_mode, refused_by
+):
+    from unittest.mock import AsyncMock, Mock
 
-    order = BrokerOrder(vendor="demo", mode="paper", approval_mode="live", action="cancel")
-    row = await insert_attempt(
-        user_id=user_id, server="broker", vendor="demo", message_id="turn", tool_call_id="call",
-        mode="paper", action="cancel", status=AttemptStatus.APPROVED, order=order.to_json(),
+    from src.packs.finance.database.order_attempts import get_attempt, refuse_unasked_attempts
+    from src.server.services.brokerage_capabilities import OrderMode
+    from src.server.services.brokerage_orders.models import BrokerOrder
+    from src.server.services.egress.order_ledger import OrderAttemptLedger
+    from src.server.services.tool_binding import OrderPolicy, order_payload
+
+    ledger = OrderAttemptLedger(user_id=user_id)
+    parsed = BrokerOrder(vendor="demo", account_ref="a", action="cancel", mode=execution)
+    monkeypatch.setattr(ledger, "_parse_request", Mock(return_value=parsed))
+    monkeypatch.setattr(ledger, "_account_mode", AsyncMock(return_value=OrderMode(execution)))
+    policy = OrderPolicy(
+        action=None if approval_mode else "cancel", mode=approval_mode or execution, approval=False,
     )
-    assert not await refuse_unasked_attempts(user_id, ["paper"], conn=db_conn)
-    assert await refuse_unasked_attempts(user_id, ["live"], conn=db_conn) == [row["attempt_id"]]
+    stamp = {
+        "server": "broker",
+        "vendor": "demo",
+        "order": order_payload(policy),
+        "approval": policy.approval,
+        "parameters": ["account", "action"],
+    }
+    proposal = await ledger.propose(
+        "turn", "call", "trade", stamp, {"account": "a", "action": "cancel"}
+    )
+    row = await get_attempt(proposal.attempt_id)
+    assert row["status"] == "approved"
+    assert row["mode"] == execution
+    if approval_mode is None:
+        assert "approval_mode" not in row["order_json"]
+    else:
+        assert row["order_json"]["approval_mode"] == approval_mode
+
+    other = "paper" if refused_by == "live" else "live"
+    assert not await refuse_unasked_attempts(user_id, [other], conn=db_conn)
+    assert await refuse_unasked_attempts(user_id, [refused_by], conn=db_conn) == [proposal.attempt_id]
