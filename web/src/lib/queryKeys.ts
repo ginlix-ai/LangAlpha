@@ -418,8 +418,10 @@ export const queryKeys = {
         allScopes ? 'all-scopes' : (workspaceId ?? 'user'),
       ],
     // One file of a skill, SKILL.md by default (the detail view).
-    content: (name: string, workspaceId: string | null = null, path = 'SKILL.md') =>
-      [...queryKeys.skills.all, 'content', name, workspaceId ?? 'user', path],
+    // `scope` is a workspace's id, `org` for the organization's copy, or null
+    // for the account's own.
+    content: (name: string, scope: string | null = null, path = 'SKILL.md') =>
+      [...queryKeys.skills.all, 'content', name, scope ?? 'user', path],
     // The server's upload caps; deployment configuration, so they hold for
     // the life of the page.
     limits: () => [...queryKeys.skills.all, 'limits'],
@@ -447,12 +449,16 @@ export const queryKeys = {
   // The user's order attempts. The list is paged by the server on a keyset
   // cursor, so a filter set is its own list rather than a client-side view of
   // one: the key carries the filters, and changing one starts a new page 1.
-  // The organization library. A publish or removal anywhere changes every
-  // list and the share dialogs' lookups, so all of them sit under `all`.
-  orgLibrary: {
-    all:       ['orgLibrary'],
-    list:      () => [...queryKeys.orgLibrary.all, 'list'],
-    published: (skillName: string) => [...queryKeys.orgLibrary.all, 'published', skillName],
+  // The organization catalog. A change to one item moves the list's
+  // waiting strip and badges too, so every read sits under `all`. A version
+  // never changes once written, so its files and a diff between two are kept
+  // per version.
+  orgCatalog: {
+    all:    ['orgCatalog'],
+    list:   () => [...queryKeys.orgCatalog.all, 'list'],
+    item:   (itemId: string) => [...queryKeys.orgCatalog.all, 'item', itemId],
+    events: (itemId: string) => [...queryKeys.orgCatalog.all, 'events', itemId],
+    diff:   (itemId: string, from: number, to: number) => [...queryKeys.orgCatalog.all, 'diff', itemId, from, to],
   },
   // The knowledge bases. A base is a Drive space, so its entries and their
   // histories sit under the space's Drive prefix: its change feed and a

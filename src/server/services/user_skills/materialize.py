@@ -12,11 +12,14 @@ build the same view converge via ``os.replace`` (the pattern
 assets.py/sandbox.py already use).
 
 ``load_user_skill_bundle`` is the single entry point every caller uses: one
-indexed query + one (Redis-cached) prefs read + the fast-path stat, plus two
-concurrent scope reads when a ``workspace_id`` is given. With a
-``workspace_id`` it resolves the workspace-effective set: workspace rows
-shadow same-named user rows by name whatever their enabled state, and the
-workspace's disables drop inherited skills. Both shape the effective set
+indexed query + one (Redis-cached) prefs read + the fast-path stat, the
+organization catalog's skills for the user (one more indexed query), plus two
+concurrent scope reads when a ``workspace_id`` is given. A catalog skill
+joins the user tier and takes its name from the user's own skills, account
+and workspace alike (``CatalogDelivery.take``). With a ``workspace_id`` it
+resolves the workspace-effective set: workspace rows shadow same-named user
+rows by name whatever their enabled state, and the workspace's disables drop
+inherited skills. Both shape the effective set
 only; the delivery directory stays the whole enabled user tier, one view
 shared by every workspace on the computer. There is deliberately no extra
 caching layer — a per-process TTL cache would be module-level state consulted
@@ -51,12 +54,15 @@ from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
 )
+from src.server.services.org_catalog.archive import version_archive
+from src.server.services.org_catalog.delivery import catalog_delivery
+from src.server.services.org_catalog.errors import CatalogRefusal
 from src.server.services.user_skills.audience import (
     computer_withheld_skills,
     skill_audience,
     workspace_skill_exclusions,
 )
-from src.server.services.user_skills.commands import effective_trigger
+from src.server.services.user_skills.commands import effective_trigger, free_overrides
 from src.server.services.user_skills.validate import safe_extract_archive
 
 logger = logging.getLogger(__name__)
@@ -155,6 +161,13 @@ async def fetch_skill_archive(user_id: str, row: dict[str, Any]) -> bytes:
     """The canonical archive bytes for a row, from object storage or inline."""
     if row.get("archive_key"):
         return await skill_archive_storage.fetch_archive(row["archive_key"])
+    if row.get("catalog_item_id"):
+        try:
+            return await version_archive(row["catalog_item_id"], row["catalog_version"])
+        except CatalogRefusal as exc:
+            raise skill_archive_storage.SkillArchiveFetchError(
+                f"catalog skill {row['name']!r}: {exc.message}"
+            ) from exc
     blob = await get_user_skill_archive_blob(user_id, row["user_skill_id"])
     if blob is None:
         raise skill_archive_storage.SkillArchiveFetchError(
@@ -342,10 +355,28 @@ async def load_user_skill_bundle(
     registry), which need every effective skill's body regardless of who
     delivers it. ``skills`` spans the effective union, where shadowing and
     the workspace's disables do apply.
+
+    The organization catalog's skills for the user join the user tier, so
+    they ride the shared directory and its content-addressed view: a
+    rollback or an audience change moves the view hash and a warm computer
+    converges on its next turn. One takes its name from the user's own
+    skills, account and workspace rows alike, which leave both views; a
+    workspace's disable of the name still switches it off there. It keeps
+    its name as its trigger too: an own alias or a platform rename it holds
+    falls back to the default (``effective_trigger``'s ``held``).
     """
-    rows = await list_enabled_user_skills(user_id, workspace_id=workspace_id)
+    rows, catalog = await asyncio.gather(
+        list_enabled_user_skills(user_id, workspace_id=workspace_id),
+        catalog_delivery(user_id),
+    )
+    kept, _ = catalog.take(rows)
+    rows = [*kept, *catalog.rows]
     account_disabled = await get_disabled_builtin_skills(user_id)
-    command_overrides = await get_skill_command_overrides(user_id)
+    # A catalog skill keeps its name as its trigger: a rename of a platform
+    # skill, or an own skill's alias, that it holds drops out below.
+    command_overrides = free_overrides(
+        await get_skill_command_overrides(user_id), catalog.names
+    )
 
     from src.server.services.plugins.bundled import disabled_components
 
@@ -365,7 +396,10 @@ async def load_user_skill_bundle(
             list_user_skills(user_id, workspace_id=workspace_id),
         )
         workspace_disabled = frozenset(ws_disabled)
-        ws_names = {r["name"] for r in all_ws_rows}
+        # A workspace row the catalog takes shadows nothing: the name is the
+        # catalog skill's, which rides the user tier.
+        ws_kept, _ = catalog.take(all_ws_rows)
+        ws_names = {r["name"] for r in ws_kept}
         effective = [
             r
             for r in rows
@@ -403,7 +437,7 @@ async def load_user_skill_bundle(
             UserSkillSpec(
                 name=r["name"],
                 description=r["description"],
-                command=effective_trigger(r),
+                command=effective_trigger(r, catalog.names),
                 workspace_scoped=bool(r["workspace_id"]),
             )
             for r in spec_rows

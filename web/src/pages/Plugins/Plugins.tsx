@@ -12,7 +12,7 @@ import { PluginSecrets } from './components/PluginSecrets';
 import { PluginsList } from './components/PluginsList';
 import { WorkspacesLoadNote } from './components/WorkspacesLoadNote';
 import { DiscoverSummary } from './components/discover/DiscoverSummary';
-import { OrgSkillsSection } from './components/discover/OrgSkillsSection';
+import { OrgItemRoute } from './components/orgCatalog/OrgItemPage';
 import { PageHeader } from './components/shell/PageHeader';
 import { PluginsRail } from './components/shell/PluginsRail';
 import { YoursSummary } from './components/shell/YoursSummary';
@@ -33,6 +33,7 @@ import {
   parseDetail,
   VIEW_PARAM,
   withDetail,
+  type DetailRef,
   type SectionView,
 } from './utils/detailParam';
 import { SCOPE_TAB, type DiscoverScope } from './utils/marketplace';
@@ -74,7 +75,10 @@ function withoutDiscover(params: URLSearchParams, section: Section): URLSearchPa
   return next;
 }
 
-function SectionBody({ section, view, catalogOn }: { section: Section; view: SectionView; catalogOn: boolean | null }) {
+function SectionBody({ section, view, detail }: { section: Section; view: SectionView; detail: DetailRef | null }) {
+  // An item of the organization's catalog opens over either view of Skills,
+  // as its cards sit in Discover, or beside the skills where there is none.
+  if (section === 'skills' && detail?.kind === 'org') return <OrgItemRoute itemId={detail.name} />;
   if (view === 'discover' && hasDiscover(section)) {
     return (
       <Suspense fallback={<ListSkeleton />}>
@@ -88,8 +92,7 @@ function SectionBody({ section, view, catalogOn }: { section: Section; view: Sec
     case 'mcp':
       return <McpServers />;
     case 'skills':
-      // With no catalog there is no Discover, so the organization's skills sit with the person's own.
-      return catalogOn === false ? <><SkillsList /><OrgSkillsSection /></> : <SkillsList />;
+      return <SkillsList />;
     case 'subagents':
       return <SubagentsList />;
     case 'brokerages':
@@ -193,7 +196,7 @@ function Plugins() {
                   rather than sliding: the rail already says where you went. */}
               <div key={`${section}:${view}`} className="plugins-content">
                 {SCOPED.has(section) && <WorkspacesLoadNote />}
-                <SectionBody section={section} view={view} catalogOn={catalogOn} />
+                <SectionBody section={section} view={view} detail={detailRef} />
               </div>
             </DetailPageProvider>
           </div>

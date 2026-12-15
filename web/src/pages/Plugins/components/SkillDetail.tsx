@@ -1,29 +1,33 @@
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
-import { useLibraryEnabled } from '@/hooks/useOrgLibrary';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
+import type { TFunction } from 'i18next';
 import { Trans, useTranslation } from 'react-i18next';
-import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { ConfirmStrip } from '@/components/mcp/McpPrimitives';
+import { useOrgCatalogEnabled } from '@/hooks/useOrgCatalog';
 import { useSkillContent } from '@/hooks/useSkills';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes, mediumDate } from '@/lib/format';
-import { isImeComposing } from '@/lib/ime';
 import type { PluginInfo, SkillInfo } from '@/pages/ChatAgent/utils/api';
-import { isPluginOwned, isPluginSuppressed, skillScopeId } from '../utils/provenance';
+import { isPluginOwned, isPluginSuppressed, scopeWorkspaceId, skillScope } from '../utils/provenance';
 import type { useSkillActions } from '../hooks/useSkillActions';
 import { skillRowKey } from '../utils/rowKeys';
 import {
   DetailAsideBlock,
+  DetailCallout,
   DetailFacts,
   DetailHeader,
   DetailPage,
 } from './DetailPage';
+import { PublishToOrgRow } from './orgCatalog/PublishToOrgRow';
+import { CommandChip } from './surface/Surface';
+import { useSectionNav } from '../hooks/useSectionNav';
 import { scopeOff } from '../utils/scopeOff';
 import { ScopeControl, type ScopeWorkspace } from './ScopeControl';
 import { MetaLine, OnOffControl, PageButton } from './pluginsPage/parts';
-import { sourceLabel } from './pluginsPage/pluginStatus';
+import { skillSourceLabel } from './pluginsPage/pluginStatus';
 import { useCatalogPlugins } from '../hooks/useCatalogPlugins';
 import { useHomeOption } from '../hooks/useWorkspaceOptions';
+import { CommandBox } from './pluginsPage/CommandBox';
 import { SkillDocument } from './pluginsPage/SkillDocument';
 import { SkillFiles } from './pluginsPage/SkillFiles';
 
@@ -39,6 +43,124 @@ import { SkillFiles } from './pluginsPage/SkillFiles';
  * with the plugin, so the switch is the one way to leave a single skill out
  * before switching its plugin back on.
  */
+
+/** What a page shows differently for a skill the organization's catalog
+ *  delivers and for one of the user's own (or a plugin's, or the platform's). */
+interface OriginSlots {
+  controls?: ReactNode;
+  command: ReactNode;
+  footer: ReactNode;
+  versionMeta?: ReactNode;
+}
+
+/** Its maintainers change it; the viewer chooses only the workspaces it runs in. */
+function orgSkillSlots(t: TFunction, skill: SkillInfo, openCatalogItem: (() => void) | null): OriginSlots {
+  return {
+    command: skill.command ? (
+      <>
+        <CommandChip command={skill.command} />
+        <p className="pp-note">{t('plugins:skillsPage.commandNote')}</p>
+      </>
+    ) : (
+      <p className="pp-note">{t('plugins:skillsPage.noCommand')}</p>
+    ),
+    footer: (
+      <div className="pp-verbs">
+        {openCatalogItem && <PageButton onClick={openCatalogItem}>{t('plugins:skillsPage.openInCatalog')}</PageButton>}
+        <p className="pp-note">{t('plugins:skillsPage.orgNote')}</p>
+      </div>
+    ),
+    versionMeta:
+      skill.catalog_version != null
+        ? skill.catalog_draft
+          ? t('plugins:skillsPage.orgDraft', { v: skill.catalog_version })
+          : t('plugins:orgCatalog.item.liveVersion', { v: skill.catalog_version })
+        : null,
+  };
+}
+
+function ownSkillSlots(
+  t: TFunction,
+  skill: SkillInfo,
+  {
+    actions,
+    busy,
+    locked,
+    startEditingCommand,
+    workspaceName,
+  }: {
+    actions: ReturnType<typeof useSkillActions>;
+    busy: boolean;
+    locked: boolean;
+    startEditingCommand: boolean;
+    /** The workspace a workspace's own skill lives in; null for the account's. */
+    workspaceName: string | null;
+  },
+): OriginSlots {
+  // A workspace's own skill runs nowhere else, so removing it is that
+  // workspace's loss alone; the account-tier copy said every workspace.
+  let footer: ReactNode;
+  if (!skill.deletable) {
+    footer = (
+      <p className="pp-note">
+        {isPluginOwned(skill) && skill.origin !== 'platform'
+          ? t('plugins:skillsPage.pluginNote', { plugin: skill.plugin_name })
+          : t('plugins:skillsPage.builtinNote')}
+      </p>
+    );
+  } else if (actions.confirmingRemove(skill)) {
+    footer = (
+      <ConfirmStrip
+        message={
+          workspaceName
+            ? t('plugins:skillsPage.removeConfirmIn', { skill: skill.name, workspace: workspaceName })
+            : t('plugins:skillsPage.removeConfirm', { skill: skill.name })
+        }
+        confirmLabel={actions.deletePending ? t('common.loading') : t('plugins:skillsPage.removeYes')}
+        cancelLabel={t('plugins:skills.deleteConfirmNo')}
+        pending={actions.deletePending}
+        onConfirm={() => void actions.confirmDelete()}
+        onCancel={actions.cancelDelete}
+      />
+    );
+  } else {
+    footer = (
+      <div className="pp-verbs">
+        <PageButton variant="danger" icon={<Trash2 />} onClick={() => actions.requestDelete(skill)}>
+          {t('plugins:skillsPage.removeNamed', { skill: skill.name })}
+        </PageButton>
+        <p className="pp-note">
+          {workspaceName
+            ? t('plugins:skillsPage.removeNoteIn', { workspace: workspaceName })
+            : t('plugins:skillsPage.removeNote')}
+        </p>
+      </div>
+    );
+  }
+  return {
+    controls: (
+      <OnOffControl
+        enabled={skill.enabled}
+        name={skill.name}
+        disabled={busy || locked}
+        onToggle={() => void actions.toggle(skill, !skill.enabled)}
+      />
+    ),
+    command: skill.command ? (
+      <CommandBox
+        // A save lands as a new command; the box closes on it.
+        key={skill.command}
+        command={skill.command}
+        startEditing={startEditingCommand}
+        saving={busy}
+        onSave={(next) => void actions.saveCommand(skill, next)}
+      />
+    ) : (
+      <p className="pp-note">{t('plugins:skillsPage.noCommand')}</p>
+    ),
+    footer,
+  };
+}
 
 export function SkillDetail({
   skill,
@@ -66,37 +188,38 @@ export function SkillDetail({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const libraryOn = useLibraryEnabled();
+  const catalogOn = useOrgCatalogEnabled();
+  const { openDetail } = useSectionNav();
   const catalogPlugins = useCatalogPlugins();
   const home = useHomeOption();
   const labelId = useId();
   const [file, setFile] = useState('SKILL.md');
   // SKILL.md carries the folder's listing; the open file is fetched on its own.
-  const listingQuery = useSkillContent(skill.name, skill.workspace_id ?? null);
-  const contentQuery = useSkillContent(skill.name, skill.workspace_id ?? null, file);
+  const contentScope = skillScope(skill);
+  const listingQuery = useSkillContent(skill.name, contentScope);
+  const contentQuery = useSkillContent(skill.name, contentScope, file);
   const files = listingQuery.data?.files ?? [];
   const key = skillRowKey(skill);
   const toggling = actions.togglingName === key;
   const lockedByUserTier = skill.disabled_scope === 'user';
-  const wsId = skillScopeId(skill);
-  // A workspace's own skill runs nowhere else, so removing it is that
-  // workspace's loss alone; the account-tier copy said every workspace.
-  const hereName = workspaceName ?? t('plugins:skillsPage.thisWorkspace');
+  const wsId = scopeWorkspaceId(contentScope);
   const pluginOwned = isPluginOwned(skill);
   const pluginName = skill.plugin_name;
-  const confirmingRemove =
-    !!actions.deleting && actions.deleting.name === skill.name && actions.deleting.workspaceId === wsId;
-
-  const source =
-    skill.origin === 'workspace'
-      ? t('plugins:skillsPage.oneWorkspace')
-      : plugin
-        ? sourceLabel(t, plugin, catalogPlugins)
-        : skill.origin === 'platform'
-          ? t('plugins:skillsPage.builtIn')
-          : pluginOwned
-            ? t('plugins:skillsPage.fromCatalog')
-            : t('plugins:skillsPage.addedByYou');
+  const catalogItem = skill.catalog_item_id;
+  const slots =
+    skill.origin === 'org'
+      ? orgSkillSlots(t, skill, catalogItem ? () => openDetail({ kind: 'org', name: catalogItem }) : null)
+      : ownSkillSlots(t, skill, {
+          actions,
+          busy: toggling,
+          // A switch here would turn off the organization's skill of the name,
+          // the one the agent gets, not this one.
+          locked: lockedByUserTier || !!skill.shadowed_by_org,
+          startEditingCommand,
+          workspaceName: wsId ? (workspaceName ?? t('plugins:skillsPage.thisWorkspace')) : null,
+        });
+  const publishable = (skill.origin === 'user' || skill.origin === 'workspace') && !pluginOwned && catalogOn;
+  const source = skillSourceLabel(t, skill, plugin, catalogPlugins);
 
   const scope =
     skill.origin === 'workspace' && wsId ? (
@@ -126,7 +249,12 @@ export function SkillDetail({
           // workspace would detach it from its owner as a side effect.
           pluginOwned ? t('plugins:scope.movePluginBlocked', { plugin: skill.plugin_name }) : null
         }
-        onSetWorkspaceDisabled={(id, disabled) => void actions.setWorkspaceDisabled(skill, id, disabled)}
+        // A shadowed row's workspace switch would reach the organization's skill, as its own switch would.
+        onSetWorkspaceDisabled={
+          skill.shadowed_by_org
+            ? undefined
+            : (id, disabled) => void actions.setWorkspaceDisabled(skill, id, disabled)
+        }
         onMove={
           skill.origin === 'user' && !pluginOwned ? (to) => void actions.move(skill, to) : undefined
         }
@@ -145,44 +273,6 @@ export function SkillDetail({
     ) : (
       (skill.plugin_name ?? null)
     );
-
-  const footer = skill.deletable ? (
-    confirmingRemove ? (
-      <ConfirmStrip
-        message={
-          wsId
-            ? t('plugins:skillsPage.removeConfirmIn', { skill: skill.name, workspace: hereName })
-            : t('plugins:skillsPage.removeConfirm', { skill: skill.name })
-        }
-        confirmLabel={actions.deletePending ? t('common.loading') : t('plugins:skillsPage.removeYes')}
-        cancelLabel={t('plugins:skills.deleteConfirmNo')}
-        pending={actions.deletePending}
-        onConfirm={() => void actions.confirmDelete()}
-        onCancel={actions.cancelDelete}
-      />
-    ) : (
-      <div className="pp-verbs">
-        <PageButton
-          variant="danger"
-          icon={<Trash2 />}
-          onClick={() => actions.requestDelete(skill.name, wsId)}
-        >
-          {t('plugins:skillsPage.removeNamed', { skill: skill.name })}
-        </PageButton>
-        <p className="pp-note">
-          {wsId
-            ? t('plugins:skillsPage.removeNoteIn', { workspace: hereName })
-            : t('plugins:skillsPage.removeNote')}
-        </p>
-      </div>
-    )
-  ) : (
-    <p className="pp-note">
-      {pluginOwned && skill.origin !== 'platform'
-        ? t('plugins:skillsPage.pluginNote', { plugin: skill.plugin_name })
-        : t('plugins:skillsPage.builtinNote')}
-    </p>
-  );
 
   const metaParts = [
     pluginName && plugin ? (
@@ -212,6 +302,7 @@ export function SkillDetail({
         ? t('plugins:skillsPage.workspaceNote', { name: workspaceName })
         : source}
     </span>,
+    slots.versionMeta ? <span key="version">{slots.versionMeta}</span> : null,
     isPluginSuppressed(skill) ? <span key="off">{t('plugins:skillsPage.pluginOff')}</span> : null,
     lockedByUserTier ? <span key="locked">{t('plugins:skills.userDisabledBadge')}</span> : null,
   ];
@@ -228,15 +319,15 @@ export function SkillDetail({
           kind="skill"
           meta={<MetaLine parts={metaParts} />}
           description={skill.description || undefined}
-          controls={
-            <OnOffControl
-              enabled={skill.enabled}
-              name={skill.name}
-              disabled={toggling || lockedByUserTier}
-              onToggle={() => void actions.toggle(skill, !skill.enabled)}
-            />
-          }
+          controls={slots.controls}
         />
+      }
+      lead={
+        skill.shadowed_by_org ? (
+          <DetailCallout title={t('plugins:skillsPage.shadowedByOrgShort')}>
+            {t('plugins:skillsPage.shadowedByOrgBody')}
+          </DetailCallout>
+        ) : undefined
       }
       aside={
         <>
@@ -246,26 +337,12 @@ export function SkillDetail({
             </DetailAsideBlock>
           )}
           <DetailAsideBlock title={t('plugins:skillsPage.command')}>
-            {skill.command ? (
-              <CommandBox
-                // A save lands as a new command; the box closes on it.
-                key={skill.command}
-                command={skill.command}
-                startEditing={startEditingCommand}
-                saving={toggling}
-                onSave={(next) => void actions.saveCommand(skill, next)}
-              />
-            ) : (
-              <p className="pp-note">{t('plugins:skillsPage.noCommand')}</p>
-            )}
+            {slots.command}
           </DetailAsideBlock>
           <DetailAsideBlock title={t('plugins:skillsPage.workspacesTitle')}>{scope}</DetailAsideBlock>
-          {skill.origin === 'user' && !pluginOwned && libraryOn && (
-            <DetailAsideBlock title={t('organization.library.sectionLabel')}>
-              <LibraryPublishRow
-                skillName={skill.name}
-                hint={t('organization.library.publishSkillHint')}
-              />
+          {publishable && (
+            <DetailAsideBlock title={t('plugins:orgCatalog.publish.title')}>
+              <PublishToOrgRow skill={skill} />
             </DetailAsideBlock>
           )}
           <DetailAsideBlock title={t('plugins:detail.info')}>
@@ -283,7 +360,7 @@ export function SkillDetail({
           </DetailAsideBlock>
         </>
       }
-      footer={footer}
+      footer={slots.footer}
     >
       <SkillDocument
         key={file}
@@ -294,94 +371,5 @@ export function SkillDetail({
         failed={contentQuery.isError}
       />
     </DetailPage>
-  );
-}
-
-/** The command that runs the skill, edited in place: Enter saves, Esc
- *  cancels, and an empty box resets it to the skill's name. */
-function CommandBox({
-  command,
-  startEditing,
-  saving,
-  onSave,
-}: {
-  command: string;
-  startEditing: boolean;
-  saving: boolean;
-  onSave: (command: string | null) => void;
-}) {
-  const { t } = useTranslation();
-  const [editing, setEditing] = useState(startEditing);
-  const [value, setValue] = useState(command);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Opened from a cell's menu, the menu hands focus back to its trigger as it
-  // closes, after this box mounted; take it back once that has happened.
-  useEffect(() => {
-    if (!startEditing) return;
-    const id = window.setTimeout(() => inputRef.current?.focus(), 60);
-    return () => window.clearTimeout(id);
-  }, [startEditing]);
-
-  function save() {
-    const next = value.trim().replace(/^\/+/, '').trim();
-    setEditing(false);
-    if (next !== command) onSave(next || null);
-  }
-
-  function cancel() {
-    setValue(command);
-    setEditing(false);
-  }
-
-  if (!editing) {
-    return (
-      <>
-        <div className="pp-cmdbox">
-          <span>/{command}</span>
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            disabled={saving}
-            aria-label={t('plugins:skillsPage.commandEdit')}
-            title={t('plugins:skillsPage.commandEdit')}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <p className="pp-note">{t('plugins:skillsPage.commandNote')}</p>
-      </>
-    );
-  }
-  return (
-    <>
-      <div className="pp-cmdbox owns-its-edge">
-        <span aria-hidden className="pp-cmd-slash">/</span>
-        <input
-          ref={inputRef}
-          autoFocus
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            // A key that commits or drops an IME candidate edits the name.
-            if (isImeComposing(e)) return;
-            if (e.key === 'Enter') save();
-            else if (e.key === 'Escape') {
-              e.stopPropagation();
-              cancel();
-            }
-          }}
-          spellCheck={false}
-          aria-label={t('plugins:skills.commandInputAria')}
-        />
-        <button type="button" onClick={save} aria-label={t('common.save')} title={t('common.save')}>
-          <Check className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" onClick={cancel} aria-label={t('common.cancel')} title={t('common.cancel')}>
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      <p className="pp-note">{t('plugins:skillsPage.commandResetNote')}</p>
-    </>
   );
 }

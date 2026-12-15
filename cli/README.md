@@ -158,6 +158,10 @@ langalpha knowledge ls <space>
 langalpha knowledge history <space> <entry>
 langalpha knowledge publish [path] --to KB [--thread ID] [--update ENTRY] [--path P] [--title T] [--summary S] [--note WHY] [--space SPACE]
 langalpha knowledge unpublish <space> <entry>
+langalpha catalog list
+langalpha catalog show <name>
+langalpha catalog get <name> [version] [--to DIR]
+langalpha catalog diff <name> <from> [to]
 langalpha skills save <name> [-w WS]
 langalpha vault list
 langalpha vault request <name> [--description D] [--reason R]

@@ -704,7 +704,9 @@ harness.agent.tools.turn_tool: module
 harness.agent.tools.turn_tool.input_schema
 harness.agent.tools.turn_tool.turn_tool
 harness.agent.wire: module
+harness.agent.wire.Decision
 harness.agent.wire.TurnOrigin
+harness.agent.wire.read_decision
 harness.agent.wire.rejection_feedback
 harness.agent.wire.store_label
 harness.config: module

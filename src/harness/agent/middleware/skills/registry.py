@@ -156,6 +156,20 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
         ),
         skill_md_path="skills/knowledge-base/SKILL.md",
     ),
+    "org-catalog": SkillDefinition(
+        name="org-catalog",
+        # Keep in sync with the `description:` in
+        # plugins/langalpha_service/skills/org-catalog/SKILL.md
+        # frontmatter (locked by a unit test). Its bundle's plugin.json
+        # withholds it from an account without the organization catalog.
+        description=(
+            "The organization's skills: sharing a skill with the organization, "
+            "publishing a new version, trying a draft, rolling back, unpublishing "
+            "and deploying. Read it before you change an organization skill or when "
+            "the user asks to share one."
+        ),
+        skill_md_path="skills/org-catalog/SKILL.md",
+    ),
     "pdf": SkillDefinition(
         name="pdf",
         description="Read, fill and build PDFs: inspect structure and fonts, extract text and tables with pdfplumber and poppler, fill and flatten AcroForms with pypdf, create with reportlab, merge, split and encrypt with qpdf, and verify by rendering the page and looking at it",

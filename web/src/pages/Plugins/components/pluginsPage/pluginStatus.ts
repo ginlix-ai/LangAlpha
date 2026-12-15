@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { serverKeyRefs } from '@/hooks/useSecretUsage';
-import type { CatalogServer, MarketplaceEntry, PluginInfo, SubagentView } from '@/pages/ChatAgent/utils/api';
+import type { CatalogServer, MarketplaceEntry, PluginInfo, SkillInfo, SubagentView } from '@/pages/ChatAgent/utils/api';
 import {
   connectorState,
   pluginConnectors,
@@ -9,6 +9,7 @@ import {
   type PluginProblem,
 } from '../../utils/connectorState';
 import { isBundled } from '../../utils/pluginSurface';
+import { isPluginOwned } from '../../utils/provenance';
 import { connectorNeedsUser } from '../connectors/attention';
 
 const KEY_REJECTED = 'mcp:probe.rowCredentialRejected';
@@ -271,6 +272,21 @@ export function sourceLabel(
   catalog: ReadonlyMap<string, MarketplaceEntry> | null,
 ): string {
   return t(ORIGIN_LABEL[pluginOrigin(plugin, catalog)]);
+}
+
+/** Where a skill came from, in the words of the group it is listed under. */
+export function skillSourceLabel(
+  t: TFunction,
+  skill: SkillInfo,
+  plugin: PluginInfo | null,
+  catalog: ReadonlyMap<string, MarketplaceEntry> | null,
+): string {
+  if (skill.origin === 'workspace') return t('plugins:skillsPage.oneWorkspace');
+  if (skill.origin === 'org') return t('plugins:skillsPage.organization');
+  if (plugin) return sourceLabel(t, plugin, catalog);
+  if (skill.origin === 'platform') return t('plugins:skillsPage.builtIn');
+  if (isPluginOwned(skill)) return t('plugins:skillsPage.fromCatalog');
+  return t('plugins:skillsPage.addedByYou');
 }
 
 /** The keys among `keys` the vault holds. A vault that has not been read

@@ -695,7 +695,15 @@
     "removeNoteIn": "{{workspace}} 会立即停止使用它。",
     "removeYes": "移除",
     "thisWorkspace": "当前工作区",
-    "emptyOwn": "还没有添加技能。上传技能文件夹、.zip 或 SKILL.md，或直接粘贴，教 Agent 一个新的工作流程。"
+    "emptyOwn": "还没有添加技能。上传技能文件夹、.zip 或 SKILL.md，或直接粘贴，教 Agent 一个新的工作流程。",
+    "organization": "组织",
+    "organizationNote": "由维护者管理",
+    "openInCatalog": "打开组织技能页",
+    "orgNote": "这个技能由组织的维护者管理，你可以选择它在哪些工作区运行。",
+    "orgDraft": "草稿 v{{v}}",
+    "shadowedByOrg": "当前使用的是组织的版本。想继续用你自己的，请给它改个名。",
+    "shadowedByOrgShort": "当前使用的是组织的版本",
+    "shadowedByOrgBody": "组织里有同名技能，Agent 会用那个，不用你的。想继续用你自己的，请给它改个名。"
   },
   "discoverPage": {
     "sectionOrganization": "来自你的组织",
@@ -858,7 +866,8 @@
     "skills": "无法加载你的技能。",
     "brokerages": "无法加载券商。",
     "secrets": "无法加载你的密钥，未做任何更改。",
-    "subagents": "无法加载你的子 Agent。"
+    "subagents": "无法加载你的子 Agent。",
+    "orgCatalog": "无法加载组织的技能。"
   },
   "signin": {
     "tryAgain": "重试",
@@ -1192,5 +1201,145 @@
     "availableNextTurn": "从下一轮起可用。",
     "copyStartsOff": "与 {{name}} 一样默认关闭。创建后开启即可使用。",
     "atLimit": "你已有 {{count}} 个自己的子 Agent，已达上限。移除一个后才能再添加。"
+  },
+  "orgCatalog": {
+    "waiting": {
+      "title": "等你处理",
+      "note": "为它们选择使用范围"
+    },
+    "card": {
+      "deploy": "部署",
+      "reachesYou": "你可以使用",
+      "notForYou": "不在你的使用范围内",
+      "notLive": "未上线",
+      "asked": "申请扩大范围",
+      "maintainer": "维护者",
+      "updated": "{{when}}更新：{{note}}"
+    },
+    "audience": {
+      "title": "使用范围",
+      "org": "整个组织",
+      "none": "尚未设置",
+      "teamsMore_other": "{{first}} 等 {{count}} 个团队",
+      "unnamedTeam": "未命名团队",
+      "save": "保存范围",
+      "saving": "保存中…",
+      "teamAdminNote": "你只能增减自己管理的团队，其他团队保持不变。",
+      "noTeamsNote": "这里只列出你所在的团队。",
+      "emptyNote": "选好使用范围后，成员才能用到它。",
+    "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
+    },
+    "requests": {
+      "asked": "{{who}} 申请开放给：{{audience}} · {{when}}",
+      "apply": "采纳",
+      "dismiss": "忽略",
+      "ask": "申请扩大使用范围",
+      "noteLabel": "申请理由",
+      "notePlaceholder": "申请理由（选填）",
+      "send": "提交申请",
+      "sent": "申请已提交给管理员"
+    },
+    "maintainers": {
+      "title": "维护者",
+      "add": "添加",
+      "emailLabel": "要添加的成员邮箱",
+      "emailPlaceholder": "name@company.com",
+      "remove": "移除 {{name}}",
+      "lastNote": "每个技能至少要有一位维护者。",
+      "lastOne": "这是最后一位维护者，请先添加其他人。",
+      "notFound": "组织里没有使用这个邮箱的在职成员。",
+      "notOne": "这个人已经不是这项技能的维护者了。"
+    },
+    "versions": {
+      "title": "版本",
+      "live": "线上",
+      "draft": "草稿",
+      "by": "{{name}} · {{date}}",
+      "files_other": "{{count}} 个文件",
+      "makeLive": "设为线上版本",
+      "rollBack": "回滚到此版本",
+      "rollBackYes": "回滚",
+      "discard": "丢弃草稿",
+      "compare": "对比",
+      "promoteConfirm": "将 v{{v}} 设为线上版本？范围内的成员下一轮对话就会用上它。",
+      "rollbackConfirm": "回滚到 v{{v}}？范围内的成员下一轮对话就会改用这个版本。",
+      "discardConfirm": "丢弃草稿 v{{v}}？它仍会留在列表里，但发布者不再使用它。"
+    },
+    "compare": {
+      "title": "版本对比",
+      "from": "从",
+      "to": "到",
+      "optionLive": "v{{v}}（线上）",
+      "optionDraft": "v{{v}}（草稿）",
+      "added": "新增",
+      "removed": "删除",
+      "changed": "修改",
+      "binary": "非文本文件，无法逐行对比。",
+      "tooLarge": "文件太大，无法在此显示。",
+      "same": "请选择两个不同的版本。",
+      "none": "两个版本的文件完全相同。"
+    },
+    "history": {
+      "title": "动态",
+      "empty": "暂无记录。",
+      "someone": "有人",
+      "published": "{{who}} 发布了 v{{v}}",
+      "versionPublished": "{{who}} 发布了 v{{v}}",
+      "draftPublished": "{{who}} 发布了草稿 v{{v}}",
+      "madeLive": "{{who}} 将 v{{v}} 设为线上版本",
+      "rolledBack": "{{who}} 回滚到了 v{{v}}",
+      "unpublished": "{{who}} 下架了它",
+      "draftDiscarded": "{{who}} 丢弃了草稿 v{{v}}",
+      "audienceChanged": "{{who}} 修改了使用范围",
+      "audienceChangedTo": "{{who}} 将使用范围设为：{{audience}}",
+      "maintainerAdded": "{{who}} 添加了维护者 {{name}}",
+      "maintainerRemoved": "{{who}} 移除了维护者 {{name}}",
+      "audienceRequested": "{{who}} 申请扩大使用范围",
+      "requestDismissed": "{{who}} 忽略了一条扩大范围的申请",
+      "moved": "从原组织资料库迁移而来",
+      "other": "{{who}} 做了修改"
+    },
+    "item": {
+      "liveVersion": "线上 v{{v}}",
+      "draftVersion": "草稿 v{{v}}",
+      "versions": "版本数",
+      "loadFailed": "无法加载这个技能。",
+      "unpublish": "下架",
+      "unpublishNote": "成员下一轮对话起就不再使用它。版本、草稿和使用范围都会保留，之后可以重新上线。",
+      "unpublishConfirm": "下架“{{name}}”？成员下一轮对话起就不再使用它。",
+      "shadowsOwnTitle": "它会替代你自己的同名技能",
+      "shadowsOwnBody": "你也有一个叫 {{name}} 的技能，Agent 会用这个，不用你的。想继续用你自己的，请给它改个名。",
+      "changed": "有人刚改了这个技能的版本，请确认后再试。",
+      "gone": "组织技能中已没有这个技能。",
+      "forbidden": "你没有权限修改这个技能。",
+      "failed": "保存失败，请重试。"
+    },
+    "publish": {
+      "title": "发布到组织",
+      "noteLabel": "更新说明",
+      "notePlaceholder": "一两句话说明它的用途",
+      "notePlaceholderUpdate": "这个版本改了什么",
+      "asDraft": "以草稿发布",
+      "publish": "发布",
+      "publishVersion": "发布 v{{v}}",
+      "publishing": "发布中…",
+      "open": "查看",
+      "newItemNote": "发布后需由管理员选择使用范围。以草稿发布时，上线前只有你能用。",
+      "maintainersOnly": "只有 {{name}} 的维护者才能发布新版本。",
+      "notAllowed": "{{who}}不允许你向组织发布技能。",
+      "outcomeLive": "v{{v}} 已上线，使用范围：{{audience}}。",
+      "outcomeDraft": "v{{v}} 已存为草稿。上线前只有你能用。",
+      "outcomeWaiting": "v{{v}} 已发布，正等待管理员选择使用范围。",
+      "notMaintainer": "组织里已有同名技能，只有它的维护者能发布新版本：{{names}}。",
+      "notMaintainerUnnamed": "组织里已有同名技能，只有它的维护者能发布新版本。",
+      "nameTaken": "组织里已有同名技能，请换一个名字。",
+      "unchanged": "和上一个版本相比没有任何改动。",
+      "changed": "有人刚刚发布了 v{{v}}，请先查看，再重新发布。",
+      "changedUnnumbered": "有人刚刚发布了新版本，请先查看，再重新发布。",
+      "pluginSkill": "这个技能来自插件，无法发布。",
+      "policyOrganization": "你的组织不允许你发布技能。",
+      "policyDeployment": "当前部署不允许向组织发布技能。",
+      "failed": "发布失败，请重试。"
+    }
   }
 }

@@ -15,7 +15,8 @@ export interface SkillInfo {
   tool_count: number;
   tools: string[];
   command: string | null;
-  origin: 'platform' | 'user' | 'workspace';
+  /** `org`: delivered from the organization catalog; read-only here but for the per-workspace switch. */
+  origin: 'platform' | 'user' | 'workspace' | 'org';
   enabled: boolean;
   editable: boolean;
   deletable: boolean;
@@ -34,6 +35,13 @@ export interface SkillInfo {
   /** Workspaces where an all-workspaces skill is switched off (deny-list);
    * populated in the all-scopes view only. */
   disabled_workspace_ids?: string[];
+  /** An `org` row's catalog item and the version delivered. */
+  catalog_item_id?: string | null;
+  catalog_version?: number | null;
+  /** The version delivered is the item's draft, which reaches its maintainers alone. */
+  catalog_draft?: boolean;
+  /** An own skill whose name a delivered catalog skill takes, so the agent gets that one instead. */
+  shadowed_by_org?: boolean;
 }
 
 function uploadConfig(onProgress: ((percent: number) => void) | null) {
@@ -147,17 +155,19 @@ export interface SkillContent {
   files: SkillFile[];
 }
 
-/** One file of a skill (SKILL.md by default) with its folder's listing, most
- *  specific tier first (workspace → user → platform). */
+/** One file of a skill (SKILL.md by default) with its folder's listing.
+ *  `scope` is the copy: `'org'` the organization's that reaches the viewer,
+ *  a workspace id that workspace's, null the account's, most specific tier
+ *  first (user → platform). */
 export async function getSkillContent(
   name: string,
-  workspaceId: string | null = null,
+  scope: 'org' | (string & {}) | null = null,
   path = 'SKILL.md',
 ): Promise<SkillContent> {
-  const { data } = await api.get(
-    `/api/v1/skills/${encodeURIComponent(name)}/content`,
-    { params: { ...(workspaceId ? { workspace_id: workspaceId } : {}), path } },
-  );
+  const where = scope === 'org' ? { origin: 'org' } : scope ? { workspace_id: scope } : {};
+  const { data } = await api.get(`/api/v1/skills/${encodeURIComponent(name)}/content`, {
+    params: { ...where, path },
+  });
   return data;
 }
 

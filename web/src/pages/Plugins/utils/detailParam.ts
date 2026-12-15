@@ -1,14 +1,17 @@
 /**
  * The `?detail=` deep link for the Plugins page detail pages:
- * `detail=server:NAME | brokerage:NAME | skill:NAME | plugin:NAME | catalog:NAME | subagent:NAME`,
- * plus `dws=<workspace_id>` when the row is workspace-scoped. `catalog` is a
- * Discover entry that is not installed; an installed one opens as `plugin`. Names cannot contain ':' (validated
- * server-side), so the first colon splits unambiguously. Each tab renders
- * only its own kind; opening another kind's detail switches the tab in the
- * same navigation.
+ * `detail=server:NAME | brokerage:NAME | skill:NAME | plugin:NAME | catalog:NAME | subagent:NAME | org:ITEM_ID`,
+ * plus `dws=<scope>` when the row is scoped. `catalog` is a Discover entry
+ * that is not installed; an installed one opens as `plugin`. `org` is an item
+ * of the organization's catalog, by its id, which opens in either view of
+ * Skills. A skill's `dws` is its scope (`skillScopeParam`); with none, the
+ * link names the skill the agent gets by that name. Names cannot contain ':'
+ * (validated server-side), so the first colon splits unambiguously. Each tab
+ * renders only its own kind; opening another kind's detail switches the tab
+ * in the same navigation.
  */
 
-export type DetailKind = 'server' | 'brokerage' | 'skill' | 'plugin' | 'catalog' | 'subagent';
+export type DetailKind = 'server' | 'brokerage' | 'skill' | 'plugin' | 'catalog' | 'subagent' | 'org';
 
 export interface DetailRef {
   kind: DetailKind;
@@ -16,7 +19,7 @@ export interface DetailRef {
   workspaceId: string | null;
 }
 
-const KINDS: ReadonlySet<string> = new Set(['server', 'brokerage', 'skill', 'plugin', 'catalog', 'subagent']);
+const KINDS: ReadonlySet<string> = new Set(['server', 'brokerage', 'skill', 'plugin', 'catalog', 'subagent', 'org']);
 
 /**
  * The tab that renders each kind. A `?detail=` link that names no tab is
@@ -34,6 +37,7 @@ export const DETAIL_KIND_TAB: Record<DetailKind, string> = {
   plugin: 'plugins',
   catalog: 'plugins',
   subagent: 'subagents',
+  org: 'skills',
 };
 
 /**

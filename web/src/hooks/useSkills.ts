@@ -70,15 +70,17 @@ export function useSkillLimits() {
   });
 }
 
-/** One skill's SKILL.md text — powers the detail overlay's source preview. */
+/** One file of a skill, SKILL.md by default, with its folder's listing, from
+ * the copy `scope` names (`getSkillContent`): an organization skill may share
+ * its name with one of the viewer's own. */
 export function useSkillContent(
   name: string | null,
-  workspaceId: string | null = null,
+  scope: 'org' | (string & {}) | null = null,
   path = 'SKILL.md',
 ) {
   return useQuery({
-    queryKey: queryKeys.skills.content(name ?? '', workspaceId, path),
-    queryFn: () => getSkillContent(name!, workspaceId, path),
+    queryKey: queryKeys.skills.content(name ?? '', scope, path),
+    queryFn: () => getSkillContent(name!, scope, path),
     enabled: !!name,
     staleTime: 60_000,
   });

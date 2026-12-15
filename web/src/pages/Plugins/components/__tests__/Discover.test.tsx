@@ -62,7 +62,7 @@ vi.mock('../../hooks/useMcpOauthActions', async (importOriginal) => ({
 }));
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
-vi.mock('../discover/OrgSkillsSection', () => ({ OrgSkillsSection: () => <p>organization skills</p> }));
+vi.mock('../orgCatalog/OrganizationSection', () => ({ OrganizationSection: () => <p>organization skills</p> }));
 
 /** A refusal as the API client rejects it: the server's `detail` under
  *  `response.data`. */

@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness.agent.parts import (
     AFTER_PLAN,
@@ -25,6 +25,9 @@ from harness.agent.parts import (
     ToolSet,
     WebTools,
 )
+
+if TYPE_CHECKING:
+    from src.server.services.org_catalog.agent import CatalogReach
 
 
 def _search(*, provider: str | None, depth: str | None) -> Any:
@@ -75,10 +78,14 @@ class RuntimeInputs:
 
     ``speaks_in_messages`` is whether the agent talks to the user in its
     thread by the messages it posts there rather than by its prose, so it is
-    given the tool that posts them.
+    given the tool that posts them. ``catalog`` is which catalog tool groups
+    the sender's rights reach, None for none; it is read with the build's
+    other inputs (``AgentInputs.read``), so a turn and a call between turns
+    bind the same tools.
     """
 
     speaks_in_messages: bool = False
+    catalog: CatalogReach | None = None
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -199,6 +206,21 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                     place=AFTER_PLAN,
                 )
             )
+    # Publishing and deploying the organization's skills, for a user whose
+    # rights reach them this turn (None on a shared turn, which reads none).
+    # Run by the server, so no credential on the computer can change the
+    # catalog; each asks the user on the thread's approval card.
+    if inputs.catalog is not None and build.user_id and build.thread_id:
+        from src.tools.org_catalog import build_catalog_tools
+
+        sets.append(
+            build_catalog_tools(
+                inputs.catalog,
+                user_id=build.user_id,
+                thread_id=build.thread_id,
+                sandbox=build.sandbox,
+            )
+        )
     # The Chief of Staff's hand-off to a workspace's analyst: new analysis
     # goes to a workspace, never to a subagent of its own.
     if build.role == "chief_of_staff":

@@ -295,7 +295,7 @@ class TestTheListingAgreesWithDelivery:
 
     @pytest.fixture
     def listing(self, monkeypatch):
-        from src.server.app import skills as skills_app
+        from src.server.services.user_skills import listing
 
         state = {"platform": ["alpha", "beta"], "disabled_bundles": set()}
         # The owner's features as no account read answers them: no skill is
@@ -317,7 +317,7 @@ class TestTheListingAgreesWithDelivery:
             return []
 
         monkeypatch.setattr(
-            skills_app,
+            listing,
             "list_skills",
             lambda: [
                 {
@@ -330,11 +330,11 @@ class TestTheListingAgreesWithDelivery:
                 for n in state["platform"]
             ],
         )
-        monkeypatch.setattr(skills_app, "get_disabled_builtin_skills", _none)
-        monkeypatch.setattr(skills_app, "get_skill_command_overrides", _empty)
-        monkeypatch.setattr(skills_app, "list_account_disables", _disables)
-        monkeypatch.setattr(skills_app, "list_user_skills", _rows)
-        monkeypatch.setattr(skills_app, "list_enabled_user_skills", _rows)
+        monkeypatch.setattr(listing, "get_disabled_builtin_skills", _none)
+        monkeypatch.setattr(listing, "get_skill_command_overrides", _empty)
+        monkeypatch.setattr(listing, "list_account_disables", _disables)
+        monkeypatch.setattr(listing, "list_user_skills", _rows)
+        monkeypatch.setattr(listing, "list_enabled_user_skills", _rows)
         monkeypatch.setattr(
             bundled,
             "component_owners",
@@ -343,9 +343,9 @@ class TestTheListingAgreesWithDelivery:
         return state
 
     async def _names(self, *, include_disabled: bool) -> list[str]:
-        from src.server.app.skills import _assemble_skills
+        from src.server.services.user_skills.listing import assemble_skills
 
-        payload = await _assemble_skills("u-1", include_disabled, None)
+        payload = await assemble_skills("u-1", include_disabled, None)
         return [s.name for s in payload["skills"]]
 
     @pytest.mark.asyncio
@@ -357,10 +357,10 @@ class TestTheListingAgreesWithDelivery:
     async def test_it_stays_in_the_management_view_wearing_its_reason(
         self, listing
     ):
-        from src.server.app.skills import _assemble_skills
+        from src.server.services.user_skills.listing import assemble_skills
 
         listing["disabled_bundles"] = {"pack"}
-        payload = await _assemble_skills("u-1", True, None)
+        payload = await assemble_skills("u-1", True, None)
         (alpha,) = [s for s in payload["skills"] if s.name == "alpha"]
         assert (alpha.enabled, alpha.plugin_name, alpha.plugin_enabled) == (
             True, "pack", False,

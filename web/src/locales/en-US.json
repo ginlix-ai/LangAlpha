@@ -3487,36 +3487,7 @@
       "notSent": "This message wasn't sent",
       "notSentBody": "Your organization's settings can't be read right now. It's on our side; try again in a few minutes."
     },
-    "twoSentences": "{{first}} {{next}}",
-    "library": {
-      "loadMore": "Load more",
-      "loading": "Loading…",
-      "byYou": "Published by you · {{date}}",
-      "byName": "Published by {{name}} · {{date}}",
-      "byUnnamed": "Published {{date}}",
-      "removeShort": "Remove",
-      "remove": "Remove from organization",
-      "removeConfirm": "Remove “{{title}}” from your organization’s skills? Anyone who installed it keeps their copy.",
-      "removed": "Removed “{{title}}” from your organization’s skills",
-      "actions": "Actions for {{title}}",
-      "removeFailed": "Couldn't remove it. Try again.",
-      "sectionLabel": "Library",
-      "publish": "Publish to library",
-      "publishing": "Publishing…",
-      "publishFailed": "Couldn't publish it. Try again.",
-      "inLibrary": "In the {{organization}} library",
-      "publishNotAllowed": "{{who}} doesn't allow you to publish to the library.",
-      "view": "See in Discover",
-      "install": "Install",
-      "installing": "Installing…",
-      "update": "Update",
-      "installed": "Installed",
-      "installedToast": "Installed {{name}}. Your agent has it in every workspace.",
-      "updatedToast": "Updated {{name}}",
-      "installFailed": "Couldn't install it. Try again.",
-      "nameTaken": "You already have a skill named {{name}}. Rename or remove yours to install this one.",
-      "publishSkillHint": "Members find it in Plugins, under Discover, and install their own copy. Publish again after you change it."
-    }
+    "twoSentences": "{{first}} {{next}}"
   },
   "sharedWorkspace": {
     "placeholder": "Type / for commands, @ for files",

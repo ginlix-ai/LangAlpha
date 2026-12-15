@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import posixpath
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -60,6 +61,7 @@ from src.server.database.user_skills import (
 )
 from src.server.services import skill_archive_storage
 from src.server.services.features import get_skill_command_overrides
+from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.user_skills.audience import workspace_skill_exclusions
 from src.server.services.user_skills.commands import free_seed
 from src.server.services.user_skills.limits import (
@@ -121,6 +123,9 @@ class ReconcileStats:
     unlinked: int = 0
     #: The link step raised, so the folder may still lack its shared skills.
     link_failed: bool = False
+    #: Names an organization's skill takes whose workspace folder could not
+    #: be withdrawn, so the folder still serves the workspace's own copy.
+    blocked: list[str] = field(default_factory=list)
     #: The pass ran before this folder's restore finished, so it held back
     #: whatever reads the tree; a pass after the restore still has work.
     restore_incomplete: bool = False
@@ -198,6 +203,10 @@ class _Pass:
     #: lack files it will bring back. Its state is not news for the DB until
     #: then: no pull-up, import or deletion reads it.
     restore_incomplete: bool = False
+    #: Names an organization catalog skill takes in this workspace: a
+    #: workspace row of one is withdrawn from the folder as a disabled row is,
+    #: and the shared skill is linked in its place.
+    withdrawn: frozenset[str] = frozenset()
     stats: ReconcileStats = field(default_factory=ReconcileStats)
     actions: list[dict[str, Any]] = field(default_factory=list)
 
@@ -307,10 +316,13 @@ async def _run_pass(
     base = layout.skills
     scope_id = acting_for(user_id, workspace_id)
     report = await skill_sync.report(sandbox, base=base)
-    ws_rows = {
-        r["name"]: r for r in await list_user_skills(user_id, workspace_id=scope_id)
-    }
-    user_rows = {r["name"]: r for r in await list_user_skills(user_id)}
+    catalog, ws_list, user_list = await asyncio.gather(
+        catalog_delivery(user_id),
+        list_user_skills(user_id, workspace_id=scope_id),
+        list_user_skills(user_id),
+    )
+    ws_rows = {r["name"]: r for r in ws_list}
+    user_rows = {r["name"]: r for r in user_list}
     ctx = _Pass(
         sandbox=sandbox,
         base=base,
@@ -325,6 +337,7 @@ async def _run_pass(
         # waiting on the lock has already raised the flag, and the tree the
         # report read is about to be replaced.
         restore_incomplete=await files_restore_incomplete(workspace_id),
+        withdrawn=catalog.names,
     )
     ctx.stats.restore_incomplete = ctx.restore_incomplete
     if watch is not None:
@@ -362,6 +375,14 @@ async def _run_pass(
         for res in results:
             if res.get("ok"):
                 continue
+            if res.get("op") == "delete_dir":
+                _blocks(
+                    ctx,
+                    res.get("name"),
+                    "it changed since it was read"
+                    if res.get("drift")
+                    else str(res.get("error") or "it could not be deleted"),
+                )
             if watch is not None and res.get("name") == watch.name:
                 watch.apply_failure = (
                     "the folder changed while it was being saved; run it again"
@@ -574,7 +595,13 @@ async def _link_shared(ctx: _Pass) -> None:
             user_base=user_base,
             disabled=disabled,
             withheld=withheld,
-            own=ctx.ws_rows,
+            # A folder a catalog skill takes but the pass left in place stays
+            # the skill sync's: the link step must not hand it back either.
+            own=[
+                name
+                for name in ctx.ws_rows
+                if name not in ctx.withdrawn or name in ctx.stats.blocked
+            ],
         )
     except Exception:
         ctx.stats.failures += 1
@@ -611,7 +638,7 @@ async def _decide(ctx: _Pass, name: str) -> None:
         return  # platform skills belong to the generic delivery path
 
     sync = (entry or {}).get("sync") or {}
-    if row is not None and not row["enabled"]:
+    if row is not None and (not row["enabled"] or name in ctx.withdrawn):
         await _withdraw(ctx, name, rep, entry, sync, row)
         return
 
@@ -764,7 +791,8 @@ async def _withdraw(
     sync: dict[str, Any],
     row: dict[str, Any],
 ) -> None:
-    """A disabled row keeps its content but must not stay on disk.
+    """A disabled row, or one a catalog skill takes, keeps its content but
+    must not stay on disk.
 
     Only the sandbox copy goes; the row survives and re-enabling re-pushes it.
     Unpulled edits are pulled up first so disabling never destroys work — the
@@ -775,19 +803,57 @@ async def _withdraw(
             ctx.actions.append({"op": "remove_entry", "name": name})
         return
     if not rep.get("syncable"):
-        ctx.stats.skipped += 1
+        _left_in_place(ctx, name, rep.get("reason") or "it cannot sync")
         return
     synced = sync.get("syncedTreeHash")
+    if (
+        not sync.get("linkedSkillId")
+        and (entry or {}).get("sourceType") == MANAGED_SOURCE_TYPE
+    ):
+        # A pre-two-way-sync managed delivery (``_decide_managed``): its bytes
+        # are the server's, so any difference is delivery lag, never an edit
+        # to pull up over the row. Withdrawn as they stand, under the hash the
+        # report read, so an agent write since then still stops the delete.
+        ctx.actions.append(
+            {"op": "delete_dir", "name": name, "expectTreeHash": rep.get("treeHash")}
+        )
+        ctx.stats.dir_deletes += 1
+        return
     if rep.get("treeHash") != synced:
         if _suppressed(rep, row):
-            ctx.stats.skipped += 1
+            _left_in_place(ctx, name, "its edits were refused before and have not changed")
             return
         # No tracking ref means the dir was never this row's copy, so the
         # displaced row content is retained the way any conflict is.
-        await _pull_up(ctx, name, row, conflict=synced is None)
+        try:
+            await _pull_up(ctx, name, row, conflict=synced is None)
+        except Exception:
+            _blocks(ctx, name, "its edits could not be saved")
+            raise
         return
     ctx.actions.append({"op": "delete_dir", "name": name, "expectTreeHash": synced})
     ctx.stats.dir_deletes += 1
+
+
+def _left_in_place(ctx: _Pass, name: str, reason: str) -> None:
+    """A folder ``_withdraw`` cannot take: it stays, and outranks any shared
+    skill of the name, so one a catalog skill takes is reported as blocking
+    it rather than left for the link pass to skip unsaid."""
+    ctx.stats.skipped += 1
+    _blocks(ctx, name, reason)
+
+
+def _blocks(ctx: _Pass, name: str, reason: str) -> None:
+    """Report a folder left in place where a catalog skill takes the name."""
+    if name in ctx.withdrawn and name not in ctx.stats.blocked:
+        ctx.stats.blocked.append(name)
+        logger.warning(
+            "[skill_sync] this workspace's folder %r stays, so the organization's "
+            "skill of the name is not linked here (ws=%s): %s",
+            name,
+            ctx.workspace_id,
+            reason,
+        )
 
 
 async def _decide_managed(
@@ -1004,6 +1070,7 @@ async def _create_linked_row(
             validated,
             [*ctx.ws_rows.values(), *ctx.user_rows.values()],
             await get_skill_command_overrides(ctx.user_id),
+            held=ctx.withdrawn,
         )
     key, blob = await _store(ctx, validated)
     try:
@@ -1053,6 +1120,27 @@ async def _create_linked_row(
 
 
 # --- Helpers ---
+
+
+async def download_folder(sandbox: Sandbox, folder: str) -> bytes:
+    """The skill folder at the absolute path ``folder`` on the computer,
+    zipped as a person's upload carries it, under the caps a pull-up has.
+    Raises ``SkillSyncError``: ``code`` names a defect of the folder's own
+    (``missing``, ``unsyncable`` for a link or any file that is not a plain
+    one, ``unreadable`` for a folder or file in it the computer's user cannot
+    read, ``too_many_files``, ``tree_too_large``, ``file_too_large``); None
+    for the computer failing to answer."""
+    base, name = posixpath.split(folder.rstrip("/"))
+    raw, _ = await skill_sync.download_tree(
+        sandbox,
+        name,
+        max_files=MAX_SKILL_FILES,
+        max_file_bytes=MAX_SKILL_SINGLE_FILE_BYTES,
+        max_total_bytes=MAX_SKILL_UNCOMPRESSED_BYTES,
+        base=base,
+        upload=True,
+    )
+    return raw
 
 
 async def _download_validated(

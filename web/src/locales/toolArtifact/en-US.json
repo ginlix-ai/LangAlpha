@@ -285,8 +285,8 @@
     "approve": "Approve",
     "reject": "Reject",
     "reasonPlaceholder": "Reason (optional)",
-    "approvedAction": "Approved {{vendor}} {{tool}}",
-    "rejectedAction": "Rejected {{vendor}} {{tool}}",
+    "approvedAction": "Approved {{subject}}",
+    "rejectedAction": "Rejected {{subject}}",
     "refused": "The connector refused this call",
     "rejected": "You rejected this call",
     "noArguments": "No arguments"

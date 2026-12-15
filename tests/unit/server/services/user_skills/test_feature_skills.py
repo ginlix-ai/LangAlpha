@@ -364,13 +364,13 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
 
 @pytest.mark.asyncio
 async def test_the_skills_page_lists_what_the_computer_is_given(needs):
-    from src.server.app import skills
+    from src.server.services.user_skills import listing
 
     with _flags(NO_KB):
-        assert "pdf" not in {s["name"] for s in await skills._offered_platform_skills(USER)}
+        assert "pdf" not in {s["name"] for s in await listing.offered_platform_skills(USER)}
     with _flags(BOTH):
-        assert "pdf" in {s["name"] for s in await skills._offered_platform_skills(USER)}
-    assert "pdf" not in {s["name"] for s in await skills._offered_platform_skills(None)}
+        assert "pdf" in {s["name"] for s in await listing.offered_platform_skills(USER)}
+    assert "pdf" not in {s["name"] for s in await listing.offered_platform_skills(None)}
 
 
 def test_the_shipped_declarations_name_features_the_catalog_has():

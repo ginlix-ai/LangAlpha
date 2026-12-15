@@ -11,6 +11,7 @@ import {
 } from '@/hooks/useSkills';
 import { formatApiErrorDetail } from '@/pages/ChatAgent/utils/api';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api';
+import { scopeWorkspaceId, skillScope } from '../utils/provenance';
 import { skillRowKey } from '../utils/rowKeys';
 
 /**
@@ -21,11 +22,6 @@ import { skillRowKey } from '../utils/rowKeys';
  * rejected promise that isn't turned into a toast is a silent failure the user
  * reads as success. Holding them together is what keeps that treatment uniform.
  */
-
-export interface SkillDeleteRequest {
-  name: string;
-  workspaceId: string | null;
-}
 
 export function useSkillActions() {
   const { t } = useTranslation();
@@ -38,7 +34,8 @@ export function useSkillActions() {
 
   const [togglingName, setTogglingName] = useState<string | null>(null);
   const [movingName, setMovingName] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<SkillDeleteRequest | null>(null);
+  // The row whose removal is being asked about.
+  const [deleting, setDeleting] = useState<SkillInfo | null>(null);
 
   function failed(titleKey: string, err: unknown) {
     toast({
@@ -119,11 +116,9 @@ export function useSkillActions() {
   async function confirmDelete() {
     if (!deleting) return;
     try {
-      if (deleting.workspaceId) {
-        await wsDeleteMutation.mutateAsync({
-          workspaceId: deleting.workspaceId,
-          name: deleting.name,
-        });
+      const workspaceId = scopeWorkspaceId(skillScope(deleting));
+      if (workspaceId) {
+        await wsDeleteMutation.mutateAsync({ workspaceId, name: deleting.name });
       } else {
         await deleteMutation.mutateAsync(deleting.name);
       }
@@ -137,10 +132,10 @@ export function useSkillActions() {
   return {
     togglingName,
     movingName,
-    deleting,
+    /** This row's removal is being asked about. */
+    confirmingRemove: (skill: SkillInfo) => !!deleting && skillRowKey(deleting) === skillRowKey(skill),
     deletePending: deleteMutation.isPending || wsDeleteMutation.isPending,
-    requestDelete: (name: string, workspaceId: string | null) =>
-      setDeleting({ name, workspaceId }),
+    requestDelete: setDeleting,
     cancelDelete: () => setDeleting(null),
     confirmDelete,
     toggle,

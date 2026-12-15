@@ -1,0 +1,125 @@
+/* The organization catalog on the Plugins page: its Discover cards, an
+   item's page and the publish row on a skill's page. Built on the page's own
+   surfaces (surface.css, discover.css, pluginsPage.css); only what they do
+   not already draw lives here. */
+
+/* A card's "Updated 3 days ago: note" */
+.org-card-note {
+  margin: 6px 0 0;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A quiet inline verb (OrgVerb): Make live, Roll back to this, Compare, Apply */
+.org-verb { padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; color: var(--color-text-secondary); }
+.org-verb:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.org-verb:disabled { opacity: 0.5; cursor: default; }
+
+/* Versions */
+.org-versions { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.org-version {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.org-version:first-child { border-top: 0; padding-top: 4px; }
+.org-version-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.org-version-num {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+.org-version-by { min-width: 0; font-size: 0.75rem; color: var(--color-text-tertiary); }
+.org-version-verbs { display: inline-flex; gap: 2px; margin-left: auto; }
+.org-version-note {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.org-version-facts { margin: 0; font-size: 0.71875rem; color: var(--color-text-quaternary); }
+
+/* Compare */
+.org-compare { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 16px; }
+.org-compare-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }
+.org-compare-select { width: 150px; }
+.org-diff-file {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.org-diff-file > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+.org-diff-file > summary code { font-family: var(--font-mono); color: var(--color-text-primary); overflow-wrap: anywhere; }
+.org-diff-file > .pp-note { margin: 0; padding: 0 12px 10px; }
+.org-change { flex-shrink: 0; min-width: 56px; font-size: 0.6875rem; color: var(--color-text-tertiary); }
+.org-diff {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 420px;
+  overflow: auto;
+  border-top: 1px solid var(--color-border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.71875rem;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.org-diff-line { display: block; padding: 0 12px; white-space: pre; }
+.org-diff-line.is-add { background: var(--color-success-soft); color: var(--color-text-primary); }
+.org-diff-line.is-del { background: var(--color-danger-soft); color: var(--color-text-primary); }
+.org-diff-line.is-hunk { color: var(--color-text-quaternary); }
+
+/* History */
+.org-history { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.org-history-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 0.8125rem; }
+.org-history-text { min-width: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.org-history-when { flex-shrink: 0; font-size: 0.71875rem; color: var(--color-text-quaternary); }
+
+/* Audience, asks and maintainers in the side column */
+.org-audience, .org-ask { display: flex; flex-direction: column; gap: 8px; }
+.org-audience-now { margin: 0; font-size: 0.8125rem; color: var(--color-text-primary); }
+.org-choice { align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--color-text-primary); }
+.org-audience-verbs { margin-top: 10px; }
+.org-ask { margin-top: 10px; }
+.org-ask-link { display: inline-block; margin-top: 10px; font-size: 0.75rem; }
+.org-requests { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.org-request {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+.org-request p { margin: 0; }
+.org-request p.org-request-note { margin-top: 4px; color: var(--color-text-tertiary); white-space: pre-wrap; }
+.org-request-verbs { display: flex; gap: 2px; margin: 6px 0 0 -6px; }
+.org-note-input { font-size: 0.8125rem; resize: vertical; }
+
+.org-people { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.org-person { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.org-person-text { display: flex; flex-direction: column; min-width: 0; }
+.org-person-name { font-size: 0.8125rem; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-person-email { font-size: 0.71875rem; color: var(--color-text-quaternary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-add-person { display: flex; gap: 8px; margin-top: 10px; }
+
+/* The publish row on a skill's page */
+.org-publish { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.org-publish .org-note-input { width: 100%; }
+.org-publish .pp-note, .org-standing { margin-top: 0; }
+.org-refusal { color: var(--color-text-secondary); }
+.org-outcome { display: flex; align-items: flex-start; gap: 6px; color: var(--color-text-secondary); }
+.org-outcome svg { flex-shrink: 0; margin-top: 2px; color: var(--color-text-tertiary); }

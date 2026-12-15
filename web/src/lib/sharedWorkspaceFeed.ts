@@ -215,13 +215,12 @@ export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceE
         leave(qc, workspaceId, 'deleted');
         return;
       }
-      // A rename, or who may share its work outside it: the entry, the
-      // people view that shows the choice, and what may be published.
+      // A rename, or who may share its work outside it: the entry and the
+      // people view that shows the choice.
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
-      void qc.invalidateQueries({ queryKey: queryKeys.orgLibrary.all });
       return;
     case 'shared_access_ended':
       leave(qc, workspaceId, 'removed');

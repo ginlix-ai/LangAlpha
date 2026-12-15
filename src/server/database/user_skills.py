@@ -229,7 +229,7 @@ def _skill_columns(prefix: str = "") -> str:
 # hands back the owner's display fields too rather than a row on which
 # plugin_name is None means either "no owner" or "this row came from a
 # writer". One shape for every row this module returns is what lets
-# _user_row_to_info read the three provenance fields the same way whatever
+# listing.user_row_info read the three provenance fields the same way whatever
 # produced the row; the alternative was a re-read per writer, which the two
 # DELETE writers cannot do at all. Correlated on the target table by name,
 # which is why no writer here may alias it.

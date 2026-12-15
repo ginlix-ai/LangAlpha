@@ -273,8 +273,8 @@
     "approve": "批准",
     "reject": "拒绝",
     "reasonPlaceholder": "原因（可选）",
-    "approvedAction": "已批准 {{vendor}} {{tool}}",
-    "rejectedAction": "已拒绝 {{vendor}} {{tool}}",
+    "approvedAction": "已批准 {{subject}}",
+    "rejectedAction": "已拒绝 {{subject}}",
     "refused": "连接器拒绝了此调用",
     "rejected": "你拒绝了此调用",
     "noArguments": "无参数"

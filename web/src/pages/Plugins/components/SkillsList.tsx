@@ -11,7 +11,9 @@ import { matchesFilter } from '../utils/groupOrigins';
 import { isBundled, pluginMark } from '../utils/pluginSurface';
 import {
   isEffectivelyEnabled,
-  skillScopeId,
+  resolveSkillLink,
+  skillScope,
+  skillScopeParam,
   skillSections,
   type PluginSkillGroup,
 } from '../utils/provenance';
@@ -29,17 +31,23 @@ import { PluginListFrame } from './PluginListFrame';
 import { SkillDetail } from './SkillDetail';
 import { SkillUploadModal } from './SkillUploadModal';
 import { CellModeProvider, SectionLink, SurfaceGrid, SurfaceSection } from './surface/Surface';
+import { OrgSkillCell } from './pluginsPage/OrgSkillCell';
 import { SkillListCell } from './pluginsPage/SkillListCell';
+import { OrganizationSection } from './orgCatalog/OrganizationSection';
 import { partialReachText } from './pluginsPage/pluginReach';
 import { sourceLabel } from './pluginsPage/pluginStatus';
+import { useCatalogOn } from '../hooks/useCatalogOn';
 import { useCatalogPlugins } from '../hooks/useCatalogPlugins';
 import './pluginsPage/pluginsPage.css';
 
 /**
  * Skills → Yours, grouped by who put each skill here: what the user added
- * (to every workspace, or to one), then one group per plugin that brought
+ * (to every workspace, or to one), what the organization's catalog delivers
+ * (read-only but for its workspaces), then one group per plugin that brought
  * skills, installed packages before the ones that ship with the app. Shipped
  * groups fold after three rows; their skills are switched off, never removed.
+ * With no plugin catalog there is no Discover, so the organization's catalog
+ * closes the list.
  *
  * The list asks for switched-off rows too. The slash menu elsewhere reads the
  * enabled-only default, so a skill switched off here leaves the menu but stays
@@ -49,6 +57,7 @@ import './pluginsPage/pluginsPage.css';
 export function SkillsList() {
   const { t } = useTranslation();
   const catalogPlugins = useCatalogPlugins();
+  const catalogOn = useCatalogOn();
   const { openDetail } = useSectionNav();
   const skillsQuery = useSkills({
     includeDisabled: true,
@@ -90,18 +99,16 @@ export function SkillsList() {
   });
   const { visible } = list;
 
-  // Names are unique within a scope; `dws` picks the workspace-tier row when
-  // one shadows a same-named skill of the account.
+  // A link names a row by scope (`dws`); with none, the skill the agent gets.
   const detail = useDetailParam<SkillInfo>(
     'skill',
-    (ref) =>
-      allSkills.find((s) => s.name === ref.name && (s.workspace_id ?? null) === ref.workspaceId) ??
-      null,
+    (ref) => resolveSkillLink(allSkills, ref.name, ref.workspaceId),
     !isLoading && skills !== undefined,
   );
   const detailSkill = detail.target;
+  const openSkill = (skill: SkillInfo) => detail.open(skill.name, skillScopeParam(skillScope(skill)));
 
-  const { own, workspace: oneWorkspace, plugins: pluginGroups, builtIn: operator } = skillSections(
+  const { own, workspace: oneWorkspace, org: fromOrg, plugins: pluginGroups, builtIn: operator } = skillSections(
     visible,
     plugins,
   );
@@ -113,11 +120,6 @@ export function SkillsList() {
 
   function renderCell(skill: SkillInfo) {
     const key = skillRowKey(skill);
-    const wsId = skillScopeId(skill);
-    const confirming =
-      !!actions.deleting &&
-      actions.deleting.name === skill.name &&
-      actions.deleting.workspaceId === wsId;
     // A workspace's own skill names its workspace; an account skill names
     // its reach when that is not everywhere.
     const meta =
@@ -126,27 +128,39 @@ export function SkillsList() {
         : wsLoading
           ? null
           : partialReachText(t, skill, wsOptions, home);
+    const onOpen = () => {
+      setEditCommandOf(null);
+      openSkill(skill);
+    };
+    const catalogItem = skill.catalog_item_id;
+    const confirming = actions.confirmingRemove(skill);
     return (
       <CellModeProvider key={key} value={list.cellMode(skill)}>
-        <SkillListCell
-          skill={skill}
-          meta={meta}
-          toggling={actions.togglingName === key}
-          confirmingRemove={confirming}
-          removing={confirming && actions.deletePending}
-          onOpen={() => {
-            setEditCommandOf(null);
-            detail.open(skill.name, skill.workspace_id ?? null);
-          }}
-          onToggle={(enabled) => void actions.toggle(skill, enabled)}
-          onEditCommand={() => {
-            setEditCommandOf(key);
-            detail.open(skill.name, skill.workspace_id ?? null);
-          }}
-          onRemove={skill.deletable ? () => actions.requestDelete(skill.name, wsId) : undefined}
-          onConfirmRemove={() => void actions.confirmDelete()}
-          onCancelRemove={actions.cancelDelete}
-        />
+        {skill.origin === 'org' ? (
+          <OrgSkillCell
+            skill={skill}
+            meta={meta}
+            onOpen={onOpen}
+            onOpenCatalogItem={catalogItem ? () => openDetail({ kind: 'org', name: catalogItem }) : undefined}
+          />
+        ) : (
+          <SkillListCell
+            skill={skill}
+            meta={meta}
+            toggling={actions.togglingName === key}
+            confirmingRemove={confirming}
+            removing={confirming && actions.deletePending}
+            onOpen={onOpen}
+            onToggle={(enabled) => void actions.toggle(skill, enabled)}
+            onEditCommand={() => {
+              setEditCommandOf(key);
+              openSkill(skill);
+            }}
+            onRemove={skill.deletable ? () => actions.requestDelete(skill) : undefined}
+            onConfirmRemove={() => void actions.confirmDelete()}
+            onCancelRemove={actions.cancelDelete}
+          />
+        )}
       </CellModeProvider>
     );
   }
@@ -223,6 +237,15 @@ export function SkillsList() {
             <SurfaceGrid>{oneWorkspace.map(renderCell)}</SurfaceGrid>
           </SurfaceSection>
         )}
+        {fromOrg.length > 0 && (
+          <SurfaceSection
+            title={t('plugins:skillsPage.organization')}
+            count={fromOrg.length}
+            note={t('plugins:skillsPage.organizationNote')}
+          >
+            <SurfaceGrid>{fromOrg.map(renderCell)}</SurfaceGrid>
+          </SurfaceSection>
+        )}
         {pluginGroups.map(pluginSection)}
         {operator.length > 0 && (
           <SurfaceSection title={t('plugins:skillsPage.builtIn')} count={operator.length}>
@@ -231,6 +254,7 @@ export function SkillsList() {
             </SurfaceGrid>
           </SurfaceSection>
         )}
+        {catalogOn === false && !list.narrowed && <OrganizationSection />}
       </PluginListFrame>
 
       {detailSkill && (

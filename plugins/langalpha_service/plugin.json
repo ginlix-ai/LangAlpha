@@ -21,7 +21,8 @@
     "ai.langalpha": {
       "skills": {
         "onboarding": { "needs_own_data": true },
-        "knowledge-base": { "needs_features": ["org_library", "drive"] }
+        "knowledge-base": { "needs_features": ["org_library", "drive"] },
+        "org-catalog": { "needs_features": ["org_library"] }
       }
     }
   }

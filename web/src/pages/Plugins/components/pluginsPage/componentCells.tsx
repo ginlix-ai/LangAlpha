@@ -21,6 +21,7 @@ export function SkillCell({
   name,
   skill,
   meta,
+  line,
   trailing,
   menu,
   onOpen,
@@ -29,6 +30,8 @@ export function SkillCell({
   skill: SkillInfo | null;
   /** Extra words after the command ("2 of 5 workspaces"). */
   meta?: ReactNode;
+  /** A state that replaces the description, warned ("Your organization's version is in use"). */
+  line?: string | null;
   /** Overrides the on/off state ("Plugin off"). */
   trailing?: ReactNode;
   menu?: ReactNode;
@@ -48,7 +51,8 @@ export function SkillCell({
           </>
         ) : null
       }
-      line={skill?.description || null}
+      line={line ?? (skill?.description || null)}
+      lineTone={line ? 'warn' : 'default'}
       off={!on}
       trailing={trailing ?? (skill ? <CellState state={on ? 'on' : 'off'} /> : null)}
       menu={menu}

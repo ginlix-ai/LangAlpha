@@ -193,3 +193,56 @@ def test_a_limit_under_a_mib_is_given_in_bytes():
 
     assert "4096 bytes" in message
     assert "MiB" not in message
+
+
+@pytest.mark.asyncio
+async def test_a_skill_archive_whose_transfer_fails_is_still_removed(sandbox):
+    async def broken(path: str):
+        raise RuntimeError("connection reset")
+        yield b""  # pragma: no cover
+
+    sandbox.runtime.download_file_stream = broken
+
+    with (
+        patch.object(skill_sync, "_run", AsyncMock(return_value={"treeHash": "h"})),
+        pytest.raises(Exception, match="connection reset"),
+    ):
+        await skill_sync.download_tree(
+            sandbox,
+            "skill",
+            max_files=10,
+            max_file_bytes=CAP,
+            max_total_bytes=CAP,
+            base="/home/workspace/skills",
+        )
+
+    assert any(
+        "rm -f" in call.args[0] and "/.staging/download-" in call.args[0]
+        for call in sandbox.runtime.exec.await_args_list
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_skill_archive_the_script_fails_to_finish_is_still_removed(sandbox):
+    """The script creates the archive before it reads the files, so one that
+    fails part way leaves part of one; the failure is what surfaces."""
+    failed = skill_sync.SkillSyncError("unsyncable tree: unreadable file: a.md", code="unreadable")
+
+    with (
+        patch.object(skill_sync, "_run", AsyncMock(side_effect=failed)),
+        pytest.raises(skill_sync.SkillSyncError) as raised,
+    ):
+        await skill_sync.download_tree(
+            sandbox,
+            "skill",
+            max_files=10,
+            max_file_bytes=CAP,
+            max_total_bytes=CAP,
+            base="/home/workspace/skills",
+        )
+
+    assert raised.value is failed
+    assert any(
+        "rm -f" in call.args[0] and "/.staging/download-" in call.args[0]
+        for call in sandbox.runtime.exec.await_args_list
+    )

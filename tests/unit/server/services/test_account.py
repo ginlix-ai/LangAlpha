@@ -222,8 +222,9 @@ def test_the_teams_block_names_each_team_and_role():
         [{"id": "", "name": "Semis", "role": "member"}],
         [{"id": "t1", "name": "Semis", "role": "member", "extra": 1}],
         [{"id": "t1", "name": "Semis", "role": "member"}, {"id": "t1", "name": "Again", "role": "admin"}],
+        [{"id": "t1", "name": "Semis", "role": ["admin"]}],
     ],
-    ids=["not-a-list", "unknown-role", "empty-id", "unknown-key", "duplicate-id"],
+    ids=["not-a-list", "unknown-role", "empty-id", "unknown-key", "duplicate-id", "unhashable-role"],
 )
 def test_a_teams_block_this_build_cannot_read_makes_the_account_unknown(teams):
     """A team decides who reaches a shared workspace, so no guess either way."""
@@ -231,3 +232,28 @@ def test_a_teams_block_this_build_cannot_read_makes_the_account_unknown(teams):
 
     with pytest.raises(MalformedAccount):
         parse_account({"org": {"id": "o", "name": "Acme"}, "teams": teams})
+
+
+@pytest.mark.parametrize(
+    ("org", "admin"),
+    [
+        ({"id": "o", "name": "Acme", "role": "owner"}, True),
+        ({"id": "o", "name": "Acme", "role": "admin"}, True),
+        ({"id": "o", "name": "Acme", "role": "member"}, False),
+        ({"id": "o", "name": "Acme"}, False),
+    ],
+    ids=["owner", "admin", "member", "absent"],
+)
+def test_the_org_role_names_its_admins(org, admin):
+    """An auth service that sends no role makes nobody an admin."""
+    from src.server.services.account_contract import parse_account
+
+    assert parse_account({"org": org}).org.admin is admin
+
+
+@pytest.mark.parametrize("role", ["superuser", "", None, 1, ["admin"], {"admin": True}])
+def test_an_org_role_this_build_cannot_read_makes_the_account_unknown(role):
+    from src.server.services.account_contract import MalformedAccount, parse_account
+
+    with pytest.raises(MalformedAccount):
+        parse_account({"org": {"id": "o", "name": "Acme", "role": role}})

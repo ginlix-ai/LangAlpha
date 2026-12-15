@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from tests.unit.packs.deployment import runs
+from src.packs import turn_inputs
 from src.server.database.shared_workspaces import HolderNotAPerson, is_holder
 from src.server.services.shared_workspaces.access import Seat
 from src.server.services.turn_runtime import TurnRoute
@@ -240,7 +241,13 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     stack.enter_context(patch(f"{AGENT_RUN}.build_run_credit_gate", side_effect=lambda *a, **k: gates.append(real_gate(*a, **k)) or gates[-1]))
     inputs = MagicMock(project=None)
     inputs.direct_mcp.drive = lambda g: g
-    inputs.build_kwargs.return_value = {}
+
+    def _kwargs(turn=None):
+        # The packs make their turn inputs from the ids the turn hands its build.
+        turn_inputs(turn)
+        return {}
+
+    inputs.build_kwargs.side_effect = _kwargs
     stack.enter_context(patch("src.server.services.thread_agent.AgentInputs.read", new=AsyncMock(return_value=inputs)))
     stack.enter_context(patch(
         "src.packs.finance.pack.order_ledger_for_turn",
