@@ -1161,6 +1161,10 @@ async def start_sign_in(
     # one more per retry. Nothing below depends on the answer, so there is no
     # reason for it to wait.
     consented = _consented_capabilities(server_url, granted_capabilities)
+    policy = connector_families.curated(connector_families.member_for_url(server_url))
+    requested = policy.requested_scope(consented or ())
+    if requested == "":
+        raise McpOAuthError("Select at least one capability to connect this server.")
     if consented:
         await _require_rule_for_gated_groups(user_id, server_url, consented)
 
@@ -1182,7 +1186,7 @@ async def start_sign_in(
         # issues an access token that cannot be renewed, and the connection dies
         # at the first expiry with no way back except a fresh authorize.
         grant_types = ["authorization_code", "refresh_token"]
-        scope = get_client_metadata_scopes(www_scope, prm, as_metadata, grant_types)
+        scope = requested or get_client_metadata_scopes(www_scope, prm, as_metadata, grant_types)
         client_metadata = OAuthClientMetadata(
             client_name=get_product().name,
             redirect_uris=[redirect_uri],  # type: ignore[list-item]
@@ -1287,7 +1291,8 @@ async def start_sign_in(
     if include_resource:
         # Rebuilt from the row by every refresh (``lifecycle._do_refresh``).
         params["resource"] = resource_indicator(server_url, prm)
-    effective_scope = authorize_scope or client_info.scope or scope
+    # A reusable registration may cover more than this individual grant.
+    effective_scope = requested or authorize_scope or client_info.scope or scope
     if effective_scope:
         params["scope"] = effective_scope
         # Refresh tokens hinge on offline_access for many providers; ask for
@@ -1703,6 +1708,13 @@ async def complete_callback(
         except Exception:
             logger.exception("[mcp_oauth] token exchange errored for %s", server_name)
             return _fail(CallbackError.TOKEN_EXCHANGE_FAILED)
+
+        policy = connector_families.curated(connector_families.member_for_url(record.server_url))
+        issued = token.scope if token.scope is not None else record.scope
+        narrowed = policy.granted_groups(record.granted_capabilities, issued)
+        if record.granted_capabilities and not narrowed:
+            return _fail(CallbackError.DENIED)
+        record.granted_capabilities = narrowed
 
         # Asked again across the exchange's round trip: a reconnect's row must
         # still be the one consented to, and a save's server is checked with the

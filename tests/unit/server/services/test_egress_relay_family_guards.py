@@ -219,3 +219,28 @@ async def test_an_ungoverned_call_on_a_members_connection_is_not_read_for_spelli
         await relay.run(_call({"qty": 1, "QTY": 100}, tool="acme_quote"))
 
     assert family.asked == []
+
+
+@pytest.mark.asyncio
+async def test_closed_catalog_consistent_from_discovery_to_relay(relay, monkeypatch):
+    from src.server.services.connector_families import Curation, Curated, Group
+    from src.server.services.mcp_tool_split import split_server_tools
+    from src.server.services.tool_binding import inputs_from_row, resolve_plan
+
+    policy = Curated(
+        {"read": Group("read", 0)},
+        Curation(tools={"read": ("acme_quote",)}, allow_unclassified=False),
+    )
+    monkeypatch.setattr(connector_families, "curated", lambda member: policy)
+    candidates = ["acme_quote", "acme_future"]
+    plan = resolve_plan(MEMBER, ["read"], inputs_from_row({"transport": "http"}), candidates=candidates)
+    assert set(plan.by_tool) == {"acme_quote"}
+    sandbox, direct = split_server_tools(
+        [{"name": tool} for tool in candidates], denied=frozenset(), plan=plan, vendor=MEMBER,
+    )
+    assert sandbox == [{"name": "acme_quote"}] and direct is None
+    with pytest.raises(RelayRejection) as excinfo:
+        await relay.run(_call({}, "acme_future"))
+    assert (excinfo.value.status, excinfo.value.code) == (403, RelayError.TOOL_BLOCKED)
+    with pytest.raises(_Dialled):
+        await relay.run(_call({}, "acme_quote"))

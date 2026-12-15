@@ -541,3 +541,18 @@ async def test_an_order_in_a_message_with_no_id_is_refused(monkeypatch):
     assert raised == []
     assert ledger.attempts == {}
     assert "no id" in out["messages"][1].content
+
+
+@pytest.mark.asyncio
+async def test_refusal_names_resolved_intent(monkeypatch):
+    ledger = _FakeLedger()
+    async def propose(*args):
+        return Proposed(
+            attempt_id="att-1", awaiting_decision=True,
+            summary={"vendor": "moomoo", "action": "cancel", "mode": "paper"},
+        )
+    ledger.status["att-1"] = "proposed"
+    monkeypatch.setattr(ledger, "propose", propose)
+    _answer(monkeypatch, {"order_decisions": {"att-1": {"type": "reject"}}})
+    out = await OrderGovernanceMiddleware(ledger, [_tool()]).aafter_model(_state(), None)
+    assert "paper cancel" in out["messages"][1].content

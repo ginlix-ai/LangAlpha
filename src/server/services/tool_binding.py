@@ -55,7 +55,7 @@ from src.server.services.connector_families import (
     Group,
     Level,
 )
-from src.server.services.egress.naming import fold_tool_name, folded_contains
+from src.server.services.egress.naming import fold_tool_name
 
 __all__ = [
     "ALL_BINDINGS",
@@ -107,7 +107,7 @@ class OrderPolicy:
     ``order_approval_map`` resolved it.
     """
 
-    action: str
+    action: str | None
     mode: str
     approval: bool
 
@@ -318,7 +318,8 @@ def _policy(
     # only a governed tool with no scheme behind it can have, asks: the
     # failure mode of this reading is a call that stops for the user.
     mode = str(entry.mode)
-    return OrderPolicy(str(entry.action), mode, order_approval.get(mode, True))
+    action = str(entry.action) if entry.action is not None else None
+    return OrderPolicy(action, mode, order_approval.get(mode, True))
 
 
 def order_policy(
@@ -337,6 +338,8 @@ def order_payload(policy: OrderPolicy | None) -> dict[str, str] | None:
     """An order policy as the tool stamp and the tools endpoint both send it."""
     if policy is None:
         return None
+    if policy.action is None:
+        return {"approval_mode": policy.mode}
     return {"action": policy.action, "mode": policy.mode}
 
 
@@ -400,7 +403,7 @@ def resolve_plan(
     # may be an override key or a discovered one. A raw difference would leave a
     # recased spelling of a denied tool in ``by_tool`` reporting a binding the
     # user cannot reach, since the split applies the same denial folded.
-    names = {n for n in names if not folded_contains(refused, n)}
+    names = {n for n in names if policy.permits(n, refused)}
 
     by_tool = {tool: resolve_tool(vendor, tool, inputs) for tool in sorted(names)}
     direct = frozenset(t for t, r in by_tool.items() if r.binding in ("direct", "both"))

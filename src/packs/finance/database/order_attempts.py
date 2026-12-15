@@ -604,7 +604,8 @@ async def refuse_unasked_attempts(
         refused = await _refuse_unsent(
             cur,
             _APPROVAL_CHANGED,
-            "user_id = %s AND NOT approval_required AND mode = ANY(%s)"
+            "user_id = %s AND NOT approval_required"
+            " AND COALESCE(order_json->>'approval_mode', mode) = ANY(%s)"
             " AND (%s::text IS NULL OR server = %s)",
             (user_id, list(modes), server, server),
             ("approved",),

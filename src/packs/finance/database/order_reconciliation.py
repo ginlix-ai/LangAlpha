@@ -350,8 +350,8 @@ async def list_stale_attempts(
     call was answered with nothing this build could read, or its answer was
     lost after the frame left the host, and either way the vendor's own list
     is the only place the truth is. Any other open row with no vendor order id
-    is skipped: there is nothing to look it up by, and its own turn already
-    recorded whatever the vendor said. So is any row whose action names an
+    needs an explicit submission id to look up before the vendor assigns
+    an order id. The sweep skips any row whose action names an
     event no tool lists: the answer its own call got is all there will ever be.
     """
     async with get_db_connection() as conn:
@@ -381,7 +381,8 @@ async def list_stale_attempts(
                              )
                              OR (
                                   status = ANY(%s)
-                                  AND vendor_order_id IS NOT NULL
+                                  AND (vendor_order_id IS NOT NULL
+                                       OR NULLIF(order_json->>'submission_id', '') IS NOT NULL)
                                   AND updated_at < NOW() - make_interval(secs => %s)
                                 )
                            )

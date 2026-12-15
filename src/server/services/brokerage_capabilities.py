@@ -701,7 +701,7 @@ class OrderTool(GovernedAction):
     reads carries these entries themselves and the two cannot drift.
     """
 
-    action: OrderAction
+    action: OrderAction | None
     mode: OrderMode
     asset_class: AssetClass = "other"
 
@@ -960,10 +960,10 @@ def order_modes(brokerage: str | None) -> tuple[OrderMode, ...]:
     What the connection's approval switches are offered for: moomoo has live
     and paper, robinhood live, IBKR live and staged, and Webull staged.
     """
-    tools = _ORDER_TOOLS.get(brokerage or "")
-    if not tools:
+    policy = curation(brokerage)
+    if not policy:
         return ()
-    modes = {t.mode for t in tools.values()}
+    modes = {t.mode for t in policy.actions.values()}
     return tuple(m for m in OrderMode if m in modes)
 
 

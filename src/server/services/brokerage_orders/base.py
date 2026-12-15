@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar
@@ -20,6 +20,7 @@ from src.server.services.brokerage_orders.models import (
     BrokerOrder,
     Failure,
     InstrumentRef,
+    OrderMode,
     OrderOutcome,
 )
 
@@ -116,6 +117,15 @@ class MatchKey:
 
 
 @dataclass(frozen=True)
+class SubmissionStatus:
+    """An exact account-scoped submission lookup, possibly before order creation."""
+
+    account: str
+    submission_id: str
+    outcome: OrderOutcome
+
+
+@dataclass(frozen=True)
 class VendorOrder:
     """One order as the vendor's own list reports it.
 
@@ -153,6 +163,12 @@ class OrderAdapter(ABC):
     #: Keys :meth:`parse_request` reads as one field, the first one present
     #: winning, in any object of a request (the call's own and each leg's).
     request_aliases: ClassVar[tuple[tuple[str, ...], ...]] = ()
+
+    async def account_mode(
+        self, account: str, read: Callable[[StatusQuery], Awaitable[ResultBody]]
+    ) -> OrderMode:
+        """Resolve a mode that the request alone cannot establish."""
+        raise StatusReadError("This brokerage cannot verify the account mode")
 
     def parse_result(
         self,
@@ -209,7 +225,9 @@ class OrderAdapter(ABC):
         """
 
     @abstractmethod
-    def parse_status(self, query: StatusQuery, body: ResultBody) -> list[VendorOrder]:
+    def parse_status(
+        self, query: StatusQuery, body: ResultBody
+    ) -> list[VendorOrder] | SubmissionStatus:
         """The orders one status read returned, empty when it returned none.
 
         Takes the query as well as the answer because a vendor answers with

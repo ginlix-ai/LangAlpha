@@ -116,3 +116,45 @@ async def test_a_row_asked_about_within_the_poll_interval_is_not_taken(
         (timedelta(seconds=POLL_INTERVAL * 2), recent),
     )
     assert await _take() == {recent}
+
+
+@pytest.mark.parametrize("status,order_id", [("filled", "001"), ("rejected_by_vendor", None)])
+async def test_submission_followed_to_terminal_answer(user_id, db_conn, status, order_id):
+    """A submitted order can be tracked before it has a broker order id."""
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
+    from src.server.services.brokerage_orders.base import SubmissionStatus
+    from src.server.services.brokerage_orders.models import AttemptStatus, BrokerOrder, OrderOutcome
+    from src.server.services.orders.reconcile import OrderReconciler, PassReport
+    from src.server.services.orders.status_read import Listing
+    from psycopg.types.json import Jsonb
+
+    attempt = await _attempt(
+        db_conn, user_id, status="submitted", vendor_order_id=None, swept_ago=None,
+    )
+    await _attempt(db_conn, user_id, status="submitted", vendor_order_id=None, swept_ago=None)
+    order = BrokerOrder(vendor="demo", account_ref="a", submission_id="signal-1")
+    await db_conn.execute(
+        """UPDATE order_attempts SET account_ref = 'a', vendor = 'demo',
+            action = 'place', order_json = %s WHERE attempt_id = %s""",
+        (Jsonb(order.to_json()), attempt),
+    )
+    rows = await list_stale_attempts(
+        submitting_grace_seconds=120, open_after_seconds=60, resweep_after_seconds=60, limit=500,
+    )
+    [selected] = [row for row in rows if row["user_id"] == user_id]
+    assert selected["attempt_id"] == attempt
+    submission = SubmissionStatus(
+        "a", "signal-1", OrderOutcome(status=AttemptStatus(status), vendor_order_id=order_id)
+    )
+    await OrderReconciler()._record(
+        selected, BrokerOrder.from_json(selected["order_json"]),
+        Listing([], complete=False, submission=submission),
+        {}, [], None, None, PassReport(),
+    )
+    cur = await db_conn.execute(
+        "SELECT status, vendor_order_id, completed_at FROM order_attempts WHERE attempt_id = %s",
+        (attempt,),
+    )
+    final = await cur.fetchone()
+    assert final["status"] == status and final["vendor_order_id"] == order_id
+    assert final["completed_at"] is not None

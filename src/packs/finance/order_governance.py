@@ -406,7 +406,10 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         messages: list[ToolMessage] = []
         for call in awaiting:
             stamp = self._stamps[call["name"]]
-            attempt_id = proposals[call["id"]].attempt_id
+            proposal = proposals[call["id"]]
+            attempt_id = proposal.attempt_id
+            if proposal.summary:
+                stamp = {**stamp, "order": proposal.summary}
             verdict = decisions.get(attempt_id)
             kind = verdict.get("type") if isinstance(verdict, Mapping) else None
             message = verdict.get("message") if isinstance(verdict, Mapping) else None
