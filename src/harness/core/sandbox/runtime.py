@@ -6,10 +6,11 @@ import shlex
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import aclosing
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 import structlog
 
@@ -23,6 +24,25 @@ if TYPE_CHECKING:
 
 
 logger = structlog.get_logger(__name__)
+
+RuntimePhase = Literal["checking", "downloading", "installing"]
+
+
+class _RuntimeProgress(TypedDict):
+    phase: RuntimePhase
+    reused: int
+    downloaded: int
+    total: int
+
+
+ProgressReporter = Callable[[_RuntimeProgress], Awaitable[None]]
+
+# Scoped to a claimed start. A reconnect on an already running computer
+# must never publish a spurious transition back to starting.
+runtime_progress: ContextVar[ProgressReporter | None] = ContextVar(
+    "runtime_progress", default=None
+)
+
 
 # How long a call waits for a lazy init before it reports the sandbox as still
 # starting: an archived restore's own budget.
@@ -362,6 +382,8 @@ class SandboxRuntime(ABC):
     Each provider (Daytona, Docker, etc.) implements this interface to expose
     a uniform execution surface to Sandbox.
     """
+
+    full_only_imports: frozenset[str] = frozenset()
 
     @property
     @abstractmethod

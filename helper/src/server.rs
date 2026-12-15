@@ -37,6 +37,19 @@ const SFTP_SERVERS: &[&str] = &[
 
 /// This machine's SFTP server, the one its sshd would run, if it has one.
 pub fn sftp_server() -> Option<PathBuf> {
+    // Only release bundles include this sibling. Keep hand-built helpers
+    // and the Mac app on the system's OpenSSH installation.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("LANGALPHA_BUNDLED_SFTP").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && let Ok(exe) = std::env::current_exe()
+        && exe
+            .file_name()
+            .is_some_and(|name| name == "langalpha-helper")
+        && let Some(dir) = exe.parent()
+        && dir.join("langalpha-sftp-server").is_file()
+    {
+        return Some(dir.join("langalpha-sftp-server"));
+    }
     SFTP_SERVERS.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
