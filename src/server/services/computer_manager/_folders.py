@@ -76,7 +76,7 @@ _ALARM = textwrap.dedent(r"""
     signal.alarm(int(sys.argv[2]))
 """)
 _PASS = textwrap.dedent(r"""
-    import datetime, fcntl, json, os, secrets, time
+    import datetime, fcntl, json, os, re, secrets, time
     # Copies and deletes in place stop here, and leave the rest of the limit
     # to the landings and the ledger; the next pass resumes them.
     DEADLINE = time.time() + int(sys.argv[2]) - 10
@@ -222,6 +222,81 @@ _PASS = textwrap.dedent(r"""
                 sys.exit(0)
             time.sleep(0.2)
 
+    # A disconnected SSH receiver can outlive the host's folder hold. It
+    # must consume its archive under this flock before publishing, even on
+    # a first install with no ledger entry.
+    def matching_archives(prefixes):
+        if not prefixes:
+            return
+        with os.scandir(A["internal"]) as entries:
+            for entry in entries:
+                match = re.fullmatch(r"(.+-)[0-9a-f]{32}\.tar\.gz", entry.path, re.S)
+                if match and match[1] in prefixes and entry.is_file(follow_symlinks=False):
+                    yield match[1], entry.path
+
+    def discard(filename):
+        try:
+            os.unlink(filename)
+        except FileNotFoundError:
+            pass
+
+    def revoke_archives(prefixes):
+        for _, archive in matching_archives(prefixes):
+            discard(archive)
+            discard(archive + ".move")
+
+    move_archives = A.get("move_archives", {})
+    # Look up all the ordinary moves together. A copy to another computer
+    # can take several passes, so scan again at its commit.
+    moving = A.get("rename_archives", {})
+    planned = {prefix for folders in moving.values() for prefix in folders.values()}
+    active = {prefix for prefix, _ in matching_archives(planned)}
+
+    def pending_move(row, src):
+        # Restaging a previous landing must never rewrite the original
+        # folder's guard, even if this rename fails or the pass dies.
+        prefix = moving.get(row["id"], {}).get(src)
+        return (prefix,) if prefix in active else ()
+
+    def identity(src):
+        st = os.lstat(path(src))
+        return [src, st.st_dev, st.st_ino]
+
+    def commit_rename(src, dst, prefixes, original=None):
+        # If this pass dies, the receiver checks the source under the flock.
+        # A copy can land before the original leaves, so record both inodes.
+        archives = [item for _, item in matching_archives(prefixes)]
+        if not archives:
+            rename(src, dst)
+            return
+        guard = {"source": identity(original or src)}
+        if original:
+            guard["landing"] = [dst, *identity(src)[1:]]
+        if dst.startswith(A["moving"] + "/"):
+            guard["stage"] = [dst, *identity(src)[1:]]
+        # An unsuccessful rename leaves the source identity valid. Keep the
+        # guard until settlement confirms the folder is back in service.
+        for archive in archives:
+            tmp = archive + "." + secrets.token_hex(8)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(guard, fh)
+                os.replace(tmp, archive + ".move")
+            finally:
+                discard(tmp)
+        rename(src, dst)
+        # Staging is reversible until the pass decides whether to put the
+        # folder back. A cross-computer landing is final at the rename.
+        if not dst.startswith(A["moving"] + "/"):
+            try:
+                revoke_archives(prefixes)
+            except OSError as exc:
+                # Never roll back the folder journal after a successful rename.
+                out["errors"].append("removing revoked archive: %s" % exc)
+
+    revoke_archives(set(A.get("tool_archives", ())))
+
     # Where each landing put a folder, written before the rename, taken back if
     # the rename fails, and dropped once a later pass moves the content on: a
     # pass whose landings never reached the database leaves its rows staged,
@@ -284,11 +359,11 @@ _PASS = textwrap.dedent(r"""
             if name.endswith(".copying") and left not in going and not remove_tree(path(left), DEADLINE):
                 break
 
-    def journaled(key, value, src, dst):
+    def journaled(key, value, src, dst, prefixes=()):
         journal[key] = value
         save_journal()
         try:
-            rename(src, dst)
+            commit_rename(src, dst, prefixes)
         except OSError:
             journal.pop(key, None)
             save_journal()
@@ -349,6 +424,9 @@ _PASS = textwrap.dedent(r"""
             save_journal()
             return
         try:
+            # Rollback only touches the source if the copy actually landed.
+            if at == row.get("source"):
+                revoke_archives(move_archives.get(row["id"], ()))
             # The sync marker first: cut short, what is left reads as a
             # folder that lost files, which the next attach restores, rather
             # than as whole.
@@ -400,7 +478,10 @@ _PASS = textwrap.dedent(r"""
         journal.update(keys)
         try:
             save_journal()
-            rename(copy, dest)
+            prefixes = move_archives.get(row["id"], ())
+            if dest.startswith(A["moving"] + "/"):
+                prefixes = pending_move(row, src)
+            commit_rename(copy, dest, prefixes, original=src)
         except OSError as exc:
             for key in keys:
                 journal.pop(key, None)
@@ -471,7 +552,7 @@ _PASS = textwrap.dedent(r"""
                 if not remove_tree(path(dst), DEADLINE):
                     raise Pending("deleting %s where it is" % dst)
         try:
-            journaled("t:" + tid, dst, src, dst)
+            journaled("t:" + tid, dst, src, dst, move_archives.get(tid, ()))
             return
         except OSError as exc:
             if not (cannot_rename(exc) and stuck in ("delete", "copy")):
@@ -504,6 +585,7 @@ _PASS = textwrap.dedent(r"""
                 # sits at its old folder now is another workspace's. An entry
                 # whose folder is missing was written by a pass that died
                 # before the rename, so the folder is still where the row says.
+                revoke_archives(move_archives.get(tid, ()))
                 out["tombstones"][tid] = done
                 continue
             if t.get("staged"):
@@ -515,6 +597,8 @@ _PASS = textwrap.dedent(r"""
             src = next((p for p in places if unclaimed(p, tid)), None)
             if src is not None:
                 clear(t, src, dst)
+            else:
+                revoke_archives(move_archives.get(tid, ()))
             out["tombstones"][tid] = dst if exists(dst) else None
         except (Pending, NoRoom, OSError) as exc:
             if src:
@@ -532,7 +616,7 @@ _PASS = textwrap.dedent(r"""
     # the next, and two rows can trade names.
     def to_stage(m, src, stage):
         try:
-            rename(src, stage)
+            commit_rename(src, stage, pending_move(m, src))
         except OSError as exc:
             if not cannot_rename(exc):
                 raise
@@ -684,6 +768,20 @@ _PASS = textwrap.dedent(r"""
                 # which raises Leaving past it.
                 out["moves"][mid] = put_back(m, stage) or stage
 
+    # A held target, a failed staging or a put-back keeps the original
+    # folder in service. Only cancel installs for names the row has left.
+    revoked = set()
+    restored = set()
+    for mid, folders in moving.items():
+        here = out["moves"].get(mid)
+        if here:
+            revoked.update(prefix for name, prefix in folders.items() if name != here)
+            if here in folders and exists(here):
+                restored.add(folders[here])
+    revoke_archives(revoked)
+    for _, archive in matching_archives(active & restored):
+        discard(archive + ".move")
+
     try:
         with open(A["ledger"], encoding="utf-8") as fh:
             ledger = json.load(fh)
@@ -768,6 +866,31 @@ async def _run_folder_script(
         "marker": SYNC_MARKER_NAME,
         "prune": prune,
     }
+    if getattr(runtime, "provider", None) == "ssh":
+        args["internal"] = layout.internal
+        # Cross-computer moves carry a separate workspace claim. Kept
+        # deletions also copy, but must revoke every former landing up front.
+        move_archives = {
+            row["id"]: [layout.tool_archive_prefix(row["claim"], row["source"])]
+            for row in tombstones
+            if row.get("claim") and row.get("stuck") in ("finish", "copy") and row.get("source")
+        }
+        args["rename_archives"] = {
+            row["id"]: {
+                folder: layout.tool_archive_prefix(row["id"], folder)
+                for folder in (row.get("source"), *row.get("landings", ()))
+                if folder
+            }
+            for row in moves
+        }
+        args["move_archives"] = move_archives
+        args["tool_archives"] = [
+            layout.tool_archive_prefix(row.get("claim", row["id"]), folder)
+            for row in tombstones
+            if row["id"] not in move_archives
+            for folder in (row.get("source"), row.get("dir"), *row.get("landings", ()))
+            if folder
+        ]
     # The plan goes up as a file: a shell command is one argument string, which
     # the kernel caps at 128 KiB, and a plan of long non-Latin names passes that.
     args_path = f"{layout.internal}/.folders_args.{uuid.uuid4().hex}.json"

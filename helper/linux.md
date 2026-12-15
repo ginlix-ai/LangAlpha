@@ -114,6 +114,14 @@ tarball and any needed dependencies locally, or use a trusted package index.
 
 ## Maintenance
 
+If a LangAlpha tool fails because its files are missing or damaged, start the
+computer and open **Sandbox Settings → Runtime → Sync Tools & Skills** in the
+workspace. This reinstalls LangAlpha’s managed files and checks their contents
+and permissions. If verification fails, the panel shows an error and you can
+retry the same action. Your workspace documents and Python environment stay
+in place. Keep custom code in your workspace because a reinstall can overwrite
+edits under `_internal/src`.
+
 One service per gateway lives under ~/.langalpha/helpers/tunnel-<id>/.
 Rerun a fresh install command to update in place. The service keeps the same
 pairing. Use Reconnect on the existing computer to request a new pairing.

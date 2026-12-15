@@ -7,13 +7,12 @@ audited read site correctly, and discover_user_mcp_schemas isolates per-server
 errors + parses file-IPC output.
 """
 
-import ast
 import errno
 import hashlib
 import json
 import os
 import shutil
-import sys
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -31,11 +30,11 @@ from harness.config.core import (
 )
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext
+from harness.core.sandbox._tool_reconcile import prune_union
 from harness.core.sandbox.assets import asset_sync_context
 from harness.core.sandbox.providers._image_recipe import builtin_mcp_packages
 from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
 from harness.core.sandbox.tool_overlay import (
-    _SCRIPT,
     ToolOverlayError,
     doc_name,
     install_tool_modules,
@@ -805,7 +804,7 @@ class TestWorkspaceOverlayGate:
         with patch("harness.core.sandbox.assets.run_layout_migrations", AsyncMock()):
             return await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
-                project=ProjectContext(self.WORKSPACE, self.DIR),
+                project=kwargs.pop("project", ProjectContext(self.WORKSPACE, self.DIR)),
                 **kwargs,
             )
 
@@ -867,6 +866,45 @@ class TestWorkspaceOverlayGate:
 
         assert result.refreshed_modules == []
         sandbox._install_tool_modules.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("force", [False, True])
+    async def test_ssh_bare_start_never_claims_tools_for_the_root(self, force):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        manifest["modules"].pop("tool_modules")
+        sandbox.adownload_file_bytes_capped = AsyncMock(
+            return_value=manifest["modules"]["internal_packages"]["version"].encode()
+        )
+        result = await self._settled_sync(
+            sandbox, self._ledger("sibling"), remote_manifest=manifest,
+            project=None, force_refresh=force,
+        )
+        assert "tool_modules" not in result.refreshed_modules
+        sandbox._install_tool_modules.assert_not_awaited()
+        sandbox._prune_disabled_tool_modules.assert_not_awaited()
+        if sandbox._write_unified_manifest.await_count:
+            written = sandbox._write_unified_manifest.await_args.args[0]
+            assert "tool_modules" not in written["modules"]
+
+    @pytest.mark.asyncio
+    async def test_ssh_root_repairs_an_interrupted_install_with_a_current_manifest(self):
+        self.DIR = ""
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        sandbox.adownload_file_bytes_capped = AsyncMock(
+            return_value=manifest["modules"]["internal_packages"]["version"].encode()
+        )
+        ledger = self._ledger(self.WORKSPACE)
+        ledger["tool_versions"] = {}
+
+        result = await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
+
+        assert result.refreshed_modules == ["tool_modules"]
+        sandbox._install_tool_modules.assert_awaited_once()
+        sandbox._upload_internal_packages.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_legacy_claim_without_install_version_is_rebuilt(self):
@@ -1090,38 +1128,6 @@ class TestDocPathTraversal:
 # ---------------------------------------------------------------------------
 
 
-def _script_prune(*, union_tools, union_docs, expected, legacy_client, printed):
-    """``prune_union`` compiled out of the reconcile script.
-
-    The prune runs in the sandbox under the union's flock, so the only faithful
-    way to exercise it is over a real tree with the host's own arguments.
-    ``fail`` ends the pass with an error payload, which reaches the host as a
-    raise rather than as a clean sweep.
-    """
-    module = ast.parse(_SCRIPT)
-    wanted = {"fail", "remove", "listdir", "prune_union"}
-    fns = [
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
-    ]
-    assert {fn.name for fn in fns} == wanted
-    ns: dict = {
-        "errno": errno,
-        "os": os,
-        "shutil": shutil,
-        "sys": sys,
-        "json": json,
-        "print": printed.append,
-        "UNION_TOOLS": union_tools,
-        "UNION_DOCS": union_docs,
-        "EXPECTED_DOCS": expected,
-        "LEGACY_CLIENT": legacy_client,
-    }
-    exec(compile(ast.Module(body=fns, type_ignores=[]), "<tool_overlay>", "exec"), ns)
-    return ns["prune_union"]
-
-
 class TestStaleDocSweep:
     """A tool that leaves a server's set loses its doc in the same sync.
 
@@ -1203,13 +1209,12 @@ class TestStaleDocSweep:
         (docs / "broker").mkdir(parents=True)
         for name in on_disk:
             (docs / "broker" / name).touch()
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(docs),
             expected=args["expectedDocs"],
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         gone = prune([])
         return sorted(p.name for p in (docs / "broker").iterdir()), gone
@@ -1294,13 +1299,12 @@ class TestStaleDocSweep:
         (docs / "broker").mkdir(parents=True)
         (docs / "broker" / "place_order.md").touch()
         (docs / "retired").mkdir()
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(docs),
             expected={"broker": []},
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         real_unlink = os.unlink
 
@@ -1316,13 +1320,12 @@ class TestStaleDocSweep:
             m.setattr(shutil, "rmtree", written_into)
             gone = prune(["retired"])
 
-        assert printed == []
         assert gone == [str(docs / "broker" / "place_order.md")]
         assert (docs / "retired").is_dir()
 
     @pytest.mark.asyncio
     async def test_an_unlistable_docs_dir_is_not_read_as_nothing_to_sweep(
-        self, tmp_path
+        self, tmp_path, capsys
     ):
         """An absent directory is genuinely empty; anything else is a failure.
 
@@ -1330,13 +1333,12 @@ class TestStaleDocSweep:
         be listed ends the pass instead of reading as "no stale docs here".
         """
         expected = {"broker": ["get_quote.md"]}
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(tmp_path / "docs"),
             expected=expected,
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         assert prune([]) == []
 
@@ -1344,7 +1346,7 @@ class TestStaleDocSweep:
         (tmp_path / "docs" / "broker").touch()
         with pytest.raises(SystemExit):
             prune([])
-        assert json.loads(printed[-1])["status"] == "error"
+        assert json.loads(capsys.readouterr().out)["status"] == "error"
 
     @pytest.mark.asyncio
     async def test_a_sanitized_name_matches_the_doc_the_writer_produced(self, tmp_path):
