@@ -470,6 +470,7 @@ export interface Thread {
   interrupt_reason?: string | null;
   latest_run_seq?: number;
   latest_run_id?: string | null;
+  latest_run_model?: string | null;
   last_seen_run_seq?: number;
   run_started_at?: string | null;
   /** Who started a shared workspace's thread and wrote in it last; absent

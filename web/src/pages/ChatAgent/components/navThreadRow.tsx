@@ -6,7 +6,7 @@
  * Every element that takes focus or runs a CSS animation carries a
  * `data-nav-key` unique within its section (see NavigationRows).
  */
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUser } from '@/hooks/useUser';
 import {
@@ -17,6 +17,7 @@ import {
 } from '../../../components/ui/context-menu';
 import { copyWithToast } from '@/lib/clipboard';
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
+import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../../../components/ui/hover-card';
@@ -35,6 +36,9 @@ import type { SharedThreadInfo } from '@/types/sharedWorkspaces';
 import { SharedThreadTrailing } from './sharedNavRows';
 import { GLYPH_GAP, GLYPH_SIZE, THREAD_INDENT, ThreadStateMark } from './navRowMarks';
 
+// Keep the model catalog and provider marks off the sidebar's first paint.
+const ThreadModelLabel = React.lazy(() => import('./messageList/RunModelLabel'));
+
 export interface ThreadEntry {
   thread_id: string;
   title?: string | null;
@@ -43,6 +47,8 @@ export interface ThreadEntry {
   created_at?: string;
   updated_at?: string;
   turn_count?: number;
+  latest_run_model?: string | null;
+  llm_model?: string | null;
   /** On a shared workspace's thread: who started it and who wrote last. */
   shared?: SharedThreadInfo | null;
   /** The handle an agent calls it by; null or absent where it has none. */
@@ -64,6 +70,7 @@ function ThreadRowTitle({ tid, title, active, onActivate }: {
   const draft = useWaitingDraft(draftKeys.thread(tid));
   return (
     <span
+      data-thread-title=""
       data-nav-key={`thread:${tid}:title`}
       role="button"
       tabIndex={0}
@@ -86,17 +93,43 @@ function ThreadRowTitle({ tid, title, active, onActivate }: {
 // pointer, so the person can move onto it and copy the handle; the strip before
 // it bridges the gap from the row, or the card would close on the way over.
 // Without one it is metadata only and never captures the pointer.
-function ThreadMetaCard({ thread, title, t }: {
-  thread: ThreadEntry;
+export function ThreadHoverCard({ thread, title, disabled, children }: {
+  thread?: ThreadEntry;
   title: string;
-  t: (key: string) => string;
+  disabled: boolean;
+  children: React.ReactElement;
 }) {
+  // A right-click menu or inline rename takes over until the next hover.
+  const [open, setOpen] = useState(false);
+  if (disabled && open) setOpen(false);
+  return (
+    <HoverCard openDelay={500} closeDelay={100} open={open && !disabled && !!thread} onOpenChange={setOpen}>
+      <HoverCardTrigger
+        asChild
+        onFocus={(event) => {
+          // The row wraps its title and its actions. Only keyboard focus on
+          // the title opens the card, leaving Radix in charge of the pointer.
+          if (!disabled && event.target.matches('[data-thread-title]:focus-visible')) setOpen(true);
+        }}
+        onBlur={(event) => {
+          if (event.target.matches('[data-thread-title]')) setOpen(false);
+        }}
+      >{children}</HoverCardTrigger>
+      {thread && <ThreadMetaCard thread={thread} title={title} />}
+    </HoverCard>
+  );
+}
+
+function ThreadMetaCard({ thread, title }: { thread: ThreadEntry; title: string }) {
   const handle = thread.handle?.trim() ?? '';
   return (
     <HoverCardContent
       side="right"
       align="start"
       sideOffset={12}
+      // Keep focus on the title through a handle press. Blurring it would
+      // dismiss the card before the button receives its click.
+      onMouseDown={(event) => event.preventDefault()}
       className={cn(
         'relative w-60 p-3 select-none',
         handle ? "before:absolute before:inset-y-0 before:-left-3 before:w-3 before:content-['']" : 'pointer-events-none',
@@ -108,27 +141,38 @@ function ThreadMetaCard({ thread, title, t }: {
       {/* The handle an agent calls it by, so the row's thread can be told
           from the handle in a reply. A click copies it. */}
       {handle && <ThreadHandleCopy handle={handle} className="mt-0.5 w-fit" />}
-      <ThreadMetaRows thread={thread} t={t} />
+      <ThreadMetaRows thread={thread} />
       <ThreadDraftLine tid={thread.thread_id} />
     </HoverCardContent>
   );
 }
 
 // Mounted only while the card is open, so a closed row holds no clock.
-function ThreadMetaRows({ thread, t }: { thread: ThreadEntry; t: (key: string) => string }) {
+function ThreadMetaRows({ thread }: { thread: ThreadEntry }) {
+  const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const rows: Array<[string, string]> = [];
+  const model = thread.latest_run_model || thread.llm_model;
+  const rows: Array<[string, React.ReactNode]> = [];
   if (thread.updated_at) rows.push([t('nav.threadUpdated'), relativeTime(thread.updated_at, locale, now)]);
   if (thread.created_at) rows.push([t('nav.threadCreated'), mediumDate(new Date(thread.created_at), locale)]);
   if (typeof thread.turn_count === 'number') rows.push([t('nav.threadTurns'), String(thread.turn_count)]);
+  if (model) {
+    rows.push([t('nav.threadModel'), (
+      <StaleBuildBoundary key={model} variant="toast">
+        <React.Suspense fallback={null}>
+          <ThreadModelLabel id={model} />
+        </React.Suspense>
+      </StaleBuildBoundary>
+    )]);
+  }
   if (rows.length === 0) return null;
   return (
     <div className="mt-2 flex flex-col gap-1">
       {rows.map(([label, value]) => (
         <div key={label} className="flex items-baseline justify-between gap-3 text-xs">
-          <span style={{ color: 'var(--color-text-tertiary)' }}>{label}</span>
-          <span className="text-right" style={{ color: 'var(--color-text-secondary)' }}>{value}</span>
+          <span className="shrink-0" style={{ color: 'var(--color-text-tertiary)' }}>{label}</span>
+          <span className="inline-flex min-w-0 items-center gap-1 text-right" style={{ color: 'var(--color-text-secondary)' }}>{value}</span>
         </div>
       ))}
     </div>
@@ -257,14 +301,7 @@ function ThreadTreeRowImpl({
   const title = seedTitle || t('nav.untitledThread');
   const isPinned = Boolean(thread.is_pinned);
 
-  // The metadata card is held shut while the right-click menu is up, so the
-  // two never stack; it opens again on the next hover.
   const [menuOpen, setMenuOpen] = useState(false);
-  const [cardOpen, setCardOpen] = useState(false);
-  const handleMenuOpenChange = useCallback((open: boolean) => {
-    setMenuOpen(open);
-    if (open) setCardOpen(false);
-  }, []);
 
   // Inline rename, as the workspace row does it: the title becomes a field.
   // The ref makes Enter and the blur that follows it commit once; the seed is
@@ -287,9 +324,6 @@ function ThreadTreeRowImpl({
     if (!renameOpenRef.current) return;
     renameOpenRef.current = false;
     setRenaming(false);
-    // The field's focus opened the card underneath, and a focused element
-    // that unmounts sends no blur to close it.
-    setCardOpen(false);
     const next = draft.trim();
     if (commit && next && next !== renameSeedRef.current) onRenameThread?.(wsId, tid, next, thread.title || '');
   };
@@ -323,104 +357,101 @@ function ThreadTreeRowImpl({
   };
 
   return (
-    <ContextMenu onOpenChange={handleMenuOpenChange}>
-      <HoverCard openDelay={500} closeDelay={100} open={cardOpen && !menuOpen && !renaming} onOpenChange={setCardOpen}>
-        <HoverCardTrigger asChild>
-          <ContextMenuTrigger asChild disabled={renaming}>
-            <div
-              className={`nav-panel-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
-              style={{ paddingLeft: indent }}
-              onClick={activateRow}
-            >
-              {/* Run-state glyph in the indent gutter (absolute, under the
-                  workspace folder icon) so every title stays flush at the
-                  same x whether or not the row is flagged: ascii spinner =
-                  running (amber = live agent work), hollow ring = waiting on
-                  input (shown even on the current thread), dot = finished
-                  off-screen, unseen until opened. Subscribed per thread: a
-                  run event re-renders just this gutter span, never the
-                  panel tree. */}
-              <ThreadStateMark
-                tid={tid}
-                isCurrentThread={isCurrentThread}
-                className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
-                style={{ left: indent - GLYPH_GAP - GLYPH_SIZE }}
+    <ContextMenu onOpenChange={setMenuOpen}>
+      <ThreadHoverCard thread={thread} title={title} disabled={menuOpen || renaming}>
+        <ContextMenuTrigger asChild disabled={renaming}>
+          <div
+            className={`nav-panel-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+            style={{ paddingLeft: indent }}
+            onClick={activateRow}
+          >
+            {/* Run-state glyph in the indent gutter (absolute, under the
+                workspace folder icon) so every title stays flush at the
+                same x whether or not the row is flagged: ascii spinner =
+                running (amber = live agent work), hollow ring = waiting on
+                input (shown even on the current thread), dot = finished
+                off-screen, unseen until opened. Subscribed per thread: a
+                run event re-renders just this gutter span, never the
+                panel tree. */}
+            <ThreadStateMark
+              tid={tid}
+              isCurrentThread={isCurrentThread}
+              className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+              style={{ left: indent - GLYPH_GAP - GLYPH_SIZE }}
+            />
+            {renaming ? (
+              <input
+                data-nav-key={`thread:${tid}:rename`}
+                ref={renameInputRef}
+                className="text-sm bg-transparent border-b flex-1 min-w-0"
+                style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-muted)' }}
+                value={draft}
+                maxLength={255}
+                onChange={(e) => setDraft(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
+                  else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
+                }}
+                onBlur={() => endRename(true)}
+                aria-label={t('nav.threadTitle')}
               />
-              {renaming ? (
-                <input
-                  data-nav-key={`thread:${tid}:rename`}
-                  ref={renameInputRef}
-                  className="text-sm bg-transparent border-b flex-1 min-w-0"
-                  style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-muted)' }}
-                  value={draft}
-                  maxLength={255}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    if (isImeComposing(e)) return;
-                    if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
-                    else if (e.key === 'Escape') { e.preventDefault(); endRename(false); }
-                  }}
-                  onBlur={() => endRename(true)}
-                  aria-label={t('nav.threadTitle')}
+            ) : (<>
+              <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
+              {(colleague || sharedMark) && (
+                <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
+              )}
+              {/* Resting pinned marker — fades (never display-toggles, which
+                  would reflow the title) while the hover overlay carries the
+                  interactive pin (desktop; mobile shows the in-flow cluster,
+                  whose Pin fill carries state). */}
+              {isPinned && !isMobile && (
+                <Pin
+                  aria-hidden
+                  className={`h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
+                  fill="currentColor"
+                  style={{ color: 'var(--color-text-quaternary)' }}
                 />
-              ) : (<>
-                <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
-                {(colleague || sharedMark) && (
-                  <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
-                )}
-                {/* Resting pinned marker — fades (never display-toggles, which
-                    would reflow the title) while the hover overlay carries the
-                    interactive pin (desktop; mobile shows the in-flow cluster,
-                    whose Pin fill carries state). */}
-                {isPinned && !isMobile && (
-                  <Pin
-                    aria-hidden
-                    className={`h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
-                    fill="currentColor"
-                    style={{ color: 'var(--color-text-quaternary)' }}
-                  />
-                )}
-                {(onPinThread || onArchiveThread) && (
-                  <div className={isMobile ? 'flex items-center gap-0.5 ml-auto shrink-0' : 'nav-panel-row-actions'}>
-                    {onPinThread && (
-                      <button
-                        type="button"
-                        data-nav-key={`thread:${tid}:pin`}
-                        onClick={(e) => { e.stopPropagation(); onPinThread(wsId, tid, !isPinned); }}
-                        className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
-                        title={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
-                        aria-label={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
-                      >
-                        <kit.PinGlyph pinned={isPinned}>
-                          <Pin
-                            className="h-3.5 w-3.5"
-                            fill={isPinned ? 'currentColor' : 'none'}
-                            style={{ color: 'var(--color-text-tertiary)' }}
-                          />
-                        </kit.PinGlyph>
-                      </button>
-                    )}
-                    {onArchiveThread && (
-                      <button
-                        type="button"
-                        data-nav-key={`thread:${tid}:archive`}
-                        onClick={(e) => { e.stopPropagation(); onArchiveThread(wsId, tid); }}
-                        className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
-                        title={t('nav.archiveThread')}
-                        aria-label={t('nav.archiveThread')}
-                      >
-                        <Archive className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>)}
-            </div>
-          </ContextMenuTrigger>
-        </HoverCardTrigger>
-        <ThreadMetaCard thread={thread} title={title} t={t} />
-      </HoverCard>
+              )}
+              {(onPinThread || onArchiveThread) && (
+                <div className={isMobile ? 'flex items-center gap-0.5 ml-auto shrink-0' : 'nav-panel-row-actions'}>
+                  {onPinThread && (
+                    <button
+                      type="button"
+                      data-nav-key={`thread:${tid}:pin`}
+                      onClick={(e) => { e.stopPropagation(); onPinThread(wsId, tid, !isPinned); }}
+                      className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                      title={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                      aria-label={isPinned ? t('nav.unpinThread') : t('nav.pinThread')}
+                    >
+                      <kit.PinGlyph pinned={isPinned}>
+                        <Pin
+                          className="h-3.5 w-3.5"
+                          fill={isPinned ? 'currentColor' : 'none'}
+                          style={{ color: 'var(--color-text-tertiary)' }}
+                        />
+                      </kit.PinGlyph>
+                    </button>
+                  )}
+                  {onArchiveThread && (
+                    <button
+                      type="button"
+                      data-nav-key={`thread:${tid}:archive`}
+                      onClick={(e) => { e.stopPropagation(); onArchiveThread(wsId, tid); }}
+                      className="flex items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer hover:bg-(--color-bg-hover) press"
+                      title={t('nav.archiveThread')}
+                      aria-label={t('nav.archiveThread')}
+                    >
+                      <Archive className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+                    </button>
+                  )}
+                </div>
+              )}
+            </>)}
+          </div>
+        </ContextMenuTrigger>
+      </ThreadHoverCard>
       <ThreadRowMenu
         isPinned={isPinned}
         onCloseAutoFocus={handleMenuCloseAutoFocus}

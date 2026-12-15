@@ -68,11 +68,10 @@ button.bot-live-head {
   text-decoration-color: currentColor;
 }
 
-/* Between two days of the conversation. */
-.bot-day {
-  display: flex;
-  justify-content: center;
-  font-size: 0.6875rem;
+.bot-time-divider {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   line-height: 1rem;
   color: var(--color-text-tertiary);
 }

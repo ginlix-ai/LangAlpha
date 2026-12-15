@@ -19,7 +19,7 @@ import { ThreadTurnTail } from './ThreadTurnTail';
 import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import type { CreditPauseState, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop } from '@/types/chat';
+import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
@@ -35,6 +35,7 @@ import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
 import type { HomeFallback } from '@/types/sse';
+import { RunModelLabel } from './RunModelLabel';
 import { MessageTime } from './MessageTime';
 import { replyText, userMessageText } from './messageText';
 import { EditMessageField } from './EditMessageField';
@@ -132,6 +133,8 @@ interface MessageBubbleProps {
   turnFiles?: TurnFile[];
   /** When the turn ended, on its tail once it has; the time its reply shows. */
   completedAt?: number;
+  turnModel?: TurnModel;
+  mobile?: boolean;
   /** The line closing a wake turn that ended quietly, given to its tail
    *  once the turn has settled. */
   quietEnd?: QuietEnd | null;
@@ -167,7 +170,7 @@ interface MessageBubbleProps {
  * MessageActionsContext (one identity-stable object per host), so a streamed
  * chunk never re-renders settled bubbles through a handler identity.
  */
-export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
+export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
   const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
   const { streamingMode, toolCallLayout } = useTranscriptDisplay();
@@ -360,8 +363,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // steering bubble shows none: replayed, its time is not history time.
   // It sits on the row's inner side, so the buttons keep their place at the
   // edge whatever its length: before a user's buttons, after a reply's.
-  const shownAt = isUser ? (isSteering ? undefined : message.timestamp) : completedAt;
-  const shownTime = <MessageTime value={shownAt} />;
+  const shownAt = isUser ? (isSteering || message.timestampEstimated ? undefined : message.timestamp) : completedAt;
+  // A bot's centered divider already gives the day. On the narrowest
+  // screens keep copy and retry ahead of ratings so the model still fits.
+  const shownTime = <MessageTime value={shownAt} clockOnly={bot && mobile} />;
+  const ratingButton = cn(ACTION_BUTTON, turnModel && 'max-[360px]:hidden');
   const handleStartEdit = useStableHandler(() => {
     draftStore.markFocus(draftKey);
     draftStore.put({ ...draftKey, text: originalText });
@@ -480,6 +486,10 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     inert={!rowShown || undefined}
     className={cn(
       'flex flex-wrap gap-1 min-h-7 transition-opacity',
+      isAssistant && mobile && turnModel && 'min-w-0 flex-nowrap gap-0',
+      // On a phone, leave no blank action row between the question and
+      // the bot's reply. Long press and keyboard focus still reveal it.
+      bot && mobile && isUser && revealed !== 'actions' && 'sr-only focus-within:not-sr-only group-hover:not-sr-only',
       rowShown
         ? (bot
           // A bot's chat shows them on hover or focus, and on touch after a
@@ -525,7 +535,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     {visible.thumbUp && (
       <button
         onClick={handleThumbUpClick}
-        className={ACTION_BUTTON}
+        className={ratingButton}
         title={feedbackRating === 'thumbs_up' ? t('chat.actions.removeRating') : t('chat.actions.goodResponse')}
       >
         <InPlaceSwap
@@ -539,7 +549,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     {visible.thumbDown && (
       <button
         onClick={() => setShowThumbDownModal(true)}
-        className={ACTION_BUTTON}
+        className={ratingButton}
         title={feedbackRating === 'thumbs_down' ? t('chat.actions.feedbackSubmitted') : t('chat.actions.reportIssue')}
       >
         <InPlaceSwap
@@ -572,6 +582,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <ForkActionButton turnIndex={turnIndex!} />
     )}
     {!atEnd && shownTime}
+    {isAssistant && turnModel && (
+      <span className="inline-flex min-w-0 items-center gap-1 self-center pl-1 text-xs text-(--color-text-tertiary)">
+        <RunModelLabel model={turnModel} compact={!!mobile} />
+      </span>
+    )}
   </div>
     );
   };

@@ -24,6 +24,7 @@ import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { createAssistantMessage, updateMessage } from '../../hooks/utils/messageHelpers';
 import { turnOf } from '../../components/messageList/turnProjection';
 import { withLiveReportRow } from '../provenance';
+import { readTurnModel } from '../../utils/runModel';
 import { stampRunTurn } from './runTurn';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
@@ -63,7 +64,7 @@ import type { StreamRuntime } from '../runtime';
 import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
 import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
-import { pinCapturedImages, stampPostedNothing } from './capturedImages';
+import { stampReplyTurn } from './settledTurn';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
@@ -293,7 +294,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const runBubbleId = assistantMessageId;
         const runId = typeof event.run_id === 'string' ? event.run_id : undefined;
         deps.onAdmittedTurn?.(runBubbleId, turn);
-        rt.setMessages((prev) => stampRunTurn(prev, runBubbleId, turn, runId));
+        const model = readTurnModel(event.model, event.reasoning_effort);
+        rt.setMessages((prev) => stampRunTurn(prev, runBubbleId, turn, runId, model));
         // A shared workspace's run names who sent it, so a view attached to
         // another member's turn draws it as theirs, as a reload would.
         const sender = readSender(event.sender);
@@ -322,6 +324,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       }
     }
 
+    // Local Stop freezes the visible reply. Its writer must travel with the
+    // content that reached this reader, even if the server generates more.
+    if (!isSubagent && event.reply_model !== undefined
+      && (eventType === 'message_chunk' || eventType === 'tool_call_result')) {
+      const visibleId = assistantMessageId;
+      queueMessagesForHandlers((prev) => stampReplyTurn(prev, visibleId, { reply_model: event.reply_model }));
+    }
+
     // The run's closing frame counts what the thread has used once the run's
     // own usage committed, calls this stream never reported included, so the
     // count replaces the live sum.
@@ -331,10 +341,9 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // stopped here, the way a reload shows it. This tab's Stop aborts the read
     // first and settles the bubble itself.
     if (eventType === 'run_end' && !isSubagent) {
-      // A turn on a Claude Code model moved its Claude plan, which the
-      // picker's meter and the composer's row read. The stream does not say
-      // which model ran, and only reads on screen go out again.
       deps.refreshClaudeCodePlan();
+      const settledId = assistantMessageId;
+      queueMessagesForHandlers((prev) => stampReplyTurn(prev, settledId, event));
       const counted = event.token_totals;
       if (counted) rt.setTokenUsage((prev) => withServerTotals(prev, counted));
       // A frame without the field could not read it, and the stream's end
@@ -342,18 +351,6 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       const told = 'next_summary' in event;
       if (told) rt.setNextSummary(event.next_summary ?? null);
       rt.nextSummaryOwedRef.current = !told;
-      // Each image the reply streamed as a path, and where it was captured:
-      // the copy the reply showed, which a later rewrite of the file leaves.
-      const images = event.images;
-      if (images && Object.keys(images).length) {
-        queueMessagesForHandlers((prev) => pinCapturedImages(prev, assistantMessageId, images));
-      }
-      // Whether a bot's chat draws the run's turn, as the server decided it
-      // and a reload will read it, so the turn draws now what it draws then.
-      const postedNothing = event.posted_nothing;
-      if (typeof postedNothing === 'boolean') {
-        queueMessagesForHandlers((prev) => stampPostedNothing(prev, assistantMessageId, postedNothing));
-      }
       if (event.outcome === 'cancelled') {
         // Stopped by the account's suspension rather than by its user: the
         // bubble says so instead of "Stopped".

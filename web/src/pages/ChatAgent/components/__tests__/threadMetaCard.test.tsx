@@ -7,7 +7,8 @@
  * one opened the card after the pointer had gone.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/utils';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { ThreadTreeRow } from '../navThreadRow';
 
 vi.mock('react-i18next', () => ({
@@ -25,11 +26,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function renderRow() {
-  render(
+function renderRow(modelFields = {}) {
+  renderWithProviders(
     <ThreadTreeRow
       wsId="ws-1"
-      thread={{ thread_id: 'thread-1', title: 'Test thread' }}
+      thread={{ thread_id: 'thread-1', title: 'Test thread', ...modelFields }}
       isCurrentThread={false}
       isMobile={false}
       onNavigateThread={vi.fn()}
@@ -56,6 +57,13 @@ describe('thread row meta card', () => {
     wait(OPEN_DELAY + 100);
 
     expect(row).toHaveAttribute('data-state', 'open');
+  });
+
+  it('names the last run without the effort or next pick', () => {
+    const { row } = renderRow({ latest_run_model: 'claude-sonnet-4-6', llm_model: 'other', reasoning_effort: 'high' });
+    fireEvent.pointerEnter(row);
+    wait(OPEN_DELAY + 100);
+    expect(screen.getByText('Sonnet 4.6')).toBeVisible();
   });
 
   it('stays closed when the pointer leaves after focusing a button inside the row', () => {

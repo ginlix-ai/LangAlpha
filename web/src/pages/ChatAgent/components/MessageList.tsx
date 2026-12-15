@@ -7,6 +7,7 @@ import { WakeupRow } from './messageList/WakeupRow';
 import { ForkDivider } from './messageList/ForkDivider';
 import { borrowedTurnOwner } from './messageList/borrowedTurns';
 import { QuietChecksRow } from './messageList/QuietChecksRow';
+import { RunModelCatalog } from './messageList/RunModelLabel';
 import { MessageBubble } from './messageList/MessageBubble';
 import { SharedThreadContext } from './messageList/SharedThreadContext';
 import { bubbleSender, continuesSender, type BubbleSender } from '../session/sharedThread';
@@ -17,7 +18,9 @@ import { AgentPlan } from './messageList/AgentPlan';
 import type { ShownPlan } from './messageList/requestPlans';
 import { FoldPanel } from './messageList/FoldPanel';
 import { BotTurnCache, foldsReport, planBotRows, planTurns, planUnder, type TurnFoldInfo } from './messageList/botTurnWork';
-import { DayDivider } from './bots/DayDivider';
+import { isTurnModel } from '../utils/runModel';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { BotTimeDivider } from './bots/BotTimeDivider';
 import { contextHead, holdsAnswerText, isBareAssistantMessage, projectMessageContent, visibleProjection } from './messageList/contentProjection';
 import { renderNotification } from './messageList/notices';
 import type { NotificationRenderBlock } from './messageList/buildRenderBlocks';
@@ -35,7 +38,7 @@ import type { QuietEnd } from '../session/wakeupEvents';
 import { CollapseClock, CollapseClockContext } from './messageList/transcriptMotion';
 import { ProseTyping, ProseTypingContext } from './messageList/proseTyping';
 import { useLiveMessages, type LiveMessages } from '../session/stream/liveMessages';
-import type { ChatMessage, PlanStep, WakeupArrival } from '@/types/chat';
+import type { ChatMessage, PlanStep, TurnModel, WakeupArrival } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { turnFilesByTurn } from '../utils/turnFiles';
 import { useCloudTurnFiles } from '../hooks/useCloudTurnFiles';
@@ -349,11 +352,13 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     return ends;
   }, [turned, live, isSubagentView]);
 
-  // Both display preferences fold finished turns; only live reasoning differs.
-  // The same pass times every settled turn, whose reply shows when it ended.
-  const { turnFolds, turnEnds } = React.useMemo(() => {
+  const mobile = useIsMobile();
+  // Both display preferences fold finished turns. The same pass collects
+  // the completion time and model shown under the last visible reply.
+  const { turnFolds, turnEnds, turnModels } = React.useMemo(() => {
     const folds = new Map<number, TurnFoldInfo>();
     const ends = new Map<number, number>();
+    const turnModels = new Map<number, TurnModel>();
 
     const startedAt = turnStartTimes(visible);
 
@@ -366,6 +371,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     const endStamps = new Map<number, MessageRecord>();
     for (const { message, turnIndex } of turned) {
       if ((message.role as string) !== 'assistant') continue;
+      // The run announces its model on the first bubble. A steer can
+      // leave the footer on a different one, even hiding the first.
+      if (isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
       if (message.completedAt !== undefined || message.completionObservedAt !== undefined) {
         endStamps.set(turnIndex, message);
       }
@@ -421,7 +429,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         sentHere: opener !== null && visible[opener].message.sentHere === true,
       });
     }
-    return { turnFolds: folds, turnEnds: ends };
+    return { turnFolds: folds, turnEnds: ends, turnModels };
   }, [visible, spans, turned, turnTails, replyEnds, live, running, ranHere, bot, project, filesByTurn, onOpenFile, readOnly, allowFiles, quietEnds]);
 
   // The settled turns a plan's limit stopped before they did anything, read
@@ -497,7 +505,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     [items, visible, dividerAt, heads, foldedAway],
   );
   // The rows drawn, in order. A bot's chat leaves housekeeping out and, since
-  // its conversation runs for weeks, puts the day above each day's first row,
+  // its conversation runs for weeks, shows the time after each pause,
   // the transcript's first row included. It also says which messages the jump
   // pill counts as new: the rows as drawn once settled, so a running turn that
   // posts nothing counts nothing for its live bubble either. Elsewhere every
@@ -509,15 +517,15 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     (heads.has(at) || !!planUnder(visible[at].message, plans)) && turnPlan.view(visible[at].turnIndex).open
   ), [foldedAway, heads, visible, plans, turnPlan]);
   const { rows, counted: countedRows } = React.useMemo(() => (bot
-    ? planBotRows(entries, items, visible, { unposted: voice.unposted, leftOut: turnPlan.leftOut, tails: turnTails, retains, draws })
+    ? planBotRows(entries, items, visible, { unposted: voice.unposted, leftOut: turnPlan.leftOut, tails: turnTails, turnEnds, retains, draws })
     : {
       rows: entries.flatMap((entry) => {
         const item = items[entry.item];
         const turn = item.kind === 'entry' ? visible[item.index].turnIndex : null;
-        return turn !== null && turnPlan.leftOut.has(turn) ? [] : [{ entry, day: null }];
+        return turn !== null && turnPlan.leftOut.has(turn) ? [] : [{ entry, dividerAt: null }];
       }),
       counted: null,
-    }), [bot, entries, items, visible, voice, turnPlan, turnTails, retains, draws]);
+    }), [bot, entries, items, visible, voice, turnPlan, turnTails, turnEnds, retains, draws]);
   React.useEffect(() => { onCountedRows?.(countedRows); }, [onCountedRows, countedRows]);
 
   // Empty state - show when no messages exist (hidden in subagent view). A
@@ -580,8 +588,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     for (let at = 0; at <= drawn.length; at++) {
       if (at === forkAt && forkDivider) out.push(<ForkDivider key="fork-divider" divider={forkDivider} />);
       if (at === drawn.length) break;
-      const { day } = rows[at];
-      if (day !== null) out.push(<DayDivider key={`day-${day}`} day={day} />);
+      const time = rows[at].dividerAt;
+      if (time !== null) out.push(<BotTimeDivider key={`time-${drawn[at].key}`} time={time} />);
       out.push(drawn[at]);
     }
     return out;
@@ -603,7 +611,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     <CollapseClockContext value={collapseClock}>
     {/* Measured, so the cards lay out for this column: a desktop chat panel
         beside a chart is narrower than any phone layout assumes. */}
-    <CardColumn className="font-content sibling-space-y-4 md:sibling-space-y-6">
+    <CardColumn className={`font-content md:sibling-space-y-6 ${bot ? 'sibling-space-y-3' : 'sibling-space-y-4'}`}>
       {arrange(rows.map(({ entry }) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
@@ -669,6 +677,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         const turn = turnPlan.view(turnIndex);
         const { info, row: foldRow } = turn;
         const bubbleProps = {
+          turnModel: turnTails[i] && turnIndex !== null ? turnModels.get(turnIndex) : undefined,
+          mobile,
           message,
           contentProjection: project(message),
           turnSaid: turnTails[i] && turnIndex !== null ? voice.turnSaid(turnIndex) : undefined,
@@ -731,7 +741,11 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     </CollapseClockContext>
     </ProseTypingContext>
   );
-  return <HandoffPlacesContext value={places}>{list}</HandoffPlacesContext>;
+  return (
+    <RunModelCatalog>
+      <HandoffPlacesContext value={places}>{list}</HandoffPlacesContext>
+    </RunModelCatalog>
+  );
 }
 
 /**

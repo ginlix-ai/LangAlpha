@@ -9,7 +9,7 @@ import { lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, use
 import { useMatch, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, ChevronsDown, MoreHorizontal, Plus, Settings2 } from 'lucide-react';
-import { useBots, useBotThreads } from '@/hooks/useBots';
+import { useBotConversation, useBots, useBotThreads } from '@/hooks/useBots';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withCopy } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -26,7 +26,7 @@ import { keepFoldedBots, toggleBotFold, unfoldBot, useBotFolded } from '../navEx
 import { CHEVRON_CLASS, GLYPH_GAP, GLYPH_SIZE, ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
-import { ThreadTreeRow } from '../navThreadRow';
+import { ThreadHoverCard, ThreadTreeRow } from '../navThreadRow';
 import { BotAvatar } from './BotAvatar';
 import '@/components/Sidebar/Sidebar.css';
 import '../NavigationPanel.css';
@@ -171,6 +171,7 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { kit } = useNavTree();
+  const conversation = useBotConversation(bot.thread_id);
   const [menuOpen, setMenuOpen] = useState(false);
   const openSettings = () => {
     navigate(botSettingsPath(bot.bot_id));
@@ -208,75 +209,78 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
 
   return (
     <div role="group" aria-label={bot.name} data-bot-id={bot.bot_id}>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div className={cn('nav-panel-row relative', isCurrent && 'nav-panel-row-active', menuOpen && 'is-menu-open')} style={{ paddingLeft: ROW_PAD }}>
-            <button
-              type="button"
-              data-testid="bot-row"
-              data-nav-key={`bot:${bot.bot_id}`}
-              className="flex min-w-0 flex-1 items-center self-stretch text-left"
-              style={{ gap: AVATAR_GAP }}
-              aria-current={isCurrent ? 'page' : undefined}
-              onClick={() => (bot.thread_id && bot.thread_workspace_id ? onOpenThread(bot.thread_workspace_id, bot.thread_id) : openSettings())}
-            >
-              <BotAvatar name={bot.name} size={AVATAR_SIZE} filled={isCurrent} />
-              <span
-                className="text-sm font-medium truncate"
-                style={{ color: isCurrent ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
+      <ContextMenu onOpenChange={setMenuOpen}>
+        <ThreadHoverCard thread={conversation} title={bot.name} disabled={menuOpen}>
+          <ContextMenuTrigger asChild>
+            <div className={cn('nav-panel-row relative', isCurrent && 'nav-panel-row-active', menuOpen && 'is-menu-open')} style={{ paddingLeft: ROW_PAD }}>
+              <button
+                type="button"
+                data-testid="bot-row"
+                data-thread-title=""
+                data-nav-key={`bot:${bot.bot_id}`}
+                className="flex min-w-0 flex-1 items-center self-stretch text-left"
+                style={{ gap: AVATAR_GAP }}
+                aria-current={isCurrent ? 'page' : undefined}
+                onClick={() => (bot.thread_id && bot.thread_workspace_id ? onOpenThread(bot.thread_workspace_id, bot.thread_id) : openSettings())}
               >
-                {bot.name}
-              </span>
-            </button>
-            {bot.thread_id && (
-              <ThreadStateMark
-                tid={bot.thread_id}
-                isCurrentThread={bot.thread_id === currentThreadId}
-                className="flex h-4 w-4 shrink-0 items-center justify-center"
-              />
-            )}
-            {/* The chevron and options float over the name's tail on hover, as
-                a workspace row's do, in the same columns: the empty slot is
-                where a workspace row has its new-thread button. */}
-            <div className={isMobile ? 'flex shrink-0 items-center gap-0.5' : 'nav-panel-row-actions'}>
-              {foldable && (
-                <button
-                  ref={chevronRef}
-                  type="button"
-                  data-testid="bot-fold"
-                  data-nav-key={`bot:${bot.bot_id}:fold`}
-                  className={cn('tap-target flex shrink-0 items-center rounded hover:bg-(--color-border-muted)', TAP_ROOM)}
-                  aria-expanded={!folded}
-                  aria-controls={listId}
-                  aria-label={foldLabel}
-                  title={foldLabel}
-                  onClick={toggleFold}
+                <BotAvatar name={bot.name} size={AVATAR_SIZE} filled={isCurrent} />
+                <span
+                  className="text-sm font-medium truncate"
+                  style={{ color: isCurrent ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
                 >
-                  <ChevronRight className={cn(CHEVRON_CLASS, !folded && 'rotate-90')} style={{ color: 'var(--color-text-tertiary)' }} />
-                </button>
+                  {bot.name}
+                </span>
+              </button>
+              {bot.thread_id && (
+                <ThreadStateMark
+                  tid={bot.thread_id}
+                  isCurrentThread={bot.thread_id === currentThreadId}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center"
+                />
               )}
-              <div className="flex shrink-0 items-center gap-0.5">
-                <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-                <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      data-nav-key={`bot:${bot.bot_id}:options`}
-                      className={cn('tap-target flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-(--color-border-muted)', TAP_ROOM)}
-                      title={optionsLabel}
-                      aria-label={optionsLabel}
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" sideOffset={4}>
-                    {menuItems('dropdown')}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+              {/* The chevron and options float over the name's tail on hover, as
+                  a workspace row's do, in the same columns: the empty slot is
+                  where a workspace row has its new-thread button. */}
+              <div className={isMobile ? 'flex shrink-0 items-center gap-0.5' : 'nav-panel-row-actions'}>
+                {foldable && (
+                  <button
+                    ref={chevronRef}
+                    type="button"
+                    data-testid="bot-fold"
+                    data-nav-key={`bot:${bot.bot_id}:fold`}
+                    className={cn('tap-target flex shrink-0 items-center rounded hover:bg-(--color-border-muted)', TAP_ROOM)}
+                    aria-expanded={!folded}
+                    aria-controls={listId}
+                    aria-label={foldLabel}
+                    title={foldLabel}
+                    onClick={toggleFold}
+                  >
+                    <ChevronRight className={cn(CHEVRON_CLASS, !folded && 'rotate-90')} style={{ color: 'var(--color-text-tertiary)' }} />
+                  </button>
+                )}
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+                  <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-nav-key={`bot:${bot.bot_id}:options`}
+                        className={cn('tap-target flex shrink-0 items-center justify-center rounded p-0.5 hover:bg-(--color-border-muted)', TAP_ROOM)}
+                        title={optionsLabel}
+                        aria-label={optionsLabel}
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" sideOffset={4}>
+                      {menuItems('dropdown')}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
             </div>
-          </div>
-        </ContextMenuTrigger>
+          </ContextMenuTrigger>
+        </ThreadHoverCard>
         <ContextMenuContent>
           {menuItems('context')}
         </ContextMenuContent>

@@ -123,7 +123,7 @@ export function BotTurnFoot<A extends Offered>({
           {actions}
         </div>
       ) : (
-        <div className="bot-turn-line flex flex-wrap items-center gap-x-2">
+        <div className={cn('bot-turn-line flex flex-wrap items-center gap-x-2', parts.length === 1 && !hasWork && !sources && 'max-md:flex-nowrap')}>
           {parts.length > 0 && (
             <div
               data-bot-turn-line=""

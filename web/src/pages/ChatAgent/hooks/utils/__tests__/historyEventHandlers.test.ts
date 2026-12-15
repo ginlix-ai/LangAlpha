@@ -247,7 +247,7 @@ describe('handleHistorySteeringDelivered — reply time', () => {
     handleHistorySteeringDelivered({
       event: { event: 'steering_delivered', turn_index: 2, ...event },
       pairIndex: 2,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[2, 'history-assistant-2']]),
       pairStateByPair: new Map(),
       refs: { newMessagesStartIndexRef: { current: 0 } },
       setMessages,
@@ -280,7 +280,7 @@ describe('handleHistorySteeringDelivered — the copies a dead stream left of a 
     handleHistorySteeringDelivered({
       event: { event: 'steering_delivered', turn_index: 3, messages: [entry] },
       pairIndex: 3,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[3, 'history-assistant-3']]),
       pairStateByPair: new Map(),
       refs,
       setMessages,
