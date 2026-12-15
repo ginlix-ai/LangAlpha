@@ -158,3 +158,16 @@ async def test_submission_followed_to_terminal_answer(user_id, db_conn, status, 
     final = await cur.fetchone()
     assert final["status"] == status and final["vendor_order_id"] == order_id
     assert final["completed_at"] is not None
+
+
+async def test_revocation_uses_approval_setting_for_a_paper_execution(user_id, db_conn):
+    from src.packs.finance.database.order_attempts import insert_attempt, refuse_unasked_attempts
+    from src.server.services.brokerage_orders.models import AttemptStatus, BrokerOrder
+
+    order = BrokerOrder(vendor="demo", mode="paper", approval_mode="live", action="cancel")
+    row = await insert_attempt(
+        user_id=user_id, server="broker", vendor="demo", message_id="turn", tool_call_id="call",
+        mode="paper", action="cancel", status=AttemptStatus.APPROVED, order=order.to_json(),
+    )
+    assert not await refuse_unasked_attempts(user_id, ["paper"], conn=db_conn)
+    assert await refuse_unasked_attempts(user_id, ["live"], conn=db_conn) == [row["attempt_id"]]

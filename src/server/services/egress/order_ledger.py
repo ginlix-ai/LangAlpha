@@ -138,11 +138,15 @@ class OrderAttemptLedger:
                 action = parsed.action
                 if not problem:
                     try:
-                        mode = await self._account_mode(vendor, stamp.get("server"), parsed)
+                        mode = await self._account_mode(
+                            vendor, stamp.get("server"), parsed.account_ref
+                        )
                     except Exception:
                         logger.warning("[ORDERS] account mode unavailable for %s", vendor)
                         problem = "Could not verify the selected account's trading mode"
-                parsed = parsed.model_copy(update={"mode": mode, "approval_mode": OrderMode(approval_mode)})
+                parsed = parsed.model_copy(
+                    update={"mode": mode, "approval_mode": OrderMode(approval_mode)}
+                )
         row = await insert_attempt(
             user_id=self._user_id,
             message_id=message_id,
@@ -199,14 +203,19 @@ class OrderAttemptLedger:
         )
 
     async def _account_mode(
-        self, vendor: str, server: str | None, order: BrokerOrder
+        self, vendor: str, server: str | None, account_ref: str
     ) -> OrderMode:
         from src.server.services.orders.status_read import Unreachable, status_reader
 
-        reader = await status_reader(self._user_id, server or vendor, reader="approval")
+        if not server:
+            raise ValueError("Missing order connection")
+        reader = await status_reader(self._user_id, server, reader="approval")
         if isinstance(reader, Unreachable) or reader.vendor != vendor:
             raise ValueError("Account connection unavailable")
-        return await reader.adapter.account_mode(order.account_ref, reader.read_body)
+        mode = await reader.adapter.account_mode(account_ref, reader.read_body)
+        if mode not in (OrderMode.PAPER, OrderMode.LIVE):
+            raise ValueError("Unsupported execution mode")
+        return OrderMode(mode)
 
     async def _parent_of(
         self, vendor: str, parsed: BrokerOrder | None, action: Any

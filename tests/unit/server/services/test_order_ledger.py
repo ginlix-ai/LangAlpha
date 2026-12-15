@@ -892,3 +892,11 @@ async def test_only_a_confirm_is_linked_by_a_confirmation_token(chain):
     )
 
     assert cancel["parent_attempt_id"] is None
+
+
+def test_unresolved_mode_survives_storage_without_changing_legacy_records():
+    from src.server.services.brokerage_orders.models import BrokerOrder
+
+    assert BrokerOrder.from_json({}).mode == "live"
+    unverified = BrokerOrder(mode=None)
+    assert BrokerOrder.from_json(unverified.to_json()).mode is None

@@ -381,6 +381,14 @@ class BrokerOrder(_Record):
     extras: JsonDict = Field(default_factory=dict)
     raw: JsonDict = Field(default_factory=dict)
 
+    def to_json(self) -> dict[str, Any]:
+        record = super().to_json()
+        # Legacy records omit mode to mean live. An unverified account must
+        # remain unverified even after a round trip through the ledger.
+        if self.mode is None:
+            record["mode"] = None
+        return record
+
 
 class OrderOutcome(_Record):
     """What the vendor answered, mapped onto the attempt lifecycle."""

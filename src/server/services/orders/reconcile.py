@@ -677,7 +677,10 @@ class OrderReconciler:
         # The target's existence alone says nothing about an amendment.
         if not wanted and order and order.target_ref and order.action == OrderAction.CANCEL:
             for target in listed:
-                if target.vendor_order_id == order.target_ref and target.outcome.status == AttemptStatus.CANCELLED:
+                if (
+                    target.vendor_order_id == order.target_ref
+                    and target.outcome.status == AttemptStatus.CANCELLED
+                ):
                     return _reported(target.outcome, target.vendor_order_id, "target cancelled")
             return Observation(reason="cancellation unconfirmed")
         key = None if wanted else adapter.match_key(order)
