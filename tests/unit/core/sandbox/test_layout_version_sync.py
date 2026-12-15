@@ -214,6 +214,8 @@ class TestAMissingStampOnAMachineBornLater:
         sandbox = _make_sandbox()
         sandbox.provider = object.__new__(SSHProvider)
         sandbox._read_unified_manifest = AsyncMock(return_value=None)
+        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
+        sandbox.adownload_file_bytes_capped = AsyncMock(return_value=None)
         migrate = AsyncMock(side_effect=lambda _rt, _wd, version, **_kw: version)
 
         with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):

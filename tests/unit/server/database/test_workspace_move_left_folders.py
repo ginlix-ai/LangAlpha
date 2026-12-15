@@ -79,6 +79,7 @@ async def test_a_claim_stamps_each_row_it_hands_out_and_skips_rows_another_holds
     claimed, conn = await _claim([row])
 
     assert claimed == [row]
+    assert "RETURNING claimed.move_id, claimed.workspace_id," in conn.sql
     # Stamped in the statement that picks it, so a worker claiming at the
     # same moment skips the row rather than trying it too.
     assert conn.sql.startswith(

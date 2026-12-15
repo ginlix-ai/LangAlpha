@@ -522,6 +522,15 @@ def computer(tmp_path) -> _Computer:
 
 
 class TestWorkspacesShareOneUnion:
+    @pytest.mark.parametrize("damaged", ["[]", '{"claims":'])
+    def test_reconciliation_does_not_overwrite_a_damaged_ledger(self, computer, damaged):
+        with open(computer.layout.union_ledger, "w", encoding="utf-8") as fh:
+            fh.write(damaged)
+        with pytest.raises(AssertionError, match="Invalid tool ledger|JSONDecodeError"):
+            computer.sync(B, [])
+        with open(computer.layout.union_ledger, encoding="utf-8") as fh:
+            assert fh.read() == damaged
+
     def test_failed_link_does_not_publish_install_version(self, computer, monkeypatch):
         server = _user_server("sec", "https://s")
         computer.sync(A, [server], tool_version="installed")
