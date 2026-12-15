@@ -1186,7 +1186,11 @@ async def start_sign_in(
         # issues an access token that cannot be renewed, and the connection dies
         # at the first expiry with no way back except a fresh authorize.
         grant_types = ["authorization_code", "refresh_token"]
-        scope = requested or get_client_metadata_scopes(www_scope, prm, as_metadata, grant_types)
+        # A connector's selection takes precedence over discovery. Feed it
+        # through the SDK so it still adds a supported refresh-token scope.
+        scope = get_client_metadata_scopes(
+            requested or www_scope, prm, as_metadata, grant_types
+        )
         client_metadata = OAuthClientMetadata(
             client_name=get_product().name,
             redirect_uris=[redirect_uri],  # type: ignore[list-item]
@@ -1292,7 +1296,9 @@ async def start_sign_in(
         # Rebuilt from the row by every refresh (``lifecycle._do_refresh``).
         params["resource"] = resource_indicator(server_url, prm)
     # A reusable registration may cover more than this individual grant.
-    effective_scope = requested or authorize_scope or client_info.scope or scope
+    effective_scope = (
+        scope if requested is not None else authorize_scope or client_info.scope or scope
+    )
     if effective_scope:
         params["scope"] = effective_scope
         # Refresh tokens hinge on offline_access for many providers; ask for

@@ -46,20 +46,26 @@ def test_library_stays_reserved_without_the_pack(deploy):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "selected,scope",
-    [(["catalog"], "books:read"), (["catalog", "notes"], "books:read notes:read")],
+    "selected,offline,scope",
+    [
+        (["catalog"], False, "books:read"),
+        (["catalog"], True, "books:read offline_access"),
+        (["catalog", "notes"], True, "books:read notes:read offline_access"),
+    ],
 )
 async def test_library_consent(
-    library, monkeypatch, redis, phase1, phase2, selected, scope
+    library, monkeypatch, redis, phase1, phase2, selected, offline, scope
 ):
     advertised = ["books:read", "notes:read", "notes:publish"]
+    if offline:
+        advertised.append("offline_access")
     phase1.catalog_row = ROW
     phase1.client_info = oauth._client_info(scope=" ".join(advertised))
     metadata = oauth._as_metadata(scopes_supported=advertised)
     monkeypatch.setattr(
         connect,
         "_discover",
-        AsyncMock(return_value=(None, metadata, oauth.ISSUER, None)),
+        AsyncMock(return_value=(None, metadata, oauth.ISSUER, "notes:publish")),
     )
     register = AsyncMock(wraps=connect._register_client)
     monkeypatch.setattr(connect, "_register_client", register)
@@ -69,7 +75,9 @@ async def test_library_consent(
         oauth.USER_ID, ROW["name"], granted_capabilities=selected
     )
     assert register.await_args.kwargs["client_metadata"].scope == scope
-    assert oauth._query(started.authorize_url)["scope"] == scope
+    params = oauth._query(started.authorize_url)
+    assert params["scope"] == scope
+    assert params.get("prompt") == ("consent" if offline else None)
     assert redis.only_record()["scope"] == scope
     await oauth._callback(started, code="test-code")
     [saved] = phase2.upserts
