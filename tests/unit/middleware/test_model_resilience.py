@@ -10,7 +10,7 @@ from harness.agent.middleware.model_resilience import (
     ModelResilienceMiddleware,
     build_fallback_pairs,
 )
-from src.llms.model_identity import CATALOG_MODEL_KEY
+from src.llms.model_identity import CATALOG_EFFORT_KEY, CATALOG_MODEL_KEY
 
 
 class _FakeModel:
@@ -197,6 +197,7 @@ class TestRetryBehavior:
     async def test_an_answer_a_fallback_wrote_names_it(self, events):
         client = _FakeModel("primary-model")
         fallback_client = _FakeModel("fallback-a")
+        fallback_client.metadata = {"reasoning_effort": "low"}
         mw = _make_middleware(client, fallbacks=[("fallback-a", fallback_client)])
         down = True
 
@@ -211,6 +212,7 @@ class TestRetryBehavior:
 
         assert by_fallback.result[0].response_metadata == {
             "model_name": "x", FALLBACK_KEY: "fallback-a", CATALOG_MODEL_KEY: "fallback-a",
+            CATALOG_EFFORT_KEY: "low",
         }
         assert by_primary.result[0].response_metadata == {
             "model_name": "x", CATALOG_MODEL_KEY: "primary-model",

@@ -14,6 +14,8 @@ import { act, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient } from '@tanstack/react-query';
 import { renderWithProviders } from '@/test/utils';
+import * as viewport from '@/hooks/useIsMobile';
+import { DEFAULT_TRANSCRIPT_DISPLAY, TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import { queryKeys } from '@/lib/queryKeys';
 import type { ForkDividerEvent } from '@/types/api';
 import MessageList from '../MessageList';
@@ -108,6 +110,53 @@ function renderList(messages: Msg[], actions: MessageActions, opts: { forkDivide
     { queryClient: opts.queryClient },
   );
 }
+
+describe('reply metadata', () => {
+  it('uses the provider icon and short name without effort on phones', ({ onTestFinished }) => {
+    const mobile = vi.spyOn(viewport, 'useIsMobile').mockReturnValue(true);
+    onTestFinished(() => { mobile.mockRestore(); });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(queryKeys.models.all, {
+      model_metadata: { flash: { display_name: 'DeepSeek V4.1-Flash', provider: 'deepseek' } },
+    });
+    const { container } = renderList([
+      userMsg('u0'),
+      assistant('a0', { turnModel: { id: 'flash', effort: 'high' }, completedAt: Date.now() }),
+    ], {}, { queryClient });
+    const model = bubble(container, 'a0')?.querySelector('time + span');
+    expect(model?.querySelector('img')).toBeInTheDocument();
+    expect(model?.lastElementChild?.lastChild?.textContent).toBe('V4.1-Flash');
+    expect(model).not.toHaveTextContent('effortHigh');
+    expect(model).not.toHaveTextContent('·');
+  });
+
+  it('omits the separator when the reply has no recorded effort', () => {
+    const { container } = renderList([
+      userMsg('u0'),
+      assistant('a0', { turnModel: { id: 'claude-sonnet-4-6' }, completedAt: Date.now() }),
+    ], {});
+    expect(bubble(container, 'a0')?.querySelector('time + span')).toHaveTextContent(/^Sonnet 4\.6$/);
+  });
+
+  it.each([false, true])('shows the model after the time on the visible tail (bot %s)', (bot) => {
+    const messages = [
+      userMsg('u0'),
+      emptyAssistant('a0', { turnModel: { id: 'claude-sonnet-4-6', effort: 'high' } }),
+      assistant('a0-cont', { isSteering: true, completedAt: Date.now() }),
+    ];
+    const { container } = renderWithProviders(
+      <TranscriptDisplayContext.Provider value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: bot ? { sendsMessages: false } : null }}>
+        <MessageActionsProvider actions={{}}>
+          <MessageList messages={messages} />
+        </MessageActionsProvider>
+      </TranscriptDisplayContext.Provider>,
+    );
+    expect(container.querySelectorAll('.bot-time-divider')).toHaveLength(bot ? 1 : 0);
+    const replyTime = bubble(container, 'a0-cont')?.querySelector('time');
+    expect(replyTime?.nextElementSibling).toHaveTextContent('Sonnet 4.6 · chat.modelSelector.effortHigh');
+    expect(bubble(container, 'u0')).not.toHaveTextContent('Sonnet');
+  });
+});
 
 describe('turnProjection — raw turn semantics', () => {
   it('maps edit/regenerate turns across hidden steering and non-steering bubbles', () => {

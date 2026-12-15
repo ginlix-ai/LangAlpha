@@ -59,11 +59,11 @@ describe('thread row meta card', () => {
     expect(row).toHaveAttribute('data-state', 'open');
   });
 
-  it('names the last run without the effort or next pick', () => {
+  it('names the last run without the effort or next pick', async () => {
+    vi.useRealTimers();
     const { row } = renderRow({ latest_run_model: 'claude-sonnet-4-6', llm_model: 'other', reasoning_effort: 'high' });
     fireEvent.pointerEnter(row);
-    wait(OPEN_DELAY + 100);
-    expect(screen.getByText('Sonnet 4.6')).toBeVisible();
+    expect(await screen.findByText('Sonnet 4.6', {}, { timeout: OPEN_DELAY + 1500 })).toBeVisible();
   });
 
   it('stays closed when the pointer leaves after focusing a button inside the row', () => {

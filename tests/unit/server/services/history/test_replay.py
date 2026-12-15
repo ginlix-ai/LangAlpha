@@ -695,6 +695,43 @@ async def test_no_turns_unavailable(monkeypatch):
         await build_checkpoint_replay_items(thread_rows([_query(0)], {}))
 
 
+async def test_replay_uses_the_settled_attempts_model_and_effort(monkeypatch):
+    history = ThreadHistory(
+        thread_id=THREAD, turns=[_turn(0, [AIMessage(content="answer", id="ai-1")])]
+    )
+    _mock_reader(monkeypatch, history)
+    query = {**_query(0), "metadata": {"llm_model": "first", "workspace_id": "w"}}
+    response = {
+        **_response(0),
+        "metadata": {"llm_model": "retry", "reasoning_effort": "high", "private": True},
+    }
+    items = await build_checkpoint_replay_items(thread_rows([query], {0: response}))
+    assert items[0]["data"]["metadata"] == {"llm_model": "first", "workspace_id": "w"}
+    assert items[0]["data"]["reply_model"] == {"id": "retry", "effort": "high"}
+
+
+@pytest.mark.parametrize(
+    "stamp,expected",
+    [
+        ({}, ("primary", "high")),
+        ({"model_fallback": "fallback"}, ("fallback", None)),
+        ({"catalog_model": "fallback"}, ("fallback", None)),
+        ({"catalog_model": "fallback", "catalog_effort": "low"}, ("fallback", "low")),
+        ({"catalog_model": "primary"}, ("primary", "high")),
+    ],
+)
+async def test_replay_names_the_final_writer_after_fallback(monkeypatch, stamp, expected):
+    messages = [
+        AIMessage("Working", id="step", response_metadata={"catalog_model": "fallback"}),
+        AIMessage("Answer", id="final", response_metadata=stamp),
+    ]
+    _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[_turn(0, messages)]))
+    response = {**_response(0), "metadata": {"llm_model": "primary", "reasoning_effort": "high"}}
+    items = await build_checkpoint_replay_items(thread_rows([_query(0)], {0: response}))
+    model = items[0]["data"]["reply_model"]
+    assert (model["id"], model.get("effort")) == expected
+
+
 async def test_basic_turn_projection_and_enrichment(monkeypatch):
     history = ThreadHistory(
         thread_id=THREAD, turns=[_turn(0, [AIMessage(content="answer", id="ai-1")])]

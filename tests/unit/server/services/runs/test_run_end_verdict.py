@@ -7,8 +7,10 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, RemoveMessage, ToolMessage
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
+from src.server.services.history.projector import messages_to_history_events
 from src.server.services.history.replay.items import _user_message_item
 from src.server.services.runs.executor import LocalRunExecutor
 from src.server.services.runs.finalization import assemble_finalize_artifacts
@@ -168,4 +170,152 @@ async def test_an_unreadable_row_sends_no_verdict():
     ):
         from src.server.services.runs import finalization
 
-        assert await finalization.settled_run("r-1") == ({}, None)
+        assert await finalization.settled_run("r-1") == finalization.SettledRun()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("post", [False, True])
+async def test_live_and_replayed_model_come_from_the_committed_answer(post):
+    handler = _handler()
+    fallback = {"catalog_model": "fallback", "catalog_effort": "low"}
+    messages = [AIMessage("Answer", response_metadata=fallback)]
+    if post:
+        messages = [
+            AIMessage("", response_metadata=fallback, tool_calls=[
+                {"name": "send_message", "id": "call", "args": {"text": "Answer"}},
+            ]),
+            ToolMessage("ok", tool_call_id="call", artifact=_POSTED),
+            AIMessage("Bookkeeping", response_metadata={"catalog_model": "primary"}),
+        ]
+    for message in messages:
+        handler._note_saved_messages({"node": {"messages": [message]}})
+    row = await _settled_row(handler, "completed")
+    row["metadata"].update(llm_model="primary", reasoning_effort="high")
+    frame = await _run_end(row)
+    assert frame["reply_model"] == {"id": "fallback", "effort": "low"}
+    # A partial checkpoint cannot supersede the winning finalize.
+    replay = _user_message_item(
+        _KEY[0], {"metadata": {}}, row,
+        messages=[AIMessage("Work", response_metadata={"catalog_model": "primary"})],
+    )
+    assert replay["data"]["reply_model"] == frame["reply_model"]
+    assert replay["data"]["metadata"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocks", [
+    [{"type": "output_text", "text": "Answer"}],
+    [{"type": "text", "text": None}, {"type": "text", "text": "Answer"}],
+])
+async def test_live_and_legacy_replay_attribute_the_same_visible_text(blocks):
+    message = AIMessage(blocks, response_metadata={"catalog_model": "fallback", "catalog_effort": "low"})
+    events = messages_to_history_events([message])
+    assert [e.data["content"] for e in events if e.kind == "text"] == ["Answer"]
+
+    handler = _handler(shown_only_if_posted=False)
+    handler._note_saved_messages({"node": {"messages": [message]}})
+    row = await _settled_row(handler, "completed")
+    row["metadata"].update(llm_model="primary", reasoning_effort="high")
+    frame = await _run_end(row)
+    assert frame["reply_model"] == {"id": "fallback", "effort": "low"}
+
+    del row["metadata"]["reply_model"]
+    replay = _user_message_item(_KEY[0], {"metadata": {}}, row, messages=[message])
+    assert replay["data"]["reply_model"] == frame["reply_model"]
+
+
+@pytest.mark.asyncio
+async def test_repaired_tool_history_does_not_supply_a_reply_writer():
+    handler = _handler(shown_only_if_posted=False)
+    previous = AIMessage(
+        "Previous answer ![chart](charts/a.png)", id="old",
+        response_metadata={"catalog_model": "previous"},
+        tool_calls=[{"name": "search", "id": "pending", "args": {}}],
+    )
+    handler._note_saved_messages({"model": {"messages": [
+        RemoveMessage(id=REMOVE_ALL_MESSAGES), previous,
+        ToolMessage("cut off", tool_call_id="pending"), HumanMessage("Next question"),
+    ]}})
+    assert handler.saved_image_paths == {"charts/a.png"}
+    row = await _settled_row(handler, "error")
+    assert "reply_model" not in row["metadata"]
+    row["metadata"].update(llm_model="current", reasoning_effort="high")
+    assert (await _run_end(row))["reply_model"] == {"id": "current", "effort": "high"}
+
+
+@pytest.mark.asyncio
+async def test_unstamped_post_supersedes_a_fallback_post_only_on_success():
+    handler = _handler()
+    messages = []
+
+    def post(call_id, metadata, artifact):
+        messages.extend([
+            AIMessage("", response_metadata=metadata, tool_calls=[
+                {"name": "send_message", "id": call_id, "args": {"text": "Answer"}},
+            ]),
+            ToolMessage("result", tool_call_id=call_id, artifact=artifact),
+        ])
+        handler._note_saved_messages({"node": {"messages": messages[-2:]}})
+
+    post("first", {"catalog_model": "fallback"}, _POSTED)
+    post("failed", {}, None)
+    assert handler.answer_model.reply == {"id": "fallback"}
+    handler.answer_model.streamed_prose(AIMessageChunk("more"), {"manifest_model": "primary"})
+    stopped = await _settled_row(handler, "cancelled")
+    assert (await _run_end(stopped))["reply_model"] == {"id": "fallback"}
+    post("last", {}, _POSTED)
+    row = await _settled_row(handler, "completed")
+    row["metadata"].update(llm_model="primary", reasoning_effort="high")
+    assert (await _run_end(row))["reply_model"] == {"id": "primary", "effort": "high"}
+    replay = _user_message_item(_KEY[0], {"metadata": {}}, row, messages=messages)
+    assert replay["data"]["reply_model"] == {"id": "primary", "effort": "high"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["cancelled", "error"])
+@pytest.mark.parametrize("known", [True, False])
+async def test_partial_reply_keeps_the_writer_of_visible_main_prose(status, known):
+    handler = _handler(shown_only_if_posted=False)
+    prior = AIMessage("Earlier", response_metadata={"catalog_model": "prior"})
+    handler._note_saved_messages({"model": {"messages": [prior]}})
+    metadata = {"manifest_model": "fallback", "reasoning_effort": "low"} if known else {}
+    async for _ in handler._process_message_chunk(
+        AIMessageChunk("partial", id="answer"), "model", metadata
+    ):
+        pass
+    async for _ in handler._process_message_chunk(
+        AIMessageChunk("task", id="nested"), "task", {"manifest_model": "other"}, main_lane=False
+    ):
+        pass
+    row = await _settled_row(handler, status)
+    row["metadata"].update(llm_model="primary", reasoning_effort="high")
+    expected = {"id": "fallback", "effort": "low"} if known else None
+    assert (await _run_end(row))["reply_model"] == expected
+    replay = _user_message_item(_KEY[0], {"metadata": {}}, row, messages=[prior])
+    assert replay["data"]["reply_model"] == expected
+
+
+@pytest.mark.asyncio
+async def test_live_writer_travels_with_visible_text_and_successful_posts():
+    handler = _handler()
+
+    async def emit(message, **metadata):
+        frames = [frame async for frame in handler._process_message_chunk(message, "model", metadata)]
+        return frames[-1].data
+
+    primary = {"manifest_model": "primary", "reasoning_effort": "high"}
+    first = await emit(AIMessageChunk("first", id="a"), **primary)
+    assert first["reply_model"] == {"id": "primary", "effort": "high"}
+    assert "reply_model" not in await emit(AIMessageChunk(" more", id="a"), **primary)
+    fallback = await emit(AIMessageChunk("next", id="b"), manifest_model="fallback")
+    assert fallback["reply_model"] == {"id": "fallback"}
+
+    send = AIMessage("", response_metadata={"catalog_model": "poster"}, tool_calls=[
+        {"name": "send_message", "id": "call", "args": {"text": "posted"}},
+    ])
+    handler._note_saved_messages({"model": {"messages": [send]}})
+    result = ToolMessage("sent", tool_call_id="call", artifact=_POSTED)
+    assert (await emit(result))["reply_model"] == {"id": "poster"}
+    handler._note_saved_messages({"tools": {"messages": [result]}})
+    assert "reply_model" not in await emit(AIMessageChunk("bookkeeping", id="c"), **primary)
+    assert handler.answer_model.reply == {"id": "poster"}

@@ -50,9 +50,10 @@ function setup(extra: Array<Record<string, unknown>> = []) {
     latestRunIdRef: { current: null },
     latestRunEpochRef: { current: 0 },
     lastEventIdRef: { current: null },
+    nextSummaryOwedRef: { current: false },
     threadIdRef: { current: 'thread-1' },
   };
-  const deps = { clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn(), refreshWorkspaceFolder: null };
+  const deps = { refreshClaudeCodePlan: vi.fn(), clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn(), refreshWorkspaceFolder: null };
   const refs = {
     contentOrderCounterRef: { current: 0 },
     currentReasoningIdRef: { current: null },
@@ -101,6 +102,20 @@ describe('live: a wake turn attached to its run', () => {
 
     expect(read().map((m) => m.id)).toEqual(['u0', 'h0', 'history-market-alert-wake-1', 'a1']);
     expect(read()[2]).toBe(replayed);
+  });
+
+  it('keeps the announced model and effort on the attached reply alone', () => {
+    const { metadata, read } = setup();
+    metadata({ model: 'model-a', reasoning_effort: 'high' });
+    expect(read()[2].turnModel).toEqual({ id: 'model-a', effort: 'high' });
+    expect(read()[1].turnModel).toBeUndefined();
+  });
+
+  it('replaces the primary and its effort on every bubble of the settled turn', () => {
+    const { metadata, process, read } = setup([{ id: 'split', role: 'assistant', turnIndex: 1 }]);
+    metadata({ model: 'primary', reasoning_effort: 'high' });
+    process({ event: 'run_end', outcome: 'completed', reply_model: { id: 'fallback' } } as SSEEvent);
+    expect(read().map((m) => m.turnModel)).toEqual([undefined, undefined, { id: 'fallback' }, { id: 'fallback' }]);
   });
 
   it('draws nothing for a run that is no wake', () => {

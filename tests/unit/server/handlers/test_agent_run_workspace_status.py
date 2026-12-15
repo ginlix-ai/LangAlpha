@@ -128,7 +128,7 @@ def _make_workspace_manager(
 
 async def _run_to_sentinel(
     request, workspace_manager, stamps=None, *, picks=None, begin_run_error=None, keep=None, config=None,
-    admit=(True, None), dispatched=False, start_conn=None,
+    admit=(True, None), dispatched=False, start_conn=None, start_metadata=None,
 ):
     """``stamps``, when given, gets each event's delay from the first pull.
 
@@ -176,6 +176,8 @@ async def _run_to_sentinel(
         run_handle = MagicMock(run_id="r-1", turn_index=1, finalized=False)
 
         async def start(*args, in_start=None, **kwargs):
+            if start_metadata is not None:
+                start_metadata.update(kwargs["extra_run_metadata"])
             if start_conn is not None and in_start:
                 await in_start(start_conn)
             if begin_run_error is not None:
@@ -211,6 +213,21 @@ async def _run_to_sentinel(
         finally:
             await gen.aclose()
         return collected
+
+
+@pytest.mark.asyncio
+async def test_records_the_resolved_model_and_effort_on_the_attempt():
+    config = _make_config()
+    config.llm_client.metadata = {"reasoning_effort": "high"}
+    metadata = {}
+    await _run_to_sentinel(
+        _make_request(),
+        _make_workspace_manager(has_ready=True, observed_state=None),
+        config=config,
+        start_metadata=metadata,
+    )
+    assert metadata["llm_model"] == "claude-test"
+    assert metadata["reasoning_effort"] == "high"
 
 
 @pytest.mark.asyncio

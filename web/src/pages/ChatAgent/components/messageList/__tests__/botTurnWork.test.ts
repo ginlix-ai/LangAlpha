@@ -177,6 +177,22 @@ describe('planBotRows: rows that draw nothing', () => {
     expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, null, null, start + 11 * minute]);
   });
 
+  it('keeps the later completion time when a steer follows a reply with a hidden continuation', () => {
+    const start = day('2026-12-13T10:00:00').getTime();
+    const at = (minutes: number) => new Date(start + minutes * 60_000);
+    const messages = [
+      row({ role: 'user', timestamp: at(0) }, 0),
+      row({ role: 'assistant', timestamp: at(0) }, 0),
+      row({ role: 'user', steeringDelivered: true, timestamp: at(5) }, 0),
+      row({ role: 'user', timestamp: at(12) }, 1),
+    ];
+    const { rows } = planBotRows(entries, items, messages, {
+      unposted: new Set(), leftOut: new Set(), tails: [false, true, false, false],
+      turnEnds: new Map([[0, at(10).getTime()]]), retains: () => false, draws: () => true,
+    });
+    expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, at(10).getTime(), null, null]);
+  });
+
   it('opens the day itself once its turn is open and it draws', () => {
     const { rows, counted } = plan(() => true);
     expect(rows.map(({ dividerAt }) => dividerAt !== null)).toEqual([true, true, false, false]);

@@ -1205,6 +1205,43 @@ describe("threadLifecycleFeed — a bot's conversation", () => {
     expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
   });
 
+  it.each([false, true])('refreshes a new bot when a list read overlaps settlement (cached: %s)', async (cached) => {
+    if (cached) queryClient.setQueryData(key, { threads: [{ thread_id: 'older-bot' }] });
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    let finish!: () => void;
+    const first = queryClient.fetchQuery({
+      queryKey: queryKeys.bots.list(),
+      queryFn: async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        queryClient.setQueryData(key, bots());
+        return [];
+      },
+    });
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home',
+      run_id: 'r4', run_seq: 4, status: 'completed',
+    });
+    await flush(400);
+    finish();
+    await first;
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it('refreshes the bot list that supplies the conversation metadata after a turn', async () => {
+    queryClient.setQueryData(key, bots());
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home',
+      run_id: 'r4', run_seq: 4, status: 'completed',
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
   it('keeps it live from the feed, and writes a new handle onto its row there', async () => {
     queryClient.setQueryData(key, bots());
     startThreadLifecycleFeed(queryClient);

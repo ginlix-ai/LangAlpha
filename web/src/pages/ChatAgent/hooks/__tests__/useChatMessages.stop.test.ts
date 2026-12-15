@@ -160,6 +160,38 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     expect(result.current.messageError).toBeNull();
   });
 
+  it.each([
+    { writer: undefined, expected: { id: 'primary', effort: 'high' } },
+    { writer: { id: 'fallback', effort: 'low' }, expected: { id: 'fallback', effort: 'low' } },
+    { writer: null, expected: undefined },
+  ])('stops at the last visible text and its writer after a fallback notice ($writer)', async ({ writer, expected }) => {
+    const { result } = await mountSettled();
+    const hang = deferred<{ disconnected: boolean; aborted: boolean }>();
+    mockSendStream.mockImplementationOnce(async (_ws, _tid, _body, { onEvent }) => {
+      onEvent({ event: 'metadata', thread_id: 'th-stop', run_id: 'run-1', turn_index: 0, model: 'primary', reasoning_effort: 'high' });
+      const text = { event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text' };
+      onEvent({ ...text, content: 'first', _eventId: 5 });
+      onEvent({ event: 'model_fallback', from_model: 'primary', to_model: 'fallback', _eventId: 6 });
+      if (writer !== undefined) onEvent({ ...text, content: ' second', reply_model: writer, _eventId: 7 });
+      return hang.promise;
+    });
+    let send: Promise<unknown> = Promise.resolve();
+    await act(async () => { send = result.current.handleSendMessage('question'); });
+    const reply = () => result.current.liveMessages.get().find((m) => m.role === 'assistant') as AssistantMessage;
+    const visible = writer === undefined ? 'first' : 'first second';
+    await waitFor(() => expect(reply()?.content).toBe(visible));
+    await act(async () => { await result.current.stopWorkflow(); });
+    expect(result.current.isLoading).toBe(false);
+    expect(mockReconnect).not.toHaveBeenCalled();
+    await act(async () => {
+      hang.resolve({ disconnected: false, aborted: true });
+      await send;
+    });
+    expect(reply().stopped).toBe(true);
+    expect(reply().content).toBe(visible);
+    expect(reply().turnModel).toEqual(expected);
+  });
+
   it('while the computer starts, cancels first and drops the reader once the server has it', async () => {
     // A send that drops during setup ends as a dropped send, not a stop, so
     // the turn would never read as stopped for anyone else watching it.

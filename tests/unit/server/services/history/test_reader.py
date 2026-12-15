@@ -169,7 +169,10 @@ async def test_hitl_resume_is_its_own_turn_boundary():
 
     def agent(state):
         answer = interrupt({"action_requests": [{"description": "proceed?"}]})
-        return {"messages": [AIMessage(content=f"resumed: {answer}", id="ai-r")]}
+        return {"messages": [AIMessage(
+            content=f"resumed: {answer}", id="ai-r",
+            response_metadata={"catalog_model": "fallback", "catalog_effort": "low"},
+        )]}
 
     graph = (
         StateGraph(DeltaAgentState)
@@ -193,7 +196,7 @@ async def test_hitl_resume_is_its_own_turn_boundary():
     # Pending, not answered — it must not double as an ending interrupt.
     assert pending.turns[0].anchor.ending_interrupts == []
 
-    await graph.ainvoke(Command(resume="yes"), _cfg())
+    await graph.ainvoke(Command(resume="yes"), _cfg(turn_index=1, run_id="run-1"))
     resumed = await _history(reader)
     # The resume is a boundary of its own — it persists a resume_feedback
     # query row, so boundaries must stay 1:1 with persisted turns.
@@ -213,6 +216,16 @@ async def test_hitl_resume_is_its_own_turn_boundary():
     ]
     assert resumed.turns[0].anchor.ending_interrupts[0]["id"] is not None
     assert resumed.turns[1].anchor.ending_interrupts == []
+
+    # Recovery must find the resumed run even after another turn advances the tip.
+    await graph.ainvoke(
+        {"messages": [HumanMessage(content="q2", id="h-2")]},
+        _cfg(turn_index=2, run_id="run-2"),
+    )
+    recovered = await reader.aget_run_turn(THREAD, "run-1")
+    assert [m.content for m in recovered.messages] == ["resumed: yes"]
+    assert await reader.aget_run_turn(THREAD, "unrelated") is None
+    assert recovered.messages[0].response_metadata["catalog_model"] == "fallback"
 
 
 async def test_task_namespace_transcript():
