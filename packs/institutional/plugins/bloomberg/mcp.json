@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "bloomberg": {
+      "type": "streamable-http",
+      "url": "${BLOOMBERG_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${BLOOMBERG_MCP_TOKEN}"
+      }
+    }
+  }
+}

@@ -329,4 +329,16 @@ SKILLS: tuple[PlacedSkill, ...] = (
         ),
         after="interactive-dashboard",
     ),
+    PlacedSkill(
+        SkillDefinition(
+            name="trade-plan",
+            description="Short-horizon trade plan on one instrument (stock, index, FX pair, commodity, crypto) for the next day to few weeks: bias and timing, a review of the last plan, a setup table with entries, stops, targets and windows, book rules, the event calendar mapped to actions, and what changes the view. Triggers on trading ideas this week, trade setups, levels to trade, weekly plan, how to trade X this week, swing trade, entries and stops.",
+            skill_md_path="skills/trade-plan/SKILL.md",
+            command="trade-plan",
+            requires=("research-conventions",),
+        ),
+        # Last, after the agent's own skills: the list is part of the cached
+        # prompt, and an entry at its end leaves every one before it in place.
+        after="ui-design",
+    ),
 )

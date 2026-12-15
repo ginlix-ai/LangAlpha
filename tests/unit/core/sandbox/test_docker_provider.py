@@ -60,6 +60,22 @@ from harness.core.sandbox.runtime import (
 # ---------------------------------------------------------------------------
 
 
+# The helper itself, before the fixture below swaps it for every other test.
+_REAL_PUT_ARCHIVE = docker_provider._put_archive
+
+
+@pytest.fixture(autouse=True)
+def _archive_through_the_mock(monkeypatch):
+    """Route uploads to the mock container's ``put_archive``, so the tests
+    read the tar each one sends; ``test_put_archive_keeps_the_entries_owner``
+    holds the request the real helper makes."""
+
+    async def put(container, data):
+        await container.put_archive("/", data)
+
+    monkeypatch.setattr(docker_provider, "_put_archive", put)
+
+
 def _make_mock_container(
     *,
     status: str = "running",
@@ -627,7 +643,7 @@ class TestDockerRuntimeTarUpload:
 
     @pytest.mark.asyncio
     async def test_uploads_are_owned_by_the_container_user(self, runtime, container):
-        """A tar entry defaults to root, and put_archive extracts what it says.
+        """A tar entry defaults to root, and the upload extracts what it says.
 
         The container runs as its own non-root user, and a file that user does
         not own can be read but never chmod'd or utime'd — which is what
@@ -2823,3 +2839,25 @@ class TestReconnectResourceRepair:
         with pytest.raises(RuntimeError):
             await provider.prepare_reconnect(SimpleNamespace(_container=container, id="existing"), tier="max")
         container.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_put_archive_keeps_the_entries_owner():
+    """Docker extracts an archive as root unless the request sets copyUIDGID,
+    and a root-owned file is one the container's user can never chmod: every
+    owner-only credential publish failed on a Docker computer without it."""
+    from contextlib import asynccontextmanager
+
+    sent = {}
+
+    @asynccontextmanager
+    async def query(path, **kwargs):
+        sent.update(path=path, **kwargs)
+        yield SimpleNamespace(read=AsyncMock())
+
+    container = SimpleNamespace(id="abc123", docker=SimpleNamespace(_query=query))
+    await _REAL_PUT_ARCHIVE(container, b"tar")
+    assert sent["path"] == "containers/abc123/archive"
+    assert sent["method"] == "PUT"
+    assert sent["params"] == {"path": "/", "copyUIDGID": "1"}
+    assert sent["data"] == b"tar"

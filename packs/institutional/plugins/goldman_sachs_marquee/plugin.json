@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "goldman-sachs-marquee",
+  "version": "1.0.0",
+  "description": "Goldman Sachs Marquee from its REST API: the data catalog, GIR forecasts and indicators, GS FX, rates and basket data, and the MarketView widget library, read in code so rows stay out of the model's context.",
+  "homepage": "https://developer.gs.com/docs/",
+  "license": "Apache-2.0",
+  "keywords": [
+    "goldman-sachs",
+    "marquee",
+    "institutional",
+    "research"
+  ],
+  "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "gs_marquee": {
+          "description": "Goldman Sachs Marquee: GIR economic, FX and commodity forecasts, GS indicators (financial conditions, risk appetite, current activity, FX fair value), FX, swap and swaption curves, and GS baskets.",
+          "instruction": "Use when the user asks for Goldman Sachs, GS or GIR data, forecasts or indicators, or a view these sets inform (FX fair value, financial conditions, growth nowcasts, risk appetite, commodity forecasts). Read skills/goldman-marquee/ before the first call: it maps questions to datasets and keeps rows in code. Cite Marquee and the dataset.",
+          "tool_exposure_mode": "summary",
+          "icon": "gs.com"
+        }
+      },
+      "icon": "gs.com"
+    }
+  }
+}

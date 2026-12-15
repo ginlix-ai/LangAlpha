@@ -457,7 +457,7 @@ class DockerRuntime(ExecSessionRuntime):
             await self.exec(mkdir_cmd, timeout=30)
 
         uid, gid = await self._owner_ids()
-        await self._container.put_archive("/", _upload_tar(prepared, uid, gid))
+        await _put_archive(self._container, _upload_tar(prepared, uid, gid))
 
     async def download_file(self, path: str) -> bytes:
         if self._dev_mode and self._host_work_dir:
@@ -802,7 +802,7 @@ class DockerRuntime(ExecSessionRuntime):
     async def _owner_ids(self) -> tuple[int, int]:
         """The uid/gid the container runs as, cached for the runtime's life.
 
-        ``put_archive`` extracts with each tar entry's ownership, and an entry
+        ``_put_archive`` extracts with each tar entry's ownership, and an entry
         built here defaults to root. A file the container's own user does not
         own can be read but never chmod'd or utime'd, which is exactly what
         placing a restored workspace file has to do.
@@ -831,9 +831,7 @@ class DockerRuntime(ExecSessionRuntime):
             await self.exec(f"mkdir -p {shlex.quote(parent)}", timeout=10)
 
         uid, gid = await self._owner_ids()
-        await self._container.put_archive(
-            "/", _upload_tar([(content, dest_path)], uid, gid)
-        )
+        await _put_archive(self._container, _upload_tar([(content, dest_path)], uid, gid))
 
     async def _exec_download(self, path: str) -> bytes:
         """Download a file via exec + base64 (avoids Docker archive API issues)."""
@@ -1297,6 +1295,25 @@ def _read_source(source: bytes | str) -> bytes:
         with open(source, "rb") as f:
             return f.read()
     return source
+
+
+async def _put_archive(container: Any, data: bytes) -> None:
+    """Extract a tar at ``/`` keeping each entry's owner.
+
+    Docker extracts an archive as root whatever uid its entries carry unless
+    the request sets ``copyUIDGID``, and aiodocker's ``put_archive`` cannot
+    set it. A root-owned upload is readable by the container's own user but
+    never chmod'd, so a credential file published owner-only failed on every
+    Docker computer. This is aiodocker's own request with the flag added.
+    """
+    async with container.docker._query(
+        f"containers/{container.id}/archive",
+        method="PUT",
+        data=data,
+        headers={"content-type": "application/json"},
+        params={"path": "/", "copyUIDGID": "1"},
+    ) as response:
+        await response.read()
 
 
 def _upload_tar(entries: Sequence[tuple[bytes, str]], uid: int, gid: int) -> bytes:

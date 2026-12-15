@@ -415,6 +415,7 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "browser",
         "html-report",
         "ui-design",
+        "trade-plan",
     ]
     assert subagent_withheld_skills() == {"chart-annotation", "order-execution"}
 

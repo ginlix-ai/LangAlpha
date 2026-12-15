@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bloomberg",
+  "version": "1.0.0",
+  "description": "Bloomberg data through the Bloomberg API (blpapi): reference fields, history, bulk fields, intraday bars and security search, served by a bridge beside a Bloomberg Terminal, a Server API or a B-PIPE.",
+  "homepage": "https://www.bloomberg.com/professional/support/api-library/",
+  "license": "Apache-2.0",
+  "keywords": [
+    "bloomberg",
+    "blpapi",
+    "terminal",
+    "b-pipe",
+    "institutional"
+  ],
+  "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "bloomberg": {
+          "description": "Bloomberg data: reference fields (BDP), history (BDH), bulk fields (BDS), intraday bars and security search.",
+          "instruction": "Use when the user asks for Bloomberg data, or for a field only Bloomberg carries (consensus, ratings, curves, bulk lists such as index members). Securities take Bloomberg spellings with the yellow key: \"AAPL US Equity\", \"XAU Curncy\", \"SPX Index\", \"CT10 Govt\"; search_securities finds one from a name. Fields are Bloomberg mnemonics (PX_LAST, BEST_EPS, CUR_MKT_CAP). Every call counts against the Bloomberg account's data limits, so ask for the fields and dates the work needs, never whole histories to filter later. Cite Bloomberg as the source.",
+          "tool_exposure_mode": "detailed",
+          "relay": true,
+          "readiness": "optional",
+          "timeout_seconds": 120,
+          "icon": "bloomberg.com"
+        }
+      },
+      "icon": "bloomberg.com"
+    }
+  }
+}
