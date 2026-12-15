@@ -1,5 +1,6 @@
+import { apiErrorStatus } from '@/api/errors';
 import { api } from '@/api/client';
-import type { MembersView, SharedRole, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, SharedWorkspaceList, TeamView } from '@/types/sharedWorkspaces';
+import type { MembersView, WorkspaceEdits, SharedWorkspaceCreate, SharedWorkspaceEntry, SharedWorkspaceList, TeamView } from '@/types/sharedWorkspaces';
 
 const BASE = '/api/v1/shared-workspaces';
 const members = (workspaceId: string) => `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`;
@@ -19,47 +20,24 @@ export async function getMembers(workspaceId: string): Promise<MembersView> {
   return data;
 }
 
-export async function addMember(workspaceId: string, email: string, role: SharedRole = 'member'): Promise<MembersView> {
-  const { data } = await api.post<MembersView>(members(workspaceId), { email, role });
-  return data;
-}
-
-export async function setEveryone(workspaceId: string, everyone: boolean): Promise<MembersView> {
-  const { data } = await api.patch<MembersView>(members(workspaceId), { everyone });
-  return data;
-}
-
-/** Name a team the caller is in on the workspace, which closes it to
- *  everyone, or with null name none. */
-export async function setTeam(workspaceId: string, teamId: string | null): Promise<MembersView> {
-  const { data } = await api.patch<MembersView>(members(workspaceId), { team_id: teamId });
-  return data;
+export async function saveWorkspaceEdits(workspaceId: string, edits: WorkspaceEdits): Promise<MembersView | null | undefined> {
+  const { data, status } = await api.put<MembersView | null>(members(workspaceId), edits);
+  // A committed save without a refreshed view is distinct from losing access.
+  return status === 204 ? undefined : data;
 }
 
 /** The team the workspace names and its people, read from the auth service
  *  when asked. Fails (503) when that service cannot say. */
-export async function getTeam(workspaceId: string): Promise<TeamView> {
-  const { data } = await api.get<TeamView>(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/team`);
-  return data;
-}
-
-export async function setShareOut(workspaceId: string, sharing: ShareOut): Promise<MembersView> {
-  const { data } = await api.patch<MembersView>(members(workspaceId), { sharing });
-  return data;
-}
-
-/** `false` keeps members' own context out of this workspace; `true` follows the organization's grant. */
-export async function setMemberContext(workspaceId: string, on: boolean): Promise<MembersView> {
-  const { data } = await api.patch<MembersView>(members(workspaceId), { member_context: on });
-  return data;
-}
-
-export async function setMemberRole(workspaceId: string, userId: string, role: SharedRole): Promise<MembersView> {
-  const { data } = await api.patch<MembersView>(`${members(workspaceId)}/${encodeURIComponent(userId)}`, { role });
+export async function getTeam(workspaceId: string, teamId: string): Promise<TeamView> {
+  const { data } = await api.get<TeamView>(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/team`, { params: { team_id: teamId } });
   return data;
 }
 
 /** Remove a member, or leave when `userId` is the caller's own. */
+export async function transferAndLeave(workspaceId: string, successorId: string, revision: number): Promise<void> {
+  await api.post(`${members(workspaceId)}/transfer-and-leave`, { successor_id: successorId, access_revision: revision });
+}
+
 export async function removeMember(workspaceId: string, userId: string): Promise<void> {
   await api.delete(`${members(workspaceId)}/${encodeURIComponent(userId)}`);
 }
@@ -72,4 +50,29 @@ export type SharedStanding = 'active' | 'deleted' | 'gone';
 export async function getSharedStanding(workspaceId: string): Promise<SharedStanding> {
   const { data } = await api.get<{ state: SharedStanding }>(`${BASE}/${encodeURIComponent(workspaceId)}/standing`);
   return data.state;
+}
+
+export interface DirectoryPerson {
+  user_id: string;
+  name: string | null;
+  email: string | null;
+  active?: boolean;
+}
+
+export async function workspacePeople(teamIds: string[]): Promise<DirectoryPerson[]> {
+  const base = '/api/auth/org/teams';
+  try {
+    const { data } = await api.get<{ people: DirectoryPerson[] }>(`${base}/people`);
+    return data.people;
+  } catch (err) {
+    if (apiErrorStatus(err) !== 403) throw err;
+  }
+
+  // Members without directory access can still search their own team rosters.
+  const results = await Promise.allSettled(teamIds.map((id) =>
+    api.get<{ roster: DirectoryPerson[] }>(`${base}/${encodeURIComponent(id)}`)));
+  if (results.length && results.every((result) => result.status === 'rejected')) {
+    throw results[0].reason;
+  }
+  return results.flatMap((result) => result.status === 'fulfilled' ? result.value.data.roster : []);
 }

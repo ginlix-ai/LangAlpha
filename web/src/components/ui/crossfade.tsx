@@ -29,6 +29,7 @@ const LEAVING_STYLE = { position: 'absolute', inset: 0, overflow: 'clip' } as co
  *  travels rather than the way the swap that brought it in did. */
 interface Swap {
   current: string | null;
+  instant?: boolean;
   shift?: { x?: number; y?: number };
   /** Whether the latest swap rises, in a cell that can; `null` in one that
    *  cannot. A cell that can always writes its layers' `y`, since a value
@@ -58,6 +59,8 @@ interface SwapCellProps {
   /** What the cell shows: a new key crossfades to the new children, and
    *  `null` lets the last state go with nothing in its place. */
   swapKey: string | null;
+  /** Skip transitions without remounting the current layer on a layout change. */
+  instant?: boolean;
   className?: string;
   /** Laid out on each layer, so a layer can be the flex line it replaces. */
   layerClassName?: string;
@@ -98,6 +101,7 @@ interface SwapCellProps {
  */
 export function SwapCell({
   swapKey,
+  instant,
   className,
   layerClassName,
   as = 'span',
@@ -122,7 +126,7 @@ export function SwapCell({
   const rise = riseKey === undefined ? null : swap.rises;
   return (
     <Root className={cn(className)} style={sizeToIncoming ? { ...GRID_STYLE, position: 'relative' } : GRID_STYLE}>
-      <SwapContext value={{ current: swapKey, shift, rise, scale, enterDelay, enterDuration, sizeToIncoming }}>
+      <SwapContext value={{ current: swapKey, instant, shift, rise, scale, enterDelay, enterDuration, sizeToIncoming }}>
         <AnimatePresence initial={appear}>
           {swapKey !== null && (
             <SwapLayer key={swapKey} layerKey={swapKey} as={as} className={layerClassName}>
@@ -157,13 +161,13 @@ function SwapLayer({
       style={!present && swap.sizeToIncoming ? { ...LAYER_STYLE, ...LEAVING_STYLE } : LAYER_STYLE}
       aria-hidden={present ? undefined : true}
       inert={!present}
-      initial={{ opacity: 0, ...placed(swap, 1) }}
+      initial={swap.instant ? false : { opacity: 0, ...placed(swap, 1) }}
       animate={{
         opacity: 1,
         ...placed(swap, 0),
         transition: { duration: swap.enterDuration, ease: EASE_OUT, delay: swap.enterDelay },
       }}
-      exit={{ opacity: 0, ...placed(swap, -1), transition: TWEEN.exit }}
+      exit={swap.instant ? undefined : { opacity: 0, ...placed(swap, -1), transition: TWEEN.exit }}
     >
       {children}
     </Layer>

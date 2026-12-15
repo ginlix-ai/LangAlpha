@@ -1,24 +1,29 @@
-import { useState, useId } from 'react';
+import { useState, useId, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal } from 'lucide-react';
-import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
+import { MoreHorizontal, X } from 'lucide-react';
+import { apiErrorObject } from '@/api/errors';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { Dialog } from '@/components/ui/dialog';
+import { useWorkspaceEdits } from './useWorkspaceEdits';
+import { WorkspaceDetailsFields } from './WorkspaceDetailsFields';
+import { WorkspaceDrawer } from './WorkspaceDrawer';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, DESTRUCTIVE_ITEM,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
+import { LookupFailure } from './LookupFailure';
+import { PeopleInput } from './PeopleInput';
 import { Button } from '@/components/ui/button';
 import { PersonAvatar } from '@/components/organization/PersonAvatar';
 import { useAccount } from '@/hooks/useAccount';
 import { useUser } from '@/hooks/useUser';
-import { useChangeMembers, useSharedEntry, useWorkspaceAudience, useWorkspaceMembers } from '@/hooks/useSharedWorkspaces';
-import { queryKeys } from '@/lib/queryKeys';
+import { WorkspaceDrive } from './WorkspaceDrive';
+import { useWorkspaceDriveSpaces } from './useWorkspaceDriveSpaces';
+import { useDriveWarning } from './useDriveWarning';
+import { type AudienceTeam, useChangeMembers, useSharedEntry, useWorkspaceAudience, useWorkspaceMembers } from '@/hooks/useSharedWorkspaces';
 import { sharedRefusal, type SharedRefusal } from '@/lib/sharedWorkspaceRefusal';
-import { deleteWorkspace } from '@/pages/ChatAgent/utils/api';
-import type { SharedMember } from '@/types/sharedWorkspaces';
+import { WorkspaceRemovalDialog, type RemovalAction } from './WorkspaceRemovalDialog';
+import { MAX_WORKSPACE_INVITATIONS, type WorkspaceEdits } from '@/types/sharedWorkspaces';
 import { SharedRefusalRow } from './SharedRefusalRow';
 import { MemberContextSetting } from './MemberContextSetting';
 import { SwitchRow } from './SwitchRow';
@@ -29,271 +34,385 @@ import { personLabel } from '@/lib/sharedThreads';
 interface Props {
   workspaceId: string;
   workspaceName: string;
+  focusPeople?: boolean;
   open: boolean;
   onClose: () => void;
 }
 
-type Confirm = { kind: 'leave' } | { kind: 'remove'; member: SharedMember } | { kind: 'delete' } | null;
-
 /**
  * Who is in a shared workspace and what each may do. Everyone sees the list,
  * and anyone added to it may leave; a manager adds people by email, opens it
- * to the whole organization or names one of their teams, chooses who may
+ * to the whole organization or names teams, chooses who may
  * share its work outside it, changes roles and removes people, and deletes
- * the workspace. A workspace that names a team shows it first, then the
+ * the workspace. A workspace that names teams shows them before the
  * people added individually: someone reaches it through either, so a person
  * in both is marked, and taking them off the list keeps them in.
- * Each refusal the server can give reads as a calm row under the list.
+ * Refusals stay visible beside the actions while the member list scrolls.
  */
-export function MembersDialog({ workspaceId, workspaceName, open, onClose }: Props) {
+export function MembersDialog(props: Props) {
+  return <WorkspacePeople key={props.workspaceId} {...props} />;
+}
+
+function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClose }: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { organizationLabel: org, teams: myTeams } = useAccount();
   const { user } = useUser();
   const me = user?.user_id ?? null;
   const members = useWorkspaceMembers(workspaceId, open);
   const change = useChangeMembers(workspaceId);
-  const [email, setEmail] = useState('');
   const [refusal, setRefusal] = useState<SharedRefusal | null>(null);
-  const [confirm, setConfirm] = useState<Confirm>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [removal, setRemoval] = useState<RemovalAction | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [savedRevision, setSavedRevision] = useState<number | null>(null);
   const ids = { email: useId(), everyone: useId() };
-  const view = members.data;
-  const canManage = !!view?.you.can_manage;
-  const busy = change.isPending || deleting;
-  const { team, inTeam } = useWorkspaceAudience(useSharedEntry(workspaceId), { people: open, roster: open });
-  // Shown where a team is named, and to a manager who has one to name.
-  const showTeam = !!view && (!!team || (canManage && myTeams.length > 0));
-  const teamName = team?.name ?? null;
-  const listed = view?.you.listed !== false;
-
-  const run = async (work: () => Promise<unknown>, address?: string): Promise<boolean> => {
+  const clearFeedback = () => {
+    setSaved(false);
     setRefusal(null);
-    try {
-      await work();
-      return true;
-    } catch (err) {
-      setRefusal(sharedRefusal(err, address));
-      return false;
-    }
   };
+  const draft = useWorkspaceEdits(members.data, clearFeedback);
+  // Keep the submitted values visible while the saved revision is loading.
+  const refreshing = savedRevision !== null && (members.data?.access_revision ?? 0) <= savedRevision;
+  if (savedRevision !== null && !refreshing) {
+    setSavedRevision(null);
+    draft.reset();
+  }
+  const { view, edits, stale, stage } = draft;
+  const dirty = draft.dirty && !refreshing;
+  const conflict = refusal && apiErrorObject(change.error)?.type === 'workspace_access_changed';
+  const awaitingRead = refreshing || (!!conflict && (members.isFetching || members.isError));
+  const canManage = !!view?.you.can_manage;
+  const [adding, setAdding] = useState(focusPeople);
+  useEffect(() => {
+    if (!adding || !open || !canManage) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(ids.email)?.focus();
+      setAdding(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [adding, open, canManage, ids.email]);
+  const driveSpaces = useWorkspaceDriveSpaces(open && (view?.you.role === 'manager' || !!view?.you.team_admin));
+  const busy = change.isPending;
+  const locked = busy || stale || awaitingRead;
+  const { teams: savedTeams } = useWorkspaceAudience(useSharedEntry(workspaceId), { people: open, roster: open });
+  const everyone = !!edits?.everyone;
+  const teams: AudienceTeam[] = everyone ? [] : (edits?.team_ids ?? []).map((id) =>
+    savedTeams.find((team) => team.id === id) ?? {
+      id, name: myTeams.find((team) => team.id === id)?.name ?? view?.teams?.find((team) => team.id === id)?.name ?? null,
+      people: undefined, loading: false, failed: false,
+    });
+  const showTeam = !!view && !everyone && (teams.length > 0 || (canManage && myTeams.length > 0));
+  const teamNames = (userId?: string) => teams
+    .filter((team) => !userId || team.people?.some((person) => person.active && person.user_id === userId))
+    .map((team) => team.name ?? t('sharedWorkspace.team.unnamed')).join(', ');
+  const listed = !!view && view.you.listed !== false;
 
   /** The workspace is no longer the caller's to open: leave it. */
   const goneFromHere = () => {
     onClose();
-    void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
     navigate('/chat', { replace: true });
   };
 
-  const add = async () => {
-    const address = email.trim();
-    if (!address) return;
-    if (await run(() => change.mutateAsync({ kind: 'add', email: address }), address)) setEmail('');
+  const { input: email, invalidEmail, duplicates, submission } = draft;
+  const name = edits?.name ?? view?.name ?? workspaceName;
+  const description = edits?.description ?? view?.description ?? '';
+  const pendingDuplicates = duplicates.filter((email) => !edits?.add.includes(email));
+  const tooMany = (submission?.add.length ?? 0) > MAX_WORKSPACE_INVITATIONS;
+  const invalid = tooMany || invalidEmail || duplicates.length > 0 || !name.trim();
+  const { warn, warning } = useDriveWarning(
+    locked || !canManage || invalid, open && !stale ? JSON.stringify(submission) : '',
+  );
+  const reset = () => {
+    draft.reset();
+    clearFeedback();
   };
-
-  const confirmed = async () => {
-    if (!confirm) return;
-    if (confirm.kind === 'leave' && me) {
-      if (await run(() => change.mutateAsync({ kind: 'remove', userId: me }))) goneFromHere();
-    } else if (confirm.kind === 'remove') {
-      await run(() => change.mutateAsync({ kind: 'remove', userId: confirm.member.user_id }));
-    } else if (confirm.kind === 'delete') {
-      setDeleting(true);
-      const ok = await run(() => deleteWorkspace(workspaceId));
-      setDeleting(false);
-      if (ok) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.all });
-        // Its bots went with it.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
-        goneFromHere();
+  const requestClose = () => {
+    if (busy) return;
+    if (dirty) setDiscardOpen(true);
+    else onClose();
+  };
+  const save = async (body: WorkspaceEdits) => {
+    setRefusal(null);
+    try {
+      const result = await change.mutateAsync({ edits: body });
+      if (result === undefined) setSavedRevision(body.access_revision);
+      else draft.reset();
+      if (result === null) goneFromHere();
+      else setSaved(true);
+    } catch (err) {
+      if (!warn(err, (key) => void save({ ...body, drive_confirmation: key }))) {
+        setRefusal(sharedRefusal(err));
       }
     }
-    setConfirm(null);
+  };
+  const submit = () => {
+    if (!submission || locked || !canManage || !dirty || invalid) return;
+    void save(submission);
   };
 
-  const addForm = canManage && (
-    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+  const addForm = canManage && edits && (
+    <>
       <label htmlFor={ids.email} className="sr-only">{t('sharedWorkspace.members.addLabel')}</label>
-      <Input
+      <PeopleInput
         id={ids.email}
-        type="email"
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        placeholder={t('sharedWorkspace.members.addPlaceholder')}
-        className="min-w-0 flex-1"
+        busy={locked}
+        onChange={(text) => stage({}, text)}
+        exclude={view?.members.map((m) => m.email ?? '')}
+        selected={edits.add}
+        onSelect={(emails) => {
+          stage({ add: [...new Set([...edits.add, ...emails.map((item) => item.toLowerCase())])] }, '');
+        }}
       />
-      <Button type="submit" variant="outline" disabled={!email.trim() || busy}>{t('sharedWorkspace.members.add')}</Button>
-    </form>
+    </>
   );
 
-  const roleLabel = (m: SharedMember) => (m.role === 'manager' ? t('sharedWorkspace.role.manager') : t('sharedWorkspace.role.member'));
+  const footer = (refusal || listed || canManage) && (
+    <>
+      {awaitingRead && !members.isFetching && (
+        <LookupFailure message={t('sharedWorkspace.update.reloadFailed')} busy={busy} retry={() => { void members.refetch(); }} />
+      )}
+      {stale && !busy ? <p role="alert" className="text-sm">{t('sharedWorkspace.update.stale')}</p>
+        : refusal && <SharedRefusalRow refusal={refusal} />}
+      {canManage ? (
+        <div className="flex items-center gap-2">
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="w-9 px-0" disabled={locked || dirty}
+                aria-label={t('sharedWorkspace.update.actions')} title={t('sharedWorkspace.update.actions')}>
+                <MoreHorizontal size={18} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top">
+              {listed && (
+                <DropdownMenuItem onSelect={() => setRemoval('leave')}>
+                  {t('sharedWorkspace.members.leaveWorkspace')}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem className={DESTRUCTIVE_ITEM} onSelect={() => setRemoval('delete')}>
+                {t('sharedWorkspace.members.deleteWorkspace')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span role="status" className="mr-auto min-w-0 truncate text-xs text-(--color-text-secondary)">
+            {saved && t('sharedWorkspace.update.saved')}
+          </span>
+          <Button variant="ghost" size="sm" onClick={reset} disabled={busy || awaitingRead || !draft.hasDraft}>
+            {t('sharedWorkspace.update.reset')}
+          </Button>
+          <Button size="sm" onClick={submit} disabled={locked || !dirty || invalid}>
+            {t('sharedWorkspace.update.confirm')}
+          </Button>
+        </div>
+      ) : listed && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={() => setRemoval('leave')} disabled={locked}>
+          {t('sharedWorkspace.members.leaveWorkspace')}
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) { setConfirm(null); setRefusal(null); onClose(); } }}>
-      <DialogContent
-        className="sm:max-w-lg sm:max-h-[calc(100dvh-4rem)] sm:overflow-y-auto"
-        style={{ backgroundColor: 'var(--color-shell-float, var(--color-bg-page))', borderColor: 'var(--color-shell-edge, var(--color-border-muted))' }}
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
+      <WorkspaceDrawer
+        title={t(canManage ? 'sharedWorkspace.edit' : 'sharedWorkspace.members.title')}
+        description={t('sharedWorkspace.members.description', { workspace: view?.name ?? workspaceName })}
+        footer={footer}
+        onClosed={reset}
       >
-        <DialogHeader>
-          <DialogTitle>{t('sharedWorkspace.members.title')}</DialogTitle>
-          <DialogDescription>{t('sharedWorkspace.members.description', { workspace: workspaceName })}</DialogDescription>
-        </DialogHeader>
-
         {members.isError && !view ? (
           <SharedRefusalRow refusal={sharedRefusal(members.error)} />
+        ) : !view ? (
+          <p role="status" className="text-sm text-(--color-text-secondary)">{t('common.loading')}</p>
         ) : (
           <div className="flex min-w-0 flex-col gap-4">
+            {canManage && (
+              <WorkspaceDetailsFields
+                name={name}
+                description={description}
+                disabled={locked}
+                setName={(name) => stage({ name })}
+                setDescription={(description) => stage({ description })}
+              />
+            )}
             <SwitchRow
+              divided={canManage}
               id={ids.everyone}
               label={t('sharedWorkspace.everyone', { organization: org })}
               description={canManage
-                ? (team ? t('sharedWorkspace.team.everyoneClears') : t('sharedWorkspace.members.everyoneBody'))
+                ? (myTeams.length || teams.length ? t('sharedWorkspace.team.everyoneClears') : t('sharedWorkspace.members.everyoneBody'))
                 : view?.everyone
                   ? t('sharedWorkspace.members.everyoneOn')
-                  : team
-                    ? t('sharedWorkspace.members.everyoneOffTeam', { team: teamName ?? t('sharedWorkspace.team.unnamedLower') })
+                  : teams.length
+                    ? t('sharedWorkspace.members.everyoneOffTeam', { team: teamNames() })
                     : t('sharedWorkspace.members.everyoneOff')}
-              checked={!!view?.everyone}
-              disabled={busy}
+              checked={everyone}
+              disabled={locked}
               showSwitch={canManage}
-              onChange={() => void run(() => change.mutateAsync({ kind: 'everyone', everyone: !view?.everyone }))}
+              onChange={() => stage({ everyone: !everyone })}
             />
 
-            {view && !view.everyone && (
-              <ShareOutSetting
-                value={view.sharing}
+            {showTeam && (
+              <TeamSection
+                teams={teams}
                 canManage={canManage}
-                disabled={busy}
-                organization={org}
-                onChange={(sharing) => void run(() => change.mutateAsync({ kind: 'sharing', sharing }))}
+                myTeams={myTeams}
+                busy={locked}
+                onChange={(team_ids) => stage({ team_ids })}
               />
             )}
+            <div className="flex min-w-0 flex-col gap-2">
+              <SectionLabel>{t('sharedWorkspace.team.individually')}</SectionLabel>
+              {addForm}
+              {tooMany && <p role="alert" className="text-xs text-destructive">{t('sharedWorkspace.refusal.tooMany')}</p>}
+              {pendingDuplicates.length > 0 && (
+                <p role="alert" className="wrap-anywhere text-xs text-destructive">
+                  {t('sharedWorkspace.update.alreadyListed', { emails: pendingDuplicates.join(', ') })}
+                </p>
+              )}
+              {invalidEmail && <p className="text-xs text-(--color-text-secondary)">{t('sharedWorkspace.update.invalidEmail')}</p>}
 
+              <ul className="flex min-w-0 flex-col" aria-label={t('sharedWorkspace.members.title')} aria-busy={members.isLoading}>
+                {(view?.members ?? []).map((m) => {
+                  const mine = m.user_id === me;
+                  const alsoIn = teamNames(m.user_id);
+                  const removed = edits?.roles[m.user_id] === null;
+                  const role = edits?.roles[m.user_id] ?? m.role;
+                  return (
+                    <li key={m.user_id} className="flex min-w-0 items-center gap-3 border-t py-2.5 first:border-t-0" style={{ borderColor: 'var(--color-border-muted)' }}>
+                      <PersonAvatar name={m.name} email={m.email} avatarUrl={m.avatar_url} size={28} />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+                          {personLabel(t, { name: m.name || m.email, mine: false })}
+                          {mine && <span className="ml-1.5 font-normal" style={{ color: 'var(--color-text-tertiary)' }}>{t('sharedWorkspace.you')}</span>}
+                        </span>
+                        <span className="truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                          {removed
+                            ? t('sharedWorkspace.update.removed')
+                            : m.active === false
+                              ? t('sharedWorkspace.members.noLongerActive')
+                              : alsoIn ? t('sharedWorkspace.team.alsoIn', { team: alsoIn }) : m.email}
+                        </span>
+                      </div>
+                      {removed ? (
+                        <Button size="sm" variant="ghost" disabled={locked} onClick={() => draft.role(m.user_id, m.role)}>
+                          {t('sharedWorkspace.update.undo')}
+                        </Button>
+                      ) : <span className="shrink-0 text-xs text-(--color-text-secondary)">{t(`sharedWorkspace.role.${role}`)}</span>}
+                      {!removed && (canManage || mine) && (
+                        <DropdownMenu modal={false}>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              className="tap-target flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring"
+                              style={{ color: 'var(--color-text-tertiary)' }}
+                              aria-label={t('sharedWorkspace.members.optionsFor', { name: m.name || m.email || '' })}
+                              disabled={locked}
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" sideOffset={4}>
+                            {canManage && (
+                              <DropdownMenuItem onSelect={() => draft.role(m.user_id, role === 'member' ? 'manager' : 'member')}>
+                                {t(role === 'member' ? 'sharedWorkspace.members.makeManager' : 'sharedWorkspace.members.makeMember')}
+                              </DropdownMenuItem>
+                            )}
+                            {canManage && <DropdownMenuSeparator />}
+                            {mine ? (
+                              <DropdownMenuItem disabled={dirty} className={DESTRUCTIVE_ITEM} onSelect={() => setRemoval('leave')}>
+                                {t('sharedWorkspace.members.leave')}
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem className={DESTRUCTIVE_ITEM} onSelect={() => draft.role(m.user_id, null)}>
+                                {t('sharedWorkspace.members.remove')}
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </li>
+                  );
+                })}
+                {edits?.add.map((address) => (
+                  <li key={address} className="flex min-w-0 items-center gap-3 border-t border-(--color-border-muted) py-2.5 first:border-t-0">
+                    <PersonAvatar name={null} email={address} size={28} />
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-sm font-medium">{address}</span>
+                      {duplicates.includes(address) ? (
+                        <span role="alert" className="text-xs text-destructive">{t('sharedWorkspace.refusal.alreadyMember')}</span>
+                      ) : (
+                        <span className="text-xs text-(--color-text-tertiary)">{t('sharedWorkspace.update.pending')}</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="tap-target rounded-md p-1 hover:bg-(--color-bg-hover)"
+                      disabled={locked}
+                      aria-label={t('sharedWorkspace.removeSelection', { name: address })}
+                      onClick={() => stage({ add: edits.add.filter((item) => item !== address) })}
+                    >
+                      <X size={16} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {view && edits && (
+              <WorkspaceDrive
+                draft={draft.drive}
+                teamIds={teams.map((team) => team.id)}
+                grants={draft.grants}
+                connected={view.drive}
+                canManage={canManage}
+                spaces={driveSpaces}
+                busy={locked}
+                onChange={draft.onDrive}
+              />
+            )}
+            {view && !everyone && (
+              <ShareOutSetting
+                value={edits?.sharing ?? view.sharing}
+                canManage={canManage}
+                disabled={locked}
+                organization={org}
+                onChange={(sharing) => stage({ sharing: sharing === view.sharing ? undefined : sharing })}
+              />
+            )}
             {view && (view.member_context.organization || (canManage && view.member_context.offered)) && (
               <MemberContextSetting
-                on={view.member_context.workspace}
+                on={edits?.member_context ?? view.member_context.workspace}
                 canManage={canManage}
-                disabled={busy}
-                onChange={(on) => void run(() => change.mutateAsync({ kind: 'memberContext', on }))}
+                disabled={locked}
+                onChange={(on) => stage({ member_context: on === view.member_context.workspace ? undefined : on })}
               />
-            )}
-
-            {showTeam && (
-              <div className="flex min-w-0 flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
-                <TeamSection
-                  team={team}
-                  canManage={canManage}
-                  myTeams={myTeams}
-                  busy={busy}
-                  onChange={(teamId) => void run(() => change.mutateAsync({ kind: 'team', teamId }))}
-                />
-                <SectionLabel>{t('sharedWorkspace.team.individually')}</SectionLabel>
-              </div>
-            )}
-
-            {!showTeam && addForm}
-
-            <ul className="flex max-h-[min(50vh,22rem)] flex-col overflow-y-auto" aria-label={t('sharedWorkspace.members.title')} aria-busy={members.isLoading}>
-              {(view?.members ?? []).map((m) => {
-                const mine = m.user_id === me;
-                return (
-                  <li key={m.user_id} className="flex min-w-0 items-center gap-3 border-t py-2.5 first:border-t-0" style={{ borderColor: 'var(--color-border-muted)' }}>
-                    <PersonAvatar name={m.name} email={m.email} avatarUrl={m.avatar_url} size={28} />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                        {personLabel(t, { name: m.name || m.email, mine: false })}
-                        {mine && <span className="ml-1.5 font-normal" style={{ color: 'var(--color-text-tertiary)' }}>{t('sharedWorkspace.you')}</span>}
-                      </span>
-                      <span className="truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                        {m.active === false
-                          ? t('sharedWorkspace.members.noLongerActive')
-                          : inTeam(m.user_id)
-                            ? t('sharedWorkspace.team.alsoIn', { team: teamName ?? '' })
-                            : m.email}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-xs" style={{ color: 'var(--color-text-secondary)' }}>{roleLabel(m)}</span>
-                    {(canManage || mine) && (
-                      <DropdownMenu modal={false}>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            className="tap-target flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring"
-                            style={{ color: 'var(--color-text-tertiary)' }}
-                            aria-label={t('sharedWorkspace.members.optionsFor', { name: m.name || m.email || '' })}
-                            disabled={busy}
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" sideOffset={4}>
-                          {canManage && (m.role === 'member' ? (
-                            <DropdownMenuItem onSelect={() => void run(() => change.mutateAsync({ kind: 'role', userId: m.user_id, role: 'manager' }))}>
-                              {t('sharedWorkspace.members.makeManager')}
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem onSelect={() => void run(() => change.mutateAsync({ kind: 'role', userId: m.user_id, role: 'member' }))}>
-                              {t('sharedWorkspace.members.makeMember')}
-                            </DropdownMenuItem>
-                          ))}
-                          {canManage && <DropdownMenuSeparator />}
-                          {mine ? (
-                            <DropdownMenuItem className={DESTRUCTIVE_ITEM} onSelect={() => setConfirm({ kind: 'leave' })}>
-                              {t('sharedWorkspace.members.leave')}
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem className={DESTRUCTIVE_ITEM} onSelect={() => setConfirm({ kind: 'remove', member: m })}>
-                              {t('sharedWorkspace.members.remove')}
-                            </DropdownMenuItem>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-
-            {showTeam && addForm}
-
-            {refusal && <SharedRefusalRow refusal={refusal} />}
-
-            {confirm ? (
-              <div className="flex flex-col gap-3 rounded-lg border px-3.5 py-3 text-sm" style={{ borderColor: 'var(--color-border-muted)', backgroundColor: 'var(--color-bg-card)' }} role="group" aria-label={t('sharedWorkspace.members.confirmLabel')}>
-                <span style={{ color: 'var(--color-text-primary)' }}>
-                  {confirm.kind === 'leave'
-                    ? t('sharedWorkspace.members.leaveConfirm', { workspace: workspaceName })
-                    : confirm.kind === 'remove'
-                      ? inTeam(confirm.member.user_id)
-                        ? t('sharedWorkspace.team.removeConfirmInTeam', { name: confirm.member.name || confirm.member.email || '', team: teamName ?? '' })
-                        : t('sharedWorkspace.members.removeConfirm', { name: confirm.member.name || confirm.member.email || '' })
-                      : t('sharedWorkspace.members.deleteConfirm', { workspace: workspaceName })}
-                </span>
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => setConfirm(null)} disabled={busy}>{t('common.cancel')}</Button>
-                  <Button variant="destructive" size="sm" onClick={() => void confirmed()} disabled={busy}>
-                    {confirm.kind === 'leave' ? t('sharedWorkspace.members.leave') : confirm.kind === 'remove' ? t('sharedWorkspace.members.remove') : t('common.delete')}
-                  </Button>
-                </div>
-              </div>
-            ) : (listed || canManage) && (
-              <div className="flex flex-wrap justify-between gap-2 border-t pt-3" style={{ borderColor: 'var(--color-border-muted)' }}>
-                {listed ? (
-                  <Button variant="ghost" size="sm" onClick={() => setConfirm({ kind: 'leave' })} disabled={busy || !view}>
-                    {t('sharedWorkspace.members.leaveWorkspace')}
-                  </Button>
-                ) : <span />}
-                {canManage && (
-                  <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirm({ kind: 'delete' })} disabled={busy}>
-                    {t('sharedWorkspace.members.deleteWorkspace')}
-                  </Button>
-                )}
-              </div>
             )}
           </div>
         )}
-      </DialogContent>
+        {warning}
+        {removal && (
+          <WorkspaceRemovalDialog
+            action={removal}
+            workspaceId={workspaceId}
+            workspaceName={view?.name ?? workspaceName}
+            onAddPeople={() => { setRemoval(null); setAdding(true); }}
+            onClose={() => setRemoval(null)}
+            onRemoved={() => { setRemoval(null); goneFromHere(); }}
+          />
+        )}
+        {discardOpen && (
+          <ConfirmDialog
+            open
+            title={t('sharedWorkspace.update.discardTitle')}
+            message={t('sharedWorkspace.update.discardBody', { workspace: view?.name ?? workspaceName })}
+            cancelLabel={t('sharedWorkspace.update.keepEditing')}
+            confirmLabel={t('sharedWorkspace.update.discard')}
+            onOpenChange={setDiscardOpen}
+            onConfirm={onClose}
+          />
+        )}
+      </WorkspaceDrawer>
     </Dialog>
   );
 }

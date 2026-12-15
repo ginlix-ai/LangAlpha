@@ -3,6 +3,8 @@
  *  `/api/v1/workspaces/{id}/members` send them. */
 import type { Workspace } from './api';
 
+export const MAX_WORKSPACE_INVITATIONS = 50;
+
 export type SharedRole = 'manager' | 'member';
 
 /** Who may share a shared workspace's work outside it: managers only, any
@@ -10,7 +12,7 @@ export type SharedRole = 'manager' | 'member';
  *  not applied, while the workspace is open to everyone. */
 export type ShareOut = 'managers' | 'members' | 'none';
 
-/** The one team a shared workspace may name, beside its listed people. */
+/** A team a shared workspace may name, beside its listed people. */
 export interface TeamRef {
   id: string;
   /** Known when the caller is in it; the team view gives it to anyone else. */
@@ -19,6 +21,8 @@ export interface TeamRef {
 
 /** What the server tells the caller of a shared workspace beside its row. */
 export interface SharedBlock {
+  member_count?: number | null;
+  avatars?: { user_id: string; name: string | null; email: string | null; avatar_url: string | null }[];
   role: SharedRole;
   /** A manager, or every member while no manager is active. */
   can_manage: boolean;
@@ -33,9 +37,10 @@ export interface SharedBlock {
   /** On the workspace's own list; false for someone in only through its team
    *  or everyone, who cannot leave it. Absent from an older server: listed. */
   listed?: boolean;
-  /** The team it names; absent or null for none. */
+  teams?: TeamRef[];
+  /** The first team, for compatibility with older servers. */
   team?: TeamRef | null;
-  /** An admin of that team, who manages the workspace without being listed. */
+  /** An admin of any selected team, who manages the workspace without being listed. */
   team_admin?: boolean;
 }
 
@@ -52,14 +57,28 @@ export interface SharedWorkspaceList {
   can_create: boolean;
 }
 
+export interface DriveGrant {
+  space_id: string;
+  writable: boolean;
+}
+
+export interface DriveGrantView extends DriveGrant {
+  name: string;
+  team_id: string | null;
+  outside_team: boolean | null;
+  grantor_has_access: boolean | null;
+}
+
 export interface SharedWorkspaceCreate {
+  drive?: DriveGrant[];
+  drive_confirmation?: string;
   name: string;
   description?: string;
   everyone: boolean;
   /** Email addresses of active members of the caller's organization. */
   members: string[];
-  /** A team the caller is in; never with `everyone`. */
-  team_id?: string;
+  /** Teams the caller is in; never with `everyone`. */
+  team_ids?: string[];
 }
 
 export interface SharedMember {
@@ -84,14 +103,33 @@ export interface MemberContextView {
   offered: boolean;
 }
 
+export interface WorkspaceEdits {
+  name?: string;
+  description?: string;
+  access_revision: number;
+  everyone: boolean;
+  team_ids: string[];
+  sharing?: ShareOut;
+  member_context?: boolean;
+  add: string[];
+  roles: Record<string, SharedRole | null>;
+  drive: Record<string, boolean | null>;
+  drive_confirmation?: string;
+}
+
 export interface MembersView {
+  name: string;
+  description?: string | null;
+  drive?: DriveGrantView[];
   workspace_id: string;
   everyone: boolean;
   sharing: ShareOut;
   member_context: MemberContextView;
   members: SharedMember[];
-  you: Pick<SharedBlock, 'role' | 'can_manage' | 'can_share_out' | 'can_change_links' | 'listed'>;
+  you: Pick<SharedBlock, 'role' | 'can_manage' | 'can_share_out' | 'can_change_links' | 'listed' | 'team_admin'>;
+  teams?: TeamRef[];
   team?: TeamRef | null;
+  access_revision?: number;
 }
 
 export interface TeamPerson {

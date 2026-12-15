@@ -14,7 +14,7 @@ import { managesIt } from '@/lib/sharedTeams';
 export function SharedWorkspaceKind({ entry }: { entry: SharedWorkspaceEntry }) {
   const { t } = useTranslation();
   const { organizationName } = useAccount();
-  const teamName = useWorkspaceAudience(entry, { people: false, roster: 'to name' }).team?.name;
+  const teamName = useWorkspaceAudience(entry, { people: false, roster: 'to name' }).teams.map((team) => team.name).filter(Boolean).join(', ');
   return (
     <span>
       {t('sharedWorkspace.badge')}
@@ -30,6 +30,7 @@ export function SharedPeopleButton({ entry, className }: { entry: SharedWorkspac
   const [open, setOpen] = useState(false);
   const { data } = useWorkspaceMembers(entry.workspace.workspace_id);
   const people = data?.members ?? [];
+  const canManage = data?.you.can_manage ?? entry.shared.can_manage;
   return (
     <>
       <button
@@ -37,11 +38,11 @@ export function SharedPeopleButton({ entry, className }: { entry: SharedWorkspac
         onClick={() => setOpen(true)}
         className={`tap-target inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium press hover:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring ${className ?? ''}`}
         style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-secondary)' }}
-        aria-label={t('sharedWorkspace.members.openLabel')}
+        aria-label={t(canManage ? 'sharedWorkspace.edit' : 'sharedWorkspace.members.openLabel')}
         data-testid="shared-people-button"
       >
         {people.length > 0 ? <AvatarStack people={people} size={18} max={5} /> : <Users aria-hidden="true" className="h-3.5 w-3.5" />}
-        <span>{t('sharedWorkspace.members.open')}</span>
+        <span>{t(canManage ? 'sharedWorkspace.edit' : 'sharedWorkspace.members.open')}</span>
       </button>
       <MembersDialog
         workspaceId={entry.workspace.workspace_id}

@@ -1,6 +1,10 @@
-import { Plus, SlidersHorizontal } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Plus, SlidersHorizontal, UserRound, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useAccount } from '@/hooks/useAccount';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
 
 interface GalleryEmptyStateProps {
@@ -10,6 +14,8 @@ interface GalleryEmptyStateProps {
   query?: string;
   onClearSearch?: () => void;
   onNewWorkspace: () => void;
+  personal?: boolean;
+  onNewSharedWorkspace?: () => void;
 }
 
 /**
@@ -18,7 +24,9 @@ interface GalleryEmptyStateProps {
  * and how to start one. Its buttons are both secondary: the Chief of Staff's
  * New thread above is the page's one primary action for a new account.
  */
-export function GalleryEmptyState({ isFiltered, query, onClearSearch, onNewWorkspace }: GalleryEmptyStateProps) {
+export function GalleryEmptyState({
+  isFiltered, query, onClearSearch, onNewWorkspace, personal, onNewSharedWorkspace,
+}: GalleryEmptyStateProps) {
   const { t } = useTranslation();
   const welcomeOffer = useWelcomeOffer();
 
@@ -42,30 +50,82 @@ export function GalleryEmptyState({ isFiltered, query, onClearSearch, onNewWorks
     );
   }
 
-  const secondary = 'flex h-9 items-center gap-2 rounded-lg border px-4 text-sm font-medium press hover:bg-foreground/5';
-  const secondaryStyle = { borderColor: 'var(--color-border-default)', color: 'var(--color-text-primary)', backgroundColor: 'var(--color-bg-page)' };
+  const welcome = welcomeOffer && (
+    <Button variant="outline" size="sm" onClick={() => welcomeOffer.open()} className="gap-2 rounded-lg bg-background px-4">
+      <SlidersHorizontal aria-hidden size={16} />
+      {t('onboarding.welcome.entry')}
+    </Button>
+  );
+  if (personal) {
+    return (
+      <div className="@container">
+        <div className={onNewSharedWorkspace ? 'grid gap-4 @min-[40rem]:grid-cols-2' : undefined}>
+          <WorkspaceStart
+            icon={<UserRound aria-hidden size={22} />}
+            title={t('sharedWorkspace.personalTitle')}
+            description={t('sharedWorkspace.personalBody')}
+            action={t('sharedWorkspace.createPersonal')}
+            onCreate={onNewWorkspace}
+          >
+            {welcome}
+          </WorkspaceStart>
+          {onNewSharedWorkspace && <SharedStart onCreate={onNewSharedWorkspace} />}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div
-      className="dot-grid flex flex-col items-center rounded-xl px-6 py-11 text-center"
-      style={{ backgroundColor: 'var(--color-bg-page)', border: '1px solid var(--color-border-default)' }}
+    <WorkspaceStart
+      title={t('workspace.emptyTitle')}
+      description={t('workspace.emptyDesc')}
+      action={t('workspace.createWorkspace')}
+      onCreate={onNewWorkspace}
     >
-      <p className="title-font text-[17px] font-semibold" style={{ color: 'var(--color-text-primary)' }}>
-        {t('workspace.emptyTitle')}
-      </p>
-      <p className="mt-1.5 mb-5 max-w-md text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('workspace.emptyDesc')}
-      </p>
-      <div className="flex flex-col items-center gap-2.5 sm:flex-row">
-        {welcomeOffer && (
-          <button type="button" onClick={() => welcomeOffer.open()} className={secondary} style={secondaryStyle}>
-            <SlidersHorizontal className="h-4 w-4" />
-            {t('onboarding.welcome.entry')}
-          </button>
-        )}
-        <button type="button" onClick={onNewWorkspace} className={secondary} style={secondaryStyle}>
-          <Plus className="h-4 w-4" />
-          {t('workspace.createWorkspace')}
-        </button>
+      {welcome}
+    </WorkspaceStart>
+  );
+}
+
+export function SharedStart({ onCreate }: { onCreate: () => void }) {
+  const { t } = useTranslation();
+  const { organizationLabel } = useAccount();
+  return (
+    <WorkspaceStart
+      icon={<Users aria-hidden size={22} />}
+      title={t('sharedWorkspace.sharedTitle')}
+      description={t('sharedWorkspace.empty', { organization: organizationLabel })}
+      action={t('sharedWorkspace.createShared')}
+      onCreate={onCreate}
+    />
+  );
+}
+
+function WorkspaceStart({ icon, title, description, action, onCreate, children }: {
+  icon?: ReactNode;
+  title: string;
+  description: string;
+  action: string;
+  onCreate: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="@container h-full">
+      <div className={cn(
+        'dot-grid flex h-full flex-col items-center rounded-xl border border-(--color-border-default) bg-(--color-bg-page) text-center',
+        icon ? 'px-5 py-8 @min-[49rem]:flex-row @min-[49rem]:gap-5 @min-[49rem]:py-5 @min-[49rem]:text-left' : 'px-6 py-11',
+      )}>
+        {icon && <div className="mb-3 shrink-0 text-(--color-text-secondary) @min-[49rem]:mb-0">{icon}</div>}
+        <div className={cn('mb-5 max-w-md', icon && 'max-w-sm @min-[49rem]:mb-0 @min-[49rem]:max-w-none')}>
+          <h2 className="title-font text-[17px] font-semibold text-(--color-text-primary)">{title}</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-(--color-text-secondary) wrap-anywhere">{description}</p>
+        </div>
+        <div className={cn('mt-auto flex flex-wrap justify-center gap-2.5', icon && '@min-[49rem]:mt-0 @min-[49rem]:ml-auto @min-[49rem]:shrink-0 @min-[49rem]:max-w-xs')}>
+          {children}
+          <Button variant="outline" size="sm" onClick={onCreate} className="gap-2 rounded-lg px-4">
+            <Plus aria-hidden size={16} />
+            {action}
+          </Button>
+        </div>
       </div>
     </div>
   );

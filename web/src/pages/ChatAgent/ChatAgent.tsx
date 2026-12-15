@@ -367,19 +367,8 @@ function ChatAgent(): React.ReactElement | null {
     );
   });
 
-  // On mobile, skip AnimatePresence — iOS/Android provide their own page transitions.
-  if (isMobile) {
-    return (
-      <div style={{ height: '100%', position: 'relative' }}>
-        {!routeThreadId && galleryContent}
-        {chatViews}
-        {handle && <ThreadHandleRoute handle={handle} />}
-        {accessDeniedContent}
-        <ComputersDialogHost currentWorkspaceId={shownWorkspaceId} />
-      </div>
-    );
-  }
-
+  // Keep the gallery mounted across breakpoints so an open drawer keeps its draft.
+  // Mobile already has its own page transitions.
   return (
     <div style={{ height: '100%', position: 'relative' }}>
       {/* Gallery views. The outgoing view dissolves over the incoming one in
@@ -401,6 +390,7 @@ function ChatAgent(): React.ReactElement | null {
         <SwapCell
           as="div"
           swapKey={routeThreadId ? null : viewKey}
+          instant={isMobile}
           className="h-full min-h-0 grid-rows-[minmax(0,1fr)]"
           layerClassName="h-full min-h-0"
         >
