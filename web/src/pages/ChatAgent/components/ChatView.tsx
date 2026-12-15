@@ -146,6 +146,7 @@ import type {
   ActionCommand,
   ChatViewProps,
 } from './chatView/types';
+import { RuntimeUpgrade } from './RuntimeUpgrade';
 import { TranscriptStatus, type ThreadNotice } from './chatView/TranscriptStatus';
 import { CompactingLine } from './chatView/CompactingLine';
 import { compactionOf } from './chatView/compaction';
@@ -1659,6 +1660,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           reportThreadId={currentThreadId && currentThreadId !== '__default__' ? currentThreadId : undefined}
         />
       ),
+    });
+  }
+  if (chatComputer?.ssh?.runtime_profile && !standInId && !isLoadingHistory && !isLoadingThread
+    && (chatComputer.status === 'starting' || chatComputer.ssh.runtime_profile === 'minimal')) {
+    threadNotices.push({
+      key: 'runtime',
+      node: <RuntimeUpgrade key={chatComputer.computer_id} computer={chatComputer} messages={messages}
+        idle={!isLoading && !isStreaming && !hasActiveSubagents && !pendingInterrupt} />,
     });
   }
   if (isHome) threadNotices.push({ key: 'home', node: <HomePlacementNotice /> });

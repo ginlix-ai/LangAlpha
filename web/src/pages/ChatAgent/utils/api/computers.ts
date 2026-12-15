@@ -6,6 +6,7 @@
  * machine the user already has.
  */
 import { api, type RequestConfig } from '@/api/client';
+import type { SshRuntimeChoice } from '@/types/api';
 import type {
   Computer,
   ComputerActionResponse,
@@ -145,6 +146,18 @@ export async function stopComputer(computerId: string): Promise<ComputerActionRe
     null,
     { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
+  return data;
+}
+
+export async function upgradeComputerRuntime(computerId: string): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/ssh/runtime/upgrade`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function setComputerRuntime(computerId: string, choice: SshRuntimeChoice): Promise<Computer> {
+  const { data } = await api.put<Computer>(`/api/v1/computers/${computerId}/ssh/runtime`, choice);
   return data;
 }
 

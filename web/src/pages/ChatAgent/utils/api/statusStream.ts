@@ -10,12 +10,20 @@ import type { ComputerStartFailure } from '@/types/api';
 
 import { baseURL, getAuthHeaders } from './transport';
 
+export interface RuntimeProgress {
+  phase: 'checking' | 'downloading' | 'installing';
+  downloaded: number;
+  total: number;
+  reused: number;
+}
+
 /**
  * A `status` frame. `status` is the only field both channels always send; the
  * rest are present when the server knows them, so every reader treats an
  * absent field as "not told", never as a value.
  */
 export interface StatusFrame {
+  runtime_progress?: RuntimeProgress;
   status: string;
   /** Provider-level refinement (e.g. `archived`) driving the slow-restore copy. */
   sandbox_state?: string;
@@ -97,6 +105,7 @@ export async function streamStatusEvents(
                 computer_id: readString(parsed.computer_id),
                 workspace_id: readString(parsed.workspace_id),
                 stage: readString(parsed.stage),
+                runtime_progress: parsed.runtime_progress as RuntimeProgress | undefined,
                 error: readString(parsed.error),
                 start_failure: readFailure(parsed.start_failure),
               });

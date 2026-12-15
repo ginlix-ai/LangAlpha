@@ -25,6 +25,7 @@ import type { SshTarget } from '@/types/api';
 
 import { apiErrorStatus } from '@/api/errors';
 import { HELPER_COMMAND } from '../utils/connectionLine';
+import { RuntimeChoice } from './RuntimeChoice';
 import { failureText, type SshFailure, type SshReadyStep, type SshSetupState } from './sshSetupState';
 import { formatSshReached, type SshReady } from './sshTarget';
 
@@ -285,7 +286,11 @@ function PairingView({
   // A refused key or an unsupported machine was reached at the right address,
   // so typing another one cannot help.
   const helper = !!reconnecting?.helper;
-  const canEnterAddress = !helper && !!failed && !!pairing.machine
+  const [useLinux, setUseLinux] = useState(false);
+  const offerLinux = !!pairing.linuxCommand && (!reconnecting || helper);
+  const linux = offerLinux && useLinux;
+  const scriptUrl = linux ? pairing.scriptUrl?.replace(/\/script$/, '/linux-helper') : pairing.scriptUrl;
+  const canEnterAddress = !helper && !linux && !!failed && !!pairing.machine
     && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed'
     && failure?.code !== 'key_line_refused' && failure?.code !== 'key_type_refused';
   // What the status row says. A connect from the failed state says so on its
@@ -315,23 +320,44 @@ function PairingView({
       className="flex flex-col gap-2 text-xs"
       data-testid="ssh-pairing"
     >
-      {helper && reconnecting ? (
+      {offerLinux && (
+        <div className="flex gap-1">
+          <Button type="button" size="sm" variant={linux ? 'outline' : 'default'} aria-pressed={!linux} onClick={() => setUseLinux(false)}>
+            {helper ? t('computer.ssh.existingHelper', 'Existing helper') : t('computer.ssh.existingSSH', 'SSH server')}
+          </Button>
+          <Button type="button" size="sm" variant={linux ? 'default' : 'outline'} aria-pressed={linux} onClick={() => setUseLinux(true)}>
+            {t('computer.ssh.linuxHelper', 'Linux / WSL helper')}
+          </Button>
+        </div>
+      )}
+      {helper && reconnecting && !linux ? (
         <HelperPairing url={pairing.scriptUrl} username={reconnecting.username} />
       ) : (
         <>
-          <p style={labelStyle}>
-            {pairing.localOnly
-              ? t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')
-              : reconnecting
-                ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
-                : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
-          </p>
+          {pairing.localOnly && (
+            <p style={labelStyle}>{t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')}</p>
+          )}
+          {(linux || !pairing.localOnly) && (
+            <p style={labelStyle}>
+              {linux
+                ? t('computer.ssh.linuxIntro', 'Run in Linux or WSL as your regular user. This installs a background service using systemd. No SSH server is needed. Keep WSL running to stay connected.')
+                : reconnecting
+                  ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
+                  : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
+            </p>
+          )}
           {pairing.command && (
             <>
-              <CopyBox text={pairing.command} label={t('computer.ssh.commandLabel', 'command')} />
-              {pairing.scriptUrl && (
+              <CopyBox text={linux ? pairing.linuxCommand! : pairing.command} label={t('computer.ssh.commandLabel', 'command')} />
+              {linux && (
+                <details style={mutedStyle} className="[overflow-wrap:anywhere]">
+                  <summary className="cursor-pointer">{t('computer.ssh.linuxSources', 'Using a mirror or a local copy?')}</summary>
+                  <p className="mt-1">{t('computer.ssh.linuxSourceHelp', 'Before running the command, save the HTTPS mirror URL in ~/.langalpha/mirror or copy the release archives to ~/.langalpha/downloads/ with their original names. Ask your administrator for the files for your processor.')}</p>
+                </details>
+              )}
+              {scriptUrl && (
                 <a
-                  href={pairing.scriptUrl}
+                  href={scriptUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="self-start underline underline-offset-2"
@@ -587,6 +613,16 @@ export function ReadySummary({
             {t('computer.ssh.changeFolder', 'Change')}
           </LinkButton>
         </div>
+      )}
+
+      {!keeps && probe.runtime_profiles && (
+        <RuntimeChoice
+          value={step.runtime}
+          onChange={step.setRuntime}
+          disabled={busy}
+          estimate={probe.runtime_estimate}
+          diskFree={probe.disk_free_bytes}
+        />
       )}
 
       {!keeps && (

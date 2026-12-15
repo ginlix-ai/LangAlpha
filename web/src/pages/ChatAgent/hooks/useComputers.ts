@@ -33,7 +33,7 @@ import {
 import type { ComputerRootRow } from '../utils/agentPaths';
 import { isComputerStatusTerminal, isComputerStatusTransitional } from '../utils/computerStatus';
 import { activeSpecChange } from '../components/specChangeUi';
-import { recordPrepareFailure, recordPrepareStage } from './computerPreparation';
+import { recordPrepareFailure, recordPrepareStage, recordRuntimeProgress } from './computerPreparation';
 
 /** How often the list is re-read while a spec change runs. */
 export const SPEC_CHANGE_POLL_MS = 3000;
@@ -450,6 +450,11 @@ export function useComputerStatusFanout(): void {
             (frame) => {
               const { status } = frame;
               lastStatus = status;
+              if (frame.runtime_progress) {
+                recordRuntimeProgress(computerId, frame.runtime_progress);
+                return;
+              }
+              if (status !== 'starting' || frame.stage) recordRuntimeProgress(computerId);
               if (frame.stage) recordPrepareStage(computerId, frame.stage);
               // Before the status lands, so whoever reads the failure off the
               // list finds its reason waiting.
