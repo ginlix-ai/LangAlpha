@@ -165,26 +165,33 @@ async def push(
     return True
 
 
-async def revoke(computer_id: Any, *, member: str | None = None) -> None:
+async def revoke(
+    computer_id: Any, *, member: str | None = None, workspace_revision: tuple[str, int] | None = None,
+) -> bool:
     """End every token the computer was given, at a stop or delete, rather
     than when the last one would have run out. Best effort: never fails the
-    stop, and one the platform does not confirm stays owed for the sweep.
+    stop. False if the database write failed; one the platform does not
+    confirm stays owed for the data-token sweep.
     ``member`` is forgotten as the account its next token mints as
     (``db.revoke``)."""
     if not configured():
-        return
+        return True
     computer_id = str(computer_id)
     try:
-        revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
+        if workspace_revision is not None:
+            revocation = await db.revoke(computer_id, member=member, workspace_revision=workspace_revision)
+        else:
+            revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
     except Exception as e:
         logger.warning(
             "Market-data token row not revoked for computer %s (%s)",
             computer_id,
             type(e).__name__,
         )
-        return
+        return False
     if revocation is not None:
         await settle(revocation)
+    return True
 
 
 async def settle(revocation: db.Revocation) -> RevokeAnswer:

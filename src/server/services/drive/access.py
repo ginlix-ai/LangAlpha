@@ -9,10 +9,8 @@ loses its space at their next call. Every member edits a files space they
 reach; only whoever manages it deletes there for good (``Space.manager``).
 A knowledge base changes only by publishing (``Space.writable``).
 
-A shared workspace's holder is no person: it reaches the knowledge base of
-its workspace's organization and of the one team the workspace names, to
-read, and no other space, while that organization stands and has the
-knowledge base on (``_holder_open``).
+A shared workspace's holder reads its knowledge bases and reaches only
+the files its managers have explicitly granted to the workspace.
 """
 
 from __future__ import annotations
@@ -36,7 +34,7 @@ from src.server.services import account as accounts
 from src.server.services.account_contract import Team
 from src.config.features import knows_kb
 from src.server.services import features
-from src.server.database.shared_workspaces import SharedRow, is_holder
+from src.server.database.shared_workspaces import is_holder
 from src.server.services.features import Member
 
 NO_SUCH_SPACE = "No such space"
@@ -239,76 +237,48 @@ async def reach_folder(user_id: str, folder: str) -> Space:
 # --- a shared workspace's holder -------------------------------------------------
 
 
-def holder_reaches(space: Space, shared: SharedRow) -> bool:
-    """Whether the holder of ``shared`` reaches ``space``: its organization's
-    knowledge base, and the knowledge base of the team it names."""
-    return (
-        space.purpose == "knowledge"
-        and space.org_id == shared.org_id
-        and (space.kind == "org" or (space.kind == "team" and space.team_id == shared.team_id))
-    )
+async def _holder_reach(holder_id: str, space_ref: str) -> Space:
+    """Use the same grants for paths, ids and listings. Never open a personal space."""
+    if space_ref == "personal":
+        raise DriveError("not_found", NO_SUCH_SPACE)
+    folder = is_folder_name(space_ref)
+    if folder:
+        knowledge = space_ref == KB_ORG_FOLDER or space_ref.startswith(KB_TEAM_FOLDER_PREFIX)
+    else:
+        space_ref = canonical_id(space_ref, NO_SUCH_SPACE)
+        found = await rows.get_space(space_ref)
+        if found is None or found.kind == "personal":
+            raise DriveError("not_found", NO_SUCH_SPACE)
+        knowledge = found.purpose == "knowledge"
+    listing = "knowledge" if knowledge else "files"
+    for space in await _holder_spaces(holder_id, listing, files_id=space_ref if not folder and not knowledge else None):
+        if (space.folder if folder else space.space_id) == space_ref:
+            return space
+    raise DriveError("not_found", NO_SUCH_SPACE)
 
 
-async def _holder_open(shared: SharedRow) -> bool:
-    """Whether the organization of a holder's workspace stands and has the
-    knowledge base on, as the organization grants it
-    (``features.shared_org_flags``); ``unavailable`` when no account could be
-    read."""
+async def _holder_spaces(
+    holder_id: str, listing: Listing, *, files_id: str | None = None,
+) -> list[Space]:
+    shared = await shared_rows.shared_of_holder(holder_id)
+    if shared is None:
+        return []
+    found: list[Space] = []
+    if shared.has_drive and listing != "knowledge":
+        found = await rows.workspace_grants(shared.workspace_id, shared.org_id)
+    # An outage must not disclose whether a guessed, ungranted ID exists.
+    if files_id and not any(s.space_id == files_id for s in found):
+        return []
     flags = await features.shared_org_flags(shared)
     if flags is None:
         raise _account_unknown()
-    return knows_kb(flags)
-
-
-async def _holder_shared(holder_id: str) -> SharedRow | None:
-    """The holder's workspace, while its knowledge bases are open to it."""
-    shared = await shared_rows.shared_of_holder(holder_id)
-    return shared if shared is not None and await _holder_open(shared) else None
-
-
-async def _holder_reach(holder_id: str, space_ref: str) -> Space:
-    """``reach`` for a holder: a knowledge base it reaches, named by its
-    folder or id; anything else is ``not_found`` before any row is read, and
-    every one while its organization has them off (``_holder_open``), which
-    makes no row."""
-    space: Space | None = None
-    if space_ref == KB_ORG_FOLDER or space_ref.startswith(KB_TEAM_FOLDER_PREFIX):
-        shared = await _holder_shared(holder_id)
-        if shared is not None and space_ref == KB_ORG_FOLDER:
-            space = await rows.org_space(shared.org_id, None, purpose="knowledge")
-        elif shared is not None:
-            # A holder knows no team's name, so finds only a row a member made.
-            found = await _holder_team(shared)
-            space = found if found is not None and found.folder == space_ref else None
-    elif not is_folder_name(space_ref):
-        found = await rows.get_space(canonical_id(space_ref, NO_SUCH_SPACE))
-        if found is not None and found.purpose == "knowledge":
-            shared = await _holder_shared(holder_id)
-            space = found if shared is not None and holder_reaches(found, shared) else None
-    if space is None:
-        raise DriveError("not_found", NO_SUCH_SPACE)
-    return dataclasses.replace(space, manager=False)
-
-
-async def _holder_team(shared: SharedRow) -> Space | None:
-    if shared.team_id is None:
-        return None
-    found = await rows.team_spaces(shared.org_id, [shared.team_id], purpose="knowledge")
-    return found[0] if found else None
-
-
-async def _holder_spaces(holder_id: str) -> list[Space]:
-    """What a holder reaches: its organization's knowledge base, and its
-    team's once a member has opened it; nothing while its organization has
-    them off (``_holder_open``)."""
-    shared = await _holder_shared(holder_id)
-    if shared is None:
-        return []
-    found = [await rows.org_space(shared.org_id, None, purpose="knowledge")]
-    team = await _holder_team(shared)
-    if team is not None:
-        found.append(team)
-    return [dataclasses.replace(s, manager=False) for s in found]
+    if not flags.get("drive"):
+        found = []
+    if listing != "files" and knows_kb(flags):
+        found.append(await rows.org_space(shared.org_id, None, purpose="knowledge"))
+        if shared.team_ids:
+            found.extend(await rows.team_spaces(shared.org_id, list(shared.team_ids), purpose="knowledge"))
+    return found
 
 
 async def folder_shown(user_id: str, space_ref: str) -> str | None:
@@ -336,9 +306,9 @@ async def spaces(user_id: str, listing: Listing = "files") -> list[Space]:
     organization's, then their teams' by name; then the organization's
     knowledge base and their teams', where it is on for them. Listing makes
     the ones not made yet and refreshes a name the account shows
-    differently. A holder has only knowledge bases (``holder_reaches``)."""
+    differently."""
     if is_holder(user_id):
-        return [] if listing == "files" else await _holder_spaces(user_id)
+        return await _holder_spaces(user_id, listing)
     found: list[Space] = []
     if listing != "knowledge":
         found.append(dataclasses.replace(await rows.personal_space(user_id), manager=True))

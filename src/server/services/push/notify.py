@@ -93,7 +93,7 @@ async def _badge(user_id: str) -> int:
     workspaces' threads the user reaches among them."""
     reach = await reach_of(user_id)
     if reach is not None and reach.workspace_ids:
-        return await count_shared_attention(user_id, sorted(reach.workspace_ids))
+        return await count_shared_attention(user_id, sorted(reach.workspace_ids), team_ids=reach.team_ids)
     return await count_threads_needing_attention(user_id)
 
 

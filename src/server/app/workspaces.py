@@ -500,14 +500,16 @@ async def update_workspace(
                 },
             )
 
-        # Update workspace
-        updated = await db_update_workspace(
-            workspace_id=workspace_id,
-            name=request.name,
-            description=request.description,
-            config=request.config,
-            is_pinned=request.is_pinned,
-        )
+        if access.shared and (request.name is not None or request.description is not None):
+            updated = await shared_service.update_details(access.shared, request)
+        else:
+            updated = await db_update_workspace(
+                workspace_id=workspace_id,
+                name=request.name,
+                description=request.description,
+                config=request.config,
+                is_pinned=request.is_pinned,
+            )
 
         if not updated:
             raise HTTPException(status_code=404, detail="Workspace not found")

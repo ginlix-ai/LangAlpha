@@ -24,9 +24,11 @@ from src.server.database.drive.records import (
     LIVE_SQL,
     ORG_FOLDER,
     TEAM_FOLDER_PREFIX,
+    DriveError,
     Space,
     SpaceKind,
     SpacePurpose,
+    read_only,
 )
 
 _COLUMNS = (
@@ -243,3 +245,74 @@ async def org_bytes(org_id: str) -> dict[str, int]:
         {"org": org_id},
     )
     return {r["space_id"]: int(r["live"]) for r in rows}
+
+
+async def workspace_grants(workspace_id: str, org_id: str) -> list[Space]:
+    """Only files of this organization, even if a grant row is malformed."""
+    found = await fetch(
+        f"""SELECT {_COLUMNS}, grant_workspace_id, grantor, NOT writable AS read_only
+              FROM drive_spaces JOIN (
+                  SELECT space_id, workspace_id::text AS grant_workspace_id, writable, granted_by AS grantor
+                    FROM shared_workspace_drive WHERE workspace_id = %(workspace)s
+              ) g USING (space_id)
+             WHERE org_id = %(org)s AND kind IN ('org', 'team')
+             ORDER BY kind, name, space_id""",
+        {"workspace": workspace_id, "org": org_id},
+    )
+    return [_space(row) for row in found]
+
+
+async def hold_grant(cur, space: Space, *, write: bool = True) -> None:
+    """Serialize a holder's commit with grant removal and downgrade.
+
+    A space may have been opened before a large upload or a cross-space copy.
+    FOR SHARE conflicts with both DELETE and a non-key UPDATE until commit.
+    """
+    if space.grant_workspace_id is None:
+        return
+    await cur.execute(
+        "SELECT writable FROM shared_workspace_drive "
+        "WHERE workspace_id = %s AND space_id = %s FOR SHARE",
+        (space.grant_workspace_id, space.space_id),
+    )
+    grant = await cur.fetchone()
+    if grant is None:
+        raise DriveError("not_found", "No such space")
+    if write and not grant["writable"]:
+        raise read_only(space)
+
+
+async def lock_grant_spaces(cur, ids: Iterable[str]) -> None:
+    """Take insert FK locks before touching any grants, in Drive writer order."""
+    await cur.execute(
+        "SELECT space_id FROM drive_spaces WHERE space_id = ANY(%s::uuid[]) "
+        "ORDER BY space_id FOR KEY SHARE",
+        (list(ids),),
+    )
+
+
+async def set_workspace_grant(cur, workspace_id: str, space: Space, caller: str) -> None:
+    await cur.execute(
+        """INSERT INTO shared_workspace_drive (workspace_id, space_id, writable, granted_by)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (workspace_id, space_id) DO UPDATE
+             SET writable = EXCLUDED.writable, granted_by = EXCLUDED.granted_by""",
+        (workspace_id, space.space_id, space.writable, caller),
+    )
+
+
+async def remove_workspace_grant(cur, workspace_id: str, space_id: str) -> None:
+    await cur.execute(
+        "DELETE FROM shared_workspace_drive WHERE workspace_id = %s AND space_id = %s",
+        (workspace_id, space_id),
+    )
+
+
+async def files_by_id(org_id: str, ids: list[str]) -> dict[str, Space]:
+    found = await fetch(
+        f"""SELECT {_COLUMNS} FROM drive_spaces
+             WHERE org_id = %(org)s AND kind IN ('org', 'team')
+               AND space_id = ANY(%(ids)s::uuid[])""",
+        {"org": org_id, "ids": ids},
+    )
+    return {row["space_id"]: _space(row) for row in found}

@@ -61,9 +61,11 @@ async def save_token(
                 WITH serving AS (
                     SELECT computer_id, user_id FROM computers
                     WHERE computer_id = %(computer_id)s AND user_id = %(user_id)s
-                      -- A shared workspace's computer holds no CLI token: one
-                      -- naming its holder would let code act as nobody.
-                      AND user_id NOT LIKE 'shared-%%'
+                      AND (user_id NOT LIKE 'shared-%%' OR EXISTS (
+                          SELECT 1 FROM shared_workspaces s
+                          JOIN shared_workspace_drive g USING (workspace_id)
+                          WHERE s.holder_id = computers.user_id
+                      ))
                       AND {FENCE_BINDABLE}
                     FOR SHARE
                 )
@@ -93,15 +95,16 @@ async def save_token(
             return await cur.fetchone() is not None
 
 
-async def mark_held(computer_id: str, sandbox_id: str, expires_at: datetime) -> None:
+async def mark_held(computer_id: str, sandbox_id: str, expires_at: datetime) -> bool:
     """Record that ``sandbox_id`` took the token expiring then, and only that
     one: a token minted since is held by no sandbox yet."""
     async with get_db_connection() as conn:
-        await conn.execute(
+        result = await conn.execute(
             "UPDATE computer_cli_tokens SET held_by = %s"
             " WHERE computer_id = %s AND expires_at = %s",
             (sandbox_id, computer_id, expires_at),
         )
+        return result.rowcount == 1
 
 
 async def load_token(computer_id: str) -> dict[str, Any] | None:
@@ -125,6 +128,43 @@ async def load_token(computer_id: str) -> dict[str, Any] | None:
                 (computer_id,),
             )
             return await cur.fetchone()
+
+
+# Expire both slots without forgetting a running sandbox. The next sweep
+# can replace its token, but a cached digest fails the holder's SQL check.
+_EXPIRE_SHARED = """
+    UPDATE computer_cli_tokens
+       SET expires_at = 'epoch', prev_token_sha256 = NULL, prev_expires_at = NULL,
+           held_by = NULL, attempted_at = NULL
+     WHERE user_id LIKE 'shared-%%' AND computer_id =
+"""
+
+
+async def expire_workspace(cur, workspace_id: str) -> None:
+    await cur.execute(
+        _EXPIRE_SHARED + "(SELECT computer_id FROM workspaces WHERE workspace_id = %s)",
+        (workspace_id,),
+    )
+
+
+async def expire_shared(computer_id: str, through: datetime) -> None:
+    """A renewal can move the copied credential into the previous slot
+    before a retry. Invalidate it without disturbing its replacement."""
+    async with get_db_connection() as conn:
+        await conn.execute(
+            """
+            UPDATE computer_cli_tokens
+               SET expires_at = CASE WHEN expires_at <= %(through)s THEN 'epoch' ELSE expires_at END,
+                   held_by = CASE WHEN expires_at > %(through)s THEN held_by END,
+                   attempted_at = CASE WHEN expires_at > %(through)s THEN attempted_at END,
+                   prev_token_sha256 = CASE WHEN prev_expires_at > %(through)s THEN prev_token_sha256 END,
+                   prev_expires_at = CASE WHEN prev_expires_at > %(through)s THEN prev_expires_at END
+             WHERE user_id LIKE 'shared-%%' AND computer_id = %(computer)s
+               AND (expires_at BETWEEN NOW() AND %(through)s
+                    OR prev_expires_at BETWEEN NOW() AND %(through)s)
+            """,
+            {"computer": computer_id, "through": through},
+        )
 
 
 async def delete_token(computer_id: str) -> None:
@@ -163,6 +203,11 @@ async def claim_due(
                     JOIN computers c ON c.computer_id = t.computer_id
                     WHERE c.status = 'running' AND c.provider_ref IS NOT NULL
                       AND NOT {computer_tunnel_not_live_sql("t.computer_id::text")}
+                      AND (t.user_id NOT LIKE 'shared-%%' OR EXISTS (
+                          SELECT 1 FROM shared_workspaces s
+                          JOIN shared_workspace_drive g USING (workspace_id)
+                          WHERE s.holder_id = t.user_id
+                      ))
                       AND (t.expires_at < NOW() + %(refresh_below)s
                            OR t.held_by IS DISTINCT FROM c.provider_ref)
                       AND (t.attempted_at IS NULL

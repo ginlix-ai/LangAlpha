@@ -41,12 +41,12 @@ defaults:
   drive_enabled: false
 
   # Whether the Drive section names the spaces shared with an organization
-  # or a team: on only with the Drive for a user in an organization.
+  # or a team, including a shared workspace’s connected spaces.
   drive_shared: false
 
   # Whether the Drive section names the organization's and teams' knowledge
   # bases: on with drive_shared where the knowledge base feature is, and in
-  # a shared workspace, whose section then names nothing else.
+  # a shared workspace even without connected files.
   drive_knowledge: false
 
   # Gates the main agent's own steering in the shared user_profile component:

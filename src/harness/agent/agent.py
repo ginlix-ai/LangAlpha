@@ -521,18 +521,21 @@ class AgentBuilder:
             workspace_id=workspace_id_for_memory,
             disable_subagents=disable_subagents,
             channels=channel_gateway_configured(),
-            drive=self.config.feature_enabled("drive") if own_data else knows_kb(kb_flags),
+            drive=(
+                self.config.feature_enabled("drive")
+                if own_data else knows_kb(kb_flags) or self.config.holder_drive
+            ),
         )
         # ``teams`` is on exactly when the user's account has an organization,
         # and with it the Drive's team and organization spaces.
         drive_shared = gates.drive and self.config.feature_enabled("teams")
         # Every member of an organization with the knowledge base reaches its
         # organization's, made on the first listing, and so does a shared
-        # workspace's holder, which has the knowledge bases alone.
+        # workspace's holder.
         drive_view = DriveView(
             personal=gates.drive,
-            shared=drive_shared,
-            knowledge=(drive_shared or gates.knowledge) and knows_kb(kb_flags),
+            shared=drive_shared or (gates.workspace_drive and self.config.holder_drive),
+            knowledge=(drive_shared or gates.workspace_drive) and knows_kb(kb_flags),
         )
         if store is not None and not gates.memory:
             logger.warning(

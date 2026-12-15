@@ -918,7 +918,7 @@ async def request_stops(
 
 
 async def request_former_member_stops(
-    workspace_id: str, user_id: Optional[str]
+    workspace_id: str, user_id: Optional[str], *, revision: int | None = None,
 ) -> List[str]:
     """Mark as ``removed`` the running commands in a shared workspace of
     ``user_id``, or with None of anyone not listed on it now, that nobody
@@ -929,11 +929,13 @@ async def request_former_member_stops(
         return []
     one = user_id is not None
     who = former_member_sql(
-        "command_runs.user_id", "command_runs.workspace_id", "%s" if one else None
+        "command_runs.user_id", "command_runs.workspace_id", "%s" if one else None,
+        "%s" if revision is not None else None,
     )
+    params = (workspace_id,) + ((revision,) if revision is not None else ())
     rows = await _mark_stops(
         f"workspace_id = %s AND stopped_by IS NULL AND {who}",
-        (workspace_id, user_id) if one else (workspace_id,),
+        (*params, user_id) if one else params,
         by="removed",
         grace_s=0.0,
     )

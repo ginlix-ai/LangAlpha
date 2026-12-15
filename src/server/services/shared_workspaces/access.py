@@ -6,7 +6,7 @@ owned by a holder) answers for an active member of its organization who has
 the ``shared_workspaces`` feature and reaches it (``db.reaches``: listed on
 it, in the team it names, or anyone in the organization when it is open to
 everyone); its rows are the holder's. Its managers are its listed managers
-and the admins of its team. Checked on every request against the caller's
+and the admins of any team it names. Checked on every request against the caller's
 current account, whose teams ride the same cached read as its organization,
 so a removal from the workspace or the team, or a suspension, takes effect
 at the next request on every worker.
@@ -59,6 +59,11 @@ class SharedAccess:
     #: names none or they are not in it. Its admins manage the workspace
     #: without being listed as managers.
     team: Optional[Team] = None
+    caller_teams: tuple[Team, ...] = ()
+
+    @property
+    def named_teams(self) -> tuple[Team, ...]:
+        return tuple(t for t in self.caller_teams if t.id in self.row.team_ids)
 
     @property
     def team_admin(self) -> bool:
@@ -90,6 +95,10 @@ class Access:
     #: resources take this id; reads of the person take the caller's.
     owner_id: str
     shared: Optional[SharedAccess] = None
+
+    @property
+    def team_ids(self) -> tuple[str, ...]:
+        return tuple(t.id for t in self.shared.caller_teams) if self.shared else ()
 
     @property
     def is_shared(self) -> bool:
@@ -176,13 +185,18 @@ class Seat:
         return row.org_id == self.org_id and db.reaches(row, role, self.team_ids)
 
     def team_of(self, row: SharedRow) -> Optional[Team]:
-        """Their place in the team ``row`` names, None when not in it."""
-        return next((t for t in self.teams if t.id == row.team_id), None)
+        """Prefer a team they administer, since that grants management rights."""
+        return max(
+            (t for t in self.teams if t.id in row.team_ids),
+            key=lambda t: t.role == "admin",
+            default=None,
+        )
 
     def access(self, row: SharedRow, caller: str, role: Optional[MemberRole]) -> SharedAccess:
         """The access of someone this seat says reaches ``row``."""
         return SharedAccess(
-            row, caller, role or "member", listed=role is not None, team=self.team_of(row)
+            row, caller, role or "member", listed=role is not None, team=self.team_of(row),
+            caller_teams=self.teams,
         )
 
 
@@ -274,10 +288,12 @@ async def team_now(shared: SharedAccess) -> SharedAccess:
     found = (
         await account.read_standing(shared.caller, recheck=True, answered_only=True)
     ).account
-    team = None
-    if found is not None and found.org is not None and found.org.id == shared.org_id:
-        team = next((t for t in found.teams if t.id == shared.row.team_id), None)
-    return replace(shared, team=team)
+    current = found.teams if found and found.org and found.org.id == shared.org_id else ()
+    return replace(
+        shared,
+        team=Seat(shared.org_id, current).team_of(shared.row),
+        caller_teams=current,
+    )
 
 
 async def workspace_access(

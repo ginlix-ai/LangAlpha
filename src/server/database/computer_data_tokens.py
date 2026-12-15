@@ -153,7 +153,9 @@ def _users(*user_ids: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(str(u) for u in user_ids if u and not is_holder(u)))
 
 
-async def revoke(computer_id: str, *, member: str | None = None) -> Revocation | None:
+async def revoke(
+    computer_id: str, *, member: str | None = None, workspace_revision: tuple[str, int] | None = None,
+) -> Revocation | None:
     """Leave the row with no token and a new generation, inserting it if the
     computer has none, record the revocation as owed until the last token it
     covers runs out, and answer what to send the platform.
@@ -168,10 +170,18 @@ async def revoke(computer_id: str, *, member: str | None = None) -> Revocation |
     ``member``, someone who lost a shared workspace, is forgotten as the
     account the row mints as when it is that one: the row then names the
     computer's holder, for whom nothing mints, so the next token waits for a
-    member's turn.
+    member's turn. A cleanup locks the revision until it expires the
+    selected member's token, so a later admission cannot race the write.
     """
-    async with get_db_connection() as conn:
+    async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
+            if workspace_revision is not None:
+                await cur.execute(
+                    "SELECT 1 FROM shared_workspaces WHERE workspace_id = %s"
+                    " AND access_revision = %s FOR SHARE", workspace_revision,
+                )
+                if not await cur.fetchone():
+                    return None
             await cur.execute(
                 """
                 INSERT INTO computer_data_tokens AS t
@@ -203,6 +213,7 @@ async def revoke(computer_id: str, *, member: str | None = None) -> Revocation |
                         -- it a retry interval before sending it again.
                         revoke_attempted_at = NOW(),
                         updated_at = NOW()
+                WHERE %(member)s::text IS NULL OR t.user_id = %(member)s
                 RETURNING generation, revoke_users
                 """,
                 {"computer_id": computer_id, "member": member},

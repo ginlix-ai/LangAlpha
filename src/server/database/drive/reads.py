@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 from src.server.database.drive.keys import path_key
 from src.server.database.drive.policy import CLEARED, HISTORY_SQL
@@ -198,7 +198,7 @@ async def content_of(space_id: str, entry_id: str, seq: int) -> Content | None:
 async def held_bytes(space_id: str, sha256: str, offset: int, length: int) -> bytes:
     """A slice of bytes the database holds, read without the rest of the row."""
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 "SELECT substring(content FROM %s FOR %s) FROM drive_contents"
                 " WHERE space_id = %s AND sha256 = %s AND content IS NOT NULL",

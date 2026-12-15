@@ -272,19 +272,12 @@ class McpSecretsMixin:
         )
 
     async def _keep_computer_tokens(
-        self, computer_id: str, user_id: str | None, sandbox: Any
+        self, computer_id: str, user_id: str | None, sandbox: Any, *, owner_id: str | None = None
     ) -> None:
-        """Every token the server writes into a computer's sandbox.
-
-        ``user_id`` is one account for both: an acquire's caller, or the
-        owner where the lifecycle rebuilds a sandbox. The two tokens want
-        different accounts once a computer is not its sender's (the data
-        token's scopes are a person's plan; the CLI's token acts as an
-        account on the machine), so this is where they would part.
-        """
+        """The data token follows the sender. The CLI always acts for the computer owner."""
         await _each(
             self._keep_data_token(computer_id, user_id, sandbox),
-            self._keep_cli_token(computer_id, user_id, sandbox),
+            self._keep_cli_token(computer_id, owner_id or user_id, sandbox),
         )
 
     async def _revoke_computer_tokens(self, computer_id: Any) -> None:

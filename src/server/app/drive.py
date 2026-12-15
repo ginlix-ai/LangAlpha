@@ -34,6 +34,7 @@ from src.server.app.drive_http import Errors, actor, byte_range, etag_of, http_e
 from src.server.database import artifacts as artifacts_db
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import Principal, require_scopes
+from src.server.database.shared_workspaces import is_holder
 from src.server.handlers.chat.detached import fire_and_forget
 from src.server.models.drive import (
     ChangesOut,
@@ -78,8 +79,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/drive", tags=["Drive"])
 
-ReadPrincipal = Annotated[Principal, Depends(require_scopes("drive:read"))]
-WritePrincipal = Annotated[Principal, Depends(require_scopes("drive:write"))]
+ReadPrincipal = Annotated[Principal, Depends(require_scopes("drive:read", workspace_drive=True))]
+WritePrincipal = Annotated[Principal, Depends(require_scopes("drive:write", workspace_drive=True))]
 
 # Header types a client sends for a body it did not label, which say nothing
 # about the file.
@@ -98,8 +99,8 @@ async def list_spaces(
 ) -> SpacesOut:
     """The spaces the caller reaches: the files spaces unless ``purpose``
     asks for the knowledge bases too (``all``) or alone, each knowledge base
-    saying whether the caller publishes to it. A shared workspace's holder
-    reaches knowledge bases only."""
+    saying whether the caller publishes to it. A shared computer sees
+    granted files and the enabled organization and invited-team knowledge bases."""
     with Errors("list Drive spaces"):
         found = await drive.listed(principal.user_id, purpose)
         # Every view of the Drive starts here, so this is where a person's
@@ -164,7 +165,7 @@ async def _named(
     actors = [p for p in shown if isinstance(p, ModifiedByOut)]
     names_read = drive.names(p.user_id for p in shown)
     titles: dict[str, str | None] | None = None
-    if titled:
+    if titled and not is_holder(user_id):
         names, titles = await asyncio.gather(names_read, _thread_titles(user_id, actors))
     else:
         names = await names_read
@@ -174,7 +175,7 @@ async def _named(
     for a in actors:
         seen = titles is not None and a.thread_id in titles
         a.thread_title = titles[a.thread_id] if titles and seen else None
-        if a.yours:
+        if a.yours and not is_holder(user_id):
             continue
         # A colleague's ids are no business of another member's: their
         # actor keeps its thread only where a title lookup ran and showed
@@ -627,7 +628,7 @@ async def cancel_upload(space: str, upload_id: str, principal: WritePrincipal) -
     ``state``) once it has ended."""
     with Errors("cancel a Drive upload"):
         sp = await drive.open(principal.user_id, space)
-        return await _upload_json(principal.user_id, await uploads.cancel(sp, upload_id))
+        return await _upload_json(principal.user_id, await uploads.cancel(sp, upload_id, caller=principal.user_id))
 
 
 @router.get("/{space}/content/link")

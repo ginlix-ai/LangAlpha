@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from src.packs import HttpPart, Pack, ServerPart
+from src.server.builtin._singleton import singleton
 
 
 def _http() -> HttpPart:
@@ -15,4 +16,10 @@ def _http() -> HttpPart:
     )
 
 
-PACK = Pack(name="server.shared_workspaces", server=ServerPart(http=_http))
+PACK = Pack(
+    name="server.shared_workspaces",
+    server=ServerPart(
+        http=_http,
+        services=(singleton("AccessCleanupSweeper", "src.server.services.shared_workspaces.turns"),),
+    ),
+)
