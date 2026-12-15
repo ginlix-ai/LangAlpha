@@ -37,6 +37,24 @@ def _tuple_rows(patched_get_db_connection, monkeypatch):
     _app_rows(monkeypatch)
 
 
+async def _change_role(ws, user, role):
+    from src.server.database import shared_workspaces as db
+
+    row = await db.get_shared_workspace(ws)
+    async with db.get_db_connection() as conn, conn.transaction(), conn.cursor() as cur:
+        await db.advance_access(cur, ws, row.access_revision)
+        await db.edit_members(cur, ws, MAYA, {}, {user: role})
+
+
+async def _sharing(access, sharing):
+    from src.server.database import shared_workspaces as db
+    from src.server.models.shared_workspace import SharingUpdate
+    from src.server.services.shared_workspaces import service
+
+    access.row = await db.get_shared_workspace(access.workspace_id)
+    await service.update_sharing(access, SharingUpdate(sharing=sharing))
+
+
 async def _seed(conn) -> dict[str, str]:
     ws = uuid.uuid4()
     private, shared = uuid.uuid4(), uuid.uuid4()
@@ -201,6 +219,30 @@ async def test_the_unread_flag_counts_only_threads_the_member_reaches(
     assert await unread(MAYA) is False
 
 
+async def test_only_the_viewers_teams_determine_unread_history(patched_get_db_connection, cleanup_tables):
+    from src.server.database.conversation.viewer_threads import count_shared_attention
+    from src.server.database.shared_workspaces import list_with_unread
+
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+        await conn.execute("DELETE FROM shared_workspace_members WHERE user_id = %s", (LEE,))
+        await conn.execute(
+            "INSERT INTO shared_workspace_teams (workspace_id, team_id, position) VALUES (%s, 'early', 1)",
+            (s["ws"],),
+        )
+    async with patched_get_db_connection() as conn:
+        await _turn(conn, s["shared"], MAYA, "completed")
+    async with patched_get_db_connection() as conn:
+        await conn.execute(
+            "INSERT INTO shared_workspace_teams (workspace_id, team_id, position) VALUES (%s, 'late', 2)",
+            (s["ws"],),
+        )
+    for teams, expected in [(("early",), True), (("late",), False), (("early", "late"), True)]:
+        [(_, _, unread)] = await list_with_unread(LEE, "org", teams)
+        assert unread is expected
+        assert await count_shared_attention(LEE, [s["ws"]], team_ids=teams) == int(expected)
+
+
 async def test_a_feed_event_is_addressed_from_the_database_when_published(
     patched_get_db_connection, cleanup_tables, monkeypatch
 ):
@@ -293,7 +335,7 @@ async def test_a_turn_holding_its_member_row_is_found_by_the_removal_that_waited
     await asyncio.sleep(0.4)  # START now holds Lee's member row
     # The delete waits on START's lock, so the run has committed once it
     # returns, and the removal's stop finds it.
-    assert await db.remove_member(s["ws"], LEE) == "member"
+    await _change_role(s["ws"], LEE, None)
     turns, _ = await db.running_work(s["ws"], LEE)
     await start
     assert [str(t["conversation_thread_id"]) for t in turns] == [s["shared"]]
@@ -328,15 +370,14 @@ async def test_team_and_everyone_count_as_reach_at_start(
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
         await conn.execute(
-            "UPDATE shared_workspaces SET team_id = 'team-1', team_since = NOW()"
-            " WHERE workspace_id = %s",
+            "INSERT INTO shared_workspace_teams(workspace_id, team_id, position) VALUES (%s, 'team-1', 1)",
             (s["ws"],),
         )
-    await db.remove_member(s["ws"], LEE)
+    await _change_role(s["ws"], LEE, None)
     with pytest.raises(HTTPException):
         await _start_reaching(s["shared"], LEE, teams=("team-2",))
     await _start_reaching(s["shared"], LEE, teams=("team-1",))
-    await db.set_audience(s["ws"], everyone=True, team_id=None, names_team=False)
+    await db.set_audience(s["ws"], everyone=True, by=MAYA, expected=1)
     async with patched_get_db_connection() as conn:
         await conn.execute(
             "UPDATE conversation_responses SET status = 'completed'"
@@ -355,11 +396,11 @@ async def test_closing_to_everyone_waits_for_a_turn_holding_the_workspace_row(
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
-    await db.remove_member(s["ws"], LEE)
-    await db.set_audience(s["ws"], everyone=True, team_id=None, names_team=False)
+    await _change_role(s["ws"], LEE, None)
+    await db.set_audience(s["ws"], everyone=True, by=MAYA, expected=1)
     start = asyncio.create_task(_start_reaching(s["shared"], LEE, hold=1.0))
     await asyncio.sleep(0.4)
-    await db.set_audience(s["ws"], everyone=False, team_id=None, names_team=False)
+    await db.set_audience(s["ws"], everyone=False, by=MAYA, expected=2)
     turns, _ = await db.running_work(s["ws"], None)
     await start
     assert [str(t["conversation_thread_id"]) for t in turns] == [s["shared"]]
@@ -598,7 +639,6 @@ async def test_keeping_its_work_inside_or_deleting_the_workspace_takes_its_entri
     from types import SimpleNamespace
 
     from src.server.database import shared_workspaces as db
-    from src.server.services.shared_workspaces import service
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
@@ -606,13 +646,13 @@ async def test_keeping_its_work_inside_or_deleting_the_workspace_takes_its_entri
     _, private_root = await _published_from(s["private"], by=MAYA)
     row = await db.get_shared_workspace(s["ws"])
     access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
-    await service.update_settings(access, sharing="members")
+    await _sharing(access, "members")
     assert await _live_entry(kb, shared_root)
-    await service.update_settings(access, sharing="none")
+    await _sharing(access, "none")
     await _drain()
     assert not await _live_entry(kb, shared_root) and not await _live_entry(kb, private_root)
 
-    await service.update_settings(access, sharing="members")
+    await _sharing(access, "members")
     _, again = await _published_from(s["shared"])
     await _source_change("deleted", s, monkeypatch)
     await _drain()
@@ -664,7 +704,7 @@ async def _source_change(change: str, s: dict[str, str], monkeypatch) -> None:
     elif change == "kept_in":
         row = await db.get_shared_workspace(s["ws"])
         access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
-        await service.update_settings(access, sharing="none")
+        await _sharing(access, "none")
     else:
         async def delete(workspace_id, *_a, **_k):
             assert await workspace_db.delete_workspace(workspace_id)
@@ -865,14 +905,13 @@ async def _reverse(change: str, s: dict[str, str]) -> None:
 
     from src.server.database import shared_workspaces as db
     from src.server.database.conversation import thread_reach
-    from src.server.services.shared_workspaces import service
 
     if change == "private":
         assert (await thread_reach.set_shared(s["shared"], MAYA, True))[0] == "done"
     else:
         row = await db.get_shared_workspace(s["ws"])
         access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
-        await service.update_settings(access, sharing="members")
+        await _sharing(access, "members")
 
 
 _REASON = {"private": "thread_private", "kept_in": "kept_in", "deleted": "workspace_deleted"}
@@ -965,7 +1004,6 @@ async def test_a_rule_turned_to_managers_while_a_publish_renders_refuses_a_membe
     from src.server.database.drive import spaces
     from src.server.services.drive import knowledge, thread_page
     from src.server.services.drive.service import Actor
-    from src.server.services.shared_workspaces import service
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
@@ -989,7 +1027,7 @@ async def test_a_rule_turned_to_managers_while_a_publish_renders_refuses_a_membe
     await asyncio.wait_for(rendering.wait(), 10)
     row = await db.get_shared_workspace(s["ws"])
     access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
-    await service.update_settings(access, sharing="managers")
+    await _sharing(access, "managers")
     rendered.set()
     if manager:
         done = await publish
@@ -1050,17 +1088,16 @@ async def test_a_manager_demoted_while_a_publish_renders_is_refused_at_its_commi
     from types import SimpleNamespace
 
     from src.server.database import shared_workspaces as db
-    from src.server.services.shared_workspaces import service
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
     row = await db.get_shared_workspace(s["ws"])
     access = SimpleNamespace(workspace_id=s["ws"], caller=MAYA, org_id="org", row=row)
-    await service.update_settings(access, sharing="managers")
+    await _sharing(access, "managers")
 
     async def demote():
         if demoted:
-            assert await db.set_role(s["ws"], NATE, "member") == "manager"
+            await _change_role(s["ws"], NATE, "member")
 
     refused = await _publish_while(s, NATE, s["shared"], [], demote)
     if not demoted:

@@ -114,11 +114,11 @@ async def test_making_a_manager_promotes_or_adds_and_says_which(
     async with patched_get_db_connection() as conn:
         await _people(conn)
         ws = await _seed(conn, "Desk")
-    assert await db.make_manager(ws, "sam", "admin") == "member"
+    assert await db.make_manager(ws, "sam", "admin", expected=0) == "member"
     assert await db.get_member_role(ws, "sam") == "manager"
-    assert await db.make_manager(ws, "lee", "admin") is None
+    assert await db.make_manager(ws, "lee", "admin", expected=1) is None
     assert await db.get_member_role(ws, "lee") == "manager"
-    assert await db.make_manager(ws, "lee", "admin") == "manager"
+    assert await db.make_manager(ws, "lee", "admin", expected=2) == "manager"
 
 
 async def test_turn_running_reads_the_run_ledger_of_every_thread(

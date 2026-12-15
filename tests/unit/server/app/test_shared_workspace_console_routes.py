@@ -36,6 +36,7 @@ def _row(**overrides) -> dict:
         "holder_id": "shared-x",
         "org_id": ORG,
         "everyone": False,
+        "team_ids": [],
         "created_by": "ana",
         "share_out": "managers",
         "created_at": _AT,
@@ -59,7 +60,7 @@ def _row(**overrides) -> dict:
 def db(monkeypatch):
     mock = MagicMock()
     mock.list_for_org = AsyncMock(return_value=([_row()], "next"))
-    mock.get_live_in_org = AsyncMock(return_value=_row())
+    mock.get_live_in_org = AsyncMock(return_value=MagicMock(has_drive=False, access_revision=0))
     mock.get_member_role = AsyncMock(return_value="member")
     mock.make_manager = AsyncMock(return_value="member")
     mock.names_of = AsyncMock(return_value={"lee": "Lee"})
@@ -155,7 +156,7 @@ def test_a_listed_member_is_promoted_as_the_admins_act(client, db, recorded):
     put = f"/api/v1/shared-workspaces/service/{WS}/managers/sam?org_id={ORG}&actor_id=admin"
     got = client.put(put, headers=SERVICE)
     assert got.status_code == 200 and got.json()["workspace_id"] == WS
-    db.make_manager.assert_awaited_once_with(WS, "sam", "admin")
+    db.make_manager.assert_awaited_once_with(WS, "sam", "admin", expected=0)
     actor, action = recorded.call_args.args
     assert (actor, action) == ("admin", service.Action.SHARED_WORKSPACE_ROLE_CHANGED)
     assert recorded.call_args.kwargs["detail"] == {
@@ -189,6 +190,30 @@ def test_someone_not_listed_is_added_only_when_an_active_member(client, db, reco
     else:
         assert got.json()["detail"]["type"] == "member_not_found"
         db.make_manager.assert_not_awaited()
+
+
+def test_console_retries_with_explicit_drive_confirmation(client, db, recorded):
+    from src.server.database.drive.records import Space
+
+    db.get_member_role.return_value = None
+    db.make_manager.return_value = None
+    db.get_live_in_org.return_value = SharedRow(WS, "shared-x", ORG, False, "ana", "managers", has_drive=True)
+    grant = Space("files", "team", None, _AT, org_id=ORG, team_id="t", name="Research", folder="research")
+    url = f"/api/v1/shared-workspaces/service/{WS}/managers/lee?org_id={ORG}&actor_id=admin"
+    with (
+        patch.object(service.account, "member_of", AsyncMock(return_value=Org(ORG, "Acme"))),
+        patch.object(service.spaces, "workspace_grants", AsyncMock(return_value=[grant])),
+        patch.object(service.drive, "outside", AsyncMock(return_value=True)),
+    ):
+        first = client.put(url, headers=SERVICE)
+        assert first.status_code == 409
+        warning = first.json()["detail"]
+        assert warning["type"] == "drive_warning"
+        db.make_manager.assert_not_awaited()
+        retry = client.put(url + "&drive_confirmation=" + warning["confirmation"], headers=SERVICE)
+        assert retry.status_code == 200
+    db.make_manager.assert_awaited_once_with(WS, "lee", "admin", expected=0)
+    assert recorded.call_args.kwargs["detail"]["drive_warning_accepted"] is True
 
 
 def test_a_holder_or_unknown_id_is_never_added(client, db):
@@ -268,7 +293,7 @@ def test_the_team_count_is_a_service_callers_and_scoped_to_the_organization(clie
 
 
 def test_a_console_entry_names_its_team(client, db):
-    db.list_for_org.return_value = ([_row(team_id="team-1")], None)
+    db.list_for_org.return_value = ([_row(team_ids=["team-1"])], None)
     (ws,) = client.get(f"/api/v1/shared-workspaces/service?org_id={ORG}", headers=SERVICE).json()["workspaces"]
     assert ws["team_id"] == "team-1"
     db.list_for_org.return_value = ([_row()], None)

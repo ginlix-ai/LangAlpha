@@ -502,6 +502,17 @@ class TestHolderKnowledgeBases:
         )
 
     @pytest.mark.asyncio
+    async def test_a_failed_folder_lookup_preserves_the_retry_advice(self, fake, run, monkeypatch):
+        async def unavailable(*_a, **_kw):
+            raise DriveError("unavailable", "account unavailable")
+
+        monkeypatch.setattr(fake, "spaces", unavailable)
+        _, _, (_read, write, _edit) = _tools(own_data=False, user_id=self.HOLDER)
+        run("run-1")
+        out = await write.ainvoke({"file_path": ".agents/drive/x.md", "content": "x"})
+        assert "try again" in out and "knowledge base" not in out
+
+    @pytest.mark.asyncio
     async def test_a_save_anywhere_else_in_the_drive_is_refused_before_the_service(
         self, fake, run
     ):

@@ -20,7 +20,6 @@ from src.server.models.drive import UploadIn
 from src.server.services.account_contract import Account, Org, Team
 from src.server.services.drive import knowledge, knowledge_takedown, memo, uploads
 from src.server.services.drive import service as drive
-from src.server.services.drive.access import holder_reaches
 from src.server.services.drive.service import Actor, DriveError, Space, Usage
 from src.server.services.features import Member
 from src.server.services.policy import ORG_LIBRARY_PUBLISH, Policy, PolicyDenied
@@ -191,7 +190,7 @@ async def test_a_listing_names_knowledge_bases_only_when_asked():
 
 SHARED = SharedRow(
     workspace_id="w", holder_id=HOLDER, org_id="o1", everyone=False, created_by="u",
-    share_out="members", team_id="t1",
+    share_out="members", team_ids=("t1",),
 )
 
 
@@ -202,12 +201,26 @@ SHARED = SharedRow(
         (KB_ALPHA, True),
         (KB_BETA, False),  # another team's
         (FILES_ORG, False),  # a files space
-        (replace(KB_ORG, org_id="o2"), False),
+        (replace(KB_ORG, org_id="o2", space_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd"), False),
         (replace(team("t1", "Alpha"), org_id="o1"), False),
     ],
 )
-def test_a_holder_reaches_its_organizations_and_its_teams_knowledge_base_only(space, reaches):
-    assert holder_reaches(space, SHARED) is reaches
+@pytest.mark.asyncio
+async def test_a_holder_without_grants_reaches_only_its_knowledge_bases_by_id(space, reaches):
+    door, flags, members, account = _holders_org(_org_account())
+    with (
+        door, flags, members, account,
+        patch(SHARED_OF, AsyncMock(return_value=SHARED)),
+        patch(f"{READS}.get_space", AsyncMock(return_value=space)),
+        patch(f"{READS}.org_space", AsyncMock(return_value=KB_ORG)),
+        patch(f"{READS}.team_spaces", AsyncMock(return_value=[KB_ALPHA])),
+    ):
+        if reaches:
+            assert await drive.open(HOLDER, space.space_id) == space
+        else:
+            with pytest.raises(DriveError) as error:
+                await drive.open(HOLDER, space.space_id)
+            assert error.value.code == "not_found"
 
 
 def _org_account(org_id="o1", *, features=("teams", "drive", "org_library"), suspended=False):
@@ -521,7 +534,7 @@ def kb_client(monkeypatch):
     from httpx import ASGITransport, AsyncClient
 
     from src.server.app.knowledge import router
-    from src.server.dependencies.principal import get_principal
+    from src.server.dependencies.principal import _drive_principal, get_principal
     from tests.conftest import create_test_app
 
     monkeypatch.setattr(drive, "enabled", AsyncMock(return_value=True))
@@ -529,6 +542,7 @@ def kb_client(monkeypatch):
     def client(principal) -> AsyncClient:
         app = create_test_app(router)
         app.dependency_overrides[get_principal] = lambda: principal
+        app.dependency_overrides[_drive_principal] = lambda: principal
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
     return client

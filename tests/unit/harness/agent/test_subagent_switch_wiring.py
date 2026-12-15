@@ -23,6 +23,7 @@ def _build(
     *,
     features: dict[str, bool] | None = None,
     holder_features: dict[str, bool] | None = None,
+    holder_drive: bool = False,
     **kwargs,
 ) -> dict:
     """The arguments ``create_agent`` hands langchain's builder."""
@@ -35,6 +36,7 @@ def _build(
         filesystem=FilesystemConfig(),
         features=features,
         holder_features=holder_features,
+        holder_drive=holder_drive,
     )
     llm = GenericFakeChatModel(messages=iter([]))
     captured: list[dict] = []

@@ -976,15 +976,16 @@ class TestSweepSparesIdleComputers:
 
 
 class TestTheAcquireKeepsTheToken:
-    @staticmethod
-    async def _acquire(*, later: bool):
+    OWNER_ID = "computer-owner"
+
+    async def _acquire(self, *, later: bool):
         @asynccontextmanager
         async def in_use(_workspace_id):
             yield
 
         session = SimpleNamespace(sandbox=SimpleNamespace(runtime=object(), assets=AssetGate()))
         binding = SimpleNamespace(
-            computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None, user_id=USER_ID
+            computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None, user_id=self.OWNER_ID
         )
         manager = SimpleNamespace(
             _acquire_session=AsyncMock(return_value=session),
@@ -1010,7 +1011,9 @@ class TestTheAcquireKeepsTheToken:
         computer's token to lapse, so the acquire is what renews it."""
         manager, session = await self._acquire(later=False)
 
-        manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)
+        manager._keep_computer_tokens.assert_awaited_once_with(
+            COMPUTER_ID, USER_ID, session.sandbox, owner_id=self.OWNER_ID
+        )
         manager._catch_up_soon.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1023,4 +1026,6 @@ class TestTheAcquireKeepsTheToken:
         work = manager._catch_up_soon.call_args.args[2]
         assert manager._catch_up_soon.call_args.kwargs == {"what": "tokens"}
         await work()
-        manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)
+        manager._keep_computer_tokens.assert_awaited_once_with(
+            COMPUTER_ID, USER_ID, session.sandbox, owner_id=self.OWNER_ID
+        )

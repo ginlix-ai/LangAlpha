@@ -611,7 +611,7 @@ async def test_a_cancel_while_reading_back_stops_the_version(space, monkeypatch)
     uploads = _finish_without_a_store(monkeypatch, space)
     row = await _upload(space)
     mine = await rows.claim_verify(row["upload_id"], timedelta(minutes=2))
-    out = await service.cancel(space, row["upload_id"])
+    out = await service.cancel(space, row["upload_id"], caller=row["user_id"])
     assert out["state"] == "aborted"
     with pytest.raises(uploads._LeaseLost):
         await uploads._record(uploads._Lease(mine), space, "ab" * 32, [])
@@ -626,7 +626,7 @@ async def test_a_cancel_after_the_save_says_it_came_too_late(space, monkeypatch)
     mine = await rows.claim_verify(row["upload_id"], timedelta(minutes=2))
     await uploads._record(uploads._Lease(mine), space, "ab" * 32, [])
     with pytest.raises(DriveError) as refused:
-        await service.cancel(space, row["upload_id"])
+        await service.cancel(space, row["upload_id"], caller=row["user_id"])
     assert refused.value.code == "upload_ended"
     assert refused.value.details == {"state": "done"}
 

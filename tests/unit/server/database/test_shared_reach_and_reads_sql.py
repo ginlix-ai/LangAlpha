@@ -35,9 +35,9 @@ async def test_starts_reach_read_locks_what_grants_it(statements, mock_connectio
     sql, params = statements.execute.await_args.args
     # The workspace's row, which an audience change updates, and the member
     # row, which a removal deletes.
-    assert "FOR SHARE OF s" in sql
+    assert "FOR SHARE" in statements.execute.await_args_list[0].args[0]
     assert "m.user_id = %(user)s FOR KEY SHARE" in sql
-    assert "s.team_id = ANY(%(teams)s::text[])" in sql and "OR s.everyone" in sql
+    assert "t.team_id = ANY(%(teams)s::text[])" in sql and "OR s.everyone" in sql
     assert params == {"holder": "shared-0", "user": "lee", "org": "org", "teams": ["t1", "t2"]}
 
     statements.fetchone.return_value = None

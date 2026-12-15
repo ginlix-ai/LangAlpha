@@ -749,7 +749,7 @@ class TestWanted:
 
     @staticmethod
     def _space(space_id: str, folder: str):
-        return SimpleNamespace(space_id=space_id, folder=folder)
+        return SimpleNamespace(space_id=space_id, folder=folder, writable=True)
 
     @pytest.mark.asyncio
     async def test_on_it_is_the_digest_of_the_users_spaces(self):

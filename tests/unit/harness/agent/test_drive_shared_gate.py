@@ -117,3 +117,19 @@ def test_a_subagent_in_a_shared_workspace_names_its_knowledge_bases_alone():
     member = compiled(personal=True, shared=True, knowledge=True)
     assert KNOWLEDGE in member and SHARED in member and PERSONAL in member
     assert "<drive_system>" not in compiled()
+
+
+def test_a_connected_space_does_not_need_the_knowledge_base_or_personal_drive():
+    built = _build(
+        features={"drive": False},
+        holder_features={"drive": True, "org_library": False},
+        holder_drive=True,
+        sandbox=MagicMock(),
+        mcp_registry=MagicMock(),
+        owner_id="shared-1",
+        own_data=False,
+    )
+    prompt = built["system_prompt"]
+    text = prompt if isinstance(prompt, str) else str(prompt.content)
+    assert "la drive spaces" in text and "even in a private chat" in text
+    assert PERSONAL not in text and KNOWLEDGE not in text

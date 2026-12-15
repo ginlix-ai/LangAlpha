@@ -54,7 +54,8 @@ async def test_a_warm_acquire_resolves_the_computer_for_its_owner_not_the_caller
     assert wm._apply_session_mcp.await_args.args[1] == OWNER
     # The folder's attach: its tool overlay, skill links and file mount.
     assert wm._ensure_project_attached.await_args.kwargs["user_id"] == OWNER
-    # The tokens are kept for the caller (``_keep_computer_tokens``).
+    # Market data follows the sender. The CLI uses the computer owner.
+    assert wm._keep_computer_tokens.await_args.kwargs["owner_id"] == OWNER
     assert wm._keep_computer_tokens.await_args.args[1] == SENDER
 
 

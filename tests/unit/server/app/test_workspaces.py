@@ -2504,7 +2504,7 @@ async def test_an_owner_still_reads_the_provider_ref_and_config_on_get_and_put(c
 @pytest.mark.asyncio
 async def test_the_shared_workspaces_list_and_create_withhold_the_ref_and_config():
     from src.server.app import shared_workspaces as route
-    from src.server.models.shared_workspace import SharedBlock
+    from src.server.models.shared_workspace import SharedBlock, SharedWorkspaceCreate
 
     ws = _shared_ws()
     block = MagicMock(spec=SharedBlock)
@@ -2521,9 +2521,7 @@ async def test_the_shared_workspaces_list_and_create_withhold_the_ref_and_config
     ):
         listed = await route.list_shared_workspaces(principal)
         created = await route.create_shared_workspace(
-            SimpleNamespace(
-                name="n", description=None, everyone=False, members=[], team_id=None
-            ),
+            SharedWorkspaceCreate(name="n"),
             principal,
         )
 

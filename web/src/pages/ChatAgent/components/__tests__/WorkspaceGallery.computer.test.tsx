@@ -6,11 +6,12 @@
  * with its own `dir_name`. A card's state has to come from the computer,
  * because that is what starts and stops.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import * as sharedWorkspaces from '@/hooks/useSharedWorkspaces';
 import { relativeTime } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { renderWithProviders } from '@/test/utils';
@@ -586,6 +587,62 @@ describe('WorkspaceGallery, machine line', () => {
     await chip();
     expect(screen.queryByRole('button', { name: /^computers$/i })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'New workspace' }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('WorkspaceGallery, shared creation', () => {
+  function sharedAccess(enabled: boolean, canCreate: boolean) {
+    vi.spyOn(sharedWorkspaces, 'useSharedWorkspaces');
+    vi.mocked(sharedWorkspaces.useSharedWorkspaces, { partial: true }).mockReturnValue({
+      enabled, data: { can_create: canCreate, workspaces: [] },
+    });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('offers both creation paths before the first workspace and opens the shared drawer from the empty state', async () => {
+    sharedAccess(true, true);
+    mockUseAllWorkspaces.mockImplementation(() => listed([HOME]));
+    renderWithProviders(<WorkspaceGallery onWorkspaceSelect={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Create personal workspace' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Create shared workspace' }));
+    expect(await screen.findByRole('dialog', { name: 'New shared workspace' })).toBeVisible();
+  });
+
+  it('retains the draft if permission to create disappears and returns', async () => {
+    sharedAccess(true, true);
+    mockUseAllWorkspaces.mockImplementation(() => listed([HOME]));
+    const gallery = () => <WorkspaceGallery onWorkspaceSelect={vi.fn()} />;
+    const { rerender } = renderWithProviders(gallery());
+    fireEvent.click(await screen.findByRole('button', { name: 'Create shared workspace' }));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Lab' } });
+    sharedAccess(true, false);
+    rerender(gallery());
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+    expect(screen.getByText(/no longer have permission/)).toBeVisible();
+    sharedAccess(true, true);
+    rerender(gallery());
+    expect(screen.getByLabelText('Name')).toHaveValue('Lab');
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+  });
+
+  it('keeps shared creation in the header even when search hides the shared section', async () => {
+    sharedAccess(true, true);
+    renderWithProviders(<WorkspaceGallery onWorkspaceSelect={vi.fn()} />);
+    await cards();
+    expect(screen.getByTestId('shared-workspaces-section')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'alpha' } });
+    expect(screen.queryByTestId('shared-workspaces-section')).toBeNull();
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'New shared workspace' }));
+    expect(await screen.findByRole('dialog', { name: 'New shared workspace' })).toBeVisible();
+  });
+
+  it.each([[false, true], [true, false]])('respects the feature (%s) and creation rule (%s)', async (enabled, canCreate) => {
+    sharedAccess(enabled, canCreate);
+    mockUseAllWorkspaces.mockImplementation(() => listed([HOME]));
+    renderWithProviders(<WorkspaceGallery onWorkspaceSelect={vi.fn()} />);
+    expect(await screen.findByText('No workspaces yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /shared workspace/i })).toBeNull();
   });
 });
 
