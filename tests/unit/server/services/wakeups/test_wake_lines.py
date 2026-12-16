@@ -33,6 +33,22 @@ def series_line(row, seq, **kw):
     return wake_line(notice_payload(row, "fire", seq), user_tz="Asia/Shanghai", **kw)
 
 
+def test_a_recurring_event_keeps_its_time_and_uses_the_current_thread():
+    from src.server.database.wakeups.contract import event_row, notice_job
+
+    first, second = cron_schedule(2)
+    initial = base_row(kind="example", last_fired_at=first, last_fired_seq=1)
+    job = notice_job(initial, "fire", 1)
+    current = {**initial, "status": "fired", "last_fired_at": second, "last_fired_seq": 2}
+    job.payload["fire_snapshot"]["user_id"] = "unrelated"
+    restored = event_row(current, job.payload)
+    assert restored["user_id"] == current["user_id"]
+    wake = notice_payload(restored, "fire", 1)
+    assert wake.fired_at == first and not wake.last
+    assert "fire_snapshot" not in notice_job(current, "fire", 2).payload
+    assert "fire_snapshot" not in notice_job(cron_row(), "fire", 1).payload
+
+
 # --- series ---------------------------------------------------------------
 
 

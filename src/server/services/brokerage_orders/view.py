@@ -57,6 +57,9 @@ def order_price(order: Optional[BrokerOrder], value: Any) -> str:
     an option premium in cents."""
     if value is None:
         return "N/A"
+    # An account can settle in a different currency from the instrument.
+    if order and order.submission_id and not order.currency:
+        return plain(value)
     currency = (order.currency if order else None) or "USD"
     asset_class = order.asset_class if order else "equity"
     if asset_class in _CENT_CLASSES:
@@ -116,7 +119,8 @@ def _summary(attempt: Mapping[str, Any], order: BrokerOrder, *, with_mode: bool)
     mode = attempt.get("mode") or order.mode
     mode_word = str(getattr(mode, "value", mode)) if with_mode and mode else ""
     if vendor:
-        parts.append(f"{mode_word} at {vendor}".strip())
+        name = f"{vendor} · {order.broker_label}" if order.broker_label else vendor
+        parts.append(f"{mode_word} at {name}".strip())
     return ", ".join(p for p in parts if p)
 
 

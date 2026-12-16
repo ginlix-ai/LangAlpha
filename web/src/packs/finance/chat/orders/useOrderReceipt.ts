@@ -189,6 +189,8 @@ export function overlayLedgerRow(
   // another surface cached it and this receipt was served without refetching.
   // Nothing on it is worth laying over a final answer, so none of it is.
   if (!isOrderOpen(outcome.status) && isOrderOpen(row.status)) return receipt;
+  // A larger fill invalidates the previous quantity's average and fees.
+  const largerFill = Number(row.filled_qty) > Number(outcome.filled_qty ?? 0);
   return {
     ...receipt,
     outcome: {
@@ -196,8 +198,8 @@ export function overlayLedgerRow(
       status: row.status,
       vendor_order_id: row.vendor_order_id ?? outcome.vendor_order_id ?? null,
       filled_qty: row.filled_qty ?? outcome.filled_qty ?? null,
-      avg_fill_price: row.avg_fill_price ?? outcome.avg_fill_price ?? null,
-      fees: row.fees ?? outcome.fees ?? null,
+      avg_fill_price: row.avg_fill_price ?? (largerFill ? null : outcome.avg_fill_price ?? null),
+      fees: row.fees ?? (largerFill ? null : outcome.fees ?? null),
       action_url: row.action_url ?? outcome.action_url ?? null,
       // The ledger's alone: it clears a lost answer's failure once the vendor
       // lists the order, and the artifact froze that failure before it did.
@@ -245,19 +247,20 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   const receipt = overlayLedgerRow(frozen, row);
   if (!receipt) return null;
 
-  const order = receipt.order ?? null;
+  const current = row?.attempt_id === receipt.attempt_id ? row.order : null;
+  const order = current?.currency && receipt.order
+    ? { ...receipt.order, currency: current.currency }
+    : receipt.order ?? null;
   const shown = { hidden: readValuesHidden(), locale };
   const account = text(receipt.account_ref) ?? text(order?.account_ref);
-  // The instrument is the one part of the order itself that moves: a vendor
-  // addressed by an opaque contract id is all the adapter could name at the
-  // time, and reconciliation reads the vendor's own listing later.
-  const reconciled = row?.attempt_id === receipt.attempt_id ? row.order?.instrument : null;
+  // Reconciliation may learn an opaque contract's name or the trading currency.
+  const reconciled = current?.instrument;
   const instrument = instrumentLabel(reconciled) ? reconciled : order?.instrument;
 
   return {
     attemptId: receipt.attempt_id,
     vendor: receipt.vendor || '',
-    vendorLabel,
+    vendorLabel: [vendorLabel, order?.broker_label].filter(Boolean).join(' · '),
     action: receipt.action ?? order?.action ?? 'place',
     mode: receipt.mode ?? order?.mode ?? null,
     account: account && maskAccountId(account),

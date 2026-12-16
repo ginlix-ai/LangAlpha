@@ -183,7 +183,7 @@ async def test_revocation_uses_the_approval_mode_recorded_at_proposal(
     ledger = OrderAttemptLedger(user_id=user_id)
     parsed = BrokerOrder(vendor="demo", account_ref="a", action="cancel", mode=execution)
     monkeypatch.setattr(ledger, "_parse_request", Mock(return_value=parsed))
-    monkeypatch.setattr(ledger, "_account_mode", AsyncMock(return_value=OrderMode(execution)))
+    monkeypatch.setattr(ledger, "_verified_account", AsyncMock(return_value=(OrderMode(execution), "Example")))
     policy = OrderPolicy(
         action=None if approval_mode else "cancel", mode=approval_mode or execution, approval=False,
     )
@@ -208,3 +208,38 @@ async def test_revocation_uses_the_approval_mode_recorded_at_proposal(
     other = "paper" if refused_by == "live" else "live"
     assert not await refuse_unasked_attempts(user_id, [other], conn=db_conn)
     assert await refuse_unasked_attempts(user_id, [refused_by], conn=db_conn) == [proposal.attempt_id]
+
+
+async def test_larger_submission_fill_cannot_inherit_a_partial_average(user_id, db_conn):
+    from decimal import Decimal
+
+    from src.packs.finance.database.order_attempts import get_attempt
+    from src.packs.finance.database.order_reconciliation import Observation, record_observation
+    from src.server.services.brokerage_orders.models import AttemptStatus
+
+    attempt = await _attempt(db_conn, user_id, swept_ago=None, **_POPULATIONS["open"])
+    await db_conn.execute(
+        """UPDATE order_attempts SET action = 'place',
+           order_json = '{"submission_id": "exact", "qty": "10"}'
+           WHERE attempt_id = %s""",
+        (attempt,),
+    )
+    await record_observation(
+        attempt, AttemptStatus.WORKING,
+        Observation(
+            status=AttemptStatus.PARTIALLY_FILLED, filled_qty=Decimal(3),
+            avg_fill_price=Decimal("27.50"), price_currency="USD",
+            fees={"amount": "1.50", "currency": "HKD"},
+        ),
+    )
+    partial = await get_attempt(attempt)
+    assert partial["order_json"]["currency"] == "USD"
+    assert partial["fees"]["currency"] == "HKD" and partial["avg_fill_price"]
+    await record_observation(
+        attempt, AttemptStatus.PARTIALLY_FILLED,
+        Observation(status=AttemptStatus.FILLED, filled_qty=Decimal(10)),
+    )
+    final = await get_attempt(attempt)
+    assert str(final["filled_qty"]) == "10"
+    assert final["avg_fill_price"] is None and final["fees"] is None
+    assert final["order_json"]["submission_id"] == "exact"

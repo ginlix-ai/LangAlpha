@@ -74,11 +74,32 @@ def _order_fires_sql(w: str, a: str) -> str:
     """An order wakeup is due on any fill past what had filled when it was
     set, or on any end. Measured against the stored baseline rather than the
     row's previous value, so the write that moved the order needs no
-    before-image and a later read of the same state fires nothing."""
+    before-image and a later read of the same state fires nothing. Continued
+    watches freeze each fill in its job so a parked turn cannot hold up a
+    later fill or its push."""
     return (
-        f"(COALESCE({a}.filled_qty, 0) > COALESCE({w}.baseline_filled_qty, 0)"
+        f"("
+        f"COALESCE({a}.filled_qty, 0) > COALESCE({w}.baseline_filled_qty, 0)"
         f" OR {a}.status IN ({_ORDER_ENDS}))"
     )
+
+
+# The attempt already records whether a placement can be followed by its
+# exact submission. Ordinary orders and watch-only attempts stay one-shot.
+_FOLLOW_SUBMISSION = "(a.action = 'place' AND NULLIF(a.order_json->>'submission_id', '') IS NOT NULL)"
+
+
+# Lock screens get the event, never a symbol, account, amount or vendor text.
+_PUSH_BODY = {
+    "filled": "Order filled",
+    "partial": "Order partially filled",
+    "partial_cancelled": "Order partially filled, remainder cancelled",
+    "cancelled": "Order cancelled",
+    "rejected": "Order rejected",
+    "failed": "Order failed",
+    "expired": "Order expired",
+    "partial_expired": "Order partially filled, remainder expired",
+}
 
 
 async def fire_order_wakeups(
@@ -108,7 +129,11 @@ async def fire_order_wakeups(
                 await cur.execute(
                     f"""
                     UPDATE wakeups w
-                    SET status = 'fired', fires_done = 1, last_fired_seq = 1,
+                    SET status = CASE WHEN {_FOLLOW_SUBMISSION} AND a.status NOT IN ({_ORDER_ENDS})
+                                          THEN 'armed' ELSE 'fired' END,
+                        vendor_order_id = COALESCE(a.vendor_order_id, w.vendor_order_id),
+                        baseline_filled_qty = GREATEST(w.baseline_filled_qty, a.filled_qty),
+                        fires_done = w.fires_done + 1, last_fired_seq = w.last_fired_seq + 1,
                         last_fired_at = NOW(),
                         order_outcome = jsonb_build_object(
                             'outcome', CASE
@@ -150,12 +175,18 @@ async def fire_order_wakeups(
                       AND a.attempt_id = w.attempt_id
                       AND w.status = 'armed'
                       AND {_order_fires_sql("w", "a")}
-                    RETURNING {cols("w")}
+                    RETURNING {cols("w")},
+                              CASE WHEN {_FOLLOW_SUBMISSION} THEN a.conversation_response_id END AS push_run_id,
+                              a.workspace_id AS push_workspace_id, a.mode AS execution_mode
                     """,
                     {"attempts": attempt_ids},
                 )
                 rows = await cur.fetchall()
-                await enqueue_notices(conn, [(r, "fire", 1) for r in rows])
+                for row in rows:
+                    body = _PUSH_BODY.get(row["order_outcome"]["outcome"])
+                    if body and row["push_run_id"]:
+                        row["push_body"] = "Paper " + body.lower() if row["execution_mode"] == "paper" else body
+                await enqueue_notices(conn, [(r, "fire", r["last_fired_seq"]) for r in rows])
                 return [normalize(r) for r in rows]
 
 

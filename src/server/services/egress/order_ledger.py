@@ -8,6 +8,7 @@ binding and carries nothing but the ids that scope its writes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from typing import Any, Mapping
@@ -54,6 +55,7 @@ from src.server.services.brokerage_orders import (
     argument_problem,
     pre_vendor_outcome,
 )
+from src.server.services.brokerage_orders.base import SubmissionStatus
 from src.server.services.egress.execution_token import (
     ExecutionTokenError,
     mint_execution_token,
@@ -138,9 +140,10 @@ class OrderAttemptLedger:
                 action = parsed.action
                 if not problem:
                     try:
-                        mode = await self._account_mode(
+                        mode, broker_label = await self._verified_account(
                             vendor, stamp.get("server"), parsed.account_ref
                         )
+                        parsed = parsed.model_copy(update={"broker_label": broker_label})
                     except Exception:
                         logger.warning("[ORDERS] account mode unavailable for %s", vendor)
                         problem = "Could not verify the selected account's trading mode"
@@ -202,9 +205,9 @@ class OrderAttemptLedger:
             summary=order_summary(attempt),
         )
 
-    async def _account_mode(
+    async def _verified_account(
         self, vendor: str, server: str | None, account_ref: str
-    ) -> OrderMode:
+    ) -> tuple[OrderMode, str | None]:
         from src.server.services.orders.status_read import Unreachable, status_reader
 
         if not server:
@@ -212,10 +215,10 @@ class OrderAttemptLedger:
         reader = await status_reader(self._user_id, server, reader="approval")
         if isinstance(reader, Unreachable) or reader.vendor != vendor:
             raise ValueError("Account connection unavailable")
-        mode = await reader.adapter.account_mode(account_ref, reader.read_body)
+        mode, broker_label = await reader.adapter.resolve_account(account_ref, reader.read_body)
         if mode not in (OrderMode.PAPER, OrderMode.LIVE):
             raise ValueError("Unsupported execution mode")
-        return OrderMode(mode)
+        return OrderMode(mode), broker_label
 
     async def _parent_of(
         self, vendor: str, parsed: BrokerOrder | None, action: Any
@@ -372,6 +375,8 @@ class OrderAttemptLedger:
                 outcome = outcome.model_copy(
                     update={"status": AttemptStatus.UNKNOWN}
                 )
+            if outcome.status == AttemptStatus.FILLED and outcome.vendor_order_id:
+                outcome = await self._immediate_fill(row, outcome)
             sha256, _, _ = fingerprint_result(result.content)
             settled = await complete_attempt(attempt_id, outcome, sha256)
             if settled is None:
@@ -398,6 +403,30 @@ class OrderAttemptLedger:
             # wakeups the way a schedule_wakeup result makes it.
             receipt[ORDER_WAKEUP_KEY] = {"short_id": wakeup.get("short_id")}
         return Settled(receipt, note)
+
+    async def _immediate_fill(self, row: Mapping[str, Any], outcome: OrderOutcome) -> OrderOutcome:
+        """Terminal replies will never enter the reconciliation sweep."""
+        from src.server.services.orders.status_read import Unreachable, status_reader
+
+        data = row.get("order_json") or {}
+        if not data.get("submission_id") or not row.get("server"):
+            return outcome
+        try:
+            async with asyncio.timeout(5):
+                order = BrokerOrder.from_json(data)
+                reader = await status_reader(self._user_id, row["server"], reader="reconcile")
+                if isinstance(reader, Unreachable) or reader.vendor != row.get("vendor"):
+                    return outcome
+                query = reader.adapter.status_query(order, vendor_order_id=outcome.vendor_order_id)
+                if query is None:
+                    return outcome
+                submission = SubmissionStatus(order.account_ref, order.submission_id, outcome)
+                enriched = await reader.adapter.enrich_submission(query, submission, reader.read_body)
+                if enriched.status == outcome.status and enriched.vendor_order_id == outcome.vendor_order_id:
+                    return enriched
+        except Exception:
+            logger.warning("[ORDERS] immediate fill details unavailable", exc_info=True)
+        return outcome
 
     async def _placed(
         self, settled: Mapping[str, Any]

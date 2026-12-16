@@ -276,3 +276,20 @@ async def test_a_coin_fill_keeps_its_price_precision(arm):
         )
     )
     assert "at an average $0.00000464" in note
+
+
+@pytest.mark.asyncio
+async def test_exact_submission_arms_before_an_order_id_exists(arm, monkeypatch):
+    from unittest.mock import Mock
+
+    attempt = _attempt(vendor_order_id=None)
+    attempt["order_json"]["submission_id"] = "submission-01"
+    adapter = Mock()
+    monkeypatch.setattr(order_wakeups, "adapter_for", lambda _: adapter)
+    note, watch = await _note(attempt)
+    assert "awaiting a brokerage order ID" in note and watch
+    [spec] = arm[0][2]
+    assert spec.vendor_order_id is None and spec.attempt_id == attempt["attempt_id"]
+    assert adapter.status_query.call_args.args[0].submission_id == "submission-01"
+    adapter.status_query.return_value = None
+    assert (await _note(attempt))[1] is None

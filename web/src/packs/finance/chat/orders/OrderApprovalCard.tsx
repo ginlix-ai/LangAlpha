@@ -130,7 +130,7 @@ export function OrderApprovalCard({
           vendor={order.vendor || data.server || ''}
           action={order.action}
           mode={order.mode}
-          vendorLabel={vendorLabel}
+          vendorLabel={[vendorLabel, order.broker_label].filter(Boolean).join(' · ')}
           account={order.account_ref ? maskAccountId(order.account_ref) : null}
           pill={pill}
           ticket={orderTicket(order, { hidden: false, locale })}

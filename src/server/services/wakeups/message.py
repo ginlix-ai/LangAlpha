@@ -115,7 +115,7 @@ def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
     its handler."""
     kind = row.get("kind")
     timed = kind in ("at", "cron")
-    total = len(row.get("schedule") or []) if timed else 1
+    total = len(row.get("schedule") or []) if timed else max(1, seq)
     # The slots consumed after this fire while it waited to reach the agent,
     # all skipped but a series' last, which fires behind it and carries none.
     skipped = 0
@@ -141,7 +141,7 @@ def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
         notice=notice,
         seq=seq,
         total=total,
-        last=(seq >= total) if timed else notice == "fire",
+        last=(seq >= total) if timed else notice == "fire" and row.get("status") != "armed",
         skipped=skipped,
         fired_at=_fired_at(row, notice, seq),
         timezone=zone,

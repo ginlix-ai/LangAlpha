@@ -122,10 +122,15 @@ def follow_spec(
         raise Unfollowable("staged", vendor)
     adapter = adapter_for(vendor)
     query = None
-    if adapter is not None and attempt.get("vendor_order_id"):
+    order = _order_of(attempt)
+    order_id = attempt.get("vendor_order_id")
+    # An exact submission lookup can follow a placement before it has an ID.
+    # Never arm on a fuzzy candidate from a list of open orders.
+    exact = bool(order and order.submission_id and attempt.get("action") == OrderAction.PLACE)
+    if adapter is not None and (order_id or exact):
         try:
             query = adapter.status_query(
-                _order_of(attempt),
+                order,
                 vendor_order_id=attempt.get("vendor_order_id"),
                 route=attempt.get("route") or {},
             )
@@ -141,7 +146,7 @@ def follow_spec(
         # Its lapse reads on the clock the order trades on.
         timezone=(view.timezone if view else None) or timezone,
         attempt_id=str(attempt["attempt_id"]),
-        vendor_order_id=str(attempt.get("vendor_order_id")),
+        vendor_order_id=str(order_id) if order_id else None,
         baseline_filled_qty=baseline_filled(attempt),
         expires_at=now + HORIZON,
     )

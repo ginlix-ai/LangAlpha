@@ -144,8 +144,10 @@ async def execute_push(job: Dict[str, Any]) -> None:
 
     # The devices are sent to at once. A database error on one counts as a
     # miss to retry, so the devices already reached are still recorded.
+    # A later turn summary must not replace an execution alert on the lock screen.
+    collapse_id = payload.get("wakeup_id") or thread_id
     outcomes = await asyncio.gather(
-        *(_deliver(client, d, aps_payload, thread_id, deadline) for d in targets),
+        *(_deliver(client, d, aps_payload, collapse_id, deadline) for d in targets),
         return_exceptions=True,
     )
     sent = [

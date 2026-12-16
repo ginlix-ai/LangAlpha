@@ -340,6 +340,7 @@
       "orderConfirmed": "{{order}} confirmed at the broker",
       "orderExpired": "{{order}} expired",
       "orderFailed": "{{order}} failed",
+      "orderFilledWithoutPrice": "{{order}} filled",
       "orderFilled": "{{order}} filled at {{price}}",
       "orderHandedOff": "{{order}} left the broker's instruction list",
       "orderPartial": "{{order}}: {{filled}} of {{qty}} filled",

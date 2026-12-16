@@ -103,6 +103,7 @@ class OrderNotice:
     avg_fill: str
     #: Placed elsewhere and only watched here, so not worded as the agent's own.
     watched: bool = False
+    continuing: bool = False
     #: The brokerage, when its own edits read back as a cancel. Not sent.
     edits_by_replace_at: Optional[str] = None
     #: The clock the order trades on, which a row with no zone reads on. Not sent.
@@ -156,6 +157,7 @@ def order_notice(row: Mapping[str, Any], notice: str) -> OrderNotice:
         reason=quoted_line(reason, _REASON_CHARS) or None if isinstance(reason, str) else None,
         avg_fill=order_price(view.order if view else None, avg_fill_price),
         watched=attempt.get("action") == OrderAction.WATCH,
+        continuing=row.get("status") == "armed" and outcome.get("outcome") == "partial",
         edits_by_replace_at=(
             adapter.vendor if adapter is not None and adapter.edits_by_replace else None
         ),
@@ -216,9 +218,14 @@ def order_line(notice: WakeNotice, prefetched: Any, user_tz: str) -> str:
     qty = order.filled_qty if order.outcome == "filled" and order.filled_qty else order.qty
     key = _OUTCOME_LINE.get(order.outcome or "", "order_filled")
     line = (WATCHED_WAKE_LINES.get(key) if order.watched else None) or _templates()[key]
+    if order.continuing and order.outcome == "partial":
+        line = ("Your order partly filled: {order} (order {order_id}), {filled} of {qty} at an average {avg} so far. "
+                "The same wakeup follows the rest.")
+    if order.avg_fill_price is None:
+        line = line.replace(" at an average {avg}", "")
     text = line.format(
         order=order.summary or f"order {order.vendor_order_id}",
-        order_id=order.vendor_order_id,
+        order_id=order.vendor_order_id or "ID unavailable",
         qty=plain(qty) if qty is not None else "?",
         filled=plain(order.filled_qty) if order.filled_qty is not None else "?",
         avg=order.avg_fill,

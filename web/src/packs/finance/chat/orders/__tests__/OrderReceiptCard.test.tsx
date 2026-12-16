@@ -779,6 +779,22 @@ describe('overlayLedgerRow', () => {
     outcome: { status: 'submitted', vendor_order_id: '900101' },
   };
 
+  it('drops the partial average and fees when a larger fill omits them', () => {
+    const merged = overlayLedgerRow(
+      {
+        ...receipt,
+        outcome: {
+          status: 'partially_filled',
+          filled_qty: '2',
+          avg_fill_price: '25',
+          fees: { amount: '0.99', currency: 'USD' },
+        },
+      },
+      ledgerRow({ status: 'filled', filled_qty: '5' }),
+    );
+    expect(merged?.outcome).toMatchObject({ filled_qty: '5', avg_fill_price: null, fees: null });
+  });
+
   it('is the artifact until a row arrives', () => {
     expect(overlayLedgerRow(receipt, undefined)).toBe(receipt);
     expect(overlayLedgerRow(null, ledgerRow())).toBeNull();

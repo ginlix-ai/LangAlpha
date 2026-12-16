@@ -121,7 +121,7 @@ async def test_the_cap_leaves_out_the_specs_past_it(thread):
 async def test_a_series_fires_once_while_unread_and_its_last_slot_always_arrives(
     thread, db_conn
 ):
-    from src.server.database.wakeups.fire import fire_due_slots
+    from src.server.database.wakeups.fire import fire_due_slots, mark_delivered
 
     row = await _cron(thread, 4)
 
@@ -144,6 +144,9 @@ async def test_a_series_fires_once_while_unread_and_its_last_slot_always_arrives
     assert final["next_fire_at"] is None
     # Two notices, not four.
     assert [p["seq"] for p in await _notices(db_conn, row["wakeup_id"])] == [1, 4]
+    for seq in (1, 4):
+        assert await mark_delivered(row["wakeup_id"], "fire", seq, None)
+    assert (await _row(db_conn, row["wakeup_id"]))["delivered_seq"] == 4
 
 
 async def test_a_slot_is_not_consumed_twice(thread):
@@ -557,6 +560,167 @@ async def _watch(thread, attempt_id: str, baseline: float):
     )
 
 
+async def test_submission_watch_follows_partial_fills_to_completion(thread, db_conn, monkeypatch):
+    from src.config import env
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
+    from src.server.database.wakeups.contract import event_row
+    from src.server.services.wakeups.message import notice_payload
+
+    monkeypatch.setattr(env, "APNS_ENABLED", True)
+    attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = NULL, conversation_response_id = %s, "
+        "action = 'place', order_json = order_json || jsonb_build_object('submission_id', 'exact') "
+        "WHERE attempt_id = %s", (uuid.uuid4(), attempt),
+    )
+    watch = await _arm(
+        thread, kind="order", attempt_id=attempt,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = 'late', status = 'partially_filled', "
+        "filled_qty = 2 WHERE attempt_id = %s", (attempt,),
+    )
+    [partial] = await fire_order_wakeups([attempt])
+    assert partial["status"] == "armed" and partial["vendor_order_id"] == "late"
+    assert partial["baseline_filled_qty"] == 2
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET status = 'filled', filled_qty = 100 WHERE attempt_id = %s",
+        (attempt,),
+    )
+    # Even a parked partial must not block a terminal alert.
+    [final] = await fire_order_wakeups(None)
+    assert final["status"] == "fired" and final["last_fired_seq"] == 2
+    assert final["order_outcome"]["outcome"] == "filled"
+    assert not await fire_order_wakeups(None)
+    notices = await _notices(db_conn, watch["wakeup_id"])
+    assert sorted(r["seq"] for r in notices) == [1, 1, 2, 2]
+    first = next(r for r in notices if r["seq"] == 1 and "wake_body" not in r)
+    delivered = notice_payload(event_row(final, first), "fire", 1)
+    assert delivered.detail.filled_qty == 2 and not delivered.last
+    assert delivered.detail.continuing
+    assert delivered.fired_at == partial["last_fired_at"]
+    assert all("fire_snapshot" not in r for r in notices if "wake_body" in r)
+    assert [r["wake_body"] for r in notices if "wake_body" in r] == [
+        "Order partially filled", "Order filled",
+    ]
+
+
+async def _submission(thread, db_conn, *, order_id="late"):
+    attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
+    await db_conn.execute(
+        "UPDATE order_attempts SET action = 'place', vendor_order_id = %s, "
+        "order_json = order_json || jsonb_build_object('submission_id', 'exact') "
+        "WHERE attempt_id = %s", (order_id, attempt),
+    )
+    watch = await _arm(
+        thread, kind="order", attempt_id=attempt, vendor_order_id=order_id,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    return attempt, watch["wakeup_id"]
+
+
+async def _fill(db_conn, attempt, qty, *, final=False):
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
+
+    await db_conn.execute(
+        "UPDATE order_attempts SET status = %s, filled_qty = %s WHERE attempt_id = %s",
+        ("filled" if final else "partially_filled", qty, attempt),
+    )
+    assert len(await fire_order_wakeups([attempt])) == 1
+
+
+async def _claim_notice(thread):
+    from src.server.database.runs import outbox
+
+    [job] = [
+        r for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
+        if str(r["conversation_thread_id"]) == thread.id and r["hook_type"] == "wakeup"
+    ]
+    return job
+
+
+async def test_inline_delivery_cannot_acknowledge_an_earlier_claimed_fill(thread, db_conn, test_db_uri):
+    from src.packs.migrate import BASE_CHAIN, Postgres
+    from src.server.database.runs.report_holds import list_steerable_report_jobs
+    from src.server.database.wakeups.fire import job_owed, mark_delivered
+    from src.server.services.wakeups.inline import stamp_held_wakeups
+
+    pg = Postgres(test_db_uri.replace("postgresql://", "postgresql+psycopg://", 1))
+
+    attempt, wid = await _submission(thread, db_conn)
+    await _fill(db_conn, attempt, 1)
+    first = await _claim_notice(thread)
+    await _fill(db_conn, attempt, 100, final=True)
+    [later] = await list_steerable_report_jobs(thread.id)
+    assert later["payload"]["seq"] == 2
+    await stamp_held_wakeups([later], str(uuid.uuid4()))
+    assert not await job_owed(str(later["hook_outbox_id"]))
+    [(revision, reason)] = pg.refusals(BASE_CHAIN, ["176"])
+    assert revision == "176" and "delivery" in reason
+    assert not await mark_delivered(wid, "fire", 2, None)
+    assert await job_owed(str(first["hook_outbox_id"]))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 0
+    assert await mark_delivered(wid, "fire", 1, str(uuid.uuid4()))
+    assert not await job_owed(str(first["hook_outbox_id"]))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 2
+    assert pg.refusals(BASE_CHAIN, ["176"]) == []
+
+
+async def test_a_full_rider_batch_leaves_the_excluded_fill_owed(thread, db_conn):
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.wakeups.fire import job_owed
+    from src.server.database.wakeups.read import list_thread_wakeups
+    from src.server.database.wakeups.riders import gather_wakeup_riders
+    from src.server.services.wakeups.delivery import stamp
+
+    attempt, wid = await _submission(thread, db_conn)
+    for qty in range(1, 22):
+        await _fill(db_conn, attempt, qty)
+    head = await _claim_notice(thread)
+    head_id, attempts = str(head["hook_outbox_id"]), head["attempts"]
+    riders = await gather_wakeup_riders(head_id, attempts=attempts)
+    assert len(riders) == 20
+    excluded = riders[-1]
+    reset = datetime.now(timezone.utc) + timedelta(hours=2)
+    hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
+    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+
+    await _fill(db_conn, attempt, 100, final=True)
+    fresh = await _claim_notice(thread)
+    assert fresh["payload"]["seq"] == 22
+    batch = await gather_wakeup_riders(str(fresh["hook_outbox_id"]), attempts=fresh["attempts"])
+    assert [r["payload"]["seq"] for r in batch] == list(range(1, 21))
+    run = str(uuid.uuid4())
+    for job in [fresh, *batch]:
+        assert await stamp(job, run)
+    assert await job_owed(str(excluded["hook_outbox_id"]))
+    assert not await job_owed(str(fresh["hook_outbox_id"]))
+    [pending] = await list_thread_wakeups(thread.id, ended_since=None)
+    assert pending["delivered_seq"] == 20 and pending["notice_plan_hold"] == hold
+    assert not pending["notice_too_late"]
+    assert await stamp(excluded, str(uuid.uuid4()))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 22
+    assert await list_thread_wakeups(thread.id, ended_since=None) == []
+
+
+async def test_downgrade_refuses_even_a_cancelled_watch_without_an_id(thread, db_conn, test_db_uri):
+    from src.packs.migrate import BASE_CHAIN, Postgres
+
+    pg = Postgres(test_db_uri.replace("postgresql://", "postgresql+psycopg://", 1))
+    _, wid = await _submission(thread, db_conn, order_id=None)
+    await db_conn.execute(
+        "UPDATE wakeups SET status = 'cancelled', cancelled_by = 'user', cancelled_at = NOW() "
+        "WHERE wakeup_id = %s", (wid,),
+    )
+    [(revision, reason)] = pg.refusals(BASE_CHAIN, ["176"])
+    assert revision == "176" and "vendor_order_id" in reason
+    await db_conn.execute("UPDATE wakeups SET vendor_order_id = 'late' WHERE wakeup_id = %s", (wid,))
+    assert pg.refusals(BASE_CHAIN, ["176"]) == []
+
+
 async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, db_conn):
     from src.packs.finance.wakeups.fire import fire_order_wakeups
 
@@ -574,6 +738,7 @@ async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, d
 
     assert str(untouched["wakeup_id"]) not in fired
     assert fired[str(moved["wakeup_id"])]["order_outcome"]["outcome"] == "partial"
+    assert fired[str(moved["wakeup_id"])]["status"] == "fired"
     assert fired[str(ended["wakeup_id"])]["order_outcome"]["outcome"] == "cancelled"
     assert (await _row(db_conn, untouched["wakeup_id"]))["status"] == "armed"
 

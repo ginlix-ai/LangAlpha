@@ -33,6 +33,7 @@ _NOTHING = {
     "141_shared_workspaces.py": ("scalar", False),
     "146_shared_workspace_thread_visibility.py": ("one", (0, 0)),
     "158_kind_shape_checks.py": ("one", (0, 0, 0)),
+    "176_order_wakeups.py": ("one", (False, False)),
 }
 
 _SQL_RAISE = re.compile(r"\bRAISE\b(?!\s+(NOTICE|WARNING|INFO|LOG|DEBUG)\b)", re.IGNORECASE)

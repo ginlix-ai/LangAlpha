@@ -42,6 +42,7 @@ async def wakeup_offer(job: dict) -> SteeredReport | NotOwed | None:
     from src.server.services.wakeups.cancel import end_wakeup
     from src.server.services.wakeups.delivery import notice_of, showing_run, stamp
     from src.server.database.wakeups.read import get_wakeup
+    from src.server.database.wakeups.contract import event_row
     from src.server.services.wakeups.message import render_notice
 
     payload = job.get("payload") or {}
@@ -71,7 +72,7 @@ async def wakeup_offer(job: dict) -> SteeredReport | NotOwed | None:
             )
         return NotOwed(f"{subject} is shown by wake run {run_id}")
     line, notice_payload = await render_notice(
-        row, notice, seq, quote_timeout=_QUOTE_TIMEOUT
+        event_row(row, payload), notice, seq, quote_timeout=_QUOTE_TIMEOUT
     )
     return SteeredReport(
         job_id=job_id, content=line, kind="wakeup", shown={"wakeup": notice_payload}

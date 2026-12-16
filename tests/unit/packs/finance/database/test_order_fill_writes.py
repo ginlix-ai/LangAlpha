@@ -3,7 +3,7 @@
 Both are positional, and the two columns most likely to be swapped hold the same
 type and are almost always both NULL at the moment a placement is answered -- so
 a reordered bind would put a price in a quantity column and stay invisible until
-the first order that actually filled. Nothing else in the suite reaches this SQL.
+the first order that actually filled. The database suite also checks the resulting values.
 
 Reconciliation's write binds the instrument twice: once to decide whether there
 is anything to patch and once to patch with. It also derives its own guard, so
@@ -89,34 +89,37 @@ async def test_the_settling_write_binds_the_fill_and_the_instrument_twice(cursor
             avg_fill_price=Decimal("318.62"),
             fees={"amount": "0.35", "currency": "USD"},
             instrument=INSTRUMENT,
+            price_currency="HKD",
         ),
     )
 
     params = _json_params(cursor)
     assert params[:2] == ["filled", "900001"]
     # route, failure, then the learned facts, then completed / id / guard. The
-    # quantity is bound three times: the floor it may not fall below, then the
-    # gate ahead of the average and of the fees, both measured with it.
-    assert params[4:11] == [
+    # quantity is bound five times: the floor it may not fall below, then the
+    # two comparisons for the average and the fees, both measured with it.
+    assert params[4:-6] == [
         Decimal("10"),
         Decimal("10"),
         Decimal("318.62"),
         Decimal("10"),
+        Decimal("10"),
         {"amount": "0.35", "currency": "USD"},
-        INSTRUMENT,
-        INSTRUMENT,
+        Decimal("10"),
+        {"instrument": INSTRUMENT, "currency": "HKD"},
+        {"instrument": INSTRUMENT, "currency": "HKD"},
     ]
     # Terminal, so the same statement dates the attempt, and the guard is the
     # set the write derived rather than one a caller chose.
-    assert params[11] is True
+    assert params[-6] is True
     # The vendor named the order, so a listing that once lacked it is cleared.
-    assert params[12] is False
-    assert params[13] == ATTEMPT
-    assert set(params[14]) == {
+    assert params[-5] is False
+    assert params[-4] == ATTEMPT
+    assert set(params[-3]) == {
         "submitting", "unknown", "submitted", "pending_confirm",
         "working", "partially_filled",
     }
-    assert "jsonb_set" in cursor.sql
+    assert "|| %s::jsonb" in cursor.sql
 
 
 @pytest.mark.asyncio
@@ -128,8 +131,8 @@ async def test_a_read_naming_the_same_state_only_enriches_and_never_completes(cu
     )
 
     params = _json_params(cursor)
-    assert params[4:11] == [
-        Decimal("7"), Decimal("7"), None, Decimal("7"), None, None, None
+    assert params[4:-6] == [
+        Decimal("7"), Decimal("7"), None, Decimal("7"), Decimal("7"), None, Decimal("7"), None, None
     ]
     # GREATEST, so a vendor snapshot older than the row cannot walk a recorded
     # fill backwards, and a NULL still leaves the column alone. The average and
@@ -140,10 +143,10 @@ async def test_a_read_naming_the_same_state_only_enriches_and_never_completes(cu
     assert "WHEN %s < filled_qty THEN fees" in cursor.sql
     # Not terminal, so nothing dates the attempt, and the guard is the state
     # the pass read: the row may only be enriched where it still stands.
-    assert params[11] is False
-    assert params[12] is False
-    assert params[13] == ATTEMPT
-    assert params[14] == ["partially_filled"]
+    assert params[-6] is False
+    assert params[-5] is False
+    assert params[-4] == ATTEMPT
+    assert params[-3] == ["partially_filled"]
 
 
 @pytest.mark.asyncio
@@ -181,10 +184,10 @@ async def test_an_absence_may_only_settle_the_row_it_was_read_from(cursor):
     params = _json_params(cursor)
     # One state, the observed one. Without the narrowing this arrives as the
     # whole of ``forward_from(failed)``, which carries submitted and working.
-    assert params[14] == ["submitting"]
+    assert params[-3] == ["submitting"]
     assert "WHERE attempt_id = %s AND status = ANY(%s)" in cursor.sql
     # And it keeps the stamp dating the first listing that lacked the order.
-    assert params[12] is True
+    assert params[-5] is True
     assert "unlisted_at = CASE WHEN %s THEN unlisted_at END" in cursor.sql
 
 
@@ -206,8 +209,8 @@ async def test_an_end_on_two_lists_holds_to_the_stamp_it_was_read_with(cursor):
 
     params = _json_params(cursor)
     assert "AND (%s::timestamptz IS NULL OR unlisted_at = %s)" in cursor.sql
-    assert params[14] == ["submitted"]
-    assert params[15] == params[16] == stamp
+    assert params[-3] == ["submitted"]
+    assert params[-2] == params[-1] == stamp
 
 
 @pytest.mark.asyncio
@@ -219,9 +222,9 @@ async def test_a_vendors_own_answer_still_overtakes_every_open_state(cursor):
 
     # A row that moved to working while the read was in flight is still settled
     # by it, because the vendor said so rather than failed to mention it.
-    assert "working" in _json_params(cursor)[14]
+    assert "working" in _json_params(cursor)[-3]
     # And no stamp to hold it to.
-    assert _json_params(cursor)[15] is None
+    assert _json_params(cursor)[-2] is None
 
 
 @pytest.mark.parametrize("cursor", ["order_attempts"], indirect=True)
@@ -234,6 +237,7 @@ async def test_the_completing_write_binds_the_fill_the_vendor_answered(cursor):
             vendor_order_id="900001",
             filled_qty=Decimal("10"),
             avg_fill_price=Decimal("318.62"),
+            price_currency="HKD",
             fees=Money(amount=Decimal("0.35"), currency="USD"),
         ),
         "cafe",
@@ -242,10 +246,11 @@ async def test_the_completing_write_binds_the_fill_the_vendor_answered(cursor):
     params = _json_params(cursor)
     assert params[:2] == ["filled", "900001"]
     # route, action_url, then the fill, then the result hash.
-    assert params[4:8] == [
+    assert params[4:10] == [
         Decimal("10"),
         Decimal("318.62"),
         {"amount": "0.35", "currency": "USD"},
+        "HKD", "HKD",
         "cafe",
     ]
     assert params[-1] == ATTEMPT

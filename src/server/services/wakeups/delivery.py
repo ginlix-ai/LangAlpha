@@ -206,6 +206,7 @@ async def render_wake(
     """The ``<wakeup>`` block for ``jobs``' notices, oldest first, and their
     WakeNotices; a notice whose wakeup is gone is left out."""
     from src.server.database.wakeups.read import get_wakeup
+    from src.server.database.wakeups.contract import event_row
     from src.server.services.wakeups.message import render_notice, user_timezone
     from src.tools.wakeups.wording import render_wake_block
 
@@ -224,7 +225,9 @@ async def render_wake(
         if user_tz is None:
             user_tz = await user_timezone(str(row.get("user_id") or ""))
         held = (job_payload.get("plan_hold") or job_payload.get("plan_waited")) if started_turn else None
-        line, payload = await render_notice(row, notice, seq, user_tz=user_tz, plan_hold=held)
+        line, payload = await render_notice(
+            event_row(row, job_payload), notice, seq, user_tz=user_tz, plan_hold=held
+        )
         lines.append(line)
         notices.append(payload)
     if not lines:

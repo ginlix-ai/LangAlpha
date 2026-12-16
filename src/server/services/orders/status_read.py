@@ -140,6 +140,12 @@ class StatusReader:
         """Every page the vendor offers, up to the bound, and whether that was all."""
         if not is_status_read(self.vendor, query):
             raise NotAStatusRead(query.tool)
+
+        async def read_detail(detail: StatusQuery) -> Any:
+            if not is_status_read(self.vendor, detail):
+                raise NotAStatusRead(detail.tool)
+            return _result_body(await client.call_tool(detail.tool, dict(detail.args)))
+
         orders: list[VendorOrder] = []
         page: StatusQuery | None = query
         for _ in range(MAX_LISTING_PAGES):
@@ -147,7 +153,12 @@ class StatusReader:
             body = _result_body(result)
             result_page = self.adapter.parse_status(page, body)
             if isinstance(result_page, SubmissionStatus):
-                return Listing([], complete=False, submission=result_page)
+                outcome = await self.adapter.enrich_submission(page, result_page, read_detail)
+                if outcome.vendor_order_id != result_page.outcome.vendor_order_id:
+                    raise ValueError("Order details belong to another submission")
+                return Listing([], complete=False, submission=SubmissionStatus(
+                    result_page.account, result_page.submission_id, outcome
+                ))
             orders.extend(result_page)
             try:
                 page = self.adapter.next_page(page, body)

@@ -751,3 +751,20 @@ async def test_the_badge_counts_the_shared_threads_the_user_reaches(db, monkeypa
     assert await notify._badge(SENDER) == 4
     shared_badge.assert_awaited_once_with(SENDER, ["ws-a", "ws-b"], team_ids=("team-a",))
     db["badge"].assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wakeup_push_is_independent_of_turn_completion(db, apns, monkeypatch):
+    row = {"user_id": "u-1", "conversation_thread_id": "thread-1", "status": "fired"}
+    monkeypatch.setattr("src.server.database.wakeups.read.get_wakeup", AsyncMock(return_value=row))
+    monkeypatch.setattr("src.server.services.features.user_feature_enabled_or", AsyncMock(return_value=True))
+    db["list_push_devices"].return_value = [_device(1), _device(2, wakeup=False)]
+    db["get_push_context"].return_value = _context(last_seen_run_seq=6, latest_run_seq=6)
+    job = _payload(status="wakeup", wake_body="Order filled", wakeup_id="wake-1")
+    await _job("push", job)
+    [sent] = apns.sent
+    assert sent["payload"]["aps"]["alert"]["body"] == "Order filled"
+    assert sent["collapse_id"] == "wake-1"
+    row["status"] = "cancelled"
+    await _job("push", job)
+    assert len(apns.sent) == 1
