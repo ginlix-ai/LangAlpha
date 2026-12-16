@@ -5,11 +5,11 @@
  */
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
-import type { ChipContext } from '../chat-input.types';
+import type { ChipContext, ComposerSend } from '../chat-input.types';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
@@ -24,13 +24,13 @@ vi.mock('../use-toast', () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 
-function renderInput(onSend = vi.fn()) {
+function renderInput(onSend = vi.fn(), onSideChat?: (take: () => ComposerSend | null) => void, sendHeld = false) {
   const ref = createRef<ChatInputHandle>();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ChatInput ref={ref} onSend={onSend} />
+        <ChatInput ref={ref} onSend={onSend} onSideChat={onSideChat} sendHeld={sendHeld} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -47,6 +47,71 @@ const RANGE: ChipContext = {
 };
 
 describe('ChatInput — locator context', () => {
+  it('keeps the parent chip out of a bare /btw and the first manual side turn', () => {
+    const side = vi.fn();
+    const { ref, textarea } = renderInput(vi.fn(), (take) => side(take()));
+    act(() => ref.current!.addContext(RANGE));
+    fireEvent.change(textarea, { target: { value: '/btw ' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(side).toHaveBeenCalledWith(expect.objectContaining({ message: '', mentions: [] }));
+    expect(screen.getByText(RANGE.label)).toBeInTheDocument();
+    fireEvent.change(textarea, { target: { value: '/btw Explain' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(side.mock.calls[1][0].message).toContain(RANGE.snippet);
+  });
+
+  it('leaves a side question and its attachment intact until the panel takes them', async () => {
+    const onSend = vi.fn();
+    const open = vi.fn<(take: () => ComposerSend | null) => void>();
+    const { ref, textarea } = renderInput(onSend, open);
+    act(() => ref.current!.addContext(RANGE));
+    fireEvent.change(textarea, { target: { value: '/btw Why?' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(textarea.value).toBe('/btw Why?');
+    expect(screen.getByText(RANGE.label)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(textarea, { target: { value: '/side What changed?' } });
+    expect(open.mock.calls[0][0]()).toBeNull();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    const take = open.mock.calls[1][0];
+    act(() => {
+      const sent = take();
+      expect(sent?.message).toMatch(/^What changed\?/);
+      expect(sent?.message).toContain(RANGE.snippet);
+      expect(take()).toBeNull();
+    });
+    expect(textarea.value).toBe('');
+    await waitFor(() => expect(screen.queryByText(RANGE.label)).not.toBeInTheDocument());
+  });
+
+  it('leaves a new chip and question in place if the draft changed during confirmation', () => {
+    const open = vi.fn<(take: () => ComposerSend | null) => void>();
+    const { ref, textarea } = renderInput(vi.fn(), open);
+    fireEvent.change(textarea, { target: { value: '/btw Why?' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    act(() => ref.current!.addContext(RANGE));
+    expect(open.mock.calls[0][0]()).toBeNull();
+    expect(textarea.value).toBe('/btw Why?');
+    expect(screen.getByText(RANGE.label)).toBeInTheDocument();
+  });
+
+  it('holds the parent send while a side question can still go out', () => {
+    const onSend = vi.fn();
+    const side = vi.fn();
+    const { ref, textarea } = renderInput(onSend, (take) => side(take()), true);
+    const button = screen.getByRole('button', { name: 'Send message' });
+    fireEvent.change(textarea, { target: { value: 'For the parent' } });
+    expect(button).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(ref.current!.send()).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(textarea, { target: { value: '/btw Why?' } });
+    expect(button).toBeEnabled();
+    act(() => { expect(ref.current!.send()).toBe(true); });
+    expect(side).toHaveBeenCalledWith(expect.objectContaining({ message: 'Why?' }));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it('shows the range on the pill', () => {
     const { ref } = renderInput();
     act(() => ref.current!.addContext(RANGE));

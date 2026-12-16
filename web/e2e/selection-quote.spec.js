@@ -3,7 +3,7 @@
  * popover, a token in the draft that typed words go around, and a chip with the
  * quote and reply in the sent message.
  */
-import { configureSSE, getCapturedRequests, mockAPI, resetMockServer, test, expect } from './fixtures.js';
+import { configureSSE, mockAPI, resetMockServer, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
 import { TH, WS, chatViewOverrides, replayNothing } from './helpers/chatScenario.js';
 import fs from 'node:fs';
@@ -11,6 +11,13 @@ import path from 'node:path';
 
 const FIRST = "#662's three Codex threads are fixed and resolved. The fix round is pushed at bfd7de0c, on the current main 29ff9cd5.";
 const SECOND = 'The summary line no longer disappears when the server cannot read the state at the end of a run.';
+
+// Warming the workspace also posts while the composer is active.
+async function sendAndReadBody(page, draft) {
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/threads/${TH}/messages`));
+  await draft.press('Enter');
+  return (await sent).postData();
+}
 
 async function openWithReply(page, lead = '') {
   await mockAPI(page, chatViewOverrides());
@@ -173,12 +180,10 @@ test.describe('quoting a selection', () => {
     await draft.pressSequentially('middle ');
 
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
-    await draft.press('Enter');
+    const sent = await sendAndReadBody(page, draft);
     await expect(tokens).toHaveCount(0);
 
     // The agent gets each quote where it sat, with its reply tagged.
-    const requests = await getCapturedRequests();
-    const sent = JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1));
     expect(sent).toContain('why this order</reply>');
     const order = ['first ', 'three Codex threads', '</quote>', 'why this order</reply>', 'middle ', 'no longer disappears', 'last'].map((word) => sent.indexOf(word));
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -280,11 +285,10 @@ test.describe('quoting a selection', () => {
     await draft.press('ControlOrMeta+z');
     await expect(token).toHaveCount(1);
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
-    await draft.press('Enter');
+    const sent = await sendAndReadBody(page, draft);
     await expect(token).toHaveCount(0);
-    const requests = await getCapturedRequests();
-    expect(JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1))).toContain('no longer disappears');
-    expect(JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1))).toContain('</quote>');
+    expect(sent).toContain('no longer disappears');
+    expect(sent).toContain('</quote>');
   });
 
   test('editing a sent message shows its quote as a token and keeps it', async ({ page }) => {
@@ -312,14 +316,9 @@ test.describe('quoting a selection', () => {
     await expect(page.locator('[data-message-role="user"] .draft-token-quote')).toContainText('Revenue');
     await box.pressSequentially(' exactly');
 
-    await box.press('Enter');
+    const sent = await sendAndReadBody(page, box);
     await expect(box).toHaveCount(0);
-    await expect.poll(async () => {
-      const requests = await getCapturedRequests();
-      return JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1) ?? '');
-    }).toContain('Revenue grew</quote>');
-    const requests = await getCapturedRequests();
-    const sent = JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1));
+    expect(sent).toContain('Revenue grew</quote>');
     expect(sent).toContain('by how much?</reply>');
     expect(sent).toContain('and why exactly');
   });
@@ -474,10 +473,9 @@ test.describe('quoting a selection', () => {
     await page.getByRole('menuitem', { name: 'Add to context' }).click();
     await expect(page.locator('.draft-token-quote')).toHaveCount(1);
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
-    await page.locator('.chat-input-container textarea').press('Enter');
+    const sent = await sendAndReadBody(page, page.locator('.chat-input-container textarea'));
     await expect(page.locator('.draft-token-quote')).toHaveCount(0);
-    const requests = await getCapturedRequests();
-    expect(JSON.stringify(requests.filter((r) => r.method === 'POST').at(-1))).toContain("source=\\\"User's message\\\"");
+    expect(sent).toContain("source=\\\"User's message\\\"");
   });
 
   test('resting on a block offers its whole text, and only on finished reply text', async ({ page }) => {
@@ -647,7 +645,7 @@ test.describe('quoting a selection', () => {
       [`GET /workspaces/${WS}/files`]: { files: ['results/notes.md', 'report.pdf'] },
       'GET /skills': { skills: [
         { name: 'market-watch', description: 'Register tickers and watch them through the session.' },
-        { name: 'dcf', description: 'Build a discounted cash flow model.' },
+        { name: 'dcf', command: 'dcf', description: 'Build a discounted cash flow model.' },
       ] },
     });
     await replayNothing();
@@ -657,9 +655,9 @@ test.describe('quoting a selection', () => {
     await draft.pressSequentially('/');
     const menu = page.locator('.mention-autocomplete');
     await expect(menu).toBeVisible();
-    await menu.locator('.mention-autocomplete-item').first().click();
+    await menu.getByText('/dcf', { exact: true }).click();
     await draft.pressSequentially('compare with @');
-    await menu.locator('.mention-autocomplete-item').first().click();
+    await menu.getByText('report.pdf', { exact: true }).click();
     await expect(page.locator('.draft-token')).toHaveCount(2);
 
     const value = await draft.inputValue();
@@ -667,10 +665,10 @@ test.describe('quoting a selection', () => {
     await expect(page.locator('.draft-token')).toHaveCount(1);
     expect((await draft.inputValue()).length).toBeLessThan(value.length - 1);
     await draft.pressSequentially('@');
-    await menu.locator('.mention-autocomplete-item').first().click();
+    await menu.getByText('report.pdf', { exact: true }).click();
 
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
     await draft.press('Enter');
-    await expect(page.locator('[data-message-role="user"] .draft-token')).toHaveCount(2);
+    await expect(page.locator('[data-message-role="user"] .draft-token')).toHaveText(['/dcf', '@report.pdf']);
   });
 });

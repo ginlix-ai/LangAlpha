@@ -122,6 +122,43 @@ describe("workspaces list", () => {
   });
 });
 
+describe("threads output", () => {
+  const output = threads.find((c) => c.words[1] === "output")!;
+  const path = "/api/v1/threads/t-1/transcript";
+  const read = (a: Api, flags: Record<string, string | number | true>) =>
+    printed(output, a, false, new Args(new Map(Object.entries(flags)), new Map([["id", "t-1"]])));
+
+  it("uses the transcript numbers verbatim and can discover them without reading messages", async () => {
+    const a = api({ [path]: { text: "Turn 2" } });
+    expect(await read(a, { "list-turns": true })).toContain("Turn 2");
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { list_turns: true } });
+    await read(a, { "from-turn": 2, "to-turn": 4, through: "v1" });
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { from_turn: 2, to_turn: 4, through: "v1" } });
+  });
+
+  it("resolves a handle before reading numbered turns", async () => {
+    const handle = "quarterly-results-4821";
+    const a = api({ [`/api/v1/threads/by-handle/${handle}`]: { thread_id: "t-1" }, [path]: { text: "Turn 3" } });
+    const args = new Args(new Map([["from-turn", 3]]), new Map([["id", handle]]));
+    expect(await printed(output, a, false, args)).toContain("Turn 3");
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { from_turn: 3 } });
+  });
+
+  it("rejects invalid and ambiguous ranges before reading", async () => {
+    const a = api({});
+    await expect(read(a, { "from-turn": 0 })).rejects.toThrow();
+    await expect(read(a, { "from-turn": 3, "to-turn": 2 })).rejects.toThrow();
+    await expect(read(a, { "to-turn": 3, turns: 2 })).rejects.toThrow();
+    expect(a.json).not.toHaveBeenCalled();
+  });
+
+  it("keeps recent-answer polling on the original endpoint", async () => {
+    const a = api({ "/api/v1/threads/t-1/output": { text: "latest", status: "completed" } });
+    expect(await read(a, { turns: 2 })).toContain("latest");
+    expect(a.json).toHaveBeenCalledWith("GET", "/api/v1/threads/t-1/output", { query: { turns: 2 } });
+  });
+});
+
 describe("threads cancel", () => {
   const cancel = threads.find((c) => c.words[1] === "cancel")!;
 

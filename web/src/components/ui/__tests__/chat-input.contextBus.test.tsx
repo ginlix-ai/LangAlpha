@@ -4,6 +4,7 @@ import { createRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
+import type { ComposerSend } from '../chat-input.types';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
@@ -44,12 +45,12 @@ const SNAP_B: WidgetContextSnapshot = {
   data: {},
 };
 
-function renderInput(onSend = vi.fn(), refOpts?: { ref?: React.Ref<ChatInputHandle> }) {
+function renderInput(onSend = vi.fn(), refOpts?: { ref?: React.Ref<ChatInputHandle>; onSideChat?: (take: () => ComposerSend | null) => void }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ChatInput ref={refOpts?.ref} onSend={onSend} />
+        <ChatInput {...refOpts} onSend={onSend} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -67,6 +68,21 @@ describe('ChatInput — widget context deck', () => {
 
   it('does not render the deck when no snapshots are attached', () => {
     renderInput();
+    expect(screen.queryByTestId('widget-context-deck')).toBeNull();
+  });
+
+  it('keeps snapshots for bare /btw and takes them for an explicit side question', () => {
+    const sent = vi.fn();
+    renderInput(undefined, { onSideChat: (take) => sent(take()) });
+    act(() => ContextBus.attach(SNAP_A));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '/btw ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent.mock.calls[0][0].modelOptions.widgetSnapshots).toBeUndefined();
+    expect(screen.getByTestId('widget-context-deck')).toHaveTextContent(SNAP_A.label);
+    fireEvent.change(input, { target: { value: '/btw Explain this chart' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent.mock.calls[1][0].modelOptions.widgetSnapshots).toEqual([SNAP_A]);
     expect(screen.queryByTestId('widget-context-deck')).toBeNull();
   });
 

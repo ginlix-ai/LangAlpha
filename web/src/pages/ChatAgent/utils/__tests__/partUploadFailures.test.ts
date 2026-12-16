@@ -22,7 +22,8 @@ vi.mock('@/api/client', async (importOriginal) => {
 });
 
 import { api, ApiError } from '@/api/client';
-import { uploadAttachment } from '../attachmentUpload';
+import { freshenStaged, STAGED_FOR_MS, uploadAttachment } from '../attachmentUpload';
+import { attachmentSendParts } from '../fileUpload';
 import { uploadToWorkspace } from '../workspaceUpload';
 
 const post = api.post as Mock;
@@ -108,6 +109,27 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it.each([30_000, 120_000])('checks retained ids again after a %d ms upload', async (delay) => {
+  serve('attachment', null);
+  const readyAt = Date.now() - STAGED_FOR_MS + 60_000;
+  const { contexts, meta } = attachmentSendParts(['first', 'second'].map((attachmentId) => ({
+    attachmentId, file, type: file.type, readyAt,
+  })));
+  post.mockRejectedValueOnce(answer(507)).mockImplementationOnce(async () => {
+    vi.setSystemTime(Date.now() + delay);
+    return { data: { attachment_id: 'a1', mode: 'direct', part_count: 3, part_size: PART } };
+  });
+  const result = await freshenStaged(contexts, meta);
+  if (delay > 60_000) {
+    expect(result).toBeNull();
+    expect(del.mock.calls[0][0]).toContain('a1');
+  } else {
+    expect(result?.contexts?.map((c) => c.attachment_id)).toEqual(['first', 'a1']);
+    expect(del.mock.calls[0][0]).toContain('second');
+  }
+  expect(del).toHaveBeenCalledTimes(1);
 });
 
 const FAULTS: Record<string, Fault | null> = {

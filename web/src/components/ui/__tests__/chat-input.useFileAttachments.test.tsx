@@ -392,20 +392,43 @@ describe('useFileAttachments', () => {
 });
 
 describe('ChatInput: the send waits for its files', () => {
-  function renderInput() {
+  function renderInput(props: Partial<React.ComponentProps<typeof ChatInput>> = {}) {
     const ref = createRef<ChatInputHandle>();
     const onSend = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
-          <ChatInput ref={ref} onSend={onSend} />
+          <ChatInput ref={ref} onSend={onSend} {...props} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
     const box = screen.getAllByRole('textbox')[0] as HTMLTextAreaElement;
     return { ref, box, onSend };
   }
+
+  it('keeps Stop for a blocked side question and opens bare /btw without the failed file', async () => {
+    const sends = heldRelay();
+    const onStop = vi.fn();
+    const aside = vi.fn();
+    const { ref, box, onSend } = renderInput({ isLoading: true, onStop, onSideChat: (take) => aside(take()) });
+    act(() => ref.current!.addContext({ kind: 'attachment', files: [csv()] }));
+    await flush();
+    fireEvent.change(box, { target: { value: '/btw Why?' } });
+    expect(ref.current!.holdsSend()).toBe(true);
+    await act(async () => { sends[0].reject(new ApiError('Network Error', 'ERR_NETWORK')); });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(aside).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^stop/i }));
+    expect(onStop).toHaveBeenCalledOnce();
+    fireEvent.change(box, { target: { value: '/btw ' } });
+    expect(ref.current!.holdsSend()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /send message/i }));
+    expect(aside).toHaveBeenCalledWith(expect.objectContaining({ message: '', files: [] }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByText('Retry or remove 1 file')).toBeTruthy();
+    expect(ref.current!.holdsSend()).toBe(true);
+  });
 
   it('holds Send and Enter while a file uploads or has failed, and sends its id once ready', async () => {
     const sends = heldRelay();

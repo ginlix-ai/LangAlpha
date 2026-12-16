@@ -5,6 +5,7 @@
  */
 import { vi } from 'vitest';
 
+import { createRequestKeyTracker } from '../../../hooks/utils/requestKey';
 import type { HistoryRuntime } from '../../runtime';
 import type { HistoryInterruptInfo } from '../../types';
 import { createSubagentHistoryStore } from '../../subagents/historyStore';
@@ -48,7 +49,7 @@ export function buildRuntime() {
     renderedInterruptIdsRef: ref(new Set<string>()),
     subagentHistory: createSubagentHistoryStore(),
     recentlySentTrackerRef: ref({ isRecentlySent: () => false }),
-    requestKeyRef: ref({ settle: () => {} }),
+    requestKeyRef: ref(createRequestKeyTracker()),
     offloadBatchRef: ref(null),
   } as unknown as HistoryRuntime;
   return { rt, read: () => messages };

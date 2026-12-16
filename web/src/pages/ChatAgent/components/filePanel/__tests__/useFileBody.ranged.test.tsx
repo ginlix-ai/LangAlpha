@@ -36,6 +36,16 @@ function setup(versions: RangedFile[]) {
 }
 
 describe('useFileBodyCache with a ranged PDF', () => {
+  it('does not reuse a pending read from before a side-chat write', async () => {
+    const { cache, cached, openRanged } = setup([ranged('"v1"'), ranged('"v2"')]);
+    const first = cache.current.fetchBody('big.pdf').catch(() => null);
+    cache.current.invalidate('big.pdf', { cancelPending: true });
+    await cache.current.fetchBody('big.pdf');
+    await first;
+    expect(openRanged).toHaveBeenCalledTimes(2);
+    expect(cached().ranged?.etag).toBe('"v2"');
+  });
+
   it('keeps the body a re-read finds at the same version', async () => {
     const { cache, cached, reread, openRanged } = setup([ranged('"v1"'), ranged('"v1"')]);
     await cache.current.fetchBody('big.pdf');

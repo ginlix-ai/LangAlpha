@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { sameMention } from '../chat-input.helpers';
-import { keepTokensWhole, quoteToken, spellOutQuotes, tokenAround } from '../chat-input.quoteTokens';
+import { mentionPillKeys, refreshSideChat, sameMention } from '../chat-input.helpers';
+import { keepTokensWhole, quoteToken, readGivenBack, spellOutQuotes, tokenAround } from '../chat-input.quoteTokens';
 import type { QuoteMention } from '../chat-input.types';
 
 describe('spellOutQuotes', () => {
@@ -100,6 +100,44 @@ describe('keepTokensWhole', () => {
     const after = `bar${other}`;
     expect(keepTokensWhole(`bar${token}`, after, [token, other], after.length)).toEqual({ text: after, caret: after.length });
   });
+});
+
+it('keeps identical quotes from different side chats independently removable', () => {
+  const chip = {
+    kind: 'chip', source: 'side-chat', parentId: 'parent', sideId: 'a',
+    label: 'Aside', snippet: 'identical', bookmark: 'first', throughTurn: 1, after: null,
+  } as const;
+  const other = { ...chip, sideId: 'b' };
+  const later = { ...chip, after: 'first', bookmark: 'second', throughTurn: 2 };
+  const combined = { ...later, after: null, snippet: 'both' };
+  expect(refreshSideChat([chip, other, later], combined)).toEqual([combined, other]);
+  expect(refreshSideChat([chip, other, later], chip)).toEqual([chip, other, later]);
+  expect(sameMention(chip, other)).toBe(false);
+  const keys = mentionPillKeys([chip, later]);
+  expect(keys[0]).not.toBe(keys[1]);
+  expect(mentionPillKeys([combined])).toEqual([keys[0]]);
+  expect(mentionPillKeys([later])).toEqual([keys[1]]);
+  expect(readGivenBack('', [chip, later], [later]).mentions).toEqual([chip]);
+  expect(readGivenBack('', [later], [combined]).mentions).toEqual([later]);
+  expect(readGivenBack('', [{ ...chip }], [chip]).mentions).toEqual([]);
+});
+
+it('keeps the restored boundaries when a refresh ends inside the next side-chat range', () => {
+  const first = {
+    kind: 'chip', source: 'side-chat', parentId: 'parent', sideId: 'aside',
+    label: 'Turn 1', snippet: 'one', after: null, bookmark: 'a', throughTurn: 1,
+  } as const;
+  const rest = { ...first, label: 'Turns 2–4', snippet: 'two three four', after: 'a', bookmark: 'd', throughTurn: 4 };
+  const capped = { ...first, label: 'Turns 1–3', snippet: 'one two three', bookmark: 'c', throughTurn: 3 };
+  const other = { ...first, sideId: 'other' };
+  const held = [first, other, rest];
+  expect(refreshSideChat(held, capped)).toEqual(held);
+  expect(refreshSideChat([rest, first], capped)).toEqual([rest, first]);
+  expect(refreshSideChat([rest], { ...capped, after: 'a' })).toEqual([rest]);
+  const all = { ...first, label: 'Turns 1–4', snippet: 'one two three four', bookmark: 'd', throughTurn: 4 };
+  expect(refreshSideChat(held, all)).toEqual([all, other]);
+  const reset = { ...capped, reset: true };
+  expect(refreshSideChat(held, reset)).toEqual([reset, other]);
 });
 
 describe('sameMention on a file quote', () => {

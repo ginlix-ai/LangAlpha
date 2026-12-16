@@ -135,6 +135,16 @@ describe('deliveredEntryRow', () => {
 });
 
 describe('foldSteeringDelivery: claiming', () => {
+  it('does not use a keyless delivery to acknowledge a keyed side share of the same text', () => {
+    const prior = waiting('s1', 'margins', { requestKey: 'browser' });
+    const { messages, settledKeys } = foldSteeringDelivery(
+      [...transcript(), prior], [steer('margins')], 0, mint(), (key) => key === 'browser',
+    );
+    expect(settledKeys).toEqual([]);
+    expect(byId(messages, 's1')).toEqual(prior);
+    expect(messages.filter((m) => m.role === 'user' && m.content === 'margins')).toHaveLength(2);
+  });
+
   it('marks the waiting steer delivered where it sits and makes no copy', () => {
     const prev = [...transcript(), waiting('s1', 'also check margins')];
     const { messages, clearedErrors } = fold(prev, [steer('also check margins')]);

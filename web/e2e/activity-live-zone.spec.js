@@ -198,7 +198,7 @@ test.describe('activity live zone', () => {
         { ...sseEvents.toolCallResult('g1', 'data/a.csv:1'), holdUntil: 'landed' },
         { ...sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]), holdUntil: 'second' },
         sseEvents.finishToolCalls(),
-        sseEvents.toolCallResult('w1', 'Fetched'),
+        { ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'second-landed' },
         sseEvents.messageChunk('The margin held.'),
         sseEvents.finishStop(),
         sseEvents.creditUsage(),
@@ -217,6 +217,7 @@ test.describe('activity live zone', () => {
       await expect(mark).toHaveCSS('opacity', '1', { timeout: 3000 });
       await releaseSSE('second');
       await expect(mark).toHaveCSS('opacity', '0');
+      await releaseSSE('second-landed');
       await expect(page.getByText('The margin held.')).toBeVisible({ timeout: 10000 });
       await expect(mark).toHaveCount(0, { timeout: 10000 });
     });

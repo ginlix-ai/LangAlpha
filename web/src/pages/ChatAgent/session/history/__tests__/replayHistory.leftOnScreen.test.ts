@@ -177,8 +177,9 @@ describe('history replay: the steers a dead stream left', () => {
 
   // Turn 1 streamed live past a steer, then its reconnect was refused (or a
   // newer turn took the session), so nothing marked it for the replay.
-  async function reloadWith(steers: ChatMessage[]) {
+  async function reloadWith(steers: ChatMessage[], shareKey?: string) {
     const { rt, read } = buildRuntime();
+    if (shareKey) rt.requestKeyRef.current.take('share', { key: shareKey, sideIds: ['side'] });
     rt.setMessages(() => [
       user('user-1', 'Plan a day in Rome'),
       reply('assistant-1', 'Morning at the Forum.'),
@@ -214,6 +215,11 @@ describe('history replay: the steers a dead stream left', () => {
 
     expect(steersIn(messages, 'Add a museum')).toEqual(['history-steering-user-1-1-0']);
     expect(messages.find((m) => m.id === 'user-2')).toMatchObject({ queueError: 'crafted steer refusal' });
+  });
+
+  it('keeps a keyed side share separate from a keyless replay of the same text', async () => {
+    const messages = await reloadWith([user('pending', 'Add a museum', { steering: true, requestKey: 'browser' })], 'browser');
+    expect(steersIn(messages, 'Add a museum')).toEqual(['history-steering-user-1-1-0', 'pending']);
   });
 
   it('shows a steer still pending when the stream died once, when the replay delivers it', async () => {
