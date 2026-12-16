@@ -21,17 +21,31 @@ Linux release. **Full** is the default. It includes data analysis, document
 and browser libraries. **Minimal** includes Python, uv, ripgrep and the
 packages for basic Python and MCP calls. It omits pandas and Playwright.
 
-Choose **Upgrade to Full and restart** in computer details or under a chat
-reply when Python reports a missing Full package. The change restarts
-LangAlpha for all workspaces once the machine is idle. If work is running,
-wait for it to finish and try again. The failed code is never replayed
-automatically. On the same release, a cached Minimal install only needs the extra
-wheel pack. The previous runtime stays selected until installation succeeds.
-If **Upgrade to Full and restart** fails to install Full, the computer stops
-with Minimal selected. Start it again to use Minimal, or retry the upgrade.
+On a running Minimal computer, open **Python environment**. Releases with
+a package catalog let you expand each group to see missing packages and
+installed versions. Select data analysis, documents, web automation,
+images or financial data and choose **Review installation**. Shared
+dependencies count once. **Select all** chooses Full. You can add more
+groups later. **Repair installation** keeps your selection. Web automation
+adds Python libraries. Install the browser separately in **Installation status**.
+
+**Paths and package sources** shows the current Python binary, virtual
+environment and detected browser. The last install lists verified local
+sources, skipped candidates, downloads and savings compared with a cold
+install. Paths describe where files came from at install time. Older
+installs without a record still show live paths and versions.
+
+Choose **Upgrade to Full and restart** after reviewing all groups or under a chat
+reply when Python reports a missing Full package. On a running computer,
+LangAlpha downloads and verifies Full while you keep using Minimal. A
+failed download leaves Minimal running. After preparation, LangAlpha waits
+up to five minutes for active work to finish, then restarts all workspaces
+on that computer. If it stays busy, retry when the work finishes.
+The failed code is never replayed automatically. On the same release, a
+cached Minimal install only needs the extra wheel pack.
 Changing profiles keeps workspace files. If a known user-added package
 cannot be reinstalled, check access to its package index before retrying.
-If the previous Python runs but cannot list its packages, setup warns and
+If the old Python or its package inventory is unreadable, setup warns and
 continues. Once no computer uses that runtime, look under
 `~/.langalpha/runtime/<id>.unreadable` for its files. Cached downloads stay on disk.
 
@@ -73,8 +87,9 @@ builder's normalized wheel digest. It never activates those environments
 or installs into them. The new runtime has its own isolated environment.
 Rebuilt wheels use uncompressed storage, so reuse can cost extra disk space.
 
-When part of a wheel pack is available, the installer downloads missing
-wheels individually. When nothing matches, it downloads the complete pack.
+When some wheels are available, the installer compares the remaining
+downloads with the complete pack. It uses individual wheels only when
+the savings justify the extra requests.
 The displayed estimates exclude the helper, optional tools, user additions
 and transport overhead.
 
@@ -91,7 +106,8 @@ the deployment supplies the release files. Choose any of these delivery paths.
   runtime over the paired SSH connection if its configured mirror fails.
 - To use a different public mirror, create ~/.langalpha and put its HTTPS
   base URL on one line in ~/.langalpha/mirror. A mirror serves only
-  <sha256>.tar.gz archives and <sha256>.whl files. It receives no pairing credentials.
+  `<sha256>.tar.gz` archives, `<sha256>.bin` browser engines and
+  `<sha256>.whl` files. It receives no pairing credentials.
 - To bring a copy, ask the operator for the helper, tools, Python and Minimal
   archives for the processor and deployment version. Include the extra
   archive for Full. Put them under ~/.langalpha/downloads/ with their
@@ -107,12 +123,42 @@ machine file. New managed shells read these as data and set UV_DEFAULT_INDEX,
 PIP_INDEX_URL and npm_config_registry. Delete the files to revert. No global
 package manager settings change.
 
+### Built-in browser
+
+On a release with browser artifacts, LangAlpha can supply the pinned
+agent-browser engine through the same cache, mirror and SSH connection.
+It also supplies the PyAV video wheel when a supported Python environment
+and a browser are available. Neither download is required to start Python.
+For manual staging, use the `browser` digests from the matching release
+manifest. Keep the original filenames under `~/.langalpha/downloads/`.
+
+Use a Chrome-family browser installed on Linux or a full Chromium build
+in the Playwright cache. A Windows browser outside WSL does not count.
+If none is available, the Browser tab offers an optional download that
+requires access to its upstream host. On WSL, an unusable virtual display
+falls back to headless browsing. LangAlpha retries the display after five
+minutes or when its environment changes.
+
 This does not mirror Git repositories, arbitrary URLs, packages added by users
 or optional Chromium downloads. The baseline uses the machine's browser when
 available. For an additional public dependency, copy a compatible wheel or
 tarball and any needed dependencies locally, or use a trusted package index.
 
 ## Maintenance
+
+In **Settings → Computers**, choose the Linux or WSL computer and select
+**Check installation** under Python environment. A working SSH connection can still
+have a damaged Python environment. The check runs the recorded Python and
+command-line tools, imports key packages, checks the recorded package list
+and verifies managed files. The optional browser check looks for the configured executables.
+It does not open a page.
+
+If the check shows a problem, let active work finish, then select **Repair
+installation → Repair and restart**. This rebuilds the selected profile
+with the same reuse setting and refreshes managed files. It restarts the
+computer for all workspaces. Check again when it reconnects. Repair keeps
+workspace documents. It cannot restore local edits to LangAlpha's own code
+or guarantee recovery of packages added to a broken Python environment.
 
 If a LangAlpha tool fails because its files are missing or damaged, start the
 computer and open **Sandbox Settings → Runtime → Sync Tools & Skills** in the
@@ -140,9 +186,16 @@ normalized wheel identities in the trusted manifest. Allow about 1 GiB
 per architecture for the complete release on the server. The offline smoke
 test runs unprivileged on Ubuntu 22.04. The workflow uploads artifacts to the run only. Dependencies can
 change between builds. Promote the tested bytes and matching manifest together.
-Rebuild older split releases before rollout. Each split manifest must include
-both Full and Minimal recipe hashes, artifact sizes and the Full-only import catalog generated from the resolved
-wheels. A stale recipe or incomplete manifest disables profile selection.
+For offline browser setup, publish both entries under `browser` with the
+runtime files. Older manifests still work for Python and use the original
+upstream browser downloads.
+Each split manifest needs Full and Minimal recipe hashes, artifact sizes and
+the Full-only import catalog. A matching split release without `options`
+continues to offer Full and Minimal. To enable individual groups, generate
+the `options` catalog for each architecture against its exact wheels and
+publish every individual wheel alongside the packs. Keep this catalog
+available while computers have custom selections. Before reverting to an
+older release, upgrade those computers to Full.
 
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,

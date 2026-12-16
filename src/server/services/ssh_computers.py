@@ -278,6 +278,7 @@ def provider_config_for(
     helper: bool = False,
     os: str = "",
     runtime_profile: str = "full",
+    runtime_options: tuple = (),
     reuse_dependencies: bool = False,
 ) -> Dict[str, Any]:
     """What a new ssh computer is built from. The key owner is always the caller.
@@ -298,6 +299,8 @@ def provider_config_for(
     }
     if runtime_profile != "full":
         config["runtime_profile"] = runtime_profile
+        if runtime_options:
+            config["runtime_options"] = list(runtime_options)
     if reuse_dependencies:
         config["reuse_dependencies"] = True
     if os:

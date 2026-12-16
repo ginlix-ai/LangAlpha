@@ -22,10 +22,11 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
     connect_failure,
 )
-from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, SandboxTransientError
 from src.config.product import get_product
+from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection
 from src.server.services.persistence.sync_result import BackupIncomplete
-from src.server.services import activity, browser_settings
+from src.server.services import account, activity, browser_settings
 from src.server.services.activity import Action
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
@@ -369,7 +370,8 @@ def computer_to_response(
         updated_at=computer["updated_at"],
         last_activity_at=computer.get("last_activity_at"),
         stopped_at=computer.get("stopped_at"),
-        config=computer.get("config") if owner else None,
+        config=({k: v for k, v in computer["config"].items() if k != "runtime_upgrade"}
+                if owner and computer.get("config") is not None else None),
         disk=disk_from_row(computer),
         spec_change=spec_change_from_row(computer),
         ssh=ssh_info(computer, tunnels),
@@ -479,7 +481,7 @@ def schedule_computer_start(
     )
 
 
-async def _schedule_claimed_start(computer_id: str) -> str:
+async def _schedule_claimed_start(computer_id: str, *, for_worker: bool = False) -> str:
     """Acknowledge only after the background owner has persisted its start claim."""
     claimed = asyncio.Event()
     task = schedule_computer_start(computer_id, claimed.set)
@@ -497,6 +499,8 @@ async def _schedule_claimed_start(computer_id: str) -> str:
                 except HTTPException:
                     raise
                 except Exception as exc:
+                    if for_worker:
+                        raise
                     raise sandbox_failure_http(exc) from None
             computer = await get_computer(computer_id)
             if computer is None:
@@ -810,20 +814,83 @@ async def set_ssh_runtime(
     return await _counted_response(updated)
 
 
-@router.post("/{computer_id}/ssh/runtime/upgrade", response_model=ComputerActionResponse, status_code=202)
-async def upgrade_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
-    """Only the owner can explicitly restart all workspaces on Full."""
+async def _owned_runtime(computer_id: str, principal: ComputerWritePrincipal) -> dict:
     if not principal.unlimited:
-        raise HTTPException(status_code=403, detail="Change the runtime in the app.")
+        raise HTTPException(status_code=403, detail="Manage the runtime in the app.")
+    computer = await owned_computer(computer_id, principal.user_id)
+    await account.refuse_machine_use(computer["kind"], principal.user_id)
+    info = ssh_info(computer)
+    if not info or not info.runtime_profile:
+        raise HTTPException(status_code=409, detail="A configurable Linux runtime is required.")
+    return computer
+
+
+@router.get("/{computer_id}/ssh/runtime/details", response_model=RuntimeDetails)
+async def ssh_runtime_details(computer_id: str, principal: ComputerWritePrincipal):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("inspect runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().ssh_runtime_details(computer)
+
+
+@router.post("/{computer_id}/ssh/runtime/preview", response_model=RuntimePreview)
+async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal, request: RuntimeSelection):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("preview runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().preview_ssh_runtime(computer, request.selection)
+
+
+@router.post("/{computer_id}/ssh/runtime/check")
+async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> RuntimeHealth:
+    """Check the installation without starting the computer or changing files."""
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("check runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().check_ssh_runtime(computer)
+
+
+@router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)
+async def repair_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("repair runtime", computer_id):
+        start = _RepairStart(computer_id)
+        with _repair_refusals(), computer_cause("repair"):
+            await _computer_manager().repair_ssh_runtime(computer, start=start)
+        return await start.accepted("Runtime repair requested")
+
+
+@router.post("/{computer_id}/ssh/runtime/upgrade", response_model=ComputerActionResponse, status_code=202)
+async def upgrade_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal, request: RuntimeSelection | None = None):
+    """Only the owner can restart all workspaces with extra packages."""
+    computer = await _owned_runtime(computer_id, principal)
     async with _computer_action_errors("upgrade", computer_id):
-        computer = await owned_computer(computer_id, principal.user_id)
         info = ssh_info(computer)
         if not info or info.runtime_profile != "minimal":
             raise HTTPException(status_code=409, detail="Minimal runtime required.")
+        from src.server.database import runtime_upgrade as jobs
+        from .runtime_upgrade import schedule
+
+        options = request.selection if request else ()
+        if options and not set(info.runtime_options) < set(options):
+            raise HTTPException(status_code=409, detail="Refresh the current selection.")
+        if computer["status"] == "running":
+            manager = _computer_manager()
+            async with manager._machine_decision_lock(computer_id) as locked:
+                if not locked:
+                    raise HTTPException(status_code=409, detail="Computer busy.")
+                if not await jobs.enqueue(computer, options):
+                    current = jobs.pending(await get_computer(computer_id) or {})
+                    if not current or set(current["options"]) != set(options):
+                        raise HTTPException(status_code=409, detail="Runtime changed. Refresh and retry.")
+            schedule(computer_id)
+            return ComputerActionResponse(computer_id=computer_id, status="running", message="Preparing runtime")
+        if jobs.pending(computer):
+            raise HTTPException(status_code=409, detail="Runtime upgrade in progress.")
         start = _RepairStart(computer_id)
         with _repair_refusals(), computer_cause("repair"):
-            await _computer_manager().upgrade_ssh_runtime(computer, start=start)
-        return await start.accepted("Full runtime requested")
+            await _computer_manager().upgrade_ssh_runtime(computer, start=start, options=options)
+        return await start.accepted("Runtime upgrade requested")
 
 
 @router.patch("/{computer_id}", response_model=ComputerResponse)

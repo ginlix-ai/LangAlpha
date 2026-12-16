@@ -27,7 +27,7 @@ from harness.core.sandbox.browser_runtime.protocol import (
     NavigateRefusal,
     XvfbInstaller,
 )
-from harness.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import BrowserArtifactProvider, RuntimeState
 from src.server.services import data_token_sweep, toolset
 from src.server.services.preview_base import preview_base
 from src.server.services.preview_capabilities import proxied, publish
@@ -42,6 +42,7 @@ __all__ = [
     "ask_running",
     "ask_runtime",
     "browser_control",
+    "browser_installation",
     "browser_navigate",
     "browser_view",
     "install",
@@ -238,8 +239,36 @@ def _local_url(port: int, token: str) -> str:
 async def install(runtime: Any, internal_src: str, *command: str) -> dict[str, Any] | None:
     """What a machine that sets the browser up itself answers ``install``
     with, or None from one that did not."""
+    if isinstance(runtime, BrowserArtifactProvider):
+        try:
+            needs = await ask_runtime(runtime, internal_src, "install", "requirements", *command, timeout=15)
+            if isinstance(needs, dict) and needs:
+                await runtime.prepare_browser(needs)
+        except Exception:
+            # An older release or unavailable mirror can still use the pinned upstream.
+            logger.warning("[browser] Could not stage browser downloads", exc_info=True)
     answer = await ask_runtime(runtime, internal_src, "install", *command, timeout=_INSTALL_TIMEOUT_S)
     return answer if isinstance(answer, dict) else None
+
+
+InstallationState = Literal["missing", "installing", "ready", "unusable", "unavailable"]
+
+
+async def browser_installation(computer: dict, *, start: bool) -> InstallationState:
+    """Leave the download and its lock on the machine, across requests and workers."""
+    if computer.get("status") != "running" or not computer.get("provider_ref"):
+        return "unavailable"
+    async with data_token_sweep.running_machine(computer) as machine:
+        if machine is None:
+            return "unavailable"
+        runtime, internal_src = machine
+        if start:
+            answer = await install(runtime, internal_src, "chrome")
+            return "installing" if answer and answer.get("done") is True else "unavailable"
+        answer = await ask_runtime(runtime, internal_src, "install", "status", timeout=_STATUS_TIMEOUT_S)
+        if isinstance(answer, dict) and answer.get("state") in ("missing", "installing", "ready", "unusable"):
+            return answer["state"]
+        return "unavailable"
 
 
 def install_soon(sandbox: Any) -> None:

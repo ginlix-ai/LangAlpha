@@ -1168,6 +1168,8 @@ async def update_computer_status(
     if status == "stopped":
         config_clause += """
             , provider_config = CASE
+                WHEN c.kind = 'ssh' AND jsonb_typeof(c.config->'ssh_runtime_before_upgrade') = 'object'
+                THEN (c.provider_config - 'runtime_options') || (c.config->'ssh_runtime_before_upgrade')
                 WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
                 THEN c.provider_config || '{"runtime_profile":"minimal"}'::jsonb
                 ELSE c.provider_config END"""
@@ -1705,8 +1707,9 @@ async def update_ssh_runtime(
     """Serialize with starts and reconnects. Keep any unrelated repair warning."""
     upgrading = (
         decision_locked
-        and choice.get("runtime_profile") == "full"
         and expected.get("runtime_profile") == "minimal"
+        and (choice.get("runtime_profile") == "full" or
+             bool(set(choice.get("runtime_options", ())) - set(expected.get("runtime_options", ()))))
     )
     async with get_db_connection() as conn, conn.transaction():
         async with _computer_cursor(conn) as cur:
@@ -1722,16 +1725,22 @@ async def update_ssh_runtime(
                 UPDATE computers
                 SET provider_config = provider_config || %s::jsonb,
                     config = CASE WHEN %s THEN jsonb_set(
-                        COALESCE(config, '{{}}'::jsonb), '{{ssh_runtime_before_upgrade}}',
-                        provider_config->'runtime_profile')
+                        CASE WHEN config #>> '{{runtime_upgrade,phase}}' = 'switching'
+                             THEN jsonb_set(config, '{{runtime_upgrade,phase}}', '"restarting"')
+                             ELSE COALESCE(config, '{{}}'::jsonb) END, '{{ssh_runtime_before_upgrade}}',
+                        jsonb_strip_nulls(jsonb_build_object('runtime_profile', provider_config->'runtime_profile',
+                                                            'runtime_options', provider_config->'runtime_options')))
+                        WHEN config #>> '{{runtime_upgrade,phase}}' = 'failed'
+                        THEN config - 'ssh_runtime_before_upgrade' - 'runtime_upgrade'
                         ELSE config - 'ssh_runtime_before_upgrade' END,
                     updated_at = NOW()
                 WHERE computer_id = %s AND user_id = %s AND kind = 'ssh'
                   AND status = 'stopped' AND provider_config = %s::jsonb
+                  AND (%s OR coalesce(config #>> '{{runtime_upgrade,phase}}','failed') = 'failed')
                   AND {FENCE_NOT_DELETED}
                 RETURNING {_COMPUTER_COLS}
                 """,
-                (Json(choice), upgrading, computer_id, user_id, Json(expected)),
+                (Json(choice), upgrading, computer_id, user_id, Json(expected), decision_locked),
             )
             return await cur.fetchone()
 

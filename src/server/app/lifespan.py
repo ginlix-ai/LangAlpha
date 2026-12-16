@@ -972,7 +972,14 @@ async def _lifespan(
 
     settle = asyncio.create_task(heap_settle.run(), name="heap-settle")
 
-    yield  # Server is running
+    from .runtime_upgrade import scan
+
+    upgrades = asyncio.create_task(scan(), name="ssh-runtime-upgrades")
+    try:
+        yield  # Server is running
+    finally:
+        upgrades.cancel()
+        await asyncio.gather(upgrades, return_exceptions=True)
 
     # Shutdown
     logger.info("Application shutdown started...")

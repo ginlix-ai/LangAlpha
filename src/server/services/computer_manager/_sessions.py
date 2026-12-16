@@ -565,8 +565,12 @@ class SessionCacheMixin:
         built = getattr(getattr(config, "sandbox", None), "ssh", None)
         if built is None or not hasattr(type(built), "model_fields"):
             return None
-        for key, value in (target.provider_config or {}).items():
-            if (getattr(built, key, None) or None) != (value or None):
+        # Compare JSON to JSON. SSHConfig holds options as a tuple, while
+        # the durable binding stores a list or omits an empty selection.
+        expected = target.provider_config or {}
+        actual = built.model_dump(mode="json", include=set(expected) | {"runtime_options"})
+        for key in expected.keys() | {"runtime_options"}:
+            if (actual.get(key) or None) != (expected.get(key) or None):
                 return f"machine target moved ({key})"
         return None
 
