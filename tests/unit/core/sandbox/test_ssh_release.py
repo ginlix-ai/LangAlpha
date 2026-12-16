@@ -165,6 +165,8 @@ def test_profiles_share_packs_and_require_opt_in(tmp_path, monkeypatch):
         )
         == 4
     )
+    with pytest.raises(ValueError, match="Unsupported"):
+        release.plan(RuntimeChoice("minimal", False, ("images",)), system_python=True)
     data["wheels"]["minimal"]["../bad.whl"] = "e" * 64
     manifest.write_text(json.dumps(data))
     with pytest.raises(ValueError):
@@ -178,7 +180,7 @@ async def test_stage_only_the_missing_wheels_and_leave_originals_alone(tmp_path)
         digest = hashlib.sha256(content).hexdigest()
         return Artifact(digest, tmp_path / f"{digest}.{ext}", "", len(content))
 
-    pack = artifact(b"pack", "tar.gz")
+    pack = artifact(b"archive of both wheels", "tar.gz")
     good = artifact(b"good", "whl")
     bad = artifact(b"expected", "whl")
     folder = tmp_path / ".langalpha/wheels"
@@ -454,3 +456,225 @@ touch "$R/published"
     )
     assert result.returncode != 0
     assert not (tmp_path / "published").exists()
+
+
+def test_a_stamp_needs_a_working_environment_and_cannot_override_repair(tmp_path):
+    computer = tmp_path / bootstrap.COMPUTERS / "computer"
+    computer.mkdir(parents=True)
+    root = tmp_path / bootstrap.RUNTIMES / "abcdefgh"
+    (root / "bin").mkdir(parents=True)
+    for tool in ("uv", "rg"):
+        (root / "bin" / tool).symlink_to("/usr/bin/true")
+    python = root / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    groups = bootstrap.MINIMAL_GROUPS
+    (computer / bootstrap.RUNTIME_RECORD).write_text(root.name + "\n")
+    (root / bootstrap.STAMP_FILE).write_text(bootstrap.recipe_hash(groups) + "\n")
+    script = bootstrap.stamp_check_script("computer", groups, check_shared=True)
+
+    def state():
+        return subprocess.check_output(
+            ["bash", "-c", script], text=True, env={**os.environ, "HOME": str(tmp_path)}
+        ).strip()
+
+    assert state() == "stale"
+    python.write_text('#!/bin/sh\ncase "$*" in *mcp*) exit 1;; esac\n')
+    python.chmod(0o755)
+    assert state() == "stale"
+    python.write_text("#!/bin/sh\nexit 0\n")
+    assert state() == "current"
+    (computer / bootstrap.REPAIR_REQUEST).touch()
+    assert state() == "repair"
+
+
+def test_check_only_reports_a_complete_verified_publication(tmp_path):
+    import json
+    from harness.core.sandbox.providers._ssh_health import files_ok
+    from harness.core.sandbox._shared import _hash_dict
+
+    internal = tmp_path / "_internal"
+    launcher = internal / "src/la/bin/agent-browser"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes(b"good")
+    launcher.chmod(0o755)
+    name = "la/bin/agent-browser"
+    digest = hashlib.sha256(launcher.read_bytes()).hexdigest()
+    version = _hash_dict({name: digest})
+    module = {"files": {name: digest}, "version": version}
+    (internal / ".sandbox_manifest.json").write_text(json.dumps({"modules": {"internal_packages": module}}))
+    stamp = internal / ".package-version"
+
+    def check():
+        return files_ok(tmp_path, {"_internal/src/" + name: (digest, 0o755)}, version)
+
+    stamp.write_text(":inprogress")
+    assert not check()
+    stamp.write_text(version + ":published")
+    assert check()
+    launcher.chmod(0o600)
+    assert not check()
+    launcher.chmod(0o755)
+    launcher.write_bytes(b"bad")
+    assert not check()
+
+
+def test_one_small_hit_cannot_turn_a_pack_into_many_larger_downloads(tmp_path):
+    pack = Artifact("pack", tmp_path / "pack", "", 466_360_855)
+    wheels = {str(i): Artifact(str(i), tmp_path / str(i), "", 3_803_048) for i in range(125)}
+    plan = RuntimeBundle((pack,), {"pack": wheels}, reuse=True)
+    assert plan.transfers({"0"}).download_bytes == pack.size
+    assert plan.transfers(set(wheels)).download_bytes == 0
+    assert plan.transfers(set(wheels) - {"1"}).download_bytes == wheels["1"].size
+    assert plan.transfers({"pack"}).download_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_browser_stage_requires_matching_platform_pins(tmp_path):
+    installer = RuntimeInstaller(SimpleNamespace(), None, 30)
+    installer.transfer = AsyncMock()
+    release = SimpleNamespace(
+        browser={"agent-browser": "a" * 64, "pyav": "b" * 64}, directory=tmp_path, mirror=""
+    )
+    await installer.stage_browser(release, {"agent-browser": "c" * 64})
+    installer.transfer.assert_not_awaited()
+    await installer.stage_browser(release, {"pyav": "b" * 64})
+    installer.transfer.assert_awaited_once()
+    assert installer.transfer.await_args.args[0].path == tmp_path / ("b" * 64 + ".whl")
+
+
+@pytest.mark.asyncio
+async def test_repair_requires_verified_assets_and_cannot_clear_a_newer_request(tmp_path):
+    from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+
+    marker = tmp_path / bootstrap.REPAIR_ASSETS
+    marker.write_text("original")
+    (tmp_path / bootstrap.STATE_DIR).mkdir()
+    runtime = object.__new__(SSHRuntime)
+    runtime._link = AsyncMock(return_value=object())
+    runtime._dir = lambda link: str(tmp_path)
+    report = dict(python=True, tools=True, packages=True, files=False, browser=False)
+    runtime.check_installation = AsyncMock(return_value=report)
+
+    async def run(link, command):
+        subprocess.run(["bash", "-c", command], check=True, env={**os.environ, "HOME": str(tmp_path)})
+
+    runtime._run = run
+    await runtime.finish_asset_repair("original", tmp_path)
+    runtime.check_installation.assert_awaited_once_with(tmp_path)
+    assert not marker.exists()
+    assert marker.with_suffix(".failed").read_text() == "original"
+    report["files"] = True
+    marker.write_text("new")
+    await runtime.finish_asset_repair("original")
+    assert marker.read_text() == "new"
+    await runtime.finish_asset_repair("new")
+    assert not marker.exists()
+
+
+def test_custom_groups_share_wheels_and_report_the_source_actually_used(tmp_path):
+    from src.config.ssh_release import LinuxRelease
+    from harness.core.sandbox.providers._ssh_report import transfer_report
+
+    tools, python, minimal, extra, core, shared, images, unused = [c * 64 for c in "abcdef01"]
+    common = "numpy-2-py3-none-any.whl"
+    photo = "pillow-9-py3-none-any.whl"
+    release = LinuxRelease(
+        directory=tmp_path, mirror="", tools=tools, python=python, minimal=minimal, extra=extra,
+        wheels={"minimal": {"mcp-2-py3-none-any.whl": core},
+                "extra": {common: shared, photo: images, "pypdf-7-py3-none-any.whl": unused}},
+        sizes={tools: 2, python: 3, minimal: 4, extra: 22, shared: 5, images: 6, unused: 11},
+        options={"images": [photo, common], "analysis": [common]},
+    )
+    choice = RuntimeChoice("minimal", False, ("analysis", "images"))
+    plan = release.plan(choice, system_python=True)
+    assert not plan.system_python
+    assert [a.digest for a in plan.transfers(set()).files] == [tools, python, minimal, shared, images]
+    assert plan.fingerprint != release.plan(RuntimeChoice("minimal", False, ("analysis",)), system_python=True).fingerprint
+    cached = plan.transfers({minimal, tools, python, shared})
+    assert cached.download_bytes == 6
+    assert cached.reused == 2
+    report = transfer_report(release, choice, plan, {minimal: "/cache/base", shared: "/cache/numpy"},
+                             {photo: "/bad/pillow"}, cached.download_bytes)
+    assert report["saved"] == 14
+    assert [p["source"] for p in report["packages"]] == ["/cache/base", "/cache/numpy", None]
+    assert report["packages"][-1]["rejected"] == "/bad/pillow"
+    assert plan.transfers({minimal, tools, python, extra}).download_bytes == 0
+
+def test_full_verification_includes_every_optional_group():
+    from harness.core.sandbox.providers._ssh_packages import OPTIONS, runtime_probe
+
+    full = runtime_probe(minimal=False)
+    assert all(group.imports in full for group in OPTIONS.values())
+    assert "cv2" not in runtime_probe(minimal=True)
+    assert "cv2" not in runtime_probe(minimal=False, thorough=False)
+
+
+@pytest.mark.asyncio
+async def test_one_snapshot_reads_the_exact_receipt_and_repair_token(tmp_path):
+    from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+
+    runtime = object.__new__(SSHRuntime)
+    runtime._link = AsyncMock(return_value=object())
+    runtime._dir = lambda link: str(tmp_path)
+    runtime._run = AsyncMock(side_effect=lambda link, cmd: subprocess.check_output(["bash", "-c", cmd], text=True))
+    receipt = tmp_path / "version"
+    receipt.write_bytes(b"a" * 64 + b":~" + b"b" * 32)
+    (tmp_path / bootstrap.REPAIR_ASSETS).write_text("token")
+    assert await runtime.asset_state(str(receipt), 98) == (receipt.read_bytes(), "token")
+    runtime._run.assert_awaited_once()
+    assert await runtime.asset_state(str(receipt), 97) == (b"", "token")
+
+
+@pytest.mark.parametrize("damage", ["interpreter", "baseline"])
+def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage):
+    import sys
+    from harness.core.sandbox.providers._ssh_carry import carry_script
+
+    old = tmp_path / "runtime/abcdefgh"
+    new = tmp_path / "replacement"
+    for runtime in (old, new):
+        (runtime / "venv/bin").mkdir(parents=True)
+        (runtime / "venv/bin/python").symlink_to(sys.executable)
+    (old / "user-package").write_text("recover me")
+    if damage == "interpreter":
+        (old / "venv/bin/python").unlink()
+    else:
+        (old / ".baseline.json").write_text("[")
+    (new / "bin").mkdir()
+    uv = new / "bin/uv"
+    uv.write_text("#!/bin/sh\necho '[]'\n")
+    uv.chmod(0o755)
+    script = (bootstrap.GC_SH + carry_script(SimpleNamespace(legacy_baseline=[]), "stamp") + """
+set -eu
+L=$1
+unreadable=
+trash() { :; }
+drop() { exit 99; }
+gone() { :; }
+# macOS mv lacks the Linux -T flag.
+mv() { [ "$1" != -T ] || shift; command mv "$@"; }
+carry "$2" "$3"
+la_gc "$L" "$unreadable"
+""")
+    subprocess.run(["sh", "-c", script, "sh", tmp_path, old, new], check=True)
+    assert (old.with_suffix(".unreadable") / "user-package").read_text() == "recover me"
+
+
+@pytest.mark.asyncio
+async def test_optional_video_failure_does_not_cancel_engine(tmp_path):
+    installer = RuntimeInstaller(SimpleNamespace(), None, 30)
+    release = SimpleNamespace(browser={"agent-browser": "a", "pyav": "b"}, directory=tmp_path, mirror="")
+    video_failed = asyncio.Event()
+    completed = []
+
+    async def transfer(artifact):
+        if artifact.path.suffix == ".whl":
+            video_failed.set()
+            raise OSError("video offline")
+        await video_failed.wait()
+        await asyncio.sleep(0)
+        completed.append(artifact.path.name)
+
+    installer.transfer = transfer
+    await installer.stage_browser(release, release.browser)
+    assert completed == ["a.bin"]

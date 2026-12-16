@@ -24,7 +24,6 @@ vi.mock('../../hooks/useWorkspaceFiles', () => ({
   useWorkspaceFiles: () => ({ files: [], loading: false, error: null, refresh: vi.fn() }),
 }));
 vi.mock('../FilePanel', () => ({ default: () => null, SYSTEM_DIR_PREFIXES: [] }));
-vi.mock('../SandboxSettingsPanel', () => ({ default: () => null }));
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'light', setTheme: () => {} }),
 }));

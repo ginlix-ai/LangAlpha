@@ -17,7 +17,6 @@ vi.mock('virtual:packs/chatPanels', () => ({ default: [] }));
 vi.mock('virtual:packs/chatTools', () => ({ default: [] }));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { ActiveTabBody } from '@/pages/ChatAgent/components/filePanel/ActiveTabBody';

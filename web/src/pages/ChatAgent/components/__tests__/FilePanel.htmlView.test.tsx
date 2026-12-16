@@ -26,7 +26,6 @@ vi.mock('@/hooks/useWorkspaceFileGrant', () => ({
   useWorkspaceFileGrant: () => ({ data: { prefix: '/api/v1/wsfiles/g/grant-1/', expires_in: 3600 }, error: null, refetch: vi.fn() }),
 }));
 vi.mock('@/hooks/useShareLink', () => ({ useShareLink: () => ({ data: undefined }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('@/pages/ChatAgent/components/SyntaxHighlighter', () => ({
   default: ({ children }: { children: string }) => <pre>{children}</pre>,
   oneDark: {},

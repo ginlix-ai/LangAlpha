@@ -156,7 +156,7 @@ async function settle() {
 }
 
 async function removeRow(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await openDetails(user, name);
+  await openDetails(user, name, 'Manage computer');
   await user.click(screen.getByRole('button', { name: 'Remove' }));
   return screen.findByRole('dialog', { name: `Remove ${name}?` });
 }
@@ -595,10 +595,11 @@ describe('adding a computer', () => {
       await waitFor(() => expect(first.parentElement).toHaveFocus());
       expect(landings()).toBe(1);
 
+      await user.click(screen.getByRole('button', { name: 'alex-mac' }));
       await user.click(screen.getByRole('button', { name: 'Computers' }));
       // Gone, not leaving: a details still fading out is taken back as it was.
       await waitFor(() => expect(screen.queryByTestId('keep-awake-question')).toBeNull());
-      await openDetails(user, 'alex-mac');
+      await openDetails(user, 'alex-mac', 'Connection');
       await waitFor(() => expect(screen.getAllByTestId('keep-awake-question')).toHaveLength(1));
       await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
       expect(landings()).toBe(1);

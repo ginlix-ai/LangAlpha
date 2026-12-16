@@ -58,10 +58,6 @@ vi.mock('@/hooks/useWorkspaceLabel', async (importOriginal) => ({
   useWorkspaceLabel: () => (ws: { name?: string } | null | undefined) => ws?.name ?? '',
 }));
 vi.mock('@/components/ui/chat-input', () => ({ default: () => null }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({
-  default: () => null,
-  SandboxSettingsContent: () => null,
-}));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
 
 import * as api from '@/pages/ChatAgent/utils/api';

@@ -2941,11 +2941,14 @@ def test_an_engine_upgrade_ends_what_the_old_engine_runs_before_removing_it(stat
     deleted, which no reading would know as the engine's to end."""
     engines = protocol.state_file("engine")
     engines.mkdir()
-    pinned = protocol.engine_release("linux-x64")
-    assert pinned is not None
+    import hashlib
+
+    script = "#!/bin/sh\n"
+    pinned = protocol.EngineRelease("1.0.0", "https://invalid.example", hashlib.sha256(script.encode()).hexdigest())
+    monkeypatch.setattr(install, "engine_release", lambda platform: pinned)
     old, new = engines / "agent-browser-0.1.0", engines / f"agent-browser-{pinned.version}-{pinned.sha256[:12]}"
     for binary in (old, new):
-        binary.write_text("#!/bin/sh\n")
+        binary.write_text(script)
         binary.chmod(0o755)
     chrome = state / "chrome-bin"
     _use_host(monkeypatch, own=True, engine=str(old), chrome=str(chrome), executable=str(chrome))
@@ -3454,6 +3457,7 @@ def test_a_browser_starts_on_a_screen_of_its_own_where_one_can_run(state, monkey
     monkeypatch.setattr(window.sys, "platform", platform)
     monkeypatch.setattr(window.shutil, "which", lambda name: xvfb if name == "Xvfb" else None)
     monkeypatch.setattr(window, "chosen", lambda: shown)
+    monkeypatch.setattr(gate.screen, "ensure", lambda w, h: ":9")
     assert _check("act").screen is screen
 
 
@@ -4774,11 +4778,32 @@ def test_a_browser_starting_on_its_own_screen_gets_one_large_enough_for_its_page
 
 
 @pytest.mark.parametrize("ensure", [lambda w, h: None, lambda w, h: (_ for _ in ()).throw(OSError())])
-def test_a_screen_that_cannot_start_leaves_the_browser_to_the_engine_s(state, monkeypatch, ensure):
+def test_a_screen_that_cannot_start_falls_back_to_headless(state, monkeypatch, ensure):
     monkeypatch.setattr(window, "on_own_screen", lambda: True)
     monkeypatch.setattr(screen, "ensure", ensure)
     launched = _check("act")
-    assert launched.screen and launched.display == ""
+    assert not launched.screen and launched.display == ""
+
+
+def test_failed_display_is_retried_on_environment_change_or_expiry(state, monkeypatch):
+    attempts = []
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(screen, "_start", lambda *args: attempts.append(args))
+    monkeypatch.setattr(screen, "_environment", lambda: "readonly")
+    assert not gate._chosen(Host()).screen
+    assert not gate._chosen(Host(), draws=False).screen
+    assert not gate._chosen(Host()).screen
+    assert len(attempts) == 1
+    monkeypatch.setattr(screen, "_environment", lambda: "writable")
+    assert not gate._chosen(Host()).screen
+    assert len(attempts) == 2
+    later = time.time() + 301
+    monkeypatch.setattr(screen.time, "time", lambda: later)
+    assert not gate._outdated(Launch("", "standard"), Host())
+    assert len(attempts) == 3
+    monkeypatch.setattr(screen, "_environment", lambda: "third")
+    monkeypatch.setattr(screen, "_start", lambda *args: ":12")
+    assert gate._chosen(Host()).display == ":12"
 
 
 def test_a_close_with_no_browser_starts_no_screen(state, monkeypatch):
@@ -5468,3 +5493,94 @@ def test_a_save_reaches_the_app_at_the_next_command_on_its_open_browser(desktop,
     desktop.listening.add(host.current().stream_port)
     assert _check("look").attach
     assert desktop.methods() == ["LangAlpha.eraseSignins", "LangAlpha.setChoices"]
+
+
+def test_skip_playwright_forwarder_and_use_real_cached_chromium(tmp_path, monkeypatch):
+    from harness.core.sandbox.browser_runtime import install
+
+    monkeypatch.setattr(install.sys, "platform", "linux")
+    monkeypatch.setattr(install, "BROWSERS", ())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "managed"))
+    fake = tmp_path / "managed/chromium-1248/chrome-linux64/chrome"
+    fake.parent.mkdir(parents=True)
+    fake.touch(mode=0o755)
+    (fake.parents[1] / ".langalpha-launcher").touch()
+    assert install.find_chrome() is None
+    real = tmp_path / ".cache/ms-playwright/chromium-1243/chrome-linux64/chrome"
+    real.parent.mkdir(parents=True)
+    real.touch(mode=0o755)
+    assert install.find_chrome() == str(real.resolve())
+
+
+def test_local_browser_download_verified_before_use(state, tmp_path, monkeypatch):
+    import hashlib
+    from harness.core.sandbox.browser_runtime import install
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    digest = hashlib.sha256(b"binary").hexdigest()
+    release = install.EngineRelease("1", "https://invalid.example", digest)
+    path = tmp_path / ".langalpha/downloads" / (digest + ".bin")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"wrong")
+    import io
+    monkeypatch.setattr(install.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"invalid"))
+    with pytest.raises(ValueError):
+        install._engine(release)
+    path.write_bytes(b"binary")
+    engine = install.Path(install._engine(release))
+    assert engine.read_bytes() == b"binary"
+    engine.write_bytes(b"corrupt")
+    assert install.Path(install._engine(release)).read_bytes() == b"binary"
+
+
+def test_chromium_title_preserves_profile_and_does_not_adopt_renderers():
+    exe = "/opt/Chrome Preview/chrome"
+    profile = "/home/a user/kept profile"
+    title = f"{exe} --headless=new --user-data-dir={profile} --no-first-run"
+    browser = system.Process(10, 5, 42, [title, ""], exe)
+    assert care.profile_of(care._chrome_args(browser, exe)) == profile
+    assert care._chrome_args(browser, "/opt/other") is browser
+    child = system.Process(11, 10, 42, [title + " --type=renderer", ""], exe)
+    assert care._chrome_args(child, exe) is child
+
+
+@pytest.mark.parametrize("chrome,found", [(False, False), (False, True), (True, False)])
+def test_only_request_missing_browser_pins_for_this_platform(state, monkeypatch, chrome, found):
+    from types import SimpleNamespace
+
+    release = install.EngineRelease("1", "https://invalid.example", "a" * 64)
+    monkeypatch.setattr(install, "engine_release", lambda platform: release)
+    monkeypatch.setattr(install.toolset_runtime("converge"), "platform_name", lambda: "linux-amd64")
+    monkeypatch.setattr(install, "find_chrome", lambda: found)
+    monkeypatch.setattr(install, "_video_due", lambda: True)
+    table = SimpleNamespace(units=[{"platforms": {"linux-amd64": {"sha256": "b" * 64}}}])
+    monkeypatch.setattr(install, "video_wheel", lambda: ("video", table))
+    expected = {"agent-browser": release.sha256}
+    if found or chrome:
+        expected[install.VIDEO_UNIT] = "b" * 64
+    assert install.requirements(chrome=chrome) == expected
+    monkeypatch.setattr(install, "_video_due", lambda: False)
+    monkeypatch.setattr(install, "_installed_engine", lambda *args: True)
+    assert install.requirements(chrome=chrome) == {}
+
+
+def test_browser_install_status_waits_for_unpack_and_checks_system_libraries(monkeypatch):
+    monkeypatch.setattr(machine, "installing", lambda: True)
+    monkeypatch.setattr(host, "current", lambda: SimpleNamespace(ready=lambda: True, chrome="/no/chrome"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert machine._install_command(["status"]) == {"state": "installing"}
+    monkeypatch.setattr(machine, "installing", lambda: False)
+    assert machine._install_command(["status"]) == {"state": "unusable"}
+
+
+@pytest.mark.parametrize("platform", ["linux-arm64", "linux-x64", "darwin-arm64"])
+def test_browser_download_uses_isolated_playwright_only_on_linux_arm64(monkeypatch, platform):
+    commands = []
+    monkeypatch.setattr(install, "toolset_runtime", lambda name: SimpleNamespace(platform_name=lambda: platform))
+    monkeypatch.setattr(install.subprocess, "run", lambda cmd, **kw: commands.append(cmd))
+    install._download_chrome("engine")
+    if platform == "linux-arm64":
+        assert commands == [["uvx", "--python", sys.executable, "playwright@1.64.0", "install", "--no-shell", "chromium"]]
+    else:
+        assert commands == [["engine", "install"]]

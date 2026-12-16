@@ -37,7 +37,6 @@ describe('ComputerClaudeCode', () => {
   it('says which token the computer uses, and opens its sheet for what the button does', () => {
     mocks.entry = MAC;
     const { actions } = render();
-    expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
     expect(screen.getByText('Uses its own token')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }));

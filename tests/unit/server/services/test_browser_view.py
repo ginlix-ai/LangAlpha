@@ -826,3 +826,39 @@ async def test_a_size_the_machine_did_not_take_leaves_the_page_as_it_is(answer):
     sandbox = _sandbox()
     sandbox.runtime.exec = AsyncMock(side_effect=[answer])
     assert await browser_fit(sandbox, viewer="view-1", width=700, height=900) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found,command,video", [(False, (), False), (True, (), True), (False, ("chrome",), True)])
+async def test_stage_video_only_for_a_browser_that_can_use_it(found, command, video):
+    class Runtime(module.BrowserArtifactProvider):
+        prepare_browser = AsyncMock()
+
+    runtime = Runtime()
+    requirements = {"agent-browser": "a" * 64}
+    if video:
+        requirements["pyav"] = "b" * 64
+    with patch.object(module, "ask_runtime", AsyncMock(side_effect=[requirements, {"done": True}])):
+        assert await module.install(runtime, "src", *command) == {"done": True}
+    runtime.prepare_browser.assert_awaited_once_with(requirements)
+
+
+@pytest.mark.asyncio
+async def test_computer_installation_detaches_only_on_request_and_reads_the_machine(monkeypatch):
+    sandbox = _sandbox('{"state":"missing"}')
+    machine = (sandbox.runtime, sandbox.layout.internal_src)
+    attach = Mock(side_effect=lambda row: contextlib.nullcontext(machine))
+    monkeypatch.setattr(module.data_token_sweep, "running_machine", attach)
+    row = {"status": "stopped", "provider_ref": "ssh"}
+    assert await module.browser_installation(row, start=True) == "unavailable"
+    attach.assert_not_called()
+    row["status"] = "running"
+    with patch.object(module, "install", AsyncMock(return_value={"done": True})) as start:
+        assert await module.browser_installation(row, start=False) == "missing"
+        start.assert_not_awaited()
+        assert await module.browser_installation(row, start=True) == "installing"
+        start.assert_awaited_once_with(*machine, "chrome")
+        sandbox.runtime.exec.return_value.stdout = '{"state":"ready"}'
+        assert await module.browser_installation(row, start=False) == "ready"
+        sandbox.runtime.exec.return_value.stdout = "unsupported"
+        assert await module.browser_installation(row, start=False) == "unavailable"

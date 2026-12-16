@@ -4106,13 +4106,18 @@ async def test_ssh_runtime_change(client, computer, status, saved, code):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("busy", [False, True])
-async def test_upgrade_minimal_runtime(client, computer, busy):
+@pytest.mark.parametrize("action", ["repair", "upgrade", "add", "remove"])
+async def test_restart_linux_runtime(client, computer, busy, action):
     from contextlib import asynccontextmanager
     from src.server.services.computer_manager._repair import ComputerRepairMixin
     from src.server.services.computer_manager._lifecycle import ComputerHasWork
 
     previous = {"host": "machine", "username": "me", "os": "Linux",
                 "runtime_profile": "minimal", "reuse_dependencies": True}
+    body = None
+    if action in ("add", "remove"):
+        previous["runtime_options"] = ["documents"]
+        body = {"options": ["images", "documents"] if action == "add" else ["images"]}
     row = {**computer, "kind": "ssh", "status": "running", "provider_config": previous}
     stopped = {**row, "status": "stopped"}
 
@@ -4122,9 +4127,14 @@ async def test_upgrade_minimal_runtime(client, computer, busy):
 
     manager = ComputerRepairMixin()
     manager._machine_decision_lock = lock
+    runtime = AsyncMock()
+    manager._linux_runtime = AsyncMock(return_value=runtime)
+    manager._machine_has_active_tasks = AsyncMock(return_value=False)
     manager.stop_computer = AsyncMock(side_effect=ComputerHasWork("busy") if busy else None)
     manager.retire_computer_session_if_present = AsyncMock()
     with (
+        patch("src.server.database.runtime_upgrade.enqueue", AsyncMock(return_value=True)) as enqueue,
+        patch("src.server.app.runtime_upgrade.schedule") as schedule,
         patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
         patch("src.server.app.computers._computer_manager", return_value=manager),
@@ -4132,15 +4142,29 @@ async def test_upgrade_minimal_runtime(client, computer, busy):
         patch("src.server.services.computer_manager._repair.update_ssh_runtime", AsyncMock(return_value=stopped)) as write,
         patch("src.server.app.computers._schedule_claimed_start", AsyncMock(return_value="starting")) as start,
     ):
-        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/upgrade")
-    if busy:
+        route = "upgrade" if body else action
+        resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/{route}", json=body)
+    if action in ("upgrade", "add"):
+        assert resp.status_code == 202 and resp.json()["status"] == "running"
+        enqueue.assert_awaited_once_with(row, ("documents", "images") if action == "add" else ())
+        schedule.assert_called_once_with(COMPUTER_ID)
+        runtime.prepare_upgrade.assert_not_awaited()
+        manager.stop_computer.assert_not_awaited()
+        start.assert_not_awaited()
+        return
+    enqueue.assert_not_awaited()
+    if action == "remove":
+        runtime.prepare_upgrade.assert_not_awaited()
+        manager.stop_computer.assert_not_awaited()
+    if busy or action == "remove":
         assert resp.status_code == 409
         write.assert_not_awaited()
+        runtime.request_repair.assert_not_awaited()
         start.assert_not_awaited()
-    else:
+    elif action == "repair":
         assert resp.status_code == 202 and resp.json()["status"] == "starting"
-        write.assert_awaited_once_with(COMPUTER_ID, user_id=USER, expected=previous,
-                                      choice={"runtime_profile": "full"}, decision_locked=True)
+        runtime.request_repair.assert_awaited_once_with()
+        write.assert_not_awaited()
         start.assert_awaited_once_with(COMPUTER_ID)
 
 
@@ -4150,6 +4174,8 @@ async def test_upgrade_preserves_start_failure_when_rollback_fails(computer):
     from src.server.services.computer_manager import _repair
 
     manager = _repair.ComputerRepairMixin()
+    manager._linux_runtime = AsyncMock()
+    manager._machine_has_active_tasks = AsyncMock(return_value=False)
     manager._machine_decision_lock = lambda _: nullcontext(True)
     manager._repair_row = AsyncMock(return_value={"provider_config": {"runtime_profile": "minimal"}})
     manager._forget_machine_handles = AsyncMock()
@@ -4162,3 +4188,130 @@ async def test_upgrade_preserves_start_failure_when_rollback_fails(computer):
     ):
         await manager.upgrade_ssh_runtime(computer, start=start)
     assert write.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_online_upgrade_resumes_when_idle_and_rechecks_the_latest_intent():
+    from contextlib import nullcontext
+    from src.server.app import runtime_upgrade as worker
+
+    row = {"computer_id": COMPUTER_ID, "user_id": USER, "status": "running", "provider_config": {}}
+    job = dict(id="ticket", source=worker.jobs.source(row), phase="preparing", options=["images"])
+    row["config"] = {"runtime_upgrade": job}
+    manager = AsyncMock()
+    manager._machine_has_active_tasks.side_effect = [True, False]
+    async def advance(cid, previous, phase, **changes):
+        assert row["config"]["runtime_upgrade"] == previous
+        row["config"]["runtime_upgrade"] = dict(previous, phase=phase, **changes)
+        return True
+
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch.object(worker, "get_computer", AsyncMock(return_value=row)),
+        patch.object(worker.jobs, "advance", advance),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+    ):
+        await worker.resume(COMPUTER_ID)
+        assert row["config"]["runtime_upgrade"]["phase"] == "waiting"
+        manager.upgrade_ssh_runtime.assert_not_awaited()
+        await worker.resume(COMPUTER_ID)
+        manager.prepare_ssh_upgrade.assert_awaited_once()
+        decided = manager.upgrade_ssh_runtime.await_args.args[0]
+        assert decided["config"]["runtime_upgrade"]["phase"] == "switching"
+        assert manager.upgrade_ssh_runtime.await_args.kwargs["options"] == ("images",)
+
+
+@pytest.mark.asyncio
+async def test_marker_failure_restarts_running_machine_and_preserves_error():
+    from contextlib import nullcontext
+    from src.server.services.computer_manager._repair import ComputerRepairMixin
+
+    manager = ComputerRepairMixin()
+    manager._machine_decision_lock = lambda cid: nullcontext(True)
+    manager._repair_row = AsyncMock(return_value={"status": "stopped"})
+    runtime = AsyncMock()
+    runtime.request_repair.side_effect = RuntimeError("marker failed")
+    manager._linux_runtime = AsyncMock(return_value=runtime)
+    start = AsyncMock(side_effect=RuntimeError("restart failed"))
+    with pytest.raises(RuntimeError, match="marker failed"):
+        await manager.repair_ssh_runtime({"computer_id": COMPUTER_ID, "status": "running"}, start=start)
+    start.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,enabled,code", [("GET", True, 200), ("POST", True, 200), ("POST", False, 403)])
+async def test_computer_browser_installation(browser_client, computer, method, enabled, code):
+    row = {
+        **computer, "kind": "ssh", "status": "running",
+        "provider_config": {"host": "machine", "username": "me", "os": "Linux", "runtime_profile": "minimal"},
+    }
+    with (
+        patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers_browser.user_feature_enabled", AsyncMock(return_value=enabled)),
+        patch("src.server.services.browser_view.browser_installation", AsyncMock(return_value="missing")) as setup,
+    ):
+        resp = await browser_client.request(method, f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/browser")
+    assert resp.status_code == code
+    if enabled:
+        setup.assert_awaited_once_with(row, start=method == "POST")
+    else:
+        setup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["check", "repair", "upgrade", "browser"])
+async def test_ssh_runtime_obeys_machine_policy(client, browser_client, computer, action):
+    from fastapi import HTTPException
+
+    row = {**computer, "kind": "ssh", "status": "running"}
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers.account.refuse_machine_use", AsyncMock(side_effect=HTTPException(403))) as gate,
+        patch("src.server.app.computers._computer_manager") as manager,
+    ):
+        api = browser_client if action == "browser" else client
+        resp = await api.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/{action}")
+        assert resp.status_code == 403
+        gate.assert_awaited_once_with("ssh", USER)
+        manager.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["denied", "timeout", "offline", "busy"])
+async def test_resume_checks_policy_and_limits_retries(case):
+    from contextlib import nullcontext
+    from fastapi import HTTPException
+    from src.server.app import runtime_upgrade as worker
+
+    row = {"user_id": USER, "provider_config": {}, "status": "running"}
+    job = dict(source=worker.jobs.source(row), options=[], phase="preparing")
+    row["config"] = {"runtime_upgrade": job}
+    manager = AsyncMock()
+    manager._machine_has_active_tasks.return_value = False
+    policy = AsyncMock()
+    if case == "denied":
+        policy.side_effect = HTTPException(403)
+    elif case == "timeout":
+        job.update(phase="waiting", deadline=1)
+    elif case == "offline":
+        manager.prepare_ssh_upgrade.side_effect = worker.SandboxTransientError("offline")
+    else:
+        job.update(phase="switching")
+        manager.upgrade_ssh_runtime.side_effect = worker.ComputerRepairRefused("busy", "busy")
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch.object(worker, "get_computer", AsyncMock(return_value=row)),
+        patch.object(worker.account, "refuse_machine_use", policy),
+        patch.object(worker.jobs, "advance", AsyncMock()) as advance,
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+    ):
+        await worker.resume(COMPUTER_ID)
+        if case in ("offline", "busy"):
+            advance.assert_awaited_once_with(COMPUTER_ID, job, job["phase"], retries=1)
+            job["retries"] = 2
+            await worker.resume(COMPUTER_ID)
+        else:
+            manager.prepare_ssh_upgrade.assert_not_awaited()
+            manager.upgrade_ssh_runtime.assert_not_awaited()
+        advance.assert_awaited_with(COMPUTER_ID, job, "failed")

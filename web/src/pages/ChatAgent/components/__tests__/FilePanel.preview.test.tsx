@@ -26,7 +26,6 @@ vi.mock('@/pages/ChatAgent/components/viewers/frameHost', async (importOriginal)
 }));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 
 import * as api from '@/pages/ChatAgent/utils/api';
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
