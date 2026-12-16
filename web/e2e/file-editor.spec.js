@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configureSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
-import { chatViewOverrides, WS, TH } from './helpers/chatScenario.js';
+import { chatViewOverrides, publishOverrides, replayNothing, WS, TH } from './helpers/chatScenario.js';
 
 const FILE = 'notes.md';
 const VERBATIM = 'line one\r\nline two\r\n';
@@ -176,6 +176,48 @@ test.describe('file editor', () => {
     await page.getByRole('button', { name: `Close ${FILE}` }).click();
     await expect(tab(FILE)).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: 'Discard changes' })).toHaveCount(0);
+  });
+
+  test('a mobile repair request waits for the decision about a parked edit', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await serveMonacoLocally(page);
+    const other = 'report.md';
+    await mockAPI(page, {
+      ...chatViewOverrides(),
+      [`GET /workspaces/${WS}/files`]: { files: [FILE, other] },
+      [`GET /workspaces/${WS}/files/read`]: (route) => {
+        const path = new URL(route.request().url()).searchParams.get('path');
+        return json(route, { workspace_id: WS, path, content: 'Notes', mime: 'text/markdown', truncated: false });
+      },
+      ...publishOverrides(other, { over_cap: { code: 'too_many_files', limit: 200 } }),
+    });
+    await replayNothing();
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('Checking.'), sseEvents.finishStop()] });
+    const requests = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith(`/threads/${TH}/messages`)) requests.push(r.postData());
+    });
+    await openEditor(page);
+    const lines = page.locator('.monaco-editor .view-lines');
+    await lines.click();
+    await page.keyboard.type('unsaved');
+    await page.getByRole('button', { name: 'Toggle file tree' }).click();
+    await page.getByRole('treeitem', { name: other }).dispatchEvent('click');
+    const ask = page.getByRole('dialog', { name: 'Discard changes' });
+    const requestFix = async () => {
+      await page.getByTitle('Publish', { exact: true }).click();
+      await page.getByRole('button', { name: 'Ask agent to fix' }).click();
+      await expect(ask).toBeVisible();
+    };
+    await requestFix();
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toBeHidden();
+    expect(requests).toEqual([]);
+    await requestFix();
+    expect(requests).toEqual([]);
+    await ask.getByRole('button', { name: 'Discard' }).click();
+    await expect(page.getByText('Checking.')).toBeVisible();
+    expect(requests).toEqual([expect.stringContaining('200 files')]);
   });
 
   test('the chat header closes a panel holding a draft only through the app dialog', async ({ page }) => {
