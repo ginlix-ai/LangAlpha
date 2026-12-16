@@ -1583,6 +1583,19 @@ describe('the page bridge reports what the page loads', () => {
     ]);
   }, 15_000);
 
+  it('ignores Cloudflare metrics from the page and its frames, preserving similarly named files', async () => {
+    const page = served(`${GRANTED}reports/index.html?inject=view`);
+    page.speak();
+    page.loaded(
+      'https://api.example.com/cdn-cgi/rum?x=1',
+      'https://api.example.com/cdn-cgi/rum.js',
+      `${GRANTED}cdn-cgi/rum`,
+    );
+    page.from({ parent: page.w }, { type: 'page:frame-loads', urls: ['https://api.example.com/cdn-cgi/rum/'] });
+    await vi.waitFor(() => expect(page.of('page:settled')).toHaveLength(1), { timeout: 10_000 });
+    expect(page.of('page:loads').pop()?.paths).toEqual(['/cdn-cgi/rum.js', 'cdn-cgi/rum']);
+  }, 15_000);
+
   it('leaves out what the routes that serve files answer, another grant\'s included', async () => {
     const page = served(`${GRANTED}reports/index.html?inject=view`);
     page.speak();

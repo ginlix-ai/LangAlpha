@@ -70,6 +70,7 @@ import {
   unshareArtifact, setArtifactFileLeftOut,
 } from '@/pages/ChatAgent/utils/api/artifacts';
 import PublishDialog from '../PublishDialog';
+import { ThreadMessageContext } from '../../contexts/ThreadMessageContext';
 
 const mockFind = findArtifact as Mock;
 const mockEnsure = ensureArtifact as Mock;
@@ -248,13 +249,118 @@ describe('PublishDialog', () => {
       mockStatus.mockResolvedValue(status([ENTRY_ROW], { root_refs: ['/assets/index-4f2a.js', '/assets/index.css'] }));
       renderDialog();
 
-      const warning = await screen.findByText(/This page loads files from the site root/);
-      expect(warning).toHaveTextContent(
-        'This page loads files from the site root, such as /assets/index-4f2a.js, which visitors won\'t get. Build it with relative paths, for example with vite build --base=./.',
-      );
-      expect(within(warning).getByText('vite build --base=./').tagName).toBe('CODE');
-      // A warning, not a refusal.
+      const warning = await screen.findByText(/Visitors may not be able to load/);
+      expect(within(warning).getByText('/assets/index-4f2a.js').tagName).toBe('CODE');
+      // No chat beside this view. The warning alone never blocks publishing.
+      expect(screen.queryByRole('button', { name: 'Ask agent to fix' })).toBeNull();
       await waitFor(() => expect(publishButton()).toBeEnabled());
+    });
+
+    it('hands off the canonical path and the visible example only to a chat in this workspace', async () => {
+      const send = vi.fn();
+      const close = vi.fn();
+      mockStatus.mockResolvedValue(status([ENTRY_ROW], { root_refs: ['/assets/app.js', '/assets/app.css'] }));
+      const dialog = (workspaceId: string) => (
+        <ThreadMessageContext value={{ workspaceId, send }}>
+          <PublishDialog open workspaceId={WS} path={`/${ENTRY}`} onClose={close} />
+        </ThreadMessageContext>
+      );
+      const view = renderWithProviders(dialog('other-workspace'));
+      await screen.findByText('/assets/app.js');
+      expect(screen.queryByRole('button', { name: 'Ask agent to fix' })).toBeNull();
+      view.rerender(dialog(WS));
+      const button = await screen.findByRole('button', { name: 'Ask agent to fix' });
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"${ENTRY}"`));
+      const [message] = send.mock.calls[0];
+      expect(message).toContain('under a subpath');
+      expect(message).not.toContain('Keep updated is on');
+      expect(message).not.toContain('Another shared link');
+      expect(JSON.parse(message.split('\n').at(-1))).toEqual({ file: ENTRY, example: '/assets/app.js' });
+      expect(message).not.toContain('app.css');
+      expect(close).toHaveBeenCalledOnce();
+      expect(mockPublish).not.toHaveBeenCalled();
+    });
+
+    it('warns about a different link even when this page is private', async () => {
+      const send = vi.fn();
+      mockStatus.mockResolvedValue(status([ENTRY_ROW], {
+        root_refs: ['/assets/app.js'], shared_on_other_auto_link: true,
+      }));
+      renderWithProviders(
+        <ThreadMessageContext value={{ workspaceId: WS, send }}>
+          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+        </ThreadMessageContext>,
+      );
+      await screen.findByText(/Another shared link has Keep updated on/);
+      await userEvent.click(screen.getByRole('button', { name: 'Ask agent to fix' }));
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Another shared link'));
+      expect(mockPublish).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      '/images/"a"</path><br/>\nnext.png',
+      '/file.js?key=private',
+      '/%20encoded.js',
+      '/a long phrase',
+      '/' + 'x'.repeat(201),
+    ])('shows the literal path but omits it from the user message for %s', async (example) => {
+      const send = vi.fn();
+      mockStatus.mockResolvedValue(status([ENTRY_ROW], { root_refs: [example] }));
+      renderWithProviders(
+        <ThreadMessageContext value={{ workspaceId: WS, send }}>
+          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+        </ThreadMessageContext>,
+      );
+      const button = await screen.findByRole('button', { name: 'Ask agent to fix' });
+      await waitFor(() => expect(button).toBeEnabled());
+      const warning = screen.getByRole('status');
+      expect(warning.querySelector('code')?.textContent).toBe(example);
+      expect(warning.querySelector('br')).toBeNull();
+      await userEvent.click(button);
+      const lines = send.mock.calls[0][0].split('\n');
+      expect(JSON.parse(lines.pop())).toEqual({ file: ENTRY });
+      expect(lines.join(' ')).not.toContain(example);
+    });
+
+    it('replaces a rejected publish cap with the refreshed path warning before sending', async () => {
+      const send = vi.fn();
+      mockPublish.mockRejectedValue(apiError(422, { code: 'too_many_files', limit: 200 }));
+      renderWithProviders(
+        <ThreadMessageContext value={{ workspaceId: WS, send }}>
+          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+        </ThreadMessageContext>,
+      );
+      await waitFor(() => expect(publishButton()).toBeEnabled());
+      let finish!: (value: ArtifactStatus) => void;
+      mockStatus.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      await userEvent.click(publishButton());
+      await screen.findByText(/references more than 200 files/);
+      expect(screen.getByRole('button', { name: 'Ask agent to fix' })).toBeDisabled();
+      finish(status([ENTRY_ROW], { root_refs: ['/needed.js'] }));
+      await screen.findByText('/needed.js');
+      expect(screen.queryByText(/200 files/)).toBeNull();
+      expect(publishButton()).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: 'Ask agent to fix' }));
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/needed.js'));
+      expect(send.mock.calls[0][0]).not.toContain('200 files');
+    });
+
+    it('can ask for a smaller page when the file cap prevents the preview from running', async () => {
+      const send = vi.fn();
+      mockStatus.mockResolvedValue(status([ENTRY_ROW], {
+        over_cap: { code: 'too_many_files', limit: 200 }, page_sha256: null, live_sha256: null,
+      }));
+      renderWithProviders(
+        <ThreadMessageContext value={{ workspaceId: WS, send }}>
+          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+        </ThreadMessageContext>,
+      );
+      await userEvent.click(await screen.findByRole('button', { name: 'Ask agent to fix' }));
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('200 files'));
+      expect(publishButton()).toBeDisabled();
+      expect(mockPublish).not.toHaveBeenCalled();
     });
 
     it('says nothing about leaving out where no file past a cap has a box', async () => {
@@ -493,6 +599,26 @@ describe('PublishDialog', () => {
   });
 
   describe('a published file', () => {
+    it('warns both the owner and the agent when edits can reach visitors automatically', async () => {
+      serve(artifact({ shared: true, latest_seq: 1, keep_updated: true }));
+      mockStatus.mockResolvedValue(status([ENTRY_ROW], {
+        over_cap: { code: 'too_many_bytes', limit: 268435456 }, page_sha256: null,
+      }));
+      const send = vi.fn();
+      renderWithProviders(
+        <ThreadMessageContext value={{ workspaceId: WS, send }}>
+          <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
+        </ThreadMessageContext>,
+      );
+      await screen.findByText(/Keep updated is on/);
+      await userEvent.click(screen.getByRole('button', { name: 'Ask agent to fix' }));
+      const [message] = send.mock.calls[0];
+      expect(message).toContain('268435456 bytes');
+      expect(message).toContain('may go live at the end of the turn');
+      expect(message).toContain('New files need a manual Update');
+      expect(mockPublish).not.toHaveBeenCalled();
+    });
+
     it('Unshare stops the link and keeps the versions', async () => {
       serve(artifact({ shared: true, shared_at: '2026-10-31T12:00:00Z', latest_seq: 2 }));
       mockStatus.mockResolvedValue(status([ENTRY_ROW, STYLE_ROW], { latest_seq: 2, changed: false, drift: NO_DRIFT }));
@@ -617,6 +743,8 @@ describe('PublishDialog', () => {
       renderDialog();
 
       await waitFor(() => expect(publishButton()).toBeEnabled());
+      // The file stays missing on the automatic read after the refusal.
+      mockStatus.mockRejectedValue(apiError(404, { code: 'file_missing' }));
       await user.click(publishButton());
 
       expect(await screen.findByText('This file is no longer in the workspace.')).toHaveAttribute('role', 'status');

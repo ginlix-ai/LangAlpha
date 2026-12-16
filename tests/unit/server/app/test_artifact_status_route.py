@@ -41,6 +41,13 @@ def _artifact() -> Artifact:
     )
 
 
+@pytest.fixture(autouse=True)
+def overlap(monkeypatch):
+    check = AsyncMock(return_value=False)
+    monkeypatch.setattr(records.artifacts_db, "shared_on_other_auto_link", check)
+    return check
+
+
 @pytest.fixture
 def status(monkeypatch):
     monkeypatch.setattr(records, "reached", AsyncMock(return_value=(_artifact(), Access("u"))))
@@ -90,14 +97,26 @@ async def test_what_an_earlier_document_loaded_reaches_the_walk_apart(status):
 
 
 @pytest.mark.asyncio
-async def test_what_the_page_loads_from_the_origin_root_comes_with_the_list(status):
+async def test_what_the_page_loads_from_the_origin_root_comes_with_the_list(status, overlap):
+    overlap.return_value = True
     got = await records.get_status(_ID, StatusRequest(), "u")
 
     assert got.root_refs == ["/assets/app.js"]
+    assert got.shared_on_other_auto_link
+    overlap.assert_awaited_once_with(_artifact(), ["reports/q3.html"])
 
 
 @pytest.mark.asyncio
-async def test_a_list_past_a_cap_is_answered_with_the_cap_and_no_code(monkeypatch):
+async def test_a_clean_review_does_not_look_up_other_links(status, overlap):
+    status.return_value.snapshot.root_refs.clear()
+    got = await records.get_status(_ID, StatusRequest(), "u")
+
+    assert not got.shared_on_other_auto_link
+    overlap.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_list_past_a_cap_is_answered_with_the_cap_and_no_code(monkeypatch, overlap):
     monkeypatch.setattr(records, "reached", AsyncMock(return_value=(_artifact(), Access("u"))))
     rows = [
         ManifestEntry("reports/q3.html", 3, "entry"),
@@ -120,6 +139,7 @@ async def test_a_list_past_a_cap_is_answered_with_the_cap_and_no_code(monkeypatc
     # Nothing was read, so nothing names the page's code for a publish.
     assert (got.live_sha256, got.page_sha256, got.total_size) == (None, None, 503)
     assert got.root_refs == []
+    overlap.assert_awaited_once_with(_artifact(), ["reports/q3.html", "reports/raw.zip"])
 
 
 def test_a_page_that_needs_its_computer_is_a_conflict_the_web_can_name():

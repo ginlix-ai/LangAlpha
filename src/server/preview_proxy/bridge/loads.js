@@ -35,6 +35,9 @@ function loadedPath(address) {
   if (file !== null) return file;
   if (address.protocol !== location.protocol || address.host !== location.host) return null;
   if (grantPrefixOf(address.pathname) !== null) return null;
+  // Cloudflare can add a metrics beacon to the served document. Its POST
+  // appears in resource timing alongside the files the page needs.
+  if (address.pathname === '/cdn-cgi/rum' || address.pathname === '/cdn-cgi/rum/') return null;
   try {
     return decodeURIComponent(address.pathname);
   } catch (e) {

@@ -114,6 +114,7 @@ import { DockableComposer } from './chatView/composerDock';
 import { ComposerDockContext } from './chatView/useComposerDock';
 import { useChatCover, useChatCoverReads } from './chatView/useChatCover';
 import { useComposerGiveBack } from './chatView/useComposerGiveBack';
+import { ThreadMessageContext, useThreadMessageAction } from '../contexts/ThreadMessageContext';
 import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
@@ -482,15 +483,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // to the panel would give every unsent chat in a workspace one shared strip.
   const liveThreadId = currentThreadId || threadId;
   const panelThreadId = liveThreadId && liveThreadId !== '__default__' ? liveThreadId : undefined;
-  // Where the composer's unsent words are kept (`lib/composerDrafts`). Out of
-  // sight, nowhere: the draft is the visible composer's. A new chat holds the
-  // workspace's new-thread draft only until a first message leaves, its own or
-  // one another page brought, which that draft has nothing to do with.
+  // A standalone opener leaves the visible draft in place. Keep its key
+  // through the optimistic message so useComposerDraft can move it to the
+  // thread when the ID arrives. A different page's opener owns no draft here.
+  const [standaloneOpener, setStandaloneOpener] = useState(false);
   const composerDraftKey = !isActive
     ? null
     : panelThreadId
       ? draftKeys.thread(panelThreadId)
-      : messages.length === 0 && !landingNav && !kickoffSending
+      : (messages.length === 0 || standaloneOpener) && !landingNav && !kickoffSending
         ? draftKeys.newThread(workspaceId)
         : null;
   // The host keys this view by chat instance, so this lives as long as the
@@ -1357,6 +1358,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The file cards' Publish, one dialog for the chat.
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
+  const threadMessage = useThreadMessageAction({
+    workspaceId: isActive && activeAgentId === 'main' && !othersTurn ? workspaceId : null,
+    chat,
+    handleSendMessage: (...args) => {
+      if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
+      return handleSendMessage(...args);
+    },
+    readOptions: () => composerSendOptions({ ...readComposerOptions() }),
+    leave: isMobile && rightPanelType === 'file' ? leaveFiles : undefined,
+    reveal: panelExpanded ? handleTogglePanelExpanded : jumpToLatest,
+  });
+
   // Identity-stable action bundles for the memoized message tree
   // (chatView/useMessageActionBundles).
   const savedThreadId = currentThreadId && currentThreadId !== '__default__' ? currentThreadId : undefined;
@@ -1704,6 +1717,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     <RouteLeaveGuardContext value={leaveFiles}>
     <LinkActionsContext value={links}>
     <ThreadCommandsContext value={panelThreadId ?? null}>
+    <ThreadMessageContext value={threadMessage}>
     <ChatCommentSendsProvider value={commentSends}>
     {/* Both transcripts share display preferences and live task telemetry. */}
     <SubagentTelemetryContext value={subagentTelemetry}>
@@ -2356,6 +2370,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </WorkflowRunContext>
     </SubagentTelemetryContext>
     </ChatCommentSendsProvider>
+    </ThreadMessageContext>
     </ThreadCommandsContext>
     </LinkActionsContext>
     </RouteLeaveGuardContext>

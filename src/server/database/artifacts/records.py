@@ -153,8 +153,9 @@ ARTIFACT_COLUMNS = """
 """
 
 #: ``Artifact.follows_turns`` over ``share_links l``; change the two together.
-FOLLOWS_TURNS = """(
-    (l.kept_at IS NOT NULL AND l.latest_seq > 0)
+KEPT_FOLLOWS_TURNS = "(l.kept_at IS NOT NULL AND l.latest_seq > 0)"
+FOLLOWS_TURNS = f"""(
+    {KEPT_FOLLOWS_TURNS}
     OR (l.keep_updated AND l.shared_at IS NOT NULL AND l.shared_seq > 0)
 )"""
 
@@ -524,6 +525,33 @@ async def set_audience(
         assignments="audience = %(audience)s",
         params={"audience": audience},
     )
+
+
+async def shared_on_other_auto_link(artifact: Artifact, paths: list[str]) -> bool:
+    """Could a repair to a listed file reach visitors through another link?
+    A kept page can require a file the owner previously left out. A frozen
+    list skips those paths, including on a legacy link's first view."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"""
+                SELECT 1 FROM share_links l
+                 WHERE l.workspace_id = %s AND {FILE_RECORDS}
+                   AND l.artifact_id <> %s
+                   AND l.shared_at IS NOT NULL AND l.keep_updated
+                   AND EXISTS (
+                       SELECT 1 FROM unnest(l.files) AS f(path)
+                        WHERE f.path = ANY(%s::text[])
+                          AND ({KEPT_FOLLOWS_TURNS} OR (
+                              l.legacy_refused IS NULL
+                              AND f.path <> ALL(l.left_out_files)
+                          ))
+                   )
+                 LIMIT 1
+                """,
+                (artifact.workspace_id, artifact.artifact_id, paths),
+            )
+            return await cur.fetchone() is not None
 
 
 async def list_kept_updated(workspace_id: str) -> list[Artifact]:

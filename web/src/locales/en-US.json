@@ -1381,6 +1381,7 @@
     "forkStaleEdit": "This chat changed somewhere else, so it was refreshed. Your edited message is ready to send again.",
     "forkStaleRegenerate": "This chat changed somewhere else, so it was refreshed. Try again.",
     "resendRequired": "Your message is back in the box below. Add any attachments again, then send it.",
+    "sendInterrupted": "Message not sent. This chat changed while you were confirming. Try again when it's ready.",
     "sendReturned": "Couldn't send your message. It's back in the box below.",
     "resendLastMessage": "This reply can't be retried. Send your last message again, with any attachments.",
     "busyRunning": "A reply was still running in this chat, so this didn't go through. Try again.",

@@ -6,7 +6,7 @@ import { toast } from '@/components/ui/use-toast';
 import { apiErrorCoded, apiErrorObject, apiErrorStatus } from '@/api/errors';
 import { useArtifactPublishing } from '@/hooks/useArtifact';
 import { pageLoadsOf } from '@/lib/pageLoads';
-import type { Artifact, ArtifactVersion, PublishArtifactRequest, ShareFileEntry } from '@/types/api';
+import type { Artifact, ArtifactStatus, ArtifactVersion, PublishArtifactRequest, ShareFileEntry } from '@/types/api';
 
 /**
  * The list a publish found in place of the one the owner reviewed (409
@@ -41,6 +41,16 @@ export type PublishRefusal =
   | { kind: 'missing' }
   | { kind: 'unavailable' }
   | { kind: 'needsComputer' };
+
+export type PublishIssue = PublishRefusal | { kind: 'root'; example: string };
+
+/** A current limit takes priority over a path warning, which still allows publishing. */
+export function publishIssue(status: ArtifactStatus | undefined, refusal: PublishRefusal | null): PublishIssue | null {
+  if (status?.over_cap) return { kind: 'cap', cap: status.over_cap };
+  if (refusal) return refusal;
+  const example = status?.root_refs?.[0];
+  return example ? { kind: 'root', example } : null;
+}
 
 export function refusalIn(err: unknown): PublishRefusal | null {
   const cap = shareCapIn(err);

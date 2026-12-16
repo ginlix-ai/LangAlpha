@@ -169,6 +169,8 @@ export interface ArtifactStatus {
   over_cap?: { code: 'too_many_files' | 'too_many_bytes'; limit: number } | null;
   /** What the files load from the site root, as written, which no view of them serves; never on the list. */
   root_refs?: string[];
+  /** Another published link with Keep updated on includes a file in this check. */
+  shared_on_other_auto_link?: boolean;
 }
 
 export interface PublishArtifactRequest {
