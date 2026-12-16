@@ -240,6 +240,9 @@ class StatusResponse(BaseModel):
     #: What the files load from the root of the origin, as written, which no
     #: view of them serves: a warning, never part of the list.
     root_refs: list[str] = []
+    #: At least one file in this repair check also appears on another shared
+    #: link with Keep updated on. No other link or file names leave the check.
+    shared_on_other_auto_link: bool = False
 
 
 def _label(value: str | None) -> str | None:

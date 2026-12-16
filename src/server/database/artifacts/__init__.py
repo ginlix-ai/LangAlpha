@@ -106,6 +106,7 @@ from src.server.database.artifacts.records import (
     set_audience,
     set_keep_updated,
     set_left_out,
+    shared_on_other_auto_link,
     stop_keeping,
     unshare,
 )
@@ -211,6 +212,7 @@ __all__ = [
     "set_audience",
     "set_keep_updated",
     "set_left_out",
+    "shared_on_other_auto_link",
     "stop_keeping",
     "unbind",
     "unshare",

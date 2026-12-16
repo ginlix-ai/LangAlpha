@@ -621,6 +621,14 @@ async def _status(
     over, sealed = found.over_cap, found.snapshot
     entries = over.entries if over else sealed.entries
     left_out = over.left_out if over else sealed.left_out
+    root_refs = [] if over else sealed.root_refs
+    # Only a path warning or a cap offers a repair. Ordinary status reads
+    # need no lookup of other links in the workspace.
+    overlap = False
+    if over or root_refs:
+        overlap = await artifacts_db.shared_on_other_auto_link(
+            artifact, [entry.path for entry in entries]
+        )
     return StatusResponse(
         latest_seq=found.latest_seq,
         live_sha256=None if over else sealed.entry_sha256,
@@ -631,7 +639,8 @@ async def _status(
         changed=found.changed,
         drift=DriftResponse.model_validate(found.drift) if found.drift else None,
         over_cap=ShareCapResponse(code=over.code, limit=over.limit) if over else None,
-        root_refs=[] if over else sealed.root_refs,
+        root_refs=root_refs,
+        shared_on_other_auto_link=overlap,
     )
 
 
