@@ -90,7 +90,9 @@ async def test_a_replacing_start_retires_the_running_daemon_first(replace):
     (command,) = commands
     assert ("--retire" in command) is replace
     if replace:
-        assert command.index("--retire") < command.index("nohup")
+        assert "def wait_ready(" in command
+        assert ".daemon import wait_ready" not in command
+        assert command.index("--retire") < command.index("nohup") < command.index("wait_ready")
 
 
 @pytest.mark.asyncio

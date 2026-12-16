@@ -145,11 +145,15 @@ def _leftovers_folder(move_id: str) -> str:
 
 
 async def _clear_move_folder(
-    runtime: Any, root: str, tombstone: str, folder: str, stuck: str
+    runtime: Any, root: str, tombstone: str, folder: str, stuck: str, *, workspace_id: str
 ) -> Any:
     """Where the script left the folder: its leftovers path, None once nothing
     is left, or ``_NO_ROOM`` when it had to be copied and could not be."""
-    entry = {"id": tombstone, "dir": folder, "source": folder, "staged": False, "stuck": stuck}
+    # The leftovers belong to the move, but the source archives belong to the workspace.
+    entry = {
+        "id": tombstone, "claim": workspace_id, "dir": folder,
+        "source": folder, "staged": False, "stuck": stuck,
+    }
     for _ in range(_SET_ASIDE_PASSES):
         report = await _run_folder_script(
             runtime, root, moves=[], tombstones=[entry], prune=False
@@ -504,7 +508,9 @@ class WorkspaceMoveMixin:
             )
             if staged is None:
                 return None
-            moved = await _clear_move_folder(runtime, root, tombstone, folder, "copy")
+            moved = await _clear_move_folder(
+                runtime, root, tombstone, folder, "copy", workspace_id=workspace_id
+            )
             if moved is _NO_ROOM and owner_machine:
                 # The backup lacks what may exist nowhere else (.git,
                 # dependencies), so on its owner's machine the folder stays
@@ -536,7 +542,9 @@ class WorkspaceMoveMixin:
                 result = await runtime.exec(f"rm -f {marker}")
                 if result.exit_code != 0:
                     raise RuntimeError(f"could not remove the sync marker: {result.stdout}")
-                moved = await _clear_move_folder(runtime, root, tombstone, folder, "delete")
+                moved = await _clear_move_folder(
+                    runtime, root, tombstone, folder, "delete", workspace_id=workspace_id
+                )
             if moved is None:
                 # Never laid on this computer, or deleted where it was:
                 # nothing is left behind.
@@ -651,7 +659,8 @@ class WorkspaceMoveMixin:
                 # of the folder cut short: what is left of it goes first, so
                 # the copy can come back whole rather than the backup.
                 await _clear_move_folder(
-                    runtime, root, f"move-{row['move_id']}", folder, "finish"
+                    runtime, root, f"move-{row['move_id']}", folder, "finish",
+                    workspace_id=str(row["workspace_id"]),
                 )
                 # Never over a folder something laid under the name since.
                 result = await runtime.exec(
@@ -799,7 +808,8 @@ class WorkspaceMoveMixin:
                 moved = None
             else:
                 moved = await _clear_move_folder(
-                    runtime, root, f"move-{move_id}", folder, "copy"
+                    runtime, root, f"move-{move_id}", folder, "copy",
+                    workspace_id=str(row["workspace_id"]),
                 )
         if moved is _NO_ROOM:
             logger.warning(

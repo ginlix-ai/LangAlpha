@@ -31,6 +31,7 @@ import asyncssh
 from harness.config.core import PlatformSecretDefinition, SSHConfig
 from harness.core.claude_code_managed import claude_code_managed_sh, parse_managed
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
+from harness.core.sandbox.asset_batch import SSHAssetInstaller
 from harness.core.sandbox.providers._ssh_connect import (
     GatewayAccess,
     SSHTarget,
@@ -877,6 +878,8 @@ class SSHProvider(SandboxProvider):
     recreatable = False
     metered = False
     converges_env = True
+    # Each remote open and rename costs a round trip.
+    asset_installer = SSHAssetInstaller()
     # The file mount needs root and /dev/fuse, which the owner need not grant.
     mounts_livefs = False
     installs_browser = True

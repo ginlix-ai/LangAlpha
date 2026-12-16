@@ -14,6 +14,7 @@ import re
 import shlex
 import uuid
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
     from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
+
+_READY_PROBE = Path(__file__).with_name("_supervisor_ready.py").read_text(encoding="utf-8")
 
 
 async def _install_dependencies(sandbox: "Sandbox") -> None:
@@ -458,18 +461,26 @@ async def _start_internal_mcp_servers(
     pythonpath = f"PYTHONPATH={shlex.quote(src_root)}"
     daemon = f"python3 -m {supervisor_protocol.PACKAGE_NAME} {shlex.quote(work_dir)}"
     to_log = f">> {shlex.quote(log_path)} 2>&1"
+    if replace:
+        # Check in the same SSH exec. Keep stdout for the mount probe.
+        check = (
+            f"{_READY_PROBE}\nimport sys\nfrom {supervisor_protocol.PACKAGE_NAME} import protocol\n"
+            "sys.exit(0 if wait_ready(sys.argv[1], protocol) else 1)"
+        )
+        ready = f"{pythonpath} python3 -c {shlex.quote(check)} {socket} {to_log}"
+    else:
+        ready = (
+            f"for _ in $(seq 30); do [ -S {socket} ] && break; sleep 0.1; done; "
+            f"[ -S {socket} ]"
+        )
     command = (
         (f"{livefs_mount.PROBE} ; " if probe else "")
         + f"mkdir -p {shlex.quote(posixpath.dirname(log_path))} && "
         f"cd {shlex.quote(src_root)} && "
-        # A daemon that would not retire leaves this start the loser of the
-        # lock, which is no worse than not replacing it.
-        + (f"{{ {pythonpath} {daemon} --retire {to_log} || true ; }} && " if replace else "")
-        + f"{{ {pythonpath} nohup {daemon} {to_log} < /dev/null & }} ; "
-        # Poll rather than sleep a fixed amount: a warm start binds in
-        # milliseconds and only a genuinely failing one pays the full wait.
-        f"for _ in $(seq 30); do [ -S {socket} ] && break; sleep 0.1; done; "
-        f"[ -S {socket} ]"
+        # A surviving socket cannot confirm replacement if retirement failed.
+        + (f"{pythonpath} {daemon} --retire {to_log} && " if replace else "")
+        + f"{{ {pythonpath} nohup {daemon} {to_log} < /dev/null & }} || exit 1; "
+        + ready
     )
     sandbox.mcp_server_sessions = {"supervisor": {"log": log_path, "started": False}}
     try:

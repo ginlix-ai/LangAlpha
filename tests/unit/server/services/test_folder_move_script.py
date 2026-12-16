@@ -1226,6 +1226,185 @@ class _SubprocessRuntime:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", ["delete", "kept", "rename", "move", "rollback", "partial_delete", "no_room", "copy"]
+)
+async def test_folder_change_revokes_only_its_pending_ssh_tool_archives(root, operation, monkeypatch):
+    from src.server.services.computer_manager import _folders
+    from src.server.services.computer_manager._move import _NO_ROOM, _clear_move_folder
+    from harness.core.paths import SandboxLayout
+    from src.server.services.computer_manager._folders import _run_folder_script
+
+    runtime = _SubprocessRuntime()
+    runtime.provider = "ssh"
+    layout = SandboxLayout.for_root(str(root))
+    Path(layout.internal).mkdir(parents=True)
+    _folder(root, "Research", "A")
+    archive_prefix = layout.tool_archive_prefix("A", "Research")
+    suffix = "a" * 32 + ".tar.gz"
+    revoke = [Path(archive_prefix + suffix), Path(archive_prefix + "b" * 32 + ".tar.gz")]
+    keep = [
+        Path(layout.tool_archive_prefix("B", "Research") + suffix),
+        Path(layout.tool_archive_prefix("A", "Returning") + suffix),
+        Path(layout.internal, ".assets-" + suffix),
+        Path(archive_prefix + "notes.tar.gz"),
+    ]
+    if operation == "kept":
+        revoke.append(Path(layout.tool_archive_prefix("A", "Earlier") + suffix))
+    for archive_path in revoke + keep:
+        archive_path.write_bytes(b"private")
+
+    if operation in ("rollback", "partial_delete"):
+        if operation == "partial_delete":
+            _folder(root, f"{LEFTOVERS}/move-1", "A")
+            _journal(root, {"c:move-1": ["Research", 1, f"{LEFTOVERS}/move-1"]})
+        target = await _clear_move_folder(
+            runtime, str(root), "move-1", "Research", "finish", workspace_id="A"
+        )
+        if operation == "rollback":
+            assert target is None
+            assert _owner(root, "Research") == "A"
+            assert all(path.read_bytes() == b"private" for path in revoke + keep)
+            return
+        assert target == f"{LEFTOVERS}/move-1"
+    elif operation in ("move", "no_room", "copy"):
+        if operation != "move":
+            restored = prefix(archive(root), full=operation == "no_room")
+            monkeypatch.setattr(_folders, "_SCRIPT", restored + _SCRIPT)
+        target = await _clear_move_folder(
+            runtime, str(root), "move-1", "Research", "copy", workspace_id="A"
+        )
+        if operation == "no_room":
+            assert target is _NO_ROOM
+            assert _owner(root, "Research") == "A"
+            assert all(path.read_bytes() == b"private" for path in revoke + keep)
+            return
+        assert target == f"{LEFTOVERS}/move-1"
+    else:
+        delete = operation in ("delete", "kept")
+        target = f"{LEFTOVERS}/A" if delete else "Macro"
+        row = {"id": "A", "source": "Research", "staged": False, "landings": []}
+        if operation == "kept":
+            row.update(stuck="copy", landings=["Earlier"])
+        report = await _run_folder_script(
+            runtime, str(root),
+            moves=[] if delete else [dict(row, target="Macro")],
+            tombstones=[dict(row, dir="Research")] if delete else [],
+            prune=False,
+        )
+        assert not report["errors"]
+    assert not (root / "Research").exists()
+    assert _owner(root, target) == "A"
+    assert all(not path.exists() for path in revoke)
+    assert all(path.read_bytes() == b"private" for path in keep)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", [True, False])
+async def test_deferred_rename_keeps_pending_tools_at_the_source(root, monkeypatch, held):
+    from harness.core.paths import SandboxLayout
+    from src.server.services.computer_manager import _folders
+
+    runtime = _SubprocessRuntime()
+    runtime.provider = "ssh"
+    layout = SandboxLayout.for_root(str(root))
+    Path(layout.internal).mkdir(parents=True)
+    _folder(root, "Research", "A")
+    archive = Path(layout.tool_archive_prefix("A", "Research") + "a" * 32 + ".tar.gz")
+    archive.write_bytes(b"private")
+    tombstones = []
+    if held:
+        _folder(root, "Macro", "B")
+        tombstones.append({"id": "B", "dir": "Macro", "source": "Macro"})
+    # Fail the tombstone before staging, or fail the landing after staging.
+    blocked = "Macro" if held else f"{MOVING}/A"
+    hook = "    os.rename(path(src), path(dst))"
+    fault = f"    if src == {blocked!r} and dst != 'Research': raise PermissionError()\n"
+    monkeypatch.setattr(_folders, "_SCRIPT", _SCRIPT.replace(hook, fault + hook))
+    report = await _folders._run_folder_script(
+        runtime, str(root), tombstones=tombstones, prune=False,
+        moves=[{"id": "A", "source": "Research", "target": "Macro"}],
+    )
+    assert report["moves"] == {"A": "Research"}
+    assert _owner(root, "Research") == "A"
+    assert archive.read_bytes() == b"private"
+    assert not Path(str(archive) + ".move").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("copy", [False, True])
+@pytest.mark.parametrize("landed", [False, True])
+async def test_receiver_can_distinguish_a_killed_move_before_and_after_commit(
+    root, monkeypatch, copy, landed
+):
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox._asset_receiver import folder_moved
+    from src.server.services.computer_manager import _folders, _move
+
+    runtime = _SubprocessRuntime()
+    runtime.provider = "ssh"
+    layout = SandboxLayout.for_root(str(root))
+    Path(layout.internal).mkdir(parents=True)
+    _folder(root, "Research", "A")
+    archive = Path(layout.tool_archive_prefix("A", "Research") + "a" * 32 + ".tar.gz")
+    archive.write_bytes(b"private")
+    hook = "    os.rename(path(src), path(dst))"
+    force_copy = '    if src == "Research": raise OSError(18, "EXDEV")\n' if copy else ""
+    kill = "    os._exit(77)"
+    fault = force_copy + "\n".join([hook, kill] if landed else [kill, hook])
+    monkeypatch.setattr(_folders, "_SCRIPT", _SCRIPT.replace(hook, fault))
+    with pytest.raises(RuntimeError, match="exited 77"):
+        await _move._clear_move_folder(
+            runtime, str(root), "move-1", "Research", "copy", workspace_id="A"
+        )
+    assert archive.read_bytes() == b"private"
+    assert (root / LEFTOVERS / "move-1").exists() is landed
+    assert folder_moved(root, archive) is landed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("landed", [True, False])
+async def test_restarting_a_rename_keeps_the_original_archive_guard(root, monkeypatch, landed):
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox._asset_receiver import FolderStaged, folder_moved
+    from src.server.services.computer_manager import _folders
+
+    runtime = _SubprocessRuntime()
+    runtime.provider = "ssh"
+    layout = SandboxLayout.for_root(str(root))
+    Path(layout.internal).mkdir(parents=True)
+    _folder(root, "Research", "A")
+    archive = Path(layout.tool_archive_prefix("A", "Research") + "a" * 32 + ".tar.gz")
+    archive.write_bytes(b"private")
+    row = {"id": "A", "source": "Research", "target": "Macro"}
+    hook = "    os.rename(path(src), path(dst))"
+
+    async def move(fault):
+        monkeypatch.setattr(_folders, "_SCRIPT", _SCRIPT.replace(hook, fault))
+        return await _folders._run_folder_script(
+            runtime, str(root), moves=[row], tombstones=[], prune=False,
+        )
+
+    stop = 'dst == "Macro"' if landed else 'src == "Research"'
+    with pytest.raises(RuntimeError, match="exited 77"):
+        await move(hook + f"\n    if {stop}: os._exit(77)")
+    row.update(staged=True, landings=["Macro"])
+    if landed:
+        assert folder_moved(root, archive)
+        row.update(target="New")
+        with pytest.raises(RuntimeError, match="exited 77"):
+            await move('    if src == "Macro": os._exit(77)\n' + hook)
+        assert folder_moved(root, archive)
+        assert _owner(root, "Macro") == "A"
+    else:
+        with pytest.raises(FolderStaged):
+            folder_moved(root, archive)
+        report = await move('    if dst == "Macro": raise PermissionError()\n' + hook)
+        assert report["moves"] == {"A": "Research"}
+        assert archive.exists() and not folder_moved(root, archive)
+
+
+@pytest.mark.asyncio
 async def test_clearing_a_deleted_workspace_runs_the_real_script(root, monkeypatch):
     from contextlib import asynccontextmanager
     from unittest.mock import AsyncMock

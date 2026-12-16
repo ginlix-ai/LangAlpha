@@ -68,12 +68,11 @@ _WRAPPER_CODEGEN_MAJOR = "5"
 RESULT_BODY_TRACE_BUDGET_BYTES = 4 * 1024 * 1024
 
 
-def _safe_func_name(name: str) -> str:
+def wrapper_name(name: str) -> str:
     """Map an MCP tool name to a wrapper function name.
 
     Uses the shared identifier sanitizer; falls back to a stable placeholder so
-    codegen never emits an illegal ``def`` (collision detection happens upstream
-    in :func:`mcp_sanitize.sanitize_tool_set`).
+    codegen and overlay selection agree even on the fallback name.
     """
     return sanitize_tool_name(name) or "_invalid_tool"
 
@@ -164,8 +163,8 @@ except ImportError:
 '''
 
         # For untrusted servers, validate + de-collide tool names so one
-        # hostile/duplicate name can't break the module (builtins keep their
-        # historical behavior; they are trusted and already collision-free).
+        # hostile/duplicate name can't break the module. The overlay already
+        # selected the last callable descriptor for each built-in wrapper.
         if untrusted:
             sanitized = sanitize_tool_set(tools)
             if sanitized.skipped:
@@ -204,7 +203,7 @@ except ImportError:
             Python function code, or "" when the tool cannot ship at all
         """
         # Generate function signature
-        func_name = _safe_func_name(tool.name)
+        func_name = wrapper_name(tool.name)
         bindings = self._bind_params(tool, server_name)
         if bindings is None:
             return ""
@@ -470,7 +469,7 @@ except ImportError:
             example_args.append(f"{b.py}={value}")
         if not example_args:
             return ""
-        func_name = _safe_func_name(tool.name)
+        func_name = wrapper_name(tool.name)
         return f"{func_name}({', '.join(example_args[:limit])})"
 
     def _example_value(self, info: dict[str, Any]) -> str:
@@ -562,7 +561,7 @@ except ImportError:
         Returns:
             Markdown documentation string
         """
-        func_name = _safe_func_name(tool.name)
+        func_name = wrapper_name(tool.name)
         # Same bindings as the generated wrapper: the documented signature is
         # the exact callable — sanitized names included. Docs that show the
         # wire name (`type`) for a wrapper whose param is `type_` send the

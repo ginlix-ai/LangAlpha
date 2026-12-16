@@ -75,6 +75,7 @@ from harness.core.sandbox._shared import (
     publish_private_file,
     publish_token_file,
 )
+from harness.core.sandbox.asset_installer import AssetInstaller
 from harness.core.sandbox import assets as _assets
 from harness.core.sandbox import execution as _execution
 from harness.core.sandbox import files as _files
@@ -247,6 +248,10 @@ class Sandbox:
     def working_dir(self) -> str:
         """The sandbox working directory (available from construction, updated after setup)."""
         return self._work_dir
+
+    @property
+    def asset_installer(self) -> AssetInstaller:
+        return type(self.provider).asset_installer
 
     @property
     def layout(self) -> SandboxLayout:
@@ -997,11 +1002,17 @@ class Sandbox:
         except Exception as e:
             logger.warning(f"Error creating workspace directories: {e}")
 
-    async def _upload_internal_packages(self) -> None:
+    async def _upload_internal_packages(
+        self,
+        previous: dict[str, str] | None = None,
+        *,
+        force: bool = False,
+        expected_receipt: bytes | None = None,
+    ) -> bool:
         """Mirror the ``_SANDBOX_INTERNAL_PACKAGES`` set into ``_internal/src/``.
 
-        All-or-nothing: the whole set ships together, gated by the single
-        ``internal_packages`` manifest module.
+        A single manifest version covers the set. SSH can omit files the
+        receiver verifies against that version before publication.
         """
         internal_root = Path(self.layout.internal_src)
 
@@ -1016,41 +1027,19 @@ class Sandbox:
                 "Skipping internal package upload - local src/__init__.py not found",
                 src_dir=str(local_src_dir),
             )
-            return
+            return False
 
         assert self.runtime is not None
 
-        # Collect unique parent dirs → single mkdir command
-        parent_dirs = {str(Path(str(internal_root / rel)).parent) for _, rel, _ in files}
-        mkdir_cmd = "mkdir -p " + " ".join(shlex.quote(d) for d in sorted(parent_dirs))
-        await self._exec_call(
-            mkdir_cmd,
-            retry_policy=RetryPolicy.SAFE,
+        replaced = await self.asset_installer.upload_packages(
+            self, files, previous, force=force, expected_receipt=expected_receipt
         )
-
-        batch: list[tuple[bytes | str, str]] = [
-            (local_path if isinstance(local_path, bytes) else str(local_path), str(internal_root / rel_path))
-            for local_path, rel_path, _ in files
-        ]
-        await self._upload_files_call(
-            batch,
-            retry_policy=RetryPolicy.SAFE,
-        )
-        # Uploads land 0644.
-        modes: dict[int, list[str]] = {}
-        for _, rel_path, mode in files:
-            if mode is not None:
-                modes.setdefault(mode, []).append(shlex.quote(str(internal_root / rel_path)))
-        for mode, paths in modes.items():
-            await self._exec_call(
-                f"chmod {mode:o} {' '.join(paths)}",
-                retry_policy=RetryPolicy.SAFE,
-            )
         logger.debug(
             "Uploaded internal packages to sandbox",
-            uploaded_files=len(batch),
+            uploaded_files=len(files),
             sandbox_root=str(internal_root),
         )
+        return replaced
 
     # ── Unified manifest helpers ────────────────────────────────────────
 
@@ -1439,9 +1428,14 @@ class Sandbox:
         project: ProjectContext,
         mcp_registry: MCPRegistry,
         tool_version: str | None = None,
+        union_ledger: dict | None = None,
     ) -> None:
         return await _tool_overlay.install_tool_modules(
-            self, project=project, mcp_registry=mcp_registry, tool_version=tool_version
+            self,
+            project=project,
+            mcp_registry=mcp_registry,
+            tool_version=tool_version,
+            union_ledger=union_ledger,
         )
 
     async def workspace_overlay_missing(

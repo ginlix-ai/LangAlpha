@@ -228,6 +228,7 @@ async def test_a_folder_on_its_owners_machine_is_kept_and_marked_done(sweep, act
 
 def _left(**overrides):
     row = {
+        "workspace_id": "ws-1",
         "move_id": MOVE_ID,
         "source_computer_id": SOURCE,
         "source_folder": "Research",
@@ -247,7 +248,8 @@ def left(sweep):
     async def release(move_id, moved):
         sweep.events.append(("release", move_id, moved))
 
-    async def clear(runtime, root, tombstone, folder, stuck):
+    async def clear(runtime, root, tombstone, folder, stuck, *, workspace_id):
+        assert workspace_id == "ws-1"
         sweep.events.append(("clear", root, tombstone, folder, stuck))
         return state.moved
 

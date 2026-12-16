@@ -1033,7 +1033,8 @@ async def claim_folders_left_in_place(limit: int = 1) -> List[Dict[str, Any]]:
                 FOR UPDATE OF m SKIP LOCKED
             ) due
             WHERE claimed.move_id = due.move_id
-            RETURNING claimed.move_id, claimed.source_computer_id, claimed.source_folder,
+            RETURNING claimed.move_id, claimed.workspace_id,
+                      claimed.source_computer_id, claimed.source_folder,
                 due.source_gone
             """,
             {

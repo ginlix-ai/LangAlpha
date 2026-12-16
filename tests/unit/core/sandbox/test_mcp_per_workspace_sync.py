@@ -7,13 +7,13 @@ audited read site correctly, and discover_user_mcp_schemas isolates per-server
 errors + parses file-IPC output.
 """
 
-import ast
+import asyncio
 import errno
 import hashlib
 import json
 import os
 import shutil
-import sys
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -31,11 +31,11 @@ from harness.config.core import (
 )
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext
+from harness.core.sandbox._tool_reconcile import prune_union
 from harness.core.sandbox.assets import asset_sync_context
 from harness.core.sandbox.providers._image_recipe import builtin_mcp_packages
 from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
 from harness.core.sandbox.tool_overlay import (
-    _SCRIPT,
     ToolOverlayError,
     doc_name,
     install_tool_modules,
@@ -332,6 +332,7 @@ class TestManifestRegression:
             "mcp_servers",
             "tool_schemas",
             "client_codegen",
+            "overlay_selection",
         }
 
     @pytest.mark.asyncio
@@ -790,7 +791,9 @@ class TestWorkspaceOverlayGate:
         settled = remote_manifest or await self._sandbox()._compute_sandbox_manifest()
         sandbox._wait_ready = AsyncMock()
         sandbox.ensure_sandbox_ready = AsyncMock()
-        sandbox._prune_disabled_tool_modules = AsyncMock()
+        sandbox._prune_disabled_tool_modules = AsyncMock(
+            side_effect=kwargs.pop("prune", None)
+        )
         sandbox._read_unified_manifest = AsyncMock(return_value=settled)
         sandbox._install_tool_modules = AsyncMock()
         sandbox._start_internal_mcp_servers = AsyncMock()
@@ -798,16 +801,101 @@ class TestWorkspaceOverlayGate:
         sandbox._cleanup_legacy_manifests = AsyncMock()
         sandbox._upload_mcp_server_files_impl = AsyncMock(return_value=set())
         sandbox._prune_mcp_server_files = AsyncMock()
-        sandbox._upload_internal_packages = AsyncMock()
-        sandbox.adownload_file_bytes = AsyncMock(
-            return_value=json.dumps(ledger).encode("utf-8")
+        sandbox._upload_internal_packages = AsyncMock(
+            return_value=kwargs.pop("packages_replaced", False)
         )
-        with patch("harness.core.sandbox.assets.run_layout_migrations", AsyncMock()):
+        sandbox.adownload_file_bytes = AsyncMock(
+            return_value=json.dumps(ledger).encode("utf-8"),
+            side_effect=kwargs.pop("ledger_error", None),
+        )
+        with patch(
+            "harness.core.sandbox.assets.run_layout_migrations",
+            AsyncMock(return_value=settled["layout_version"]),
+        ):
             return await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
-                project=ProjectContext(self.WORKSPACE, self.DIR),
+                project=kwargs.pop("project", ProjectContext(self.WORKSPACE, self.DIR)),
                 **kwargs,
             )
+
+    @pytest.mark.asyncio
+    async def test_ssh_read_failure_does_not_publish_against_an_empty_ledger(self):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        sandbox.adownload_file_bytes_capped = AsyncMock(return_value=b"")
+        failed = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def prune(**kwargs):
+            await release.wait()
+            assert sandbox._tool_refresh_lock.locked()
+            finished.set()
+
+        async def fail(path):
+            failed.set()
+            raise TimeoutError("ledger unavailable")
+
+        sync = asyncio.create_task(
+            self._settled_sync(sandbox, {}, ledger_error=fail, prune=prune)
+        )
+        try:
+            await asyncio.wait_for(failed.wait(), timeout=5)
+            # Give the failed read's callback a chance to release the lock.
+            await asyncio.sleep(0)
+            assert not sync.done()
+        finally:
+            release.set()
+            with pytest.raises(TimeoutError, match="ledger unavailable"):
+                await sync
+        assert finished.is_set()
+        sandbox._install_tool_modules.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("repaired", [False, True])
+    async def test_retirement_restarts_daemon_only_on_repair(self, repaired):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        version = manifest["modules"]["internal_packages"]["version"]
+        receipt = f"{version}:~{'a' * 32}".encode()
+        sandbox.adownload_file_bytes_capped = AsyncMock(return_value=receipt)
+        ledger = self._ledger(self.WORKSPACE)
+        ledger["publication"] = "batch"
+        ledger["tool_versions"] = {
+            self.WORKSPACE: manifest["modules"]["tool_modules"]["version"]
+        }
+        await self._settled_sync(
+            sandbox, ledger, remote_manifest=manifest, packages_replaced=repaired
+        )
+        sandbox._upload_internal_packages.assert_awaited_once()
+        assert sandbox._upload_internal_packages.await_args.kwargs["expected_receipt"] == receipt
+        if repaired:
+            sandbox._start_internal_mcp_servers.assert_awaited_once_with(replace=True)
+        else:
+            sandbox._start_internal_mcp_servers.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_failed_replacement_retries_without_reuploading(self):
+        sandbox = self._sandbox()
+        manifest = await sandbox._compute_sandbox_manifest()
+        manifest["modules"]["internal_packages"]["version"] = "previous"
+        ledger = await self._current_ledger(sandbox)
+        sandbox.mcp_server_sessions = {"supervisor": {"started": False}}
+        await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
+        pending = sandbox._write_unified_manifest.await_args.args[0]
+        assert pending["supervisor_restart_pending"]
+
+        other = self._sandbox()
+        other.mcp_server_sessions = {"supervisor": {"started": True}}
+        await self._settled_sync(other, ledger, remote_manifest=pending)
+        other._start_internal_mcp_servers.assert_awaited_once_with(replace=True)
+        other._upload_internal_packages.assert_not_awaited()
+        other._install_tool_modules.assert_not_awaited()
+        complete = other._write_unified_manifest.await_args.args[0]
+        assert "supervisor_restart_pending" not in complete
+        await self._settled_sync(other, ledger, remote_manifest=complete)
+        other._start_internal_mcp_servers.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_a_workspace_with_no_claim_gets_its_overlay(self):
@@ -851,6 +939,7 @@ class TestWorkspaceOverlayGate:
         sandbox._install_tool_modules.assert_awaited_once_with(
             project=ProjectContext(self.WORKSPACE, self.DIR),
             tool_version=version,
+            union_ledger=ledger,
             mcp_registry=sandbox.mcp_registry,
         )
 
@@ -866,6 +955,101 @@ class TestWorkspaceOverlayGate:
         result = await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
 
         assert result.refreshed_modules == []
+        sandbox._install_tool_modules.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("force", "existing"), [(False, False), (False, True), (True, False), (True, True)]
+    )
+    async def test_ssh_bare_start_never_claims_tools_for_the_root(self, force, existing):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        previous = {"version": "sibling", "source_versions": {"overlay_selection": "prior"}}
+        if existing:
+            manifest["modules"]["tool_modules"] = previous.copy()
+            manifest["modules"]["mcp_servers"] = {"version": "prior"}
+        else:
+            manifest["modules"].pop("tool_modules")
+            manifest["modules"].pop("mcp_servers")
+        sandbox.adownload_file_bytes_capped = AsyncMock(
+            return_value=manifest["modules"]["internal_packages"]["version"].encode()
+        )
+        result = await self._settled_sync(
+            sandbox, self._ledger("sibling"), remote_manifest=manifest,
+            project=None, force_refresh=force,
+        )
+        sandbox.adownload_file_bytes.assert_not_awaited()
+        assert "tool_modules" not in result.refreshed_modules
+        assert "mcp_servers" not in result.refreshed_modules
+        sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+        sandbox._prune_mcp_server_files.assert_not_awaited()
+        sandbox._install_tool_modules.assert_not_awaited()
+        sandbox._prune_disabled_tool_modules.assert_not_awaited()
+        if force:
+            sandbox._write_unified_manifest.assert_awaited_once()
+        if sandbox._write_unified_manifest.await_count:
+            written = sandbox._write_unified_manifest.await_args.args[0]
+            if existing:
+                assert written["modules"]["tool_modules"] == previous
+                assert written["modules"]["mcp_servers"] == {"version": "prior"}
+            else:
+                assert "tool_modules" not in written["modules"]
+                assert "mcp_servers" not in written["modules"]
+
+    @pytest.mark.asyncio
+    async def test_ssh_root_repairs_an_interrupted_install_with_a_current_manifest(self):
+        self.DIR = ""
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        sandbox.adownload_file_bytes_capped = AsyncMock(
+            return_value=manifest["modules"]["internal_packages"]["version"].encode()
+        )
+        ledger = self._ledger(self.WORKSPACE)
+        ledger["tool_versions"] = {}
+
+        result = await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
+
+        assert result.refreshed_modules == ["tool_modules"]
+        sandbox._install_tool_modules.assert_awaited_once()
+        sandbox._upload_internal_packages.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_overlay_selection_change_refreshes_tools_once_without_daemon_restart(self):
+        sandbox = self._sandbox()
+        with patch("harness.core.sandbox.assets.OVERLAY_SELECTION_VERSION", "older"):
+            ledger = await self._current_ledger(sandbox)
+            older = await sandbox._compute_sandbox_manifest()
+
+        result = await self._settled_sync(sandbox, ledger, remote_manifest=older)
+        assert result.refreshed_modules == ["tool_modules"]
+        sandbox._start_internal_mcp_servers.assert_awaited_once_with(replace=False)
+        ledger["tool_versions"][self.WORKSPACE] = sandbox._install_tool_modules.await_args.kwargs["tool_version"]
+
+        written = sandbox._write_unified_manifest.await_args.args[0]
+        await self._settled_sync(sandbox, ledger, remote_manifest=written)
+        sandbox._install_tool_modules.assert_not_awaited()
+        sandbox._start_internal_mcp_servers.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("legacy", [False, True])
+    async def test_ssh_cleanup_retries_with_current_tool_version(self, legacy):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        manifest = await sandbox._compute_sandbox_manifest()
+        sandbox.adownload_file_bytes_capped = AsyncMock(
+            return_value=manifest["modules"]["internal_packages"]["version"].encode()
+        )
+        ledger = await self._current_ledger(sandbox)
+        if not legacy:
+            ledger["publication"] = "batch"
+            ledger["pending_files"] = {"demo": {"demo.py": ["hash"]}}
+        await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
+        sandbox._install_tool_modules.assert_awaited_once()
+        ledger.pop("pending_files", None)
+        ledger["publication"] = "clean"
+        await self._settled_sync(sandbox, ledger, remote_manifest=manifest)
         sandbox._install_tool_modules.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -1090,38 +1274,6 @@ class TestDocPathTraversal:
 # ---------------------------------------------------------------------------
 
 
-def _script_prune(*, union_tools, union_docs, expected, legacy_client, printed):
-    """``prune_union`` compiled out of the reconcile script.
-
-    The prune runs in the sandbox under the union's flock, so the only faithful
-    way to exercise it is over a real tree with the host's own arguments.
-    ``fail`` ends the pass with an error payload, which reaches the host as a
-    raise rather than as a clean sweep.
-    """
-    module = ast.parse(_SCRIPT)
-    wanted = {"fail", "remove", "listdir", "prune_union"}
-    fns = [
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
-    ]
-    assert {fn.name for fn in fns} == wanted
-    ns: dict = {
-        "errno": errno,
-        "os": os,
-        "shutil": shutil,
-        "sys": sys,
-        "json": json,
-        "print": printed.append,
-        "UNION_TOOLS": union_tools,
-        "UNION_DOCS": union_docs,
-        "EXPECTED_DOCS": expected,
-        "LEGACY_CLIENT": legacy_client,
-    }
-    exec(compile(ast.Module(body=fns, type_ignores=[]), "<tool_overlay>", "exec"), ns)
-    return ns["prune_union"]
-
-
 class TestStaleDocSweep:
     """A tool that leaves a server's set loses its doc in the same sync.
 
@@ -1203,13 +1355,12 @@ class TestStaleDocSweep:
         (docs / "broker").mkdir(parents=True)
         for name in on_disk:
             (docs / "broker" / name).touch()
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(docs),
             expected=args["expectedDocs"],
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         gone = prune([])
         return sorted(p.name for p in (docs / "broker").iterdir()), gone
@@ -1294,13 +1445,12 @@ class TestStaleDocSweep:
         (docs / "broker").mkdir(parents=True)
         (docs / "broker" / "place_order.md").touch()
         (docs / "retired").mkdir()
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(docs),
             expected={"broker": []},
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         real_unlink = os.unlink
 
@@ -1316,13 +1466,12 @@ class TestStaleDocSweep:
             m.setattr(shutil, "rmtree", written_into)
             gone = prune(["retired"])
 
-        assert printed == []
         assert gone == [str(docs / "broker" / "place_order.md")]
         assert (docs / "retired").is_dir()
 
     @pytest.mark.asyncio
     async def test_an_unlistable_docs_dir_is_not_read_as_nothing_to_sweep(
-        self, tmp_path
+        self, tmp_path, capsys
     ):
         """An absent directory is genuinely empty; anything else is a failure.
 
@@ -1330,13 +1479,12 @@ class TestStaleDocSweep:
         be listed ends the pass instead of reading as "no stale docs here".
         """
         expected = {"broker": ["get_quote.md"]}
-        printed: list[str] = []
-        prune = _script_prune(
+        prune = partial(
+            prune_union,
             union_tools=str(tmp_path / "tools"),
             union_docs=str(tmp_path / "docs"),
             expected=expected,
             legacy_client=str(tmp_path / "tools" / "mcp_client.py"),
-            printed=printed,
         )
         assert prune([]) == []
 
@@ -1344,7 +1492,7 @@ class TestStaleDocSweep:
         (tmp_path / "docs" / "broker").touch()
         with pytest.raises(SystemExit):
             prune([])
-        assert json.loads(printed[-1])["status"] == "error"
+        assert json.loads(capsys.readouterr().out)["status"] == "error"
 
     @pytest.mark.asyncio
     async def test_a_sanitized_name_matches_the_doc_the_writer_produced(self, tmp_path):

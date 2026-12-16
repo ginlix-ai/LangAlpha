@@ -159,7 +159,7 @@ async def test_a_stopped_source_is_started_to_take_its_folder_back(put_back):
 
     put_back.manager.wake_computer.assert_awaited_once_with(SOURCE, user_id="user-1")
     put_back.clear.assert_awaited_once_with(
-        put_back.runtime, ROOT, f"move-{MOVE_ID}", "Research", "finish"
+        put_back.runtime, ROOT, f"move-{MOVE_ID}", "Research", "finish", workspace_id="ws-1"
     )
     (command,) = put_back.runtime.exec.await_args.args
     assert f"mv {ROOT}/{AWAY} {ROOT}/Research" in command

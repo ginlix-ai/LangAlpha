@@ -16,6 +16,8 @@ import structlog
 
 from src.utils.refusals import refused
 
+from .asset_installer import AssetInstaller
+
 if TYPE_CHECKING:
     from harness.core.sandbox.platform_secrets import (
         ReconciledPlatformSecret,
@@ -755,6 +757,9 @@ class SandboxProvider(ABC):
 
     # The backend's name as a person reads it.
     label: ClassVar[str]
+
+    # Stateless policy for setup and subsequent workspace syncs.
+    asset_installer: ClassVar[AssetInstaller] = AssetInstaller()
     # Whether its sandboxes run off this host, where only a publicly routable
     # address reaches the server.
     runs_remote: ClassVar[bool] = True

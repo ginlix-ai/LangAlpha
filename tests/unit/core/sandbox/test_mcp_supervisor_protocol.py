@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from harness.core.sandbox._shared import PREVIOUS_ENV_NAMES, WORKSPACE_CONFIG_ENV
+from harness.core.sandbox._supervisor_ready import wait_ready
 from harness.core.sandbox.supervisor_runtime import daemon as d
 from harness.core.sandbox.supervisor_runtime import protocol as p
 
@@ -531,6 +532,18 @@ def test_absent_config_file_refuses_until_repaired(start_supervisor, tmp_path):
         _call(2, "alpha", workspace_id="ws-1", config_path=missing)
     )
     assert [f["type"] for f in healed] == [p.TYPE_ACK, p.TYPE_REPLY]
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_replacement_requires_a_live_health_reply(start_supervisor):
+    harness = start_supervisor(FakeBackend(set()))
+    path = harness.supervisor.socket_path
+    assert wait_ready(path, p)
+    stale = path + ".dead"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(stale)
+    assert os.path.exists(stale)
+    assert not wait_ready(stale, p, timeout=0.05)
 
 
 @pytest.mark.needs_host("unix_socket")
