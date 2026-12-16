@@ -113,6 +113,7 @@ langalpha workspaces delete <ws> [-y] [--delete-files]
 langalpha threads list [-w WS] [--archived] [--limit N] [--offset N]
 langalpha threads show <id>
 langalpha threads output <id> [--turns N]
+langalpha threads output <id> [--list-turns] [--from-turn N] [--to-turn N [--through VERSION]]
 langalpha threads new <message...> -w WS [-m MODEL] [--wait] [--detach]
 langalpha threads send <id> <message...> [-m MODEL] [--wait] [--detach]
 langalpha threads follow <id>

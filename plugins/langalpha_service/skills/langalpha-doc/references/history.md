@@ -20,13 +20,17 @@ Each thread's transcript sits in the workspace the thread belongs to:
 
 `../.agents/threads.jsonl` lists every thread on this computer, sibling workspaces included, newest first. Each line has `thread_id`, `handle` (what tools and `la` take in place of the id, where the thread has one), `title`, `workspace` (its display name, not its folder), `workspace_id`, `created_at`, `updated_at` and `transcript`, the thread's transcript folder as an absolute path, or `null` when none is saved yet (a thread whose first turn has not completed), so there is nothing to search.
 
+`la threads output <id> --list-turns` lists saved turns. To read the questions and replies from `turn-0002.jsonl` through `turn-0004.jsonl`, run `la threads output <id> --from-turn 2 --to-turn 4`. Omit `--to-turn` to read through the latest saved turn. Use the files for tool calls and results.
+
+A fork continues its parent’s numbering. Its manifest lists the earlier files under `forked_from`. A `/btw` side chat starts at turn 1 with the side question. Its manifest names the parent and the last inherited turn under `side_chat_of`. Add to chat attaches the new turns to the main draft. The parent receives them when the user sends it. Keep the supplied `--through` value when reading an attachment. If the conversation changed, ask the user to attach it again.
+
 ## Event lines
 
 Every line carries `seq`, `turn` (`run` in a task file), `type` and `id`.
 
 | `type` | Fields |
 |---|---|
-| `user` | `text`. The first line of a turn has `at` and `model`, the model that answered; a message sent while you were working has `steering: true` and text starting `[Steering from User]`; attachments show as `[image]` or `[file: name]` |
+| `user` | `text`. The first line of a turn has `at` and `model`, the model that answered; a message sent while you were working has `steering: true` and stays in the same turn; attachments show as `[image]` or `[file: name]` |
 | `assistant` | `text`, the visible reply only; `model` where the model that answered changes |
 | `tool_call` | `call_id`, `tool`, `args` in full, never truncated; `model` as on `assistant` |
 | `tool_result` | `call_id`, `tool`, `status`, `text` in full; `evicted` names the file a large result was saved to |
