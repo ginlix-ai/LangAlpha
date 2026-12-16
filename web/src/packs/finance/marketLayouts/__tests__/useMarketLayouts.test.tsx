@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
+import { avoidSelfComparison } from '../builtins';
 import { LayoutPicker } from '../LayoutPicker';
 import * as storage from '@/lib/userStorage';
 import { userLocalStorage } from '@/lib/userStorage';
@@ -375,5 +376,68 @@ it('clears the draft when the last pane interval edit is undone', async () => {
     expect(result.current.layout?.timeframe).toBe('15min');
     act(() => result.current.changeTimeframe('1day'));
     expect(result.current.layout).toBe(result.current.original);
+  } finally { unmount(); client.clear(); }
+});
+
+it('links built-in comparisons and their price chart, but keeps personal benchmarks independent', async () => {
+  const client = new QueryClient();
+  vi.mocked(listLayouts).mockResolvedValue([{
+    id: 'saved', revision: 1, updated_at: 'a',
+    layout: { name: 'Comparisons', arrangement: 'stack', sessions: 63, panes: [
+      { study: 'index', symbol: '$symbol', benchmark: 'SPY' },
+      { study: 'strength', symbol: '$symbol', benchmark: 'SPY', period: 10 },
+    ] },
+  }]);
+  const { result, rerender, unmount } = renderHook((id: string) => useLayoutLibrary(id, () => {}, null, 'NVDA'), {
+    initialProps: 'peer-divergence',
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  const panes = () => result.current.layout!.panes;
+  try {
+    act(() => result.current.changeStudy(1, { benchmark: 'AMD' }));
+    expect(panes().map(p => p.benchmark)).toEqual(['AMD', 'AMD', 'AMD']);
+    act(() => result.current.changeStudy(2, { benchmark: 'MSFT' }));
+    expect(result.current.layout).toBe(result.current.original);
+    rerender('trend-vs-market');
+    act(() => result.current.changeStudy(2, { benchmark: 'QQQ' }));
+    expect(panes().map(p => p.benchmark ?? p.symbol)).toEqual(['$symbol', 'QQQ', 'QQQ', 'QQQ']);
+    rerender('saved');
+    await waitFor(() => expect(result.current.entry?.id).toBe('saved'));
+    act(() => result.current.changeStudy(0, { benchmark: 'AMD' }));
+    expect(panes().map(p => p.benchmark)).toEqual(['AMD', 'SPY']);
+  } finally { unmount(); client.clear(); }
+});
+
+it('keeps the opening window on whole bars when changing the layout interval', () => {
+  const client = new QueryClient();
+  const { result, unmount } = renderHook(() => useLayoutLibrary('opening-range', () => {}, null, 'NVDA'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    act(() => result.current.changeTimeframe('30min'));
+    expect(result.current.layout).toMatchObject({ timeframe: '30min', openingMinutes: 30 });
+    act(() => result.current.changeTimeframe('1hour'));
+    expect(result.current.layout?.timeframe).toBe('30min');
+    act(() => result.current.changeTimeframe('1min'));
+    expect(result.current.layout).toMatchObject({ timeframe: '1min', openingMinutes: 30 });
+  } finally { unmount(); client.clear(); }
+});
+
+it('edits the chosen peer even while a ticker collision temporarily displays another benchmark', () => {
+  const client = new QueryClient();
+  const { result, rerender, unmount } = renderHook((symbol: string) => useLayoutLibrary('peer-divergence', () => {}, null, symbol), {
+    initialProps: 'NVDA',
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    act(() => result.current.changeStudy(0, { benchmark: 'AMD' }));
+    rerender('AMD');
+    act(() => result.current.changeStudy(1, { period: 30 }));
+    const draft = result.current.layout!;
+    expect(draft.panes[1]).toMatchObject({ period: 30, benchmark: 'AMD' });
+    expect(avoidSelfComparison(draft, 'AMD').panes.every(p => p.benchmark === 'SPY')).toBe(true);
+    rerender('NVDA');
+    expect(result.current.layout).toBe(draft);
+    expect(draft.panes.map(p => p.benchmark)).toEqual(['AMD', 'AMD', 'AMD']);
   } finally { unmount(); client.clear(); }
 });

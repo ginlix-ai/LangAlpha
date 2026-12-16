@@ -217,6 +217,121 @@ async function usdPrice(output) {
   return Number((await output.textContent()).match(/^\$([\d.]+)$/)?.[1]);
 }
 
+test('resizing a divider only changes its neighbours and persists per layout', async ({ page }) => {
+  const daily = Array.from({ length: 120 }, (_, i) => ({
+    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+  }));
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': { data: daily },
+    'GET /market-data/daily/stocks/QQQ': { data: daily },
+    'GET /market-data/daily/stocks/MSFT': { data: daily },
+  });
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  const first = page.getByRole('separator', { name: /Resize row 1/ });
+  const heights = () => page.locator('.layout-pane').evaluateAll(panes => panes.map(p => p.offsetHeight));
+  const open = async layout => {
+    await page.goto('/market?symbol=AAPL&layout=' + layout);
+    await expect(first).toBeVisible({ timeout: 15000 });
+  };
+  await open('breakout-radar');
+  const [a, b, c] = await heights();
+  const { x, y, width, height } = await first.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y + height / 2 - 64);
+  await page.mouse.up();
+  await expect.poll(heights).toEqual([a - 64, b + 64, c]);
+  await open('peer-divergence');
+  await expect.poll(heights).toEqual([a, b, c]);
+  await open('breakout-radar');
+  await expect.poll(heights).toEqual([a - 64, b + 64, c]);
+  await first.press('ArrowDown');
+  await expect.poll(heights).toEqual([a - 48, b + 48, c]);
+  await first.dblclick();
+  await expect.poll(heights).toEqual([a, b, c]);
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect.poll(heights).toEqual([a, b, c]);
+});
+
+test('breakout period, opening window and volume profile stay independently editable on one pane', async ({ page }) => {
+  const layout = {
+    name: 'Composite', arrangement: 'stack', timeframe: '5min', sessions: 60, panels: ['opening-range'],
+    panes: [{ symbol: '$symbol', study: 'breakout', period: 20, volumeOverlays: ['profile'] }],
+  };
+  const data = Array.from({ length: 40 }, (_, i) => ({
+    time: Date.UTC(2026, 11, 1, 14, 30 + 5 * i), open: 1234.56, high: 1234.5678, low: 1234.5591, close: 1234.56, volume: 50,
+  }));
+  await page.clock.setFixedTime(new Date('2026-12-01T18:00:00Z'));
+  await mockAPI(page, {
+    'GET /users/me/market-layouts': [{ id: 'composite', revision: 1, layout }],
+    'GET /market-data/intraday/stocks/AAPL': { data, display_decimals: 4 },
+  });
+  await page.goto('/market?symbol=AAPL&layout=composite');
+  const button = name => page.getByRole('button', { name });
+  await button(/Breakout period/).click({ timeout: 15000 });
+  await page.getByRole('spinbutton', { name: /Breakout period/ }).fill('12');
+  await button('Apply').click();
+  await button(/Opening window/).click();
+  await page.getByRole('menuitemradio', { name: '30m' }).click();
+  await button(/Volume profile range/).click();
+  await page.getByRole('menuitemradio', { name: 'Prior session' }).click();
+  await expect(button(/Breakout period/)).toHaveText('Breakout (12)');
+  await expect(button(/Opening window · 30m/)).toBeVisible();
+  await expect(button(/Volume profile range · Prior session/)).toBeVisible();
+  const opening = page.frameLocator('[data-panel=opening-range]').getByRole('button').first();
+  await expect(opening).toHaveAccessibleName(/1234\.5678.*1234\.5591/);
+});
+
+test('Breakout radar edits one lookback and switches the comparison without changing the primary ticker', async ({ page }) => {
+  const daily = Array.from({ length: 120 }, (_, i) => ({
+    time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+  }));
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': { data: daily },
+    'GET /market-data/daily/stocks/QQQ': { data: daily },
+    'GET /market-data/daily/stocks/SPY': { data: daily.map(bar => ({ ...bar, close: 100 })) },
+    'GET /market-data/search/stocks': { results: [{ symbol: 'SPY', name: 'SPDR' }] },
+  });
+  await page.goto('/market?symbol=AAPL&layout=breakout-radar');
+  const button = name => page.getByRole('button', { name });
+  const relative = page.locator('.layout-pane output').nth(1);
+  await expect(relative).toHaveText('0.00 pp', { timeout: 15000 });
+  await button(/Breakout period/).click();
+  const period = page.getByRole('spinbutton', { name: /Breakout period/ });
+  await period.fill('201');
+  await period.press('Enter');
+  await expect(period).toBeVisible();
+  await period.fill('35');
+  await period.press('Enter');
+  await expect(button(/Breakout period/)).toHaveText('Breakout (35)');
+  await expect(button(/Relative return period/)).toHaveText('Relative return (20)');
+  await button('Change benchmark, QQQ').click();
+  await page.getByRole('dialog').getByRole('combobox').fill('SPY');
+  await page.getByRole('option', { name: /SPY/ }).click();
+  // Dismissing the picker can leave the crosshair on a historical bar.
+  await page.mouse.move(0, 0);
+  await expect(relative).toHaveText('10.00 pp');
+  await expect(button(/Breakout period/)).toHaveText('Breakout (35)');
+  await page.locator('.layout-preview').getByRole('button', { name: 'Reset' }).click();
+  await expect(button(/Breakout period/)).toHaveText('Breakout (20)');
+  await expect(relative).toHaveText('0.00 pp');
+});
+
+test('explicitly picking the substitute benchmark edits the built-in layout', async ({ page }) => {
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/QQQ': { data: bars },
+    'GET /market-data/daily/stocks/SPY': { data: bars },
+    'GET /market-data/search/stocks': { results: [{ symbol: 'SPY', name: 'SPDR' }] },
+  });
+  await page.goto('/market?symbol=QQQ&layout=breakout-radar');
+  await page.getByRole('button', { name: 'Change benchmark, SPY' }).click();
+  await expect(page.locator('.layout-preview')).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('combobox').fill('SPY');
+  await page.getByRole('option', { name: /SPY/ }).click();
+  await expect(page.locator('.layout-preview').getByRole('button', { name: 'Reset' })).toBeVisible();
+});
+
 test('a published grid follows Market View and switches back to the single chart', async ({ page }) => {
   const daily = Array.from({ length: 220 }, (_, i) => ({
     time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
@@ -469,6 +584,60 @@ test('HTML panels select historical candles and return to the latest price', asy
   await expect(best).toHaveAttribute('aria-pressed', 'false');
   await expect(price).toHaveText('$465.00');
   await expect(reset).toHaveCount(0);
+});
+
+test('a selected squeeze still fits after narrowing the chart', async ({ page }) => {
+  const daily = Array.from({ length: 862 }, (_, i) => {
+    const close = i < 839 ? 100 : 160;
+    return { time: Date.UTC(2023, 6, i + 1, 16), open: close, high: close + 1, low: close - 1, close, volume: 1000 };
+  });
+  await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: daily } });
+  await page.setViewportSize({ width: 730, height: 880 });
+  await page.goto('/market?symbol=AAPL&layout=squeeze-replay');
+  const release = page.frameLocator('[data-panel=squeezes]').getByRole('button').first();
+  await release.click();
+  await expect(release).toHaveAttribute('aria-pressed', 'true');
+  const spacing = () => page.locator('.layout-pane [data-spacing]').evaluate(el => Number(el.dataset.spacing));
+  await expect.poll(spacing).toBeGreaterThan(0.49);
+  await page.setViewportSize({ width: 390, height: 880 });
+  await expect.poll(spacing).toBeLessThan(390 / 820);
+  await expect(release).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('built-in event rows replay one move or a full recovery and return to the latest close', async ({ page }) => {
+  const closes = [...Array(21).fill(100), 50, ...Array(135).fill(75), 100, 110];
+  const daily = closes.map((close, i) => ({
+    time: Date.UTC(2026, 0, i + 1, 16), open: close, high: close + 1, low: close - 1, close, volume: i === 21 ? 3000 : 1000,
+  }));
+  await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: daily } });
+  await page.goto('/market?symbol=AAPL&layout=big-moves');
+  const price = page.locator('.layout-pane output').first();
+  const move = page.frameLocator('[data-panel=big-moves]').getByRole('button', { name: /2026-01-22/ });
+  await expect(move).toHaveAccessibleName(/-50.0%.*3.00×.*\+50.0%/, { timeout: 15000 });
+  await move.click();
+  await expect(price).toHaveText('$50.00');
+  await expect(move).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.history-return').click();
+  await expect(price).toHaveText('$110.00');
+  await expect(move).toHaveAttribute('aria-pressed', 'false');
+  // A new calendar has arrived but its replacement buttons have yet to render.
+  expect(await move.evaluate(button => {
+    window.dispatchEvent(new MessageEvent('message', {
+      source: parent, data: { type: 'market:history', version: 100, dates: ['2026-09-01'] },
+    }));
+    button.click();
+    return button.getAttribute('aria-pressed');
+  })).toBe('false');
+  await page.locator('.layout-switch').click();
+  await page.locator('.layout-menu').getByRole('button', { name: /Drawdown replay/ }).click();
+  const decline = page.frameLocator('[data-panel=drawdowns]').getByRole('button').first();
+  await expect(decline).toHaveAccessibleName(/2026-01-21.*2026-01-22.*-50.0%.*136 sessions/);
+  await decline.press('Enter');
+  await expect(page.locator('.history-return')).toContainText('2026-01-21 – 2026-06-07');
+  await expect(price).toHaveText('$100.00');
+  await expect(page.locator('.layout-pane output').last()).toHaveText('0.00%');
+  await page.locator('.history-return').click();
+  await expect(price).toHaveText('$110.00');
 });
 
 test('similar periods omit undefined returns and recover after a zero live close', async ({ page }) => {

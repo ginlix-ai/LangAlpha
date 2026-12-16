@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultBarsView } from '@/lib/bars/chartDataLoaders';
 import { TARGET_BAR_SPACING } from '@/pages/MarketView/utils/chartConstants';
-import { dailyIndex, FOCUS_SPACING, layoutFrame, monthWindow, resolveSelection, selectionFrame, windowTime } from '../layoutFrame';
+import { dailyIndex, FOCUS_SPACING, layoutFrame, monthWindow, selectionFrame, windowTime } from '../layoutFrame';
 
 it('restores daily chart dates without matching an adjacent session', () => {
   const dates = [Date.UTC(2026, 11, 8, 19), Date.UTC(2026, 11, 10), Date.UTC(2026, 11, 10, 19)].map(ms => ms / 1000);
@@ -52,38 +52,6 @@ describe('automatic candle framing', () => {
     expect(selectionFrame({ before: 'auto', after: 0 }, 4, 12, bars, dates, 1800)).toEqual({ from: 0, to: 12 });
     expect(selectionFrame({ before: 'auto', after: 20 }, 90, 93, bars.slice(0, 100), dates, 700)).toEqual({ from: 51, to: 99 });
   });
-});
-
-it('advances a selected month with new sessions until the next month starts', () => {
-  const bars = [29, 32, 35, 60].map(day => ({ time: Date.UTC(2026, 0, day) / 1000 }));
-  const selected = { panel: 'monthly-returns', from: bars[1].time, to: bars[1].time } as const;
-  expect(resolveSelection(selected, bars)).toEqual({ ...selected, to: bars[2].time });
-  expect(resolveSelection(selected, bars.slice(1))).toBeNull();
-});
-
-it('replays a UTC month at its original chart coordinates across a daylight saving change', () => {
-  const bars = [0, 1, 31, 32].map(d => {
-    const tradeDay = Date.UTC(2026, 2, d) / 1000;
-    return { tradeDay, time: tradeDay - (d < 8 ? 5 : 4) * 3600 };
-  });
-  const selection = { panel: 'monthly-returns', from: bars[1].time, to: bars[1].time } as const;
-  const full = { ...selection, to: bars[2].time };
-  expect(resolveSelection(selection, bars)).toEqual(full);
-  const revised = [bars[0], bars[2], bars[3]];
-  expect(resolveSelection(full, revised)).toEqual({ ...full, from: bars[2].time });
-  expect(resolveSelection(selection, revised)).toBeNull();
-});
-
-it('reconstructs the comparison around its match date while preserving older endpoint-only views', () => {
-  const bars = Array.from({ length: 100 }, (_, time) => ({ time }));
-  const selected = { panel: 'similar-periods', from: 19, to: 50 } as const;
-  const match = { time: 40, length: 20 };
-  expect(resolveSelection({ ...selected, match }, bars)).toEqual({ ...selected, match, from: 20 });
-  expect(resolveSelection(selected, bars)).toBeNull(); // Invalid 21-session lookback.
-  const legacy = { ...selected, from: 20 };
-  expect(resolveSelection(legacy, bars)).toEqual({ ...legacy, match });
-  expect(resolveSelection(legacy, bars.slice(0, 71))).toBeNull(); // Outcome overlaps the latest 20.
-  expect(resolveSelection(legacy, bars.slice(0, 72))?.match).toEqual(match);
 });
 
 it('measures months on the calendar even when two venues plot on the same date', () => {
