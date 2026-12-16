@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -19,11 +20,7 @@ import { useSettingCopy } from '../components/useSettingCopy';
 import { FinderRow } from './FinderRow';
 import { SETTINGS } from '../sections';
 
-/**
- * Computers: every machine as a row that opens its details in the Computers
- * panel, over this page, and the way to add one. The panel stays the one
- * place a machine is changed; this page is the list it returns to.
- */
+/** Settings owns the list and the address of the selected computer. */
 export function ComputersPanel() {
   const { t } = useTranslation();
   const copy = useSettingCopy();
@@ -88,13 +85,14 @@ export function ComputersPanel() {
 /** One machine: its kind's glyph, its name and pills, and what it is doing. */
 function MachineRow({ computer, isThisMac }: { computer: Computer; isThisMac: boolean }) {
   const { t } = useTranslation();
+  const [, setParams] = useSearchParams();
   const Icon = computerIdentity(t, computer, isThisMac).icon;
   const workspaces = computer.workspace_count;
   return (
     <button
       type="button"
       className="settings-machine"
-      onClick={() => openComputersPanel({ view: 'details', computerId: computer.computer_id, returnTo: 'settings' })}
+      onClick={() => setParams({ tab: 'computers', computer: computer.computer_id })}
       data-testid="settings-computer"
       data-computer-id={computer.computer_id}
     >

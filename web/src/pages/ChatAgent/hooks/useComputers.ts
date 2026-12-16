@@ -87,7 +87,9 @@ export function computersList() {
     queryFn: () => getComputers(),
     staleTime: 30_000,
     refetchInterval: (query) =>
-      query.state.data?.computers.some((c) => activeSpecChange(c)) ? SPEC_CHANGE_POLL_MS : false,
+      query.state.data?.computers.some((c) =>
+        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'),
+      ) ? SPEC_CHANGE_POLL_MS : false,
   });
 }
 

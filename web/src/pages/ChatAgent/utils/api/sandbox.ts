@@ -1,22 +1,31 @@
 /**
- * Sandbox stats, packages and preview endpoints.
+ * Workspace tools, packages, preview and browser endpoints.
  */
 import { api, ApiError } from '@/api/client';
 import { apiErrorCoded, apiErrorDetail } from '@/api/errors';
 import type { BrowserRelease } from '../../components/filePanel/browserProtocol';
 
+interface WorkspaceStats {
+  provider?: string | null;
+  packages: { name: string; version: string }[];
+  disk_usage?: { used: string; available: string; total: string } | null;
+  directory_breakdown: { path: string; size: string }[];
+  mcp_servers: string[];
+  skills: { name: string }[];
+}
+
 export async function getSandboxStats(workspaceId: string) {
-  const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/sandbox/stats`);
+  const { data } = await api.get<WorkspaceStats>(`/api/v1/workspaces/${workspaceId}/sandbox/stats`);
   return data;
 }
 
 export async function installSandboxPackages(workspaceId: string, packages: string[]) {
-  const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/sandbox/packages`, { packages });
+  const { data } = await api.post<{ success: boolean; error?: string }>(`/api/v1/workspaces/${workspaceId}/sandbox/packages`, { packages });
   return data;
 }
 
 export async function refreshWorkspace(workspaceId: string) {
-  const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/refresh`);
+  const { data } = await api.post<{ status: string }>(`/api/v1/workspaces/${workspaceId}/refresh`);
   return data;
 }
 

@@ -70,7 +70,6 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
 
   return (
     <section className="computer-details-group" data-testid="computer-connection-details">
-      <h3 className="computer-details-title">{t('computer.connectionDetails.title', 'Connection')}</h3>
       {rows && (
         <dl className="computer-card-spec mt-0">
           {helper.version && (

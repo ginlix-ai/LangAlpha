@@ -38,7 +38,7 @@ import type { ComposerSend, ContextPayload, ReadyAttachment } from '../../../com
 import { attachmentSendParts } from '../utils/fileUpload';
 import FilePanel, { SYSTEM_DIR_PREFIXES } from './FilePanel';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
-import SandboxSettingsPanel from './SandboxSettingsPanel';
+import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { updateThreadTitle } from '../utils/api';
 import { isValidUuid } from '../utils/uuid';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
@@ -133,6 +133,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   // people, and its machine's settings (the owner's) are not offered.
   const sharedEntry = useSharedEntry(workspaceId);
   const { machineSettings } = useWorkspaceCapabilities(workspaceId);
+  const openComputer = workspaceComputerAction(wsData, machineSettings);
   // Latched: losing the workspace drops it from the list too, and leaving
   // still has to say why.
   const [wasShared, setWasShared] = useState(false);
@@ -218,7 +219,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const [renameError, setRenameError] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [showFilePanel, setShowFilePanel] = useState(false);
-  const [showSandboxPanel, setShowSandboxPanel] = useState(false);
   const [filePanelWidth, setFilePanelWidth] = useState(850);
   // Expanded, the panel lies over the whole gallery, as it does over a chat.
   // Closing the panel ends it, so the next open starts beside the cards.
@@ -706,18 +706,18 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   whose settings it does not have. A row that failed to load
                   (a 403 or 404 redirects instead) draws the plain icon, inert,
                   rather than loading for good. */}
-              <div
-                className={cn('flex items-center justify-center transition-colors', wsData && !isHome && machineSettings && 'cursor-pointer')}
-                onClick={wsData && !isHome && machineSettings ? () => setShowSandboxPanel(true) : undefined}
-              >
-                {!wsData && !wsError ? (
-                  <SkeletonBar className="w-10 h-10 rounded-lg" />
-                ) : isHome ? (
-                  <HomeRowIcon className="w-10 h-10" style={{ color: 'var(--color-accent-primary)' }} />
-                ) : (
-                  <img src={iconComputer} alt="Workspace" className="w-10 h-10" />
-                )}
-              </div>
+              {!wsData && !wsError ? (
+                <SkeletonBar className="w-10 h-10 rounded-lg" />
+              ) : isHome ? (
+                <HomeRowIcon className="w-10 h-10" style={{ color: 'var(--color-accent-primary)' }} />
+              ) : openComputer ? (
+                <button type="button" className="tap-target cursor-pointer rounded-lg hover:bg-(--color-bg-hover)"
+                  onClick={openComputer} title={t('chat.computerSettings')} aria-label={t('chat.computerSettings')}>
+                  <img src={iconComputer} alt="" className="w-10 h-10" />
+                </button>
+              ) : (
+                <img src={iconComputer} alt="Workspace" className="w-10 h-10" />
+              )}
               <h1
                 className="text-xl font-medium mt-3 text-center title-font"
                 style={{ color: 'var(--color-text-primary)' }}
@@ -992,14 +992,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
         isRenaming={isRenaming}
         error={renameError}
       />
-
-      {/* Sandbox Settings Panel */}
-      {showSandboxPanel && (
-        <SandboxSettingsPanel
-          onClose={() => setShowSandboxPanel(false)}
-          workspaceId={workspaceId}
-        />
-      )}
     </div>
   );
 }

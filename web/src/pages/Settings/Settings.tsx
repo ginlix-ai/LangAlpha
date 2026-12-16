@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, type ComponentType } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { useUser } from '@/hooks/useUser';
@@ -25,6 +25,7 @@ import { usePortalHost, type PortalStatus } from '@/components/AccountPortal/Por
 import { ExternalRedirect } from '@/components/ExternalRedirect';
 import { PORTAL_TAB, portalSettingsPath, portalUrl } from '@/components/AccountPortal/portalPaths';
 import { cn } from '@/lib/utils';
+import { ComputerSettings } from '@/pages/ChatAgent/components/ComputersDialog';
 import ComputersDialogHost from '@/pages/ChatAgent/components/ComputersDialogHost';
 import { closeComputerSpec, closeComputersPanel, useCloseComputersOnLeave } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { KeyOwners } from '@/packs/merge';
@@ -144,7 +145,8 @@ function PortalSlot({ status, setSlot, page }: { status: PortalStatus; setSlot: 
  */
 function Settings() {
   useCloseComputersOnLeave('settings');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setParams] = useSearchParams();
+  const closeDetails = useCallback(() => setParams({ tab: 'computers' }, { replace: true }), [setParams]);
   const location = useLocation();
   const { hash } = location;
   const focusSetting = (location.state as { focusSetting?: boolean } | null)?.focusSetting === true;
@@ -169,7 +171,8 @@ function Settings() {
   const want = portal?.want;
   useEffect(() => want?.(), [want]);
   const pageRef = useRef<HTMLDivElement>(null);
-  useScrollMemory(pageRef, `page:settings:${section ?? PORTAL_TAB}`);
+  const computerId = section === 'computers' ? searchParams.get('computer') : null;
+  useScrollMemory(pageRef, computerId ? `page:settings:computer:${computerId}` : `page:settings:${section ?? PORTAL_TAB}`);
   // A dialog opened from a section (Change spec's upgrade link) would cover
   // the portal page it led to.
   useEffect(() => {
@@ -236,7 +239,11 @@ function Settings() {
       <div className="settings-body">
         <SettingsRail view={view} />
         <div ref={pageRef} className={cn('settings-scroll', view.kind === 'portal' && 'settings-scroll--portal')}>
-          {view.kind === 'section' && <div className="settings-column">
+          {computerId ? (
+            <div className="settings-column">
+              <ComputerSettings key={computerId} computerId={computerId} onClose={closeDetails} />
+            </div>
+          ) : view.kind === 'section' && <div className="settings-column">
             <header className="settings-head">
               <h1 className="page-head-title">{t(SECTIONS[view.section].labelKey)}</h1>
               <p className="settings-head-def">{t(SECTIONS[view.section].descKey)}</p>
@@ -257,9 +264,7 @@ function Settings() {
           {view.kind === 'portal' && portal && <PortalSlot status={portal.status} setSlot={portal.setSlot} page={view.page} />}
         </div>
       </div>
-      {/* The Computers panel, opened from the Computers section's rows, and
-          Change spec, opened over Claude Code's view in Model access, so the
-          user stays where they started while the computer changes. */}
+      {/* Add computer, Change spec and computer dialogs opened from Model access. */}
       <ComputersDialogHost overSheet planInPlace />
     </div>
   );

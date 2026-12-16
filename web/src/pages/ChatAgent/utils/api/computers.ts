@@ -149,9 +149,78 @@ export async function stopComputer(computerId: string): Promise<ComputerActionRe
   return data;
 }
 
-export async function upgradeComputerRuntime(computerId: string): Promise<ComputerActionResponse> {
+export async function archiveComputer(computerId: string): Promise<ComputerActionResponse> {
   const { data } = await api.post<ComputerActionResponse>(
-    `/api/v1/computers/${computerId}/ssh/runtime/upgrade`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+    `/api/v1/computers/${computerId}/archive`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+type BrowserInstallation = 'missing' | 'installing' | 'ready' | 'unusable' | 'unavailable';
+
+export async function getBrowserInstallation(computerId: string): Promise<BrowserInstallation> {
+  const { data } = await api.get<BrowserInstallation>(
+    `/api/v1/computers/${computerId}/ssh/runtime/browser`, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function installComputerBrowser(computerId: string): Promise<BrowserInstallation> {
+  const { data } = await api.post<BrowserInstallation>(
+    `/api/v1/computers/${computerId}/ssh/runtime/browser`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean>;
+
+export async function checkComputerRuntime(computerId: string): Promise<RuntimeHealth> {
+  const { data } = await api.post<RuntimeHealth>(
+    `/api/v1/computers/${computerId}/ssh/runtime/check`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function repairComputerRuntime(computerId: string): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/ssh/runtime/repair`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export interface RuntimeDetails {
+  version: string;
+  executable: string;
+  binary: string;
+  managed: boolean;
+  system_available: boolean;
+  chrome: string | null;
+  installed: Record<string, string>;
+  options: Record<string, string[]>;
+  receipt: null | {
+    downloaded: number;
+    saved: number;
+    packages: { name: string; version: string; source: string | null; rejected: string | null }[];
+  };
+}
+
+export async function getRuntimeDetails(id: string): Promise<RuntimeDetails> {
+  const { data } = await api.get<RuntimeDetails>(`/api/v1/computers/${id}/ssh/runtime/details`, {
+    timeout: COMPUTER_MUTATION_TIMEOUT_MS,
+  });
+  return data;
+}
+
+export async function previewRuntime(id: string, options: string[]) {
+  const { data } = await api.post<{ download_bytes: number; reused: number; system_python: boolean; estimated: boolean }>(
+    `/api/v1/computers/${id}/ssh/runtime/preview`, { options }, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function upgradeComputerRuntime(computerId: string, options?: string[]): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/ssh/runtime/upgrade`, options ? { options } : null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;
 }

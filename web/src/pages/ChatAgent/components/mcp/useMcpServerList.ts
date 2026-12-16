@@ -15,7 +15,7 @@ import { refusalOf, type Refusal } from '../../utils/api/refusal';
 
 /**
  * The list controller both MCP surfaces run on: the user-level Plugins page
- * and the workspace settings MCP tab. The add/edit form, the import, the
+ * and the workspace MCP settings. The add/edit form, the import, the
  * switch, delete and the sign-in a save can turn out to need are written once
  * here; each surface keeps only what is genuinely its own (where a sign-in's
  * save lands, connect/disconnect and delete on one side, discovery on the

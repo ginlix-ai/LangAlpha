@@ -1,7 +1,6 @@
 import React, { Suspense, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import { SandboxSettingsContent } from '../SandboxSettingsPanel';
 import type { SubagentInfo } from '../ToolCallDetailView';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ApiAdapter, PanelTarget, PackTarget } from './types';
@@ -89,12 +88,6 @@ export function ActiveTabBody({
       );
     case 'drive':
       return <DriveTabBody tab={activeTab} tabs={tabs} active={active} />;
-    case 'settings':
-      return (
-        <div className="file-panel-settings">
-          <SandboxSettingsContent workspaceId={workspaceId} />
-        </div>
-      );
     case 'tool':
       return (
         <ToolTabBody

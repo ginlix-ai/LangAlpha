@@ -5,7 +5,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useNarrowContainer } from '@/hooks/useNarrowContainer';
 import {
@@ -248,7 +248,6 @@ function FilePanel({
   }, [apiAdapter, workspaceId]);
 
   const { data: wsData } = useWorkspace(workspaceId);
-  const isHome = isHomeWorkspace(wsData);
   const folders = useWorkspaceFolders();
   // The reader's memory store opens here as a tab. A share reads through an
   // adapter with no workspace id: it browses someone else's files and has no
@@ -550,7 +549,6 @@ function FilePanel({
 
   // Opening a singleton tab drops a reference still resolving, like any other
   // open, and leaves every draft parked where it is.
-  const openSettings = useCallback(() => { cancelPending(); tabs.openSettings(); }, [tabs, cancelPending]);
   const openMemory = useCallback(() => { cancelPending(); tabs.openMemory(); }, [tabs, cancelPending]);
   const openDriveFolder = useCallback((dir: string) => {
     cancelPending();
@@ -1120,8 +1118,7 @@ function FilePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
-              onOpenSettings={!readOnly && !isHome && capabilities.machineSettings ? openSettings : null}
-              workspaceName={wsData?.name}
+              onOpenSettings={workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings)}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
               overlay={narrow}

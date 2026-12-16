@@ -873,7 +873,6 @@ const OTHER_WS = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 const TAB_SAMPLES: Record<string, (tabs: TabsApi) => void> = {
   file: (tabs) => tabs.openFile('notes.md', { pin: true }),
   filePreview: (tabs) => tabs.openFile('docs/a.md'),
-  settings: (tabs) => tabs.openSettings(),
   memory: (tabs) => tabs.openMemory(),
   status: (tabs) => tabs.openStatus(),
   browser: (tabs) => tabs.openBrowser(),
@@ -1082,7 +1081,7 @@ async function filePanelTables() {
   }
 
   // How wide the panel stands for each kind in front or landing.
-  const kinds = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'chart', 'drive', 'tool', 'sources', 'widget', null];
+  const kinds = ['empty', 'file', 'memory', 'status', 'browser', 'preview', 'chart', 'drive', 'tool', 'sources', 'widget', null];
   const widths = Object.fromEntries(kinds.map((kind) => [String(kind), {
     kind: panelWidthKind(kind as Parameters<typeof panelWidthKind>[0]),
     fresh: panelWidthFor(kind as Parameters<typeof panelWidthFor>[0], {}, 640),

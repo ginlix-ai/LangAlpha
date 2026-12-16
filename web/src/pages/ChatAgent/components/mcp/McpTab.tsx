@@ -32,7 +32,7 @@ import { useMcpServerList } from './useMcpServerList';
 import { toastConnectorAdded } from './mcpAddedToast';
 
 /**
- * The "MCP" tab in the workspace settings panel: which of the account's
+ * The workspace’s MCP settings: which of the account's
  * servers this workspace uses. Servers live on the account and are selected
  * per workspace, so "Add server" creates an account server that is on here
  * only, an edit changes the account server everywhere it is on, and the

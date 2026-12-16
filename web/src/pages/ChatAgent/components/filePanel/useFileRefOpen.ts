@@ -79,7 +79,7 @@ export function useFileRefOpen({
   }, [openAt]);
 
   /**
-   * Take the ticket without opening a file: a chart, preview or settings tab
+   * Take the ticket without opening a file: a chart, preview or memory tab
    * brought to the front must not be pushed aside by a lookup that started
    * before it. Cheap when nothing is pending.
    */

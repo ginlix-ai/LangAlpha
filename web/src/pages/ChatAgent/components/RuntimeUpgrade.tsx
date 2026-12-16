@@ -37,6 +37,8 @@ export function RuntimeUpgrade({ computer, messages, idle }: {
 export function UpgradeAction({ computer, module }: { computer: Computer; module?: string }) {
   const { t } = useTranslation();
   const upgrade = useUpgradeComputerRuntime(computer.computer_id);
+  const phase = computer.ssh?.runtime_upgrade;
+  if (phase && phase !== 'failed') return <p role="status" className="text-sm">{t(`computer.options.${phase}`)}</p>;
   if (!['running', 'stopped'].includes(computer.status) && !upgrade.isPending) return null;
   return (
     <div className="flex flex-col items-start gap-2 rounded-xl border p-3 text-sm"
@@ -45,10 +47,12 @@ export function UpgradeAction({ computer, module }: { computer: Computer; module
         module, computer: computer.name,
       })}</p>}
       <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('computer.ssh.upgradeScope', 'This restarts {{brand}} for all workspaces on this computer. Your files stay in place.')}
+        {t('computer.ssh.upgradeScope', 'Once Full is ready and work finishes, {{brand}} will restart for all workspaces. Your files stay in place.')}
       </p>
       <Button size="sm" disabled={upgrade.isPending} onClick={() => upgrade.mutate()}>
-        {upgrade.isPending ? t('computer.ssh.upgradePending', 'Requesting upgrade…')
+        {upgrade.isPending && computer.status === 'running'
+          ? t('computer.ssh.preparingFull', 'Preparing Full — you can keep working')
+          : upgrade.isPending ? t('computer.ssh.upgradePending', 'Requesting upgrade…')
           : t('computer.ssh.upgradeFull', 'Upgrade to Full and restart')}
       </Button>
       {upgrade.isError && <p role="alert" className="text-xs">

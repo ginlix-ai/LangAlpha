@@ -90,7 +90,7 @@ export interface SortOption {
  * The kinds of tab the panel draws itself. A pack's tab is `pack` and names
  * its own kind (`packKind`), which is never one of these.
  */
-export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources', 'message', 'chat'] as const;
+export const BASE_TAB_KINDS = ['empty', 'file', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources', 'message', 'chat'] as const;
 export type BaseTabKind = (typeof BASE_TAB_KINDS)[number];
 
 export function isBaseTabKind(kind: string): kind is BaseTabKind {
