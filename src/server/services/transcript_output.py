@@ -30,8 +30,13 @@ def _retry() -> HTTPException:
     return HTTPException(409, "The transcript is updating. Try again in a moment.")
 
 
-async def _entries(thread_id: str, row: db.ThreadCheckpoint) -> list[dict[str, Any]]:
-    entries = await transcripts.saved_turns(thread_id, row)
+async def _entries(thread_id: str, row: db.ThreadCheckpoint, deadline: float) -> list[dict[str, Any]]:
+    # A first read may have to export the checkpoint before any files exist.
+    try:
+        async with asyncio.timeout_at(deadline):
+            entries = await transcripts.saved_turns(thread_id, row)
+    except TimeoutError:
+        raise HTTPException(503, "Transcript reader busy. Try again shortly.") from None
     if entries is None:
         raise _retry()
     return entries
@@ -83,13 +88,16 @@ def _reader_slots(loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
     return asyncio.Semaphore(4)
 
 
-async def _read_prefix(first: int, files: list[db.ListedFile]) -> list[str]:
+async def _read_prefix(
+    first: int, files: list[db.ListedFile], *, deadline: float | None = None
+) -> list[str]:
     """Stop fetching once the complete turns fill the text or byte budget."""
     blocks: list[str] = []
     remaining = _MAX_BYTES
     length = 0
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + _READ_SECONDS
+    if deadline is None:
+        deadline = loop.time() + _READ_SECONDS
     # A download timeout can still leave a complete prefix to render.
     download_until = deadline - min(1.0, _READ_SECONDS / 4)
     while len(blocks) < len(files):
@@ -168,7 +176,8 @@ async def side_chat_attachment(
     ):
         raise _retry()
 
-    entries = await _entries(thread_id, row)
+    deadline = asyncio.get_running_loop().time() + _READ_SECONDS
+    entries = await _entries(thread_id, row, deadline)
     # A rewritten turn invalidates the digest. Start over on the new branch.
     offset = next(
         (i + 1 for i, e in enumerate(entries) if after and e["through"] == after), 0
@@ -192,7 +201,7 @@ async def side_chat_attachment(
         return NoNewTurns()
     first = pending[0]["turn"]
     blocks = await _read_prefix(
-        first, [_file(thread_id, e, access.owner_id) for e in pending]
+        first, [_file(thread_id, e, access.owner_id) for e in pending], deadline=deadline
     )
     last = pending[len(blocks) - 1]
     await thread_access(parent_id, reader)
@@ -234,7 +243,8 @@ async def read_transcript(
         raise HTTPException(404, "Thread not found")
     lineage = ForkLineage.parse(row.fork)
     start = ThreadStart.of(lineage)
-    own = await _entries(thread_id, row)
+    deadline = asyncio.get_running_loop().time() + _READ_SECONDS
+    own = await _entries(thread_id, row, deadline)
     latest = own[-1]["turn"] if own else start.origin.visible(start.head.runs)
     begin, end = first or 1, last if last is not None else latest
     if end > latest or (begin > end and (first or last)):
@@ -265,7 +275,7 @@ async def read_transcript(
         source_row = await db.thread_checkpoint(source.thread_id)
         if source_row is None or source_row.workspace_id != row.workspace_id:
             raise _retry()
-        for e in await _entries(source.thread_id, source_row):
+        for e in await _entries(source.thread_id, source_row, deadline):
             if source.first <= e["turn"] <= upper:
                 entries[e["turn"]] = source.thread_id, e
 
@@ -293,7 +303,7 @@ async def read_transcript(
     elif files:
         if sum(file.byte_len for file in files) > _MAX_BYTES:
             raise _too_large()
-        blocks = await _read_prefix(begin, files)
+        blocks = await _read_prefix(begin, files, deadline=deadline)
         if len(blocks) != len(files):
             raise _too_large(begin + len(blocks) - 1)
         text = "\n\n".join(blocks)

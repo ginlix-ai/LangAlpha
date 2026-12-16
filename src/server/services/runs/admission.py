@@ -548,9 +548,12 @@ async def begin_run(
     )
     # The response is replaced on regeneration. Tie the sender's receipt
     # to the question so an edit on another device invalidates it too.
-    if request.request_key and not is_checkpoint_replay and retry_of is None:
-        from src.server.database.runs.steers import steer_receipt
+    from src.server.database.runs.steers import SIDE_CHAT_MARKER, steer_receipt
 
+    if (
+        request.request_key and not is_checkpoint_replay and retry_of is None
+        and isinstance(query_content, str) and SIDE_CHAT_MARKER in query_content
+    ):
         query_metadata = {
             **query_metadata,
             "question_receipt": steer_receipt(f"{user_id}:{request.request_key}"),

@@ -859,7 +859,8 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                     """
                     SELECT w.user_id, t.is_shared, t.msg_type, t.workspace_id,
                            t.llm_model, t.reasoning_effort, t.fast_mode, t.title,
-                           t.created_at, t.bot_id, t.bot_role
+                           t.created_at, t.bot_id, t.bot_role,
+                           t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat
                     FROM conversation_threads t
                     JOIN workspaces w ON w.workspace_id = t.workspace_id
                     WHERE t.conversation_thread_id = %s

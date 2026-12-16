@@ -63,7 +63,11 @@ async function withShares<T>(parent: string, apply: (shares: History) => T, sign
 // a stop or edit removed that prefix, keep its suffix dormant until the
 // missing turns are shared again. Validate every message on the chosen path.
 function position(entry?: History[string], missing?: ReadonlySet<string>) {
-  const paths = new Map<string, string[]>();
+  // Share the proof of each prefix. Copy just the selected path once,
+  // even after hundreds of incremental attachments.
+  type Proof = { length: number; key?: string; previous?: Proof };
+  const root: Proof = { length: 0 };
+  const paths = new Map<string, Proof>();
   let after: string | null = null;
   for (const r of entry?.receipts ?? []) {
     if (r.requestKey && missing?.has(r.requestKey)) continue;
@@ -78,19 +82,21 @@ function position(entry?: History[string], missing?: ReadonlySet<string>) {
       // when the server returned the original shorter share unread.
       if (r.requestKey) {
         for (const digest of compatible) {
-          if (!paths.has(digest)) paths.set(digest, [r.requestKey]);
+          if (!paths.has(digest)) paths.set(digest, { key: r.requestKey, length: 1 });
         }
       }
       after = null;
     }
-    const prefix = r.from ? paths.get(r.from) : [];
+    const prefix = r.from ? paths.get(r.from) : root;
     if (!prefix) continue;
-    const keys = r.requestKey ? [...prefix, r.requestKey] : prefix;
+    const keys = r.requestKey ? { key: r.requestKey, previous: prefix, length: prefix.length + 1 } : prefix;
     const known = paths.get(r.after);
     if (!known || keys.length < known.length) paths.set(r.after, keys);
     after = r.after;
   }
-  return { after, branch: entry?.branch ?? 0, shareKeys: after ? paths.get(after)! : [] };
+  const shareKeys: string[] = [];
+  for (let path = after ? paths.get(after) : undefined; path?.key; path = path.previous) shareKeys.push(path.key);
+  return { after, branch: entry?.branch ?? 0, shareKeys: shareKeys.reverse() };
 }
 
 export function sharedPosition(parent: string, side: string) {

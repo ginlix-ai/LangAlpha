@@ -63,6 +63,7 @@ test('close keeps the side chat, reopening replays without resending, and Delete
   expect(calls.forks).toBe(1);
   expect(calls.sends).toHaveLength(1);
   expect(calls.sends[0][1]).toContain('What changed?');
+  expect(JSON.parse(calls.sends[0][1]).require_side_chat).toBe(true);
   expect(calls.sends[0][1]).not.toContain('/btw');
   await pane.getByRole('textbox').fill('Wait for me');
   await page.getByRole('button', { name: 'Side chats', exact: true }).click();
@@ -196,6 +197,39 @@ test('Stop restores a returned steer beside newer side text even after closing t
   await page.getByRole('button', { name: 'What changed?', exact: true }).click();
   await expect(pane.getByRole('textbox')).toHaveValue('Newer text\n\nUnread steer');
   expect(calls.sends).toHaveLength(1);
+});
+
+test('a reopened pane keeps both drafts if a pending follow-up is refused', async ({ page }) => {
+  const calls = await prepare(page);
+  await send(page, '/btw What changed?');
+  const pane = page.locator('[data-side-chat]');
+  const input = pane.getByRole('textbox');
+  await expect(pane.getByText('Only in this side chat.')).toBeVisible();
+  const gate = Promise.withResolvers();
+  await page.route(`**/threads/${SIDE}/messages`, async (route) => {
+    await gate.promise;
+    await route.fulfill({ status: 429, json: { detail: 'Rate limit exceeded. Please try again later.' } });
+  }, { times: 1 });
+  try {
+    await input.fill('First follow-up');
+    await sendSide(pane);
+    await expect.poll(() => calls.sends.length).toBe(2);
+    await input.fill('Next question');
+    await page.getByRole('button', { name: 'Close What changed?' }).click();
+    await expect(pane).toHaveCount(0);
+    await replaySavedSide();
+    await page.getByRole('button', { name: 'Side chats', exact: true }).click();
+    await page.getByRole('button', { name: 'What changed?', exact: true }).click();
+    await expect(pane.getByText('Replayed side answer.')).toBeVisible();
+    await expect(input).toHaveValue('Next question');
+    await expect(pane.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  await expect(input).toHaveValue('Next question\n\nFirst follow-up');
+  await sendSide(pane);
+  await expect.poll(() => calls.sends.length).toBe(3);
+  expect(JSON.parse(calls.sends[2][1]).require_side_chat).toBe(true);
 });
 
 test('a late Stop restores steering while the reopened pane sends a follow-up', async ({ page }) => {
@@ -348,13 +382,21 @@ test('a side chat shows its own live task and workflow progress', async ({ page 
   await expect(pane.getByTestId('subagent-credit-stop-notice')).toContainText('Monthly credit limit reached');
 });
 
-for (const closed of [true, false]) {
-  test(`a profile write refreshes user and preferences (pane already closed: ${closed})`, async ({ page }) => {
+for (const state of ['closed', 'open', 'stopped']) {
+  test(`a profile write refreshes user and preferences (pane ${state})`, async ({ page }) => {
     await prepare(page);
+    const gate = Promise.withResolvers();
+    if (state === 'stopped') {
+      await page.route(`**/threads/${SIDE}/cancel*`, async (route) => {
+        await gate.promise;
+        await route.fulfill({ json: { cancelled: true } });
+      });
+    }
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${SIDE}/messages`, events: [
       { event: 'metadata', data: { run_id: 'profile' } },
-      sseEvents.messageChunk('Saving.'),
-      { event: 'artifact', holdUntil: closed ? 'write-profile' : undefined,
+      ...(state === 'stopped' ? [sseEvents.workspaceStatus('starting'),
+        { ...sseEvents.workspaceStatus('ready'), holdUntil: 'write-profile' }] : [sseEvents.messageChunk('Saving.')]),
+      { event: 'artifact', holdUntil: state === 'closed' ? 'write-profile' : undefined,
         data: { artifact_type: 'file_operation', artifact_id: 'profile', status: 'completed',
         payload: { operation: 'Edit', file_path: '.agents/user/profile/user.json' } } },
       sseEvents.messageChunk('Saved.'),
@@ -362,13 +404,26 @@ for (const closed of [true, false]) {
       sseEvents.creditUsage(),
     ].map((event) => ({ ...event, data: { ...event.data, thread_id: SIDE } })) });
     await send(page, '/btw Save profile');
-    await expect(page.locator('[data-side-chat]').getByText(closed ? 'Saving.' : 'Saving.Saved.', { exact: true })).toBeVisible();
-    if (closed) await page.getByRole('button', { name: 'Close Save profile' }).click();
-    const reads = ['/users/me', '/users/me/preferences'].map((path) =>
-      page.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname.endsWith(path)));
-    if (closed) await releaseSSE('write-profile');
-    await releaseSSE('end-profile');
-    await Promise.all(reads);
+    const pane = page.locator('[data-side-chat]');
+    try {
+      if (state === 'stopped') {
+        const stop = pane.getByRole('button', { name: 'Stop', exact: true });
+        const cancelling = page.waitForRequest((r) => r.url().includes('/cancel'));
+        await stop.click();
+        await cancelling;
+        await expect(stop).toHaveCount(0);
+      } else {
+        await expect(pane.getByText(state === 'closed' ? 'Saving.' : 'Saving.Saved.', { exact: true })).toBeVisible();
+        if (state === 'closed') await page.getByRole('button', { name: 'Close Save profile' }).click();
+      }
+      const reads = ['/users/me', '/users/me/preferences'].map((path) =>
+        page.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname.endsWith(path)));
+      if (state !== 'open') await releaseSSE('write-profile');
+      await releaseSSE('end-profile');
+      await Promise.all(reads);
+    } finally {
+      gate.resolve();
+    }
   });
 }
 
@@ -377,8 +432,9 @@ test('closing during creation keeps the pending question and reuses its fork', a
   const calls = await prepare(page, () => promise);
   await send(page, '/btw What changed?');
   await expect.poll(() => calls.forks).toBe(1);
-  await page.getByRole('button', { name: 'Close What changed?' }).click();
-  await expect(page.locator('[data-side-chat]')).toHaveCount(0);
+  const close = page.getByRole('button', { name: 'Close What changed?' });
+  await close.click();
+  await expect(close).toHaveCount(0);
   resolve();
   await page.getByRole('button', { name: 'Side chats', exact: true }).click();
   await page.getByRole('button', { name: 'What changed?', exact: true }).click();
@@ -386,6 +442,7 @@ test('closing during creation keeps the pending question and reuses its fork', a
   expect(calls.forks).toBe(1);
   expect(calls.sends).toHaveLength(1);
   expect(calls.sends[0][1]).toContain('What changed?');
+  expect(JSON.parse(calls.sends[0][1]).require_side_chat).toBe(true);
 });
 
 test('selecting /btw without a question opens an unsent side composer', async ({ page }) => {

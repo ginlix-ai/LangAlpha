@@ -583,6 +583,9 @@ async def _handle_send_message(
             # A shared workspace's member sends into any of its threads.
             await thread_access(thread_id, user_id, meta=thread_meta)
 
+        if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
+            raise HTTPException(status_code=404, detail="Side chat no longer available.")
+
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
         # later reader (the truncation, the regenerate's turn, the prior-turn
@@ -1740,6 +1743,8 @@ async def retry_thread(
 
     if checked is not None:
         request = request.model_copy(update={"checked_computer_id": checked})
+    if body and body.require_side_chat:
+        request = request.model_copy(update={"require_side_chat": True})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(

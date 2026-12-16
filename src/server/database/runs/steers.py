@@ -84,6 +84,11 @@ _STEER_JOB_COLUMNS = (
 )
 
 
+# Same envelope as chat-input.wire.ts. This only decides whether to
+# retain a receipt, never who can read the attachment.
+SIDE_CHAT_MARKER = "<summary>[Side chat · "
+
+
 def steer_receipt(request_key: str) -> str:
     """The archive only needs equality, never the original idempotency key."""
     return sha256(request_key.encode()).hexdigest()
@@ -94,8 +99,8 @@ async def missing_shares(thread_id: str, keys: list[str], user_id: str) -> list[
 
     The admitting run can finish before the steer is read. A question that
     starts its own turn survives regeneration on the query, while a mid-turn
-    message survives only on the response that read it. Terminal outbox rows
-    expire, so use them for pending work and the gap before finalization.
+    message survives only on the response that read it. The outbox covers
+    pending work. Delivery records the receipt before terminal jobs expire.
     """
     async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -796,30 +801,42 @@ async def confirm_jobs(
                       AND o.payload->>'steered_run_id' = %(owner)s::text
                       AND {_steer_sql(_LIVE_STEER_SQL)}
                     RETURNING o.hook_outbox_id, o.payload
-                ), receipts AS (
-                    -- Regeneration keeps the input checkpoint and query, but
-                    -- drops the response. Only confirmed input holds belong
-                    -- here. A late read of an older steer is still mid-turn.
-                    SELECT jsonb_agg(encode(sha256(convert_to(
-                        (payload->>'user_id') || ':' || (payload->>'request_key'), 'UTF8'
-                    )), 'hex')) AS keys
+                ), shares AS (
+                    SELECT payload ? 'ahead_of_input' AS ahead,
+                           payload->>'user_id' AS sender, payload->>'request_key' AS key
                     FROM delivered
-                    WHERE payload ? 'ahead_of_input' AND payload->>'outcome' = 'delivered'
+                    WHERE payload->>'outcome' = 'delivered'
+                      AND COALESCE(payload->>'target', 'thread') = 'thread'
                       AND payload->>'request_key' IS NOT NULL
-                    HAVING count(*) > 0
-                ), saved AS (
+                      AND strpos(payload->>'content', %(marker)s) > 0
+                ), receipts AS (
+                    -- Regeneration keeps the question and its input, but
+                    -- replaces the response and any steers read mid-turn.
+                    SELECT jsonb_agg(encode(sha256(convert_to(sender || ':' || key, 'UTF8')), 'hex'))
+                               FILTER (WHERE ahead) AS input,
+                           jsonb_agg(encode(sha256(convert_to(key, 'UTF8')), 'hex'))
+                               FILTER (WHERE NOT ahead) AS mid
+                    FROM shares
+                ), saved_input AS (
                     UPDATE conversation_queries q
                     SET metadata = COALESCE(q.metadata, '{{}}'::jsonb)
                         || jsonb_build_object('input_steer_receipts',
-                            COALESCE(q.metadata->'input_steer_receipts', '[]'::jsonb) || receipts.keys)
+                            COALESCE(q.metadata->'input_steer_receipts', '[]'::jsonb) || receipts.input)
                     FROM conversation_responses r, receipts
-                    WHERE r.conversation_response_id = %(owner)s::uuid
+                    WHERE receipts.input IS NOT NULL AND r.conversation_response_id = %(owner)s::uuid
                       AND q.conversation_thread_id = r.conversation_thread_id
                       AND q.turn_index = r.turn_index
+                ), saved_mid AS (
+                    UPDATE conversation_responses r
+                    SET metadata = COALESCE(r.metadata, '{{}}'::jsonb)
+                        || jsonb_build_object('steer_receipts',
+                            COALESCE(r.metadata->'steer_receipts', '[]'::jsonb) || receipts.mid)
+                    FROM receipts
+                    WHERE receipts.mid IS NOT NULL AND r.conversation_response_id = %(owner)s::uuid
                 )
                 SELECT hook_outbox_id FROM delivered
                 """,
-                {"ids": job_ids, "owner": owner_id, "outcome": outcome},
+                {"ids": job_ids, "owner": owner_id, "outcome": outcome, "marker": SIDE_CHAT_MARKER},
             )
             won = [str(r["hook_outbox_id"]) for r in await cur.fetchall()]
     rest = [j for j in job_ids if j not in won]

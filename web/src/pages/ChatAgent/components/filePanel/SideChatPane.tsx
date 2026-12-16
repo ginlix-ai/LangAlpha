@@ -106,10 +106,10 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
     void queryClient.invalidateQueries({ queryKey: queryKeys.user.me() });
     void queryClient.invalidateQueries({ queryKey: queryKeys.user.preferences() });
   }, [queryClient]);
+  const batchingProfile = useRef(false);
   const save = () => {
     if (parentId) rememberSideDraft(queryClient, parentId, { chatId: `side:${threadId}`, title, sideChat: side });
   };
-  const [submitted, setSubmitted] = useState(false);
   const display = useTranscriptDisplay();
   const { cards, updateSubagentCard, clearSubagentCards } = useCardState();
   const chat = useChatMessages(side.workspaceId, threadId, {
@@ -117,44 +117,40 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
     clearSubagentCards,
     onFileArtifact: (event) => {
       onFileArtifact?.(event, profileWritten);
-      // Closing the pane can leave its reader draining the turn.
-      if (mounted.current !== side) flushProfile();
+      if (!batchingProfile.current) flushProfile();
     },
     sideChat: {
       mode,
       onAccepted: (key) => { side.accepted(key, reader); save(); updateSideChats('sent'); },
       onReturnedSteering: (returned) => {
         side.returnSteering(returned);
-        setSubmitted(false);
         save();
       },
-      onRefused: (key) => {
-        if (!side.refused(key)) return false;
-        setSubmitted(false);
-        return true;
-      },
+      onRefused: (key) => side.refused(key),
     },
   });
   useThreadCommands(threadId, active && chat.messages.length > 0);
   const { subagentTelemetry, resolveWorkflowRun } = useTaskTelemetry(cards, chat);
   const { isLoading, isLoadingHistory, pendingInterrupt, messageError } = chat;
-  // Each pane has its own turn boundary. Flush on close as well.
+  // Stop or unmount can end batching before the last file event.
   useEffect(() => {
-    if (isLoading) return flushProfile;
+    if (!isLoading) return;
+    batchingProfile.current = true;
+    return () => {
+      batchingProfile.current = false;
+      flushProfile();
+    };
   }, [isLoading, flushProfile]);
   const { view } = useSharedThreadView(side.workspaceId, chat.messages, isLoading, pendingInterrupt);
-  // Hide an in-flight send only in the pane that sent it. On remount
-  // its recovery copy stays visible until the original request is accepted.
-  const awaitingOpening = useSyncExternalStore(side.subscribe, () => side.awaitingOpening);
+  const awaitingAdmission = useSyncExternalStore(side.subscribe, () => side.awaitingAdmission);
   const upload = useSyncExternalStore(side.subscribe, () => side.upload);
   const files = useSyncExternalStore(side.subscribe, () => side.openingFiles);
   const retryMessage = useSyncExternalStore(side.subscribe, () => side.retryMessage);
-  const draft = useSyncExternalStore(side.subscribe, () => side.visibleDraft(submitted && upload !== 'failed'));
+  const draft = useSyncExternalStore(side.subscribe, () => side.visibleDraft(awaitingAdmission));
   const updateDraft = (text: string) => {
     const changed = !!side.draft !== !!text;
-    side.saveDraft(text, submitted && upload !== 'failed');
+    side.saveDraft(text);
     if (changed) save();
-    setSubmitted(false);
   };
   const [sharing, setSharing] = useState(false);
   const [notice, setNotice] = useState('');
@@ -263,10 +259,9 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
     onApproveToolCall: chat.handleApproveToolCall,
     onRejectToolCall: chat.handleRejectToolCall,
   });
-  const ready = !awaitingOpening && upload !== 'pending' && !isLoading && !isLoadingHistory && !pendingInterrupt && !!draft.trim();
+  const ready = !awaitingAdmission && upload !== 'pending' && !isLoading && !isLoadingHistory && !pendingInterrupt && !!draft.trim();
   const stop = async () => {
     side.stopOpening();
-    setSubmitted(false);
     side.pendingStops++;
     save();
     try {
@@ -281,7 +276,6 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
     setNotice('');
     void sendFromPane(draft);
     save();
-    setSubmitted(true);
   };
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -296,7 +290,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
           </button>
         )}
         <button type="button" className="tap-target rounded p-1 hover:bg-(--color-border-muted) disabled:opacity-40"
-          aria-label={t('sideChat:delete')} disabled={awaitingOpening || isLoading || isLoadingHistory}
+          aria-label={t('sideChat:delete')} disabled={awaitingAdmission || isLoading || isLoadingHistory}
           title={t(isLoading ? 'sideChat:busy' : 'sideChat:delete')}
           onClick={() => requestDelete(threadId, title, async () => {
             await deleteThread(threadId);
@@ -353,7 +347,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
           )}
         </div>
       </div>
-      {!awaitingOpening && !isLoading && upload !== 'pending' && !!files?.length && (
+      {!awaitingAdmission && !isLoading && upload !== 'pending' && !!files?.length && (
         <ul className="mx-3 mb-1 flex max-h-28 shrink-0 flex-wrap gap-2 overflow-auto">
           {files.map((file, index) => (
             <li key={index} className="flex max-w-full items-center gap-2 rounded-lg border border-(--color-border-muted) bg-(--color-bg-elevated) pl-2 text-xs">

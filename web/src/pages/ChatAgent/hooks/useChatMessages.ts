@@ -2185,6 +2185,7 @@ export function useChatMessages(
     let accepted = false;
     try {
       const result = await sendChatMessageStream(message, workspaceId, threadId, {
+        requireSideChat: !!sideChat,
         onEvent: (event) => {
           if (event.event === 'steering_accepted') {
             accepted = true;
@@ -2743,6 +2744,7 @@ export function useChatMessages(
       };
 
       const result = await sendChatMessageStream(message, workspaceId, effectiveThreadId, {
+        requireSideChat: !!sideChat,
         onEvent: processEvent,
         additionalContext,
         locale: userLocale,
@@ -3064,6 +3066,7 @@ export function useChatMessages(
     const { model, reasoningEffort, fastMode } = readComposerOptions?.() ?? lastModelOptionsRef.current;
     try {
       const result = await sendHitlResponse(hitlResponse, workspaceId, threadId, {
+        requireSideChat: !!sideChat,
         onEvent: processEvent,
         llmModel: model,
         reasoningEffort,
@@ -3557,8 +3560,10 @@ export function useChatMessages(
             request.additionalContext,
             request.keepFullContext,
             request.packContext,
+            !!sideChat,
           )
         : await sendChatMessageStream(message || '', workspaceId, threadId, {
+            requireSideChat: !!sideChat,
             onEvent: processEvent,
             additionalContext: request.additionalContext,
             locale: userLocale,

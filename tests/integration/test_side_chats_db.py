@@ -240,7 +240,7 @@ def _threads_client(user_id: str):
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/threads/")
 
 
-async def test_side_chat_http_lifecycle(thread, seed_user, transcript_rows, db_conn):
+async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, transcript_rows, db_conn):
     from src.server.database import thread_handles
     from src.server.database.conversation.threads_read import get_thread_by_id
     from src.server.services.history.reader import CheckpointHistoryReader
@@ -373,8 +373,39 @@ async def test_side_chat_http_lifecycle(thread, seed_user, transcript_rows, db_c
                 assert (await client.get(listing)).json() == []
                 assert await get_thread_by_id(side_id) is None
                 assert await get_thread_by_id(thread.id) is not None
+
+                # Simulate deletion after the old pane passed route authorization.
+                from src.server.handlers.chat.request_prep import ensure_thread, make_thread
+                from src.server.models.chat import ChatRequest
+
+                stale = ChatRequest(require_side_chat=True)
+                args = (stale, side_id, str(seed_workspace["workspace_id"]), str(seed_user["user_id"]))
+                assert not await make_thread(*args)
+                await ensure_thread(*args, initial_query="stale follow-up")
+                assert await get_thread_by_id(side_id) is None
     finally:
         CheckpointHistoryReader.reset_instance()
+
+
+async def test_first_read_bounds_manifest_export(thread, seed_user, transcript_rows, monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+    from src.server.services import transcript_output as output
+
+    called = False
+
+    async def stalled(*args):
+        nonlocal called
+        called = True
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(output.transcripts, "export_thread", stalled)
+    monkeypatch.setattr(output, "_READ_SECONDS", 0.3)
+    async with asyncio.timeout(3):
+        with pytest.raises(HTTPException) as error:
+            await output.read_transcript(thread.id, str(seed_user["user_id"]))
+    assert called and error.value.status_code == 503
 
 
 async def test_transcript_range_crosses_a_regular_fork_at_its_file_boundary(
@@ -848,6 +879,9 @@ async def test_sweep_waits_for_the_borrower_commit_without_a_writer_guard(
     finally:
         CheckpointHistoryReader.reset_instance()
 
+_SHARE = "<details>\n<summary>[Side chat · Aside]</summary>\n\n```\nquote\n```\n</details>"
+
+
 async def test_steer_receipt_follows_the_retained_message(thread, db_conn, seed_user):
     from src.server.database.runs import steers
 
@@ -861,7 +895,7 @@ async def test_steer_receipt_follows_the_retained_message(thread, db_conn, seed_
     assert not await kept()
     admitted = await steers.admit_steer(
         thread_id=thread.id, run_id=run,
-        payload={"user_id": user, "request_key": key, "content": "aside"},
+        payload={"user_id": user, "request_key": key, "content": _SHARE},
         idempotency_key=f"steer:{key}",
     )
     assert await kept()
@@ -880,7 +914,7 @@ async def test_steer_receipt_follows_the_retained_message(thread, db_conn, seed_
         assert response.status_code == 403
 
     # Detached recovery and failed archive reads both finalize without
-    # steering_inputs. The terminal write must survive outbox expiry.
+    # steering_inputs. Delivery itself must survive outbox expiry.
     from src.server.database.runs.lifecycle import RunOutcome, finalize_run
 
     jobs = [admitted["job_id"]]
@@ -920,10 +954,10 @@ async def test_regenerate_retains_only_steers_in_the_input(thread, db_conn, seed
     user = seed_user["user_id"]
     ahead, later = str(uuid.uuid4()), str(uuid.uuid4())
 
-    async def queue(run, key):
+    async def queue(run, key, content=_SHARE):
         admitted = await steers.admit_steer(
             thread_id=thread.id, run_id=run,
-            payload={"user_id": user, "request_key": key, "content": "aside"},
+            payload={"user_id": user, "request_key": key, "content": content},
             idempotency_key=f"steer:{key}",
         )
         return admitted["job_id"]
@@ -940,10 +974,14 @@ async def test_regenerate_retains_only_steers_in_the_input(thread, db_conn, seed
     run, turn = await _start(thread.id, "next question")
     assert [job.job_id for job in await take_steers_ahead(thread.id, run)] == [queued]
     mid = await queue(run, later)
-    assert await steers.hold_jobs([mid], owner=("run", run)) == [mid]
-    assert set(await steers.confirm_jobs([queued, mid], owner=("run", run))) == {queued, mid}
+    plain_key = str(uuid.uuid4())
+    plain = await queue(run, plain_key, "ordinary steering")
+    assert set(await steers.hold_jobs([mid, plain], owner=("run", run))) == {mid, plain}
+    jobs = [queued, mid, plain]
+    assert set(await steers.confirm_jobs(jobs, owner=("run", run))) == set(jobs)
     await finish(run)
     await db_conn.execute("DELETE FROM hook_outbox WHERE conversation_thread_id = %s", (thread.id,))
+    assert await steers.missing_shares(thread.id, [plain_key], user) == [plain_key]
     keys = [ahead, later]
     assert await steers.missing_shares(thread.id, keys, user) == []
     for preserve in (True, False):

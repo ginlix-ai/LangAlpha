@@ -547,7 +547,9 @@ async def ensure_thread(
         before_turn=_fork_predecessor_turn(request),
         notification=is_notification_turn(request),
     )
-    if row_ensured:
+    # A side chat was created by the fork endpoint. Deletion between
+    # authorization and START must never recreate it as an ordinary thread.
+    if row_ensured or request.require_side_chat is True:
         await qr_db.update_thread_status(thread_id, "in_progress")
         return prior
     created = await _ensure_thread_row(
@@ -583,6 +585,8 @@ async def make_thread(
     """Make the thread a send needs before its admission, untitled. Whether
     this call made it; a thread it finds keeps its status, since the send
     may yet be refused. A thread this call made has no prior turn."""
+    if request.require_side_chat is True:
+        return False
     return await _ensure_thread_row(
         request, thread_id, workspace_id, user_id, initial_query="", resume=False
     )

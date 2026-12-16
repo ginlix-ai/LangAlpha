@@ -70,7 +70,7 @@ export class SideChatSession {
   private opening?: Opening;
   private manualOpener?: 'draft' | 'retry' | 'bubble';
   private openingReader?: symbol;
-  private openingSend?: symbol;
+  private pendingSend?: symbol;
   private requestKey?: string;
   private followUp?: string;
   private attempt = 0;
@@ -96,7 +96,7 @@ export class SideChatSession {
     return this.text ?? (hideRecovery ? '' : this.recovery ?? '');
   }
   get draft() { return this.visibleDraft(false); }
-  get awaitingOpening() { return !!this.openingSend; }
+  get awaitingAdmission() { return !!this.pendingSend; }
   get openingFiles() { return this.opening?.attachmentMeta; }
 
   removeOpeningFile(index: number) {
@@ -128,7 +128,7 @@ export class SideChatSession {
   saveDraft(text: string, recoveryHidden = false) {
     // Only editing the recovery copy replaces it. Returned steering has
     // its own draft, even when the user deletes every character.
-    if (!recoveryHidden && this.text === undefined) this.recovery = undefined;
+    if (!this.pendingSend && !recoveryHidden && this.text === undefined) this.recovery = undefined;
     this.text = text;
     this.notify();
   }
@@ -178,6 +178,9 @@ export class SideChatSession {
   }
 
   async send(send: Send, message: string, attached = () => true, retry = false) {
+    // The request outlives its pane. A reopened pane may edit the next
+    // draft but cannot replace the recovery copy until admission settles.
+    if (this.pendingSend) return;
     const first = this.opening;
     if (!first) {
       // Reopening restores an unacknowledged follow-up for manual resend.
@@ -186,11 +189,8 @@ export class SideChatSession {
       this.followUp = message;
       this.text = undefined;
       this.recovery = message;
-      this.notify();
-      return send(message, null, null, this.tuning, { requestKey: this.requestKey });
+      return this.dispatch(send, message);
     }
-    // Back/Forward replaces the reader, but the original POST keeps running.
-    if (this.openingSend) return;
     if (this.manualOpener || first.message !== message) {
       // Stop suppresses automatic dispatch, but an unchanged manual
       // resend still belongs to the original request.
@@ -228,18 +228,23 @@ export class SideChatSession {
     const context = first.liveContext
       ? [...(first.additionalContext ?? []), { type: 'directive', content: first.liveContext }]
       : first.additionalContext;
+    return this.dispatch(send, message, first, context, attached);
+  }
+
+  private async dispatch(send: Send, message: string, first?: Opening,
+    context: Opening['additionalContext'] = null, attached = () => true) {
     const attempt = Symbol();
-    this.openingSend = attempt;
+    this.pendingSend = attempt;
     this.notify();
     try {
-      return await send(message, context, first.attachmentMeta, first.options, { requestKey: key });
+      return await send(message, context, first?.attachmentMeta ?? null, first?.options ?? this.tuning, { requestKey: this.requestKey });
     } finally {
-      if (this.openingSend === attempt) {
-        this.openingSend = undefined;
+      if (this.pendingSend === attempt) {
+        this.pendingSend = undefined;
         // The failed bubble owns Retry only until its reader goes away.
-        this.manualOpener = 'bubble';
-        if (attached()) this.notify();
-        else this.restoreOpening();
+        if (first) this.manualOpener = 'bubble';
+        if (first && !attached()) this.restoreOpening();
+        else this.notify();
       }
     }
   }
@@ -260,10 +265,11 @@ export class SideChatSession {
     if (key !== this.requestKey) return false;
     if (this.opening) {
       if (!this.initialMessage && this.manualOpener !== 'bubble') return false;
-      this.openingSend = undefined;
+      this.pendingSend = undefined;
       this.restoreOpening();
       return true;
     }
+    this.pendingSend = undefined;
     if (this.recovery === undefined) return false;
     this.text = withGivenBack(this.text ?? '', this.recovery);
     this.recovery = undefined;
@@ -277,7 +283,7 @@ export class SideChatSession {
 
   accepted(key: string, reader?: symbol) {
     if (key !== this.requestKey) return;
-    this.openingSend = undefined;
+    this.pendingSend = undefined;
     if (this.opening) this.openingReader = reader;
     this.upload = 'idle';
     this.opening = undefined;

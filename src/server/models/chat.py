@@ -478,6 +478,9 @@ class ChatRequest(BaseModel):
         default=None,
         description="List of subagent names to enable (default: from config)",
     )
+    require_side_chat: bool = Field(
+        default=False, description="Send only to an existing side chat. Never create a thread."
+    )
     steer_only: bool = Field(
         default=False,
         description="When True, this POST may only steer an in-flight workflow; "
