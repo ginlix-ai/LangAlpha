@@ -879,7 +879,10 @@ def test_the_packs_environment_refuses_before_it_connects(monkeypatch, table, ru
 
 
 @pytest.mark.parametrize("error", [ProgrammingError, InternalError])
-def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(monkeypatch, capsys, error):
+@pytest.mark.parametrize(("applied", "first_hook"), [("175", "158"), ("176", "176")])
+def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(
+    monkeypatch, capsys, error, applied, first_hook
+):
     """A hook naming what is gone fails as it is planned, and one that writes
     fails on the read-only transaction; either is told, not a traceback."""
     conn = _ReadConn((0, 0, 0), fails=error)
@@ -887,7 +890,7 @@ def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(monkeypatc
     monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
     monkeypatch.setattr(migrate, "Postgres", lambda url: db)
     monkeypatch.setattr(migrate, "database_url", lambda: "postgresql+psycopg://u:p@localhost/d")
-    monkeypatch.setattr(db, "applied", lambda chain: (BASE_HEAD,))
+    monkeypatch.setattr(db, "applied", lambda chain: (applied,))
     monkeypatch.setattr(db, "lock", contextmanager(lambda: (yield)))
     downgraded = []
     monkeypatch.setattr(db, "downgrade", lambda chain, target: downgraded.append(target))
@@ -895,7 +898,7 @@ def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(monkeypatc
     assert migrate.main(["downgrade", "base", "157"], packs=()) == 1
 
     err = capsys.readouterr().err
-    assert "the 'base' chain's revision 158 could not be asked whether it can go down" in err
+    assert f"the 'base' chain's revision {first_hook} could not be asked whether it can go down" in err
     assert "nothing was changed" in err and 'relation "wakeups" does not exist' in err
     assert downgraded == []
     assert conn.sent[-2:] == ["rollback", "close"]
