@@ -27,15 +27,21 @@ USER = "user-recheck"
 
 
 @contextmanager
-def _account(stored_key: str, *, usage_status: int, partner_key: str = "fc-new"):
+def _account(
+    stored_key: str, *, usage_status: int, partner_key: str = "fc-new", legacy: bool = False
+):
     """Per-user accounts on, with an in-memory row, lock and credit-usage
     endpoint."""
     stored = {USER: stored_key}
     locks: set[str] = set()
     probes: list[str] = []
 
-    async def get_account_key(user_id):
-        return stored.get(user_id)
+    async def get_account(user_id):
+        return firecrawl_accounts.db.Account(
+            api_key=stored[user_id],
+            contact_email="original@example.com" if legacy else None,
+            external_user_id=None if legacy else "original-id",
+        )
 
     async def replace_account_key(user_id, *, rejected, api_key):
         if stored.get(user_id) == rejected:
@@ -56,8 +62,7 @@ def _account(stored_key: str, *, usage_status: int, partner_key: str = "fc-new")
     client = httpx.AsyncClient(transport=httpx.MockTransport(_usage))
     with (
         patch.object(firecrawl_accounts.env, "FIRECRAWL_PLATFORM_KEY", "pk"),
-        patch.object(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", "example.com"),
-        patch.object(firecrawl_accounts.db, "get_account_key", get_account_key),
+        patch.object(firecrawl_accounts.db, "get_account", get_account),
         patch.object(firecrawl_accounts.db, "replace_account_key", replace_account_key),
         patch.object(firecrawl_accounts, "_partner_post", partner),
         patch.object(firecrawl_accounts, "_get_client", lambda: client),
@@ -70,13 +75,17 @@ def _account(stored_key: str, *, usage_status: int, partner_key: str = "fc-new")
 
 
 @pytest.mark.asyncio
-async def test_a_key_firecrawl_refuses_is_replaced_by_the_accounts_current_one():
-    with _account("fc-old", usage_status=401) as account:
+@pytest.mark.parametrize(
+    ("legacy", "identity"),
+    [(True, {"email": "original@example.com"}), (False, {"externalUserId": "original-id"})],
+)
+async def test_a_refused_key_is_replaced_using_only_the_stored_identity(legacy, identity):
+    with _account("fc-old", usage_status=401, legacy=legacy) as account:
         await firecrawl_accounts.recheck_firecrawl_key(USER)
 
         assert account.probes == ["Bearer fc-old"]
         account.partner.assert_awaited_once_with(
-            "/partner/v1/accounts", {"email": f"{USER}@example.com"}
+            "/partner/v1/accounts", identity
         )
         assert account.stored == {USER: "fc-new"}
 

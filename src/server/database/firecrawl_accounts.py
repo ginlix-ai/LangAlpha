@@ -4,6 +4,8 @@ The key is encrypted at rest with pgcrypto, under the key the vault uses, and
 only the egress relay ever reads it back.
 """
 
+from dataclasses import dataclass, field
+
 from psycopg.rows import dict_row
 
 from src.config.encryption import get_encryption_key
@@ -11,28 +13,44 @@ from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 
 
-async def get_account_key(user_id: str) -> str | None:
-    """The user's decrypted Firecrawl key, or None before one is provisioned."""
+@dataclass(frozen=True)
+class Account:
+    api_key: str = field(repr=False)
+    contact_email: str | None
+    external_user_id: str | None
+
+
+async def get_account(user_id: str) -> Account | None:
+    """Read the key and the identity it belongs to in the same snapshot."""
     enc_key = get_encryption_key()
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT pgp_sym_decrypt(api_key, %s) AS api_key "
+                "SELECT pgp_sym_decrypt(api_key, %s) AS api_key, contact_email, external_user_id "
                 "FROM user_firecrawl_accounts WHERE user_id = %s",
                 (enc_key, user_id),
             )
             row = await cur.fetchone()
-            return row["api_key"] if row else None
+            return Account(**row) if row else None
+
+
+async def get_account_key(user_id: str) -> str | None:
+    account = await get_account(user_id)
+    return account.api_key if account else None
 
 
 async def save_account(
-    user_id: str, *, api_key: str, contact_email: str, gateway_status: str | None
+    user_id: str,
+    *,
+    api_key: str,
+    contact_email: str | None,
+    external_user_id: str | None,
+    gateway_status: str | None,
 ) -> str:
-    """Store a provisioned account unless the user already has one, and answer the key held.
+    """Keep the first saved key and identity together on concurrent accepts.
 
-    Firecrawl returns the same key for the same email, so two workers
-    provisioning at once agree anyway; answering the stored row keeps every
-    caller on the one key held.
+    Repeat requests for the same account issue distinct keys. Return the one
+    stored here to every caller.
     """
     enc_key = get_encryption_key()
     async with get_db_connection() as conn:
@@ -40,11 +58,11 @@ async def save_account(
             await cur.execute(
                 f"""
                 INSERT INTO user_firecrawl_accounts
-                    (user_id, api_key, contact_email, gateway_status)
-                VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s)
+                    (user_id, api_key, contact_email, external_user_id, gateway_status)
+                VALUES (%s, pgp_sym_encrypt(%s, %s, '{PGP_SYM_OPTIONS}'), %s, %s, %s)
                 ON CONFLICT (user_id) DO NOTHING
                 """,
-                (user_id, api_key, enc_key, contact_email, gateway_status),
+                (user_id, api_key, enc_key, contact_email, external_user_id, gateway_status),
             )
             await cur.execute(
                 "SELECT pgp_sym_decrypt(api_key, %s) AS api_key "

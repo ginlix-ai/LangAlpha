@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -717,8 +717,9 @@ async def test_a_partner_refusal_is_remembered():
 
     partner = AsyncMock(side_effect=AccountUnavailable("cap_reached", "Firecrawl refused"))
     with (
+        patch.object(firecrawl_accounts, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch.object(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", None),
         patch.object(firecrawl_accounts.env, "FIRECRAWL_PLATFORM_KEY", "pk"),
-        patch.object(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", "example.com"),
         patch.object(firecrawl_accounts.db, "get_account_key", AsyncMock(return_value=None)),
         patch("src.utils.cache.redis_cache.get_cache_client", lambda: _Cache()),
         patch(
