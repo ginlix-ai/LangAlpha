@@ -479,6 +479,9 @@ async def _start_internal_mcp_servers(
         f"cd {shlex.quote(src_root)} && "
         # A surviving socket cannot confirm replacement if retirement failed.
         + (f"{pythonpath} {daemon} --retire {to_log} && " if replace else "")
+        # A bare SSH computer has no generated client before its first
+        # workspace. That workspace's tool install will start the daemon.
+        + "{ [ -f mcp_client.py ] || exit 3; } && "
         + f"{{ {pythonpath} nohup {daemon} {to_log} < /dev/null & }} || exit 1; "
         + ready
     )
@@ -495,6 +498,9 @@ async def _start_internal_mcp_servers(
         livefs_mount.answered(getattr(result, "stdout", None)) if probe else None
     )
     exit_code = getattr(result, "exit_code", 0)
+    if exit_code == 3:
+        logger.debug("Deferring MCP supervisor until the workspace client is installed")
+        return mount_answers
     if exit_code:
         logger.warning(
             "MCP supervisor did not come up; calls fall back to in-process spawn",

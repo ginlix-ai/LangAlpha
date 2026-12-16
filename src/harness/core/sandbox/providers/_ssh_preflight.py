@@ -19,9 +19,11 @@ if /usr/bin/python3.12 -I -S -B -c 'import sys, ssl, sqlite3, ctypes; assert sys
 """
 
 
-def inventory_script(plan: RuntimeBundle, *, stage: bool) -> str:
+def inventory_script(plan: RuntimeBundle, *, stage: bool, details: bool = False) -> str:
     request = {
         "stage": stage,
+        "details": details,
+        "reuse": plan.reuse,
         "archives": {a.digest: a.size for a in plan.archives},
         "wheels": {
             name: (a.digest, a.size, a.identity, pack)
@@ -33,11 +35,13 @@ def inventory_script(plan: RuntimeBundle, *, stage: bool) -> str:
     # A machine without Python can still install entire archives. Each
     # transfer checks its destination again before going to the network.
     return f"""umask 077
-if [ -x /usr/bin/python3 ]; then
-/usr/bin/python3 -I -S -B -c {shlex.quote(program)} 2>/dev/null <<'INVENTORY' || :
+for python in /usr/bin/python3 "$HOME"/.langalpha/python/cpython-3.12*/bin/python3; do
+  [ -x "$python" ] || continue
+  "$python" -I -S -B -c {shlex.quote(program)} 2>/dev/null <<'INVENTORY' && break
 {json.dumps(request)}
 INVENTORY
-fi
+done
+:
 """
 
 

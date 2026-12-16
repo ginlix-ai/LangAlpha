@@ -6,7 +6,7 @@ import json
 import shlex
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from ..project_context import ProjectContext
@@ -26,12 +26,21 @@ def _build_command(args_path: str) -> str:
     return f"python3 -I -c {shlex.quote(source)} {shlex.quote(args_path)}"
 
 
+class AssetSnapshot(NamedTuple):
+    manifest: dict | None
+    receipt: bytes | None
+    repair: str = ""
+
+
 class AssetInstaller:
     requires_tool_project = False
 
-    async def read_snapshot(self, sandbox: Sandbox) -> tuple[dict | None, bytes | None]:
+    async def read_snapshot(self, sandbox: Sandbox) -> AssetSnapshot:
         """Read the manifest and any publication precondition in one pass."""
-        return await sandbox._read_unified_manifest(), None
+        return AssetSnapshot(await sandbox._read_unified_manifest(), None)
+
+    async def finish_repair(self, sandbox: Sandbox, request: str) -> None:
+        """Confirm an outstanding request after the asset sync commits."""
 
     def overlay_due(
         self, project: ProjectContext, ledger: dict, version: str

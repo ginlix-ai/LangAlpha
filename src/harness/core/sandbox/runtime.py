@@ -10,13 +10,19 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing_extensions import TypedDict
 
 import structlog
 
 from src.utils.refusals import refused
 
 from .asset_installer import AssetInstaller
+from .runtime_capabilities import (
+    AssetRepair as AssetRepair,
+    BrowserArtifactProvider as BrowserArtifactProvider,
+    RuntimeHealth as RuntimeHealth,
+)
 
 if TYPE_CHECKING:
     from harness.core.sandbox.platform_secrets import (

@@ -143,7 +143,8 @@ def _install(chrome: bool) -> dict[str, object]:
         else:
             host.record(after)
         _drop_older_engines(engine)
-    start_video()
+    if found:
+        start_video()
     # A Mac whose app hosts the browser needs a Chrome only for Google's sign-in,
     # which the app opens itself.
     return _answer(found, None if found or after.app_hosts() else "no_chrome")
@@ -200,6 +201,23 @@ def start_video() -> None:
         pass
 
 
+def requirements(*, chrome: bool = False) -> dict[str, str]:
+    """Offer only usable, missing artifacts by their exact release digest."""
+    converge = toolset_runtime("converge")
+    platform = converge.platform_name()
+    if not platform:
+        return {}
+    needs = {}
+    release = engine_release(platform)
+    if release and not _installed_engine(_target(release), release):
+        needs["agent-browser"] = release.sha256
+    if (chrome or find_chrome()) and _video_due():
+        wheel = video_wheel()
+        if wheel:
+            needs[VIDEO_UNIT] = wheel[1].units[0]["platforms"][platform]["sha256"]
+    return needs
+
+
 def _video_due() -> bool:
     """Whether an install starts the video's converge: its wheel has a place
     here and is not in it, and none started within ``_VIDEO_RETRY_S``, which
@@ -221,20 +239,31 @@ def _answer(chrome: str | None, refused: InstallRefusal | None) -> dict[str, obj
     return {"done": refused is None, "reason": refused, "chrome": chrome}
 
 
+def _target(release: EngineRelease) -> Path:
+    return state_file(_ENGINE_DIR) / f"agent-browser-{release.version}-{release.sha256[:12]}"
+
+
+def _installed_engine(target: Path, release: EngineRelease) -> bool:
+    return os.access(target, os.X_OK) and toolset_runtime("converge").verified_file(
+        str(target), {"sha256": release.sha256}
+    )
+
+
 def _engine(release: EngineRelease) -> str:
     """The engine of *release*, downloaded when it is not already here."""
-    folder = state_file(_ENGINE_DIR)
-    # Named by the digest as well, so a release pinned anew under one version
-    # is downloaded rather than taken for the one already here.
-    target = folder / f"agent-browser-{release.version}-{release.sha256[:12]}"
-    if os.access(target, os.X_OK):
+    target = _target(release)
+    if _installed_engine(target, release):
         return os.path.realpath(target)
+    folder = target.parent
     folder.mkdir(parents=True, exist_ok=True)
     url = release.url
     fd, partial = tempfile.mkstemp(dir=folder, prefix=".download-")
     try:
         digest = hashlib.sha256()
-        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_S) as response:
+        cached = toolset_runtime("converge").cached_release({"sha256": release.sha256}, ".bin")
+        with os.fdopen(fd, "wb") as out, (
+            open(cached, "rb") if cached else urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_S)
+        ) as response:
             while chunk := response.read(1 << 20):
                 digest.update(chunk)
                 out.write(chunk)
@@ -265,6 +294,18 @@ def find_chrome() -> str | None:
         candidates = [os.path.join(home, app) for app in apps for home in homes]
     else:
         candidates = [binary for b in BROWSERS for binary in b.linux_binaries]
+        # Full may already have a Playwright browser. Only use full builds.
+        for cache in (os.environ.get("PLAYWRIGHT_BROWSERS_PATH", ""), os.path.expanduser("~/.cache/ms-playwright")):
+            if not os.path.isabs(cache):
+                continue
+            for folder in ("chrome-linux64", "chrome-linux", "chrome-linux-arm64"):
+                pattern = os.path.join(glob.escape(cache), "chromium-*", folder, "chrome")
+                # SSH can put a forwarding script where Playwright expects
+                # Chromium. It is executable even when there is no browser.
+                candidates.extend(
+                    path for path in sorted(glob.glob(pattern), reverse=True)
+                    if not (Path(path).parents[1] / ".langalpha-launcher").exists()
+                )
     browsers = os.path.expanduser("~/.agent-browser/browsers")
     for pattern in _TESTING_BROWSERS:
         candidates.extend(sorted(glob.glob(os.path.join(glob.escape(browsers), pattern)), reverse=True))
@@ -299,12 +340,34 @@ def _executable(chrome: str) -> str:
     return str(state_file(_LAUNCHER))
 
 
+def installation_status() -> str:
+    """A browser can be executable on a bare Linux host but lack shared libraries."""
+    current = host.current()
+    if not current.ready():
+        return "missing"
+    if sys.platform == "linux":
+        try:
+            subprocess.run(
+                [current.chrome, "--version"], check=True, timeout=5,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return "unusable"
+    return "ready"
+
+
 def _download_chrome(engine: str) -> None:
-    """Chrome for Testing, by the engine's own ``install``, which puts it where
-    ``find_chrome`` looks."""
+    """Only on explicit request. The pinned engine refuses Linux ARM64,
+    where Playwright ships a native browser. Keep its CLI out of the venv."""
+    command = [engine, "install"]
+    if toolset_runtime("converge").platform_name() == "linux-arm64":
+        command = [
+            "uvx", "--python", sys.executable, "playwright@1.64.0",
+            "install", "--no-shell", "chromium",
+        ]
     try:
         subprocess.run(
-            [engine, "install"],
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

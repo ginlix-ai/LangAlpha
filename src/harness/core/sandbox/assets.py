@@ -50,6 +50,7 @@ from harness.core.sandbox._shared import (
     _sha256_file,
     _hash_dict,
     _internal_package_files,
+    package_source_root,
     _resolve_local_path,
     _resolve_disabled_skills,
 )
@@ -497,8 +498,7 @@ async def _compute_sandbox_manifest(
     # One module for the whole set: the upload is all-or-nothing, so a single
     # version is the honest re-upload gate. Hashes the exact file set the
     # upload ships (same collection helper), so nothing can drift or drop.
-    repo_root = config_dir or Path.cwd()
-    src_dir = (repo_root / "src").resolve()
+    src_dir = package_source_root(config_dir)
     internal_files = {
         str(rel): hashlib.sha256(local).hexdigest() if isinstance(local, bytes) else _sha256_file(local)
         for local, rel in _internal_package_files(src_dir, type(sandbox.provider))
@@ -920,7 +920,7 @@ async def sync_sandbox_assets(
         (
             _,
             local_manifest,
-            (remote_manifest, package_receipt),
+            (remote_manifest, package_receipt, repair_request),
             union_ledger,
             vault_on_disk,
         ) = snapshot
@@ -964,6 +964,7 @@ async def sync_sandbox_assets(
         # 3. Determine which modules changed (pure CPU). An unreadable manifest
         # says nothing about the disk, so everything goes up; a readable one
         # is diffed whoever wrote it, a new sandbox's setup included.
+        force_refresh = force_refresh or bool(repair_request)
         if force_refresh or remote_manifest is None:
             changed_modules = set(local_manifest["modules"].keys())
         else:
@@ -1230,6 +1231,13 @@ async def sync_sandbox_assets(
                 _ms,
                 {"phase": _phase, "sandbox": _reuse_label},
             )
+        if repair_request:
+            try:
+                await sandbox.asset_installer.finish_repair(sandbox, repair_request)
+            except Exception:
+                # The sync itself succeeded. Keep the request for a later
+                # confirmation if the remote check lost its connection.
+                logger.warning("Could not confirm SSH asset repair", exc_info=True)
         return SyncResult(
             refreshed_modules=refreshed,
             forced=force_refresh,

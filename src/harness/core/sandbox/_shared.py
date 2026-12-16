@@ -327,6 +327,10 @@ def package_files(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix in (".py", ".json"))
 
 
+def package_source_root(config_dir: Path | None) -> Path:
+    return ((config_dir or Path.cwd()) / "src").resolve()
+
+
 def _internal_package_uploads(
     src_dir: Path, provider: "type[SandboxProvider] | None" = None
 ) -> list[tuple[Path | bytes, Path, int | None]]:

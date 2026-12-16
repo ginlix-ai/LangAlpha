@@ -64,6 +64,29 @@ def current() -> Screen | None:
     return found if found is not None and _alive(found.pid) else None
 
 
+@dataclass(frozen=True)
+class FailedScreen:
+    environment: str
+    retry: int
+
+
+def _environment() -> str:
+    # WSLg can mount this directory read-only even with Xvfb installed.
+    parts = []
+    for path in (which(VIRTUAL_SCREEN), "/tmp/.X11-unix"):
+        try:
+            st = os.stat(path) if path else None
+            parts.append((st.st_dev, st.st_ino, st.st_mode, os.access(path, os.W_OK)) if st else None)
+        except OSError:
+            parts.append(None)
+    return repr(parts)
+
+
+def unavailable() -> bool:
+    failure = read_record("screen-failure", FailedScreen)
+    return bool(failure and time.time() < failure.retry and failure.environment == _environment())
+
+
 def ensure(width: int, height: int) -> str | None:
     """The display of a running screen at least *width* by *height*, started
     when there is none, or None where none can start: no X server here, or one
@@ -77,7 +100,13 @@ def ensure(width: int, height: int) -> str | None:
     retired = found.retired.split() if found is not None else []
     if found is not None and alive:
         retired.append(str(found.pid))
-    return _start(width, height, " ".join(retired))
+    if unavailable():
+        return None
+    display = _start(width, height, " ".join(retired))
+    if not display:
+        # A transient failure must not disable the screen indefinitely.
+        write_record("screen-failure", FailedScreen(_environment(), int(time.time()) + 300))
+    return display
 
 
 def end() -> None:
@@ -95,6 +124,8 @@ def end() -> None:
 
 
 def _start(width: int, height: int, retired: str) -> str | None:
+    if os.path.isdir("/tmp/.X11-unix") and not os.access("/tmp/.X11-unix", os.W_OK):
+        return None
     if which(VIRTUAL_SCREEN) is None:
         return None
     try:
