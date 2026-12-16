@@ -2696,8 +2696,9 @@ class TestPaidCallDispatch:
         ("", "pk", "example.com", "sk", False),
         ("s" * 32, None, None, "", False),
         ("s" * 32, "pk", "example.com", "", True),
-        # A platform key selects per-user accounts, which need the domain.
-        ("s" * 32, "pk", None, "sk", False),
+        # A platform key alone can provision a Gateway account by external ID.
+        ("s" * 32, "pk", None, "", True),
+        ("s" * 32, "pk", None, "sk", True),
         ("s" * 32, None, None, "sk", True),
     ],
 )
