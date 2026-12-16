@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Check, Copy, ExternalLink, Link2, Lock } from 'lucide-react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,10 +29,11 @@ import {
 import { usePageScout } from './viewers/html/usePageScout';
 import { targetFor } from '@/lib/artifactTarget';
 import type { ArtifactStatus, ArtifactVersion, ShareFileEntry } from '@/types/api';
+import { PublishWarning } from './PublishWarning';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { basename, dirname } from '../utils/fileRefResolver';
 import { shareLinkHref } from '../utils/api/shareLinks';
-import { refusalIn, usePublish, type PublishBody, type PublishRefusal } from './filePanel/usePublish';
+import { publishIssue, refusalIn, usePublish, type PublishBody, type PublishRefusal } from './filePanel/usePublish';
 import { useAccount } from '@/hooks/useAccount';
 import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { RULE } from '@/lib/accountRules';
@@ -55,7 +56,7 @@ interface PublishDialogProps {
 type Outcome =
   /** A 409's list, shown in place of the status until the status is read again after the attempt. */
   | { kind: 'conflict'; files: ShareFileEntry[]; statusAt: number }
-  | { kind: 'refused'; refusal: PublishRefusal }
+  | { kind: 'refused'; refusal: PublishRefusal; statusAt: number }
   /** Published, but the files were as the latest version left them. */
   | { kind: 'unchanged'; seq: number };
 
@@ -314,7 +315,6 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const root = useWorkspaceFolders()?.rootDir;
   // A file never recorded has no status to review, so this makes its private record.
   const owned = useOwnedArtifact(workspaceId, targetFor('file', path, root));
@@ -357,20 +357,21 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
   const listFailure = statusFailure ?? (scout.failed ? t('publish:unavailable') : null);
   // Past a cap the list still comes, for the owner to leave out what puts it over.
   const overCap = status?.over_cap ?? null;
-  const refusal = blocking
-    ?? (overCap ? { kind: 'cap' as const, cap: overCap } : null)
-    ?? (outcome?.kind === 'refused' ? outcome.refusal : null);
-  const files = outcome?.kind === 'conflict' && statusQuery.dataUpdatedAt <= outcome.statusAt
-    ? outcome.files
-    : status?.files ?? [];
+  // A publish failure invalidates the list. Only use its diagnosis and files
+  // until the fresh read arrives, even if a different problem replaces it.
+  const attempt = outcome && outcome.kind !== 'unchanged' && statusQuery.dataUpdatedAt === outcome.statusAt
+    ? outcome : null;
+  const issue = statusQuery.isError ? blocking
+    : publishIssue(status, attempt?.kind === 'refused' ? attempt.refusal : null);
+  const files = attempt?.kind === 'conflict' ? attempt.files : status?.files ?? [];
   const drift = shared ? status?.drift ?? null : null;
   const added = new Set(drift?.added ?? []);
-  const rootRefs = status?.root_refs ?? [];
   const hasDrift = !!drift && drift.added.length + drift.removed.length + drift.changed.length > 0;
   // An Update of an unchanged file cuts nothing, so it waits for a change.
   const upToDate = shared && status?.changed === false && !hasDrift;
   // Publishing sends the list on screen, so it waits for one that is current.
-  const listReady = !!status && !overCap && !statusQuery.isFetching && !statusQuery.isError && !scout.holding && !changingList;
+  const refreshing = statusQuery.isFetching || statusQuery.isPlaceholderData || changingList;
+  const listReady = !!status && !overCap && !refreshing && !statusQuery.isError && !scout.holding;
   // A rule against public links refuses publishing; unsharing never is. A
   // page published before it keeps its row, and visitors wait for the rule.
   // A member held by the workspace's managers reads the file's link but
@@ -415,7 +416,7 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
     } else if (result.kind === 'filesChanged') {
       setOutcome({ kind: 'conflict', files: result.files, statusAt });
     } else if (result.kind === 'refused') {
-      setOutcome({ kind: 'refused', refusal: result.refusal });
+      setOutcome({ kind: 'refused', refusal: result.refusal, statusAt });
     }
   };
 
@@ -465,21 +466,6 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
     : upToDate
       ? t('publish:filesShared', { count: files.length })
       : t('publish:filesUpdate', { count: files.length });
-
-  let refusalText: string | null = null;
-  if (refusal?.kind === 'cap') {
-    refusalText = refusal.cap.code === 'too_many_bytes'
-      ? t('publish:tooManyBytes', { size: formatBytes(refusal.cap.limit, locale) })
-      : t('publish:tooManyFiles', { limit: refusal.cap.limit });
-    // Said only where a box can bring it back under.
-    if (overCap && files.some((f) => f.optional)) refusalText += ` ${t('publish:overCapLeaveOut')}`;
-  } else if (refusal?.kind === 'missing') {
-    refusalText = t('publish:missing');
-  } else if (refusal?.kind === 'unavailable') {
-    refusalText = t('publish:unavailable');
-  } else if (refusal?.kind === 'needsComputer') {
-    refusalText = t('publish:needsComputer');
-  }
 
   return (
     <>
@@ -602,11 +588,6 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
             {t('publish:filesChanged')}
           </p>
         )}
-        {refusalText && (
-          <p className="text-xs" role="status" style={{ color: 'var(--color-warning)' }}>
-            {refusalText}
-          </p>
-        )}
         {outcome?.kind === 'unchanged' && (
           <p className="text-xs" role="status" style={{ color: 'var(--color-text-tertiary)' }}>
             {t('publish:unchanged', { seq: outcome.seq })}
@@ -620,14 +601,19 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
             {t('publish:driftAdded', { count: added.size })}
           </p>
         )}
-        {rootRefs.length > 0 && (
-          <p className="text-xs" role="status" style={{ color: 'var(--color-warning)' }}>
-            <Trans
-              i18nKey="publish:rootRefs"
-              values={{ example: rootRefs[0] }}
-              components={{ path: <code className="break-all" />, cmd: <code className="whitespace-nowrap" /> }}
-            />
-          </p>
+        {outcome?.kind === 'refused' && !attempt && listReady && (
+          <p className="text-xs text-(--color-warning)" role="status">{t('publish:failed')}</p>
+        )}
+        {issue && artifact && (
+          <PublishWarning
+            issue={issue}
+            artifact={artifact}
+            otherLink={!!status?.shared_on_other_auto_link}
+            canAsk={!blocked && !lockedOut && !recordFailed}
+            canLeaveOut={!!overCap && files.some((f) => f.optional)}
+            disabled={busy || refreshing || (issue.kind === 'root' && !listReady)}
+            onClose={close}
+          />
         )}
 
         {/* A refusal has no list to show, nor does a record that failed to load. */}

@@ -21,6 +21,7 @@ import { MessageActionsProvider } from '../../ChatAgent/components/messageList/M
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
 import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
 import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
+import { ThreadMessageContext, useThreadMessageAction } from '../../ChatAgent/contexts/ThreadMessageContext';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
@@ -29,6 +30,7 @@ import { ChartSurfaceContext, type ChartSurface } from '@/packs/finance/chat/Cha
 import { WorkspaceProvider } from '../../ChatAgent/contexts/WorkspaceContext';
 import { computerFolders } from '../../ChatAgent/utils/agentPaths';
 import { useChatMessages } from '../../ChatAgent/hooks/useChatMessages';
+import { useSharedThreadView } from '../../ChatAgent/hooks/useSharedThreadView';
 import { useComputerRoots } from '../../ChatAgent/hooks/useComputers';
 import { useThreadModel } from '../../ChatAgent/hooks/useThreadModel';
 import { useThreadSubagents } from '../../ChatAgent/hooks/useThreadSubagents';
@@ -602,6 +604,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   }, [firstSend, sendFirst]);
 
   const { onPublishFile, dialog: publishDialog } = usePublishFile(activeWorkspaceId);
+  const { othersTurn } = useSharedThreadView(
+    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt,
+  );
+  const threadMessage = useThreadMessageAction({
+    workspaceId: othersTurn ? null : activeWorkspaceId,
+    chat,
+    handleSendMessage,
+    readOptions: () => ({ ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
+  });
   // The panel's transcript action surface, identity-stable across streamed
   // chunks: the chat engine rebuilds its handlers per render, and a fresh
   // value here would re-render every settled bubble in the panel.
@@ -765,7 +776,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                     />
                   </DispatchStatusProvider>
                 </MessageActionsProvider>
-                {publishDialog}
+                <ThreadMessageContext value={threadMessage}>
+                  {publishDialog}
+                </ThreadMessageContext>
               </SubagentTelemetryContext>
             </ChartSurfaceContext>
             {messageError && (
