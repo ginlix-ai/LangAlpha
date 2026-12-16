@@ -6,7 +6,7 @@ import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { TRANSCRIPT_STATUS_SELECTOR } from './TranscriptStatus';
 import { INTENT_EVENTS, towardStart, type StreamFollowControls, type TurnStart } from './streamFollow';
-import { blockSize, createTranscriptFollow, type PinTarget, type TabPlace, type TranscriptFollow } from './transcriptFollow';
+import { blockSize, createTranscriptFollow, readPlace, type PinTarget, type TabPlace, type TranscriptFollow } from './transcriptFollow';
 import { createTurnPin, type TurnPin } from './turnPin';
 
 export type { PinTarget };
@@ -14,26 +14,6 @@ export type { PinTarget };
 // How long a toggled row is held in place while its disclosure animates open
 // or shut; longer than the fold spring, shorter than the next streamed chunk.
 const TOGGLE_HOLD_MS = 1000;
-
-/** The bubble at the viewport top and how far into it the view starts. With
- *  `orFirst`, a view that starts above every bubble (the top of the transcript)
- *  is placed by the first one, `delta` negative by the gap over it. */
-function readPlace(c: HTMLElement, orFirst = false): { id: string; delta: number } | null {
-  const bubbles = c.querySelectorAll<HTMLElement>('[data-message-id]');
-  const top = c.getBoundingClientRect().top;
-  let hit: HTMLElement | null = orFirst ? (bubbles[0] ?? null) : null;
-  for (let lo = 0, hi = bubbles.length - 1; lo <= hi; ) {
-    const mid = (lo + hi) >> 1;
-    if (bubbles[mid].getBoundingClientRect().top <= top) {
-      hit = bubbles[mid];
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  if (!hit?.dataset.messageId) return null;
-  return { id: hit.dataset.messageId, delta: top - hit.getBoundingClientRect().top };
-}
 
 /** The row a width change holds a reader mid-thread on, found as the browser's
  *  scroll anchoring finds its anchor: from the bubble at the view's top down

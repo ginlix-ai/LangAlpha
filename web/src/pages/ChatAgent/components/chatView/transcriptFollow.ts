@@ -21,6 +21,26 @@ export type PinTarget =
  *  riding, which may have grown while the tab was away. */
 export type TabPlace = number | 'end';
 
+/** The bubble at the viewport top and how far into it the view starts. With
+ *  `orFirst`, a view that starts above every bubble (the top of the transcript)
+ *  is placed by the first one, `delta` negative by the gap over it. */
+export function readPlace(c: HTMLElement, orFirst = false): { id: string; delta: number } | null {
+  const bubbles = c.querySelectorAll<HTMLElement>('[data-message-id]');
+  const top = c.getBoundingClientRect().top;
+  let hit: HTMLElement | null = orFirst ? (bubbles[0] ?? null) : null;
+  for (let lo = 0, hi = bubbles.length - 1; lo <= hi; ) {
+    const mid = (lo + hi) >> 1;
+    if (bubbles[mid].getBoundingClientRect().top <= top) {
+      hit = bubbles[mid];
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (!hit?.dataset.messageId) return null;
+  return { id: hit.dataset.messageId, delta: top - hit.getBoundingClientRect().top };
+}
+
 /** scrollTop that puts the view on `pin`, or null once what it names has left the transcript. */
 export function pinTop(c: HTMLElement, pin: PinTarget): number | null {
   switch (pin.mode) {
@@ -405,7 +425,7 @@ export function useStreamFollow(
     view?: string;
     openAt?: () => TabPlace | null;
   },
-): StreamFollowControls & { reveal(id: string): boolean; toTop(): void } {
+): StreamFollowControls & { holdPlace(count: number, commit: () => void): void; reveal(id: string): boolean; toTop(): void } {
   const followRef = useRef<TranscriptFollow | null>(null);
   useLayoutEffect(() => {
     followRef.current?.setLive(live);
@@ -457,5 +477,13 @@ export function useStreamFollow(
   const landOnReply = useCallback((id: string) => followRef.current?.landOnReply(id), []);
   const reveal = useCallback((id: string) => followRef.current?.reveal(id) ?? false, []);
   const toTop = useCallback(() => followRef.current?.toTop(), []);
-  return { rejoin, landOnReply, reveal, toTop };
+  const holdPlace = useCallback((_count: number, commit: () => void) => {
+    const follow = followRef.current;
+    if (!follow || !scroller?.clientHeight || follow.following.current) return commit();
+    const place = readPlace(scroller, true);
+    if (place) follow.hold({ mode: 'anchor', ...place });
+    commit();
+    follow.reapply(0);
+  }, [scroller]);
+  return { rejoin, landOnReply, reveal, toTop, holdPlace };
 }

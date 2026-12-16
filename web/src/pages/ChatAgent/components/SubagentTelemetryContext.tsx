@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import { useStableArray } from '@/hooks/useStableArray';
 import {
   resolveSubagentTelemetry,
@@ -6,6 +6,9 @@ import {
   type SubagentHistoryLike,
   type SubagentTelemetry,
 } from '../session/subagents/resolveSubagentTelemetry';
+import type { UseCardStateResult } from '../hooks/useCardState';
+import type { useChatMessages } from '../hooks/useChatMessages';
+import { resolveWorkflowRun as workflowRun } from '../session/subagents/workflowRunState';
 import type { TaskRun } from '../session/subagents/taskRuns';
 
 export type SubagentTelemetryResolver = (subagentId: string) => SubagentTelemetry | undefined;
@@ -22,6 +25,33 @@ export interface SubagentTelemetrySource {
 // trees instead of busting their memo on every SSE event. A provider memoizes
 // its value on the resolver, so only a new resolver reaches the leaves.
 export const SubagentTelemetryContext = createContext<SubagentTelemetrySource | null>(null);
+
+/** Bind inline tasks to the transcript that launched them. A segment names a
+ *  Task call, the live card names its lane, and replay has only history. */
+export function useTaskTelemetry(
+  cards: UseCardStateResult['cards'],
+  { resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns }: Pick<
+    ReturnType<typeof useChatMessages>, 'resolveSubagentIdToAgentId' | 'getSubagentHistory' | 'getTaskRuns'
+  >,
+) {
+  const subagentTelemetry = useMemo(() => ({
+    followsRuns: true,
+    resolve: (id: string) => {
+      const agentId = resolveSubagentIdToAgentId(id);
+      const card = cards[`subagent-${agentId}`];
+      return resolveSubagentTelemetry(
+        card?.subagentData, getSubagentHistory(id) ?? undefined, getTaskRuns(id), id, card ? agentId : undefined,
+      );
+    },
+  }), [cards, resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns]);
+
+  const resolveWorkflowRun = useCallback((id: string) => {
+    const card = cards[`subagent-${resolveSubagentIdToAgentId(id)}`];
+    return workflowRun(card?.subagentData?.workflowRun, getSubagentHistory(id)?.workflowRun);
+  }, [cards, resolveSubagentIdToAgentId, getSubagentHistory]);
+
+  return { subagentTelemetry, resolveWorkflowRun };
+}
 
 /** The source for a surface that keeps no cards (the market panel): every
  *  answer comes from history and the task's runs. */

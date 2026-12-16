@@ -83,6 +83,8 @@ export function formatQuoteBlock({ snippet, reply, from }: QuoteContext): string
  */
 export function formatContextBlock(chip: ChipContext, t: TFunction): string {
   switch (chip.source) {
+    case 'side-chat':
+      return `\n<details>\n<summary>[Side chat · ${summaryText(chip.label)}]</summary>\n\n${fence(withoutTagChars(chip.snippet))}\n</details>`;
     case 'paste':
       return `\n<details>\n<summary>[${t('context.pastedText')}]</summary>\n\n${fence(chip.snippet)}\n</details>`;
     // A chart is a live view: the hint says what is on screen and nothing
@@ -123,16 +125,35 @@ type Block = { index: number; end: number } & (
   | { kind: 'chip'; summary: string; body: string; fenced: boolean }
 );
 
+// fence() writes a wider delimiter than any run in its body. The first
+// fence line at least as wide must be its own closer, never another chip's
+// opener. Each line enters and leaves the stack at most once.
+function nextFenceLines(content: string) {
+  const ends = new Map<number, number>();
+  const pending: { start: number; width: number }[] = [];
+  for (const line of content.matchAll(/^`{3,}(?=\n)/gm)) {
+    const width = line[0].length;
+    while (pending.length && pending.at(-1)!.width <= width) {
+      ends.set(pending.pop()!.start, line.index);
+    }
+    pending.push({ start: line.index, width });
+  }
+  return ends;
+}
+
 /**
  * The blocks of `content`, found by searching for each closer: a pattern spanning
  * opener to closer rescans the rest of the message for every opener left unclosed.
  * Once a closer is not there it is not there for any later opener either.
  */
-function* allBlocks(content: string): Generator<Block> {
+function* allBlocks(content: string): Generator<Block | { kind: 'unfinishedFence'; index: number; end: number }> {
   const open = new RegExp(BLOCK_OPEN, 'g');
   let quotesClose = true;
   let repliesClose = true;
   let chipsClose = true;
+  let nextClose = -1;
+  let nextDetails = -1;
+  let ends: Map<number, number> | undefined;
   for (let match = open.exec(content); match; match = open.exec(content)) {
     const start = open.lastIndex;
     let block: Block | null = null;
@@ -155,14 +176,31 @@ function* allBlocks(content: string): Generator<Block> {
         block = { kind: 'quote', index: match.index, end, rawSource: match[1], snippet: unguard(content.slice(start, close), 'quote'), reply };
       }
     } else if (chipsClose) {
-      const close = content.indexOf(CHIP_CLOSE, start);
+      if (nextClose < start) nextClose = content.indexOf(CHIP_CLOSE, start);
+      const close = nextClose;
       chipsClose = close !== -1;
       if (chipsClose) {
         CHIP_FENCE.lastIndex = start;
         const fence = CHIP_FENCE.exec(content);
-        const fenceClose = fence ? content.indexOf(`\n${fence[1]}${CHIP_CLOSE}`, CHIP_FENCE.lastIndex) : -1;
+        const nextFence = fence ? (ends ??= nextFenceLines(content)).get(start) : undefined;
+        const fenceClose = fence && nextFence !== undefined && content.startsWith(CHIP_CLOSE, nextFence + fence[1].length)
+          ? nextFence - 1 : undefined;
+        // An unfinished typed example cannot borrow an appended chip's
+        // closer. A fenced chip still owns any examples inside its fence.
+        if (fenceClose === undefined) {
+          if (nextDetails < start) {
+            const nested = content.indexOf('<details>\n<summary>', start);
+            nextDetails = nested < 0 ? content.length : nested;
+          }
+          if (nextDetails < close) {
+            if (fence && (nextFence === undefined || nextFence > nextDetails)) {
+              yield { kind: 'unfinishedFence', index: start, end: CHIP_FENCE.lastIndex };
+            }
+            continue;
+          }
+        }
         const summary = match[2];
-        block = fence && fenceClose !== -1
+        block = fence && fenceClose !== undefined
           ? { kind: 'chip', index: match.index, end: fenceClose + fence[1].length + 1 + CHIP_CLOSE.length, summary, body: content.slice(CHIP_FENCE.lastIndex, fenceClose), fenced: true }
           : { kind: 'chip', index: match.index, end: close + CHIP_CLOSE.length, summary, body: content.slice(start, close), fenced: false };
       }
@@ -185,16 +223,21 @@ function* blocksOutsideCode(content: string): Generator<Block> {
   let typed = '';
   let at = 0;
   let checks = 0;
+  let mayContainCode = false;
   for (const block of allBlocks(content)) {
-    const before = typed + content.slice(at, block.index);
-    if (checks < MAX_CODE_CHECKS && /[`~]/.test(before)) {
+    const gap = content.slice(at, block.index);
+    mayContainCode ||= /[`~]/.test(gap);
+    const before = typed + gap;
+    if (checks < MAX_CODE_CHECKS && mayContainCode) {
       checks += 1;
       const restOfLine = content.slice(block.end, block.end + MAX_CODE_LOOKAHEAD).split('\n', 1)[0].replace(LATER_QUOTE, '');
       if (mapOutsideCode(before + MARK + restOfLine, (prose) => prose.replace(MARK, '')).includes(MARK)) continue;
     }
     typed = before;
     at = block.end;
-    yield block;
+    // Ignore a stray fence in an unfinished example only in prose.
+    // Inside code it can close the surrounding fence before the chips.
+    if (block.kind !== 'unfinishedFence') yield block;
   }
 }
 
@@ -211,9 +254,18 @@ export function rewriteQuoteBlocks(text: string, rewrite: (quote: QuoteContext) 
   return rewritten + text.slice(at);
 }
 
+/** Chip blocks trail the typed words. Count from the end so an example
+ * pasted into those words cannot claim a returned attachment's receipt. */
+export function sideChatBlocks(content: string) {
+  return Array.from(allBlocks(content)).flatMap((block) =>
+    block.kind === 'chip' && block.fenced && block.summary.startsWith('[Side chat · ')
+      ? [{ index: block.index, end: block.end, label: block.summary.slice('[Side chat · '.length, -1), snippet: block.body }]
+      : []);
+}
+
 export type SentPart =
   | { kind: 'text'; text: string }
-  | { kind: 'context'; source?: string; body: string; reply?: string; chart?: boolean }
+  | { kind: 'context'; source?: string; body: string; reply?: string; chart?: boolean; sideChat?: boolean }
   | { kind: 'break' };
 
 /** `[From agent response]` and `@notes.md (lines 3-3, 1 line)` as a reader wants them. */
@@ -249,6 +301,8 @@ export function parseSentMessage(content: string): SentPart[] {
     pushText(content.slice(at, block.index));
     if (block.kind === 'quote') {
       parts.push({ kind: 'context', source: isFileSource(block.rawSource) ? contextSource(fromAttribute(block.rawSource)) : undefined, body: block.snippet, reply: block.reply });
+    } else if (block.fenced && block.summary.startsWith('[Side chat · ')) {
+      parts.push({ kind: 'context', source: block.summary.slice('[Side chat · '.length, -1), body: block.body, sideChat: true });
     } else if (block.fenced) {
       parts.push({ kind: 'context', source: fileSource(block.summary), body: block.body });
     } else {
@@ -260,3 +314,6 @@ export function parseSentMessage(content: string): SentPart[] {
   if (parts.at(-1)?.kind === 'break') parts.pop();
   return parts;
 }
+
+export const sideChatReferencePrefix = (sideId: string) =>
+  `Read these side chat turns for context with la threads output ${sideId} `;

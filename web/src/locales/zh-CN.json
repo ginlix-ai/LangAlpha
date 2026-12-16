@@ -1040,6 +1040,7 @@
     "failedLoadThreads": "加载对话失败，请刷新页面。",
     "invalidThread": "无效对话，请重试。",
     "failedDeleteThread": "删除对话失败，请重试。",
+    "deleteSideChatsNote": "删除此对话后，你也将无法再打开其中的侧聊。",
     "forkCountNote_other": "这个对话有 {{count}} 个分叉。删除后它们仍可继续使用，但不再显示分叉之前的对话内容。",
     "failedRenameThread": "重命名对话失败，请重试。",
     "renameThread": "重命名对话",
@@ -1852,7 +1853,12 @@
     "placeholderStopped": "已停止，发送消息即可继续",
     "placeholderLoading": "可以继续输入，消息会排队发送...",
     "placeholderSubagentsRunning": "工作者仍在运行，可输入消息或点击工作者单独指令",
+    "sideChat": {
+      "title": "侧聊",
+      "list": "侧聊记录"
+    },
     "slashCommand": {
+      "btwDesc": "在侧聊中提问，沿用当前对话的上下文",
       "subagentName": "subagent",
       "subagentDesc": "使用子 Agent 完成此任务",
       "compactName": "compact",

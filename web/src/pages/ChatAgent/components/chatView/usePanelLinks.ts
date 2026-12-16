@@ -80,7 +80,7 @@ interface PanelClick {
   comment?: string;
 }
 
-type PanelOpen = (target: UnsequencedTarget, namedWorkspace?: string | null) => void;
+type PanelOpen = (target: UnsequencedTarget | (() => UnsequencedTarget | null), namedWorkspace?: string | null) => void;
 
 function clicked(target: PanelDestination, { location, pin, comment }: PanelClick): UnsequencedTarget {
   if (target.kind === 'drive') return { ...target, pin: !!pin };
@@ -116,8 +116,10 @@ export function usePanelOpen({ workspaceId, override, setOverride, land, leave }
     const nextOverride = nextPanelOverride(namedWorkspace, workspaceId);
     const switching = shown(nextOverride) !== shown(override);
     const go = () => {
+      const destination = typeof target === 'function' ? target() : target;
+      if (!destination) return;
       if (nextOverride !== override) setOverride(nextOverride);
-      land(target);
+      land(destination);
     };
     if (switching) leave(go); else go();
   }, [land, setOverride, leave, workspaceId, override]);

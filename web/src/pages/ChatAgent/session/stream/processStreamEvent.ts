@@ -540,13 +540,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       let settledKeys: string[] = [];
       rt.setMessages((prev) => {
         const fold = foldSteeringDelivery(prev, entries, turnOf(prev, steeredId), (kind) =>
-          `steering-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+          `steering-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        (key) => rt.requestKeyRef.current.isSharing(key));
         clearedErrors = fold.clearedErrors;
         settledKeys = fold.settledKeys;
         return fold.messages;
       });
       if (clearedErrors.length > 0) rt.setMessageError((prev) => (clearedErrors.includes(prev) ? null : prev));
-      for (const key of settledKeys) rt.requestKeyRef.current.settle(key, 'accepted');
+      for (const key of settledKeys) rt.requestKeyRef.current.delivered(key);
 
       // 3. Create new assistant message placeholder (steering continuation — not a new backend turn),
       //    above any steer still waiting. Random suffix: the turn's first bubble uses the same

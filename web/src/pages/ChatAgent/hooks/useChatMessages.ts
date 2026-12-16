@@ -48,14 +48,15 @@ import { ensureThreadId } from '../session/threadCreation';
 export { removeStoredThreadId } from './utils/threadStorage';
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
 import { namesStagedFiles, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
-import { discardAttachment, freshenStaged } from '../utils/attachmentUpload';
+import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
 import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
-import { createRequestKeyTracker, sendFingerprint, type SendOutcome } from './utils/requestKey';
+import { onSideChatAccepted, returnedSideDrafts, rewindShared, undoReturnedShares } from './utils/sideChatBookmarks';
+import { createRequestKeyTracker, sendFingerprint, sharedSideIds, type SendOutcome } from './utils/requestKey';
 import { commentSendOf, openerMatchText, readArtifactCommentsShown } from '../components/artifactComments/artifactCommentSend';
 import { afterCompaction, withServerTotals, withoutServerTotals } from '../session/tokenUsage';
 import { readSender } from '../session/turnSender';
@@ -133,8 +134,19 @@ interface Resend {
   shown?: ShownBubbles;
 }
 
+// An older server may omit the admitted turn on a duplicate response.
+function duplicateTurn(info: Record<string, unknown>) {
+  return typeof info.turn_index === 'number' ? info.turn_index : undefined;
+}
+
 /** What a host hands the chat beyond the workspace and thread it shows. */
 export interface ChatMessagesOptions {
+  sideChat?: {
+    mode: 'new' | 'resume';
+    onAccepted: (key: string) => void;
+    onRefused: (key: string) => boolean;
+    onReturnedSteering?: (text: string) => void;
+  };
   updateSubagentCard?: CardUpdater | null;
   onFileArtifact?: ((event: SSEEvent) => void) | null;
   onPreviewUrl?: ((data: PreviewData) => void) | null;
@@ -168,8 +180,10 @@ export function useChatMessages(
     platform = null,
     readComposerOptions = null,
     returnsUnsent = null,
+    sideChat: sideChatOptions,
   }: ChatMessagesOptions = {},
 ) {
+  const sideChat = sideChatOptions?.mode;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // A refused token can be the saved one or a computer's, a cloud computer's
@@ -215,7 +229,7 @@ export function useChatMessages(
   const isLoadingRef = useRef(isLoading);
   isLoadingRef.current = isLoading;
   const [isLoadingHistory, setIsLoadingHistory] = useState(
-    () => !!(initialThreadId && initialThreadId !== '__default__')
+    () => sideChat !== 'new' && !!(initialThreadId && initialThreadId !== '__default__')
   );
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
 
@@ -296,7 +310,12 @@ export function useChatMessages(
   // Steer text for the composer: the user's steers a stop took back from the
   // run, and any the stop overtook on their way to it.
   const [returnedSteering, setReturnedSteering] = useState<string | null>(null);
-  const giveBackSteering = (text: string) => setReturnedSteering((prev) => (prev ? `${prev}\n${text}` : text));
+  // Stop can finish after the pane closes. Hand text straight to its
+  // session in that case instead of queuing state on the old mount.
+  const giveBackSteering = (text: string) => {
+    if (sideChatOptions?.onReturnedSteering) sideChatOptions.onReturnedSteering(text);
+    else setReturnedSteering((prev) => (prev ? `${prev}\n${text}` : text));
+  };
   // Steers the server refused as `not_running`, oldest first: each goes out
   // as a send once the view lets the ended turn go (the flush effect below).
   const notRunningSendsRef = useRef<{
@@ -673,6 +692,7 @@ export function useChatMessages(
   // retransmits of the same send until its first frame proves acceptance.
   // It also settles each request's file comments, which the host watches.
   const [requestKeys] = useState(createRequestKeyTracker);
+  const { queuedShares } = requestKeys;
   const requestKeyRef = useRef(requestKeys);
   // What each failed reply's Retry sends, once the client stops retrying it,
   // and the fork it stands for, by bubble: a failure on another thread holds
@@ -835,10 +855,10 @@ export function useChatMessages(
   // Keep threadIdRef in sync with state (for use inside closures)
   useEffect(() => {
     threadIdRef.current = threadId;
-    if (workspaceId && threadId && threadId !== '__default__') {
+    if (!sideChat && workspaceId && threadId && threadId !== '__default__') {
       setStoredThreadId(workspaceId, threadId);
     }
-  }, [workspaceId, threadId]);
+  }, [workspaceId, threadId, sideChat]);
 
   // A page restored from the back/forward cache comes back with a reader whose
   // socket is gone. On foreground, if a main stream is genuinely active and
@@ -1167,7 +1187,7 @@ export function useChatMessages(
     // Run identity not disclosed (the key belongs to another user's run —
     // shouldn't happen for an honest client): fall through to a plain error.
     if (!runId || !dupThreadId) return false;
-    requestKeys.settle(requestKey, 'accepted'); // consumed by the accepted copy
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true); // consumed by the accepted copy
     // A new chat's copy may have made the thread: the reload, the route and
     // the next send all read the state.
     threadIdRef.current = dupThreadId;
@@ -1199,7 +1219,7 @@ export function useChatMessages(
     const runId = e.errorInfo.run_id;
     if (typeof runId !== 'string' || !runId || e.errorInfo.thread_id !== threadIdRef.current) return false;
     // The copy arrived, with what it carried; the Retry goes by the run's id.
-    requestKeys.settle(requestKey, 'accepted');
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true);
     noteLiveRun({ latestRunIdRef, latestRunEpochRef }, runId);
     const transcript = liveMessages.get();
     const at = transcript.findIndex((m) => m.id === assistantMessageId);
@@ -1223,7 +1243,7 @@ export function useChatMessages(
     const e = err as { status?: number; errorInfo?: Record<string, unknown> };
     // A copy of another user's names no run: shown as the refusal it is.
     if (e?.status !== 409 || e?.errorInfo?.code !== 'duplicate_request' || !e.errorInfo.run_id) return false;
-    requestKeys.settle(requestKey, 'accepted');
+    requestKeys.settle(requestKey, 'accepted', duplicateTurn(e.errorInfo), e.errorInfo.steered === true);
     if (e.errorInfo.steered !== true) {
       // A copy of this send started the turn the answer names, as its
       // question, and only that copy's answer was lost, so the steer is no
@@ -1322,6 +1342,9 @@ export function useChatMessages(
 
   // Load history when workspace or threadId changes, then check for reconnection
   useEffect(() => {
+    // A newly minted side chat has a checkpoint but no visible turns. An
+    // initial replay would race its first send. Explicit reloads still run.
+    if (sideChat === 'new' && reloadTrigger === 0) return;
     const reloadAsked = reloadTrigger !== reloadSeenRef.current;
     reloadSeenRef.current = reloadTrigger;
     // A reconnect stream is live on a DIFFERENT thread than the one we're now
@@ -1705,7 +1728,7 @@ export function useChatMessages(
     };
     // Note: loadConversationHistory is not in deps because it uses workspaceId and threadId from closure
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, threadId, reloadTrigger]);
+  }, [workspaceId, threadId, reloadTrigger, sideChat]);
 
   // Opening a thread while offline fails its history load and tells the user it
   // will catch up when the link returns. Nothing else makes that true: the
@@ -1876,6 +1899,9 @@ export function useChatMessages(
     // A message queued during compaction goes too, so the isCompacting→false
     // transition below never auto-sends what the user just cancelled.
     const unsent = dropParked();
+    // Aborting a plain POST can release its draft before cancel tells us
+    // that another tab's run had already queued it as a steer.
+    const atStop = new Map(queuedShares);
 
     // (a) Abort the main reader NOW so the stop feels instant. The aborted
     // stream resolves with { aborted: true } and the send finally skips
@@ -1966,7 +1992,7 @@ export function useChatMessages(
       if (!outcome || outcome.state === 'another_run_active') {
         toast({ description: t('chat.stopFailed'), variant: 'destructive' });
       }
-      giveBackStoppedSteers(outcome?.returned_steers ?? [], unsent);
+      giveBackStoppedSteers(outcome?.returned_steers ?? [], unsent, atStop);
       // The aborted reader never hears the run_end that rereads the plan.
       refreshClaudeCodePlan();
     } else {
@@ -1990,12 +2016,16 @@ export function useChatMessages(
       attachmentMeta?: AttachmentMeta[] | null;
       modelOptions?: SendOptions;
     }[],
+    atStop: ReadonlyMap<string, ComposerDraft> = queuedShares,
   ) => {
     const transcript = liveMessages.get();
     const keyOf = (m: ChatMessage) => (m as { requestKey?: string }).requestKey;
     const drop = new Set<string>(unsent.map((u) => u.steerId));
     const texts: string[] = [];
     const seen = new Set<string>();
+    const returnedKeys = new Set<string>();
+    const restore: HeldSteer[] = [];
+    const drafts: ComposerDraft[] = [];
     for (const steer of returned) {
       const key = steer.request_key;
       if (key && seen.has(key)) continue;
@@ -2007,8 +2037,10 @@ export function useChatMessages(
         // The server keeps a returned steer's key spent, so the text sent
         // again from the composer is a new send under a new key.
         requestKeys.spend(key);
+        requestKeys.settle(key, 'dropped');
         const copies = transcript.filter((m): m is UserMessage => m.role === 'user' && keyOf(m) === key);
         if (copies.some((m) => m.steeringDelivered)) continue;
+        returnedKeys.add(key);
         for (const m of copies) drop.add(m.id as string);
       } else {
         const text = steer.content.trim();
@@ -2016,22 +2048,39 @@ export function useChatMessages(
           && !m.steeringDelivered && !!m.steering && String(m.content ?? '').trim() === text);
         if (copy) drop.add(copy.id as string);
       }
-      if (steer.content) texts.push(steer.content);
+      restore.push(steer);
+    }
+    const chips = returnedKeys.size ? returnedSideDrafts(threadId, restore, atStop) : null;
+    if (returnedKeys.size) {
+      for (const key of returnedKeys) queuedShares.delete(key);
+      // Queue the rollback ahead of the next Add without delaying the
+      // composer's handoff. Add also checks missing receipts on the server.
+      void undoReturnedShares(threadId, returnedKeys).catch((error) => {
+        console.warn('[stopWorkflow] could not roll back side chat receipts', error);
+      });
+    }
+    if (threadIdRef.current !== threadId) return;
+    for (const steer of restore) {
+      const restored = steer.request_key && chips?.get(steer.request_key);
+      if (restored) drafts.push(restored);
+      const text = restored ? restored.text : steer.content;
+      if (text) texts.push(text);
     }
     // One that never went comes back as the composer held it, its pills and
     // files with its text; one sent without that, as the text that went.
-    const drafts: ComposerDraft[] = [];
     for (const u of unsent) {
       const draft = u.modelOptions?.draft;
       if (draft) drafts.push(draft);
-      else texts.push(u.message);
+      const text = draft?.text ?? u.message;
+      if (text) texts.push(text);
     }
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
-    if (texts.length > 0) giveBackSteering(texts.join('\n'));
+    // One handoff preserves the order of plain and chip-bearing steers.
+    if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
     const files = unsent.flatMap((u) => (u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)));
     if (drafts.length > 0 || files.length > 0) {
       setReturnedDraft((prev) => ({
-        text: [prev?.text, ...drafts.map((d) => d.text)].filter(Boolean).join('\n'),
+        text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
         mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
@@ -2112,7 +2161,11 @@ export function useChatMessages(
     // answer was lost reuses the key and dedups against the accepted copy.
     // Other steers can be waiting on their answers too, and each keeps its own
     // key for its own re-send.
-    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend), { alongside: true, key: resend.requestKey, comments: artifactComments });
+    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, modelOptions.draft), {
+      alongside: true, key: resend.requestKey, comments: artifactComments,
+      sideIds: sharedSideIds(modelOptions.draft), shareDraft: modelOptions.draft,
+      onAccepted: onSideChatAccepted(threadId, modelOptions.draft, steeredTurn, true, queuedShares),
+    });
     const userMessage: ChatMessage = {
       ...createUserMessage(message, steeredTurn, { attachments: attachmentMeta, widgetSnapshots, artifactComments, id: resend.shown?.userId }),
       steering: true,
@@ -2153,7 +2206,7 @@ export function useChatMessages(
                 ...(taken ? { artifactComments: taken } : {}),
               }))
             );
-            requestKeys.settle(requestKey, 'accepted');
+            requestKeys.settle(requestKey, 'accepted', typeof event.turn_index === 'number' ? event.turn_index : steeredTurn);
             return;
           }
           // A steer-only POST carries no turn of its own: its one other
@@ -2193,8 +2246,7 @@ export function useChatMessages(
       // back to the composer, and this one joins them.
       if (wasStoppedRef.current && code === 'stopping') {
         requestKeys.spend(requestKey);
-        setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
-        giveBackSteering(message);
+        giveBackStoppedSteers([], [{ message, steerId: userMessage.id as string, modelOptions }]);
         return;
       }
       if (wasStoppedRef.current) return;
@@ -2215,7 +2267,7 @@ export function useChatMessages(
       // or asked for and yet to run.
       const banner = meetRefusal(err).banner ?? 'Failed to send message';
       refusalAfterReloadRef.current = { epoch: sessionEpochRef.current, banner };
-      ended = { refused: banner };
+      ended = { refused: banner, awaitingDelivery: !refused };
       // Update user message to show steering failure. A stream end or a
       // give-up while it was out may have marked it persisted, but the server
       // never stored it, so a reload must leave it with its error. The error
@@ -2270,8 +2322,7 @@ export function useChatMessages(
     }
     if (wasStoppedRef.current) {
       requestKeys.spend(requestKey);
-      setMessages((prev) => prev.filter((m) => m.id !== steerId));
-      giveBackSteering(message);
+      giveBackStoppedSteers([], [{ message, steerId, modelOptions }]);
       return false;
     }
     enqueueNotRunningSend({ gen, message, additionalContext, attachmentMeta, modelOptions, requestKey, steerId, seq });
@@ -2303,8 +2354,8 @@ export function useChatMessages(
   ): void => {
     // Parked with the others, it holds its comments until it goes out.
     const requestKey = requestKeys.take(
-      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments)),
-      { alongside: true, key, comments: modelOptions.artifactComments },
+      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments), modelOptions.draft),
+      { alongside: true, key, comments: modelOptions.artifactComments, sideIds: sharedSideIds(modelOptions.draft) },
     );
     const waiting: ChatMessage = {
       ...createUserMessage(message, newestTurn(liveMessages.get()) ?? undefined, {
@@ -2342,9 +2393,10 @@ export function useChatMessages(
     banner: string | StructuredError | null,
     artifactComments: ArtifactCommentsShown | undefined,
     holdsDraft: boolean,
+    refusedKey?: string,
   ): boolean => {
-    if (!draft || !(holdsDraft || returnsUnsent?.())) return false;
-    setReturnedDraft(draft);
+    if (draft && (holdsDraft || returnsUnsent?.())) setReturnedDraft(draft);
+    else if (!refusedKey || !sideChatOptions?.onRefused(refusedKey)) return false;
     heldRetriesRef.current.delete(bubbles.assistantId);
     setMessages((prev) => prev.filter((m) => m.id !== bubbles.userId && m.id !== bubbles.assistantId));
     setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chat.sendReturned')));
@@ -2372,18 +2424,20 @@ export function useChatMessages(
       /** Reads a frame of the send's stream, ahead of the processor. */
       observe(event: SSEEvent): void {
         if (isSubagentEvent(event)) return;
+        if (!started && (event.event === 'error' || event.event === 'retry') && typeof event.run_id === 'string') {
+          // START committed the question even if setup failed before metadata.
+          started = true;
+          requestKeys.settle(send.request.requestKey, 'accepted', event.turn_index, false);
+          return;
+        }
         if (forkRefusalMessage(event) !== null) {
-          // One that names a run was refused after the run started.
-          if (typeof event.run_id === 'string') started = true;
-          else refused = event;
+          refused = event;
           return;
         }
         if (event.event === 'metadata') {
           started = true;
           return;
         }
-        // A failure that names its run came after the server started it.
-        if ((event.event === 'error' || event.event === 'retry') && event.recovery && typeof event.run_id === 'string') started = true;
       },
       /** Whether the server refused the send before starting its run. */
       refused: () => !!refused && !started,
@@ -2434,7 +2488,7 @@ export function useChatMessages(
 
     // Chat activity bumps the thread to the top of the nav panel's list
     // (clicking around never reorders; new threads surface via the new-id rule).
-    bumpThreadNavOrder(workspaceId, threadIdRef.current);
+    if (!sideChat) bumpThreadNavOrder(workspaceId, threadIdRef.current);
 
     // The three branches below park or steer a send in a chat that is busy. A
     // hidden opener only ever opens a new chat, which is never busy, so they
@@ -2468,7 +2522,7 @@ export function useChatMessages(
       }
       // Alongside, as a steer's: whether the send it becomes drops the
       // others' keys is the flush's to decide.
-      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend), { alongside: true, comments: artifactComments });
+      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, draft), { alongside: true, comments: artifactComments, sideIds: sharedSideIds(draft) });
       // The subagents setting stays behind: compaction only runs on a thread
       // that exists, whose row a flip made since has already PATCHed, and the
       // value captured now would store over that flip when the send flushes.
@@ -2510,7 +2564,7 @@ export function useChatMessages(
     // If agent is already streaming, send as steering message
     if (isLoading) {
       // The steer takes its request before its first wait.
-      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext }, resend);
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return steered;
     }
@@ -2536,7 +2590,27 @@ export function useChatMessages(
     // under the key it was sent with. A new chat's fingerprint names the
     // thread its create makes, so its key waits for it; any other's is taken
     // now, and the comments are on their way from the click.
-    const takeKey = (tid: string) => requestKeys.take(sendFingerprint(tid, message, commentSend), { key: resend.requestKey, comments: artifactComments });
+    // A /retry has its own transport key but acknowledges the original side draft.
+    const sideKey = resend.requestKey;
+    const acceptSide = sideChatOptions && sideKey
+      ? () => sideChatOptions.onAccepted(sideKey)
+      : undefined;
+    // START and a subsequent /retry can both acknowledge one question.
+    // Record its original server turn exactly once, across transport keys.
+    const sideIds = sharedSideIds(draft);
+    let accepted: TurnRequest['onAccepted'];
+    const takeKey = (tid: string) => {
+      const receipt = acceptSide ?? onSideChatAccepted(tid, draft, turnIndex, false, queuedShares);
+      let recorded = false;
+      if (receipt) accepted = (...args: Parameters<typeof receipt>) => {
+        if (recorded) return;
+        recorded = true;
+        receipt(...args);
+      };
+      return requestKeys.take(sendFingerprint(tid, message, commentSend, draft), {
+        key: resend.requestKey, comments: artifactComments, onAccepted: accepted, sideIds, shareDraft: draft,
+      });
+    };
     const keyNow = !threadId || threadId === '__default__' ? null : takeKey(threadId);
     if (keyNow) tookIn(threadId);
 
@@ -2631,6 +2705,11 @@ export function useChatMessages(
     }
     const effectiveThreadId = created.threadId;
     const requestKey = keyNow ?? takeKey(effectiveThreadId);
+    const sentRequest = sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext });
+    sentRequest.sideIds = sideIds;
+    if (sideIds?.length) sentRequest.shareDraft = draft;
+    sentRequest.sideDraftKey = sideKey;
+    sentRequest.onAccepted = accepted;
     // A send with no words learns its new thread's id from the server's first frame.
     if (!keyNow) tookIn(effectiveThreadId);
     // How the request ended for its comments, unless the server answered first.
@@ -2641,7 +2720,7 @@ export function useChatMessages(
       userId: userMessage?.id ?? null,
       assistantId: assistantMessageId,
       turnIndex,
-      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey },
+      request: { ...sentRequest, requestKey },
       watermarkBefore,
     });
     if (hiddenOpener) holdHiddenOpenerRetry(assistantMessageId, additionalContext);
@@ -2655,7 +2734,7 @@ export function useChatMessages(
         admission.observe(event);
         // Headers come ahead of the checks that can still refuse: the first
         // frame is when the server has the comments this send carries.
-        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted');
+        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
         // Only a run of this send's own spends what the hint said, and its
         // closing frame says what the next send summarizes. A send refused or
         // lost before that, or steered into another run, leaves both standing.
@@ -2713,7 +2792,7 @@ export function useChatMessages(
       // Checked before the disconnect: the server drops the connection right
       // after a retry notice, and the run it names is already over, so there
       // is nothing to reconnect to. A scheduled resend owns finalization.
-      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey, null, admission.unstarted())) {
+      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sentRequest, requestKey, null, admission.unstarted())) {
         wasDisconnected = true;
         ended = 'handedOff';
         return;
@@ -2742,7 +2821,7 @@ export function useChatMessages(
         if (refusal !== null) {
           ended = { refused: refusal.words };
           const bubbles = userMessage && { userId: userMessage.id, assistantId: assistantMessageId };
-          if (bubbles) returnUnsent(draft, bubbles, refusal.words, artifactComments, refusal.holdsDraft);
+          if (bubbles) returnUnsent(draft, bubbles, refusal.words, artifactComments, refusal.holdsDraft, requestKey);
           // As meetRefusal does for a refusal that came as an error.
           if (refusal.holdsDraft) requestThreadReload();
         }
@@ -2761,7 +2840,7 @@ export function useChatMessages(
           // accepted (its response was lost) — adopt that run instead of
           // erroring; the reconnect owns finalization from here.
           if (
-            retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), { model, reasoningEffort, fastMode }, requestKey)
+            retryFailedDuplicate(err, assistantMessageId, sentRequest, { model, reasoningEffort, fastMode }, requestKey)
             || adoptDuplicateRun(err, assistantMessageId, requestKey)
           ) {
             wasDisconnected = true;
@@ -2771,7 +2850,8 @@ export function useChatMessages(
           const bubbles = userMessage ? { userId: userMessage.id, assistantId: assistantMessageId } : null;
           const { banner, answered, holdsDraft } = meetRefusal(err);
           if (!holdsDraft && (err as Record<string, unknown>).status !== 429) console.error('Error sending message:', err);
-          const returned = !!bubbles && returnUnsent(draft, bubbles, banner, artifactComments, holdsDraft);
+          const refusedKey = admission.unstarted() && (answered || isClientError(err)) ? requestKey : undefined;
+          const returned = !!bubbles && returnUnsent(draft, bubbles, banner, artifactComments, holdsDraft, refusedKey);
           // Held for another member's turn: the hold says it all.
           ended = { refused: returned && holdsDraft ? null : banner };
           if (returned) return;
@@ -2886,10 +2966,7 @@ export function useChatMessages(
         if (parts) {
           next.additionalContext = parts.contexts;
           next.attachmentMeta = parts.meta;
-          const draft = next.modelOptions.draft;
-          if (draft && parts.restaged.size > 0) {
-            next.modelOptions = { ...next.modelOptions, draft: { ...draft, files: draft.files.map((f) => ({ ...f, ...parts.restaged.get(f.attachmentId) })) } };
-          }
+          next.modelOptions = withRestagedFiles(next.modelOptions, parts);
           next.fresh = true;
         } else {
           // Gone from the server and not staged again: back to the composer,
@@ -3259,11 +3336,21 @@ export function useChatMessages(
   const streamFromCheckpoint = useStableHandler(async (request: TurnRequest, truncateIndex: number, snapshot: readonly ChatMessage[], modelOptions: ModelOptions = {}, { rerun, cut, shown }: { rerun?: { spent: number; send?: UnstartedSend | null }; cut?: ForkCut | null; shown?: ShownBubbles } = {}) => {
     const { message, checkpointId, forkFromTurn, retryOf } = request;
     const viaRetryEndpoint = retryOf !== null;
+    // Carry the cut through both automatic and manual /retry, even if the
+    // failed attempt committed the fork before it could send metadata.
+    if (forkFromTurn !== null && !request.onAccepted) {
+      let applied = false;
+      request = { ...request, onAccepted: () => {
+        if (applied) return;
+        applied = true;
+        rewindShared(threadId, forkFromTurn, message === null);
+      } };
+    }
     // Callers check the slot is free: an edit or regenerate already holds it
     // for its checkpoint read, and takes it again below with the same result.
 
     // Edit/regenerate/retry are chat activity — bump like a fresh send.
-    bumpThreadNavOrder(workspaceId, threadIdRef.current);
+    if (!sideChat) bumpThreadNavOrder(workspaceId, threadIdRef.current);
 
     setIsLoading(true);
     setMessageError(null);
@@ -3384,7 +3471,10 @@ export function useChatMessages(
       viaRetryEndpoint
         ? `retry|${threadId}`
         : `fork|${threadId}|${checkpointId ?? ''}|${forkFromTurn ?? ''}|${message ?? ''}`,
-      { key: request.requestKey, comments: request.artifactComments },
+      {
+        key: request.requestKey, comments: request.artifactComments,
+        onAccepted: request.onAccepted, sideIds: request.sideIds, shareDraft: request.shareDraft,
+      },
     );
     // The message a reply answered when it is the one right above it, which a
     // refusal that needs the turn's input sent again gives back to the
@@ -3429,9 +3519,13 @@ export function useChatMessages(
       let runFrameSeen = false;
       const processEvent = (event: SSEEvent) => {
         if (forkRefusalMessage(event) !== null) refusalFrame = event;
+        // A setup failure after START names the committed run even when
+        // metadata never arrived. Admission refusals have no such run.
+        if (forkFromTurn !== null && !refusalFrame && event.run_id && !isSubagentEvent(event)
+          && (event.event === 'error' || event.event === 'retry')) request.onAccepted?.();
         admission?.observe(event);
         if (event.event === 'metadata' && !isSubagentEvent(event)) runFrameSeen = true;
-        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted');
+        if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
         // As for a send: the hint goes once the run this request starts does.
         if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
         processStreamFrame(event);
@@ -3497,6 +3591,9 @@ export function useChatMessages(
       if (admission?.refused()) {
         admission.unadmit();
         ended = { refused: admission.refusal()?.words ?? null };
+        if (plainSend && sendUserId !== null && request.sideDraftKey) {
+          returnUnsent(undefined, { userId: sendUserId, assistantId: assistantMessageId }, ended.refused, undefined, false, request.sideDraftKey);
+        }
         return;
       }
 
@@ -3552,7 +3649,11 @@ export function useChatMessages(
       }
       admission?.unadmit();
       console.error('[streamFromCheckpoint] Error:', err);
-      const { banner } = meetRefusal(err);
+      const { banner, answered } = meetRefusal(err);
+      if (plainSend && sendUserId !== null && request.sideDraftKey && admission?.unstarted() && (answered || isClientError(err))) {
+        ended = { refused: banner };
+        if (returnUnsent(undefined, { userId: sendUserId, assistantId: assistantMessageId }, banner, undefined, false, request.sideDraftKey)) return;
+      }
       // A resend's comments wait with the reason, as its first send's did.
       ended = { refused: banner };
       if (banner !== null) setMessageError(banner);
@@ -3592,9 +3693,18 @@ export function useChatMessages(
         setMessages,
         getMessages: liveMessages.get,
         // A copy of a dropped request may have arrived, and its key says so.
-        request: request && notice === DROPPED_BEFORE_RUN ? { ...request, requestKey } : request,
+        request: request && notice === DROPPED_BEFORE_RUN ? { ...request, requestKey }
+          // A retry replaces the response. The question kept its original key.
+          : request?.onAccepted && !request.retryOf && notice.recovery === 'retry'
+            ? { ...request, onAccepted: (turn) => request.onAccepted?.(turn, requestKey, false) }
+            : request,
         failedRunId: currentRunIdRef.current,
         resend: (next, truncateIndex, snapshot, nextSpent) => {
+          // /retry carries the receipt under a new key. Retire the failed
+          // attempt even when it never sent metadata.
+          if (notice.recovery === 'retry' || (next.sideIds?.length && next.requestKey !== requestKey)) {
+            requestKeys.settle(requestKey, 'dropped');
+          }
           void streamFromCheckpoint(next, truncateIndex, snapshot, modelOptions, { rerun: { spent: nextSpent, send }, cut });
         },
         holdRetry: (held) => {
@@ -3911,6 +4021,11 @@ export function useChatMessages(
     queuedSend,
     isLoadingHistory,
     historyLoadFailed,
+    retryHistory: () => {
+      if (historyLoadFailed && !historyLoadingRef.current && !isStreamingRef.current) {
+        setReloadTrigger((n) => n + 1);
+      }
+    },
     isLoadingThread,
     // Older history, paged in above the transcript as the reader scrolls up,
     // and behind first paint when the newest page stopped short on its bytes.
@@ -3937,6 +4052,7 @@ export function useChatMessages(
     // What becomes of the file comments each send carries, for the views
     // that show them waiting.
     watchCommentSends: requestKeys.watchComments,
+    readShare: requestKeys.readShare,
     editDrafts,
     handleSendMessage,
     stopWorkflow,

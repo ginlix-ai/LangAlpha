@@ -358,6 +358,11 @@ function showsPackView(body: TabBody, packKind: string, view: string): boolean {
   return !!kind && (kind.singleton === true || kind.id(body.spec) === view);
 }
 
+export function sameChat(a: ChatTabSpec, b: ChatTabSpec) {
+  return a.chatId === b.chatId || (!!a.sideChat && (a.sideChat === b.sideChat
+    || (!!a.sideChat.threadId && a.sideChat.threadId === b.sideChat?.threadId)));
+}
+
 /** Whether two bodies are the same thing to show, the rule that keeps one tab per file, port, view or call. */
 function sameView(a: TabBody, b: TabBody): boolean {
   switch (a.kind) {
@@ -369,7 +374,7 @@ function sameView(a: TabBody, b: TabBody): boolean {
       return !!kind && showsPackView(b, a.packKind, kind.id(a.spec));
     }
     case 'drive': return b.kind === 'drive' && drivePlaceKey(a.loc) === drivePlaceKey(b.loc);
-    case 'chat': return b.kind === 'chat' && b.chatId === a.chatId;
+    case 'chat': return b.kind === 'chat' && sameChat(a, b);
     case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId && b.agentId === a.agentId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
     case 'message': return b.kind === 'message' && b.messageId === a.messageId;
@@ -443,10 +448,9 @@ function foldHistory(prev: TabsState, next: TabsState, from: FileTab, intoId: st
   return { ...next, history: { ...next.history, [intoId]: { back, forward: kept?.forward ?? [] } } };
 }
 
-/** Drops the steps that name a deleted file, so Back never lands on a read error. */
-function forgetPathsIn(state: TabsState, paths: ReadonlySet<string>): TabsState {
+/** Drop deleted destinations from both directions in every tab. */
+function filterHistory(state: TabsState, keep: (body: TabBody) => boolean): TabsState {
   if (!state.history) return state;
-  const keep = (body: TabBody) => body.kind !== 'file' || !paths.has(body.path);
   const history = Object.fromEntries(Object.entries(state.history).map(
     ([id, h]) => [id, { back: collapseRepeats(h.back.filter(keep)), forward: collapseRepeats(h.forward.filter(keep)) }],
   ));
@@ -784,11 +788,22 @@ export function useFileTabs(
   }, []);
 
   // Keep each conversation beside the files and tool results opened from it.
-  const openChat = useCallback(({ chatId, title }: ChatTabSpec) => {
-    setState((prev) => place(prev, (t) => t.kind === 'chat' && t.chatId === chatId, (existing) => ({
-      kind: 'chat', chatId, title,
-      session: existing?.kind === 'chat' ? existing.session : createChatSession(),
-    })));
+  const openChat = useCallback((chat: ChatTabSpec) => {
+    const matches = (t: TabBody) => t.kind === 'chat' && sameChat(t, chat);
+    setState((prev) => place(prev, matches, (existing) => {
+      // A saved chat with no draft can still live on another tab's Forward stack.
+      const prior = existing ?? (chat.sideChat && Object.values(prev.history ?? {})
+        .flatMap(({ back, forward }) => [...back, ...forward]).find(matches));
+      return {
+        kind: 'chat', ...chat,
+        sideChat: prior?.kind === 'chat' ? prior.sideChat : chat.sideChat,
+        session: prior?.kind === 'chat' ? prior.session : createChatSession(),
+      };
+    }));
+  }, []);
+
+  const forgetChat = useCallback((chat: ChatTabSpec) => {
+    setState((prev) => filterHistory(prev, (body) => body.kind !== 'chat' || !sameChat(body, chat)));
   }, []);
 
   /**
@@ -905,7 +920,8 @@ export function useFileTabs(
   }, [state]);
 
   const forgetPaths = useCallback((paths: readonly string[]) => {
-    setState((prev) => forgetPathsIn(prev, new Set(paths)));
+    const removed = new Set(paths);
+    setState((prev) => filterHistory(prev, (body) => body.kind !== 'file' || !removed.has(body.path)));
   }, []);
 
   const stepHistory = useCallback((id: string, dir: HistoryDirection) => {
@@ -961,11 +977,11 @@ export function useFileTabs(
     clearLocation,
     historyTarget,
     stepHistory,
-    forgetPaths,
+    forgetPaths, forgetChat,
   }), [
     state.tabs, activeTab, openPaths,
     activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openStatus, openBrowser,
-    openPreview, openTab, updateTab, retargetTab, openTool, openChat, openSources, openMessage, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
+    openPreview, openTab, updateTab, retargetTab, openTool, openChat, openSources, openMessage, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths, forgetChat,
   ]);
 }
 

@@ -380,7 +380,8 @@ export async function loadConversationHistory(
           pairStateByPair,
           refs: { newMessagesStartIndexRef: rt.newMessagesStartIndexRef },
           setMessages: setMessagesForHandlers,
-          onCopyDelivered: (key) => rt.requestKeyRef.current.settle(key, 'accepted'),
+          isSharing: (key) => rt.requestKeyRef.current.isSharing(key),
+          onCopyDelivered: (key) => rt.requestKeyRef.current.delivered(key),
         });
         return;
       }

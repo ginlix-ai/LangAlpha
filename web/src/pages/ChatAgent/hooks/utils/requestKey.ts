@@ -16,6 +16,7 @@
  * that handed it off.
  */
 
+import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { randomUUID } from '@/lib/randomUUID';
 import type { ArtifactCommentsShown, CommentSend } from '@/types/api';
 import type { StructuredError } from '@/utils/rateLimitError';
@@ -33,10 +34,25 @@ export type SendOutcome =
   /** A scheduled retry or a parked send carries them on, and settles them in its turn. */
   | 'handedOff'
   /** Refused, or never had: why, as the chat said it. */
-  | { refused: string | StructuredError | null };
+  | { refused: string | StructuredError | null; awaitingDelivery?: boolean };
 
 /** A request took the comments, or how the one holding them ended. */
 export type CommentSendListener = (comments: CarriedComments, outcome: 'began' | 'returned' | Exclude<SendOutcome, 'handedOff'>) => void;
+
+export function sharedSideIds(draft?: ComposerDraft) {
+  return draft?.mentions?.flatMap((m) => m.kind === 'chip' && m.source === 'side-chat' ? [m.sideId] : []);
+}
+
+interface TakeOptions {
+  sideIds?: string[];
+  shareDraft?: ComposerDraft;
+  alongside?: boolean;
+  key?: string;
+  comments?: CarriedComments;
+  onAccepted?: (turn: number | undefined, requestKey: string, steered?: boolean) => void;
+}
+
+type MissingShares = (keys: string[]) => Promise<ReadonlySet<string>>;
 
 export interface RequestKeyTracker {
   /** Key for this send; reuses the pending key iff the fingerprint matches (a retransmit).
@@ -44,23 +60,35 @@ export interface RequestKeyTracker {
    *  it keeps their keys; any other send drops them. `key` is a send going
    *  out again under the key it was sent with. The request holds `comments`
    *  until it settles. */
-  take: (fingerprint: string, options?: { alongside?: boolean; key?: string; comments?: CarriedComments }) => string;
+  take: (fingerprint: string, options?: TakeOptions) => string;
   /** The server has a copy of the send under this key (its first frame came, or a
    *  run delivered or returned it): the same text sent again is a new send. */
   spend: (requestKey: string) => void;
   /** How the request under this key ended for its comments. The first answer
    *  stands; `accepted` also spends the key. */
-  settle: (requestKey: string, outcome: SendOutcome) => void;
+  settle: (requestKey: string, outcome: SendOutcome, turn?: number, steered?: boolean) => void;
   /** A stop handed back a steer the server had taken, and the comments it carried wait again. */
   returned: (comments: CarriedComments) => void;
+  /** A legacy text-only delivery cannot acknowledge a private selection. */
+  isSharing: (key: string) => boolean;
+  readonly queuedShares: Map<string, ComposerDraft>;
+  delivered: (requestKey: string) => void;
+  readShare: <T>(sideId: string, signal: AbortSignal, read: () => Promise<T>, missingShares: MissingShares) => Promise<T>;
+  pendingShare: (sideId: string, signal: AbortSignal) => Promise<void> | undefined;
   watchComments: (listener: CommentSendListener) => () => void;
 }
 
 /** The fingerprint of a plain send or a steer: one text, sent on one thread,
  *  with the file comments it carries, so the same note sent with other
  *  comments is another send. */
-export const sendFingerprint = (threadId: string, message: string, comments?: CommentSend | null): string => {
-  const base = `send|${threadId}|${message}`;
+export const sendFingerprint = (threadId: string, message: string, comments?: CommentSend | null, draft?: ComposerDraft): string => {
+  // Two private chats can quote identical text. Only reuse a receipt for
+  // the same selection, even when both messages look identical on the wire.
+  const shares = draft?.mentions?.flatMap((m) => m.kind === 'chip' && m.source === 'side-chat'
+    ? [[m.sideId, m.after, m.bookmark, m.branch]] : []);
+  const base = shares?.length
+    ? `share|${JSON.stringify([threadId, message, shares])}`
+    : `send|${threadId}|${message}`;
   const key = commentSendKey(comments);
   return key ? `${base}|comments:${key}` : base;
 };
@@ -79,6 +107,67 @@ function onlyThese(comments: CarriedComments, ids: ReadonlySet<string>): Carried
 export function createRequestKeyTracker(): RequestKeyTracker {
   /** Fingerprint to the key its send went out under, until that send is spent. */
   const pending = new Map<string, string>();
+  const receipts = new Map<string, NonNullable<TakeOptions['onAccepted']>>();
+  const uncertain = new Set<string>();
+  // Add to chat must wait for admission, not the entire streamed reply.
+  const queuedShares = new Map<string, ComposerDraft>();
+  // Failed rows can still be matched during history replay after Add has
+  // reconciled their keys. Keep only the key, never their draft, then.
+  const failedShares = new Set<string>();
+  let shareRevision = 0;
+  const sharing = new Map<string, string[]>();
+  const waiters = new Set<() => void>();
+  function pendingShare(sideId: string, signal: AbortSignal) {
+    const pending = () => [...sharing].some(([key, ids]) => !uncertain.has(key) && ids.includes(sideId));
+    if (!pending()) return;
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (!signal.aborted && pending()) return;
+        waiters.delete(check);
+        signal.removeEventListener('abort', check);
+        if (signal.aborted) reject(signal.reason);
+        else resolve();
+      };
+      waiters.add(check);
+      signal.addEventListener('abort', check);
+    });
+  }
+  async function readShare<T>(sideId: string, signal: AbortSignal, read: () => Promise<T>, missingShares: MissingShares): Promise<T> {
+    // Admission queues its write before releasing the waiter. A whole
+    // send can also start and settle while a read waits on the Web Lock.
+    for (;;) {
+      signal.throwIfAborted();
+      const wait = pendingShare(sideId, signal);
+      if (wait) {
+        await wait;
+        continue;
+      }
+      // Only an unanswered POST needs this check. A queued steer counts as
+      // admitted, just as steering_accepted does. Stop can still return it.
+      const keys = [...uncertain].filter((key) => sharing.get(key)?.includes(sideId)).slice(0, 100);
+      if (keys.length) {
+        const revision = shareRevision;
+        const missing = await missingShares(keys);
+        signal.throwIfAborted();
+        if (revision !== shareRevision) continue;
+        for (const key of keys) {
+          if (uncertain.has(key)) settle(key, missing.has(key) ? 'dropped' : 'accepted', undefined, true);
+        }
+        continue;
+      }
+      const before = shareRevision;
+      const value = await read();
+      if (before === shareRevision) return value;
+    }
+  }
+
+  function delivered(key: string) {
+    settle(key, 'accepted');
+    failedShares.delete(key);
+    queuedShares.delete(key);
+  }
+
   /** What each request still open carries, and which request holds each comment. */
   const carried = new Map<string, CarriedComments>();
   const holder = new Map<string, string>();
@@ -90,7 +179,11 @@ export function createRequestKeyTracker(): RequestKeyTracker {
   function keyFor(fingerprint: string, alongside: boolean): string {
     const held = pending.get(fingerprint);
     if (!alongside) {
-      for (const fp of [...pending.keys()]) if (fp !== fingerprint) pending.delete(fp);
+      for (const [fp, key] of pending) {
+        if (fp === fingerprint) continue;
+        pending.delete(fp);
+        if (!sharing.has(key) && uncertain.delete(key)) receipts.delete(key);
+      }
     }
     if (held) return held;
     const key = randomUUID();
@@ -100,9 +193,17 @@ export function createRequestKeyTracker(): RequestKeyTracker {
 
   function take(
     fingerprint: string,
-    { alongside = false, key, comments }: { alongside?: boolean; key?: string; comments?: CarriedComments } = {},
+    { alongside = false, key, comments, onAccepted, sideIds, shareDraft }: TakeOptions = {},
   ): string {
     const requestKey = key ?? keyFor(fingerprint, alongside);
+    uncertain.delete(requestKey);
+    if (sideIds?.length) {
+      shareRevision++;
+      sharing.set(requestKey, sideIds);
+      // Stop may return a steer before the POST acknowledges it.
+      if (shareDraft) queuedShares.set(requestKey, shareDraft);
+    }
+    if (onAccepted) receipts.set(requestKey, onAccepted);
     const ids = carriedIds(comments);
     if (!comments || ids.length === 0) return requestKey;
     const before = new Set<string>();
@@ -125,9 +226,27 @@ export function createRequestKeyTracker(): RequestKeyTracker {
     }
   }
 
-  function settle(requestKey: string, outcome: SendOutcome): void {
+  function settle(requestKey: string, outcome: SendOutcome, turn?: number, steered?: boolean): void {
     if (outcome === 'accepted') spend(requestKey);
     if (outcome === 'handedOff') return;
+    const receipt = receipts.get(requestKey);
+    // A lost steering response returns comments to the queue, but the
+    // primary stream can still confirm delivery under this same key.
+    if (receipt && typeof outcome === 'object' && outcome.awaitingDelivery) {
+      uncertain.add(requestKey);
+      if (sharing.has(requestKey)) for (const check of waiters) check();
+    } else {
+      uncertain.delete(requestKey);
+      receipts.delete(requestKey);
+      const shared = sharing.delete(requestKey);
+      if (shared) {
+        queuedShares.delete(requestKey);
+        if (outcome !== 'accepted') failedShares.add(requestKey);
+      }
+      // Acceptance puts back the recovery copy only for a queued steer.
+      if (outcome === 'accepted') receipt?.(turn, requestKey, steered);
+      if (shared) for (const check of waiters) check();
+    }
     const comments = carried.get(requestKey);
     if (!comments) return;
     carried.delete(requestKey);
@@ -141,5 +260,6 @@ export function createRequestKeyTracker(): RequestKeyTracker {
     return () => listeners.delete(listener);
   }
 
-  return { take, spend, settle, returned: (comments) => tell(comments, 'returned'), watchComments };
+  const isSharing = (key: string) => sharing.has(key) || queuedShares.has(key) || failedShares.has(key);
+  return { take, spend, settle, delivered, isSharing, queuedShares, readShare, pendingShare, returned: (comments) => tell(comments, 'returned'), watchComments };
 }

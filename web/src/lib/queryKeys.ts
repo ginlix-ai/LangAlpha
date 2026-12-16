@@ -267,6 +267,8 @@ export const queryKeys = {
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],
     status:      (threadId: string) => [...queryKeys.threads.all, 'status', threadId],
+    sideDrafts:  (threadId: string) => [...queryKeys.threads.all, 'side-drafts', threadId],
+    sideChats:   (threadId: string) => [...queryKeys.threads.all, 'side-chats', threadId],
     // How many forks borrow the thread's history, read when its delete dialog opens.
     forkCount:   (threadId: string) => [...queryKeys.threads.all, 'fork-count', threadId],
     // The mutation that makes a fork, which the button, the sidebar's pending

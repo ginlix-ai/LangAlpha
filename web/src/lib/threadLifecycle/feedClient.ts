@@ -382,6 +382,9 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     updated_at?: string | null;
   };
   switch (evt.type) {
+    case 'thread_list_changed':
+      scheduleInvalidate(evt.workspace_id);
+      return;
     case 'thread_compacted': {
       if (evt.thread_id) {
         try {
