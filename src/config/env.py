@@ -274,11 +274,10 @@ if not SERVER_SANDBOX_URL:
 # Credit conversion rate (USD → credits).  Override with USD_TO_CREDITS_RATE env var.
 USD_TO_CREDITS_RATE: int = int(os.getenv("USD_TO_CREDITS_RATE", "1000"))
 
-# Firecrawl for Platforms (Gateway). With the platform key set, each user gets
-# their own Firecrawl account, created on first use and billed to this
-# deployment; the alias email's domain must be one we own and that accepts
-# mail. Unset, every user shares FIRECRAWL_API_KEY.
+# Firecrawl Gateway bills per-user accounts to this deployment. Without the
+# platform key, everyone shares FIRECRAWL_API_KEY.
 FIRECRAWL_PLATFORM_KEY: str | None = os.getenv("FIRECRAWL_PLATFORM_KEY") or None
+# Keep email provisioning during an upgrade until all workers understand external IDs.
 FIRECRAWL_ACCOUNT_EMAIL_DOMAIN: str | None = (
     os.getenv("FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", "").strip().lstrip("@").lower() or None
 )

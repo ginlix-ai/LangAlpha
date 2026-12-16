@@ -6,32 +6,36 @@ created when they accept Firecrawl's terms with credits to spend, so one
 user's key can be rotated or revoked without touching anyone else's and a
 sign-up that never pays creates none. Firecrawl requires its terms be put
 to the user before the account is created and asks for no record of the
-answer, so the account is that record: the relay never creates one, it asks. The account's email is
-only a contact address, but Firecrawl treats it as the idempotency key:
-provisioning the same alias twice returns the same account and key, which is
-what makes a second accept, or two tabs accepting at once, harmless.
+answer, so the account is that record: the relay never creates one, it asks.
+New accounts default to a stable external ID. A request for the same identity issues
+a fresh key on the same account. Accounts created by email must keep using
+their original address, even after a deployment changes its configuration.
 
 The key is held encrypted and handed only to the egress relay. It is never
 returned to a client or written to a sandbox.
 """
 
+import asyncio
 import hashlib
 import logging
 import os
 import re
-
 from typing import Any
 
 import httpx
 
 from src.config import env
 from src.server.database import firecrawl_accounts as db
+from src.server.database.session_lock import try_own_session_lock
 from src.server.services import vendor_terms
 from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 
 logger = logging.getLogger(__name__)
 
 _TIMEOUT_S = 15.0
+# Each initial accept uses a dedicated advisory-lock connection during
+# the partner request. Budget at most two extra sessions per worker.
+_PROVISION_SLOTS = asyncio.BoundedSemaphore(2)
 _RETRYABLE_STATUSES = frozenset({500, 502, 503, 504})
 _FORBIDDEN_CODES = {
     "partner_account_cap_reached": ("cap_reached", False),
@@ -40,7 +44,7 @@ _FORBIDDEN_CODES = {
 }
 # Refusals the partner API will repeat, remembered so each call does not ask
 # again: the integration's own (its account cap, a suspension) for every
-# user, a rejected address for its user. A rejected platform key is
+# user, a rejected identity for its user. A rejected platform key is
 # remembered only briefly and answered as retryable, since one 401 can be a
 # blip and would otherwise stop every new user's first call.
 _REFUSAL_PREFIX = "firecrawl:provision_refused:v2:"
@@ -49,6 +53,7 @@ _REFUSAL_TTL_S = {
     "cap_reached": 300,
     "suspended": 300,
     "email_rejected": 300,
+    "identity_rejected": 300,
     "platform_key_rejected": 30,
 }
 # A stored key is tried on an endpoint that costs nothing and answers a
@@ -96,6 +101,11 @@ def alias_email(user_id: str, domain: str) -> str:
     return f"{local}@{domain}"
 
 
+def _external_user_id(user_id: str) -> str:
+    """Stable across retries, including for IDs that contain an email address."""
+    return hashlib.sha256(user_id.encode()).hexdigest()
+
+
 def _error_code(response: httpx.Response) -> str | None:
     try:
         error = response.json().get("error")
@@ -112,7 +122,7 @@ def _unavailable(response: httpx.Response) -> AccountUnavailable:
         name, retryable = _FORBIDDEN_CODES[code]
         return AccountUnavailable(name, f"Firecrawl refused: {code}", retryable=retryable)
     if status == 400:
-        return AccountUnavailable("email_rejected", "Firecrawl rejected the account email")
+        return AccountUnavailable("identity_rejected", "Firecrawl rejected the account identity")
     if status == 401:
         return AccountUnavailable(
             "platform_key_rejected", "Firecrawl rejected the platform key", retryable=True
@@ -150,17 +160,20 @@ async def _partner_post(path: str, body: dict) -> dict:
     raise AccountUnavailable("upstream_error", "Firecrawl answered without a key")
 
 
-async def _partner_account(user_id: str) -> tuple[str, dict]:
-    if not env.FIRECRAWL_ACCOUNT_EMAIL_DOMAIN:
-        raise AccountUnavailable(
-            "not_configured", "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN is not set"
-        )
-    email = alias_email(user_id, env.FIRECRAWL_ACCOUNT_EMAIL_DOMAIN)
-    return email, await _partner_post("/partner/v1/accounts", {"email": email})
+async def _partner_account(email: str | None, external_id: str | None) -> dict:
+    # Gateway uses externalUserId in preference to email if both are sent.
+    if external_id:
+        return await _partner_post("/partner/v1/accounts", {"externalUserId": external_id})
+    if email:
+        return await _partner_post("/partner/v1/accounts", {"email": email})
+    raise AccountUnavailable("identity_rejected", "Missing Firecrawl account identity")
 
 
 async def _provision(user_id: str) -> str:
-    email, payload = await _partner_account(user_id)
+    domain = env.FIRECRAWL_ACCOUNT_EMAIL_DOMAIN
+    email = alias_email(user_id, domain) if domain else None
+    external_id = None if domain else _external_user_id(user_id)
+    payload = await _partner_account(email, external_id)
     logger.info(
         "Provisioned Firecrawl account user_id=%s alreadyExisted=%s",
         user_id,
@@ -170,6 +183,7 @@ async def _provision(user_id: str) -> str:
         user_id,
         api_key=payload["apiKey"],
         contact_email=email,
+        external_user_id=external_id,
         gateway_status=payload.get("gatewayStatus"),
     )
 
@@ -250,12 +264,8 @@ async def _require_credits(user_id: str) -> None:
 
 
 def firecrawl_configured() -> bool:
-    """Whether any user can have a key: the platform key with the domain their
-    accounts' addresses are made at, or else the deployment's shared one. A
-    platform key alone selects per-user accounts, which no one can then get."""
-    if env.FIRECRAWL_PLATFORM_KEY:
-        return bool(env.FIRECRAWL_ACCOUNT_EMAIL_DOMAIN)
-    return bool(os.getenv("FIRECRAWL_API_KEY"))
+    """A platform key enables per-user accounts. Otherwise use the shared key."""
+    return bool(env.FIRECRAWL_PLATFORM_KEY or os.getenv("FIRECRAWL_API_KEY"))
 
 
 async def firecrawl_key_for(user_id: str) -> str:
@@ -293,11 +303,22 @@ async def provision_firecrawl_account(user_id: str) -> None:
     if not env.FIRECRAWL_PLATFORM_KEY or await db.get_account_key(user_id):
         return
     await _admit(user_id)
-    try:
-        await _provision(user_id)
-    except AccountUnavailable as e:
-        await _remember_refusal(user_id, e)
-        raise
+    # Each partner POST issues a key. Serialize across workers without
+    # holding a pool slot or an open transaction during the HTTP request.
+    if _PROVISION_SLOTS.locked():
+        raise AccountUnavailable("provisioning", "Firecrawl provisioning busy", retryable=True)
+    async with _PROVISION_SLOTS, try_own_session_lock(f"firecrawl:provision:{user_id}") as held:
+        if await db.get_account_key(user_id):
+            return
+        if not held:
+            raise AccountUnavailable(
+                "provisioning", "Firecrawl account creation in progress", retryable=True
+            )
+        try:
+            await _provision(user_id)
+        except AccountUnavailable as e:
+            await _remember_refusal(user_id, e)
+            raise
 
 
 async def recheck_firecrawl_key(user_id: str) -> None:
@@ -306,22 +327,21 @@ async def recheck_firecrawl_key(user_id: str) -> None:
     Run after a call's reply came back as a tool error. Firecrawl's MCP
     answers a revoked key that way, inside a 200, like any other failed tool,
     so the key is tried on the free credit-usage endpoint, whose 401 is
-    unambiguous. Only then is the alias provisioned again, which answers the
-    account's current key, and the row, the record that the user accepted
-    the terms, is kept. The call that failed has been answered and stays
-    failed; the next call sends the replacement. At most once a minute per
-    user, since every error reply would otherwise probe. Never raises: it
-    runs behind a call already answered.
+    unambiguous. Only then do we request a new key for the stored
+    identity, keeping the row that records acceptance of the terms.
+    The failed call stays failed. The next call sends the replacement.
+    Check at most once a minute per user to limit probes on errors.
+    This runs after the response and never raises.
     """
     if not env.FIRECRAWL_PLATFORM_KEY:
         return
     try:
         if not await _claim_recheck(user_id):
             return
-        key = await db.get_account_key(user_id)
-        if key is None or not await _refused_by_firecrawl(key):
+        account = await db.get_account(user_id)
+        if account is None or not await _refused_by_firecrawl(account.api_key):
             return
-        await _replace_refused_key(user_id, key)
+        await _replace_refused_key(user_id, account)
     except AccountUnavailable as e:
         logger.warning(
             "Firecrawl refused user_id=%s's key and could not give another: %s",
@@ -353,8 +373,9 @@ async def _refused_by_firecrawl(key: str) -> bool:
     return response.status_code == 401
 
 
-async def _replace_refused_key(user_id: str, rejected: str) -> None:
-    _, payload = await _partner_account(user_id)
+async def _replace_refused_key(user_id: str, account: db.Account) -> None:
+    payload = await _partner_account(account.contact_email, account.external_user_id)
+    rejected = account.api_key
     if payload["apiKey"] == rejected:
         logger.warning(
             "Firecrawl refused user_id=%s's key and holds no other for the account", user_id
