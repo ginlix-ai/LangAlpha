@@ -154,16 +154,51 @@ async def job_owed(job_id: str) -> bool:
     if not is_uuid(job_id):
         return False
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                SELECT {owed_sql()} FROM hook_outbox o
+                SELECT {owed_sql()} AS owed FROM hook_outbox o
                 WHERE o.hook_outbox_id = %s AND o.hook_type = %s
                 """,
                 (str(job_id), HOOK_TYPE),
             )
             row = await cur.fetchone()
-            return bool(row and row[0])
+            return bool(row and row["owed"])
+
+
+async def _stamp_fire(cur, wakeup_id: str, seq: int, run_id: Optional[str]) -> bool:
+    # A live turn or a bounded rider batch can take a later notice first.
+    # Serialize stamps on this wakeup so closing a gap absorbs every notice
+    # already delivered beyond it, even when two turns finish together.
+    await cur.execute(
+        """
+        SELECT delivered_seq, delivered_ahead, kind IN ('at', 'cron') AS timer
+        FROM wakeups WHERE wakeup_id = %s FOR UPDATE
+        """,
+        (wakeup_id,),
+    )
+    row = await cur.fetchone()
+    if not row or seq <= row["delivered_seq"] or seq in row["delivered_ahead"]:
+        return False
+    through = row["delivered_seq"]
+    ahead = set(row["delivered_ahead"])
+    if row["timer"]:
+        # Timer sequences count scheduled slots, including intentional skips.
+        through = seq
+    else:
+        ahead.add(seq)
+        while through + 1 in ahead:
+            through += 1
+            ahead.remove(through)
+    await cur.execute(
+        """
+        UPDATE wakeups SET delivered_seq = %s, delivered_ahead = %s::integer[],
+            delivered_at = NOW(), delivered_run_id = %s, updated_at = NOW()
+        WHERE wakeup_id = %s
+        """,
+        (through, sorted(ahead), run_id, wakeup_id),
+    )
+    return True
 
 
 async def mark_delivered(
@@ -177,26 +212,16 @@ async def mark_delivered(
     if not is_uuid(wakeup_id):
         return False
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             if notice == "fire":
-                await cur.execute(
-                    """
-                    UPDATE wakeups
-                    SET delivered_seq = GREATEST(delivered_seq, %s),
-                        delivered_at = NOW(), delivered_run_id = %s,
-                        updated_at = NOW()
-                    WHERE wakeup_id = %s AND delivered_seq < %s
-                    """,
-                    (seq, run_id, str(wakeup_id), seq),
-                )
-            else:
-                await cur.execute(
-                    """
-                    UPDATE wakeups
-                    SET lapse_delivered_at = NOW(), lapse_delivered_run_id = %s,
-                        updated_at = NOW()
-                    WHERE wakeup_id = %s AND lapse_delivered_at IS NULL
-                    """,
-                    (run_id, str(wakeup_id)),
-                )
+                return await _stamp_fire(cur, str(wakeup_id), seq, run_id)
+            await cur.execute(
+                """
+                UPDATE wakeups
+                SET lapse_delivered_at = NOW(), lapse_delivered_run_id = %s,
+                    updated_at = NOW()
+                WHERE wakeup_id = %s AND lapse_delivered_at IS NULL
+                """,
+                (run_id, str(wakeup_id)),
+            )
             return cur.rowcount == 1

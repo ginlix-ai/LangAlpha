@@ -17,8 +17,8 @@ from src.server.database.pool import get_db_connection
 from src.server.database.runs import outbox as outbox_db
 from src.server.database.wakeups.contract import HOOK_TYPE, owed_sql
 
-# A thread holds at most ten open wakeups, a series one unread fire at a
-# time, so this only bounds a malformed backlog.
+# A continuing wakeup can fill a batch on its own. Unselected notices
+# remain individually owed even when a newer fire heads this batch.
 _RIDERS_LIMIT = 20
 
 _JOB_RETURNING_SQL = "o.hook_outbox_id, o.payload, o.created_at"

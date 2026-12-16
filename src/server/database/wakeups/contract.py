@@ -84,6 +84,11 @@ def _seq_sql(o: str) -> str:
     )
 
 
+def _unread_seq_sql(o: str, w: str) -> str:
+    seq = _seq_sql(o)
+    return f"({seq} > {w}.delivered_seq AND {seq} <> ALL({w}.delivered_ahead))"
+
+
 def _owed_sql(lapse_extra: str) -> str:
     return f"""EXISTS (
     SELECT 1 FROM wakeups wk
@@ -92,7 +97,7 @@ def _owed_sql(lapse_extra: str) -> str:
             THEN (o.payload->>'wakeup_id')::uuid
         END
       AND CASE o.payload->>'notice'
-            WHEN 'fire' THEN wk.delivered_seq < {_seq_sql("o")}
+            WHEN 'fire' THEN {_unread_seq_sql("o", "wk")}
                 AND (wk.cancelled_by IS NULL
                      OR wk.cancelled_by NOT IN ({_FORCED_SQL}))
             WHEN 'lapse' THEN wk.status = 'armed'
@@ -179,7 +184,7 @@ def jobs_of_sql(o: str, w: str) -> str:
 
 def unread_fire_sql(o: str, w: str) -> str:
     """The job ``o`` reports a fire of ``w`` the agent has not read."""
-    return f"({o}.payload->>'notice' = 'fire' AND {_seq_sql(o)} > {w}.delivered_seq)"
+    return f"({o}.payload->>'notice' = 'fire' AND {_unread_seq_sql(o, w)})"
 
 
 def kind_columns_sql(w: str) -> str:
