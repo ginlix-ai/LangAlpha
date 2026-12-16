@@ -16,10 +16,11 @@
 }
 .layout-choice:hover, .layout-choice:focus-visible { background: var(--color-bg-hover); }
 .layout-choice span { flex: 1; overflow-wrap: anywhere; }
-.chart-tool-btn.layout-switch { gap: 6px; font-family: inherit; }
+.chart-tool-btn.layout-switch { gap: 6px; padding-inline: 10px; font-family: inherit; }
 .layout-switch span { max-width: 160px; text-overflow: ellipsis; overflow: hidden; }
 .multi-chart { container-type: inline-size; }
 .layout-panes {
+  position: relative;
   display: grid;
   grid-auto-rows: minmax(auto, 1fr);
   flex: 1;
@@ -28,18 +29,50 @@
   overflow: auto;
   background: var(--color-border-muted);
 }
+/* Three studies should fit together, even when all three are candle charts. */
+.layout-fill > .layout-panes:not(.layout-grid):has(> .layout-pane:nth-child(3):last-of-type) {
+  grid-template-rows: minmax(235px, 1.5fr) repeat(2, minmax(175px, 1fr));
+}
+.layout-fill > .layout-panes:not(.layout-grid):has(> .layout-pane:nth-child(3):last-of-type) .layout-candles { min-height: 0; }
 .layout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.layout-grid .layout-pane:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.layout-grid .layout-pane:last-of-type:nth-child(odd) { grid-column: 1 / -1; }
 .layout-pane {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 158px;
+  min-height: var(--pane-min, 158px);
   background: var(--color-bg-card);
 }
 .layout-no-data { padding: 4px 12px; color: var(--color-text-secondary); }
-.layout-pane.layout-candles { min-height: 250px; }
-.layout-fill > .layout-panes:not(.layout-grid) .layout-candles { min-height: clamp(300px, 42cqw, 420px); }
+.layout-pane.layout-candles { min-height: var(--pane-min, 250px); }
+.layout-fill > .layout-panes:not(.layout-grid) .layout-candles { min-height: var(--pane-min, clamp(300px, 42cqw, 420px)); }
+.pane-divider {
+  position: absolute;
+  grid-column: 1 / -1;
+  inset-inline: 0;
+  bottom: -6px;
+  height: 12px;
+  z-index: 2;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  display: grid;
+  place-items: center;
+}
+.pane-divider::before {
+  content: '';
+  width: 30px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-text-tertiary);
+}
+.pane-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--color-text-primary);
+  width: 48px;
+}
+@media (pointer: coarse) {
+  .pane-divider { width: 80px; margin-inline: auto; }
+}
 .layout-pane header {
   display: flex;
   align-items: center;
@@ -50,7 +83,7 @@
   white-space: nowrap;
 }
 .layout-pane header > span { overflow: hidden; text-overflow: ellipsis; }
-.layout-pane header:has([data-profile], .history-return) { flex-wrap: wrap; row-gap: 3px; }
+.layout-pane header:has([data-profile], .history-return, .study-control) { flex-wrap: wrap; row-gap: 3px; }
 @container (max-width: 510px) {
   .layout-pane header .profile-kind { display: none; }
 }
@@ -59,12 +92,13 @@
 .layout-plot { flex: 1; min-height: 0; overflow: hidden; }
 @container (max-width: 620px) {
   .layout-grid { grid-template-columns: 1fr; }
-  .layout-grid .layout-pane:not(.layout-candles) { min-height: 205px; }
+  .layout-grid .layout-pane:not(.layout-candles) { min-height: var(--pane-min, 205px); }
   .chart-toolbar-lead + .chart-tools-right .layout-switch span { max-width: 90px; }
 }
 
 .layout-fill { display: contents; }
 .history-split {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -74,7 +108,7 @@
   background: var(--color-border-muted);
   overflow-y: auto;
 }
-.history-split > .layout-panes, .history-split > iframe:nth-child(2):last-child { grid-column: 1 / -1; }
+.history-split > .layout-panes, .history-split > iframe:nth-child(2):last-of-type { grid-column: 1 / -1; }
 .market-panel-frame { width: 100%; height: 100%; border: 0; background: var(--color-bg-card); }
 .history-return {
   color: var(--color-accent-primary);
@@ -141,6 +175,19 @@
   .layout-checked { display: none; }
   .history-split:has(.layout-pane:nth-child(2)) { grid-template-rows: min-content; }
 }
+.history-split:has(> .market-panel-frame[data-panel="drawdowns"]:last-of-type):has(.layout-pane:nth-child(2):last-of-type) {
+  grid-template-rows: minmax(410px, 1.65fr) minmax(280px, 1fr);
+  > .layout-panes {
+    min-height: 0;
+    grid-template-rows: minmax(250px, 1.65fr) minmax(158px, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .history-split:has(> .market-panel-frame:is([data-panel="big-moves"], [data-panel="drawdowns"], [data-panel="squeezes"], [data-panel="opening-range"])) {
+    --history-row-min: 306px;
+    > .market-panel-frame { min-height: var(--history-row-min); }
+  }
+}
 .layout-pane, .layout-plot { position: relative; }
 .layout-plot::after {
   content: '';
@@ -165,7 +212,11 @@
 }
 .layout-viewport { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; background: var(--color-bg-card); }
 
-.pane-interval { flex: none; padding: 2px 3px; }
+.pane-interval { flex: none; }
+.pane-interval, .study-control {
+  padding: 4px 8px;
+  margin-inline: -2px;
+}
 .layout-pane[data-active] .pane-interval {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
@@ -176,4 +227,63 @@
 .pane-source-dot[data-tone="warning"] { background: var(--color-warning); }
 @media (pointer: coarse) {
   .pane-interval { min-width: 44px; min-height: 28px; }
+}
+
+.layout-daily-only {
+  padding-inline: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.pane-session { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; }
+.pane-session[data-session="pre"] { color: var(--color-ext-pre); }
+.pane-session[data-session="post"] { color: var(--color-ext-post); }
+.pane-session[data-session="overnight"] { color: var(--color-ext-overnight); }
+.pane-readout { display: contents; }
+.layout-pane:not([data-timeframe="1day"]) .pane-readout,
+.layout-pane header:has(.study-control) .pane-readout {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.layout-pane:not([data-timeframe="1day"]) header { flex-wrap: wrap; row-gap: 3px; }
+@container (max-width: 520px) {
+  /* Reserve the second line even over regular hours so the plot stays under the pointer. */
+  .layout-candles header { flex-wrap: wrap; row-gap: 3px; }
+  .layout-candles .pane-readout,
+  .layout-pane:not([data-timeframe="1day"]) .pane-readout { display: flex; align-items: center; flex-basis: 100%; }
+  .layout-pane:not([data-timeframe="1day"]) .pane-date .pane-baseline { display: none; }
+  .history-split .history-return { white-space: normal; }
+}
+.study-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.study-benchmark { margin-inline-start: -4px; color: var(--color-text-primary); font-weight: 600; }
+.layout-pane .study-range { color: var(--color-chart-1); }
+.layout-pane .study-key { color: var(--color-accent-primary); }
+.study-control svg { color: var(--color-text-secondary); }
+.study-control span { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
+.study-control:hover, .study-control[aria-expanded="true"] { background: var(--color-bg-hover); }
+.study-period { display: flex; align-items: end; gap: 8px; font-size: 13px; }
+.study-period label { display: grid; gap: 6px; }
+.study-period input, .study-period button {
+  height: 32px;
+  padding-inline: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-default);
+}
+.study-period input { width: 100%; background: var(--color-bg-input); }
+.study-period button { background: var(--color-bg-surface); cursor: pointer; }
+.study-period button:hover { background: var(--color-bg-hover); }
+@media (pointer: coarse) {
+  .study-control { min-width: 44px; min-height: 28px; justify-content: center; }
+  .layout-pane header:has(.study-control) { row-gap: 8px; }
+  .study-period input, .study-period button, .study-search .symbol-search-hit { min-height: 44px; }
 }

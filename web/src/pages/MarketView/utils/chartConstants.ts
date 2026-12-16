@@ -295,14 +295,21 @@ function sameNight(a: number, b: number): boolean {
  * Compute contiguous extended-hours time regions from chart data.
  * Returns [{start, end, type}] where type is 'pre', 'post' or 'overnight'.
  */
-export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHoursRegion[] {
+export function computeExtendedHoursRegions<T extends { time: number }>(
+  data: readonly T[],
+  // Layouts plot UTC instants. Classify in venue time, keep region endpoints on the plotted axis.
+  clockOf: (bar: T) => number = bar => bar.time,
+  sessionAt = getExtendedHoursType,
+): ExtendedHoursRegion[] {
   if (!data || data.length === 0) return [];
   const regions: ExtendedHoursRegion[] = [];
   let regionStart: number | null = null;
   let regionType: ExtendedHoursType | null = null;
   let prevTime: number | null = null;
+  let prevClock = 0;
   for (const d of data) {
-    const ext = getExtendedHoursType(d.time);
+    const clock = clockOf(d);
+    const ext = sessionAt(clock);
     // If the gap since the last bar is large enough that it must span a
     // session boundary (or a backend data gap), close any active region
     // before doing anything else. Otherwise a string of pre-market bars
@@ -312,7 +319,7 @@ export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHou
       regionStart !== null &&
       prevTime !== null &&
       d.time - prevTime > EXT_REGION_MAX_GAP_SEC &&
-      !(regionType === 'overnight' && ext === 'overnight' && sameNight(prevTime, d.time))
+      !(regionType === 'overnight' && ext === 'overnight' && sameNight(prevClock, clock))
     ) {
       regions.push({ start: regionStart, end: prevTime, type: regionType! });
       regionStart = null;
@@ -335,6 +342,7 @@ export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHou
       }
     }
     prevTime = d.time;
+    prevClock = clock;
   }
   if (regionStart !== null) {
     regions.push({ start: regionStart, end: prevTime!, type: regionType! });

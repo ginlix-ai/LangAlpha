@@ -1,0 +1,8 @@
+{
+  "name": "Squeeze replay",
+  "arrangement": "stack",
+  "sessions": 100,
+  "panes": [{ "study": "price", "symbol": "$symbol" }],
+  "panels": ["squeezes"],
+  "onSelect": { "squeezes": { "before": 25, "after": 20, "opacity": { "before": 0.55, "after": 0.85 } } }
+}

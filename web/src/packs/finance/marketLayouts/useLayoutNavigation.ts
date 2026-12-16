@@ -4,7 +4,7 @@ import { chartHistory } from './queryKeys';
 import type { LogicalRange } from 'lightweight-charts';
 import { userLocalStorage, useStorageUser } from '@/lib/userStorage';
 import type { Timeframe } from '@/lib/bars/chartId';
-import type { Selection } from './HistoryPanel';
+import type { Selection } from './model.mjs';
 
 // Switching between desktop and mobile remounts the entire page. Hold the
 // selected dates briefly across that remount, scoped to one ticker and draft.

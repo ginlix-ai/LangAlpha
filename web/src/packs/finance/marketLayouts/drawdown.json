@@ -1,0 +1,11 @@
+{
+  "name": "Drawdown replay",
+  "arrangement": "stack",
+  "sessions": 252,
+  "panes": [
+    { "study": "price", "symbol": "$symbol" },
+    { "study": "drawdown", "symbol": "$symbol" }
+  ],
+  "panels": ["drawdowns"],
+  "onSelect": { "drawdowns": { "before": 5, "after": 0 } }
+}

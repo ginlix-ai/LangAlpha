@@ -11,6 +11,8 @@ import { utcMsToChartSec } from '@/lib/utils';
 import { resolveLayout, type ResolvedLayout } from './resolveLayout';
 import { mediumTime } from '@/lib/format';
 import { linkedTime, paneAxis, replayViewport, type Axis } from './paneAxis';
+import { PaneHeading, type StudyChange } from './PaneHeading';
+import { PaneRows } from './PaneRows';
 import { PaneInterval } from './PaneInterval';
 import { useLocale } from '@/hooks/useLocale';
 import { listenForCapture } from './captureLayout';
@@ -18,9 +20,11 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { day, isCandlePane, lastSession, paneSeries, paneContext } from './paneSeries';
 import type { Entry } from './library';
 import { userLocalStorage } from '@/lib/userStorage';
-import { resolveSelection, windowTime } from './layoutFrame';
-import { HistoryPanel, type Selection } from './HistoryPanel';
-import type { PriceStyle, Layout } from './model.mjs';
+import { builtinLayout } from './builtins';
+import { panelHistory, selectedPeriod } from './panelHistory';
+import { windowTime } from './layoutFrame';
+import { HistoryPanel } from './HistoryPanel';
+import { panelIntervals, type Selection, type PriceStyle, type Layout } from './model.mjs';
 import { usePaneBars, type FeedListener, type LayoutFeed } from './useLayoutBars';
 import { axisWidth, LayoutPane } from './LayoutPane';
 
@@ -39,6 +43,8 @@ interface Props {
   onFeeds?: FeedListener;
   onPaneTimeframe?: (index: number, timeframe?: Timeframe) => void;
   onTimeframe?: (timeframe: Timeframe) => void;
+  onStudy?: StudyChange;
+  sharedBenchmark?: boolean;
   onStyle?: (index: number, style: PriceStyle) => void;
   snapshot?: Partial<LayoutWindow>;
   identity: string;
@@ -67,12 +73,12 @@ export function MarketLayout(props: Props) {
   const { snapshot, lead, trail, preview, stats, entry, layout, onTimeframe } = props;
   const plan = useMemo(() => resolveLayout(layout, props.symbol, snapshot), [layout, props.symbol, snapshot]);
   const { shared: timeframe, followsDefault } = plan;
-  const dailyOnly = layout.panels?.some(panel => typeof panel === 'string');
+  const intervals = panelIntervals(layout.panels);
   const { t } = useTranslation();
   return (
     <div className="market-chart-container chart--c2 multi-chart">
       {!snapshot && <LayoutToolbar lead={lead} trail={<>
-        {!followsDefault ? null : dailyOnly ? <span className="text-xs" title={t('marketView:layouts.dailyOnly')}>1D</span> :
+        {!followsDefault ? null : intervals.length === 1 ? <span className="layout-daily-only" title={t('marketView:layouts.dailyOnly')}>{INTERVAL_LABEL[timeframe]}</span> :
           <DropdownMenu>
             <DropdownMenuTrigger className="layout-sync tap-target" disabled={!onTimeframe}
               aria-label={t('marketView:layouts.interval', { interval: INTERVAL_LABEL[timeframe] })}>
@@ -80,7 +86,7 @@ export function MarketLayout(props: Props) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-24">
               <DropdownMenuRadioGroup value={timeframe} onValueChange={value => onTimeframe?.(normalizeTimeframe(value))}>
-                {INTERVALS.map(({ key, label }) =>
+                {INTERVALS.filter(i => intervals.includes(normalizeTimeframe(i.key))).map(({ key, label }) =>
                   <DropdownMenuRadioItem key={key} value={key} className="pointer-coarse:min-h-11">{label}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
@@ -94,7 +100,7 @@ export function MarketLayout(props: Props) {
   );
 }
 
-function LayoutCharts({ plan, onFeeds, onStyle, onPaneTimeframe, snapshot, feed, layout, symbol, captureRef, identity, viewId, entry, contextRef }: Props & { plan: ResolvedLayout }) {
+function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenchmark, onPaneTimeframe, snapshot, feed, layout, symbol, captureRef, identity, viewId, entry, contextRef }: Props & { plan: ResolvedLayout }) {
   const { t } = useTranslation();
   const { theme } = useTheme();
   const locale = useLocale() === 'zh-CN' ? 'zh-CN' : 'en-US';
@@ -106,6 +112,11 @@ function LayoutCharts({ plan, onFeeds, onStyle, onPaneTimeframe, snapshot, feed,
     [key, Number(userLocalStorage.getItem(rangeKey(normalizeTimeframe(key)))) || null])));
   const [plotWidth, setPlotWidth] = useState(0);
   const { panelBars, timezone } = groups[primaryGroup];
+  const openingMinutes = layout.openingMinutes ?? 15;
+  const studyBars = groups[primaryGroup].history?.data[symbol];
+  const events = useMemo(() => panelHistory(layout.panels, panelBars, studyBars, symbol, timeframe, openingMinutes),
+    [layout.panels, panelBars, studyBars, symbol, timeframe, openingMinutes]);
+  const rangeStudy = events?.study;
   const ready = groups.some(g => g.history?.dates.length);
   const loading = groups.some(g => !g.history);
   // Snapshot readiness is measured from the DOM, so mount the grid only
@@ -115,14 +126,16 @@ function LayoutCharts({ plan, onFeeds, onStyle, onPaneTimeframe, snapshot, feed,
   const [clicked, setSelection] = useLayoutSelection(JSON.stringify([identity, entry?.updated_at, symbol, timeframe]));
   const replay = snapshot?.selection;
   const panel = layout.panels?.find(p => (typeof p === 'string' ? p : p.id) === replay?.panel);
-  const selection = useMemo(() => {
+  const period = useMemo(() => {
     const requested = clicked ?? (panel && replay
       ? { ...replay, panel: typeof panel === 'string' ? panel : panel.id } : null);
-    return resolveSelection(requested, panelBars);
-  }, [clicked, panel, replay, panelBars]);
+    return selectedPeriod(requested, events, timezone);
+  }, [clicked, panel, replay, events, timezone]);
+  const selection = period?.selection ?? null;
   const container = useRef<HTMLDivElement>(null);
+  const fill = layout.arrangement === 'stack' && !!builtinLayout(identity);
   const framed = groups.map(g => paneAxis(g, plotWidth, ranges.get(g.timeframe) ?? null,
-    g.timeframe === timeframe ? selection : null));
+    g.timeframe === timeframe ? period : undefined, fill));
   const axes = plan.panes.map(p => framed[p.group]);
   const { linked: sync, toggle, views: liveViews, windows: manualWindows, active, setActive, cursor, hover, driverRef, navigate, reset } =
     useLayoutNavigation(axes, identity);
@@ -225,30 +238,19 @@ function LayoutCharts({ plan, onFeeds, onStyle, onPaneTimeframe, snapshot, feed,
         const { time, from, through } = reading;
         const peer = spec.benchmark ? history.data[spec.benchmark] : undefined;
         const series = paneSeries(spec, ticker, history.data[ticker], peer, history.dates[reading.end - 1], from, intraday);
-        return { ...paneContext(spec, ticker, series, from, through, time, timezone), timeframe, timezone, sources };
+        const study = index === anchor ? rangeStudy : undefined;
+        const point = study?.points.get(time);
+        return { ...paneContext(spec, ticker, series, from, through, time, timezone), timeframe, timezone, sources,
+          ...(study && point && { [study.kind]: { ...point, start: undefined } }) };
       });
-      let period;
-      if (panelBars && historical && selection) {
-        const series = panelBars;
-        const monthly = selection.panel === 'monthly-returns';
-        const match = selection.panel === 'similar-periods';
-        const first = series.findIndex(b => b.time === selection.from);
-        const last = series.findIndex(b => b.time === selection.to);
-        const base = monthly ? first - 1 : match ? last - 10 : first;
-        if (first >= 0 && last >= first) period = {
-          panel: selection.panel, from: day(series[first].tradeDay ?? selection.from, undefined, timezone), to: day(series[last].tradeDay ?? selection.to, undefined, timezone),
-          close: series[last].close,
-          measure: monthly ? 'month return' : match ? 'historical following 10 sessions' : 'close-to-close return',
-          returnPct: base >= 0 && series[base].close !== 0 ? 100 * (series[last].close / series[base].close - 1) : undefined };
-      }
       return JSON.stringify({ id: identity, timeframe: primary, timezone, revision: entry?.revision,
         ...(entry?.revision === 0 && { target_id: entry.target_id, base_revision: entry.base_revision, updated_at: entry.updated_at }),
         activePane: active + 1, linked, stale, arrangement: layout.arrangement,
-        sessions: layout.sessions, panels: layout.panels?.map(p => typeof p === 'string' ? p : { id: p.id, title: p.title }),
-        onSelect: layout.onSelect, panes, selectedPeriod: period });
+        sessions: layout.sessions, openingMinutes: layout.openingMinutes, panels: layout.panels?.map(p => typeof p === 'string' ? p : { id: p.id, title: p.title }),
+        onSelect: layout.onSelect, panes, selectedPeriod: historical ? period?.context : undefined });
     };
     return () => { contextRef.current = null; };
-  }, [contextRef, identity, entry, active, layout, axes, panelBars, readings, historical, selection, linked, stale, primary, plan, timezone]);
+  }, [contextRef, identity, entry, active, layout, axes, readings, historical, period, linked, stale, primary, plan, timezone, anchor, rangeStudy]);
   const reading = readings[cursor?.index ?? active];
   const readingAxis = axes[cursor?.index ?? active];
   const latest = () => selectPeriod(null);
@@ -264,38 +266,41 @@ function LayoutCharts({ plan, onFeeds, onStyle, onPaneTimeframe, snapshot, feed,
         data-selection={historical && selection ? selection.panel : undefined}
         data-unmatched-window={views.some(v => 'unmatched' in v) || undefined}>
       {showPanes ? (
-        <div ref={container} className={layout.panels ? 'history-split' : 'layout-fill'}>
-          <div className={grid ? 'layout-panes layout-grid' : 'layout-panes'}>
-            {plan.panes.map(({ spec, ticker, symbols, locked }, index) => {
-              const { history, timeframe: interval, timezone, historical, rule, status } = axes[index];
-              const same = ticker === spec.benchmark;
-              const control = <PaneInterval index={index} pane={spec} symbols={symbols} shared={timeframe}
-                status={status} locked={locked} onChange={onPaneTimeframe} />;
-              if (same || !history?.dates.length) return (
-                <section key={index} onFocusCapture={() => setActive(index)} className="layout-pane text-xs" data-layout-failed={!!history}>
-                  <header><strong>{ticker}</strong>{control}</header>
-                  <small className="layout-no-data">{same ? spec.benchmark + ' · ' + t('marketView:layouts.sameTicker')
-                    : history ? t('marketView:layouts.error', { symbol: ticker }) : t('marketView:layouts.loading')}</small>
-                </section>
-              );
-              return <LayoutPane timeframe={interval} timezone={timezone} preferredStyle={layout.panes[index]} key={index + interval} selected={symbol} spec={spec} onStyle={onStyle}
-                intervalControl={control} onActivate={setActive} active={groups.length > 1 && index === active}
-                follower={!!readings[index]?.inspecting && cursor?.index !== index}
-                inspecting={!!readings[index]?.inspecting}
-                index={index} view={views[index]} driverRef={driverRef} onNavigate={navigate}
-                focus={historical ? selection! : undefined} rule={rule}
-                end={views[index].end} onLatest={historical && index === anchor ? latest : undefined} history={history} cursor={readings[index]?.time ?? null} onHover={hover} />;
-            })}
-          </div>
-          {!!panelBars?.length && layout.panels?.map(panel => {
+        <PaneRows container={container} grid={grid} count={plan.panes.length} identity={snapshot ? undefined : identity}
+          panels={events ? layout.panels?.map(panel => {
             const id = typeof panel === 'string' ? panel : panel.id;
             // A custom frame matches actions by date. Keep its accepted filter
             // while a rebuild temporarily omits a selected endpoint.
             const keepSelection = historical || typeof panel === 'object';
-            return <HistoryPanel timezone={timezone} key={id} panel={panel} symbol={symbol} bars={panelBars}
-              selection={keepSelection && selection?.panel === id ? selection : null} onSelect={selectPeriod} />;
+            return <HistoryPanel studyEvents={events.rows[id]} timezone={timezone} key={id} panel={panel} symbol={symbol} bars={events.barsFor(id)}
+              priceDecimals={groups[primaryGroup].history?.display[symbol]?.decimals}
+              selection={keepSelection && period?.selection.panel === id ? period : null} onSelect={selectPeriod} />;
+          }) : undefined}>
+          {plan.panes.map(({ spec, ticker, symbols, locked }, index) => {
+            const { history, timeframe: interval, timezone, historical, rule, status } = axes[index];
+            const same = ticker === spec.benchmark;
+            const heading = <PaneHeading pane={spec} index={index} symbol={ticker}
+              overlay={index === anchor ? rangeStudy?.kind : undefined} timeframe={interval} openingMinutes={openingMinutes}
+              sharedBenchmark={sharedBenchmark} onChange={onStudy} onStyle={onStyle}>
+              <PaneInterval index={index} pane={spec} symbols={symbols} shared={timeframe}
+                status={status} locked={locked} panels={layout.panels} onShared={onTimeframe} onChange={onPaneTimeframe} />
+            </PaneHeading>;
+            if (same || !history?.dates.length) return (
+              <section key={index} onFocusCapture={() => setActive(index)} className="layout-pane text-xs" data-layout-failed={!!history}>
+                <header>{heading}</header>
+                <small className="layout-no-data">{same ? spec.benchmark + ' · ' + t('marketView:layouts.sameTicker')
+                  : history ? t('marketView:layouts.error', { symbol: ticker }) : t('marketView:layouts.loading')}</small>
+              </section>
+            );
+            return <LayoutPane rangeStudy={index === anchor ? rangeStudy : undefined} timeframe={interval} timezone={timezone} preferredStyle={layout.panes[index]} key={index + interval} selected={symbol} spec={spec} onStyle={onStyle}
+              heading={heading} onActivate={setActive} active={groups.length > 1 && index === active}
+              follower={!!readings[index]?.inspecting && cursor?.index !== index}
+              inspecting={!!readings[index]?.inspecting}
+              index={index} view={views[index]} driverRef={driverRef} onNavigate={navigate}
+              focus={historical ? period?.focus : undefined} rule={rule}
+              end={views[index].end} onLatest={historical && index === anchor ? latest : undefined} history={history} cursor={readings[index]?.time ?? null} onHover={hover} />;
           })}
-        </div>
+        </PaneRows>
       ) : (
         <div data-layout-failed={!loading} role="status" className="flex flex-1 items-center justify-center p-4 text-sm">
           {error ? t('marketView:layouts.error', { symbol: error })

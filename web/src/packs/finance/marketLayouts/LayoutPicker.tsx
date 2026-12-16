@@ -1,12 +1,19 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown, Columns2, LayoutGrid, Lightbulb, PanelTop, Sparkles, Upload } from 'lucide-react';
+import { Activity, ChartBar, Sunrise, Shrink, ChartNoAxesCombined, ChartSpline, Check, ChevronDown, Columns2, GalleryVerticalEnd, LayoutGrid, Lightbulb, PanelTop, Sparkles, TrendingDown, Upload } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { apiErrorDetail, apiValidationErrors } from '@/api/errors';
-import { layoutKey, useLayoutHistory, type Library } from './useMarketLayouts';
+import { layoutKey } from './builtins';
+import { useLayoutHistory, type Library } from './useMarketLayouts';
 import { staleLayout, type Entry } from './library';
 import { validateMarketLayout, type Layout } from './model.mjs';
 import './layouts.css';
+
+const builtinIcons: Record<string, typeof LayoutGrid> = {
+  'pattern-explorer': LayoutGrid, 'big-moves': Activity, 'three-timeframes': GalleryVerticalEnd,
+  'breakout-radar': ChartNoAxesCombined, 'peer-divergence': ChartSpline, 'drawdown-replay': TrendingDown,
+  'volume-map': ChartBar, 'opening-range': Sunrise, 'squeeze-replay': Shrink,
+};
 
 function reason(error: unknown, fallback: string) {
   const detail = apiErrorDetail(error);
@@ -66,13 +73,18 @@ function AccountPicker({ library, ask }: PickerProps) {
       setError(reason(err, t('failed')));
     } finally { setPending(false); }
   };
+  const activeName = library.builtin ? t(`builtins.${library.keyId}.name`, { defaultValue: library.builtin.name }) : layout?.name;
   const choose = (item: Layout, key: string, caption?: string) => {
-    const Icon = item.arrangement === 'grid' ? LayoutGrid : Columns2;
-    return <button type="button" className="layout-choice" key={key} aria-pressed={library.original === item}
+    const builtin = examples.includes(item);
+    const selected = builtin ? library.builtin === item : library.original === item;
+    const name = builtin ? t(`builtins.${key}.name`, { defaultValue: item.name }) : item.name;
+    const description = builtin ? t(`builtins.${key}.description`) : caption ?? item.description ?? item.panes.map(p => t(p.study)).join(' · ');
+    const Icon = builtin ? builtinIcons[key] ?? LayoutGrid : item.arrangement === 'grid' ? LayoutGrid : Columns2;
+    return <button type="button" className="layout-choice" key={key} aria-pressed={selected}
       onClick={() => { select(key); change(false); }}>
-      <Icon size={15} className={item.arrangement === 'stack' ? 'rotate-90' : ''} />
-      <span>{item.name}<small>{caption ?? item.description ?? item.panes.map(p => t(p.study)).join(' · ')}</small></span>
-      {item === layout && <Check size={15} />}
+      <Icon size={15} className={Icon === Columns2 ? 'rotate-90' : ''} />
+      <span>{name}<small>{description}</small></span>
+      {selected && <Check size={15} />}
     </button>;
   };
   const personal = entries.filter(row => row.revision > 0);
@@ -97,10 +109,10 @@ function AccountPicker({ library, ask }: PickerProps) {
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
         <button type="button" disabled={library.saving} className="chart-tool-btn layout-switch tap-target" aria-label={t('title')} title={t('title')}>
-          <LayoutGrid size={14} /><span>{layout?.name ?? t('picker')}</span><ChevronDown size={12} />
+          <LayoutGrid size={14} /><span>{activeName ?? t('picker')}</span><ChevronDown size={12} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="layout-menu max-h-[75vh] w-80 overflow-y-auto p-1.5" sideOffset={6}>
+      <PopoverContent align="end" className="layout-menu max-h-[75vh] w-[22rem] overflow-y-auto p-1.5" sideOffset={6}>
         {editing ? <form className="layout-editor" onSubmit={event => {
           event.preventDefault();
           if (pending) return;
@@ -161,21 +173,21 @@ function AccountPicker({ library, ask }: PickerProps) {
           <button type="button" className="layout-choice" onClick={() => { change(false); ask(true); }}>
             <Lightbulb size={15} />{t('explore')}
           </button></>}
-          {layout && <button type="button" className="layout-choice" onClick={() => edit(layout)}>
-            {library.conflict ? t('copy') : entry?.revision ? t('edit') : t('saveCopy')} · {layout.name}
+          {layout && <button type="button" className="layout-choice" onClick={() => edit(library.builtin && activeName ? { ...layout, name: activeName } : layout)}>
+            {library.conflict ? t('copy') : entry?.revision ? t('edit') : t('saveCopy')} · {activeName}
           </button>}
           <button type="button" className="layout-choice rule-t" aria-pressed={!library.keyId}
             onClick={() => { select(); change(false); }}>
             <PanelTop size={15} /><span>{t('single')}</span>{!library.keyId && <Check size={15} />}
           </button>
+          <div className="layout-heading">{t('examples')}</div>
+          {examples.map(item => choose(item, layoutKey(item)))}
           {!!drafts.length && <div className="layout-heading">{t('previews')}</div>}
           {drafts.map(row => choose(row.layout, row.id, row.target_id ? t('proposed') : t('preview')))}
           {!!personal.length && <div className="layout-heading">{t('personal')}</div>}
           {personal.map(row => choose(row.layout, row.id))}
           {!!local.length && <div className="layout-heading">{t('browser')}</div>}
           {local.map(item => choose(item.layout, item.id))}
-          <div className="layout-heading">{t('examples')}</div>
-          {examples.map(item => choose(item, layoutKey(item)))}
           {library.failed && <button className="layout-choice" onClick={() => void refresh()}>{t('retryLibrary')}</button>}
           <button type="button" className="layout-choice rule-t" onClick={() => file.current?.click()} disabled={pending}>
             <Upload size={15} />{t('import')}
@@ -203,17 +215,18 @@ export function LayoutPreview({ library }: { library: Library }) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const { entry } = library;
+  const name = library.builtin ? t(`builtins.${library.keyId}.name`, { defaultValue: library.builtin.name }) : library.layout?.name;
   const changed = library.layout !== library.original;
   if (!library.layout || (entry?.revision !== 0 && !changed)) return null;
   const save = async () => {
     setPending(true);
     setError('');
-    try { await library.update(library.layout!, library.conflict ? undefined : entry); }
+    try { await library.update(library.builtin && name ? { ...library.layout!, name } : library.layout!, library.conflict ? undefined : entry); }
     catch (err) { setError(reason(err, t('failed'))); }
     finally { setPending(false); }
   };
   return <div className="layout-preview rule-b">
-    <span>{library.conflict ? t('conflict') : changed ? t('unsavedStyle') : entry?.target_id ? t('proposed') : t('preview')} · {library.layout.description || library.layout.name}</span>
+    <span>{library.conflict ? t('conflict') : changed ? t('unsavedStyle') : entry?.target_id ? t('proposed') : t('preview')} · {library.layout.description || name}</span>
     {changed && <button className="tap-target" disabled={pending} onClick={() => { setError(''); library.resetStyle(); }}>{t('resetStyle')}</button>}
     <button className="tap-target" disabled={pending} onClick={() => void save()}>{library.conflict ? t('copy') : entry?.target_id ? t('accept') : entry ? t('save') : t('saveCopy')}</button>
     {entry?.revision === 0 && <button className="tap-target" disabled={pending} onClick={() => library.select(entry.target_id ?? undefined)}>{t('close')}</button>}

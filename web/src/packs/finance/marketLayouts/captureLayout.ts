@@ -55,6 +55,7 @@ export async function captureLayout(root: HTMLElement, retry = true): Promise<{ 
       clone.querySelectorAll('iframe').forEach(el => {
         const placeholder = document.createElement('div');
         placeholder.className = el.className;
+        if (el.dataset.panel) placeholder.dataset.panel = el.dataset.panel;
         placeholder.style.gridColumn = getComputedStyle(el).gridColumn;
         el.replaceWith(placeholder);
       });

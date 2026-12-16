@@ -1,0 +1,8 @@
+{
+  "name": "Big moves",
+  "arrangement": "stack",
+  "sessions": 63,
+  "panes": [{ "study": "price", "symbol": "$symbol", "volumeOverlays": ["session"] }],
+  "panels": ["big-moves"],
+  "onSelect": { "big-moves": { "before": 20, "after": 5, "opacity": { "before": 0.55, "after": 0.8 } } }
+}
