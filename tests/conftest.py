@@ -228,6 +228,9 @@ if _live == "0":
         *(f"{scheme}_PROXY" for scheme in ("HTTP", "HTTPS", "ALL")),
     ):
         os.environ.pop(_override, None)
+    # A self-run brokerage is offered only where its address is set, so a
+    # developer's would add it to the shipped set the catalog tests pin.
+    os.environ.pop("EXNESS_MCP_URL", None)
 
 # Runs before any ``src`` import: ``src.config`` calls ``load_dotenv()``, which
 # would otherwise pull ``LANGSMITH_TRACING=true`` from a developer's .env and

@@ -43,6 +43,7 @@ The built-in servers are on by default in every workspace, and the user can swit
 
 - Plugins page, Brokerages: the user presses Connect and signs in, which also switches the broker on. The consent step picks which groups of tools you may use, such as market data, account and positions, order preview or trading; a group left off is refused, not hidden. To change it they reconnect.
 - The brokers offered are listed there. Robinhood connects only from the LangAlpha desktop app. Connecting Robinhood or Interactive Brokers ends any other AI-platform connection on that brokerage account, so say so first.
+- Exness is offered only where the deployment runs its Exness server. Connecting it asks for an API key the user creates in the Exness Personal Area (API Management, Key Management) with Trading access to one account, plus that page's Gateway address. A demo account trades only through the `demo_` tools; a real account through the others.
 - Orders go through direct tool calls, never through code. Live and staged orders ask the user first unless they turned that off on the broker's page; paper-trading orders do not ask.
 
 ## Secrets

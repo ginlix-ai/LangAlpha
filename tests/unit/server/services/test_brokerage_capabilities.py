@@ -34,7 +34,7 @@ from src.server.services.brokerage_capabilities import (
     required_groups,
     tools_for,
 )
-from src.server.services.brokerage_orders import ibkr, moomoo, robinhood, webull
+from src.server.services.brokerage_orders import exness, ibkr, moomoo, robinhood, webull
 from src.server.services.brokerages import brokerage_names
 
 VENDORS = sorted(_CURATION)
@@ -399,6 +399,8 @@ def _status_reads(vendor: str, tool: str, entry: OrderTool) -> tuple[str, ...]:
         ],)
     if vendor == "webull":
         return (webull.LIST_PENDING,)
+    if vendor == "exness":
+        return ({OrderMode.LIVE: exness.LIVE_STATUS, OrderMode.PAPER: exness.PAPER_STATUS}[entry.mode],)
     raise AssertionError(f"name the read {vendor}'s adapter settles an order with")
 
 

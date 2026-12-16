@@ -23,6 +23,7 @@ import time
 from typing import Any, Optional
 
 from src.config.settings import get_mcp_descriptions_config
+from src.llms.llm import MissingProviderKeyError
 from src.server.database import mcp_descriptions as db
 from src.server.models.mcp_names import DESCRIPTION_MAX
 from src.server.services import connector_families
@@ -119,13 +120,23 @@ async def run_job(job: dict[str, Any], llm_service: Any) -> bool:
     user_id = None if scope.brokerage else job["user_id"]
     preset = connector_families.preset(scope.brokerage) if scope.brokerage else None
     label = preset.label if preset is not None else job["server_name"]
-    profile = await llm_service.complete(
-        user_id=user_id,
-        system_prompt=PROFILE_SYSTEM_PROMPT,
-        user_prompt=profile_user_prompt(label, described),
-        response_schema=ServerProfile,
-        slot="background",
-    )
+    try:
+        profile = await llm_service.complete(
+            user_id=user_id,
+            system_prompt=PROFILE_SYSTEM_PROMPT,
+            user_prompt=profile_user_prompt(label, described),
+            response_schema=ServerProfile,
+            slot="background",
+        )
+    except MissingProviderKeyError as e:
+        # Nothing can pay for the call: the deployment has no key for its
+        # model (a brokerage's shared description is never billed to a user),
+        # or the user has none either. Retrying cannot change that, so the job
+        # is dropped, and the seed pass queues the scope again at start and
+        # every SEED_EVERY_S, by when a key may be set.
+        logger.info(f"{_LOG} {label} not described: {e}")
+        await db.finish_job(job["job_id"], job["attempts"])
+        return False
     description = _checked(profile.description, scope)
     owners = await owners_of(scope, user_id)
     landed = await db.complete_job(

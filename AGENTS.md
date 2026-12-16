@@ -47,6 +47,7 @@ make test-chartkit                    # libs/chartkit runs in its own environmen
 | `desktop/` | Electron shell. It carries no web bundle, so a web deploy never needs a desktop release | `desktop/AGENTS.md` |
 | `cli/` | `la` (`langalpha`), the CLI on every computer's `PATH` | `cli/README.md` |
 | `helper/` | `langalpha-helper` (Rust): lets a machine with no SSH server be an SSH computer | `helper/AGENTS.md` |
+| `brokers/` | Brokerage MCP servers a deployment runs itself where the vendor's places no orders: `exness_mcp` (OAuth in front, the signed Exness Trader API behind), offered once `EXNESS_MCP_URL` is set | `brokers/exness_mcp/README.md` |
 | `libs/market-protocol/` | The Common Market Data Protocol (CMDP): instrument keys (`SYMBOL.MIC`), venues and calendars, series envelopes, provider routing. Every market-data producer and consumer speaks it | its `README.md` |
 | `libs/chartkit/` | Chart layers that agent code imports in the sandbox | its `README.md` |
 | `deploy/` | Production images and the Kubernetes kit | `deploy/AGENTS.md`, `deploy/k8s/README.md` |

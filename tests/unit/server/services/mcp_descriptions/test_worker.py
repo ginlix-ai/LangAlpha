@@ -224,3 +224,13 @@ async def test_a_failed_call_writes_nothing_and_bumps_no_one(env):
     with pytest.raises(RuntimeError, match="model down"):
         await worker.run_job(_job([QUOTES]), env.llm)
     assert (env.db.current, env.db.bumped) == ({}, [])
+
+
+@pytest.mark.asyncio
+async def test_a_model_nobody_has_a_key_for_drops_the_job_rather_than_retrying(env):
+    from src.llms.llm import MissingProviderKeyError
+
+    env.llm.error = MissingProviderKeyError("ANTHROPIC_API_KEY environment variable is not set")
+
+    assert await worker.run_job(_job([QUOTES]), env.llm) is False
+    assert (env.db.finished, env.db.current, env.db.bumped) == ([1], {}, [])

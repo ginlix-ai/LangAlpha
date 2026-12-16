@@ -18,6 +18,7 @@ from src.server.services.brokerage_orders.base import (
     body_parts,
     pre_vendor_outcome,
 )
+from src.server.services.brokerage_orders.exness import ExnessOrderAdapter
 from src.server.services.brokerage_orders.ibkr import IbkrOrderAdapter
 from src.server.services.brokerage_orders.models import (
     OPEN_STATUSES,
@@ -57,6 +58,7 @@ __all__ = [
     "ComboRef",
     "CryptoRef",
     "EquityRef",
+    "ExnessOrderAdapter",
     "Failure",
     "FutureRef",
     "IbkrOrderAdapter",

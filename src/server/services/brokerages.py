@@ -4,7 +4,9 @@ A brokerage is an ordinary user-tier MCP server with one thing held back from
 the user: its endpoint. The address a broker's MCP server answers on is where
 an OAuth token ends up, so it is named here in source rather than typed into a
 form or seeded by a client — a stale build or a tampered page must not get to
-answer "which host is Robinhood".
+answer "which host is Robinhood". A connector whose server the deployment runs
+itself (Exness: the vendor's own server places no orders) takes its address
+from the operator's environment instead, which no client can write either.
 
 Everything past that first write is the generic catalog. Enabling one creates
 the user's own row, which they can then edit, scope per workspace, disconnect,
@@ -17,7 +19,8 @@ them is translated, so the wire carries the fact and the client owns the words.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from src.utils.hosts import canonical_host
@@ -57,6 +60,11 @@ class Brokerage:
     # mark too small to draw sharply. Asked before the site, which stays the
     # fallback if the file ever moves.
     icon: str | None = None
+    # A connector whose server the deployment runs itself, rather than the
+    # vendor: its address is this environment variable's value, set by the
+    # operator, so it is still never typed into a form or sent by a client. Unset,
+    # the connector is not offered here, while its name stays reserved.
+    url_env: str | None = None
 
     @property
     def mark_sources(self) -> tuple[str, ...]:
@@ -64,7 +72,7 @@ class Brokerage:
         return (self.icon, self.site) if self.icon else (self.site,)
 
 
-BROKERAGES: tuple[Brokerage, ...] = (
+_DEFINED: tuple[Brokerage, ...] = (
     Brokerage(
         name="robinhood",
         label="Robinhood",
@@ -121,6 +129,41 @@ BROKERAGES: tuple[Brokerage, ...] = (
             "crypto. Covers US, Greater China, Japan and Southeast Asia."
         ),
     ),
+    # Exness's own MCP server reads an account and places nothing, so trading
+    # goes through brokers/exness_mcp, which signs the Exness Trader API with
+    # the user's own API key and is run by the deployment at EXNESS_MCP_URL.
+    Brokerage(
+        name="exness",
+        label="Exness",
+        url="",
+        url_env="EXNESS_MCP_URL",
+        site="exness.com",
+        # The Personal Area's favicon: the site's own marks sit behind pages
+        # that are slow or region-blocked, this file is the logo itself.
+        icon="https://my.exness.com/cnf/favicon.ico",
+        description=(
+            "Exness forex and CFD account: balance, equity and margin, open "
+            "positions with their stop loss and take profit, pending orders, "
+            "order and deal history, instruments and their trading conditions, "
+            "candles, and market and pending orders, SL/TP changes and closes. "
+            "A demo account trades through the demo_ tools, a real one through "
+            "the others."
+        ),
+    ),
+)
+
+
+def _offered(brokerage: Brokerage) -> Brokerage | None:
+    if not brokerage.url_env:
+        return brokerage
+    url = os.getenv(brokerage.url_env, "").strip()
+    return replace(brokerage, url=url) if url else None
+
+
+#: The connectors this deployment offers: every shipped one, and each run by
+#: the deployment itself once its address is set.
+BROKERAGES: tuple[Brokerage, ...] = tuple(
+    offered for b in _DEFINED if (offered := _offered(b)) is not None
 )
 
 _BY_NAME: dict[str, Brokerage] = {b.name: b for b in BROKERAGES}
@@ -180,6 +223,10 @@ def brokerage_names() -> set[str]:
     name aside, the way ``030_free_brokerage_names`` did for these two -- without
     one the reservation locks an existing row out of the only rule that could
     have repaired it.
+
+    Every defined connector's name, offered here or not: a deployment that has
+    not set a self-run connector's address still must not let a row take its
+    name, or setting it later would join that row to the vendor.
     """
-    return set(_BY_NAME)
+    return {b.name for b in _DEFINED}
 

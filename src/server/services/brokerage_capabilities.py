@@ -195,7 +195,8 @@ LIVE_ORDER_GROUPS: frozenset[str] = frozenset({"trading"})
 
 # Tool names exactly as the vendor publishes them, which is what the relay
 # compares against. Counted against live discovery: moomoo 105, Robinhood 91,
-# IBKR 45, Webull 103, and ``UNCURATED`` names the ones deliberately left out.
+# IBKR 45, Webull 103, Exness 22 (our own server, every tool curated), and
+# ``UNCURATED`` names the ones deliberately left out.
 _CURATION: dict[str, dict[str, tuple[str, ...]]] = {
     "moomoo": {
         "market_data": (
@@ -632,6 +633,49 @@ _CURATION: dict[str, dict[str, tuple[str, ...]]] = {
             "revoke_instruction",
         ),
     },
+    # Our own server (brokers/exness_mcp), so these are the names it publishes.
+    # One connection is one trading account, and the account's own ``is_demo``
+    # decides which order set it lists: a demo account the ``demo_*`` tools,
+    # filed as paper trading because no real money moves, and a real account
+    # the live ones. The server refuses each set on the other kind of account,
+    # so the mode a tool is filed under is the mode of the money it moves.
+    "exness": {
+        "market_data": (
+            "get_candles",
+            "get_instrument_conditions",
+            "get_instruments",
+        ),
+        "account": (
+            "get_account",
+            "get_deal_history",
+            "get_order_history",
+            # How a live order settles: a resting order, a position, or an
+            # operation Exness had not finished when the call answered.
+            "get_order_status",
+            "get_pending_orders",
+            "get_positions",
+        ),
+        # The demo status read sits with the demo orders, because paper trading
+        # requires no other group and a grant of it alone must still settle
+        # what it placed.
+        "paper_trading": (
+            "demo_cancel_order",
+            "demo_close_position",
+            "demo_get_order_status",
+            "demo_modify_order",
+            "demo_open_position",
+            "demo_place_pending_order",
+            "demo_set_position_sltp",
+        ),
+        "trading": (
+            "cancel_order",
+            "close_position",
+            "modify_order",
+            "open_position",
+            "place_pending_order",
+            "set_position_sltp",
+        ),
+    },
 }
 
 # Named so a reader can see it was a decision, not an omission. ``denied_tools``
@@ -805,6 +849,24 @@ _ORDER_TOOLS: dict[str, dict[str, OrderTool]] = {
         ),
         "revoke_instruction": OrderTool(OrderAction.UNSTAGE, OrderMode.STAGED),
     },
+    # A close is a market deal against a position, so it places. Setting SL/TP
+    # changes what protects a position that already exists, so it replaces,
+    # and never claims the SL/TP order's id as one it created. Forex and CFDs
+    # have no asset class of their own here, so ``other``.
+    "exness": {
+        **{
+            prefix + name: OrderTool(action, mode)
+            for prefix, mode in (("", OrderMode.LIVE), ("demo_", OrderMode.PAPER))
+            for name, action in (
+                ("open_position", OrderAction.PLACE),
+                ("place_pending_order", OrderAction.PLACE),
+                ("close_position", OrderAction.PLACE),
+                ("set_position_sltp", OrderAction.REPLACE),
+                ("modify_order", OrderAction.REPLACE),
+                ("cancel_order", OrderAction.CANCEL),
+            )
+        }
+    },
 }
 
 
@@ -958,7 +1020,8 @@ def order_modes(brokerage: str | None) -> tuple[OrderMode, ...]:
     """The order modes this brokerage actually has, in declaration order.
 
     What the connection's approval switches are offered for: moomoo has live
-    and paper, robinhood live, IBKR live and staged, and Webull staged.
+    and paper, robinhood live, IBKR live and staged, Webull staged, and Exness
+    live and paper.
     """
     tools = _ORDER_TOOLS.get(brokerage or "")
     if not tools:
