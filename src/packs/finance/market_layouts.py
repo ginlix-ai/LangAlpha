@@ -42,6 +42,7 @@ class Pane(Strict):
     candle: (
         Literal["standard", "hollow", "heikin-ashi", "ohlc", "volume-profile"] | None
     ) = None
+    profileRange: Literal["visible", "previous"] | None = None
     volumeOverlays: list[Literal["session", "profile", "bubbles"]] | None = Field(
         default=None, max_length=3
     )
@@ -50,6 +51,7 @@ class Pane(Strict):
     def check_study(self):
         if (
             self.candle is not None
+            or self.profileRange is not None
             or self.volumeOverlays is not None
             or self.draw is not None
         ) and self.study not in {"price", "breakout"}:
@@ -81,7 +83,7 @@ class CustomPanel(Strict):
     render: str = Field(min_length=1, max_length=32000)
 
 
-Panel = Literal["monthly-returns", "similar-periods"] | CustomPanel
+Panel = Literal["monthly-returns", "similar-periods", "big-moves", "drawdowns", "squeezes", "opening-range"] | CustomPanel
 ContextBars = Annotated[int, Field(strict=True, ge=0, le=252)]
 Opacity = Annotated[float, Field(strict=True, ge=0.1, le=1)]
 
@@ -101,6 +103,7 @@ class Layout(Strict):
     timeframe: Timeframe = Field(default="1day", exclude_if=lambda v: v == "1day")
     sessions: int = Field(strict=True, ge=10, le=1260)
     panes: list[Pane] = Field(min_length=1, max_length=4)
+    openingMinutes: Literal[5, 15, 30, 60] | None = None
     onSelect: dict[str, SelectionRule] | None = Field(default=None, min_length=1)
     panels: list[Panel] | None = Field(default=None, min_length=1, max_length=2)
 
@@ -108,8 +111,17 @@ class Layout(Strict):
     def check_layout(self):
         if self.name.strip() != self.name:
             raise ValueError("Remove trailing spaces from the name")
-        if self.timeframe != "1day" and any(isinstance(p, str) for p in self.panels or []):
-            raise ValueError("Monthly returns and similar periods require daily bars")
+        opening = "opening-range" in (self.panels or [])
+        if opening and "squeezes" in (self.panels or []):
+            raise ValueError("Choose just one price overlay panel")
+        if opening:
+            step = {"1min": 1, "5min": 5, "15min": 15, "30min": 30}.get(self.timeframe)
+            if not step or (self.openingMinutes or 15) % step:
+                raise ValueError("Choose 1, 5, 15 or 30 minute bars that divide the opening window evenly")
+        if self.openingMinutes is not None and not opening:
+            raise ValueError("Opening minutes require an opening range panel")
+        if self.timeframe != "1day" and any(p in ("similar-periods", "monthly-returns") for p in self.panels or []):
+            raise ValueError("Similar periods and monthly returns require daily bars")
         ids = [p if isinstance(p, str) else p.id for p in self.panels or []]
         if self.onSelect and not set(self.onSelect).issubset(ids):
             raise ValueError("Each onSelect key must name a panel in this layout")
