@@ -39,6 +39,9 @@ vi.mock('../utils/threadQueries', () => ({
   }),
 }));
 vi.mock('../components/ComputersDialogHost', () => ({ default: () => null }));
+// Back can mount the gallery before the route assertion runs. Its computer
+// queries belong to the gallery, not the route's status fan-out mock.
+vi.mock('../components/WorkspaceGallery', () => ({ default: () => <div data-testid="gallery" /> }));
 vi.mock('../hooks/useComputers', () => ({ useComputerStatusFanout: () => {} }));
 vi.mock('../hooks/useWarmWorkspaceSandbox', () => ({ useWarmWorkspaceSandbox: () => false }));
 vi.mock('@/lib/threadLifecycle/useActiveThreadPublisher', () => ({ useActiveThreadPublisher: () => {} }));
@@ -126,6 +129,7 @@ describe('a thread route by handle', () => {
     getThreadByHandle.mockResolvedValue(null);
     renderAt('/chat/t/ghost-thread-9999');
     await waitFor(() => expect(where()).toBe('/chat'));
+    expect(await screen.findByTestId('gallery')).toBeTruthy();
     expect(threadLookups).not.toHaveBeenCalled();
   });
 
