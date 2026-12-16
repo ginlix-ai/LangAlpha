@@ -108,16 +108,6 @@ def _fired_at(row: Mapping[str, Any], notice: str, seq: int) -> Optional[datetim
     return as_datetime(row.get("last_fired_at"))
 
 
-def event_row(row: Mapping[str, Any], payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Use the specific fill that fired this notice, even after a later fill."""
-    event = payload.get("order_event")
-    if not row.get("follow_order") or not isinstance(event, dict):
-        return row
-    return {**row, **{key: event[key] for key in (
-        "order_outcome", "vendor_order_id", "last_fired_at", "status"
-    )}}
-
-
 def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
     """One notice as the reader is shown it: a wake turn's
     ``metadata.wakeup.notices[]`` and a running turn's ``steering_delivered``

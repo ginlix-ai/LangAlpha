@@ -42,7 +42,8 @@ async def wakeup_offer(job: dict) -> SteeredReport | NotOwed | None:
     from src.server.services.wakeups.cancel import end_wakeup
     from src.server.services.wakeups.delivery import notice_of, showing_run, stamp
     from src.server.database.wakeups.read import get_wakeup
-    from src.server.services.wakeups.message import event_row, render_notice
+    from src.server.database.wakeups.contract import event_row
+    from src.server.services.wakeups.message import render_notice
 
     payload = job.get("payload") or {}
     job_id = str(job["hook_outbox_id"])

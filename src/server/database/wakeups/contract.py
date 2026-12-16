@@ -1,7 +1,7 @@
 """What a wakeup's notice is in the outbox, and when it is still owed.
 
-A wakeup is armed until it fires (``fired`` for a one-shot, a price or an
-order; ``finished`` once a series' last slot is consumed), its window passes
+A wakeup stays armed until its last fire (``fired`` for a one-shot,
+``finished`` once a series' last slot is consumed), its window passes
 (``expired``), or someone cancels it. Every one of those transitions is a
 guarded UPDATE, so the sweep and the price monitor running in each worker can
 race on one row and exactly one wins.
@@ -28,7 +28,7 @@ opens no connection and reaches no service.
 import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, get_args
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, get_args
 
 from src.server.database.runs.hook_jobs import HookJob
 
@@ -46,14 +46,19 @@ CANCELLERS = frozenset(get_args(CancelledBy))
 # notice it is holding, finding the setting off.
 FORCED_CANCELLERS: Tuple[CancelledBy, ...] = ("disabled", "archive", "workspace")
 
+_KIND_COLUMNS = (
+    "symbol", "market", "price_kind", "price_value", "pct_from", "armed_price",
+    "fired_price", "warn_at", "warned_at", "lapse_delivered_at",
+    "lapse_delivered_run_id", "expires_at", "attempt_id", "vendor_order_id",
+    "baseline_filled_qty", "order_outcome",
+)
+_FIRE_COLUMNS = ("last_fired_at", "status", *_KIND_COLUMNS)
+
 _COLUMN_NAMES = (
     "wakeup_id", "short_id", "conversation_thread_id", "user_id", "label", "kind",
     "timezone", "cron", "until_at", "schedule", "stop_reason", "next_fire_at",
     "fires_done", "last_fired_seq", "delivered_seq", "last_fired_at",
-    "delivered_at", "delivered_run_id", "symbol", "market", "price_kind",
-    "price_value", "pct_from", "armed_price", "fired_price", "warn_at",
-    "warned_at", "lapse_delivered_at", "lapse_delivered_run_id", "expires_at",
-    "attempt_id", "vendor_order_id", "baseline_filled_qty", "order_outcome", "follow_order",
+    "delivered_at", "delivered_run_id", *_KIND_COLUMNS,
     "status", "cancelled_by", "cancelled_at", "created_at", "updated_at",
 )
 
@@ -205,12 +210,14 @@ def notice_job(row: Dict[str, Any], notice: Notice, seq: int) -> HookJob:
     thread_id = str(row["conversation_thread_id"])
     wakeup_id = str(row["wakeup_id"])
     snapshot = {}
-    if row.get("follow_order") and notice == "fire":
-        snapshot["order_event"] = {
-            "order_outcome": row["order_outcome"],
-            "vendor_order_id": row["vendor_order_id"],
-            "last_fired_at": row["last_fired_at"].isoformat(),
-            "status": row["status"],
+    # A kind that stays armed can fire again before this notice is delivered.
+    # Timers already retain their slots in the schedule. Keep the event data
+    # for other recurring fires, never identity, routing or delivery state.
+    if notice == "fire" and row.get("status") == "armed" and not row.get("schedule"):
+        values = normalize(row) or {}
+        snapshot["fire_snapshot"] = {
+            key: value.isoformat() if isinstance(value, datetime) else value
+            for key in _FIRE_COLUMNS if (value := values.get(key)) is not None
         }
     return HookJob(
         hook_type=HOOK_TYPE,
@@ -227,6 +234,18 @@ def notice_job(row: Dict[str, Any], notice: Notice, seq: int) -> HookJob:
         },
         ordering_key=ordering_key(thread_id),
     )
+
+
+def event_row(row: Mapping[str, Any], payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Render a queued event with its own values and the current wakeup's identity."""
+    event = payload.get("fire_snapshot")
+    if not isinstance(event, dict):
+        return row
+    values = {key: event.get(key) for key in _FIRE_COLUMNS}
+    for key in _FIRE_COLUMNS:
+        if key.endswith("_at"):
+            values[key] = as_datetime(values[key])
+    return {**row, **values}
 
 
 def canonical_uuid(value: Any) -> Optional[str]:

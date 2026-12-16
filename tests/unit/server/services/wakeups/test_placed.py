@@ -289,7 +289,7 @@ async def test_exact_submission_arms_before_an_order_id_exists(arm, monkeypatch)
     note, watch = await _note(attempt)
     assert "awaiting a brokerage order ID" in note and watch
     [spec] = arm[0][2]
-    assert spec.vendor_order_id is None and spec.follow_order
+    assert spec.vendor_order_id is None and spec.attempt_id == attempt["attempt_id"]
     assert adapter.status_query.call_args.args[0].submission_id == "submission-01"
     adapter.status_query.return_value = None
     assert (await _note(attempt))[1] is None

@@ -157,7 +157,7 @@ def order_notice(row: Mapping[str, Any], notice: str) -> OrderNotice:
         reason=quoted_line(reason, _REASON_CHARS) or None if isinstance(reason, str) else None,
         avg_fill=order_price(view.order if view else None, avg_fill_price),
         watched=attempt.get("action") == OrderAction.WATCH,
-        continuing=bool(row.get("follow_order") and row.get("status") == "armed"),
+        continuing=row.get("status") == "armed" and outcome.get("outcome") == "partial",
         edits_by_replace_at=(
             adapter.vendor if adapter is not None and adapter.edits_by_replace else None
         ),

@@ -38,7 +38,7 @@ async def enqueue_notices(conn, notices: List[Tuple[Dict[str, Any], Notice, int]
                 idempotency_key=f"push:{job.idempotency_key}",
                 ordering_key=f"push:{row['conversation_thread_id']}",
                 payload={
-                    **{k: v for k, v in job.payload.items() if k != "order_event"},
+                    **{k: v for k, v in job.payload.items() if k != "fire_snapshot"},
                     "workspace_id": str(row["push_workspace_id"]) if row.get("push_workspace_id") else None,
                     "run_id": str(row["push_run_id"]),
                     "wake_body": row["push_body"],

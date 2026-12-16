@@ -560,16 +560,18 @@ async def _watch(thread, attempt_id: str, baseline: float):
 async def test_submission_watch_follows_partial_fills_to_completion(thread, db_conn, monkeypatch):
     from src.config import env
     from src.packs.finance.wakeups.fire import fire_order_wakeups
-    from src.server.services.wakeups.message import event_row, notice_payload
+    from src.server.database.wakeups.contract import event_row
+    from src.server.services.wakeups.message import notice_payload
 
     monkeypatch.setattr(env, "APNS_ENABLED", True)
     attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
     await db_conn.execute(
-        "UPDATE order_attempts SET vendor_order_id = NULL, conversation_response_id = %s "
+        "UPDATE order_attempts SET vendor_order_id = NULL, conversation_response_id = %s, "
+        "action = 'place', order_json = order_json || jsonb_build_object('submission_id', 'exact') "
         "WHERE attempt_id = %s", (uuid.uuid4(), attempt),
     )
     watch = await _arm(
-        thread, kind="order", attempt_id=attempt, follow_order=True,
+        thread, kind="order", attempt_id=attempt,
         expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
     assert not await fire_order_wakeups([attempt])
@@ -592,10 +594,12 @@ async def test_submission_watch_follows_partial_fills_to_completion(thread, db_c
     assert not await fire_order_wakeups(None)
     notices = await _notices(db_conn, watch["wakeup_id"])
     assert sorted(r["seq"] for r in notices) == [1, 1, 2, 2]
-    first = next(r for r in notices if r["seq"] == 1 and "order_event" in r)
+    first = next(r for r in notices if r["seq"] == 1 and "wake_body" not in r)
     delivered = notice_payload(event_row(final, first), "fire", 1)
     assert delivered.detail.filled_qty == 2 and not delivered.last
-    assert all("order_event" not in r for r in notices if "wake_body" in r)
+    assert delivered.detail.continuing
+    assert delivered.fired_at == partial["last_fired_at"]
+    assert all("fire_snapshot" not in r for r in notices if "wake_body" in r)
     assert [r["wake_body"] for r in notices if "wake_body" in r] == [
         "Order partially filled", "Order filled",
     ]
@@ -618,6 +622,7 @@ async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, d
 
     assert str(untouched["wakeup_id"]) not in fired
     assert fired[str(moved["wakeup_id"])]["order_outcome"]["outcome"] == "partial"
+    assert fired[str(moved["wakeup_id"])]["status"] == "fired"
     assert fired[str(ended["wakeup_id"])]["order_outcome"]["outcome"] == "cancelled"
     assert (await _row(db_conn, untouched["wakeup_id"]))["status"] == "armed"
 

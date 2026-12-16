@@ -84,6 +84,11 @@ def _order_fires_sql(w: str, a: str) -> str:
     )
 
 
+# The attempt already records whether a placement can be followed by its
+# exact submission. Ordinary orders and watch-only attempts stay one-shot.
+_FOLLOW_SUBMISSION = "(a.action = 'place' AND NULLIF(a.order_json->>'submission_id', '') IS NOT NULL)"
+
+
 # Lock screens get the event, never a symbol, account, amount or vendor text.
 _PUSH_BODY = {
     "filled": "Order filled",
@@ -124,7 +129,7 @@ async def fire_order_wakeups(
                 await cur.execute(
                     f"""
                     UPDATE wakeups w
-                    SET status = CASE WHEN w.follow_order AND a.status NOT IN ({_ORDER_ENDS})
+                    SET status = CASE WHEN {_FOLLOW_SUBMISSION} AND a.status NOT IN ({_ORDER_ENDS})
                                           THEN 'armed' ELSE 'fired' END,
                         vendor_order_id = COALESCE(a.vendor_order_id, w.vendor_order_id),
                         baseline_filled_qty = GREATEST(w.baseline_filled_qty, a.filled_qty),
@@ -170,7 +175,8 @@ async def fire_order_wakeups(
                       AND a.attempt_id = w.attempt_id
                       AND w.status = 'armed'
                       AND {_order_fires_sql("w", "a")}
-                    RETURNING {cols("w")}, a.conversation_response_id AS push_run_id,
+                    RETURNING {cols("w")},
+                              CASE WHEN {_FOLLOW_SUBMISSION} THEN a.conversation_response_id END AS push_run_id,
                               a.workspace_id AS push_workspace_id, a.mode AS execution_mode
                     """,
                     {"attempts": attempt_ids},
@@ -178,7 +184,7 @@ async def fire_order_wakeups(
                 rows = await cur.fetchall()
                 for row in rows:
                     body = _PUSH_BODY.get(row["order_outcome"]["outcome"])
-                    if body and row["follow_order"]:
+                    if body and row["push_run_id"]:
                         row["push_body"] = "Paper " + body.lower() if row["execution_mode"] == "paper" else body
                 await enqueue_notices(conn, [(r, "fire", r["last_fired_seq"]) for r in rows])
                 return [normalize(r) for r in rows]
