@@ -1991,17 +1991,28 @@ async def test_inaccessible_retired_subtree_only_blocks_rollback(
     assert (root / name).read_bytes() == b"old"
 
 
-async def test_directory_at_retired_path_is_not_owned(machine):
+async def test_owner_directory_at_retired_path_only_tracks_parent_for_rollback(machine):
     upload = machine.asset_installer.upload_packages
-    await upload(machine, files(), {})
-    path = Path(machine.layout.internal_src, "pkg/main.py")
+    original = files() + [(b"child", Path("pkg/data/item"), None)]
+    await upload(machine, original, {})
+    path = Path(machine.layout.internal_src, "pkg/data/item")
     path.unlink()
     path.mkdir()
-    (path / "note").write_bytes(b"mine")
-    await upload(machine, files()[1:], hashes(files()))
-    assert (path / "note").read_bytes() == b"mine"
+    note = path / "note"
+    note.write_bytes(b"mine")
+    await upload(machine, files(), hashes(original))
     inventory = Path(machine.layout.internal, ".package-files.json")
-    assert "_internal/src/pkg/main.py" not in json.loads(inventory.read_bytes())
+    assert json.loads(inventory.read_bytes())["_internal/src/pkg/data/item"] == []
+    assert b":~" not in await asset_batch.package_receipt(machine)
+
+    rollback = files() + [(b"rollback", Path("pkg/data"), None)]
+    with pytest.raises(TreeUploadError):
+        await upload(machine, rollback, {}, force=True)
+    assert note.read_bytes() == b"mine"
+    note.unlink()
+    path.rmdir()
+    await upload(machine, rollback, {}, force=True)
+    assert path.parent.read_bytes() == b"rollback"
 
 
 @pytest.mark.parametrize("link_parent", [False, True])

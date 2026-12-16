@@ -581,14 +581,10 @@ def retire_packages(root, internal, owned, current):
                         retired_parents[parent] = name
                     continue
                 old = path_without_symlinks(root, name)
-                # Once the last tracked child leaves the inventory, an empty
-                # directory could block a later rollback to a file. Leave
-                # distinct case variants of a live path alone on Linux.
-                if (
-                    old is not None
-                    and not any(folded(p) in aliases for p in parents)
-                    and not old.is_dir()
-                ):
+                # Even if the owner replaced the file with a directory, a
+                # rollback may need its parent once the owner removes it.
+                # Leave distinct case variants of a live path alone on Linux.
+                if old is not None and not any(folded(p) in aliases for p in parents):
                     retired_parents[old.parent] = name
             if not owned[name] or old is None or not old.is_file():
                 continue
