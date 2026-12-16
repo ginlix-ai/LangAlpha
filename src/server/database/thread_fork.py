@@ -561,3 +561,157 @@ async def claim_carry(thread_id: str) -> bool:
         )
         return cur.rowcount > 0
 
+
+async def claim_side_chat(
+    conn: Any, workspace_id: str, parent_id: str, author: str, key: str
+) -> str | None:
+    """Serialize retries across workers before copying any checkpoint bytes."""
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"side-chat:{parent_id}:{author}:{key}",),
+        )
+    return await existing_side_chat(conn, workspace_id, parent_id, author, key)
+
+
+async def existing_side_chat(
+    conn: Any, workspace_id: str, parent_id: str, author: str, key: str
+) -> str | None:
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            """
+            SELECT conversation_thread_id FROM conversation_threads
+             WHERE workspace_id = %s AND metadata->'fork'->>'kind' = 'side_chat'
+               AND metadata->'fork'->>'thread_id' = %s AND metadata->'fork'->>'by' = %s
+               AND metadata->'fork'->>'creation_key' = %s
+               AND metadata->'fork'->>'closed' IS DISTINCT FROM 'true'
+               AND metadata->'fork'->>'detached' IS DISTINCT FROM 'true'
+            """,
+            (workspace_id, parent_id, author, key),
+        )
+        row = await cur.fetchone()
+        return str(row[0]) if row else None
+
+
+# Project this in the existing workspace read on START. Ordinary threads
+# and detached side chats need neither a parent lookup nor a parent lock.
+ATTACHED_PARENT_SQL = """
+    CASE WHEN t.metadata->'fork'->>'kind' = 'side_chat'
+          AND t.metadata->'fork'->>'detached' IS DISTINCT FROM 'true'
+         THEN t.metadata->'fork'->>'thread_id' END
+"""
+
+
+class SideChatClosedError(Exception):
+    """The parent was deleted and this chat is awaiting cleanup."""
+
+
+async def lock_side_chat_parent(cur: Any, thread_id: str, parent_id: str) -> None:
+    """Order a new turn or steer against the parent delete's FOR UPDATE."""
+    await cur.execute(
+        """
+        SELECT 1 FROM conversation_threads parent
+        JOIN conversation_threads side ON side.conversation_thread_id = %s
+        WHERE parent.conversation_thread_id = %s
+          AND side.metadata->'fork'->>'closed' IS DISTINCT FROM 'true'
+        FOR KEY SHARE OF parent
+        """,
+        (thread_id, parent_id),
+    )
+    if await cur.fetchone():
+        return
+    # We may have waited for the delete. A fresh statement sees the other
+    # members' chats detached by that same transaction.
+    await cur.execute(
+        "SELECT 1 FROM conversation_threads WHERE conversation_thread_id = %s"
+        " AND metadata->'fork'->>'detached' = 'true'",
+        (thread_id,),
+    )
+    if not await cur.fetchone():
+        raise SideChatClosedError(thread_id)
+
+
+async def close_side_chats(
+    conn: Any, parent_id: str, deleting_user: str, *, shared: bool
+) -> set[str]:
+    """A later thread can reuse the parent ID. Record each attached chat's
+    fate once, under the same lock that serializes deletion with creation."""
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT 1 FROM conversation_threads WHERE conversation_thread_id = %s FOR UPDATE",
+            (parent_id,),
+        )
+        await cur.execute(
+            """
+            UPDATE conversation_threads t
+               SET metadata = jsonb_set(metadata,
+                   CASE WHEN %s AND t.metadata->'fork'->>'by' <> %s
+                        THEN '{fork,detached}'::text[] ELSE '{fork,closed}'::text[] END,
+                   'true')
+             WHERE t.metadata->'fork'->>'kind' = 'side_chat'
+               AND lower(t.metadata->'fork'->>'thread_id') = %s::uuid::text
+               AND t.metadata->'fork'->>'closed' IS DISTINCT FROM 'true'
+               AND t.metadata->'fork'->>'detached' IS DISTINCT FROM 'true'
+               AND t.workspace_id = (SELECT workspace_id FROM conversation_threads
+                                       WHERE conversation_thread_id = %s)
+            RETURNING t.metadata->'fork'->>'by', t.metadata->'fork'->>'detached'
+            """,
+            (shared, deleting_user, parent_id, parent_id),
+        )
+        return {author for author, detached in await cur.fetchall() if detached == "true"}
+
+
+# Only a fork that never started or lost its parent is disposable. Age alone
+# never expires a conversation. Recheck under the deletion fence before acting.
+_ABANDONED_SIDE_CHAT = """
+    metadata->'fork'->>'kind' = 'side_chat'
+    AND metadata->'fork'->>'cut' = 'latest_step'
+    AND NOT EXISTS (
+        SELECT 1 FROM conversation_threads f
+        WHERE f.metadata->'fork'->'borrow'->'ancestors'
+              @> jsonb_build_array(jsonb_build_object('thread_id', t.conversation_thread_id::text))
+          AND f.metadata->'fork'->'borrow' IS NOT NULL
+    )
+    AND (
+        t.metadata->'fork'->>'closed' = 'true'
+        OR ((t.metadata->'fork'->>'detached') IS DISTINCT FROM 'true' AND NOT EXISTS (
+            SELECT 1 FROM conversation_threads parent
+            WHERE parent.conversation_thread_id = (t.metadata->'fork'->>'thread_id')::uuid
+        ))
+        OR (updated_at < NOW() - INTERVAL '24 hours' AND NOT EXISTS (
+            SELECT 1 FROM conversation_responses r
+            WHERE r.conversation_thread_id = t.conversation_thread_id
+        ))
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM conversation_responses r
+        WHERE r.conversation_thread_id = t.conversation_thread_id AND r.status = 'in_progress'
+    )
+"""
+
+
+async def abandoned_side_chats() -> list[str]:
+    from src.server.database.pool import get_db_connection
+
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""SELECT conversation_thread_id FROM conversation_threads t
+                WHERE {_ABANDONED_SIDE_CHAT} ORDER BY updated_at LIMIT 100"""
+        )
+        return [str(row["conversation_thread_id"]) for row in await cur.fetchall()]
+
+
+async def abandoned_owner(thread_id: str, conn: Any) -> tuple[str, str] | None:
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        # A fork commits under FOR SHARE. Read its borrower in a fresh
+        # statement after waiting for that lock (READ COMMITTED).
+        await cur.execute(
+            "SELECT 1 FROM conversation_threads WHERE conversation_thread_id = %s FOR UPDATE",
+            (thread_id,),
+        )
+        await cur.execute(
+            f"""SELECT workspace_id::text, metadata->'fork'->>'by' FROM conversation_threads t
+                WHERE conversation_thread_id = %s AND {_ABANDONED_SIDE_CHAT}""",
+            (thread_id,),
+        )
+        return await cur.fetchone()

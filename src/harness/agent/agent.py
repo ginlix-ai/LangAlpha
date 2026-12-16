@@ -61,7 +61,7 @@ from harness.agent.middleware.background_subagent.subagent import (
     run_on_by_type,
 )
 from harness.agent.transcript.classify import MARKET_ALERT_SENDER, WAKEUP_SENDER
-from harness.agent.transcript.store import BorrowedFiles
+from harness.agent.transcript.store import TranscriptOrigin
 from harness.agent.middleware.compaction.notes import (
     NotesDueMiddleware,
     NotesOffMiddleware,
@@ -382,7 +382,7 @@ class AgentBuilder:
         computers: ComputerReach | None = None,
         claude_code_launcher: "Callable[..., Launcher] | None" = None,
         thread_history: HistoryFiles | None = None,
-        transcript_borrowed: tuple[BorrowedFiles, ...] = (),
+        transcript_origin: TranscriptOrigin | None = None,
         member_context: MemberContext | None = None,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
@@ -448,7 +448,7 @@ class AgentBuilder:
                 leaves this thread out (a thread kept private in a shared
                 workspace); the agent's transcripts are saved and pointed at
                 there. Its subagents share it, as they share the computer's.
-            transcript_borrowed: A snapshot fork's turns before its own, whose
+            transcript_origin: A snapshot fork's turns before its own, whose
                 files are in the transcripts of the chats it was forked from:
                 the server reads them with the thread, and every pointer the
                 main agent's compaction writes names them there.
@@ -490,7 +490,7 @@ class AgentBuilder:
             operation_callback=operation_callback,
             preview_owner=preview_owner,
             history=thread_history,
-            transcript_borrowed=transcript_borrowed,
+            transcript_origin=transcript_origin,
         )
         # The one workspace root this build uses, read off the live computer
         # root plus the turn's folder rather than the config default.

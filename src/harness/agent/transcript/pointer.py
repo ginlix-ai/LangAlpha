@@ -101,7 +101,12 @@ class TranscriptTurns:
         cls, target: TranscriptTarget, messages: Sequence[AnyMessage], *, window: Window
     ) -> TranscriptTurns:
         turns, requests = turn_map(messages, base=window.runs)
-        return cls(target, turns, window.lines(requests))
+        lines = window.lines(requests)
+        origin = target.origin
+        if origin.hidden_runs:
+            turns = {key: origin.visible(n) for key, n in turns.items() if n > origin.hidden_runs}
+            lines = {origin.visible(n): line for n, line in lines.items() if n > origin.hidden_runs}
+        return cls(target, turns, lines)
 
     def file(self, message_id: str | None) -> str | None:
         number = self.turns.get(message_id or "")
@@ -135,7 +140,7 @@ class TranscriptTurns:
                 f"`{target.manifest}` lists this chat's files from "
                 f"`{target.file_name(target.own_first)}` and where the earlier "
                 "ones are (`forked_from`)"
-                if target.borrowed
+                if target.origin.borrowed
                 else f"`{target.manifest}` lists every file"
             )
             lines.append(
@@ -192,8 +197,8 @@ def transcript_target(
     target = TranscriptTarget.for_agent(str(thread_id), checkpoint_ns)
     # Only the thread's own agent starts where a fork does; a task's runs
     # are its own from the first.
-    if target.task_id is None and reach.borrowed:
-        return dataclasses.replace(target, borrowed=reach.borrowed)
+    if target.task_id is None and reach.origin is not None:
+        return dataclasses.replace(target, origin=reach.origin)
     return target
 
 
@@ -294,7 +299,7 @@ def transcript_note(
             if first == last
             else _GAP_NOTE.format(units=f"{unit.capitalize()}s", first=first, last=last)
         )
-    for files in transcript.borrowed:
+    for files in transcript.origin.borrowed:
         note += _borrowed_note(files, unit)
     if index:
         note += _INDEX_HEAD.format(unit=unit) + "\n".join(index)

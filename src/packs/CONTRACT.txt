@@ -700,6 +700,8 @@ harness.agent.parts.sandbox_env
 harness.agent.parts.sandbox_wheels
 harness.agent.parts.web_tools
 harness.agent.roles: module
+harness.agent.steps: module
+harness.agent.steps.complete_step_end
 harness.agent.subagents.definition: module
 harness.agent.subagents.definition.SubagentDefinition
 harness.agent.tools.turn_tool: module

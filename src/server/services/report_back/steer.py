@@ -468,7 +468,9 @@ async def _take_steers(
             return []
         held = set(
             await steers_db.hold_jobs(
-                [str(job["hook_outbox_id"]) for job in jobs], owner=("run", run_id)
+                [str(job["hook_outbox_id"]) for job in jobs],
+                owner=("run", run_id),
+                ahead_of_input=ahead_only,
             )
         )
     except Exception:

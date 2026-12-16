@@ -123,7 +123,7 @@ def has_unread_sql(workspace: str, user: str) -> str:
              ORDER BY cr.run_seq DESC
              LIMIT 1
         ) la ON TRUE
-        WHERE t.workspace_id = {workspace} AND t.archived_at IS NULL
+        WHERE t.workspace_id = {workspace} AND t.archived_at IS NULL AND {_sql.not_side_chat()}
           AND la.status IN ({_sql.sql_literals(RAW_TERMINAL_SNAPSHOT_STATUSES)})
           AND la.run_seq > t.last_seen_run_seq
     )"""
@@ -304,7 +304,7 @@ _SHARED_ARM = f"""
         ) la ON TRUE
         WHERE t.workspace_id = ANY(%(shared)s::uuid[])
           AND t.workspace_status != 'deleted'
-          AND t.owner_id <> %(user)s"""
+          AND {_sql.not_side_chat()} AND t.owner_id <> %(user)s"""
 _SHARED_SNAPSHOT_SQL = snapshot_sql(owned_threads("%(user)s") + _SHARED_ARM, "%(cap)s")
 
 

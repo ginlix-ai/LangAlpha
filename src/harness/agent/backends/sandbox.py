@@ -47,7 +47,7 @@ from deepagents.backends.protocol import (
 )
 
 from harness.agent.backends.results import EditTextResult, GrepAnswer
-from harness.agent.transcript.store import BorrowedFiles
+from harness.agent.transcript.store import TranscriptOrigin
 from harness.core.paths import langalpha_config_dir
 from harness.core.path_fold import on_file_mount, resolve_agent_path
 from harness.core.sandbox import Sandbox
@@ -123,7 +123,7 @@ class SandboxBackend(SandboxBackendProtocol):
         operation_callback: OperationCallback | None = None,
         preview_owner: str | None = None,
         history: HistoryFiles | None = None,
-        transcript_borrowed: tuple[BorrowedFiles, ...] = (),
+        transcript_origin: TranscriptOrigin | None = None,
     ) -> None:
         """Create a new SandboxBackend.
 
@@ -142,9 +142,9 @@ class SandboxBackend(SandboxBackendProtocol):
                      agent in process where what serves the computer's past
                      threads leaves it out; it is then where this agent's
                      transcripts reach its tools.
-            transcript_borrowed: The thread's turns a snapshot fork shows from
+            transcript_origin: The thread's turns a snapshot fork shows from
                      the chats it was forked from, whose files its transcript
-                     pointers name there (``TranscriptReach.borrowed``).
+                     pointers name there (``TranscriptReach.origin``).
         """
         self.sandbox = sandbox
         self._pinned_root = root_dir.rstrip("/") if root_dir else None
@@ -153,7 +153,7 @@ class SandboxBackend(SandboxBackendProtocol):
         self.operation_callback = operation_callback
         self.preview_owner = preview_owner
         self._history = history
-        self._transcript_borrowed = transcript_borrowed
+        self._transcript_origin = transcript_origin
         logger.debug("Initialized SandboxBackend", root_dir=self.root_dir, virtual_mode=self.virtual_mode)
 
     @property
@@ -174,9 +174,9 @@ class SandboxBackend(SandboxBackendProtocol):
             reach = TranscriptReach(self._history, shell=False)
         else:
             reach = self.sandbox.transcripts
-        if reach is None or not self._transcript_borrowed:
+        if reach is None or self._transcript_origin is None:
             return reach
-        return replace(reach, borrowed=self._transcript_borrowed)
+        return replace(reach, origin=self._transcript_origin)
 
     async def settled_livefs(
         self, workspace_id: str | None = None

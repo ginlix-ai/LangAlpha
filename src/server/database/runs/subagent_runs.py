@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from src.server.database.claude_code_hosted import CLAUDE_CODE_TURN, CLI_COMPUTER, STORED_TURN
@@ -1152,7 +1152,7 @@ async def count_open_runs_for_thread(thread_id: str, conn=None) -> int:
     """Every live run on the thread — the full-delete case, where the cascade
     reaches all of them regardless of which response dispatched them."""
     async with _ledger_connection(conn) as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 """
                 SELECT COUNT(*) FROM subagent_runs

@@ -25,7 +25,7 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator, Optional
 
@@ -33,21 +33,25 @@ from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.database import thread_fork
 from src.server.database.conversation import create_thread, threads_read
 from src.server.database.pool import get_db_connection
+from src.server.utils.pg_sanitize import normalize_uuid
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import writer_guard
 from src.server.services.thread_handles import issue_new
 from src.server.services.forks import materialize
 from src.server.services.forks.model import (
+    SIDE_CHAT,
     BorrowedSegment,
     Borrowing,
     ForkHead,
     ForkLineage,
     ForkRefused,
     ForkRequest,
+    LatestStep,
     ThroughTurn,
     stale_refusal,
 )
 from src.server.services.forks.snapshot import Snapshot, take_snapshot
+from src.server.services.forks.start import ThreadStart
 from src.server.services.forks.tasks import task_lanes
 from src.server.services.shared_workspaces.access import thread_access
 
@@ -66,8 +70,21 @@ class ForkResult:
 
 async def fork_thread(req: ForkRequest) -> ForkResult:
     started = time.monotonic()
+    # Checkpoint keys and lineage use text, unlike the UUID column used for access.
+    canonical = normalize_uuid(req.source_thread_id)
+    if canonical and canonical != req.source_thread_id:
+        req = replace(req, source_thread_id=canonical)
     source = await threads_read.get_thread_auth_meta(req.source_thread_id)
     await thread_access(req.source_thread_id, req.user_id, meta=source)
+    # A lost response is recoverable even while the parent's tip is moving.
+    # On a miss the transactional claim below still serializes concurrent opens.
+    if req.kind == SIDE_CHAT and req.creation_key:
+        async with get_db_connection() as conn:
+            existing = await thread_fork.existing_side_chat(
+                conn, str(source["workspace_id"]), req.source_thread_id, req.user_id, req.creation_key
+            )
+        if existing:
+            return ForkResult(thread_id=existing, turns_borrowed=0, prefill=None)
     snapshot = await take_snapshot(req.source_thread_id, req.cut, req.kind)
     subagents_allowed = await threads_read.read_thread_subagents_allowed(req.source_thread_id)
 
@@ -87,6 +104,12 @@ async def fork_thread(req: ForkRequest) -> ForkResult:
         copied_apart = not writer_guard.guard_enabled()
         try:
             async with get_db_connection() as conn, conn.transaction():
+                if req.kind == SIDE_CHAT and req.creation_key:
+                    existing = await thread_fork.claim_side_chat(
+                        conn, str(source["workspace_id"]), req.source_thread_id, req.user_id, req.creation_key
+                    )
+                    if existing:
+                        return ForkResult(thread_id=existing, turns_borrowed=0, prefill=None)
                 if copied_apart:
                     # Held to the commit's end, which a cleanup waits out.
                     await thread_fork.lock_thread(conn, writer_guard.thread_key(thread_id))
@@ -96,7 +119,7 @@ async def fork_thread(req: ForkRequest) -> ForkResult:
                 # from here on: one may have landed since the plan was read.
                 await thread_fork.check_source(conn, **_source_check(snapshot))
                 async with _checkpoint_connection(conn) as cp:
-                    await _write_checkpoints(cp, req.source_thread_id, thread_id, cut, plan)
+                    await _write_checkpoints(cp, req, thread_id, cut, plan)
                 await _write_thread(conn, req, lineage, plan, source, subagents_allowed, thread_id)
                 # Last, under the source row's lock, so the fork commits only
                 # while its maker can still read the source: its starter may
@@ -118,7 +141,7 @@ async def fork_thread(req: ForkRequest) -> ForkResult:
     borrowed = sum(s.through_turn - s.first_turn + 1 for s in ancestors)
     logger.info(
         "[fork] made thread=%s from=%s kind=%s cut=%s turn=%s checkpoint=%s turns=%d tasks=%d ms=%d",
-        thread_id, req.source_thread_id, req.kind.name, req.cut.name, req.cut.turn_index,
+        thread_id, req.source_thread_id, req.kind.name, req.cut.name, snapshot.read_through,
         snapshot.checkpoint_id, borrowed, len(plan.tasks),
         (time.monotonic() - started) * 1000,
     )
@@ -137,8 +160,10 @@ def _lineage(
     borrows its source's borrowed turns and then the source's own up to the
     cut, each from the thread that holds them."""
     at = datetime.now(UTC)
-    through_cut = isinstance(req.cut, ThroughTurn)
-    turn_base = req.cut.turn_index + 1 if through_cut else req.cut.turn_index
+    if isinstance(req.cut, LatestStep):
+        turn_base = 0
+    else:
+        turn_base = req.cut.turn_index + 1 if isinstance(req.cut, ThroughTurn) else req.cut.turn_index
     inherited = snapshot.source_borrow
     ancestors = list(inherited.ancestors) if inherited is not None else []
     head = cut.head if cut is not None else ForkHead()
@@ -162,15 +187,18 @@ def _lineage(
                     through_turn=through,
                     response_id=plan.response_id,
                     run_horizon=snapshot.run_horizon,
-                    runs_through=head.runs,
+                    file_turns=snapshot.file_turns if len(snapshot.file_turns) != through - first + 1 else (),
+                    runs_through=ThreadStart.from_borrow(inherited).origin.visible(head.runs),
                 )
             )
     title = req.title if req.title is not None else source.get("title")
     return ForkLineage(
         kind=req.kind.name,
+        private_context=snapshot.private_context,
+        creation_key=req.creation_key,
         thread_id=req.source_thread_id,
         cut=req.cut.name,
-        turn_index=req.cut.turn_index,
+        turn_index=snapshot.read_through,
         checkpoint_id=snapshot.checkpoint_id,
         copy_scratchpad=req.kind.copy_scratchpad,
         tasks=len(plan.tasks),
@@ -181,6 +209,7 @@ def _lineage(
             turn_base=turn_base,
             checkpoint_id=snapshot.checkpoint_id,
             ancestors=tuple(ancestors),
+            context_sources=snapshot.context_sources,
             head=head,
             task_lanes=task_lanes(req.source_thread_id, plan, inherited, held_here),
         ),
@@ -246,17 +275,22 @@ async def _hold_source(conn: Any, source_thread_id: str) -> None:
 
 async def _write_checkpoints(
     cp: Any,
-    source_thread_id: str,
+    req: ForkRequest,
     thread_id: str,
     cut: Optional[materialize.CutState],
     plan: thread_fork.LedgerPlan,
 ) -> None:
     if cut is not None:
+        source_thread_id = req.source_thread_id
         checkpoint = cut.checkpoint
         await thread_fork.write_snapshot(cp, thread_id, checkpoint)
         await thread_fork.copy_blobs(
             cp, source_thread_id=source_thread_id, target_thread_id=thread_id, cut=checkpoint
         )
+        # Pending writes belong to the parent run. The side chat takes new
+        # input and must never resume a tool or approval on the parent's behalf.
+        if isinstance(req.cut, LatestStep):
+            return
         await thread_fork.copy_cut_writes(
             cp,
             source_thread_id=source_thread_id,
@@ -294,9 +328,10 @@ async def _write_thread(
         created_by=created_by,
         conn=conn,
     )
-    # A placeholder its first message's title call replaces; until then, or
-    # if it is renamed first, the fork still has a handle.
-    await issue_new(thread_id, lineage.title, fork_title=lineage.title, conn=conn)
+    # Side chats have no title call to replace a placeholder, and deleting
+    # a throwaway chat would leave the handle reserved permanently.
+    if req.kind != SIDE_CHAT:
+        await issue_new(thread_id, lineage.title, fork_title=lineage.title, conn=conn)
     await thread_fork.write_tasks(conn, plan, thread_id)
     await thread_fork.finish_thread(
         conn, thread_id, checkpoint_id=lineage.checkpoint_id, llm_model=source.get("llm_model")

@@ -401,6 +401,7 @@ async def _reject_duplicate_request(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
             run_status=existing["status"],
+            turn_index=existing.get("turn_index"),
             retryable=can_retry(existing),
         )
         # A steer's run is another message's turn, not one to retry or adopt.

@@ -92,6 +92,7 @@ async def visible(
                 JOIN workspaces w ON w.workspace_id = t.workspace_id
                 {_sql.current_handle_join("cur")}
                 {named}
+                  AND {_sql.not_side_chat()}
                   AND w.status <> 'deleted'
                   AND (w.user_id = %(caller)s
                        OR (t.workspace_id = ANY(%(shared)s::uuid[])
@@ -116,7 +117,7 @@ async def unhandled(thread_ids: Iterable[object]) -> list[dict[str, Any]]:
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT t.conversation_thread_id::text AS thread_id, t.title,
                        t.metadata->'fork'->>'title' AS fork_title,
                        fq.content AS first_query
@@ -130,6 +131,7 @@ async def unhandled(thread_ids: Iterable[object]) -> list[dict[str, Any]]:
                 ) fq ON TRUE
                 WHERE t.conversation_thread_id = ANY(%(ids)s::uuid[])
                   AND w.status <> 'deleted'
+                  AND {_sql.not_side_chat()}
                   AND NOT EXISTS (
                       SELECT 1 FROM thread_handles th
                       WHERE th.thread_id = t.conversation_thread_id AND th.is_current)

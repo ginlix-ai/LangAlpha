@@ -141,6 +141,10 @@ OAUTH_RESOURCE_AUDIENCES: tuple[str, ...] = tuple(
 # redirect). Unset, `la login` takes a personal access token instead.
 OAUTH_CLI_CLIENT_ID: str = os.getenv("OAUTH_CLI_CLIENT_ID", "").strip()
 
+# During a rolling upgrade, let older readers drain before creating the
+# first thread with a latest_step cut. Existing chats stay readable.
+SIDE_CHAT_CREATION_ENABLED = os.getenv("SIDE_CHAT_CREATION_ENABLED", "true").lower() == "true"
+
 # TLS for every Postgres connection, both pools included: DB_SSLMODE (libpq's
 # sslmode) and DB_SSLROOTCERT (libpq's sslrootcert: a PEM bundle of the CAs the
 # server's certificate must chain to, or "system" for the OS store). Unset, the

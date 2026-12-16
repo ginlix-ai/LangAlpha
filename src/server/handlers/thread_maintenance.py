@@ -255,7 +255,7 @@ async def _thread_agent(
         session.sandbox,
         layout.workspace,
         history=inputs.thread_history,
-        transcript_borrowed=inputs.transcript_borrowed,
+        transcript_origin=inputs.transcript_origin,
     )
     graph = await build_agent_graph_with_session(
         session=session,

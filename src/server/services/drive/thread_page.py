@@ -21,8 +21,8 @@ from src.server.database.drive.publications import TITLE_MAX
 from src.server.database.drive.records import DriveError
 from src.server.services.drive import content_bytes
 from src.server.services.drive import thread_markdown as page
-from src.server.services.forks.model import BorrowedSegment, ForkLineage
-from src.server.services.forks.segments import SegmentState
+from src.server.services.forks.model import ForkLineage
+from src.server.services.forks.segments import last_file_shown
 from src.server.services.forks.start import ThreadStart
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,6 @@ logger = logging.getLogger(__name__)
 _EXPORT_WAIT_S = 30.0
 _RUNNING = ("in_progress", "active")
 _TURN_FILE = re.compile(r"turn-(\d+)\.jsonl")
-_BLOB_FETCHES = 8
 _NEUTRAL_PERSON = page.ThreadFacts.__dataclass_fields__["person"].default
 #: The most UTF-8 bytes a file name takes (one path segment on every file
 #: system), ``.md`` included.
@@ -244,7 +243,7 @@ async def _segments(
     picked: list[tuple[str, list[stored_db.ListedFile]]] = []
     missing = False
     for files in borrowed:
-        last = _last_file_shown(
+        last = last_file_shown(
             files.first, files.last, segments_of.get(files.thread_id), states.get(files.thread_id)
         )
         if last is None:
@@ -269,7 +268,15 @@ async def _segments(
     if weight > max_bytes:
         raise _too_long(cap)
     await held.enter_async_context(content_bytes.holding(weight))
-    read = await _turn_files([f for _, found in picked for f in found])
+    from src.server.database.workspace_file_blobs import BlobFetchError
+    from src.server.services.transcript_files import read_turn_files
+
+    try:
+        read = await read_turn_files([f for _, found in picked for f in found])
+    except BlobFetchError:
+        raise DriveError(
+            "unavailable", "The conversation changed while it was read; publish it again."
+        ) from None
     segments = await _off_loop(lambda: [page.parse_segment(data) for data in read])
     return segments, missing, [source for source, _ in picked[:-1]]
 
@@ -282,57 +289,6 @@ def _by_turn(files: list[stored_db.ListedFile]) -> list[stored_db.ListedFile]:
     """The turn files among ``files``, in turn order: by number, as the names
     are zero-padded to four digits and a longer number sorts wrong as text."""
     return sorted((f for f in files if _TURN_FILE.fullmatch(f.path)), key=_turn_number)
-
-
-def _last_file_shown(
-    first: int, last: int, segment: BorrowedSegment | None, state: SegmentState | None
-) -> int | None:
-    """The last of a segment's files ``first`` to ``last`` that still holds
-    what the fork saw, None when none does. A source edited or regenerated since the fork has rewritten
-    its files from the changed turn on, so a changed segment reads only
-    through the turns it still shows (``SegmentState.upper``, as the chat's
-    replay bounds it), each turn one file. A segment whose files do not
-    number one per turn cannot place those turns and is left out whole."""
-    if segment is None or state is None:
-        return None
-    if state.state == "shown":
-        return last
-    top = state.upper(segment, segment.through_turn + 1)
-    if top is None or last - first != segment.through_turn - segment.first_turn:
-        return None
-    return first + top - segment.first_turn
-
-
-async def _turn_files(files: list[stored_db.ListedFile]) -> list[bytes]:
-    """The bytes of ``files`` in order, exactly the bytes weighed: those
-    their rows still hold in one read, the rest from storage by digest. A
-    file whose row a save replaced since it was listed, its bytes no longer
-    anywhere, is ``unavailable``: publishing again reads it anew."""
-    from src.server.database.workspace_file_blobs import BlobFetchError, fetch_blob
-
-    held = await stored_db.load_transcript_contents(files)
-    gate = asyncio.Semaphore(_BLOB_FETCHES)
-
-    async def data(f: stored_db.ListedFile) -> bytes:
-        if f in held:
-            return held[f]
-        async with gate:
-            try:
-                return await fetch_blob(f.user_id, f.sha256)
-            except BlobFetchError:
-                raise DriveError(
-                    "unavailable", "The conversation changed while it was read; publish it again."
-                ) from None
-
-    tasks = [asyncio.ensure_future(data(f)) for f in files]
-    try:
-        return list(await asyncio.gather(*tasks))
-    except BaseException:
-        # The weighed bytes stay held until every fetch has ended.
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
 
 
 async def _off_loop(fn, /, *args):

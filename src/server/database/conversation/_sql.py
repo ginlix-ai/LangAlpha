@@ -47,9 +47,9 @@ def conversation_of(bot_id_sql: str, alias: str = "t") -> str:
 
 
 def listed(alias: str = "t") -> str:
-    """Whether thread ``alias`` belongs in a thread list: a bot's own
-    conversation is reached through its bot, so no list shows it."""
-    return f"({bot_conversation(alias)}) IS NOT TRUE"
+    """Whether thread ``alias`` belongs in a thread list: bots and side
+    chats are reached through their own entry points."""
+    return f"({bot_conversation(alias)}) IS NOT TRUE AND {not_side_chat(alias)}"
 
 
 def current_handle_join(alias: str = "h", thread: str = "t") -> str:
@@ -74,6 +74,27 @@ def current_handle(thread: str) -> str:
         "(SELECT th.handle FROM thread_handles th"
         f" WHERE th.thread_id = {thread}.conversation_thread_id AND th.is_current)"
     )
+
+
+def shareable_thread(alias: str = "t") -> str:
+    """Listed forks still carry private context copied from a side chat."""
+    return (
+        f"({alias}.metadata->'fork'->>'kind') IS DISTINCT FROM 'side_chat' AND "
+        f"({alias}.metadata->'fork'->>'private_context') IS DISTINCT FROM 'true'"
+    )
+
+
+def not_side_chat(alias: str = "t") -> str:
+    """A side chat belongs in its parent's panel until detached."""
+    fork = f"{alias}.metadata->'fork'"
+    # A first send can race the parent's deletion. Preserve its fork, but
+    # only show it once the question actually exists.
+    return f"""(({fork}->>'kind') IS DISTINCT FROM 'side_chat' OR
+        ({fork}->>'detached' = 'true' AND EXISTS (
+            SELECT 1 FROM conversation_queries side_query
+            WHERE side_query.conversation_thread_id = {alias}.conversation_thread_id
+        )))"""
+
 
 def first_query(*, untitled_only: bool = False) -> str:
     """The first message of thread ``t``, which an untitled thread shows as

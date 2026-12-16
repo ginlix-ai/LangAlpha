@@ -75,14 +75,30 @@ class BorrowedFiles:
 
 
 @dataclass(frozen=True)
+class TranscriptOrigin:
+    """The checkpoint prefix hidden from a reader and the files visible before this chat."""
+
+    hidden_runs: int = 0
+    borrowed: tuple[BorrowedFiles, ...] = ()
+
+    @classmethod
+    def at_cut(cls, head: Window, borrowed: tuple[BorrowedFiles, ...]) -> TranscriptOrigin:
+        # A regular fork borrows the visible prefix. A side chat borrows no
+        # files, even when its checkpoint contains many turns of context.
+        visible = borrowed[-1].last if borrowed else 0
+        return cls(head.runs - visible, borrowed)
+
+    def visible(self, runs: int) -> int:
+        return max(0, runs - self.hidden_runs)
+
+
+@dataclass(frozen=True)
 class TranscriptTarget:
     """One agent's transcript: a thread's turns, or one task's runs in it."""
 
     thread_id: str
     task_id: str | None = None
-    #: A forked thread's turns before its own, oldest first, in the
-    #: transcripts that hold them: its own files start after the last.
-    borrowed: tuple[BorrowedFiles, ...] = ()
+    origin: TranscriptOrigin = TranscriptOrigin()
 
     @classmethod
     def for_agent(cls, thread_id: str, checkpoint_ns: str = "") -> TranscriptTarget:
@@ -119,7 +135,7 @@ class TranscriptTarget:
 
     def directory_of(self, number: int) -> str:
         """The directory holding file ``number``: a borrowed one's thread's."""
-        for files in self.borrowed:
+        for files in self.origin.borrowed:
             if files.first <= number <= files.last:
                 return TranscriptTarget(files.thread_id).directory
         return self.directory
@@ -139,7 +155,7 @@ class TranscriptTarget:
     @property
     def own_first(self) -> int:
         """The first file this agent's own manifest lists."""
-        return self.borrowed[-1].last + 1 if self.borrowed else 1
+        return self.origin.borrowed[-1].last + 1 if self.origin.borrowed else 1
 
 
 def segment_file(unit: str, number: int) -> str:
@@ -266,7 +282,8 @@ def build_directory(
         entries.extend(carried)
         # The key chains through every turn before it, the trimmed ones too.
         shape, through = carried[-1]["shape"], window.digest
-    elif borrowed:
+    else:
+        # A side chat starts at one but its digest includes the inherited prefix.
         through = window.digest
     for number, run in enumerate(split_runs(messages), start=base + 1):
         shape = segment_shape(number, run, unit=unit, previous=shape, tool_names=names)

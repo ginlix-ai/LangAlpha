@@ -58,6 +58,7 @@ class ForkNotice:
     tasks_copied: bool
     #: The source's scratchpad files were copied into this thread's folder.
     scratchpad_copied: bool
+    side_chat: bool = False
 
 
 @dataclass(frozen=True, slots=True)

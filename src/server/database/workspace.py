@@ -41,6 +41,7 @@ from src.server.database.sql_fences import (
     start_claim_fence,
     workspace_move_fences,
 )
+from src.server.database.thread_fork import ATTACHED_PARENT_SQL, lock_side_chat_parent
 from src.server.database.user_lock import lock_user_writes
 from src.server.database.workspace_folders import (
     MOVING_DIR,
@@ -1683,8 +1684,9 @@ async def lock_run_workspace(conn, thread_id: str) -> None:
     """Serialize admission with deletion and moves across workers until START commits."""
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            """
-            SELECT w.workspace_id, w.status FROM workspaces w
+            f"""
+            SELECT w.workspace_id, w.status, {ATTACHED_PARENT_SQL} AS side_parent
+            FROM workspaces w
             JOIN conversation_threads t ON t.workspace_id = w.workspace_id
             WHERE t.conversation_thread_id = %s
             FOR SHARE OF w
@@ -1696,6 +1698,8 @@ async def lock_run_workspace(conn, thread_id: str) -> None:
             return
         if workspace["status"] == "deleted":
             raise ValueError("Cannot start work in a deleted workspace")
+        if parent := workspace["side_parent"]:
+            await lock_side_chat_parent(cur, thread_id, parent)
     # Its own statement: one that waited on a move's claim for the row lock
     # would still read the move table as it stood before the claim.
     if await workspace_is_moving(workspace["workspace_id"], conn=conn):

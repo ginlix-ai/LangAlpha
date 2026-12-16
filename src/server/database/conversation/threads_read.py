@@ -157,6 +157,27 @@ TURN_COUNT_LATERAL = """
     ) tc ON TRUE
 """
 
+async def get_side_chats(thread_id: str, workspace_id: str, user_id: str) -> list[dict]:
+    """List started chats by their first question. A blank tab has no query."""
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT t.conversation_thread_id AS thread_id, q.content AS title
+            FROM conversation_threads t
+            JOIN LATERAL ({_sql.first_query()}) q ON TRUE
+            WHERE t.workspace_id = %s
+              AND t.metadata->'fork'->>'kind' = 'side_chat'
+              AND (t.metadata->'fork'->>'detached') IS DISTINCT FROM 'true'
+              AND (t.metadata->'fork'->>'closed') IS DISTINCT FROM 'true'
+              AND lower(t.metadata->'fork'->>'thread_id') = %s
+              AND t.metadata->'fork'->>'by' = %s
+            ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
+            """,
+            (workspace_id, normalize_uuid(thread_id), user_id),
+        )
+        return await cur.fetchall()
+
+
 async def get_workspace_threads(
     workspace_id: str,
     limit: int = 20,
@@ -453,7 +474,7 @@ def owned_threads(user: str) -> str:
             ORDER BY cr.run_seq DESC
             LIMIT 1
         ) la ON TRUE
-        WHERE w.user_id = {user} AND w.status != 'deleted'"""
+        WHERE w.user_id = {user} AND w.status != 'deleted' AND {_sql.not_side_chat('ct')}"""
 
 
 def snapshot_sql(owned: str, cap: str) -> str:

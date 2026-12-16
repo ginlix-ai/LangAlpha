@@ -21,6 +21,7 @@ from typing import Any, Literal, Optional
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.conversation import _sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 def personal_workspace_sql(workspace_id: str) -> str:
@@ -254,8 +255,9 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                 await cur.execute(
                     "SELECT created_by, workspace_shared_at, is_shared, share_permissions"
                     " FROM conversation_threads"
-                    " WHERE conversation_thread_id = %s FOR UPDATE",
-                    (thread_id,),
+                    " WHERE conversation_thread_id = %s"
+                    f" AND (NOT %s OR {_sql.shareable_thread('conversation_threads')}) FOR UPDATE",
+                    (thread_id, shared),
                 )
                 row = await cur.fetchone()
                 if row is None:

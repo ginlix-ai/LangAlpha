@@ -625,8 +625,14 @@ async def _publish_thread(
         content_type=_bytes.content_type(path.rsplit("/", 1)[-1], is_text, None),
     )
     owner = space.bytes_owner if stored else None
-    if owner is not None and not await _bytes.registered(owner, ref.sha256):
-        await _bytes.upload(owner, ref.sha256, data)
+    if owner is not None:
+        allowed = await publications.publishable_threads([source.thread_id, *page.threads])
+        if source.thread_id not in allowed:
+            raise DriveError("not_found", "No such thread")
+        if not allowed.issuperset(page.threads):
+            raise _borrowed_changed()
+        if not await _bytes.registered(owner, ref.sha256):
+            await _bytes.upload(owner, ref.sha256, data)
     root_id = rows[0]["root_entry_id"] if rows else None
     last = rows[-1] if rows else None
     # The page's title names a new entry; an update keeps its own unless sent one.

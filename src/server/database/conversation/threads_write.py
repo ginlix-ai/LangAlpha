@@ -781,6 +781,7 @@ async def update_thread_sharing(
                     UPDATE conversation_threads
                     SET {", ".join(sets)}
                     WHERE conversation_thread_id = %s
+                      AND {"TRUE" if not is_shared else _sql.shareable_thread("conversation_threads")}
                     RETURNING conversation_thread_id, workspace_id, share_token,
                               is_shared, share_permissions, shared_at,
                               current_status, msg_type, title, created_at, updated_at

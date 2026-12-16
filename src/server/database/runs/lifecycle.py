@@ -756,6 +756,22 @@ async def finalize_run(
                                 ELSE cancel_requested_at
                             END,
                             metadata = (COALESCE(metadata, '{}'::jsonb) || %s::jsonb
+                                -- Both recovery and the owner finalize here. Keep
+                                -- proof of delivery even if the optional transcript
+                                -- archive failed and the outbox is later purged.
+                                || COALESCE((
+                                    SELECT jsonb_build_object('steer_receipts', jsonb_agg(
+                                        encode(sha256(convert_to(o.payload->>'request_key', 'UTF8')), 'hex')
+                                    ))
+                                    FROM hook_outbox o
+                                    WHERE o.conversation_thread_id = conversation_responses.conversation_thread_id
+                                      AND o.hook_type = 'steer'
+                                      AND COALESCE(o.payload->>'target', 'thread') = 'thread'
+                                      AND o.payload->>'steered_run_id' = conversation_responses.conversation_response_id::text
+                                      AND o.payload->>'outcome' = 'delivered'
+                                      AND o.payload->>'request_key' IS NOT NULL
+                                    HAVING count(*) > 0
+                                ), '{}'::jsonb)
                                 || CASE
                                     WHEN cancel_requested_at IS NULL
                                         THEN '{}'::jsonb
@@ -1100,7 +1116,7 @@ async def get_run_brief(conn, run_id: str) -> Optional[Dict[str, Any]]:
         await cur.execute(
             """
             SELECT conversation_response_id, conversation_thread_id,
-                   request_key, status
+                   request_key, status, turn_index
             FROM conversation_responses
             WHERE conversation_response_id = %s
             """,

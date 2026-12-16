@@ -546,6 +546,15 @@ async def begin_run(
         recorded_as=recorded_as,
         is_byok=is_byok,
     )
+    # The response is replaced on regeneration. Tie the sender's receipt
+    # to the question so an edit on another device invalidates it too.
+    if request.request_key and not is_checkpoint_replay and retry_of is None:
+        from src.server.database.runs.steers import steer_receipt
+
+        query_metadata = {
+            **query_metadata,
+            "question_receipt": steer_receipt(f"{user_id}:{request.request_key}"),
+        }
     started: list = []
     start = spawn_protected(
         RunCoordinator.get_instance().start_run(
