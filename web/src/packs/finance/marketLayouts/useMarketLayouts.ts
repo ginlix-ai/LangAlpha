@@ -1,3 +1,4 @@
+import type { StudyEdit } from './PaneHeading';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { replaceEqualDeep, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigationType, useSearchParams } from 'react-router';
@@ -5,15 +6,9 @@ import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { storageUser, subscribeStorageUser, userLocalStorage, useStorageUser } from '@/lib/userStorage';
 import type { BarFeed } from '@/pages/MarketView/hooks/useQuoteSourceLines';
 import { chartHistory } from './queryKeys';
-import { validateMarketLayout, type Layout, type PriceStyle } from './model.mjs';
+import { openingWindows, panelIntervals, validateMarketLayout, type Layout, type PriceStyle } from './model.mjs';
 import { layoutHistory, listLayouts, removeLayout, saveLayout, staleLayout, type Entry } from './library';
-import pattern from './pattern.json';
-import trend from './trend.json';
-import breakout from './breakout.json';
-import pairs from './pairs.json';
-
-export const layoutKey = (layout: Layout) => layout.name.toLowerCase().replaceAll(' ', '-');
-const examples = [pattern, trend, breakout, pairs].map(validateMarketLayout);
+import { builtinLayout, changeBenchmark, examples, layoutKey } from './builtins';
 
 const importsKey = 'market-chart:layouts';
 type BrowserLayout = { id: string; layout: Layout; ordinal: number; index: number };
@@ -84,8 +79,8 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     try { validateMarketLayout(row.layout); return true; } catch { return false; }
   }), [library.data]);
   const entry = entries.find(row => row.id === key || (key && row.preview_ids?.includes(key)));
-  const original = entry?.layout ?? examples.find(item => layoutKey(item) === key)
-    ?? importedLayout(local.items, key);
+  const builtin = entry ? undefined : builtinLayout(key);
+  const original = builtin ?? entry?.layout ?? importedLayout(local.items, key);
   // React Query can replace every object when the list order changes.
   const owner = JSON.stringify([user, key]);
   const version = entry?.revision === 0 ? entry.updated_at : entry?.revision;
@@ -112,6 +107,21 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     ...layout, panes: layout.panes.map((pane, i) =>
       i === index && (pane.study === 'price' || pane.study === 'breakout') ? { ...pane, ...style } : pane),
   })), [edit]);
+  // Built-ins use one benchmark throughout, including the pinned price
+  // chart in Trend vs market. User-authored panes can be independent.
+  const sharedBenchmark = !!builtin;
+  const changeStudy = useCallback((index: number, change: StudyEdit) => edit(layout => {
+    if ('openingMinutes' in change) return { ...layout, ...change };
+    const previous = layout.panes[index].benchmark;
+    if ('benchmark' in change && sharedBenchmark && previous) return changeBenchmark(layout, previous, change.benchmark);
+    const panes = layout.panes.map((pane, i) => {
+      if ('period' in change) {
+        return i === index && pane.period != null ? { ...pane, period: change.period } : pane;
+      }
+      return i === index && pane.benchmark ? { ...pane, benchmark: change.benchmark } : pane;
+    });
+    return { ...layout, panes };
+  }), [edit, sharedBenchmark]);
   const changePaneTimeframe = useCallback((index: number, timeframe?: Layout['timeframe']) => edit(layout => {
     const panes = layout.panes.map((pane, i) => {
       if (i !== index) return pane;
@@ -123,7 +133,12 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
     return { ...layout, panes };
   }), [edit]);
   const changeTimeframe = useCallback((timeframe: NonNullable<Layout['timeframe']>) => edit(layout => {
+    if (!panelIntervals(layout.panels).includes(timeframe)) return layout;
     const next: Layout = { ...layout, timeframe };
+    if (layout.panels?.includes('opening-range')) {
+      const windows = openingWindows(timeframe);
+      if (!windows.includes(layout.openingMinutes ?? 15)) next.openingMinutes = windows[0];
+    }
     if (!original?.timeframe && timeframe === '1day') delete next.timeframe;
     return next;
   }), [edit, original]);
@@ -141,7 +156,7 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
   // Chat publishes outside this tab. A link can point to a preview the
   // agent just revised in place, even when the address did not change.
   useLayoutEffect(() => {
-    if (opened && key && !examples.some(item => layoutKey(item) === key)) {
+    if (opened && key && !builtinLayout(key)) {
       // Refetch supersedes a cached result. An in-flight first load has no
       // result yet, so cancel it explicitly when another link arrives.
       const queryKey = chartHistory.layouts(user);
@@ -247,8 +262,8 @@ export function useLayoutLibrary(key: string | null, onSelect: (id?: string) => 
   }, [local, user, select]);
 
   return useMemo(() => ({
-    barFeeds, setBarFeeds, user, keyId: key, saving, conflict, original, changeStyle, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, examples, local: local.items, entries,
+    barFeeds, setBarFeeds, user, keyId: key, saving, conflict, original, changeStyle, changeStudy, sharedBenchmark, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, builtin, examples, local: local.items, entries,
     loading: library.isFetching, failed: library.isError, select, update, remove, refresh, forgetLocal,
-  }), [barFeeds, user, key, saving, conflict, original, changeStyle, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
+  }), [barFeeds, user, key, saving, conflict, original, changeStyle, changeStudy, sharedBenchmark, changePaneTimeframe, changeTimeframe, resetStyle, layout, entry, builtin, local, entries, library.isFetching, library.isError, select, update, remove, refresh, forgetLocal]);
 }
 export type Library = ReturnType<typeof useMarketLayouts>;

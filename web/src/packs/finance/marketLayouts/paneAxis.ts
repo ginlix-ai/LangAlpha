@@ -6,35 +6,35 @@ import type { PaneReplay } from './resolveLayout';
 import { logicalRangeForTimes } from '@/pages/MarketView/utils/chartView';
 import { dailyIndex, layoutFrame, monthWindow, selectionFrame } from './layoutFrame';
 import { day, isCandlePane } from './paneSeries';
-import type { Selection } from './HistoryPanel';
+import type { SelectedPeriod } from './panelHistory';
 import type { usePaneBars } from './useLayoutBars';
 import type { Viewport } from './useLayoutNavigation';
 
 type Group = ReturnType<typeof usePaneBars>[number];
 const ranges = [[21, 1], [63, 3], [126, 6]] as const;
 
-export function paneAxis(group: Group, plotWidth: number, range: number | null, selection: Selection | null) {
-  const { history, timeframe, panelBars } = group;
+export function paneAxis(group: Group, plotWidth: number, range: number | null, period: SelectedPeriod | undefined, fill = false) {
+  const { history, timeframe } = group;
   const intraday = timeframe !== '1day';
   const profiles = group.panes.some(pane => pane.candle === 'volume-profile');
   const hasCandles = group.panes.some(isCandlePane);
   const dates = history?.dates;
   const available = dates?.length ?? 0;
+  const { selection, start: first = -1, end: last = -1 } = period ?? {};
+  // The plotted axis can include extra bars from another instrument.
   const start = selection ? dates?.indexOf(selection.from) ?? -1 : -1;
   const stop = selection ? dates?.indexOf(selection.to) ?? -1 : -1;
-  const first = selection ? panelBars?.findIndex(b => b.time === selection.from) ?? -1 : -1;
-  const last = selection ? panelBars?.findIndex(b => b.time === selection.to) ?? -1 : -1;
   const historical = start >= 0 && stop >= start && first >= 0 && last >= first;
   const rule = historical && selection ? group.onSelect?.[selection.panel] : undefined;
-  const frame = rule && panelBars && dates &&
-    selectionFrame(rule, first, last, panelBars, dates, plotWidth, profiles);
+  const frame = rule && period && dates &&
+    selectionFrame(rule, first, last, period.bars, dates, plotWidth, profiles);
   const end = frame ? frame.to + 1 : historical ? stop + 1 : available;
   const presets = intraday
     ? [50, 100, 200].map(id => ({ id, label: String(id), count: Math.min(id, available), limited: available < id }))
     : ranges.map(([id, months]) => ({ id, label: months + 'M', ...monthWindow(dates ?? [], months) }));
   const choice = presets.find(p => p.id === range);
   const { count, right } = historical || (!choice && hasCandles)
-    ? layoutFrame(plotWidth, historical ? end - start : group.sessions, end, historical, profiles, timeframe)
+    ? layoutFrame(plotWidth, historical ? end - start : group.sessions, end, historical, profiles, timeframe, fill)
     : { count: choice?.count ?? Math.min(group.sessions, available), right: hasCandles ? 2 : 0 };
   const preset = frame ? { from: frame.from, to: frame.to + 1 } : { from: end - count, to: end - 1 + right };
   return { ...group, intraday, hasCandles, historical, rule, end, available, presets, choice, preset,

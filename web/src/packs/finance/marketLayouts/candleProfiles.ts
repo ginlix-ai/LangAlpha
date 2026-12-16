@@ -7,17 +7,7 @@ export const MIN_PROFILE_SPACING = 13;
 
 export function candleProfile(parts: readonly PriceBar[]) {
   if (parts.length < 2) return null;
-  const p = visibleProfile(parts, 40);
-  if (!p) return null;
-  // Grow a contiguous value area from the busiest price toward the
-  // heavier adjacent band. Include the whole band that crosses 70%.
-  const { peak, rows } = p;
-  let first = peak, last = peak, sum = rows[peak];
-  const target = rows.reduce((a, b) => a + b, 0) * 0.7;
-  while (sum < target && (first > 0 || last < rows.length - 1)) {
-    sum += (rows[first - 1] ?? -1) >= (rows[last + 1] ?? -1) ? rows[--first] : rows[++last];
-  }
-  return { ...p, first, last };
+  return visibleProfile(parts, 40);
 }
 
 export type CandleProfiles = Map<number, NonNullable<ReturnType<typeof candleProfile>>>;
@@ -26,7 +16,7 @@ export type CandleProfiles = Map<number, NonNullable<ReturnType<typeof candlePro
 // after-hours trades, and the legacy feed carries no historical session end.
 // The day after Thanksgiving, July 3 and Christmas Eve end at 13:00 when
 // traded. XNYS also records two exceptional Fridays in the early 2000s.
-function shortSession(time: number) {
+export function shortSession(time: number) {
   const date = new Date(time * 1000);
   const month = date.getUTCMonth() + 1, day = date.getUTCDate();
   if (month === 11) return date.getUTCDay() === 5 && day >= 23 && day <= 29;

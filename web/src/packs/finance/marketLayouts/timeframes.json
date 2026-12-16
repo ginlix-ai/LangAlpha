@@ -1,0 +1,32 @@
+{
+  "name": "Three timeframes",
+  "arrangement": "stack",
+  "sessions": 63,
+  "timeframe": "15min",
+  "panes": [
+    {
+      "study": "price",
+      "symbol": "$symbol",
+      "timeframe": "1day",
+      "ma": [
+        20,
+        50
+      ]
+    },
+    {
+      "study": "price",
+      "symbol": "$symbol",
+      "timeframe": "1hour",
+      "ma": [
+        20
+      ]
+    },
+    {
+      "study": "price",
+      "symbol": "$symbol",
+      "volumeOverlays": [
+        "session"
+      ]
+    }
+  ]
+}

@@ -48,7 +48,7 @@ def snapshot(
     if view == "user" and user:
         window = user.layout or {"windows": [user.window], "linked": True}
     if select is not None and not re.fullmatch(
-        r"(monthly-returns:[0-9]{4}-(0[1-9]|1[0-2])|(similar-periods|custom-[a-z0-9-]{1,32}):[1-9][0-9]{0,2})",
+        r"(monthly-returns:[0-9]{4}-(0[1-9]|1[0-2])|(similar-periods|big-moves|drawdowns|squeezes|opening-range|custom-[a-z0-9-]{1,32}):[1-9][0-9]{0,2})",
         select,
     ):
         raise ValueError(

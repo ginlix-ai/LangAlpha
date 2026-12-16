@@ -6,11 +6,12 @@ import { useNow } from '@/hooks/useNow';
 import { INTERVALS, INTERVAL_LABEL } from '@/lib/bars';
 import { normalizeTimeframe, type Timeframe } from '@/lib/bars/chartId';
 import { barFeedDetail } from '@/pages/MarketView/hooks/useQuoteSourceLines';
-import type { Pane } from './model.mjs';
+import { panelIntervals, type Pane, type Panel } from './model.mjs';
 import type { Axis } from './paneAxis';
 
-export function PaneInterval({ pane, symbols, index, shared, status, locked, onChange }: {
+export function PaneInterval({ pane, symbols, index, shared, status, locked, panels, onShared, onChange }: {
   pane: Pane; symbols: string[]; index: number; shared: Timeframe; status: Axis['status']; locked: boolean;
+  panels?: Panel[]; onShared?: (timeframe: Timeframe) => void;
   onChange?: (index: number, timeframe?: Timeframe) => void;
 }) {
   const { t } = useTranslation();
@@ -22,7 +23,10 @@ export function PaneInterval({ pane, symbols, index, shared, status, locked, onC
     const { tone, line } = barFeedDetail(t, { symbol: ticker, interval, ...status[ticker] }, locale, now);
     return { ticker, tone, line: ticker + ' · ' + line };
   });
-  const selected = pane.timeframe ?? 'shared';
+  const selected = locked ? shared : pane.timeframe ?? 'shared';
+  const allowed = panelIntervals(panels);
+  const choices = locked ? INTERVALS.filter(i => allowed.includes(normalizeTimeframe(i.key))) :
+    [{ key: 'shared', label: t('marketView:layouts.followInterval', { interval: INTERVAL_LABEL[shared] }) }, ...INTERVALS];
   const title = rows.map(r => r.line).join('\n');
   const label = t('marketView:layouts.paneInterval', { number: index + 1, interval });
   return (
@@ -39,11 +43,14 @@ export function PaneInterval({ pane, symbols, index, shared, status, locked, onC
           </div>)}
         </div>
         <DropdownMenuSeparator />
-        {locked ? <div className="px-2 py-1 text-xs">{t('marketView:layouts.panelInterval')}</div> :
-          <DropdownMenuRadioGroup value={selected}
-            onValueChange={value => { if (value !== selected) onChange(index, value === 'shared' ? undefined : normalizeTimeframe(value)); }}>
-            {[{ key: 'shared', label: t('marketView:layouts.followInterval', { interval: INTERVAL_LABEL[shared] }) }, ...INTERVALS]
-              .map(({ key, label }) => (
+        {locked && <div className="px-2 py-1 text-xs">{t(allowed.length === 1 ? 'marketView:layouts.dailyOnly' : 'marketView:layouts.panelInterval')}</div>}
+        {(!locked || (onShared && allowed.length > 1)) &&
+          <DropdownMenuRadioGroup value={selected} onValueChange={value => {
+            if (value === selected) return;
+            if (locked) onShared?.(normalizeTimeframe(value));
+            else onChange(index, value === 'shared' ? undefined : normalizeTimeframe(value));
+          }}>
+            {choices.map(({ key, label }) => (
                 <DropdownMenuRadioItem key={key} value={key} className="justify-between pointer-coarse:min-h-11">
                   {label}{selected === key && <Check size={14} aria-hidden />}
                 </DropdownMenuRadioItem>

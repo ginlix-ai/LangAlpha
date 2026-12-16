@@ -37,11 +37,18 @@ def test_layout_inherits_timeframes_and_keeps_calendar_panels_daily():
     assert layouts.Layout.model_validate(mixed).model_dump(exclude_none=True) == mixed
     with pytest.raises(ValidationError):
         layouts.Layout.model_validate({**mixed, "panes": [hourly], "panels": ["monthly-returns"]})
+    for panel in ["big-moves", "drawdowns", "squeezes", "opening-range"]:
+        layouts.Layout.model_validate({**intraday, "panels": [panel]})
     for override in [
         {"timeframe": "2min"},
         {"panes": [{**hourly, "timeframe": "2min"}]},
         {"panels": ["monthly-returns"]},
         {"panels": ["similar-periods"]},
+        {"panels": ["opening-range", "squeezes"]},
+        {"panels": ["opening-range"], "timeframe": "1hour"},
+        {"panels": ["opening-range"], "timeframe": "30min", "openingMinutes": 15},
+        {"openingMinutes": 30},
+        {"timeframe": "5min", "panels": ["opening-range"], "openingMinutes": 7},
     ]:
         with pytest.raises(ValidationError):
             layouts.Layout.model_validate({**intraday, **override})

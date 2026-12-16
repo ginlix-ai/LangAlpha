@@ -1,0 +1,7 @@
+{
+  "name": "Volume map",
+  "arrangement": "stack",
+  "timeframe": "5min",
+  "sessions": 156,
+  "panes": [{ "study": "price", "symbol": "$symbol", "volumeOverlays": ["session", "profile"], "profileRange": "visible" }]
+}

@@ -1,6 +1,14 @@
 export const candleTypes = ['standard', 'hollow', 'heikin-ashi', 'ohlc', 'volume-profile'];
 export const volumeTypes = ['session', 'profile', 'bubbles'];
 const timeframes = ['1min', '5min', '15min', '30min', '1hour', '4hour', '1day'];
+const openingFrames = ['1min', '5min', '15min', '30min'];
+export function panelIntervals(panels = []) {
+  if (panels.some(p => p === 'monthly-returns' || p === 'similar-periods')) return ['1day'];
+  return panels.includes('opening-range') ? openingFrames : timeframes;
+}
+export function openingWindows(timeframe) {
+  return [5, 15, 30, 60].filter(minutes => minutes % parseInt(timeframe, 10) === 0);
+}
 const studies = ['price', 'breakout', 'index', 'strength', 'volume', 'drawdown', 'correlation', 'volatility', 'rsi'];
 function check(ok, message) {
   if (!ok) throw Error(message);
@@ -12,8 +20,9 @@ function fields(value, allowed) {
   check(extra === undefined, 'Unknown field: ' + extra);
 }
 
+export const isLayoutTicker = value => typeof value === 'string' && /^[A-Z0-9^][A-Z0-9.^=_:-]{0,39}$/.test(value);
+
 function checkLayout(layout) {
-  const ticker = value => typeof value === 'string' && /^[A-Z0-9^][A-Z0-9.^=_:-]{0,39}$/.test(value);
   fields(layout, ['name', 'arrangement', 'sessions', 'timeframe', 'panes', 'description']);
   if ('description' in layout) check(typeof layout.description === 'string' &&
     [...layout.description].length <= 160 && !/\p{Cc}/u.test(layout.description), 'Use a one-line description of up to 160 characters.');
@@ -31,8 +40,10 @@ function checkLayout(layout) {
   check(Array.isArray(layout.panes) && layout.panes.length > 0 && layout.panes.length <= 4, 'Use 1–4 panes.');
   layout.panes.forEach((pane, i) => {
     const prefix = 'Pane ' + (i + 1) + ': ';
-    fields(pane, ['study', 'symbol', 'period', 'benchmark', 'ma', 'candle', 'volumeOverlays', 'draw', 'timeframe']);
+    fields(pane, ['study', 'symbol', 'period', 'benchmark', 'ma', 'candle', 'volumeOverlays', 'draw', 'timeframe', 'profileRange']);
     if ('timeframe' in pane) check(timeframes.includes(pane.timeframe), prefix + 'choose a supported chart timeframe.');
+    if ('profileRange' in pane) check(['price', 'breakout'].includes(pane.study) &&
+      ['visible', 'previous'].includes(pane.profileRange), prefix + 'Choose visible or previous volume profile.');
     if ('draw' in pane || 'candle' in pane || 'volumeOverlays' in pane) {
       check(['price', 'breakout'].includes(pane.study), prefix + 'Candle types, drawings and volume overlays require a price or breakout pane.');
       if ('draw' in pane) check(typeof pane.draw === 'string' && [...pane.draw].length > 0 && [...pane.draw].length <= 16000,
@@ -51,7 +62,7 @@ function checkLayout(layout) {
       prefix + 'unsupported study.',
     );
     check(
-      pane.symbol === '$symbol' || ticker(pane.symbol),
+      pane.symbol === '$symbol' || isLayoutTicker(pane.symbol),
       prefix + 'choose $symbol or a supported ticker.',
     );
     if (needsPeriod(pane.study)) {
@@ -61,7 +72,7 @@ function checkLayout(layout) {
       );
     } else check(pane.period === undefined, prefix + 'remove unused period.');
     if (needsBenchmark(pane.study)) {
-      check(ticker(pane.benchmark), prefix + 'choose a benchmark ticker.');
+      check(isLayoutTicker(pane.benchmark), prefix + 'choose a benchmark ticker.');
     } else check(pane.benchmark === undefined, prefix + 'remove unused benchmark.');
   });
   return layout;
@@ -70,7 +81,7 @@ function checkLayout(layout) {
 // The host owns frame documents, including the one that displays worker output.
 export function validateMarketLayout(value) {
   if (!value || !Object.hasOwn(value, 'panels')) return checkLayout(value);
-  const { panels, onSelect, ...base } = value;
+  const { panels, onSelect, openingMinutes, ...base } = value;
   const layout = checkLayout(base);
   check(
     layout.panes.some(p => ['price', 'breakout'].includes(p.study) && p.symbol === '$symbol' && !p.timeframe),
@@ -78,8 +89,14 @@ export function validateMarketLayout(value) {
   );
   check(Array.isArray(panels) && panels.length >= 1 && panels.length <= 2, 'Choose one or two panels.');
   const ids = panels.map(panel => {
-    if (panel === 'similar-periods' || panel === 'monthly-returns') {
-      check(!layout.timeframe || layout.timeframe === '1day', 'Monthly returns and similar periods require daily bars.');
+    if (panel === 'opening-range') {
+      check(openingFrames.includes(layout.timeframe) && openingWindows(layout.timeframe).includes(openingMinutes ?? 15),
+        'Opening range needs 1, 5, 15 or 30 minute bars that divide the opening window evenly.');
+      return panel;
+    }
+    if (['big-moves', 'drawdowns', 'squeezes'].includes(panel)) return panel;
+    if (['similar-periods', 'monthly-returns'].includes(panel)) {
+      check(!layout.timeframe || layout.timeframe === '1day', 'Similar periods and monthly returns require daily bars.');
       return panel;
     }
     fields(panel, ['id', 'title', 'render']);
@@ -89,6 +106,9 @@ export function validateMarketLayout(value) {
       'Use a custom- ID, a title of 1–64 characters and a render function body of 1–32000 characters.');
     return panel.id;
   });
+  check(!ids.includes('opening-range') || !ids.includes('squeezes'), 'Choose just one price overlay panel.');
+  if ('openingMinutes' in value) check(ids.includes('opening-range') && [5, 15, 30, 60].includes(openingMinutes),
+    'Choose an opening range of 5, 15, 30 or 60 minutes.');
   check(new Set(ids).size === ids.length, 'Give each panel a different ID.');
   if (onSelect !== undefined) {
     fields(onSelect, ids);

@@ -3,6 +3,7 @@ import { useMemo, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMarketDataWSContext } from '@/pages/MarketView/contexts/MarketDataWSContext';
 import { MarketLayout, LayoutToolbar } from './MarketLayout';
+import { avoidSelfComparison } from './builtins';
 import { LayoutPreview } from './LayoutPicker';
 import type { Library } from './useMarketLayouts';
 
@@ -13,7 +14,10 @@ type Props = Pick<ComponentProps<typeof MarketLayout>, 'symbol' | 'captureRef' |
 export function LayoutSurface({ library, ...props }: Props & { library: Library }) {
   const { t } = useTranslation();
   const feed = useMarketDataWSContext();
-  const { user, entry, keyId, layout } = library;
+  const { user, entry, keyId, layout: authored, builtin } = library;
+  // A temporary ticker collision must never change the editor or a saved copy.
+  const layout = useMemo(() => builtin && authored ? avoidSelfComparison(authored, props.symbol) : authored,
+    [authored, builtin, props.symbol]);
   // The turn addresses this open chart even when a new revision remounts its panes.
   const view = useMemo(() => ({ id: randomUUID(), user, keyId, symbol: props.symbol }), [user, keyId, props.symbol]);
   if (!layout) return (
@@ -32,6 +36,7 @@ export function LayoutSurface({ library, ...props }: Props & { library: Library 
   return <MarketLayout {...props} key={JSON.stringify([view.user, view.keyId, view.symbol])}
     viewId={view.id} identity={identity} entry={entry} layout={layout} feed={feed} onStyle={library.saving ? undefined : library.changeStyle}
     onFeeds={library.setBarFeeds}
+    onStudy={library.saving ? undefined : library.changeStudy} sharedBenchmark={library.sharedBenchmark}
     onPaneTimeframe={library.saving ? undefined : library.changePaneTimeframe}
     onTimeframe={library.saving ? undefined : library.changeTimeframe}
     preview={<LayoutPreview key={`preview:${identity}`} library={library} />} />;

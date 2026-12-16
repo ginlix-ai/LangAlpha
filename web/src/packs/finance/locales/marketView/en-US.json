@@ -28,6 +28,63 @@
     "actual": "Heikin-Ashi · actual OHLC"
   },
   "historyPanels": {
+    "intraday": {
+      "moves": "Largest moves",
+      "movesHint": "Ranked by absolute change from the previous bar’s close. Volume is relative to the previous 20 bars.",
+      "recentSessions": "Last {{count}} bars",
+      "date": "Time",
+      "move": "Bar move",
+      "volume": "Vol vs 20 bars",
+      "following": "Next 5 bars",
+      "session": "bar",
+      "sessions": "bars",
+      "noMoves": "No price changes in this history.",
+      "release": "Release time",
+      "length": "Bars tight",
+      "five": "+5 bars",
+      "ten": "+10 bars",
+      "twenty": "+20 bars"
+    },
+    "events": {
+      "moves": "Largest daily moves",
+      "movesHint": "Ranked by absolute change from the previous close. Volume is relative to the prior 20 sessions. Select a row to replay the move.",
+      "drawdowns": "Drawdown history",
+      "drawdownsHint": "From a closing high to the lowest close, then back to the high. The current drawdown appears first, followed by the deepest past declines.",
+      "recentSessions": "Last {{count}} sessions",
+      "since": "Since {{date}}",
+      "date": "Date",
+      "move": "Daily move",
+      "volume": "Volume vs 20D",
+      "following": "Next 5 sessions",
+      "peak": "Peak",
+      "trough": "Trough",
+      "depth": "Depth",
+      "decline": "Decline",
+      "recovery": "Recovery",
+      "ongoing": "Ongoing",
+      "session": "session",
+      "sessions": "sessions",
+      "noDrawdown": "No declines from a closing high in this history.",
+      "noMoves": "No daily changes in this history.",
+      "opening": "Opening sessions",
+      "partial": "Partial session",
+      "openingHint": "Blue marks the opening range. Orange shows regular-session VWAP. Dashes mark the prior high, low and close. RVOL compares opening volume with the same window over up to 20 prior sessions. Change is from the open. * marks an ongoing or incomplete session.",
+      "openingKey": "Range · VWAP",
+      "squeezes": "Squeeze releases",
+      "squeezesHint": "A release occurs when the 20-bar Bollinger bands (2 standard deviations) first leave the Keltner channel (1.5 average true ranges). Returns are measured from the release close. The latest bar can still change.",
+      "squeezeKey": "Blue squeeze · Orange release",
+      "high": "High",
+      "low": "Low",
+      "rvol": "RVOL",
+      "sessionMove": "From open",
+      "release": "Release",
+      "length": "Days tight",
+      "five": "+5D",
+      "ten": "+10D",
+      "twenty": "+20D",
+      "noOpen": "No complete opening windows available",
+      "noRelease": "No releases in this history"
+    },
     "similar": "Similar periods",
     "monthly": "Monthly returns",
     "latest": "Latest",
@@ -58,6 +115,7 @@
     "unsavedStyle": "Unsaved chart changes",
     "resetStyle": "Reset",
     "sync": "Sync",
+    "resizePanes": "Resize row {{number}}. Drag or use the up and down arrows. Double-click or press Enter to reset all heights.",
     "paneInterval": "Pane {{number}} interval, {{interval}}",
     "followInterval": "Follow layout ({{interval}})",
     "panelInterval": "This chart follows the layout interval for history selections.",
@@ -92,6 +150,12 @@
     "description": "Description",
     "sessions": "Default trading days",
     "benchmark": "Benchmark",
+    "layoutBenchmark": "Layout benchmark",
+    "paneBenchmark": "Pane benchmark",
+    "changeBenchmark": "Change benchmark, {{ticker}}",
+    "invalidTicker": "Choose a supported ticker.",
+    "studyPeriod": "{{study}} period (bars)",
+    "apply": "Apply",
     "period": "Period",
     "restore": "Load revision {{revision}}",
     "copy": "Save as copy",
@@ -110,7 +174,49 @@
     "preview": "Private preview",
     "personal": "My layouts",
     "browser": "On this browser",
-    "examples": "Examples",
+    "builtins": {
+      "pattern-explorer": {
+        "name": "Pattern explorer",
+        "description": "Explore similar moves and monthly returns"
+      },
+      "big-moves": {
+        "name": "Big moves",
+        "description": "Replay sharp moves and the next five bars"
+      },
+      "three-timeframes": {
+        "name": "Three timeframes",
+        "description": "See daily, hourly and 15-minute trends"
+      },
+      "breakout-radar": {
+        "name": "Breakout radar",
+        "description": "Check volume and strength at a breakout"
+      },
+      "peer-divergence": {
+        "name": "Peer divergence",
+        "description": "Compare returns and correlation with a peer"
+      },
+      "drawdown-replay": {
+        "name": "Drawdown replay",
+        "description": "Trace declines from peak to recovery"
+      },
+      "trend-vs-market": {
+        "name": "Trend vs market",
+        "description": "Compare two price charts"
+      },
+      "volume-map": {
+        "name": "Volume map",
+        "description": "Find the estimated 70% value area"
+      },
+      "opening-range": {
+        "name": "Opening range",
+        "description": "Compare the open, VWAP and relative volume"
+      },
+      "squeeze-replay": {
+        "name": "Squeeze replay",
+        "description": "Replay volatility releases and forward returns"
+      }
+    },
+    "examples": "Built-in layouts",
     "retryLibrary": "Retry loading my layouts",
     "tooLarge": "Choose a JSON file under 512 KB.",
     "accept": "Apply update",
@@ -128,7 +234,15 @@
     "latestQuote": "Latest quote",
     "ma": "Moving averages (comma separated)",
     "limited": "Only {{count}} bars available",
-    "since": "From {{date}}"
+    "since": "From {{date}}",
+    "squeezeLegend": "Bollinger bands · Momentum",
+    "openingLabel": "Range",
+    "openingWindow": "Opening window",
+    "valueArea": "70% value area",
+    "volumeHint": "Estimated from each bar’s price range. POC marks peak volume. VAH and VAL bound the value area.",
+    "visible": "Visible range",
+    "previous": "Prior session",
+    "profileWindow": "Volume profile range"
   },
   "pageHeading": "{{symbol}} market view",
   "companyOverview": "Company Overview",

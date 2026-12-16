@@ -1,3 +1,5 @@
+import { paintStudy } from './rangePaint';
+import type { RangeStudy, sessions } from './rangeStudies';
 import { drawShapes, type Drawing } from './drawings';
 import type { IChartApiBase, IPrimitivePaneView, Time, UTCTimestamp } from 'lightweight-charts';
 import { candleStyle, type ChartThemeColors } from '@/pages/MarketView/utils/chartConstants';
@@ -9,7 +11,10 @@ import type { CandleProfiles } from './candleProfiles';
 export function displayStyle(style: Pane, interval: string): Pane;
 export function displayStyle(style: PriceStyle, interval: string): PriceStyle;
 export function displayStyle(style: PriceStyle, interval: string): PriceStyle {
-  return interval === '1min' && style.candle === 'volume-profile' ? { ...style, candle: 'standard' } : style;
+  if (interval === '1day' && style.profileRange === 'previous') return { ...style, profileRange: 'visible' };
+  const resolved = interval === '1min' && style.candle === 'volume-profile' ? { ...style, candle: 'standard' as const } : style;
+  return interval !== '1day' && !style.profileRange && style.volumeOverlays?.includes('profile')
+    ? { ...resolved, profileRange: 'visible' } : resolved;
 }
 
 export interface PriceBar {
@@ -58,7 +63,14 @@ export function visibleProfile(bars: readonly PriceBar[], bins = 36) {
     }
   }
   const peak = rows.indexOf(Math.max(...rows));
-  return { rows, low, step, peak, price: low + (peak + 0.5) * step };
+  // Grow a contiguous value area from the busiest price toward the
+  // heavier adjacent band. Include the whole band that crosses 70%.
+  let first = peak, last = peak, sum = rows[peak];
+  const target = rows.reduce((a, b) => a + b, 0) * 0.7;
+  while (sum < target && (first > 0 || last < rows.length - 1)) {
+    sum += (rows[first - 1] ?? -1) >= (rows[last + 1] ?? -1) ? rows[--first] : rows[++last];
+  }
+  return { rows, low, step, peak, first, last, price: low + (peak + 0.5) * step };
 }
 
 export function heikinAshi(bars: readonly PriceBar[], from = 0, to = bars.length) {
@@ -107,6 +119,8 @@ export class PriceDisplay {
     colors: ChartThemeColors;
     opacity?: (time: number) => number;
     drawing?: Drawing;
+    study?: RangeStudy;
+    sessions?: ReturnType<typeof sessions>;
   };
 
   attached(host: Attached) { this.host = host; }
@@ -116,24 +130,44 @@ export class PriceDisplay {
     this.host?.requestUpdate();
   }
 
+  private prior(bars: readonly PriceBar[], to: number) {
+    const days = this.options?.sessions;
+    if (!days) return;
+    const day = days.findLast(d => d.next <= to - 1);
+    return day ? day.indices.map(i => bars[i]) : [];
+  }
+
   // After a gap the first smoothed open can sit outside the raw range.
   // Every subsequent open lies between it and a visible price.
   autoscaleInfo() {
-    if (this.options?.style.candle !== 'heikin-ashi') return null;
+    if (!this.options || (!this.options.sessions && !this.options.study && this.options.style.candle !== 'heikin-ashi')) return null;
     const range = this.host?.chart.timeScale().getVisibleRange();
     if (!range) return null;
     const bars = this.options.bars();
     const start = lowerBound(bars, Number(range.from));
     if (start >= bars.length || bars[start].time > Number(range.to)) return null;
-    const [first] = heikinAshi(bars, start, start + 1);
-    return { priceRange: { minValue: first.low, maxValue: first.high } };
+    const end = lowerBound(bars, Number(range.to) + 1);
+    const levels: number[] = [];
+    if (this.options.style.candle === 'heikin-ashi') {
+      const [first] = heikinAshi(bars, start, start + 1);
+      levels.push(first.low, first.high);
+    }
+    for (const b of this.prior(bars, end) ?? []) levels.push(b.low, b.high);
+    const study = this.options.study;
+    if (study) for (let i = start; i < end; i++) {
+      const p = study.points.get(bars[i].time);
+      if (p?.low != null && p.high != null) levels.push(p.low, p.high);
+      if (p && 'vwap' in p && p.vwap != null) levels.push(p.vwap);
+      if (p && 'previous' in p && p.previous) levels.push(p.previous.low, p.previous.high, p.previous.close);
+    }
+    return levels.length ? { priceRange: { minValue: Math.min(...levels), maxValue: Math.max(...levels) } } : null;
   }
 
   paneViews(): IPrimitivePaneView[] {
     const opt = this.options;
     if (!opt) return [];
     const views: IPrimitivePaneView[] = [];
-    if ((opt.style.candle && opt.style.candle !== 'standard') || opt.style.volumeOverlays?.some(t => t !== 'session')) {
+    if (opt.study || (opt.style.candle && opt.style.candle !== 'standard') || opt.style.volumeOverlays?.some(t => t !== 'session')) {
       views.push({ zOrder: () => 'bottom', renderer: () => ({
         draw: target => target.useMediaCoordinateSpace(({ context, mediaSize }) => {
           this.paint(context, mediaSize.width, mediaSize.height);
@@ -167,8 +201,11 @@ export class PriceDisplay {
     const y = (price: number) => series.priceToCoordinate(price) ?? NaN;
     const overlays = style.volumeOverlays ?? [];
     ctx.save();
+    if (this.options.study) paintStudy(ctx, this.options.study, raw,
+      time => ts.timeToCoordinate(time as UTCTimestamp) ?? NaN, y, ts.options().barSpacing,
+      overlays.includes('session') ? height * 0.8 : height, colors);
     if (overlays.includes('profile')) {
-      const p = visibleProfile(raw, Math.max(12, Math.min(48, Math.floor(height / 9))));
+      const p = visibleProfile(this.prior(bars, to) ?? raw, style.profileRange ? 48 : Math.max(12, Math.min(48, Math.floor(height / 9))));
       if (p) {
         const maxWidth = Math.min(185, width * 0.23);
         for (const [i, amount] of p.rows.entries()) {
@@ -176,13 +213,37 @@ export class PriceDisplay {
           const w = maxWidth * amount / p.rows[p.peak];
           ctx.fillStyle = i === p.peak ? colors.rsiLine : colors.profileBand;
           ctx.globalAlpha = i === p.peak ? 0.68 : 0.28;
+          if (style.profileRange && i !== p.peak) ctx.globalAlpha = i >= p.first && i <= p.last ? 0.55 : 0.18;
           ctx.fillRect(width - w, b, w, Math.max(p.step ? 1 : 3, a - b - 1));
         }
         const center = y(p.price);
+        if (style.profileRange && p.step) {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = ctx.strokeStyle = colors.profileBand;
+          ctx.font = 'bold 11px ui-monospace, monospace';
+          ctx.setLineDash([4, 4]);
+          for (const edge of [p.first, p.last + 1]) {
+            const price = p.low + edge * p.step;
+            const level = y(price);
+            ctx.beginPath();
+            ctx.moveTo(0, level);
+            ctx.lineTo(width, level);
+            ctx.stroke();
+            if (Math.abs(level - center) > 18) {
+              const label = (edge === p.first ? 'VAL ' : 'VAH ') + Number(price.toPrecision(5));
+              ctx.fillStyle = colors.bg;
+              ctx.fillRect(width - 88, level - 8, 88, 16);
+              ctx.fillStyle = colors.profileBand;
+              ctx.fillText(label, width - 84, level + 4);
+            }
+          }
+          ctx.restore();
+        }
         ctx.globalAlpha = 0.82;
         ctx.fillStyle = colors.rsiLine;
         ctx.fillRect(0, center, width, 1);
-        ctx.font = '10px ui-monospace, monospace';
+        ctx.font = style.profileRange ? 'bold 11px ui-monospace, monospace' : '10px ui-monospace, monospace';
         const text = 'POC ≈ ' + Number(p.price.toPrecision(5));
         const size = ctx.measureText(text).width + 8;
         ctx.fillStyle = colors.bg;

@@ -28,6 +28,63 @@
     "actual": "平均 K 线 · 实际开高低收"
   },
   "historyPanels": {
+    "intraday": {
+      "moves": "涨跌幅排行",
+      "movesHint": "按相对上一根 K 线收盘价的涨跌幅绝对值排序。量比以此前 20 根 K 线为基准。",
+      "recentSessions": "近 {{count}} 根 K 线",
+      "date": "时间",
+      "move": "涨跌幅",
+      "volume": "量比 (20 根)",
+      "following": "随后 5 根",
+      "session": "根",
+      "sessions": "根",
+      "noMoves": "这段历史中没有涨跌。",
+      "release": "释放时间",
+      "length": "收缩根数",
+      "five": "+5 根",
+      "ten": "+10 根",
+      "twenty": "+20 根"
+    },
+    "events": {
+      "moves": "单日涨跌幅排行",
+      "movesHint": "按相对前收盘价的涨跌幅绝对值排序。量比以此前 20 个交易日为基准。选择一行回看走势。",
+      "drawdowns": "历史回撤",
+      "drawdownsHint": "从收盘高点跌至谷底，再回到前高。当前回撤排在首位，其余按回撤深度排序。",
+      "recentSessions": "近 {{count}} 个交易日",
+      "since": "自 {{date}} 起",
+      "date": "日期",
+      "move": "涨跌幅",
+      "volume": "量比 (20日)",
+      "following": "随后 5 日",
+      "peak": "高点",
+      "trough": "谷底",
+      "depth": "回撤幅度",
+      "decline": "下跌耗时",
+      "recovery": "修复耗时",
+      "ongoing": "尚未修复",
+      "session": "个交易日",
+      "sessions": "个交易日",
+      "noDrawdown": "这段历史中没有出现回撤。",
+      "noMoves": "这段历史中没有单日涨跌。",
+      "opening": "开盘回放",
+      "partial": "交易时段未结束或数据不完整",
+      "openingHint": "蓝色标记开盘区间，橙色为常规交易时段 VWAP，虚线为前一交易日的高、低、收盘价。量比对比最多 20 个交易日的同期开盘成交量。涨跌从开盘价算起。* 表示交易时段未结束或数据不完整。",
+      "openingKey": "开盘区间 · VWAP",
+      "squeezes": "收缩结束",
+      "squeezesHint": "20 周期布林带（2 倍标准差）进入肯特纳通道（1.5 倍平均真实波幅）后首次离开的 K 线。后续收益以该根 K 线收盘价为基准。最后一根 K 线仍可能变化。",
+      "squeezeKey": "蓝色收缩 · 橙色释放",
+      "high": "上沿",
+      "low": "下沿",
+      "rvol": "量比",
+      "sessionMove": "涨跌",
+      "release": "释放日",
+      "length": "收缩天数",
+      "five": "+5日",
+      "ten": "+10日",
+      "twenty": "+20日",
+      "noOpen": "暂无完整开盘区间",
+      "noRelease": "尚未出现收缩释放"
+    },
     "similar": "相似走势",
     "monthly": "月度收益",
     "latest": "回到最新",
@@ -58,6 +115,7 @@
     "unsavedStyle": "图表更改尚未保存",
     "resetStyle": "重置",
     "sync": "同步",
+    "resizePanes": "调整第 {{number}} 行高度。拖动或使用上下方向键调整，双击或按回车键恢复所有行的默认高度。",
     "paneInterval": "图表 {{number}} 周期，{{interval}}",
     "followInterval": "跟随布局（{{interval}}）",
     "panelInterval": "此图表跟随布局周期，以显示历史区间。",
@@ -92,6 +150,12 @@
     "description": "描述",
     "sessions": "默认交易日数",
     "benchmark": "基准",
+    "layoutBenchmark": "布局基准",
+    "paneBenchmark": "窗格基准",
+    "changeBenchmark": "更改对比标的，{{ticker}}",
+    "invalidTicker": "请选择支持的标的。",
+    "studyPeriod": "{{study}}周期（K 线数）",
+    "apply": "应用",
     "period": "周期",
     "restore": "载入第 {{revision}} 版",
     "copy": "另存为副本",
@@ -110,7 +174,49 @@
     "preview": "个人预览",
     "personal": "我的布局",
     "browser": "此浏览器中的布局",
-    "examples": "示例",
+    "builtins": {
+      "pattern-explorer": {
+        "name": "形态探索",
+        "description": "回看相似走势和月度收益"
+      },
+      "big-moves": {
+        "name": "大涨大跌",
+        "description": "回看大幅涨跌及随后五根 K 线的走势"
+      },
+      "three-timeframes": {
+        "name": "多周期走势",
+        "description": "对照日线、小时线与 15 分钟走势"
+      },
+      "breakout-radar": {
+        "name": "突破雷达",
+        "description": "结合相对成交量和相对收益判断突破"
+      },
+      "peer-divergence": {
+        "name": "走势对比",
+        "description": "对比个股或指数的收益与相关性"
+      },
+      "drawdown-replay": {
+        "name": "回撤回放",
+        "description": "从前期高点追踪下跌与修复过程"
+      },
+      "trend-vs-market": {
+        "name": "市场对比",
+        "description": "对照两只标的的价格走势"
+      },
+      "volume-map": {
+        "name": "成交量分布",
+        "description": "查看 70% 成交量集中的价格区间"
+      },
+      "opening-range": {
+        "name": "开盘区间",
+        "description": "对比开盘区间、VWAP 和相对成交量"
+      },
+      "squeeze-replay": {
+        "name": "波动收缩回放",
+        "description": "回看波动收缩结束后的表现"
+      }
+    },
+    "examples": "内置布局",
     "retryLibrary": "重新加载我的布局",
     "tooLarge": "请选择小于 512 KB 的 JSON 文件。",
     "accept": "应用更新",
@@ -128,7 +234,15 @@
     "latestQuote": "最新报价",
     "ma": "均线周期（用英文逗号分隔）",
     "limited": "仅有 {{count}} 根 K 线",
-    "since": "自 {{date}} 起"
+    "since": "自 {{date}} 起",
+    "squeezeLegend": "布林带 · 动量",
+    "openingLabel": "开盘",
+    "openingWindow": "开盘时长",
+    "valueArea": "70% 价值区间",
+    "volumeHint": "按每根 K 线的高低价区间估算成交量分布。POC 为成交量峰值，VAH 和 VAL 为价值区间上下沿。",
+    "visible": "可见范围",
+    "previous": "前一交易日",
+    "profileWindow": "成交量统计范围"
   },
   "pageHeading": "{{symbol}} 行情",
   "companyOverview": "公司概览",
