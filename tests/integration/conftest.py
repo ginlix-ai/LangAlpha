@@ -651,3 +651,26 @@ async def seed_workspace(seed_user, patched_get_db_connection):
         status="running",
     )
     return ws
+
+
+@pytest.fixture
+def transcript_rows(patched_get_db_connection, test_db_pool):
+    """The readers index rows as the app pool returns them, not as the test
+    pool's dict rows."""
+
+    from contextlib import asynccontextmanager
+    from unittest.mock import patch
+
+    from psycopg.rows import tuple_row
+
+    @asynccontextmanager
+    async def connection():
+        async with test_db_pool.connection() as conn:
+            conn.row_factory = tuple_row
+            try:
+                yield conn
+            finally:
+                conn.row_factory = dict_row
+
+    with patch("src.server.database.thread_transcripts.get_db_connection", connection):
+        yield

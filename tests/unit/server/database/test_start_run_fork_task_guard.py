@@ -53,7 +53,9 @@ def _no_steers_to_keep():
 def _clean_thread(mock_cursor):
     """No duplicate request_key, a tip still where the fork read it, no live
     root run: the checks the fork path makes before the subagent guard."""
-    mock_cursor.fetchone.side_effect = [{"workspace_id": "ws-1", "status": "running"}, None, None]
+    mock_cursor.fetchone.side_effect = [
+        {"workspace_id": "ws-1", "status": "running", "side_parent": None}, None, None,
+    ]
     mock_cursor.rowcount = 1
 
 

@@ -93,12 +93,13 @@ async def test_a_resend_of_a_steered_send_names_the_turn_that_took_it():
 
 @pytest.mark.asyncio
 async def test_a_resend_of_a_send_that_started_its_turn_is_not_marked_steered():
-    resp, _ = await _resend(CALLER, steered=False)
+    resp, _ = await _resend(CALLER, steered=False, turn_index=4)
 
     assert resp.status_code == 409
     detail = resp.json()["detail"]
     assert (detail["code"], detail["run_id"]) == ("duplicate_request", TURN)
     assert "steered" not in detail
+    assert detail["turn_index"] == 4
     assert detail["retryable"] is False
 
 

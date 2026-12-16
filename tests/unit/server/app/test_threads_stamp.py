@@ -460,7 +460,7 @@ async def test_a_bots_conversation_is_not_deleted_on_its_own():
     with (
         as_owner(THREADS_MOD),
         patch(f"{THREADS_MOD}.get_thread_auth_meta", new=AsyncMock(return_value=meta)),
-        patch(f"{THREADS_MOD}.delete_thread_ending_commands", new=AsyncMock()) as delete,
+        patch(f"{THREADS_MOD}.delete_user_thread", new=AsyncMock()) as delete,
     ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
             resp = await c.delete("/api/v1/threads/t-1")

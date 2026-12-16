@@ -17,7 +17,7 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
-_LIVE_ROW = {"conversation_response_id": "run-live", "cancel_requested_at": None}
+_LIVE_ROW = {"conversation_response_id": "run-live", "turn_index": 3, "cancel_requested_at": None}
 _NEXT_ROW = {"conversation_response_id": "run-next", "cancel_requested_at": None}
 _STOPPING_ROW = {
     "conversation_response_id": "run-live",
@@ -101,6 +101,7 @@ class TestWaitOrSteer:
 
         assert ready is False
         assert "steering_accepted" in event
+        assert '"turn_index": 3' in event
 
     @pytest.mark.asyncio
     async def test_running_steers_immediately_with_no_wait(self, ledger):

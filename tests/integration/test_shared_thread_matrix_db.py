@@ -42,7 +42,7 @@ ROOT = "/home/workspace"
 @pytest.fixture(autouse=True)
 def _tuple_rows(patched_get_db_connection, monkeypatch):
     from src.server.database import pool, thread_transcripts
-    from tests.integration.test_steer_outbox_db import _app_rows
+    from tests.integration.thread_fixtures import app_rows as _app_rows
 
     _app_rows(monkeypatch)
     # The transcript reads index their rows by position, as the app's pool hands them.

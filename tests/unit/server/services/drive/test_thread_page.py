@@ -8,6 +8,7 @@ page as one file."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
 from contextlib import asynccontextmanager
@@ -613,16 +614,10 @@ async def test_a_turn_saved_again_since_it_was_weighed_is_not_read_in_its_new_si
     # Its row holds other bytes now and no blob holds the ones weighed: the
     # publish is refused rather than reading bytes it never weighed.
     from src.server.database import thread_transcripts as stored_db
-    from src.server.database import workspace_file_blobs
+    from src.server.services import transcript_files
 
-    async def changed(asked):
-        return {}
-
-    async def no_blob(user_id, sha256):
-        raise workspace_file_blobs.BlobFetchError("gone")
-
-    monkeypatch.setattr(stored_db, "load_transcript_contents", changed)
-    monkeypatch.setattr(workspace_file_blobs, "fetch_blob", no_blob)
+    monkeypatch.setattr(stored_db, "load_transcript_contents", AsyncMock(return_value={}))
+    monkeypatch.setattr(transcript_files, "get_signed_url", lambda *_: None)
     with pytest.raises(DriveError) as refused:
         await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
     assert refused.value.code == "unavailable"
@@ -689,31 +684,250 @@ def hold_log(monkeypatch):
     return log
 
 
+def test_signed_transcript_uses_storage_ca(monkeypatch):
+    import ssl
+
+    import boto3
+    from botocore.httpsession import get_cert_path
+
+    from src.server.services import transcript_files as files
+
+    monkeypatch.setattr(files, "get_provider_id", lambda: "s3")
+    monkeypatch.setattr(files, "get_signed_url", lambda *_: "https://store.invalid/file")
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", boto3.Session())
+    monkeypatch.setenv("AWS_CA_BUNDLE", get_cert_path(True))
+    _, _, context = files._signed_request("file")
+    assert context is files._verified_context(get_cert_path(True))
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    monkeypatch.setattr(files, "get_provider_id", lambda: "oss")
+    assert files._signed_request("file")[2] is True
+
+
 @pytest.mark.asyncio
-async def test_the_hold_outlasts_sibling_fetches_when_one_fails(thread_reads, hold_log, monkeypatch):
+async def test_numbered_read_drops_queued_parser_at_deadline(hold_log, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.server.services import transcript_output as output
+
+    file = ListedFile("t1", "t1", "turn-0001.jsonl", "a" * 64, 1, "u1")
+    monkeypatch.setattr(output, "read_turn_files", AsyncMock(return_value=[b"x"]))
+    monkeypatch.setattr(output, "_dialogue", lambda *_: hold_log.append(("parsed",)))
+    monkeypatch.setattr(output, "_READ_SECONDS", 0.1)
+    loop = asyncio.get_running_loop()
+    submit = loop.run_in_executor
+    release = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(release.wait, 3)
+        monkeypatch.setattr(loop, "run_in_executor", lambda _, fn: submit(pool, fn))
+        try:
+            async with asyncio.timeout(2):
+                with pytest.raises(HTTPException) as exc:
+                    await output._read_prefix(1, [file])
+                assert exc.value.status_code == 503
+        finally:
+            release.set()
+    assert hold_log == [("hold", 1), ("release",)]
+
+
+@pytest.mark.asyncio
+async def test_numbered_read_keeps_active_parser_bytes_until_exit(hold_log, monkeypatch):
+    from src.server.services import transcript_output as output
+
+    file = ListedFile("t1", "t1", "turn-0001.jsonl", "a" * 64, 1, "u1")
+    started, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def parse(*_):
+        loop.call_soon_threadsafe(started.set)
+        release.wait(3)
+        hold_log.append(("parsed",))
+        return ["Turn 1"]
+
+    monkeypatch.setattr(output, "read_turn_files", AsyncMock(return_value=[b"x"]))
+    monkeypatch.setattr(output, "_dialogue", parse)
+    task = asyncio.create_task(output._read_prefix(1, [file]))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert hold_log == [("hold", 1)]
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert hold_log == [("hold", 1), ("parsed",), ("release",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.enable_socket  # loopback only
+async def test_transcript_download_closes_a_partial_body_at_the_deadline(monkeypatch):
+    from src.server.services import transcript_files as files
+    from src.server.database.workspace_file_blobs import BlobFetchError
+
+    data = b"test"
+    file = ListedFile("t1", "t1", "turn-0001.jsonl", hashlib.sha256(data).hexdigest(), 4, "u1")
+    closed = asyncio.Event()
+    requests = []
+
+    async def serve(reader, writer):
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+            requests.append(request.split()[1])
+            if requests == [b"/ok"]:
+                writer.write(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+            if b"GET /partial " in request:
+                writer.write(data[:1])
+                await reader.read()
+                closed.set()
+            else:
+                valid = request.startswith((b"GET /ok ", b"GET http://store.invalid/ok?sig=a%2Fb "))
+                writer.write(data if valid else b"oops")
+        finally:
+            writer.close()
+
+    monkeypatch.setattr(files.stored_db, "load_transcript_contents", AsyncMock(side_effect=lambda _: {}))
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        origin = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        monkeypatch.setenv("http_proxy", origin)
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setattr(files, "get_signed_url", lambda *_: "http://store.invalid/ok?sig=a%2Fb")
+        assert await files.read_turn_files([file]) == [data]
+        requests.clear()
+        monkeypatch.setattr(files.random, "uniform", lambda *_: 0)
+        monkeypatch.setattr(files, "get_signed_url", lambda *_: f"{origin}/ok")
+        assert await files.read_turn_files([file]) == [data]
+        assert requests == [b"/ok", b"/ok"]
+        monkeypatch.setattr(files, "get_signed_url", lambda *_: f"{origin}/corrupt")
+        with pytest.raises(BlobFetchError):
+            await files.read_turn_files([file])
+        assert requests.count(b"/corrupt") == 1
+        monkeypatch.setattr(files, "get_signed_url", lambda *_: f"{origin}/partial")
+        monkeypatch.setattr(files, "_DOWNLOAD_SECONDS", 0.5)
+        async with asyncio.timeout(3):
+            with pytest.raises(BlobFetchError):
+                await files.read_turn_files([file])
+            await closed.wait()
+
+
+@pytest.mark.asyncio
+async def test_numbered_read_keeps_downloaded_prefix_through_timeout(hold_log, monkeypatch):
+    from src.server.services import transcript_files as files, transcript_output as output
+
+    body = _jsonl({"type": "user", "text": "ready"})
+    first, slow = [
+        ListedFile("t1", "t1", f"turn-{i:04}.jsonl", str(i) * 64, len(body), "u1")
+        for i in (1, 2)
+    ]
+
+    async def download(session, file):
+        hold_log.append((file.path,))
+        if file == first:
+            return body
+        try:
+            await asyncio.Future()
+        finally:
+            hold_log.append(("closed",))
+
+    monkeypatch.setattr(files.stored_db, "load_transcript_contents", AsyncMock(return_value={}))
+    monkeypatch.setattr(files, "_download", download)
+    monkeypatch.setattr(output, "_READ_SECONDS", 0.2)
+    monkeypatch.setattr(output, "_MAX_TEXT", len("Turn 1\nuser: ready") + 8)
+    assert await output._read_prefix(1, [first, slow]) == ["Turn 1\nuser: ready"]
+    assert hold_log == [("hold", 2 * len(body)), (first.path,), (slow.path,), ("closed",), ("release",)]
+
+
+@pytest.mark.asyncio
+async def test_numbered_reads_leave_room_for_a_drive_save(monkeypatch):
+    from src.server.services import transcript_output as output
+    from src.server.services.drive import content_bytes
+
+    file = ListedFile("t1", "t1", "turn-0001.jsonl", "a" * 64, 1, "u1")
+    release, full = asyncio.Event(), asyncio.Event()
+    admitted = 0
+
+    async def blocked(*args, **kwargs):
+        nonlocal admitted
+        admitted += 1
+        if admitted == 4:
+            full.set()
+        await release.wait()
+        return [b""]
+
+    monkeypatch.setattr(output, "read_turn_files", blocked)
+    async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+        for _ in range(9):
+            tasks.create_task(output._read_prefix(1, [file]))
+        await full.wait()
+        async with content_bytes.holding(1):
+            assert admitted == 4
+        release.set()
+    assert admitted == 9
+
+
+@pytest.mark.asyncio
+async def test_drive_timeout_starts_when_each_download_begins(monkeypatch):
+    from src.server.services import transcript_files as files
+
+    picked = [
+        ListedFile("t1", "t1", f"turn-{i:04}.jsonl", str(i) * 64, 1, "u1")
+        for i in range(5)
+    ]
+
+    async def download(session, file):
+        await asyncio.sleep(0.07)
+        return b"x"
+
+    monkeypatch.setattr(files.stored_db, "load_transcript_contents", AsyncMock(return_value={}))
+    monkeypatch.setattr(files, "_download", download)
+    monkeypatch.setattr(files, "_BLOB_FETCHES", 1)
+    monkeypatch.setattr(files, "_DOWNLOAD_SECONDS", 0.3)
+    assert await files.read_turn_files(picked) == [b"x"] * len(picked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("abort", [False, True])
+async def test_the_hold_outlasts_running_downloads(thread_reads, hold_log, monkeypatch, abort):
     from src.server.database import thread_transcripts as stored_db
     from src.server.database import workspace_file_blobs
+    from src.server.services import transcript_files
 
-    async def nothing_held(asked):
-        return {}
+    if abort:
+        monkeypatch.setattr(transcript_files, "_BLOB_FETCHES", 1)
 
-    waiting = asyncio.Event()
-    calls = []
+    started, release = asyncio.Event(), asyncio.Event()
+    failed, cleaning = asyncio.Event(), asyncio.Event()
 
-    async def fetch_blob(user_id, sha256):
-        calls.append(1)
-        if len(calls) == 1:
+    async def download(session, file):
+        if started.is_set():
+            failed.set()
             raise workspace_file_blobs.BlobFetchError("gone")
+        started.set()
         try:
-            await waiting.wait()
+            await asyncio.Future()
         finally:
+            cleaning.set()
+            await release.wait()
             hold_log.append(("sibling ended",))
 
-    monkeypatch.setattr(stored_db, "load_transcript_contents", nothing_held)
-    monkeypatch.setattr(workspace_file_blobs, "fetch_blob", fetch_blob)
-    with pytest.raises(DriveError) as refused:
-        await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
-    assert refused.value.code == "unavailable"
+    monkeypatch.setattr(stored_db, "load_transcript_contents", AsyncMock(return_value={}))
+    monkeypatch.setattr(transcript_files, "_download", download)
+    task = asyncio.create_task(thread_page.thread_markdown("t1", "u1", max_bytes=CAP))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        if abort:
+            task.cancel()
+        else:
+            await asyncio.wait_for(failed.wait(), 2)
+        await asyncio.wait_for(cleaning.wait(), 2)
+        assert ("release",) not in hold_log
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError if abort else DriveError) as refused:
+        await task
+    if not abort:
+        assert refused.value.code == "unavailable"
     assert hold_log.index(("sibling ended",)) < hold_log.index(("release",))
 
 
