@@ -79,7 +79,8 @@ async def placed_note(
     if state is None:
         return None, None
     order_id = attempt.get("vendor_order_id")
-    if status not in _WATCHED or not order_id or not thread_id:
+    submission = (attempt.get("order_json") or {}).get("submission_id")
+    if status not in _WATCHED or not (order_id or submission) or not thread_id:
         return state, None
     # Fails closed: a wakeup the user turned off is a turn they did not ask for.
     if not await user_feature_enabled_or(str(user_id), "wakeups", on_error=False):
@@ -131,6 +132,8 @@ def _state_line(attempt: Mapping[str, Any], status: Any) -> Optional[str]:
         ),
         "reason": ((attempt.get("failure") or {}).get("message") or "no reason given"),
     }
+    if not fields["order_id"] and status in (AttemptStatus.SUBMITTED, AttemptStatus.WORKING):
+        return "Order ledger: submitted, awaiting a brokerage order ID. Do not resubmit."
     if status in _ENDS:
         key = outcome_key(status, filled_qty)
     elif status in (AttemptStatus.SUBMITTED, AttemptStatus.WORKING):

@@ -122,6 +122,7 @@ def _reported(
         vendor_order_id=order_id,
         route=outcome.route or None,
         failure=outcome.failure.to_json() if outcome.failure else None,
+        price_currency=outcome.price_currency,
         filled_qty=outcome.filled_qty,
         avg_fill_price=outcome.avg_fill_price,
         fees=outcome.fees.to_json() if outcome.fees else None,
@@ -670,6 +671,8 @@ class OrderReconciler:
                 return Observation(reason="submission identity mismatch")
             if result.status is AttemptStatus.UNKNOWN:
                 return Observation(reason="submission still unresolved")
+            if result.status == AttemptStatus.FILLED and result.filled_qty is None and order.qty:
+                result = result.model_copy(update={"filled_qty": order.qty})
             return _reported(result, result.vendor_order_id, "submission lookup")
 
         listed = listing.orders

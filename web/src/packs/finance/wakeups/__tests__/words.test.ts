@@ -36,6 +36,11 @@ describe('orderOutcomeLabel price', () => {
   const t = ((_key: string, o?: { price?: string }) => o?.price ?? '') as unknown as TFunction;
   const filled = { vendor_order_id: 'o1', summary: 'Buy 1 ABC', outcome: 'filled' as const, filled_qty: 1, qty: 1, avg_fill_price: 1234.5 };
 
+  it('reports a confirmed fill even without its execution price', () => {
+    expect(orderOutcomeLabel({ ...filled, avg_fill_price: null }, ((key: string) => key) as unknown as TFunction, 'en-US'))
+      .toBe('chat.wakeups.orderFilledWithoutPrice');
+  });
+
   it('prices a fill in the order currency', () => {
     expect(orderOutcomeLabel({ ...filled, currency: 'USD' }, t, 'en-US')).toBe('$1,234.50');
     expect(orderOutcomeLabel({ ...filled, currency: 'HKD' }, t, 'en-US')).toBe('HK$1,234.50');

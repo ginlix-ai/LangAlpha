@@ -53,7 +53,7 @@ _COLUMN_NAMES = (
     "delivered_at", "delivered_run_id", "symbol", "market", "price_kind",
     "price_value", "pct_from", "armed_price", "fired_price", "warn_at",
     "warned_at", "lapse_delivered_at", "lapse_delivered_run_id", "expires_at",
-    "attempt_id", "vendor_order_id", "baseline_filled_qty", "order_outcome",
+    "attempt_id", "vendor_order_id", "baseline_filled_qty", "order_outcome", "follow_order",
     "status", "cancelled_by", "cancelled_at", "created_at", "updated_at",
 )
 
@@ -204,12 +204,21 @@ def lapse_key(wakeup_id: str) -> str:
 def notice_job(row: Dict[str, Any], notice: Notice, seq: int) -> HookJob:
     thread_id = str(row["conversation_thread_id"])
     wakeup_id = str(row["wakeup_id"])
+    snapshot = {}
+    if row.get("follow_order") and notice == "fire":
+        snapshot["order_event"] = {
+            "order_outcome": row["order_outcome"],
+            "vendor_order_id": row["vendor_order_id"],
+            "last_fired_at": row["last_fired_at"].isoformat(),
+            "status": row["status"],
+        }
     return HookJob(
         hook_type=HOOK_TYPE,
         idempotency_key=(
             fire_key(wakeup_id, seq) if notice == "fire" else lapse_key(wakeup_id)
         ),
         payload={
+            **snapshot,
             "wakeup_id": wakeup_id,
             "notice": notice,
             "seq": seq,

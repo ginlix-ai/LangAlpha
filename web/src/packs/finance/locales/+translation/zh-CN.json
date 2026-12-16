@@ -340,6 +340,7 @@
       "orderConfirmed": "{{order}} 已在券商处确认",
       "orderExpired": "{{order}} 已过期",
       "orderFailed": "{{order}} 失败",
+      "orderFilledWithoutPrice": "{{order}} 已成交",
       "orderFilled": "{{order}} 已成交，均价 {{price}}",
       "orderHandedOff": "{{order}} 已从券商指令列表移除",
       "orderPartial": "{{order}} 部分成交 {{filled}}/{{qty}}",

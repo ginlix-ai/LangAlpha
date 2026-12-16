@@ -101,7 +101,7 @@ function OrderRow({
       </td>
       <td role="cell" className="orders-cell orders-cell-vendor">
         <div className="flex flex-col">
-          <span>{order.vendor}</span>
+          <span>{[order.vendor, order.order?.broker_label].filter(Boolean).join(' · ')}</span>
           {order.account_ref && (
             <span
               className="text-[0.6875rem]"

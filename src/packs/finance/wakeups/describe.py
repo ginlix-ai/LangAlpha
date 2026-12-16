@@ -127,9 +127,14 @@ def _order_summary(row: Mapping[str, Any]) -> Optional[str]:
     return view.summary if view is not None else None
 
 
+def _order_name(row: Mapping[str, Any]) -> str:
+    identifier = row.get("vendor_order_id") or (row.get("attempt") or {}).get("vendor_order_id")
+    return f"order {identifier}" if identifier else "order awaiting an ID"
+
+
 def _order_what(row: Mapping[str, Any]) -> str:
     summary = _order_summary(row)
-    text = f"order {row.get('vendor_order_id')}"
+    text = _order_name(row)
     return f"{text} ({summary})" if summary else text
 
 
@@ -143,4 +148,4 @@ def order_what(row: Mapping[str, Any], user_tz: str, parens: bool) -> str:
     if parens:
         return _order_what(row)
     summary = _order_summary(row)
-    return f"order {row.get('vendor_order_id')}" + (f", {summary}" if summary else "")
+    return _order_name(row) + (f", {summary}" if summary else "")

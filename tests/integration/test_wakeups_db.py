@@ -557,6 +557,50 @@ async def _watch(thread, attempt_id: str, baseline: float):
     )
 
 
+async def test_submission_watch_follows_partial_fills_to_completion(thread, db_conn, monkeypatch):
+    from src.config import env
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
+    from src.server.services.wakeups.message import event_row, notice_payload
+
+    monkeypatch.setattr(env, "APNS_ENABLED", True)
+    attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = NULL, conversation_response_id = %s "
+        "WHERE attempt_id = %s", (uuid.uuid4(), attempt),
+    )
+    watch = await _arm(
+        thread, kind="order", attempt_id=attempt, follow_order=True,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = 'late', status = 'partially_filled', "
+        "filled_qty = 2 WHERE attempt_id = %s", (attempt,),
+    )
+    [partial] = await fire_order_wakeups([attempt])
+    assert partial["status"] == "armed" and partial["vendor_order_id"] == "late"
+    assert partial["baseline_filled_qty"] == 2
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET status = 'filled', filled_qty = 100 WHERE attempt_id = %s",
+        (attempt,),
+    )
+    # Even a parked partial must not block a terminal alert.
+    [final] = await fire_order_wakeups(None)
+    assert final["status"] == "fired" and final["last_fired_seq"] == 2
+    assert final["order_outcome"]["outcome"] == "filled"
+    assert not await fire_order_wakeups(None)
+    notices = await _notices(db_conn, watch["wakeup_id"])
+    assert sorted(r["seq"] for r in notices) == [1, 1, 2, 2]
+    first = next(r for r in notices if r["seq"] == 1 and "order_event" in r)
+    delivered = notice_payload(event_row(final, first), "fire", 1)
+    assert delivered.detail.filled_qty == 2 and not delivered.last
+    assert all("order_event" not in r for r in notices if "wake_body" in r)
+    assert [r["wake_body"] for r in notices if "wake_body" in r] == [
+        "Order partially filled", "Order filled",
+    ]
+
+
 async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, db_conn):
     from src.packs.finance.wakeups.fire import fire_order_wakeups
 

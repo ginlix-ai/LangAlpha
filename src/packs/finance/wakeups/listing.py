@@ -47,17 +47,18 @@ def order_out(row: Mapping[str, Any], reading: Any = None) -> Dict[str, Any]:
     view = order_view(attempt)
     # Once fired, the order as it stood at the fire, which is what the agent
     # was told; before, as it stands.
-    if row.get("order_outcome"):
+    if row.get("order_outcome") and row.get("status") != "armed":
         source = row["order_outcome"]
         qty = source.get("qty")
     else:
         source = attempt or {}
         qty = (source.get("order_json") or {}).get("qty")
+    order_id = row.get("vendor_order_id") or (attempt or {}).get("vendor_order_id")
     return {
         "order": WakeupOrderOut(
-            vendor_order_id=row["vendor_order_id"],
-            summary=view.summary if view else row["vendor_order_id"],
-            outcome=(row.get("order_outcome") or {}).get("outcome"),
+            vendor_order_id=order_id or "",
+            summary=view.summary if view else order_id or "Order",
+            outcome=source.get("outcome"),
             filled_qty=as_float(source.get("filled_qty")),
             qty=as_float(qty),
             avg_fill_price=as_float(source.get("avg_fill_price")),

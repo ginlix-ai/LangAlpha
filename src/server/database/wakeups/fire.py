@@ -6,7 +6,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from psycopg.rows import dict_row
 
+from src.config import env
 from src.server.database.pool import get_db_connection
+from src.server.database.runs.hook_jobs import HookJob
 from src.server.database.runs.outbox import enqueue_hooks
 from src.server.database.wakeups.contract import (
     HOOK_TYPE,
@@ -26,11 +28,24 @@ async def enqueue_notices(conn, notices: List[Tuple[Dict[str, Any], Notice, int]
     for row, notice, seq in sorted(
         notices, key=lambda n: (n[0]["created_at"], str(n[0]["wakeup_id"]))
     ):
-        await enqueue_hooks(
-            conn,
-            thread_id=str(row["conversation_thread_id"]),
-            jobs=[notice_job(row, notice, seq)],
-        )
+        job = notice_job(row, notice, seq)
+        jobs = [job]
+        # A background alert must reach a phone even when the wake turn is
+        # parked. Use its originating run for access checks and navigation.
+        if env.APNS_ENABLED and row.get("push_run_id") and row.get("push_body"):
+            jobs.append(HookJob(
+                hook_type="push",
+                idempotency_key=f"push:{job.idempotency_key}",
+                ordering_key=f"push:{row['conversation_thread_id']}",
+                payload={
+                    **{k: v for k, v in job.payload.items() if k != "order_event"},
+                    "workspace_id": str(row["push_workspace_id"]) if row.get("push_workspace_id") else None,
+                    "run_id": str(row["push_run_id"]),
+                    "wake_body": row["push_body"],
+                    "status": "wakeup",
+                },
+            ))
+        await enqueue_hooks(conn, thread_id=str(row["conversation_thread_id"]), jobs=jobs)
 
 
 async def fire_due_slots(*, limit: int = 50) -> List[Dict[str, Any]]:

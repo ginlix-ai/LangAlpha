@@ -25,6 +25,7 @@ from src.server.services.brokerage_orders import Failure
 # carries and this tuple does not name (``raw``, ``extras``, and the vendor,
 # mode and account already answered by their own columns) stays behind.
 _SUMMARY_FIELDS = (
+    "broker_label",
     "asset_class",
     "target_ref",
     "instrument",
@@ -57,6 +58,7 @@ class OrderFees(BaseModel):
 class OrderSummary(BaseModel):
     """The normalized order, flattened. Decimals travel as strings, as stored."""
 
+    broker_label: str | None = None
     asset_class: str | None = None
     # The vendor order this call acts on: a cancel, a replace, a confirm and an
     # unstage all name one, and it is what makes them readable as a pair with

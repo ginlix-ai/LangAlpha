@@ -40,6 +40,7 @@ class WakeupSpec:
     attempt_id: Optional[str] = None
     vendor_order_id: Optional[str] = None
     baseline_filled_qty: Optional[float] = None
+    follow_order: bool = False
 
 
 # A thread's short ids are drawn from 65536 at first; past this many draws
@@ -129,7 +130,8 @@ async def _watching(cur, thread_id: str, spec: WakeupSpec) -> Optional[Dict[str,
     await cur.execute(
         f"""
         UPDATE wakeups SET label = COALESCE(%s, label),
-                           expires_at = GREATEST(expires_at, %s)
+                           expires_at = GREATEST(expires_at, %s),
+                           follow_order = follow_order OR %s
         WHERE wakeup_id = (
             SELECT wakeup_id FROM wakeups
             WHERE conversation_thread_id = %s AND kind = 'order'
@@ -142,7 +144,7 @@ async def _watching(cur, thread_id: str, spec: WakeupSpec) -> Optional[Dict[str,
         AND {pending_sql()}
         RETURNING {WAKEUP_COLUMNS}
         """,
-        (spec.label, spec.expires_at, thread_id, spec.attempt_id),
+        (spec.label, spec.expires_at, spec.follow_order, thread_id, spec.attempt_id),
     )
     row = await cur.fetchone()
     return normalize(row) if row is not None else None
@@ -159,10 +161,10 @@ async def _insert(cur, thread_id: str, user_id: str, spec: WakeupSpec) -> Dict[s
                 timezone, cron, until_at, schedule, stop_reason, next_fire_at,
                 symbol, market, price_kind, price_value, pct_from, armed_price,
                 warn_at, expires_at, attempt_id, vendor_order_id,
-                baseline_filled_qty
+                baseline_filled_qty, follow_order
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::timestamptz[], %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT ON CONSTRAINT wakeups_short_id_unique DO NOTHING
             RETURNING {WAKEUP_COLUMNS}
             """,
@@ -172,7 +174,7 @@ async def _insert(cur, thread_id: str, user_id: str, spec: WakeupSpec) -> Dict[s
                 spec.stop_reason, spec.schedule[0] if timed and spec.schedule else None,
                 spec.symbol, spec.market, spec.price_kind, spec.price_value,
                 spec.pct_from, spec.armed_price, spec.warn_at, spec.expires_at,
-                spec.attempt_id, spec.vendor_order_id, spec.baseline_filled_qty,
+                spec.attempt_id, spec.vendor_order_id, spec.baseline_filled_qty, spec.follow_order,
             ),
         )
         row = await cur.fetchone()

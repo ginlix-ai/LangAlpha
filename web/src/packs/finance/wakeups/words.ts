@@ -145,7 +145,7 @@ export function orderOutcomeLabel(order: WakeupOrder, t: TFunction, locale: stri
     case 'filled':
       return order.avg_fill_price != null
         ? t('chat.wakeups.orderFilled', { order: name, price: orderPrice(order.avg_fill_price, order.currency, locale) })
-        : null;
+        : t('chat.wakeups.orderFilledWithoutPrice', { order: name });
     case 'partial':
       return t('chat.wakeups.orderPartial', quantities);
     case 'partial_cancelled':

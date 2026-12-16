@@ -107,24 +107,24 @@ _RANK: dict[AttemptStatus, int] = {
 # state a fill that never happened: seven shares at the average of four. Either
 # side being NULL makes the comparison NULL and falls through to the COALESCE,
 # so a first fill still lands and a listing silent about one still erases
-# nothing.
+# nothing. For exact submissions a larger fill starts a new aggregate.
+# Never report an earlier partial average or fee as the new total.
 # Indented to sit under the ``SET`` at the depth the statement below uses.
 _LEARNED_SET = """filled_qty = GREATEST(%s, filled_qty),
                        avg_fill_price = CASE
                            WHEN %s < filled_qty THEN avg_fill_price
-                           ELSE COALESCE(%s, avg_fill_price)
+                           ELSE COALESCE(%s, CASE
+                               WHEN order_json ? 'submission_id' AND %s > filled_qty THEN NULL
+                               ELSE avg_fill_price END)
                        END,
                        fees = CASE
                            WHEN %s < filled_qty THEN fees
-                           ELSE COALESCE(%s::jsonb, fees)
+                           ELSE COALESCE(%s::jsonb, CASE
+                               WHEN order_json ? 'submission_id' AND %s > filled_qty THEN NULL
+                               ELSE fees END)
                        END,
-                       order_json = CASE
-                           WHEN %s::jsonb IS NULL THEN order_json
-                           ELSE jsonb_set(
-                               COALESCE(order_json, '{}'::jsonb),
-                               '{instrument}', %s::jsonb, true
-                           )
-                       END"""
+                       order_json = CASE WHEN %s::jsonb IS NULL THEN order_json
+                           ELSE COALESCE(order_json, '{}'::jsonb) || %s::jsonb END"""
 
 
 def forward_from(status: AttemptStatus) -> tuple[AttemptStatus, ...]:
@@ -177,6 +177,7 @@ class Observation:
     vendor_order_id: str | None = None
     route: dict[str, str] | None = None
     failure: dict[str, Any] | None = None
+    price_currency: str | None = None
     filled_qty: Decimal | None = None
     avg_fill_price: Decimal | None = None
     fees: dict[str, Any] | None = None
@@ -207,6 +208,12 @@ async def record_observation(
     status = observation.status
     if status is None:
         return None
+    details = {}
+    if observation.instrument:
+        details["instrument"] = observation.instrument
+    if observation.price_currency:
+        details["currency"] = observation.price_currency
+    patch = SafeJson(details) if details else None
     allowed = (
         (current,)
         if status == current or observation.from_absence
@@ -252,18 +259,16 @@ async def record_observation(
                         if observation.failure is not None
                         else None
                     ),
-                    # The quantity three times: once to keep it from shrinking,
-                    # then once ahead of each figure that was measured with it.
+                    # Compare the quantity against both stored aggregates.
                     observation.filled_qty,
                     observation.filled_qty,
                     observation.avg_fill_price,
                     observation.filled_qty,
+                    observation.filled_qty,
                     SafeJson(observation.fees) if observation.fees else None,
-                    # The instrument twice: once to decide whether there is
-                    # anything to write and once to write it, because
-                    # ``jsonb_set`` on a NULL patch blanks the key.
-                    *((SafeJson(observation.instrument),) * 2
-                      if observation.instrument else (None, None)),
+                    observation.filled_qty,
+                    patch,
+                    patch,
                     status in TERMINAL_STATUSES,
                     observation.from_absence,
                     attempt_id,

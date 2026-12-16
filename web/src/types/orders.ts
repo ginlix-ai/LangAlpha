@@ -193,6 +193,7 @@ export type OrderInstrument =
  * replace and a confirm are orders too, and each knows only a slice of this.
  */
 export interface OrderSummary {
+  broker_label?: string | null;
   asset_class?: OrderAssetClass | null;
   /** The vendor order id, instruction id or confirm id a cancel, replace,
    *  confirm or unstage acts on, and the only thing identifying those rows. */

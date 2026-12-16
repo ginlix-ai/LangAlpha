@@ -172,6 +172,22 @@ async def settle_news(payload: Mapping[str, Any]) -> Optional[SettleNews]:
         last_seen = await _member_seen_if_sender(thread_id, user_id, context)
         if last_seen is None:
             return None
+    if status == "wakeup" and payload.get("wake_body"):
+        # This event happened after the originating turn. Seeing that turn
+        # does not acknowledge this alert. Still honor cancellation and opt-out.
+        from src.server.database.wakeups.read import get_wakeup
+        from src.server.services.features import user_feature_enabled_or
+
+        row = await get_wakeup(payload["wakeup_id"])
+        if (
+            not row or row["status"] == "cancelled"
+            or str(row["conversation_thread_id"]) != thread_id or row["user_id"] != user_id
+            or not await user_feature_enabled_or(user_id, "wakeups", on_error=False)
+        ):
+            return None
+        return SettleNews(
+            notice=Notice("wakeup", push_title(None), payload["wake_body"]), origin="wakeup"
+        )
     run_seq = payload.get("run_seq")
     if run_seq is not None:
         latest = context.get("latest_run_seq")

@@ -87,6 +87,12 @@ const openArguments = () =>
   fireEvent.click(screen.getByText('toolArtifact:directTool.orderApproval.arguments'));
 
 describe('with finance on, an approval that carries an order', () => {
+  it('shows a verified underlying broker next to the masked account', () => {
+    const data = { ...keyedPending, order: { ...ORDER, broker_label: 'Example broker' } };
+    renderWithProviders(<ToolApprovalCard data={data} onApprove={() => {}} onReject={() => {}} />);
+    expect(screen.getByText(/moomoo · Example broker · .*5678/)).toBeInTheDocument();
+  });
+
   it("draws finance's order card through the base card, and a call with none the generic one", () => {
     const { unmount } = renderWithProviders(
       <ToolApprovalCard data={keyedPending} onApprove={() => {}} onReject={() => {}} />,

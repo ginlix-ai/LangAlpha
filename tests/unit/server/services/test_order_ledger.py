@@ -900,3 +900,30 @@ def test_unresolved_mode_survives_storage_without_changing_legacy_records():
     assert BrokerOrder.from_json({}).mode == "live"
     unverified = BrokerOrder(mode=None)
     assert BrokerOrder.from_json(unverified.to_json()).mode is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detail", ["match", "wrong_id", "timeout"])
+async def test_immediate_fill_details_cannot_replace_the_placement(monkeypatch, detail):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from src.server.services.orders import status_read
+
+    order = BrokerOrder(vendor="demo", account_ref="account", submission_id="exact", qty=2)
+    outcome = OrderOutcome(status="filled", vendor_order_id="123")
+    enriched = OrderOutcome(
+        status="filled", vendor_order_id="other" if detail == "wrong_id" else "123",
+        filled_qty=2, avg_fill_price="12.50", price_currency="HKD",
+    )
+    adapter = Mock()
+    adapter.enrich_submission = AsyncMock(return_value=enriched)
+    if detail == "timeout":
+        adapter.enrich_submission.side_effect = TimeoutError()
+    reader = SimpleNamespace(vendor="demo", adapter=adapter, read_body=AsyncMock())
+    monkeypatch.setattr(status_read, "status_reader", AsyncMock(return_value=reader))
+    result = await OrderAttemptLedger(user_id="user")._immediate_fill(
+        {"server": "broker", "vendor": "demo", "order_json": order.to_json()}, outcome
+    )
+    assert result == (enriched if detail == "match" else outcome)
+    adapter.status_query.assert_called_once_with(order, vendor_order_id="123")

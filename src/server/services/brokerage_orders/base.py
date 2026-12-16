@@ -164,10 +164,22 @@ class OrderAdapter(ABC):
     #: winning, in any object of a request (the call's own and each leg's).
     request_aliases: ClassVar[tuple[tuple[str, ...], ...]] = ()
 
+    async def enrich_submission(
+        self, query: StatusQuery, submission: SubmissionStatus,
+        read: Callable[[StatusQuery], Awaitable[ResultBody]],
+    ) -> OrderOutcome:
+        """Optional execution details from this same account and order."""
+        return submission.outcome
+
+    async def resolve_account(
+        self, account: str, read: Callable[[StatusQuery], Awaitable[ResultBody]]
+    ) -> tuple[OrderMode, str | None]:
+        """Verify the execution mode and optional broker behind the connection."""
+        return await self.account_mode(account, read), None
+
     async def account_mode(
         self, account: str, read: Callable[[StatusQuery], Awaitable[ResultBody]]
     ) -> OrderMode:
-        """Resolve a mode that the request alone cannot establish."""
         raise StatusReadError("This brokerage cannot verify the account mode")
 
     def parse_result(

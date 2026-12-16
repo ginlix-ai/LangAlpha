@@ -294,7 +294,7 @@ export function OrderDetail({
                 className="text-[0.6875rem]"
                 style={{ color: 'var(--color-text-tertiary)' }}
               >
-                {order.vendor}
+                {[order.vendor, order.order?.broker_label].filter(Boolean).join(' · ')}
                 {order.account_ref ? ` · ${maskAccountId(order.account_ref)}` : ''}
               </span>
             </div>

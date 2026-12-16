@@ -360,6 +360,7 @@ class BrokerOrder(_Record):
     action: OrderAction | None = None
     approval_mode: OrderMode | None = None
     submission_id: OptionalText = None
+    broker_label: OptionalText = None
     #: The vendor's id for the order this call acts on, when it acts on one:
     #: what a cancel, a replace, a confirm or an unstage names. A placement
     #: creates an id rather than naming one, and leaves this None.
@@ -397,6 +398,7 @@ class OrderOutcome(_Record):
     raw_status: OptionalText = None
     vendor_order_id: OptionalText = None
     route: Route = Field(default_factory=dict)
+    price_currency: OptionalText = None
     filled_qty: Number = None
     avg_fill_price: Number = None
     fees: Annotated[Money | None, BeforeValidator(_empty_as_absent)] = None

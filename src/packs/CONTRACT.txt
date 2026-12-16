@@ -605,7 +605,7 @@ src.server.pack_api.wakeup_listing.WakeupOut.timezone: field str | None = None
 src.server.pack_api.wakeup_listing.WakeupOut.until: field datetime | None = None
 src.server.pack_api.wakeup_listing.WakeupOut.wakeup_id: required field str
 src.server.pack_api.wakeup_rows: module
-src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS: constant str = 'wakeup_id, short_id, conversation_thread_id, user_id, label, kind, timezone, cron, until_at, schedule, stop_reason, next_fire_at, fires_done, last_fired_seq, delivered_seq, last_fired_at, delivered_at, delivered_run_id, symbol, market, price_kind, price_value, pct_from, armed_price, fired_price, warn_at, warned_at, lapse_delivered_at, lapse_delivered_run_id, expires_at, attempt_id, vendor_order_id, baseline_filled_qty, order_outcome, status, cancelled_by, cancelled_at, created_at, updated_at'
+src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS: constant str = 'wakeup_id, short_id, conversation_thread_id, user_id, label, kind, timezone, cron, until_at, schedule, stop_reason, next_fire_at, fires_done, last_fired_seq, delivered_seq, last_fired_at, delivered_at, delivered_run_id, symbol, market, price_kind, price_value, pct_from, armed_price, fired_price, warn_at, warned_at, lapse_delivered_at, lapse_delivered_run_id, expires_at, attempt_id, vendor_order_id, baseline_filled_qty, order_outcome, follow_order, status, cancelled_by, cancelled_at, created_at, updated_at'
 src.server.pack_api.wakeup_rows.as_datetime: def (value: Any) -> datetime | None
 src.server.pack_api.wakeup_rows.as_float: def (value: Any) -> float | None
 src.server.pack_api.wakeup_rows.cols: def (alias: str = '') -> str
@@ -621,6 +621,7 @@ src.server.pack_api.wakeup_setting.WakeupSpec.attempt_id: field #16 str | None =
 src.server.pack_api.wakeup_setting.WakeupSpec.baseline_filled_qty: field #18 float | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.cron: field #4 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.expires_at: field #15 datetime | None = None
+src.server.pack_api.wakeup_setting.WakeupSpec.follow_order: field #19 bool = False
 src.server.pack_api.wakeup_setting.WakeupSpec.kind: required field #1 Literal['at', 'cron', 'price', 'order']
 src.server.pack_api.wakeup_setting.WakeupSpec.label: field #2 str | None = None
 src.server.pack_api.wakeup_setting.WakeupSpec.market: field #9 str | None = None
