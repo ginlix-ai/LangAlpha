@@ -54,6 +54,7 @@ export interface QuoteMention extends QuoteContext {
  */
 export type ChipContext = { kind: 'chip'; label: string; snippet: string } & (
   | { source: 'paste' | 'chart'; path?: never; locator?: never }
+  | { source: 'side-chat'; parentId: string; sideId: string; bookmark: string; throughTurn: number; after: string | null; branch?: number; reset?: boolean; resetPrefixes?: string[]; returnedKey?: string; path?: never; locator?: never }
   | { source: 'range'; path: string; locator: string }
 );
 

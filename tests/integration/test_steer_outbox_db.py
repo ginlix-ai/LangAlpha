@@ -9,36 +9,14 @@ its fate in SQL, so only a real database shows the row ends exactly once.
 from __future__ import annotations
 
 import uuid
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
+
+from tests.integration.thread_fixtures import app_rows as _app_rows
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
-
-
-def _app_rows(monkeypatch):
-    """Hand the outbox tuple rows by default, as the app's pool does; the test
-    pool defaults to dict rows, which would hide a positional read."""
-    from src.server.database import pool
-
-    test_connection = pool.get_db_connection
-
-    @asynccontextmanager
-    async def _get_db_connection(conn=None):
-        if conn is not None:
-            yield conn
-            return
-        async with test_connection() as owned:
-            owned.row_factory = tuple_row
-            try:
-                yield owned
-            finally:
-                owned.row_factory = dict_row
-
-    monkeypatch.setattr(pool, "get_db_connection", _get_db_connection)
 
 
 @pytest_asyncio.fixture(loop_scope="session")

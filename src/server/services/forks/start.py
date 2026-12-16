@@ -15,15 +15,14 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
-from harness.agent.transcript import BorrowedFiles, Window, transcript_subdir
-from src.server.services.forks.model import BorrowedSegment, ForkLineage
+from harness.agent.transcript import BorrowedFiles, TranscriptOrigin, Window, transcript_subdir
+from src.server.services.forks.model import SIDE_CHAT, BorrowedSegment, Borrowing, ForkLineage
 from src.server.services.forks.segments import segment_states
 
 
 @dataclass(frozen=True)
 class ThreadStart:
-    #: The transcript window at the start: its runs are the files the thread
-    #: borrows, and its own number on from ``head.runs + 1``.
+    #: Physical checkpoint window, including context hidden from the transcript.
     head: Window = Window()
     #: The checkpoint holding the state at the start; None for a thread that
     #: starts empty.
@@ -31,18 +30,38 @@ class ThreadStart:
     #: The turns the thread shows from its sources, oldest first.
     ancestors: tuple[BorrowedSegment, ...] = ()
 
+    # A side chat inherits checkpoint context, but shows only its own turns.
+    side_chat_of: str | None = None
+    context_sources: tuple[str, ...] = ()
+
+    @property
+    def history_sources(self) -> tuple[str, ...]:
+        """Directories to route through sender-authorized transcript reads."""
+        sources = [*self.context_sources, *(f.thread_id for f in self.borrowed)]
+        if self.side_chat_of:
+            sources.append(self.side_chat_of)
+        return tuple(dict.fromkeys(sources))
+
+    @classmethod
+    def from_borrow(cls, borrow: Borrowing | None, parent: str | None = None) -> ThreadStart:
+        if borrow is None:
+            return cls(side_chat_of=parent)
+        return cls(borrow.head.window(), borrow.checkpoint_id, borrow.ancestors, parent, borrow.context_sources)
+
     @classmethod
     def of(cls, lineage: Optional[ForkLineage]) -> ThreadStart:
         borrow = lineage.borrow if lineage is not None else None
-        if borrow is None:
-            # A fork that copied its history holds every turn itself.
-            return cls()
-        return cls(borrow.head.window(), borrow.checkpoint_id, borrow.ancestors)
+        parent = lineage.thread_id if lineage and lineage.kind == SIDE_CHAT.name else None
+        return cls.from_borrow(borrow, parent)
 
     @classmethod
     def parse(cls, raw: Any) -> ThreadStart:
         """From a thread's stored ``metadata->'fork'`` value."""
         return cls.of(ForkLineage.parse(raw))
+
+    @property
+    def origin(self) -> TranscriptOrigin:
+        return TranscriptOrigin.at_cut(self.head, self.borrowed)
 
     @property
     def borrowed(self) -> tuple[BorrowedFiles, ...]:
@@ -52,6 +71,8 @@ class ThreadStart:
         """What the thread's own transcript manifest says of the files it
         borrows, each directory a sibling of its own: a fork lives in its
         source's workspace."""
+        if self.side_chat_of:
+            return {"side_chat_of": {"thread_id": self.side_chat_of, "through_turn": self.head.runs}}
         borrowed = self.borrowed
         if not borrowed:
             return {}

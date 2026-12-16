@@ -55,6 +55,12 @@ const mentionSchema = z.union([
   z.object({ kind: z.literal('file'), path: str }),
   z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: str }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.enum(['paste', 'chart']) }),
+  z.object({
+    kind: z.literal('chip'), source: z.literal('side-chat'), label: str, snippet: str,
+    parentId: str, sideId: str, bookmark: str, throughTurn: z.number(), after: z.nullable(str),
+    branch: z.optional(z.number()), reset: z.optional(z.boolean()), resetPrefixes: z.optional(z.array(str)),
+    returnedKey: z.optional(str),
+  }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.literal('range'), path: str, locator: str }),
 ]);
 const commandSchema = z.object({

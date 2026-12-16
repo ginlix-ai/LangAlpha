@@ -354,6 +354,17 @@ class TestMissingKwargsDropTheLine:
                 f"{template} renders a headed blank when nothing is supplied:\n{rendered}"
             )
 
+    def test_side_chats_leave_the_parent_task_alone(self):
+        from harness.agent.middleware.runtime_context.turn_context import ForkNotice
+
+        for level in ("lean", "detailed"):
+            rendered = init_loader().render(
+                "envelope/turn.md.j2", forked=ForkNotice(False, False, side_chat=True),
+                **guidance_template_vars(level),
+            )
+            assert "This is a side chat" in rendered
+            assert "run it again" not in rendered
+
     def test_a_partial_run_line_still_reads(self):
         loader = init_loader()
         assert loader.render("envelope/turn.md.j2", is_subagent=True).strip() == (

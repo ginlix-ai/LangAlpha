@@ -1,5 +1,5 @@
 import { useMemo, type ComponentProps } from 'react';
-import { ChartCandlestick, Quote } from 'lucide-react';
+import { ChartCandlestick, MessageCircleDashed, Quote } from 'lucide-react';
 import { quotePreview } from '@/components/ui/chat-input.quoteTokens';
 import { QuoteCard } from '@/components/ui/chat-input.quoteCard';
 import { parseSentMessage, type SentPart } from '@/components/ui/chat-input.wire';
@@ -8,7 +8,7 @@ import TextMessageContent from '../TextMessageContent';
 import { markDraftTokens } from './sentMessage';
 
 /** The chip it was in the composer, folded, with the rest on hover. */
-function SentContext({ source, body, reply, chart }: { source?: string; body: string; reply?: string; chart?: boolean }) {
+function SentContext({ source, body, reply, chart, sideChat }: Extract<SentPart, { kind: 'context' }>) {
   // A chart's body is a hint for the agent, with nothing in it to read here.
   if (chart) {
     return (
@@ -18,11 +18,12 @@ function SentContext({ source, body, reply, chart }: { source?: string; body: st
       </span>
     );
   }
+  const Icon = sideChat ? MessageCircleDashed : Quote;
   return (
     <QuoteCard quote={body} reply={reply} source={source}>
       <button type="button" className="composer-quote-chip text-left">
-        <Quote className="h-3.5 w-3.5 shrink-0" />
-        <span>{quotePreview(body)}</span>
+        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <span>{sideChat ? source : quotePreview(body)}</span>
       </button>
     </QuoteCard>
   );

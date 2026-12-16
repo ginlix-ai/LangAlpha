@@ -2,7 +2,7 @@
 import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 import type { QuoteContext } from '../chat-input.types';
-import { formatContextBlock, formatQuoteBlock, parseSentMessage, rewriteQuoteBlocks } from '../chat-input.wire';
+import { formatContextBlock, formatQuoteBlock, parseSentMessage, rewriteQuoteBlocks, sideChatBlocks } from '../chat-input.wire';
 
 const t = ((key: string) => key) as unknown as TFunction;
 const said = (snippet: string, reply?: string, speaker = 'Analyst'): QuoteContext => ({ kind: 'quote', snippet, reply, from: { kind: 'message', speaker } });
@@ -56,6 +56,7 @@ describe('what is not a block', () => {
     const start = performance.now();
     parseSentMessage('<quote source="">'.repeat(60_000));
     parseSentMessage('\n<details>\n<summary>[x]</summary>\n\n'.repeat(30_000));
+    parseSentMessage('\n<details>\n<summary>[x]</summary>\n\n```\n'.repeat(30_000) + 'tail\n</details>');
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });
@@ -76,6 +77,33 @@ describe('what would close a tag', () => {
 });
 
 describe('parseSentMessage text', () => {
+  const example = '<details>\n<summary>[Example]</summary>\n\n';
+  it.each([
+    ...['unfinished', '```\nunfinished', '````\nunfinished', '```\nfinished\n```'].map((body) => example + body),
+    '```\n' + example + '```\nfinished',
+  ])('keeps an unfinished details example (%s) separate from an appended side chat', (typed) => {
+    const chip = formatContextBlock({
+      kind: 'chip', source: 'side-chat', parentId: 'p', sideId: 's', label: 'Aside',
+      snippet: 'Read turn 1', after: null, throughTurn: 1, bookmark: 'one',
+    }, t);
+    const message = typed + '\n' + chip;
+    expect(parseSentMessage(message)).toEqual([
+      { kind: 'text', text: typed }, { kind: 'break' },
+      { kind: 'context', source: 'Aside', body: 'Read turn 1', sideChat: true },
+    ]);
+    expect(sideChatBlocks(message)).toMatchObject([{ index: typed.length + 1, snippet: 'Read turn 1' }]);
+  });
+
+  it('keeps a complete example inside a wider chip fence', () => {
+    const example = formatContextBlock({
+      kind: 'chip', source: 'side-chat', parentId: 'p', sideId: 's', label: 'Example',
+      snippet: 'Read turn 1', after: null, throughTurn: 1, bookmark: 'one',
+    }, t);
+    const pasted = formatContextBlock({ kind: 'chip', source: 'paste', label: 'Pasted', snippet: example }, t);
+    expect(parseSentMessage(pasted)).toEqual([{ kind: 'context', body: example }]);
+    expect(sideChatBlocks(pasted)).toEqual([]);
+  });
+
   it('keeps the indent of a line of its own', () => {
     expect(parseSentMessage('    print(1)\n    print(2)')).toEqual([{ kind: 'text', text: '    print(1)\n    print(2)' }]);
     const quote = formatQuoteBlock(said('words'));

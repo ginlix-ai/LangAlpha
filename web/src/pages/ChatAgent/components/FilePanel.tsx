@@ -13,8 +13,10 @@ import {
   openWorkspaceFileRanged, triggerFileDownload, resolveWorkspaceFile, LIVE, type FullRead,
 } from '../utils/api';
 import { folderLinkTarget, linkCandidates } from '../utils/fileRefResolver';
+import type { SideFileArtifact } from './filePanel/sideChat';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { classifyAgentPath, parseAgentPath } from '../utils/agentPaths';
+import { writtenFilePath } from '../utils/fileArtifact';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useHtmlViewMode } from './viewers/html/useHtmlViewMode';
 import { useLatestRef } from '@/hooks/useLatestRef';
@@ -24,11 +26,12 @@ import FileHeaderActions from './FileHeaderActions';
 import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice';
 import './FilePanel.css';
 
+const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'sideChat', ...__PACK_COPY_CHAT__]));
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 const SaveToDrive = React.lazy(withCopy(() => import('@/pages/Drive/SaveToDrive'), ['drive']));
 
 import type { ContextPayload } from '@/components/ui/chat-input.types';
-import type { ApiAdapter, PackTarget, PanelAccess, PanelTarget, TabKindName } from './filePanel/types';
+import type { ApiAdapter, ChatTabSpec, PackTarget, PanelAccess, PanelTarget, TabKindName } from './filePanel/types';
 import { EDITABLE_EXTENSIONS, getFileExtension, viewerFor } from './filePanel/fileMeta';
 import { useFileUpload } from './filePanel/useFileUpload';
 import { useFileEdit } from './filePanel/useFileEdit';
@@ -40,7 +43,7 @@ import { useFileSelection } from './filePanel/useFileSelection';
 import { useFileBackup } from './filePanel/useFileBackup';
 import { useFileFocus } from './filePanel/useFileFocus';
 import { FocusChip } from './filePanel/FocusChip';
-import { useFileTabs, isListingTab, tabKindName, type HistoryDirection } from './filePanel/useFileTabs';
+import { useFileTabs, isListingTab, sameChat, tabKindName, type HistoryDirection } from './filePanel/useFileTabs';
 import { liveViewsFor } from './filePanel/tabKinds';
 import { useTreeFilter } from './filePanel/useTreeFilter';
 import { useTreeInteraction, useTreeOpen } from './filePanel/useTreeInteraction';
@@ -84,6 +87,7 @@ import type { TranscriptReader } from './filePanel/useTranscript';
 const TREE_OVERLAY_WIDTH = 720;
 
 interface FilePanelProps {
+  onFileArtifact?: SideFileArtifact;
   workspaceId: string;
   /** Scopes the tab strip and names the thread whose wakeups the Status tab
    *  follows; absent for a chat that has not sent its first message, or a share. */
@@ -196,6 +200,7 @@ function FilePanel({
   chatKey,
   isActive = true,
   apiAdapter = null,
+  onFileArtifact,
   onAddContext = null,
   agentName,
   showSystemFiles = false,
@@ -266,6 +271,18 @@ function FilePanel({
     [readFileFn, readFileFullFn, downloadFileAsArrayBufferFn, openRangedFn],
   );
   const cache = useFileBodyCache({ scope, workspaceId, readers });
+  // Side writes aren't in the parent transcript's write log. Expire just
+  // this body. Parked edits live separately in useFileEdit.
+  const onSideFileArtifact: SideFileArtifact = useStableHandler((event, profileWritten) => {
+    onFileArtifact?.(event, profileWritten);
+    const { payload } = event;
+    if (payload?.error || (payload?.operation !== 'Write' && payload?.operation !== 'Edit')) return;
+    // A cloud write to /report.md also names its workspace cache key
+    // report.md. Keep the resolved custom-root spelling as well.
+    for (const path of new Set([writtenFilePath(payload, folders), payload.file_path])) {
+      if (typeof path === 'string' && path) cache.invalidate(path, { cancelPending: true });
+    }
+  });
 
   // A peek at one file borrows its workspace's id for its reads; its strip
   // must not become that workspace's seed, so it is kept in memory only, and
@@ -699,6 +716,12 @@ function FilePanel({
     else closeTabsNow(ids);
   }, [tabHasUnsavedChanges, askDiscard, closeTabsNow]);
 
+  // Back and Forward give a revisited chat a fresh tab id while DELETE is in flight.
+  const closeDeletedChat = useStableHandler((chat: ChatTabSpec) => {
+    tabs.forgetChat(chat);
+    closeTabs(tabs.tabs.filter((tab) => tab.kind === 'chat' && sameChat(tab, chat)).map((tab) => tab.id));
+  });
+
   // A step replaces what the tab shows, so it asks what closing the tab would.
   // Read at the moment it runs: the question can put it off while the strip
   // moves on, and a tab no longer in front is not the one the reader stepped.
@@ -992,6 +1015,25 @@ function FilePanel({
                   onComment={fileComments.selectionComment(selectionTooltip)}
                 />
               )}
+              {/* A side chat owns its stream for the lifetime of the tab. */}
+              {tabs.tabs.map((tab) => tab.kind === 'chat' && tab.sideChat && (
+                <Suspense key={tab.id} fallback={null}>
+                  <SideChatPane
+                    side={tab.sideChat}
+                    parentId={threadId}
+                    onAddContext={onAddContext}
+                    onOpenFile={onOpenFile ?? undefined}
+                    onFileArtifact={onSideFileArtifact}
+                    title={tab.title}
+                    active={!treeFull && tab.id === activeTab.id && isActive !== false}
+                    onCreated={(id) => tabs.patchTab(tab.id, (current) =>
+                      current.kind === 'chat' && current.sideChat === tab.sideChat && current.chatId !== `side:${id}`
+                        ? { ...current, chatId: `side:${id}` }
+                        : current)}
+                    onDeleted={() => closeDeletedChat(tab)}
+                  />
+                </Suspense>
+              ))}
               <PreviewPanes tabs={tabs.tabs} activeId={activeTab.id} previews={previews} workspaceId={readOnly ? null : workspaceId} />
               {!treeFull && (
               <ActiveTabBody

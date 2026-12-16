@@ -24,6 +24,7 @@ from langchain_core.messages import (
 from langchain_core.messages.human import HumanMessage
 from langchain_core.messages.utils import convert_to_messages
 
+from harness.agent.steps import complete_step_end
 from harness.agent.middleware._message_utils import (
     is_tool_message,
     message_field,
@@ -809,26 +810,6 @@ def provider_cutoff(messages: list[AnyMessage], cutoff_index: int) -> int:
     return 0
 
 
-def _complete_step_end(messages: Sequence[AnyMessage]) -> int:
-    """Right after the newest model step in ``messages``, the human messages
-    after it aside, when that step is complete: an answer that called no tool,
-    or one whose every call has its result. 0 when it is not, or there is none.
-    """
-    i = len(messages) - 1
-    while i >= 0 and isinstance(messages[i], HumanMessage):
-        i -= 1
-    end = i + 1
-    while i >= 0 and isinstance(messages[i], ToolMessage):
-        i -= 1
-    if i < 0 or not isinstance(messages[i], AIMessage):
-        return 0
-    calls = messages[i].tool_calls
-    if not calls:
-        return end if end == i + 1 else 0
-    answered = {m.tool_call_id for m in messages[i + 1 : end]}
-    return end if all(call["id"] in answered for call in calls) else 0
-
-
 def turn_start_cut(messages: Sequence[AnyMessage], *, after_tools: bool = False) -> int:
     """Where a summary that keeps no turn ends on a turn's first call: right
     after the last answer, which called no tool, with the user's new message
@@ -842,7 +823,7 @@ def turn_start_cut(messages: Sequence[AnyMessage], *, after_tools: bool = False)
     opened (its ``Task(action="resume")``) is not one: it runs before the run's
     first call, after the user's message, which a cut there would summarize.
     """
-    end = _complete_step_end(messages)
+    end = complete_step_end(messages) or 0
     if not 0 < end < len(messages):
         return 0
     if isinstance(messages[end - 1], AIMessage):
@@ -860,7 +841,7 @@ def step_cut(messages: Sequence[AnyMessage]) -> int:
     step steering made is not the agent's, and the user's message before it
     must stay word for word, so it has no cut either.
     """
-    end = _complete_step_end(messages)
+    end = complete_step_end(messages) or 0
     if not end or not isinstance(messages[end - 1], ToolMessage):
         return 0
     return 0 if _steered(messages, end) else end
@@ -879,7 +860,7 @@ def settled_end(messages: Sequence[AnyMessage]) -> int:
     result, as after a turn cancelled mid-tool, since only the next turn's
     start answers it.
     """
-    return len(messages) if _complete_step_end(messages) else 0
+    return len(messages) if complete_step_end(messages) else 0
 
 
 def strip_orphan_tool_messages(tail: list[AnyMessage]) -> list[AnyMessage]:

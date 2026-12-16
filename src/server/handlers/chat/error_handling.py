@@ -288,6 +288,7 @@ async def handle_workflow_error(
     again.
     """
     from src.server.database.runs.subagent_runs import TaskRunSlotBusyError
+    from src.server.database.thread_fork import SideChatClosedError
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.runs.coordinator import (
         AttemptConflictError,
@@ -314,6 +315,11 @@ async def handle_workflow_error(
     # Captured before any release below flips ownership — the finalize
     # branches must see the run this scope owned at error time.
     run_handle = scope.owned_run_handle
+    # Setup can fail after START but before metadata reaches the client.
+    run_named = (
+        {"run_id": run_handle.run_id, "turn_index": run_handle.turn_index}
+        if run_handle is not None else {}
+    )
     # Only a run this scope still owns is finalized here, and that is a run
     # the graph never started, so its message is in no checkpoint yet.
     pending_stamp = pending_input_stamp(request)
@@ -454,8 +460,7 @@ async def handle_workflow_error(
             error_payload["member"] = detail["member"]
         # The run it cancelled stays the thread's latest attempt, which the
         # client names on its next edit, so the frame names it too.
-        if run_handle is not None:
-            error_payload["run_id"] = run_handle.run_id
+        error_payload.update(run_named)
         yield _emit_sse_error(handler, error_payload)
         return
 
@@ -494,6 +499,7 @@ async def handle_workflow_error(
             error_payload.update(
                 run_id=str(existing.get("conversation_response_id") or ""),
                 run_status=existing.get("status"),
+                turn_index=existing.get("turn_index"),
                 run_thread_id=ex_thread,
                 retryable=can_retry(existing),
             )
@@ -523,6 +529,7 @@ async def handle_workflow_error(
             StaleForkError,
             qr_db.QueryConflictError,
             WorkspaceMovingError,
+            SideChatClosedError,
         ),
     ):
         await scope.release_slot()
@@ -536,6 +543,11 @@ async def handle_workflow_error(
             detail = await another_member_detail(running_sender)
         elif isinstance(e, (RunSlotBusyError, TaskRunSlotBusyError)):
             detail = admission_conflict_detail("running")
+        elif isinstance(e, SideChatClosedError):
+            detail = {
+                "code": "side_chat_closed",
+                "message": "This side chat closed when its parent was deleted.",
+            }
         elif isinstance(e, WorkspaceMovingError):
             detail = admission_conflict_detail("workspace_moving")
         elif isinstance(e, StaleForkError):
@@ -647,8 +659,7 @@ async def handle_workflow_error(
             **{k: v for k, v in fields.items() if k != "error_type"},
             **shown,
         }
-        if run_handle is not None:
-            error_payload["run_id"] = run_handle.run_id
+        error_payload.update(run_named)
         yield _emit_sse_error(handler, error_payload)
         return
 
@@ -662,7 +673,6 @@ async def handle_workflow_error(
     is_recoverable = classification["is_recoverable"]
     # A START that committed left this run as the thread's latest attempt,
     # which the client names on its next edit; a refused one left nothing.
-    run_named = {"run_id": run_handle.run_id} if run_handle is not None else {}
     error_type = classification["error_type"]
 
     if is_recoverable:

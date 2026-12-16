@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
-import { findTriggerIndex, sameMention } from './chat-input.helpers';
+import { findTriggerIndex, refreshSideChat, sameMention } from './chat-input.helpers';
 import type { ChipContext, FileMention, MentionedFile } from './chat-input.types';
 
 /**
@@ -97,7 +97,12 @@ export function useMentions({
   }, [mentionStart, message, setMessage, textareaRef, close]);
 
   const addMention = useCallback((mention: FileMention | ChipContext) => {
-    setMentionedFiles((prev) => (prev.some((f) => sameMention(f, mention)) ? prev : [...prev, mention]));
+    setMentionedFiles((prev) => {
+      if (mention.kind === 'chip' && mention.source === 'side-chat') {
+        return refreshSideChat(prev, mention);
+      }
+      return prev.some((f) => sameMention(f, mention)) ? prev : [...prev, mention];
+    });
   }, []);
 
   const removeMention = useCallback((chip: ChipContext) => {

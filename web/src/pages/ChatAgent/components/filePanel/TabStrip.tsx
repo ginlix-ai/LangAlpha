@@ -71,7 +71,7 @@ interface TabStripProps {
 type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | ReceivedMessage | string | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
-  if (tab.kind === 'chat') return reader.conversation(tab.chatId)?.agent.description.trim();
+  if (tab.kind === 'chat') return tab.sideChat ? tab.title : reader.conversation(tab.chatId)?.agent.description.trim();
   if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId, tab.agentId);
   if (tab.kind === 'sources') return reader.sources(tab.messageId);
   if (tab.kind === 'message') return reader.agentMessage(tab.messageId);

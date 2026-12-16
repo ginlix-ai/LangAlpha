@@ -73,7 +73,7 @@ def _owned(
     else:
         sql = "w.user_id = %(user_id)s AND w.status <> 'deleted'"
     if thread:
-        sql += " AND t.archived_at IS NULL"
+        sql += " AND t.archived_at IS NULL AND " + _sql.not_side_chat()
         if shared:
             # Another's thread there is one shared with its workspace or
             # theirs: the thread rule every list applies.

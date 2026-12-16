@@ -16,6 +16,9 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
 import { settleMountEffect } from './chatHookHarness';
 import type { AssistantMessage, ChatMessage, UserMessage } from '@/types/chat';
+import type { ComposerDraft } from '@/components/ui/chat-input.types';
+import { userLocalStorage } from '@/lib/userStorage';
+import { currentShare, lastShared, forgetShared, onSideChatAccepted, returnedSideDrafts, rewindShared, sharedPosition, undoReturnedShares } from '../utils/sideChatBookmarks';
 import type { ChartView } from '@/pages/MarketView/types/chartView';
 
 vi.mock('react-i18next', () => ({
@@ -90,7 +93,7 @@ function sse(runId: string, frames: string[], { drop }: { drop: boolean }): Resp
 interface Post { path: 'messages' | 'retry'; body: Record<string, unknown> }
 let posts: Post[] = [];
 let onSend: (n: number) => Response;
-let onRetry: (n: number) => Response;
+let onRetry: (n: number) => Response | Promise<Response>;
 const retryPosts = () => posts.filter((p) => p.path === 'retry');
 const sendPosts = () => posts.filter((p) => p.path === 'messages');
 
@@ -123,9 +126,14 @@ async function advance(ms: number) {
   }
 }
 
+const sideDraft = (): ComposerDraft => ({ text: QUESTION, commands: [], files: [], mentions: [{
+  kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside',
+  label: 'Aside', snippet: 'Read turn 1', bookmark: 'version-one', throughTurn: 1, after: null,
+}] });
+
 async function mountAndSend(
   additionalContext: Record<string, unknown>[] | null = null,
-  options: { subagentsAllowed?: boolean; packContext?: { chart_views: ChartView[] } } = {},
+  options: { draft?: ComposerDraft; subagentsAllowed?: boolean; packContext?: { chart_views: ChartView[] } } = {},
 ) {
   const rendered = renderHookWithProviders(() => useChatMessages(WS, TID));
   await waitFor(() => expect(mockReplay).toHaveBeenCalled());
@@ -205,6 +213,37 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     expect(published.some(settledEmpty)).toBe(false);
   });
 
+  it('records a committed share at its server turn before retrying setup', async () => {
+    const committed = retryFrame(1).replace('"auto_retry"', '"run_id":"run-1","turn_index":4,"auto_retry"');
+    onSend = () => sse('run-1', [STARTING, committed], { drop: true });
+    onRetry = () => sse('run-2', [metadataFrame('run-2', 1), ANSWER], { drop: false });
+    await mountAndSend(CONTEXT, { draft: sideDraft() });
+    expect(lastShared(TID, 'aside')).toBe('version-one');
+    await advance(1000);
+    rewindShared(TID, 5, false);
+    expect(lastShared(TID, 'aside')).toBe('version-one');
+    rewindShared(TID, 4, false);
+    expect(lastShared(TID, 'aside')).toBeNull();
+    forgetShared(TID, 'aside');
+  });
+
+  it('shares the attached turns once /retry is accepted after a failure before metadata', async () => {
+    onSend = () => sse('run-1', [STARTING, retryFrame(1)], { drop: true });
+    let release!: (response: Response) => void;
+    onRetry = () => new Promise<Response>((resolve) => { release = resolve; });
+
+    await mountAndSend(CONTEXT, { draft: sideDraft() });
+    expect(lastShared(TID, 'aside')).toBeNull();
+    await advance(1000);
+    expect(retryPosts()).toHaveLength(1);
+    expect(lastShared(TID, 'aside')).toBeNull();
+    release(sse('run-2', [metadataFrame('run-2'), ANSWER], { drop: false }));
+    await advance(0);
+    expect(sharedPosition(TID, 'aside').shareKeys).toEqual([sendPosts()[0].body.request_key]);
+    expect(lastShared(TID, 'aside')).toBe('version-one');
+    forgetShared(TID, 'aside');
+  });
+
   it('stops at the client bound and leaves the reply failed, and the manual Retry still works', async () => {
     // Every attempt fails the same way, and the server reports attempt 1 each
     // time (it does when the failure lands outside the run it numbers), so
@@ -272,6 +311,27 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
 
     expect(mockStatus.mock.calls.length).toBeGreaterThan(statusCallsAtMount);
     expect(retryPosts()).toHaveLength(0);
+  });
+
+  it('restores the original side draft when an automatic resend gets a definite refusal', async () => {
+    const onRefused = vi.fn(() => true);
+    const sideChat = { mode: 'resume' as const, onRefused, onAccepted: vi.fn() };
+    onSend = (n) => n === 1
+      ? sse('run-1', [STARTING, retryFrame(1, 'resend')], { drop: true })
+      : new Response(JSON.stringify({ detail: 'Rate limit exceeded.' }), { status: 429 });
+    const { result } = renderHookWithProviders(() => useChatMessages(WS, TID, { sideChat }));
+    await waitFor(() => expect(mockReplay).toHaveBeenCalled());
+    await settleMountEffect();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => {
+      await result.current.handleSendMessage(QUESTION, null, null, {}, { requestKey: 'draft-key' });
+    });
+    expect(onRefused).not.toHaveBeenCalled();
+    await advance(1000);
+    expect(sendPosts()).toHaveLength(2);
+    expect(onRefused).toHaveBeenCalledWith('draft-key');
+    expect(sideChat.onAccepted).not.toHaveBeenCalled();
+    expect(users(result.current.messages)).toHaveLength(0);
   });
 
   it('resends the same message as a send when the server started no run', async () => {
@@ -346,12 +406,228 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     expect(retryPosts()[0].body).toMatchObject({ run_id: 'run-1', chart_views: VIEWS });
   });
 
+  it('keeps a shorter receipt for rollback, and accepts a reset only from the last digest', () => {
+    const receipt = (throughTurn: number, bookmark: string, reset = false) => onSideChatAccepted(TID, {
+      text: 'more', commands: [], files: [], mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside',
+        label: 'Aside', snippet: 'Read turns', bookmark, throughTurn, reset, ...sharedPosition(TID, 'aside'),
+      }],
+    })!;
+    const delayed = receipt(1, 'delayed');
+    const returned = receipt(2, 'returned');
+    const retained = receipt(3, 'queued');
+    receipt(4, 'undone')(0, 'a', true);
+    rewindShared(TID, 1, false);
+    undoReturnedShares(TID, new Set(['a', 'b']));
+    returned(0, 'b', true);
+    expect(lastShared(TID, 'aside')).toBeNull();
+    delayed(0);
+    expect(lastShared(TID, 'aside')).toBe('delayed');
+    retained(1, 'c', true);
+    expect(sharedPosition(TID, 'aside').shareKeys).toEqual(['c']);
+    undoReturnedShares(TID, new Set(['c']));
+    expect(lastShared(TID, 'aside')).toBe('delayed');
+    forgetShared(TID, 'aside');
+
+    const first = receipt(1, 'first');
+    rewindShared(TID, 5, false);
+    first(5);
+    expect(lastShared(TID, 'aside')).toBeNull();
+    const earlier = receipt(3, 'third');
+    const surviving = receipt(4, 'fourth');
+    const removed = receipt(7, 'seventh');
+    receipt(6, 'sixth')(2);
+    earlier(1);
+    expect(lastShared(TID, 'aside')).toBe('sixth');
+    rewindShared(TID, 2, false);
+    expect(lastShared(TID, 'aside')).toBe('third');
+    rewindShared(TID, 2, true);
+    surviving(1);
+    removed(2);
+    expect(lastShared(TID, 'aside')).toBe('fourth');
+    receipt(6, 'sixth')(2);
+    const oldBranch = receipt(8, 'old-eighth');
+    receipt(2, 'rewritten', true)();
+    oldBranch();
+    expect(lastShared(TID, 'aside')).toBe('rewritten');
+    const longer = receipt(5, 'new-fifth');
+    receipt(3, 'new-third')();
+    longer();
+    expect(lastShared(TID, 'aside')).toBe('new-fifth');
+    forgetShared(TID, 'aside');
+  });
+
+  const resetDraft = (bookmark: string, resetPrefixes: string[]): ComposerDraft => ({
+    ...sideDraft(), mentions: [{
+      kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside', label: 'Aside',
+      snippet: 'Read turns', bookmark, throughTurn: resetPrefixes.length + 1,
+      reset: true, resetPrefixes, ...sharedPosition(TID, 'aside'),
+    }],
+  });
+
+  it.each([false, true])('keeps compatible resets in prefix order (longer first: %s)', (longerFirst) => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'old');
+      const replace = (bookmark: string, prefixes: string[]) =>
+        onSideChatAccepted(TID, resetDraft(bookmark, prefixes))!;
+      const short = replace('a', []);
+      const longer = replace('b', ['a']);
+      const different = replace('z', ['a', 'y']);
+      if (longerFirst) longer(2, 'two');
+      short(1, 'one');
+      if (!longerFirst) longer(2, 'two');
+      different(3, 'other');
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'b', shareKeys: ['two'] });
+      rewindShared(TID, 2, false);
+      expect(lastShared(TID, 'aside')).toBe('a');
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it.each([false, true])('retains a reset for rollback past a longer extension (late reset: %s)', async (late) => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'old');
+      const short = onSideChatAccepted(TID, resetDraft('a', []))!;
+      const longer = onSideChatAccepted(TID, resetDraft('b', ['a']))!;
+      short(1, 'one');
+      const extension: ComposerDraft = { ...sideDraft(), mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside', label: 'Aside',
+        snippet: 'Read turns 2–3', bookmark: 'c', throughTurn: 3, ...sharedPosition(TID, 'aside'),
+      }] };
+      if (!late) longer(2, 'two');
+      onSideChatAccepted(TID, extension)!(3, 'three');
+      if (late) longer(2, 'two');
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'c', shareKeys: ['one', 'three'] });
+      await undoReturnedShares(TID, new Set(['one']));
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'c', shareKeys: ['two', 'three'] });
+      const missingBoth = await currentShare(TID, 'aside', new AbortController().signal, new Set(['one', 'two']));
+      expect(missingBoth).toMatchObject({ after: 'version-one', shareKeys: ['old'] });
+      await undoReturnedShares(TID, new Set(['three']));
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'b', shareKeys: ['two'] });
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it.each([false, true])('checks a delayed reset against a parent cut (cut before reset: %s)', (cutFirst) => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'old');
+      const short = onSideChatAccepted(TID, resetDraft('a', []))!;
+      const longer = onSideChatAccepted(TID, resetDraft('b', ['a']))!;
+      if (cutFirst) rewindShared(TID, 2, false);
+      short(1, 'one');
+      if (!cutFirst) rewindShared(TID, 2, false);
+      longer(2, 'two');
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'a', shareKeys: ['one'] });
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it('keeps the draft through a refused storage write until Stop returns it', async () => {
+    const writing = new Map<string, ComposerDraft>();
+    const accept = onSideChatAccepted(TID, sideDraft(), 1, true, writing)!;
+    const full = vi.spyOn(userLocalStorage, 'setItem').mockReturnValue(false);
+    try {
+      accept(1, 'queued');
+      await currentShare(TID, 'aside', new AbortController().signal);
+      expect(full).toHaveBeenCalledWith(`side-chat:shares:${TID}`, expect.stringContaining('"queued"'));
+      expect(lastShared(TID, 'aside')).toBeNull();
+      full.mockRestore();
+      const drafts = returnedSideDrafts(TID, [{ request_key: 'queued', content: 'wire' }], writing);
+      expect(drafts.get('queued')).toEqual(sideDraft());
+      await undoReturnedShares(TID, new Set(['queued']));
+      onSideChatAccepted(TID, drafts.get('queued'))!(2, 'resent');
+      expect(lastShared(TID, 'aside')).toBe('version-one');
+    } finally {
+      full.mockRestore();
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it('restores the prefix proof when a stopped reset is resent after a shorter reset', async () => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'old');
+      onSideChatAccepted(TID, resetDraft('b', ['a']))!(1, 'queued', true);
+      const content = 'More\n\n<details>\n<summary>[Side chat · Aside]</summary>\n\n```\nRead turns\n```\n</details>';
+      const drafts = returnedSideDrafts(TID, [{ request_key: 'queued', content }]);
+      await undoReturnedShares(TID, new Set(['queued']));
+      onSideChatAccepted(TID, resetDraft('a', []))!(2, 'short');
+      expect(lastShared(TID, 'aside')).toBe('a');
+      onSideChatAccepted(TID, drafts.get('queued'))!(3, 'resent');
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'b', shareKeys: ['resent'] });
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it.each([0, 1])('accepts a reset sent after a parent cut at %i but rejects a stale side branch', (cut) => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'old');
+      const extension: ComposerDraft = { ...sideDraft(), mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside', label: 'Aside',
+        snippet: 'Read turn 2', bookmark: 'two', throughTurn: 2, ...sharedPosition(TID, 'aside'),
+      }] };
+      onSideChatAccepted(TID, extension)!(1, 'old-two');
+      const prepared = resetDraft('a', []);
+      const stale = resetDraft('other', []);
+      rewindShared(TID, cut, false);
+      onSideChatAccepted(TID, prepared)!(cut, 'new');
+      expect(sharedPosition(TID, 'aside')).toMatchObject({ after: 'a', shareKeys: ['new'] });
+      rewindShared(TID, 0, false);
+      onSideChatAccepted(TID, stale)!(0, 'stale');
+      expect(lastShared(TID, 'aside')).toBeNull();
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it('applies a parent cut to a pending send but not a draft sent after the cut', () => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0);
+      const draft: ComposerDraft = { ...sideDraft(), mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside', label: 'Aside',
+        snippet: 'Read turn 2', bookmark: 'two', throughTurn: 2, ...sharedPosition(TID, 'aside'),
+      }] };
+      const pending = onSideChatAccepted(TID, draft)!;
+      rewindShared(TID, 0, true);
+      pending(1);
+      expect(lastShared(TID, 'aside')).toBe('version-one');
+      onSideChatAccepted(TID, draft)!(1);
+      expect(lastShared(TID, 'aside')).toBe('two');
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
+  it.each([true, false])('keeps an unshared gap when a steer returns before acceptance: %s', (before) => {
+    try {
+      onSideChatAccepted(TID, sideDraft())!(0, 'queued', true);
+      const draft: ComposerDraft = { ...sideDraft(), mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: TID, sideId: 'aside', label: 'Aside',
+        snippet: 'Read turn 2', bookmark: 'two', throughTurn: 2, ...sharedPosition(TID, 'aside'),
+      }] };
+      if (before) undoReturnedShares(TID, new Set(['queued']));
+      onSideChatAccepted(TID, draft)!(1);
+      if (!before) {
+        expect(sharedPosition(TID, 'aside').shareKeys).toEqual(['queued']);
+        undoReturnedShares(TID, new Set(['queued']));
+      }
+      expect(lastShared(TID, 'aside')).toBeNull();
+      onSideChatAccepted(TID, sideDraft())!(2);
+      expect(lastShared(TID, 'aside')).toBe('two');
+    } finally {
+      forgetShared(TID, 'aside');
+    }
+  });
+
   it('a failure `error` with no run left keeps the send for the manual Retry', async () => {
     onSend = (n) => n === 1
       ? sse('run-1', [STARTING, failureFrame('resend')], { drop: true })
       : sse('run-2', [metadataFrame('run-2'), ANSWER], { drop: false });
 
-    const { result, statusCallsAtMount } = await mountAndSend(CONTEXT);
+    const { result, statusCallsAtMount } = await mountAndSend(CONTEXT, { draft: sideDraft() });
     await advance(60_000);
 
     // Failed in place, with no reconnect to a run that was never started, and
@@ -362,10 +638,13 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     expect(users(result.current.messages)[0].isHistory).toBeFalsy();
     expect(result.current.isLoading).toBe(false);
 
+    expect(lastShared(TID, 'aside')).toBeNull();
     await act(async () => {
       await result.current.handleRetry();
     });
 
+    expect(lastShared(TID, 'aside')).toBe('version-one');
+    forgetShared(TID, 'aside');
     expect(retryPosts()).toHaveLength(0);
     expect(sendPosts()[1].body).toMatchObject({
       messages: [{ role: 'user', content: QUESTION }],
@@ -449,6 +728,40 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
       }),
     }) as unknown as Response;
     const answered = (runId: string) => sse(runId, [metadataFrame(runId), ANSWER, RUN_END], { drop: false });
+
+    it.each(['event', 'duplicate'])('rechecks an idle send steered by the server on regenerate (%s)', async (kind) => {
+      onSend = () => kind === 'event'
+        ? sse('run-1', [`event: steering_accepted\ndata: {"turn_index":3,"position":1}\n\n`], { drop: false })
+        : conflict({ run_status: 'in_progress', steered: true, turn_index: 3 });
+      try {
+        await mountAndSend(null, { draft: sideDraft() });
+        expect(lastShared(TID, 'aside')).toBe('version-one');
+        rewindShared(TID, 3, true);
+        expect(sharedPosition(TID, 'aside').shareKeys).toEqual([sendPosts()[0].body.request_key]);
+        rewindShared(TID, 3, false);
+        expect(sharedPosition(TID, 'aside').shareKeys).toEqual([sendPosts()[0].body.request_key]);
+      } finally {
+        forgetShared(TID, 'aside');
+      }
+    });
+
+    it.each(['completed', 'error'])('records the actual turn of a %s duplicate', async (run_status) => {
+      onSend = (n) => n === 1
+        ? sse('run-1', [KEEPALIVE], { drop: true })
+        : conflict({ run_status, turn_index: 4 });
+      onRetry = () => answered('run-2');
+      try {
+        await mountAndSend(null, { draft: sideDraft() });
+        await advance(1000);
+        expect(lastShared(TID, 'aside')).toBe('version-one');
+        rewindShared(TID, 5, false);
+        expect(lastShared(TID, 'aside')).toBe('version-one');
+        rewindShared(TID, 4, false);
+        expect(lastShared(TID, 'aside')).toBeNull();
+      } finally {
+        forgetShared(TID, 'aside');
+      }
+    });
 
     it('sends the message again under its key, without a second bubble', async () => {
       onSend = (n) => (n === 1 ? sse('run-1', [KEEPALIVE, KEEPALIVE], { drop: true }) : answered('run-2'));

@@ -17,7 +17,7 @@ export interface ThreadDeleteConfirm {
 }
 
 /** The one confirm every thread delete goes through (gallery card, sidebar menu). */
-export function useThreadDeleteConfirm(): ThreadDeleteConfirm {
+export function useThreadDeleteConfirm(kind: 'thread' | 'side-chat' = 'thread'): ThreadDeleteConfirm {
   const { t } = useTranslation();
   const [pending, setPending] = useState<{ threadId: string; title: string; remove: () => Promise<unknown> } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,7 +31,10 @@ export function useThreadDeleteConfirm(): ThreadDeleteConfirm {
   // the dialog says how many there are.
   const forkThreadId = pending?.threadId ?? '';
   const { data: forkCount } = useQuery({ ...threadForkCountQuery(forkThreadId), enabled: !!forkThreadId });
-  const note = pending && forkCount ? t('thread.forkCountNote', { count: forkCount }) : null;
+  const note = [
+    kind === 'thread' && t('thread.deleteSideChatsNote'),
+    forkCount && t('thread.forkCountNote', { count: forkCount }),
+  ].filter(Boolean).join(' ');
 
   const handleConfirm = async () => {
     if (!pending || busy) return;

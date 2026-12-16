@@ -10,17 +10,9 @@ import {
   normalizeWireStatus,
 } from '../../session/subagents/subagentStatus';
 import { type SubagentTokenUsage, ZERO_USAGE } from '../../utils/tokenUsage';
-import {
-  resolveSubagentTelemetry as resolveSubagentTelemetryPure,
-  type SubagentDataLike,
-  type SubagentHistoryLike,
-} from '../../session/subagents/resolveSubagentTelemetry';
+import { useTaskTelemetry } from '../SubagentTelemetryContext';
 import { taskRunFromWire } from '../../session/subagents/taskRuns';
-import {
-  WORKFLOW_TASK_TYPE,
-  resolveWorkflowRun as resolveWorkflowRunPure,
-  type WorkflowRunState,
-} from '../../session/subagents/workflowRunState';
+import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import { getSubagentTaskStatus } from '../../utils/api';
 import { taskIdFromAgentId } from '../../utils/agentId';
 import type { useCardState } from '../../hooks/useCardState';
@@ -101,33 +93,9 @@ export function useSubagentTabs({
 
   const getAgent = useAgentReader(cards, historyEntries, getTaskRuns);
 
-  // Per-subagent telemetry resolver consumed by MessageList. Maps a message
-  // segment's `subagentId` (a toolCallId) through `resolveSubagentIdToAgentId`
-  // and reads tool count + token usage off the matching card. Falls back to
-  // the history entry on a fresh load — cards are created lazily on click,
-  // so without this fallback the inline row would stay hidden after refresh
-  // until the user clicks into the subagent. Keeping the resolution in this
-  // closure means MessageList never touches the cards or the toolCallId map
-  // directly.
-  const resolveSubagentTelemetry = useCallback((subagentId: string) => {
-    const agentId = resolveSubagentIdToAgentId(subagentId);
-    const card = cards[`subagent-${agentId}`];
-    const sd = card?.subagentData as SubagentDataLike | undefined;
-    const history = getSubagentHistory?.(subagentId) as SubagentHistoryLike | undefined;
-    // The segment's id is the Task call it stands for, which names the run
-    // its row draws when the task was resumed. The card's lane is where its
-    // current call runs.
-    return resolveSubagentTelemetryPure(sd, history, getTaskRuns?.(subagentId) ?? [], subagentId, card ? agentId : undefined);
-  }, [cards, resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns]);
-
-  // Same closure shape for workflow-run progress: the inline WorkflowRunCard
-  // subscribes at the leaf and reads the live card's reduced state, falling
-  // back to the history projection after a refresh.
-  const resolveWorkflowRun = useCallback((subagentId: string) => {
-    const card = cards[`subagent-${resolveSubagentIdToAgentId(subagentId)}`];
-    const history = getSubagentHistory?.(subagentId) as { workflowRun?: WorkflowRunState } | null;
-    return resolveWorkflowRunPure(card?.subagentData?.workflowRun, history?.workflowRun);
-  }, [cards, resolveSubagentIdToAgentId, getSubagentHistory]);
+  const { subagentTelemetry, resolveWorkflowRun } = useTaskTelemetry(cards, {
+    resolveSubagentIdToAgentId, getSubagentHistory, getTaskRuns,
+  });
 
   const activeAgent = activeAgentId === 'main' ? null : getAgent(activeAgentId) ?? null;
   const showMainTranscript = useCallback(() => switchAgent('main'), [switchAgent]);
@@ -328,7 +296,7 @@ export function useSubagentTabs({
     showMainTranscript,
     handleOpenSubagentTask,
     handleSubagentInstruction,
-    resolveSubagentTelemetry,
+    subagentTelemetry,
     resolveWorkflowRun,
   };
 }

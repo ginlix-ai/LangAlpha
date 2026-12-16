@@ -9,12 +9,13 @@ writes an ``outcome`` and closes the row, so a row without one is live.
 """
 
 from datetime import datetime
+from hashlib import sha256
 from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg.rows import dict_row
 
 from src.server.contracts.status import Stopper, gives_back
-from src.server.database import pool
+from src.server.database import pool, thread_fork
 from src.server.database.shared_workspaces import former_member_sql
 from src.server.database.runs._outbox_sql import (
     _IS_PLATFORM_SQL,
@@ -83,6 +84,62 @@ _STEER_JOB_COLUMNS = (
 )
 
 
+# Same envelope as chat-input.wire.ts. This only decides whether to
+# retain a receipt, never who can read the attachment.
+SIDE_CHAT_MARKER = "<summary>[Side chat · "
+
+
+def steer_receipt(request_key: str) -> str:
+    """The archive only needs equality, never the original idempotency key."""
+    return sha256(request_key.encode()).hexdigest()
+
+
+async def missing_shares(thread_id: str, keys: list[str], user_id: str) -> list[str]:
+    """Which messages are neither queued nor part of the current parent branch?
+
+    The admitting run can finish before the steer is read. A question that
+    starts its own turn survives regeneration on the query, while a mid-turn
+    message survives only on the response that read it. The outbox covers
+    pending work. Delivery records the receipt before terminal jobs expire.
+    """
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT k.request_key
+              FROM unnest(%(keys)s::text[], %(questions)s::text[], %(receipts)s::text[])
+                   AS k(request_key, question, receipt)
+             WHERE NOT EXISTS (
+                SELECT 1 FROM hook_outbox o
+                 WHERE o.idempotency_key = 'steer:' || k.request_key AND o.ordering_key = %(ordering)s
+                   AND o.payload->>'user_id' = %(user)s AND (
+                      {_steer_sql(_LIVE_STEER_SQL)} OR
+                      (o.payload->>'outcome' = 'delivered' AND EXISTS (
+                          SELECT 1 FROM conversation_responses r
+                           WHERE r.conversation_thread_id = %(thread)s
+                             AND r.conversation_response_id = (o.payload->>'steered_run_id')::uuid
+                      ))
+                   )
+                UNION ALL
+                SELECT 1 FROM conversation_queries q
+                 WHERE q.conversation_thread_id = %(thread)s
+                   AND (q.metadata->>'question_receipt' = k.question
+                        OR q.metadata->'input_steer_receipts' ? k.question)
+                UNION ALL
+                SELECT 1 FROM conversation_responses r
+                 WHERE r.conversation_thread_id = %(thread)s
+                   AND r.metadata->>'user_id' = %(user)s
+                   AND r.metadata->'steer_receipts' ? k.receipt
+            )
+            """,
+            dict(
+                thread=thread_id, user=user_id, ordering=steer_ordering_key(thread_id),
+                keys=keys, receipts=[steer_receipt(key) for key in keys],
+                questions=[steer_receipt(f"{user_id}:{key}") for key in keys],
+            ),
+        )
+        return [row["request_key"] for row in await cur.fetchall()]
+
+
 async def get_steer_job(idempotency_key: str, conn=None) -> Optional[Dict[str, Any]]:
     """A steer row by its key: ``{id, status, attempts, run_id, payload,
     created_at}``."""
@@ -144,6 +201,17 @@ async def _admit(
     return {"state": "not_running"}
 
 
+async def _lock_steer_parent(cur, thread_id: str) -> None:
+    await cur.execute(
+        f"SELECT {thread_fork.ATTACHED_PARENT_SQL} AS side_parent FROM conversation_threads t"
+        " WHERE conversation_thread_id = %s",
+        (thread_id,),
+    )
+    thread = await cur.fetchone()
+    if thread and thread["side_parent"]:
+        await thread_fork.lock_side_chat_parent(cur, thread_id, thread["side_parent"])
+
+
 async def admit_steer(
     *,
     thread_id: str,
@@ -175,6 +243,7 @@ async def admit_steer(
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
+                await _lock_steer_parent(cur, thread_id)
                 if origin_stamp is not None:
                     existing = await get_steer_job(idempotency_key, conn=conn)
                     if existing is not None:
@@ -271,6 +340,10 @@ async def admit_task_steer(
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
+                try:
+                    await _lock_steer_parent(cur, thread_id)
+                except thread_fork.SideChatClosedError:
+                    return {"state": "not_running"}
                 return await _admit(
                     cur,
                     owner_sql="""
@@ -547,7 +620,9 @@ def _owner_sql(owner: Tuple[str, str]) -> str:
     raise ValueError(f"unknown steer owner kind {kind!r}")
 
 
-async def hold_jobs(job_ids: List[str], *, owner: Tuple[str, str]) -> List[str]:
+async def hold_jobs(
+    job_ids: List[str], *, owner: Tuple[str, str], ahead_of_input: bool = False
+) -> List[str]:
     """Hold rows a live agent is taking in; returns the ids won.
 
     ``owner`` is ``("run", run_id)`` or ``("task", task_run_id)``, locked
@@ -574,8 +649,10 @@ async def hold_jobs(job_ids: List[str], *, owner: Tuple[str, str]) -> List[str]:
                     SET status = 'pending',
                         next_retry_at = 'infinity'::timestamptz,
                         lease_expires_at = NULL,
-                        payload = (o.payload - 'due_at')
+                        payload = (o.payload - 'due_at' - 'ahead_of_input')
                             || jsonb_build_object('steered_run_id', %(owner)s::text)
+                            || CASE WHEN %(ahead)s THEN '{{"ahead_of_input":true}}'::jsonb
+                                    ELSE '{{}}'::jsonb END
                     WHERE o.hook_outbox_id = ANY(%(ids)s::uuid[])
                       AND {_steer_sql(_TAKEABLE_STEER_SQL)}
                       AND (%(home)s::text IS NULL OR COALESCE(
@@ -590,6 +667,7 @@ async def hold_jobs(job_ids: List[str], *, owner: Tuple[str, str]) -> List[str]:
                         "owner": owner_id,
                         "ids": job_ids,
                         "run_id": owner_id if kind == "run" else None,
+                        "ahead": ahead_of_input,
                         "home": home,
                     },
                 )
@@ -712,20 +790,55 @@ async def confirm_jobs(
         return []
     kind, owner_id = owner
     async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                UPDATE hook_outbox o
-                SET {_closed_steer_set(_CONFIRMED_OUTCOME_SQL)}
-                WHERE o.hook_outbox_id = ANY(%(ids)s::uuid[])
-                  AND o.status = 'pending'
-                  AND o.payload->>'steered_run_id' = %(owner)s::text
-                  AND {_steer_sql(_LIVE_STEER_SQL)}
-                RETURNING o.hook_outbox_id
+                WITH delivered AS (
+                    UPDATE hook_outbox o
+                    SET {_closed_steer_set(_CONFIRMED_OUTCOME_SQL)}
+                    WHERE o.hook_outbox_id = ANY(%(ids)s::uuid[])
+                      AND o.status = 'pending'
+                      AND o.payload->>'steered_run_id' = %(owner)s::text
+                      AND {_steer_sql(_LIVE_STEER_SQL)}
+                    RETURNING o.hook_outbox_id, o.payload
+                ), shares AS (
+                    SELECT payload ? 'ahead_of_input' AS ahead,
+                           payload->>'user_id' AS sender, payload->>'request_key' AS key
+                    FROM delivered
+                    WHERE payload->>'outcome' = 'delivered'
+                      AND COALESCE(payload->>'target', 'thread') = 'thread'
+                      AND payload->>'request_key' IS NOT NULL
+                      AND strpos(payload->>'content', %(marker)s) > 0
+                ), receipts AS (
+                    -- Regeneration keeps the question and its input, but
+                    -- replaces the response and any steers read mid-turn.
+                    SELECT jsonb_agg(encode(sha256(convert_to(sender || ':' || key, 'UTF8')), 'hex'))
+                               FILTER (WHERE ahead) AS input,
+                           jsonb_agg(encode(sha256(convert_to(key, 'UTF8')), 'hex'))
+                               FILTER (WHERE NOT ahead) AS mid
+                    FROM shares
+                ), saved_input AS (
+                    UPDATE conversation_queries q
+                    SET metadata = COALESCE(q.metadata, '{{}}'::jsonb)
+                        || jsonb_build_object('input_steer_receipts',
+                            COALESCE(q.metadata->'input_steer_receipts', '[]'::jsonb) || receipts.input)
+                    FROM conversation_responses r, receipts
+                    WHERE receipts.input IS NOT NULL AND r.conversation_response_id = %(owner)s::uuid
+                      AND q.conversation_thread_id = r.conversation_thread_id
+                      AND q.turn_index = r.turn_index
+                ), saved_mid AS (
+                    UPDATE conversation_responses r
+                    SET metadata = COALESCE(r.metadata, '{{}}'::jsonb)
+                        || jsonb_build_object('steer_receipts',
+                            COALESCE(r.metadata->'steer_receipts', '[]'::jsonb) || receipts.mid)
+                    FROM receipts
+                    WHERE receipts.mid IS NOT NULL AND r.conversation_response_id = %(owner)s::uuid
+                )
+                SELECT hook_outbox_id FROM delivered
                 """,
-                {"ids": job_ids, "owner": owner_id, "outcome": outcome},
+                {"ids": job_ids, "owner": owner_id, "outcome": outcome, "marker": SIDE_CHAT_MARKER},
             )
-            won = [str(r[0]) for r in await cur.fetchall()]
+            won = [str(r["hook_outbox_id"]) for r in await cur.fetchall()]
     rest = [j for j in job_ids if j not in won]
     if kind == "run" and rest:
         won += await confirm_steered_report_jobs(rest, run_id=owner_id)

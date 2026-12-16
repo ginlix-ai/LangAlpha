@@ -68,8 +68,11 @@ export function useFileBodyCache({ scope, workspaceId, readers }: BodyCacheArgs)
   );
 
   /** Mark bodies stale — one path, or every body in this scope. */
-  const invalidate = useCallback((path?: string) => {
-    queryClient.invalidateQueries({
+  const invalidate = useCallback((path?: string, { cancelPending = false } = {}) => {
+    // Invalidation alone reuses an in-flight first read, even if it captured
+    // the file before a write. Cancel synchronously before starting its replacement.
+    if (path && cancelPending) void queryClient.cancelQueries({ queryKey: keyFor(path), exact: true });
+    void queryClient.invalidateQueries({
       queryKey: path ? keyFor(path) : queryKeys.workspaceFiles.bodies(scope),
     });
   }, [queryClient, keyFor, scope]);

@@ -188,7 +188,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["workspaces","delete"],"operands":["ws"],"flags":{"yes":{"type":"bool","short":"y"},"delete-files":{"type":"bool"}}},
   {"words":["threads","list"],"operands":[],"flags":{"workspace":{"type":"string","short":"w"},"archived":{"type":"bool"},"limit":{"type":"int"},"offset":{"type":"int"}}},
   {"words":["threads","show"],"operands":["id"],"flags":{}},
-  {"words":["threads","output"],"operands":["id"],"flags":{"turns":{"type":"int"}}},
+  {"words":["threads","output"],"operands":["id"],"flags":{"through":{"type":"string"},"list-turns":{"type":"bool"},"from-turn":{"type":"int"},"to-turn":{"type":"int"},"turns":{"type":"int"}}},
   {"words":["threads","new"],"operands":["message..."],"flags":{"workspace":{"type":"string","short":"w","required":true},"model":{"type":"string","short":"m"},"wait":{"type":"bool"},"detach":{"type":"bool"}}},
   {"words":["threads","send"],"operands":["id","message..."],"flags":{"model":{"type":"string","short":"m"},"wait":{"type":"bool"},"detach":{"type":"bool"}}},
   {"words":["threads","follow"],"operands":["id"],"flags":{}},

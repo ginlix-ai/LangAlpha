@@ -335,7 +335,8 @@ async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> Reach
     lineage, history = await asyncio.gather(
         get_thread_metadata(thread_id), computer_history(str(computer["computer_id"]))
     )
-    return ReachOnly(TranscriptReach(history, shell=False, borrowed=ThreadStart.of(ForkLineage.of(lineage)).borrowed))
+    start = ThreadStart.of(ForkLineage.of(lineage))
+    return ReachOnly(TranscriptReach(history, shell=False, origin=start.origin))
 
 
 async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -> None:

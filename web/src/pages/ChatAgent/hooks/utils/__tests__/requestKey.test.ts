@@ -4,6 +4,96 @@ import { describe, it, expect } from 'vitest';
 import { createRequestKeyTracker, sendFingerprint } from '../requestKey';
 
 describe('createRequestKeyTracker', () => {
+  it('waits only for sends sharing this side chat and releases Add after a refusal', async () => {
+    const tracker = createRequestKeyTracker();
+    const first = tracker.take('first', { sideIds: ['one'] });
+    const controller = new AbortController();
+    expect(tracker.pendingShare('two', controller.signal)).toBeUndefined();
+    const waiting = tracker.pendingShare('one', new AbortController().signal);
+    expect(waiting).toBeDefined();
+    tracker.settle(first, 'handedOff');
+    const cancelled = tracker.pendingShare('one', controller.signal);
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    tracker.settle(first, { refused: 'Quota' });
+    await expect(waiting).resolves.toBeUndefined();
+    expect(tracker.pendingShare('one', new AbortController().signal)).toBeUndefined();
+  });
+
+  it('repeats a bookmark read if a send starts and settles while the read is queued', async () => {
+    const tracker = createRequestKeyTracker();
+    let value = 'old';
+    const read = tracker.readShare('one', new AbortController().signal, async () => value, async () => new Set<string>());
+    const key = tracker.take('send', { sideIds: ['one'], onAccepted: () => { value = 'new'; } });
+    tracker.settle(key, 'accepted');
+    await expect(read).resolves.toBe('new');
+  });
+
+  it('holds Add through a lost response until the stream confirms delivery', async () => {
+    const tracker = createRequestKeyTracker();
+    let value = 'old';
+    const key = tracker.take('steer', { sideIds: ['one'], onAccepted: () => { value = 'new'; } });
+    tracker.settle(key, { refused: null, awaitingDelivery: true });
+    tracker.take('unrelated');
+    let finish!: (keys: Set<string>) => void;
+    const read = tracker.readShare('one', new AbortController().signal, async () => value,
+      () => new Promise<Set<string>>((resolve) => { finish = resolve; }));
+    tracker.delivered(key);
+    finish(new Set([key]));
+    await expect(read).resolves.toBe('new');
+  });
+
+  it.each([true, false])('reconciles a lost steering response during Add (missing: %s)', async (missing) => {
+    const tracker = createRequestKeyTracker();
+    let accepted = 0;
+    const key = tracker.take('steer', { sideIds: ['one'], onAccepted: () => { accepted++; } });
+    const read = () => tracker.readShare('one', new AbortController().signal, async () => accepted, async (keys) => {
+      expect(keys).toEqual([key]);
+      return new Set(missing ? keys : []);
+    });
+    const pending = read();
+    tracker.settle(key, { refused: null, awaitingDelivery: true });
+    tracker.take('unrelated');
+    await expect(pending).resolves.toBe(missing ? 0 : 1);
+    await expect(read()).resolves.toBe(missing ? 0 : 1);
+    if (missing) {
+      expect(tracker.queuedShares.has(key)).toBe(false);
+      expect(tracker.isSharing(key)).toBe(true);
+      expect(tracker.isSharing('ordinary')).toBe(false);
+    }
+  });
+
+  it('keeps identical quotes from different side-chat selections on distinct keys', () => {
+    const tracker = createRequestKeyTracker();
+    const key = (sideId: string, bookmark: string) => tracker.take(sendFingerprint('t', 'same quote', null, {
+      text: 'same quote', commands: [], files: [], mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: 't', sideId, bookmark, throughTurn: 1,
+        label: 'Aside', snippet: 'same quote', after: null,
+      }],
+    }), { alongside: true });
+    const first = key('one', 'a');
+    expect(key('two', 'a')).not.toBe(first);
+    expect(key('one', 'b')).not.toBe(first);
+    expect(key('one', 'a')).toBe(first);
+  });
+
+  it('acknowledges a side chat attachment only once and only on acceptance', () => {
+    const tracker = createRequestKeyTracker();
+    let receipts = 0;
+    const onAccepted = () => { receipts++; };
+    const refused = tracker.take('send|t1|one', { onAccepted });
+    tracker.settle(refused, { refused: 'busy' });
+    const dropped = tracker.take('send|t1|two', { onAccepted });
+    tracker.settle(dropped, 'dropped');
+    const waiting = tracker.take('send|t1|three', { onAccepted });
+    tracker.settle(waiting, 'handedOff');
+    expect(receipts).toBe(0);
+    tracker.take('send|t1|three', { key: waiting });
+    tracker.settle(waiting, 'accepted');
+    tracker.settle(waiting, 'accepted');
+    expect(receipts).toBe(1);
+  });
+
   it('reuses the pending key for an identical fingerprint (retransmit)', () => {
     const tracker = createRequestKeyTracker();
     const first = tracker.take('send|t1|hello');

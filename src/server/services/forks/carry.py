@@ -62,7 +62,7 @@ class ForkTurnStart:
             carry=lineage.carried_at is None,
             on_copied_history=lineage.checkpoint_id is not None
             and request.checkpoint_id != FORK_ROOT_CHECKPOINT_ID,
-            retitle=title == lineage.title,
+            retitle=lineage.kind != "side_chat" and title == lineage.title,
         )
 
     async def begin(
@@ -88,6 +88,11 @@ class ForkTurnStart:
             _retitle(lineage, thread_id=thread_id, user_id=user_id, message=message, timezone=timezone)
         if not self.carry or not await _claim(thread_id):
             return turn_context
+        if lineage.kind == "side_chat":
+            return dataclasses.replace(
+                turn_context,
+                forked=ForkNotice(tasks_copied=False, scratchpad_copied=False, side_chat=True),
+            )
         if not self.on_copied_history:
             return turn_context
         copied = bool(

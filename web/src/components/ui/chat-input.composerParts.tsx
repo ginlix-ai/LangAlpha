@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type CSSProperties, type Ref, type RefObject, type WheelEvent } from 'react';
 import {
-  Archive, ArrowUp, ChartCandlestick, ClipboardList, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
+  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -35,6 +35,7 @@ const STOP_ARM_MS = 500;
 /** The context a chip stands for, by what made it. */
 function chipIcon(f: ChipContext) {
   const Icon = f.source === 'paste' ? ClipboardList
+    : f.source === 'side-chat' ? MessageCircleDashed
     : f.source === 'chart' ? ChartCandlestick
     : TextSelect;
   return <Icon className="h-3.5 w-3.5 shrink-0" />;

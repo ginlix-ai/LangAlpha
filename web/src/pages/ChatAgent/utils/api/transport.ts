@@ -333,6 +333,7 @@ function duplicateRequestError(frame: Record<string, unknown>): Error & { status
   if (typeof frame.run_id === 'string' && frame.run_id) {
     errorInfo.run_id = frame.run_id;
     errorInfo.run_status = frame.run_status;
+    if (typeof frame.turn_index === 'number') errorInfo.turn_index = frame.turn_index;
     errorInfo.retryable = frame.retryable;
     errorInfo.thread_id = frame.run_thread_id || frame.thread_id;
     if (frame.steered === true) errorInfo.steered = true;

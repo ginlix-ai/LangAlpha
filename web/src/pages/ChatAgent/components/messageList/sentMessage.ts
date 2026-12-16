@@ -11,7 +11,7 @@ export function sentMessageWords(content: string): string {
   if (said.length > 0) return said.join(' ');
   const first = parts.find((part) => part.kind === 'context');
   if (first?.kind !== 'context') return content;
-  return first.chart ? first.source ?? '' : first.body;
+  return first.chart || first.sideChat ? first.source ?? '' : first.body;
 }
 
 /** A thread as lists name it: its title, else the words of its first message. */

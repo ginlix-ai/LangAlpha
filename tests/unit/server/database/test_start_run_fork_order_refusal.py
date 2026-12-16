@@ -74,7 +74,9 @@ async def test_refusal_follows_the_guards_and_precedes_the_truncation(
     mock_connection, mock_cursor
 ):
     # No duplicate request_key, the tip where the fork read it, no live run.
-    mock_cursor.fetchone.side_effect = [{"workspace_id": "ws-1", "status": "running"}, None, None]
+    mock_cursor.fetchone.side_effect = [
+        {"workspace_id": "ws-1", "status": "running", "side_parent": None}, None, None,
+    ]
     mock_cursor.rowcount = 1
     calls: list[str] = []
 
@@ -140,7 +142,9 @@ async def test_refusal_follows_the_guards_and_precedes_the_truncation(
 async def test_a_refused_fork_refuses_no_order(
     mock_connection, mock_cursor, tip_moved, live_root, live_task, refusal
 ):
-    mock_cursor.fetchone.side_effect = [{"workspace_id": "ws-1", "status": "running"}, None, live_root]
+    mock_cursor.fetchone.side_effect = [
+        {"workspace_id": "ws-1", "status": "running", "side_parent": None}, None, live_root,
+    ]
     mock_cursor.rowcount = 0 if tip_moved else 1
     refuse = AsyncMock(return_value=[])
     truncate = AsyncMock(return_value=0)

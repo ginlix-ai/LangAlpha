@@ -297,7 +297,7 @@ describe('useSubagentTabs — workflow-child transcript hydration', () => {
       finishedAtMs: 4_000,
       model: { id: 'glm-5.3-cn', provider: 'z-ai-cn' },
     }));
-    expect(rendered.result.current.resolveSubagentTelemetry('task:q2Wn8r')).toMatchObject({
+    expect(rendered.result.current.subagentTelemetry.resolve('task:q2Wn8r')).toMatchObject({
       startedAtMs: 1_000,
       finishedAtMs: 4_000,
     });

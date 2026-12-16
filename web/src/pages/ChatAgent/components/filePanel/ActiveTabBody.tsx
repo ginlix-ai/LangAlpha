@@ -64,6 +64,7 @@ export function ActiveTabBody({
 }: ActiveTabBodyProps): React.ReactNode {
   switch (activeTab.kind) {
     case 'chat':
+      if (activeTab.sideChat) return null;
       return (
         <Suspense fallback={null}>
           <ChatTabBody key={activeTab.id} tab={activeTab} transcript={transcript} />

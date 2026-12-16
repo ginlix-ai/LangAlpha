@@ -1100,7 +1100,7 @@ async def get_run_brief(conn, run_id: str) -> Optional[Dict[str, Any]]:
         await cur.execute(
             """
             SELECT conversation_response_id, conversation_thread_id,
-                   request_key, status
+                   request_key, status, turn_index
             FROM conversation_responses
             WHERE conversation_response_id = %s
             """,

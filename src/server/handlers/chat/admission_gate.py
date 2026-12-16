@@ -361,6 +361,7 @@ async def wait_or_steer(
                 "thread_id": thread_id,
                 "content": payload["content"],
                 "position": result["position"],
+                "turn_index": active_row.get("turn_index"),
             }
             if artifact_comments is not None:
                 accepted["artifact_comments"] = artifact_comments.model_dump(

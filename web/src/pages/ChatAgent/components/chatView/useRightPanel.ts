@@ -380,8 +380,11 @@ export function useRightPanel({
   });
   const handleOpenFileFromChat = usePanelLinkOpen(openInPanel, folders);
 
-  const handleOpenChat = useCallback((chat: ChatTabSpec) => {
-    openInPanel({ kind: 'chat', ...chat });
+  const handleOpenChat = useCallback((request: ChatTabSpec | (() => ChatTabSpec | null)) => {
+    openInPanel(() => {
+      const chat = typeof request === 'function' ? request() : request;
+      return chat && { kind: 'chat', ...chat };
+    });
   }, [openInPanel]);
 
   // A turn's sources open as a tab of the file view, one per turn; the tab

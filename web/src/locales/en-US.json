@@ -1046,6 +1046,7 @@
     "failedLoadThreads": "Failed to load threads. Please refresh the page.",
     "invalidThread": "Invalid thread. Please try again.",
     "failedDeleteThread": "Failed to delete thread. Please try again.",
+    "deleteSideChatsNote": "You’ll also lose access to any side chats saved under this thread.",
     "forkCountNote_one": "This chat has {{count}} fork. It'll keep working, but will no longer show the conversation before it was forked.",
     "forkCountNote_other": "This chat has {{count}} forks. They'll keep working, but will no longer show the conversation before they were forked.",
     "failedRenameThread": "Failed to rename thread. Please try again.",
@@ -1879,7 +1880,12 @@
     "placeholderStopped": "Stopped — send a message to continue",
     "placeholderLoading": "Type a follow-up to steer the agent...",
     "placeholderSubagentsRunning": "Workers still running. Send a message or click a worker to instruct it.",
+    "sideChat": {
+      "title": "Side chat",
+      "list": "Side chats"
+    },
     "slashCommand": {
+      "btwDesc": "Ask in a side chat with this conversation’s context",
       "subagentName": "subagent",
       "subagentDesc": "Use subagents to complete this task",
       "compactName": "compact",

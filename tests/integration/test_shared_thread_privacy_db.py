@@ -24,17 +24,13 @@ from fastapi import HTTPException
 
 from tests.integration.test_shared_thread_reads_db import _turn
 
+from tests.integration.thread_fixtures import HOLDER, LEE, MAYA, NATE, app_rows, seed_shared_threads as _seed
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-MAYA, LEE, NATE = "pt-maya", "pt-lee", "pt-nate"
-HOLDER = "shared-00000000-0000-4000-8000-0000000000cc"
-
 
 @pytest.fixture(autouse=True)
 def _tuple_rows(patched_get_db_connection, monkeypatch):
-    from tests.integration.test_steer_outbox_db import _app_rows
-
-    _app_rows(monkeypatch)
+    app_rows(monkeypatch)
 
 
 async def _change_role(ws, user, role):
@@ -53,46 +49,6 @@ async def _sharing(access, sharing):
 
     access.row = await db.get_shared_workspace(access.workspace_id)
     await service.update_sharing(access, SharingUpdate(sharing=sharing))
-
-
-async def _seed(conn) -> dict[str, str]:
-    ws = uuid.uuid4()
-    private, shared = uuid.uuid4(), uuid.uuid4()
-    async with conn.cursor() as cur:
-        for uid in (MAYA, LEE, NATE):
-            await cur.execute("INSERT INTO users (user_id) VALUES (%s)", (uid,))
-        await cur.execute(
-            "INSERT INTO users (user_id, auth_provider) VALUES (%s, 'shared_workspace')", (HOLDER,)
-        )
-        await cur.execute(
-            "INSERT INTO workspaces (workspace_id, user_id, name, status) VALUES (%s, %s, 'Desk', 'running')",
-            (ws, HOLDER),
-        )
-        await cur.execute(
-            "INSERT INTO shared_workspaces (workspace_id, holder_id, org_id, created_by, share_out)"
-            " VALUES (%s, %s, 'org', %s, 'members')",
-            (ws, HOLDER, MAYA),
-        )
-        for uid, role in ((MAYA, "manager"), (LEE, "member"), (NATE, "manager")):
-            await cur.execute(
-                "INSERT INTO shared_workspace_members (workspace_id, user_id, role, added_by, added_at)"
-                " VALUES (%s, %s, %s, %s, NOW() - INTERVAL '2 hours')",
-                (ws, uid, role, MAYA),
-            )
-        await cur.execute(
-            "INSERT INTO conversation_threads"
-            " (conversation_thread_id, workspace_id, current_status, thread_index, title, created_by)"
-            " VALUES (%s, %s, 'completed', 0, 'Orchid takeover memo', %s)",
-            (private, ws, MAYA),
-        )
-        await cur.execute(
-            "INSERT INTO conversation_threads"
-            " (conversation_thread_id, workspace_id, current_status, thread_index, title, created_by,"
-            "  workspace_shared_at, workspace_shared_by)"
-            " VALUES (%s, %s, 'completed', 1, 'Orchid supply chain', %s, NOW(), %s)",
-            (shared, ws, MAYA, MAYA),
-        )
-    return {"ws": str(ws), "private": str(private), "shared": str(shared)}
 
 
 async def _lists(who: str, s: dict[str, str]) -> dict[str, set[str]]:

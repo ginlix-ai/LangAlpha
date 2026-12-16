@@ -221,9 +221,12 @@ def test_the_mount_and_the_computers_routes_serve_what_the_computer_serves():
     assert "workspace_shared_at IS NOT NULL OR NOT EXISTS" in db.ON_COMPUTER.condition
 
 
-@pytest.mark.parametrize("owner, read", [(HOLDER, True), ("user-owner", False)])
+@pytest.mark.parametrize(
+    "owner, read, parent",
+    [(HOLDER, True, None), ("user-owner", False, None), (HOLDER, True, "parent")],
+)
 @pytest.mark.asyncio
-async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch, owner, read):
+async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch, owner, read, parent):
     thread_route = AsyncMock(return_value=MagicMock(name="history"))
     monkeypatch.setattr(history_files, "private_thread_history", thread_route)
     manager = MagicMock()
@@ -246,7 +249,10 @@ async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch,
             thread_id=OWN,
             role="analyst",
             user_profile=None,
+            fork=SimpleNamespace(kind="side_chat", thread_id=parent, borrow=None) if parent else None,
         )
 
     assert (inputs.build_kwargs()["thread_history"] is not None) is read
     assert thread_route.await_count == int(read)
+    if read:
+        assert thread_route.await_args.args[-1] == ((parent,) if parent else ())

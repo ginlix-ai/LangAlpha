@@ -1051,3 +1051,46 @@ async def test_a_live_save_with_nothing_new_writes_nothing(live):
     live.stored[""] = first
     assert await transcripts.save_live(TranscriptTarget(T1), [_message("hi")], window=Window())
     assert len(live.saves) == 1
+
+
+def test_side_chat_numbers_only_own_turns_before_and_after_trimming():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from harness.agent.transcript.pointer import TranscriptTurns
+    from src.server.services.forks.start import ThreadStart
+
+    parent = [HumanMessage(content="inherited", id="p"), AIMessage(content="parent")]
+    one = [HumanMessage(content="aside", id="a"), AIMessage(content="reply")]
+    two = [HumanMessage(content="more", id="b")]
+    head = Window().extend(parent)
+    start = ThreadStart(head=head, side_chat_of="parent")
+    target = TranscriptTarget("side", origin=start.origin)
+    header = start.header()
+    job = _Job(target, one, header, "fp", "cp", None, head, head=head)
+    first = job.render(inline=True).copy
+    saved = load_manifest(first.manifest)
+    assert saved["side_chat_of"] == {"thread_id": "parent", "through_turn": 1}
+    assert "forked_from" not in saved
+    assert json.loads(first.inline["turn-0001.jsonl"].splitlines()[0])["turn"] == 1
+    trimmed = head.extend(one)
+    job = _Job(target, two, header, "fp2", "cp2", first.manifest, trimmed, head=head)
+    second = job.render(inline=True).copy
+    assert second.carried == {"turn-0001.jsonl"}
+    assert json.loads(second.inline["turn-0002.jsonl"])["turn"] == 2
+    before = TranscriptTurns.of(target, parent + one + two, window=Window())
+    after = TranscriptTurns.of(target, two, window=trimmed)
+    assert before.file("p") is None
+    assert before.file("a") == "turn-0001.jsonl"
+    assert before.file("b") == after.file("b") == "turn-0002.jsonl"
+    assert before.index(2) == after.index(2)
+
+
+@pytest.mark.asyncio
+async def test_attachment_waits_for_an_export_already_in_progress(monkeypatch):
+    current = _stored(manifest='{"segments":[{"turn":1}]}')
+    load = AsyncMock(side_effect=[{}, {T1: {"": _stored("older")}}, {T1: {"": current}}])
+    export = AsyncMock(return_value={"stored": 0, "failed": 0})
+    monkeypatch.setattr("src.server.database.thread_transcripts.load_stored", load)
+    monkeypatch.setattr(transcripts, "export_thread", export)
+    assert await transcripts.saved_turns(T1, ThreadCheckpoint("ws", "cp-1", None)) == [{"turn": 1}]
+    export.assert_awaited_once_with("ws", T1)

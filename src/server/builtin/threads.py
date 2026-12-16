@@ -4,6 +4,7 @@ summary an idle thread gets while its prompt cache is warm."""
 from __future__ import annotations
 
 from src.packs import HttpPart, Pack, ServerPart
+from src.server.builtin._singleton import singleton
 
 
 def _http() -> HttpPart:
@@ -26,5 +27,9 @@ def _idle_compaction() -> None:
 
 PACK = Pack(
     name="server.threads",
-    server=ServerPart(http=_http, outbox_executors=(_idle_compaction,)),
+    server=ServerPart(
+        http=_http,
+        outbox_executors=(_idle_compaction,),
+        services=(singleton("SideChatSweeper", "src.server.services.forks.cleanup"),),
+    ),
 )

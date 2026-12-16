@@ -519,6 +519,37 @@ async def test_the_service_publishes_through_one_handle_and_refuses_every_other_
     assert await _live(kb, "notes.md") is None
 
 
+@pytest.mark.parametrize("borrowed", [False, True])
+@pytest.mark.parametrize("stored", [False, True])
+async def test_publish_refuses_side_chat_turns_even_through_a_fork(
+    space, seed_workspace, monkeypatch, borrowed, stored  # noqa: F811
+):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(drive, "limits", _limits)
+    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: stored)
+    monkeypatch.setattr(knowledge._bytes, "kept_as_text", lambda *_: not stored)
+    upload = AsyncMock()
+    monkeypatch.setattr(knowledge._bytes, "upload", upload)
+    kb = await _kb()
+    side, fork = str(uuid.uuid4()), str(uuid.uuid4())
+    await fetch(
+        """INSERT INTO conversation_threads
+            (conversation_thread_id, workspace_id, current_status, thread_index, metadata)
+            VALUES (%(side)s, %(w)s, 'completed', 0, '{"fork":{"kind":"side_chat"}}'),
+                   (%(fork)s, %(w)s, 'completed', 1, '{}') RETURNING 1""",
+        {"side": side, "fork": fork, "w": str(seed_workspace["workspace_id"])},
+    )
+    _rendered(monkeypatch, "Private", "Aside", side)
+    with pytest.raises(DriveError) as refused:
+        await knowledge.publish(
+            kb, person_of(space), knowledge.ThreadSource(fork if borrowed else side, {})
+        )
+    assert refused.value.code == ("changed" if borrowed else "not_found")
+    upload.assert_not_awaited()
+    assert await _live(kb, "Private.md") is None
+
+
 def _rendered(monkeypatch, title: str, markdown: str, thread_id: str) -> None:
     """A thread's page as ``thread_page`` would render it."""
     from src.server.services.drive import thread_page

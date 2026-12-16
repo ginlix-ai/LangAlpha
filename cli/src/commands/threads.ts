@@ -132,13 +132,32 @@ export const threads: Command[] = [
   }),
   command({
     words: ["threads", "output"],
-    summary: "the text a thread's latest turns wrote",
+    summary: "latest answers, or numbered transcript turns with their questions",
     operands: ["id"],
     flags: {
+      through: { type: "string", value: "VERSION", help: "check the version supplied by a side chat attachment" },
+      "list-turns": { type: "bool", help: "list saved turn numbers and transcript files" },
+      "from-turn": { type: "int", value: "N", help: "read the conversation starting at transcript turn N (first is 1)" },
+      "to-turn": { type: "int", value: "N", help: "include through transcript turn N (default latest saved)" },
       turns: { type: "int", value: "N", help: "this many of the latest turns (default 1); 0 for the recent history" },
     },
     async run({ api, args, json }) {
       const id = args.op("id");
+      const first = args.int("from-turn");
+      const last = args.int("to-turn");
+      const through = args.str("through");
+      if (through !== undefined && (last === undefined || args.has("list-turns")))
+        throw usage("Use --through with an attached --to-turn range");
+      if (args.has("list-turns") || first !== undefined || last !== undefined) {
+        if (args.has("turns")) throw usage("Use --turns alone for recent answers");
+        if ((first ?? 1) < 1 || (last !== undefined && last < (first ?? 1)))
+          throw usage("Transcript turns start at 1 and --to-turn must be at least --from-turn");
+        const out = await api.json<{ text: string }>("GET", p`/api/v1/threads/${await resolveThread(api, id)}/transcript`, {
+          query: { from_turn: first, to_turn: last, through, list_turns: args.has("list-turns") || undefined },
+        });
+        print(json, out, () => out.text);
+        return;
+      }
       const out = await api.json<{ thread_id: string; workspace_id: string | null; status: string; text: string }>(
         "GET",
         p`/api/v1/threads/${await resolveThread(api, id)}/output`,

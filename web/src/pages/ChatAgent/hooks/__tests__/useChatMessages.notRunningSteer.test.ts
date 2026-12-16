@@ -578,6 +578,20 @@ describe('useChatMessages: a refused steer after the user stopped', () => {
     expect(posts).toHaveLength(2);
   });
 
+  it.each(['not_running', 'stopping'])('restores the chip when Stop beats a %s refusal', async (code) => {
+    const { hook, posts } = await startTurn();
+    const draft = { text: 'More', files: [], commands: [], mentions: [{
+      kind: 'chip' as const, source: 'side-chat' as const, parentId: 'th-1', sideId: 'aside',
+      label: 'Aside', snippet: 'Read turn 1', after: null, bookmark: 'one', throughTurn: 1,
+    }] };
+    let sent: Promise<unknown> | undefined;
+    await settle(() => { sent = hook.result.current.handleSendMessage('serialized chip', null, null, { draft }); });
+    await settle(() => hook.result.current.stopWorkflow());
+    await settle(() => { posts[1].refuse(code); return sent; });
+    expect(hook.result.current.returnedDraft).toEqual(draft);
+    expect(hook.result.current.returnedSteering).toBeNull();
+  });
+
   it('gives back the steers still waiting to go out', async () => {
     const { hook, posts } = await startTurn();
     const one = await steer(hook, 'steer one');

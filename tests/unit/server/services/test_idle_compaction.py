@@ -151,7 +151,7 @@ def armed():
         patch("src.server.database.runs.lifecycle.get_latest_attempt", latest),
         patch(
             "src.server.database.conversation.threads_read.get_thread_branch_read",
-            AsyncMock(return_value=SimpleNamespace(checkpoint_id="cp-1")),
+            AsyncMock(return_value=SimpleNamespace(checkpoint_id="cp-1", fork=None)),
         ),
         patch("src.server.utils.checkpoint_helpers.get_checkpointer", return_value=saver),
         patch(
@@ -171,6 +171,17 @@ def armed():
 
 
 JOB = {"payload": {"thread_id": "t-1", "run_id": "run-1", "user_id": "u-1", "workspace_id": "ws-1"}}
+
+
+@pytest.mark.asyncio
+async def test_a_saved_side_chat_does_not_spend_on_an_idle_summary(armed):
+    with patch(
+        "src.server.database.conversation.threads_read.get_thread_branch_read",
+        AsyncMock(return_value=SimpleNamespace(fork={"kind": "side_chat"})),
+    ):
+        await arm_after_turn(JOB)
+    armed.saver.aget_tuple.assert_not_awaited()
+    armed.arm.assert_not_awaited()
 
 
 @pytest.mark.asyncio

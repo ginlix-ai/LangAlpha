@@ -359,11 +359,12 @@ export function handleHistoryToolCallResult({ assistantMessageId, toolCallId, re
  * with its request key names every copy sent under it, in whatever turn it
  * waits: a failed steer sent again with its text reuses its key, and the
  * replay's row stands for that one send. One without (an older checkpoint)
- * is matched by its text within the turn: the run's queue delivers steers in
+ * matches by text within the turn, except for a side-chat share whose
+ * receipt needs the exact key. The run's queue delivers steers in
  * the order it took them, so of two copies this is the older, and a refused
  * copy never counts, the server refusing a steer before it queues it.
  */
-function lostSteerCopies(prev: MessageRecord[], entry: DeliveredSteer, pairIndex: number): number[] {
+function lostSteerCopies(prev: MessageRecord[], entry: DeliveredSteer, pairIndex: number, isSharing?: (key: string) => boolean): number[] {
   const key = entry.request_key;
   if (key) {
     return prev.flatMap((m, i) => (m.role === 'user' && !m.isHistory && !m.steeringDelivered
@@ -371,6 +372,7 @@ function lostSteerCopies(prev: MessageRecord[], entry: DeliveredSteer, pairIndex
   }
   const text = entry.content.trim();
   const copy = (m: MessageRecord) => m.role === 'user' && !m.isHistory
+    && !(typeof m.requestKey === 'string' && isSharing?.(m.requestKey))
     && m.turnIndex === pairIndex && String(m.content ?? '').trim() === text;
   const pending = prev.findIndex((m) => copy(m) && !!m.steering);
   const at = pending !== -1 ? pending : prev.findIndex((m) => copy(m) && !!m.queueError && !m.queueRefused);
@@ -391,6 +393,7 @@ export function handleHistorySteeringDelivered({
   refs,
   setMessages,
   onCopyDelivered,
+  isSharing,
 }: {
   event: HistoryEvent;
   pairIndex: number;
@@ -401,6 +404,7 @@ export function handleHistorySteeringDelivered({
   /** Told the request key of each copy of this view's that the replay
    *  delivers, read off the copy still on screen. */
   onCopyDelivered?: (requestKey: string) => void;
+  isSharing?: (key: string) => boolean;
 }): void {
   const { newMessagesStartIndexRef } = refs;
   const entries = steeringDeliveredEntries(event);
@@ -422,7 +426,7 @@ export function handleHistorySteeringDelivered({
     setMessages((prev: MessageRecord[]) => {
       // An alert's or a wakeup's row has its notice's id live too, so a copy
       // a stream left on screen gives way to this one, in its place in the turn.
-      const lost = isDeliveredSteer(entry) ? lostSteerCopies(prev, entry, pairIndex)
+      const lost = isDeliveredSteer(entry) ? lostSteerCopies(prev, entry, pairIndex, isSharing)
         : isDeliveredNotice(entry)
           ? prev.flatMap((m, i) => (m.id === row.id ? [i] : []))
           : [];

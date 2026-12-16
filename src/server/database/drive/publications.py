@@ -17,6 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database.activity_events import decode_cursor, encode_cursor
+from src.server.database.conversation import _sql
 from src.server.database.conversation.thread_reach import visible_sql
 from src.server.database.drive.keys import path_key
 from src.server.database.drive.reads import fetch
@@ -591,6 +592,20 @@ _HOLD_MANAGERS_SQL = """
      ORDER BY workspace_id, user_id FOR SHARE
 """
 
+
+async def publishable_threads(thread_ids: list[str]) -> set[str]:
+    """Check the source and borrowed pages before staging any bytes outside
+    their workspace. The publishing transaction checks again under lock."""
+    spelled = {str(u): t for t in thread_ids if (u := _uuid(t)) is not None}
+    rows = await fetch(
+        f"""SELECT conversation_thread_id::text AS id FROM conversation_threads t
+             WHERE conversation_thread_id = ANY(%(ids)s::uuid[])
+               AND {_sql.shareable_thread("t")}""",
+        {"ids": list(spelled)},
+    )
+    return {spelled[row["id"]] for row in rows}
+
+
 _HELD_THREADS_SQL = f"""
     SELECT t.conversation_thread_id::text AS thread_id, t.workspace_shared_at AS shared_at,
            w.status IS DISTINCT FROM 'deleted' AS live,
@@ -604,6 +619,7 @@ _HELD_THREADS_SQL = f"""
       JOIN workspaces w ON w.workspace_id = t.workspace_id
       LEFT JOIN shared_workspaces s ON s.workspace_id = t.workspace_id
      WHERE t.conversation_thread_id = ANY(%(ids)s::uuid[])
+       AND {_sql.shareable_thread("t")}
      ORDER BY t.conversation_thread_id
        FOR KEY SHARE OF t
 """
@@ -615,7 +631,8 @@ async def hold_threads(tx: Tx, thread_ids: list[str], reader: str) -> dict[str, 
     manager of it demoted or removed. A
     change that committed first is read here; one still to come waits for
     ``tx`` to commit, so the takedown it owes names what ``tx`` recorded
-    (``owe_takedown_of_thread``). Each thread found, by id: ``live`` (its
+    (``owe_takedown_of_thread``). Side chats are never publishable, even
+    as turns borrowed by a fork. Each thread found, by id: ``live`` (its
     workspace not deleted), ``reached`` (``reader`` sees it,
     ``thread_reach.visible_sql``), ``kept_in`` (its workspace's rule in force
     is "no one"), ``rule`` (the rule in force, ``share_out.in_force``),

@@ -94,6 +94,22 @@ describe('opening a chat link with a draft open', () => {
     expect(result.current.panelTarget).toBeNull();
   });
 
+  it('only consumes a pending side question after a workspace change is accepted', () => {
+    const result = open({ filePanelWorkspaceId: OTHER_WS });
+    setFilePanelWorkspaceId.mockClear();
+    const take = vi.fn(() => ({ chatId: 'side:1', title: 'Why?' }));
+    answer(false);
+    act(() => result.current.handleOpenChat(take));
+    expect(take).not.toHaveBeenCalled();
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenChat(() => null));
+    expect(setFilePanelWorkspaceId).not.toHaveBeenCalled();
+    act(() => result.current.handleOpenChat(take));
+    expect(take).toHaveBeenCalledTimes(1);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'chat', chatId: 'side:1' });
+  });
+
   it('guards a preview changing workspaces just like a file or task', () => {
     const result = open();
     const app = { workspaceId: OTHER_WS, url: '', port: 8050, loading: true };

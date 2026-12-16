@@ -66,6 +66,7 @@ export type ChatDevice = 'phone' | 'desktop';
 
 /** What a send and a resume both carry besides their message. */
 interface StreamTurnOptions {
+  requireSideChat?: boolean;
   onEvent?: OnStreamEvent;
   llmModel?: string | null;
   reasoningEffort?: string | null;
@@ -149,6 +150,7 @@ export async function sendChatMessageStream(
     signal = null,
     requestKey = null,
     threadSettings = {},
+    requireSideChat = false,
     steerOnly = false,
     artifactComments = null,
     keepFullContext = false,
@@ -165,6 +167,7 @@ export async function sendChatMessageStream(
   // A send to a thread may leave the workspace out: the server reads it off the thread.
   if (workspaceId) body.workspace_id = workspaceId;
   if (requestKey) body.request_key = requestKey;
+  if (requireSideChat) body.require_side_chat = true;
   if (steerOnly) body.steer_only = true;
   if (artifactComments?.ids.length) {
     const fields: ArtifactCommentSendFields = { artifact_comment_ids: [...artifactComments.ids], reading: artifactComments.reading };
@@ -224,8 +227,10 @@ export async function sendRetryStream(
   additionalContext: Record<string, unknown>[] | null = null,
   keepFullContext = false,
   packContext: PackRequestContext | null = null,
+  requireSideChat = false,
 ) {
   const body: Record<string, unknown> = { workspace_id: workspaceId };
+  if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (fastMode != null) body.fast_mode = fastMode;
@@ -961,6 +966,7 @@ export async function sendHitlResponse(
     onRunIdResolved = null,
     signal = null,
     requestKey = null,
+    requireSideChat = false,
   }: SendHitlResponseOptions = {},
 ) {
   const body: Record<string, unknown> = {
@@ -968,6 +974,7 @@ export async function sendHitlResponse(
     messages: [],
     hitl_response: hitlResponse,
   };
+  if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (fastMode != null) body.fast_mode = fastMode;

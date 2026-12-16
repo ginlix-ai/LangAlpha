@@ -46,7 +46,7 @@ from src.server.services.forks.model import ForkLineage
 from src.server.services.forks.start import ThreadStart
 
 if TYPE_CHECKING:
-    from src.server.database.thread_transcripts import TaskRun
+    from src.server.database.thread_transcripts import TaskRun, ThreadCheckpoint
 
 logger = logging.getLogger(__name__)
 
@@ -171,13 +171,16 @@ class _Job:
         trimmed runs (see ``_whole``)."""
         from src.server.database.thread_transcripts import StoredTranscript
 
+        # Keep checkpoint counts intact for _past_head and _whole. Only
+        # visible files and their turn numbers start over in a side chat.
+        origin = self.agent.origin
         directory = build_directory(
             self.messages,
             unit=self.agent.unit,
             header=self.header,
             previous=None if full else load_manifest(self.previous),
-            window=self.window,
-            borrowed=self.head.runs,
+            window=replace(self.window, runs=origin.visible(self.window.runs)),
+            borrowed=origin.visible(self.head.runs),
         )
         copy = StoredTranscript(
             self.fingerprint, self.checkpoint_id, directory.manifest, run=self.run
@@ -366,7 +369,7 @@ async def _render_own(
         _past_head, messages, Window.of(values), start.head
     )
     job = _Job(
-        TranscriptTarget(thread.thread_id),
+        TranscriptTarget(thread.thread_id, origin=start.origin),
         messages,
         {"thread_id": thread.thread_id, "checkpoint_id": rendered_at} | start.header(),
         _fingerprint(thread.checkpoint_id),
@@ -555,6 +558,73 @@ async def export_thread(workspace_id: str, thread_id: str) -> dict[str, int]:
     return await _export_once(thread_id, workspace_id)
 
 
+async def _checkpoint_prefix(
+    thread_id: str, row: ThreadCheckpoint, manifest: str
+) -> list[dict[str, Any]] | None:
+    """Compaction can save live and then stop without advancing the tip.
+    Verify the entire prefix against the committed state without replacing
+    the live copy, which another writer may still be extending."""
+    from src.server.services.history.reader import CheckpointHistoryReader
+
+    state = await CheckpointHistoryReader.get_instance().aget_state(thread_id, row.checkpoint_id)
+    if not state or state.config["configurable"]["checkpoint_id"] != row.checkpoint_id:
+        return None
+    start = ThreadStart.parse(row.fork)
+
+    def verified():
+        saved = load_manifest(manifest)
+        if saved.get("schema") != SCHEMA_VERSION:
+            return None
+        messages, window = _past_head(
+            list(state.values.get("messages") or []), Window.of(state.values), start.head
+        )
+        tip = window.extend(messages)
+        count = tip.runs - start.head.runs
+        if count == 0:
+            return []
+        entries = saved.get("segments", [])[:count]
+        if len(entries) == count and entries[-1]["through"] == tip.digest:
+            return entries
+        return None
+
+    return await asyncio.to_thread(verified)
+
+
+async def saved_turns(thread_id: str, row: ThreadCheckpoint) -> list[dict[str, Any]] | None:
+    """Only the manifest at the requested checkpoint. A live save may
+    include a partial turn, and a concurrent export may have moved past it."""
+    from src.server.database.thread_transcripts import load_stored
+
+    async def current():
+        copy = (await load_stored([thread_id], "")).get(thread_id, {}).get("")
+        if copy and copy.checkpoint_id == row.checkpoint_id:
+            if _live_at(copy, row.checkpoint_id) or copy.fingerprint == _fingerprint(row.checkpoint_id):
+                return copy
+        return None
+
+    if not row.checkpoint_id:
+        return []
+    copy = await current()
+    if copy is None and row.workspace_id:
+        # Finalization schedules export in the background. The button can
+        # win that race, especially on the very first turn.
+        result = await export_thread(row.workspace_id, thread_id)
+        copy = await current()
+        if copy is None and not result["stored"] and not result["failed"]:
+            # Another worker can own the export lock. Give its commit a
+            # moment to land without scheduling a second export.
+            for delay in (0.05, 0.15, 0.4):
+                await asyncio.sleep(delay)
+                copy = await current()
+                if copy is not None:
+                    break
+    if copy is None:
+        return None
+    if _live_at(copy, row.checkpoint_id):
+        return await _checkpoint_prefix(thread_id, row, copy.manifest)
+    return load_manifest(copy.manifest).get("segments")
+
+
 async def sync_workspace(workspace_id: str) -> dict[str, int]:
     """Render the workspace's threads whose stored copy is behind their
     checkpoint (a turn end whose render failed, a thread from before
@@ -634,6 +704,7 @@ async def save_live(
     if transcript.task_id is None:
         start = ThreadStart.of(ForkLineage.of(thread.get("metadata")))
         messages, window = await asyncio.to_thread(_past_head, messages, window, start.head)
+        transcript = replace(transcript, origin=start.origin)
         header |= start.header()
         header["thread_id"] = thread_id
         # A first turn has no stamp yet, and a copy labelled with none is
@@ -663,7 +734,7 @@ async def save_live(
         if not await _save(target, job, rendered):
             return None
     borrowed = await start.borrowed_now(reader)
-    return replace(transcript, borrowed=borrowed) if borrowed else transcript
+    return replace(transcript, origin=replace(transcript.origin, borrowed=borrowed)) if borrowed else transcript
 
 
 _exports: dict[str, asyncio.Task] = {}

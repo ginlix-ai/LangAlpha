@@ -40,6 +40,7 @@ const DUPLICATE = {
     code: 'duplicate_request',
     run_id: 'run-1',
     run_status: 'in_progress',
+    turn_index: 4,
     run_thread_id: 'thread-1',
   },
 };
@@ -59,7 +60,7 @@ describe('postSSEStream: a duplicate refused in the stream', () => {
 
     await expect(postSSEStream('/api/v1/threads/thread-2/messages', {}, { onEvent })).rejects.toMatchObject({
       status: 409,
-      errorInfo: { code: 'duplicate_request', run_id: 'run-1', run_status: 'in_progress', thread_id: 'thread-1' },
+      errorInfo: { code: 'duplicate_request', run_id: 'run-1', run_status: 'in_progress', turn_index: 4, thread_id: 'thread-1' },
     });
     expect(onEvent).not.toHaveBeenCalled();
   });

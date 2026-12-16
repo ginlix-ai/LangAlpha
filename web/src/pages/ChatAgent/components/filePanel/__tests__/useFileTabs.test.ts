@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { runAuthResets } from '@/lib/authResets';
 import { userLocalStorage } from '@/lib/userStorage';
+import { SideChatSession } from '../sideChat';
 import { freshStrips, handChatStrips, releaseChatStrips } from '../freshStrips';
 import { useFileTabs, tabsStorageKey, threadTabsStorageKey, type FileTab } from '../useFileTabs';
 
@@ -18,6 +19,30 @@ const stored = (key: string) => JSON.parse(userLocalStorage.getItem(key)!);
 beforeEach(() => localStorage.clear());
 
 describe('useFileTabs chat tabs', () => {
+  it('shares one saved side draft across visits and removes deleted destinations', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+    const saved = () => ({
+      chatId: 'side:s', title: 'Aside', sideChat: new SideChatSession({ workspaceId: 'ws', threadId: 's' }),
+    });
+    const step = (dir: 'back' | 'forward') => act(() => result.current.stepHistory(result.current.activeId, dir));
+    const chat = saved();
+    act(() => result.current.openChat(chat));
+    step('back');
+    act(() => result.current.newTab());
+    act(() => result.current.openChat(saved()));
+    const tab = result.current.activeTab;
+    if (tab.kind !== 'chat' || !tab.sideChat) throw new Error('expected side chat');
+    tab.sideChat.saveDraft('keep this');
+    act(() => result.current.closeTab(tab.id));
+    step('forward');
+    expect(result.current.activeTab).toMatchObject({ kind: 'chat', sideChat: { draft: 'keep this' } });
+    step('back');
+    const id = result.current.activeId;
+    expect(result.current.historyTarget(id, 'forward')).toMatchObject({ kind: 'chat' });
+    act(() => result.current.forgetChat(saved()));
+    expect(result.current.historyTarget(id, 'forward')).toBeNull();
+  });
+
   it('keeps a draft and place across file visits and forgets both on close', () => {
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
     const chat = { chatId: 'task:a', title: 'Review filings' };

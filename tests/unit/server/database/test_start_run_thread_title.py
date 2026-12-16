@@ -29,7 +29,7 @@ def _no_move():
 )
 async def test_start_returns_the_thread_title(mock_connection, mock_cursor, thread, title):
     mock_cursor.fetchone.side_effect = [
-        {"workspace_id": "ws-1", "status": "running"},  # the workspace lock
+        {"workspace_id": "ws-1", "status": "running", "side_parent": None},  # the workspace lock
         None,  # no run under this request key
         {"conversation_response_id": RUN_ID, "run_seq": 7},  # the run row
         thread,  # the projection write

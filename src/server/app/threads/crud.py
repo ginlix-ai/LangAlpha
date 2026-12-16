@@ -2,25 +2,22 @@
 
 import asyncio
 from typing import Optional
+from uuid import UUID
 
-
-from fastapi import HTTPException, Query, Request
+from fastapi import Body, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
-import src.packs as packs
-from src.server.services.commands.control import delete_thread_ending_commands
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_archive import thread_archived
 from src.server.services.thread_feed import (
-    publish_thread_deleted,
     publish_thread_pinned,
     publish_thread_subagents,
     publish_thread_tuning,
     publish_thread_title,
     publish_thread_unarchived,
 )
-from src.server.services.workspace_manager import prune_thread_dirs_soon
+from src.server.services.thread_delete import delete_user_thread, thread_deleted
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import (
     ReadPrincipal,
@@ -39,6 +36,7 @@ from src.server.utils.api import (
     StampThreadAuth,
 )
 from src.server.models.bot import conversation_bot_id
+from src.server.models.transcript import NoNewTurns, NotShared, Quote, Reference, TranscriptOutput
 from src.server.models.conversation import (
     ThreadByHandleResponse,
     WorkspaceThreadListItem,
@@ -322,6 +320,55 @@ async def get_thread_output(
     return ThreadOutputResponse(thread_id=thread_id, **output._asdict())
 
 
+@router.get("/{thread_id}/transcript", response_model=TranscriptOutput)
+async def get_thread_transcript(
+    thread_id: str,
+    x_user_id: ReadUserId,
+    from_turn: int | None = Query(None, ge=1),
+    to_turn: int | None = Query(None, ge=1),
+    list_turns: bool = False,
+    through: str | None = None,
+):
+    """Saved transcript turns, numbered as in turn-NNNN.jsonl."""
+    from src.server.services.transcript_output import read_transcript
+
+    if from_turn and to_turn and from_turn > to_turn:
+        raise HTTPException(422, "from_turn must not exceed to_turn")
+    return await read_transcript(
+        thread_id, x_user_id, first=from_turn, last=to_turn,
+        list_turns=list_turns, through=through,
+    )
+
+
+@router.post("/{thread_id}/missing-shares")
+async def missing_thread_shares(
+    thread_id: UUID,
+    x_user_id: CurrentUserId,
+    share_keys: list[UUID] = Body(embed=True, min_length=1, max_length=100),
+) -> list[str]:
+    """Reconcile lost steering responses without reading the side transcript."""
+    from src.server.database.runs.steers import missing_shares
+
+    await thread_access(str(thread_id), x_user_id)
+    return await missing_shares(str(thread_id), [str(key) for key in share_keys], x_user_id)
+
+
+@router.post("/{thread_id}/side-chats/{side_id}/context", response_model=NoNewTurns | NotShared | Reference | Quote)
+async def side_chat_context(
+    thread_id: str,
+    side_id: str,
+    x_user_id: CurrentUserId,
+    after: str | None = None,
+    share_keys: list[UUID] = Body(default=[], embed=True),
+):
+    """Prepare a draft attachment. Reading it never marks it as sent."""
+    from src.server.services.transcript_output import side_chat_attachment
+
+    return await side_chat_attachment(
+        thread_id, side_id, x_user_id, after, [str(key) for key in share_keys]
+    )
+
+
 class ThreadSeenRequest(BaseModel):
     run_id: str = Field(
         ...,
@@ -374,7 +421,6 @@ async def delete_thread_endpoint(
 
     Permanently deletes the thread and all associated data due to CASCADE constraints.
     """
-    from src.server.services import pending_work
     from src.server.services.thread_mutation import (
         MutationConflict,
         MutationUnavailable,
@@ -402,38 +448,15 @@ async def delete_thread_endpoint(
         # on the locked session so fence and effect die together, and the
         # thread's commands are ended once it has committed.
         try:
-            await delete_thread_ending_commands(
-                thread_id,
-                # Before the delete and on its session: nothing is left that
-                # could answer or spend work still waiting in this thread, and
-                # a refusal outliving a failed delete fails closed.
-                before_delete=lambda conn: pending_work.thread_deleted(
-                    thread_id, conn=conn
-                ),
+            await delete_user_thread(
+                thread_id, x_user_id, str(meta["workspace_id"]), shared=access.is_shared,
             )
         except MutationConflict as e:
             raise HTTPException(status_code=409, detail=e.detail)
         except MutationUnavailable as e:
             raise HTTPException(status_code=503, detail=str(e))
 
-        # Invalidate existence cache + what the packs keep per thread, so a
-        # recreated thread id can't inherit them within the TTL.
-        from src.server.database.conversation import thread_exists_key
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                await cache.client.delete(
-                    thread_exists_key(thread_id), *packs.thread_cache_keys(thread_id)
-                )
-            except Exception:
-                pass
-
-        if thread_row:
-            prune_thread_dirs_soon(str(thread_row["workspace_id"]))
-
-        await publish_thread_deleted(
+        await thread_deleted(
             user_id=x_user_id,
             thread_id=thread_id,
             workspace_id=(

@@ -1,8 +1,17 @@
-import { Bot, HardDriveDownload, Shrink, Terminal } from 'lucide-react';
-import type { ChipContext, FileMention, QuoteContext, SlashCommand } from './chat-input.types';
+import { Bot, HardDriveDownload, MessageCircleDashed, Shrink, Terminal } from 'lucide-react';
+import type { ChipContext, FileMention, QuoteContext, MentionedFile, SlashCommand } from './chat-input.types';
 import type { ComposerNotice } from './chat-input.notices';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { TWEEN } from '@/lib/motion';
+
+/** The box with `text` put back: into it when empty, else after what is
+ *  typed, a blank line between, and never twice. */
+export function withGivenBack(typed: string, text: string): string {
+  const kept = typed.trimEnd();
+  if (!kept) return text;
+  if (kept === text || kept.endsWith(`\n\n${text}`)) return typed;
+  return `${kept}\n\n${text}`;
+}
 
 /** The popover and its control announce the full message. */
 export function noticeLabel({ title, text }: ComposerNotice): string {
@@ -11,6 +20,7 @@ export function noticeLabel({ title, text }: ComposerNotice): string {
 
 /** Return the appropriate icon for a slash command. */
 export function getSlashCommandIcon(cmd: SlashCommand, className: string) {
+  if (cmd.type === 'side-chat') return <MessageCircleDashed className={className} />;
   if (cmd.type === 'subagent') return <Bot className={className} />;
   if (cmd.name === 'offload') return <HardDriveDownload className={className} />;
   if (cmd.type === 'action') return <Shrink className={className} />;
@@ -41,7 +51,12 @@ export const MENU_PRESENCE = {
 /** One passage from one place: the same words on other lines are another quote. */
 const quotedFrom = ({ from }: QuoteContext) => (from.kind === 'file' ? `@${from.path}:${from.lineStart ?? ''}-${from.lineEnd ?? ''}` : from.speaker);
 
-/** Two mentions alike here are one context, whatever was said about it. */
+type SideChip = Extract<ChipContext, { source: 'side-chat' }>;
+
+function sameSideChat(a: SideChip, b: SideChip) {
+  return a.parentId === b.parentId && a.sideId === b.sideId;
+}
+
 /** The same words in two replies are two passages, as far as each is known. */
 const sameMessage = ({ from: a }: QuoteContext, { from: b }: QuoteContext) => (
   a.kind !== 'message' || b.kind !== 'message' || !a.message || !b.message || a.message === b.message
@@ -50,7 +65,44 @@ const sameMessage = ({ from: a }: QuoteContext, { from: b }: QuoteContext) => (
 export function sameMention(a: FileMention | QuoteContext | ChipContext, b: FileMention | QuoteContext | ChipContext): boolean {
   if (a.kind === 'file') return b.kind === 'file' && a.path === b.path;
   if (a.kind === 'quote') return b.kind === 'quote' && a.snippet === b.snippet && quotedFrom(a) === quotedFrom(b) && sameMessage(a, b);
+  if (a.source === 'side-chat') {
+    return b.kind === 'chip' && b.source === 'side-chat' && sameSideChat(a, b)
+      && a.after === b.after && a.bookmark === b.bookmark && a.snippet === b.snippet;
+  }
   return b.kind === 'chip' && a.source === b.source && a.path === b.path && a.locator === b.locator && a.snippet === b.snippet;
+}
+
+// Stop may return successive ranges in a different order from the draft.
+// Follow their bookmarks so a cap inside 2–4 keeps 1 and 2–4 intact. A
+// quote or a versioned reference can't be split safely by editing its text.
+function cutsRestoredRange(ranges: SideChip[], next: SideChip) {
+  const reachable = new Set([next.after]);
+  for (const range of ranges.sort((a, b) => a.throughTurn - b.throughTurn)) {
+    if (!reachable.has(range.after)) continue;
+    if (range.throughTurn > next.throughTurn) return true;
+    if (range.throughTurn < next.throughTurn) reachable.add(range.bookmark);
+  }
+  return false;
+}
+
+export function refreshSideChat(held: MentionedFile[], next: SideChip) {
+  const matches = (f: MentionedFile): f is SideChip =>
+    f.kind === 'chip' && f.source === 'side-chat' && sameSideChat(f, next);
+  if (!next.reset && cutsRestoredRange(held.filter(matches), next)) return held;
+
+  const result: MentionedFile[] = [];
+  let added = false;
+  for (const f of held) {
+    if (!matches(f)) {
+      result.push(f);
+      continue;
+    }
+    if (!added) result.push(next);
+    added = true;
+    if (!next.reset && f.throughTurn > next.throughTurn) result.push(f);
+  }
+  if (!added) result.push(next);
+  return result;
 }
 
 /**
@@ -61,7 +113,10 @@ export function sameMention(a: FileMention | QuoteContext | ChipContext, b: File
 export function mentionPillKeys(chips: ChipContext[]): string[] {
   const seen = new Map<string, number>();
   return chips.map((f) => {
-    const base = [f.path, f.label, f.locator, f.source, f.snippet.length].join('::');
+    // A refresh can extend the same range. Keep its pill mounted as the end moves.
+    const base = f.source === 'side-chat'
+      ? ['side-chat', f.parentId, f.sideId, f.after].join('::')
+      : [f.path, f.label, f.locator, f.source, f.snippet.length].join('::');
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return n ? `${base}::${n}` : base;
@@ -143,4 +198,10 @@ export function getModelDisplayName(key: string | null, metadata?: Record<string
     .replace(/-/g, ' ')
     .replace(/\b\w/g, (c: string) => c.toUpperCase());
   return name;
+}
+
+/** An empty prompt opens the composer. Only a leading command changes the destination. */
+export function sideChatPrompt(text: string): string | null {
+  const command = /^\s*\/(?:btw|side)(?:\s+|$)/i.exec(text);
+  return command ? text.slice(command[0].length) : null;
 }

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
     from harness.agent.middleware.member_context import MemberContext
     from harness.agent.roles import AgentRole
-    from harness.agent.transcript import BorrowedFiles
+    from harness.agent.transcript import TranscriptOrigin
     from harness.config.agent import Admitted, AgentConfig
     from harness.core.claude_code_clis import CliQueue
     from src.packs import TurnIds
@@ -162,7 +162,7 @@ class AgentInputs:
     thread_history: ThreadHistory | None = None
     #: A snapshot fork's turns before its own, whose files its transcript
     #: pointers name in the chats it was forked from (``ThreadStart``).
-    transcript_borrowed: tuple[BorrowedFiles, ...] = ()
+    transcript_origin: TranscriptOrigin | None = None
     #: In a shared workspace, the member whose own context the turn carries
     #: (``shared_workspaces_member_context``); None for a call between
     #: turns and for every other turn.
@@ -204,7 +204,7 @@ class AgentInputs:
         from src.server.services.workspace_manager import WorkspaceManager
 
         tool_view = WorkspaceManager.get_instance().tool_view(session, workspace_id)
-        borrowed = ThreadStart.of(fork).borrowed
+        start = ThreadStart.of(fork)
 
         async def project_reads() -> tuple[Any, ...]:
             project = await resolve_project_context(session, workspace_id)
@@ -216,7 +216,7 @@ class AgentInputs:
                     project.dir_name if project is not None else None,
                     thread_id,
                     identity.sender,
-                    tuple(files.thread_id for files in borrowed),
+                    start.history_sources,
                 )
                 if identity.shared and thread_id
                 else None
@@ -249,7 +249,7 @@ class AgentInputs:
             direct_mcp=direct_mcp,
             computer_id=session.computer_id,
             thread_history=thread_history,
-            transcript_borrowed=borrowed,
+            transcript_origin=start.origin,
             member_context=member_context,
             bot=bot,
             catalog=catalog,
@@ -277,7 +277,7 @@ class AgentInputs:
             "role": self.role,
             "claude_code_launcher": self.claude_code_launcher,
             "thread_history": self.thread_history,
-            "transcript_borrowed": self.transcript_borrowed,
+            "transcript_origin": self.transcript_origin,
             "member_context": self.member_context,
             # A bot that answers in messages talks in its conversation by
             # what it posts there.

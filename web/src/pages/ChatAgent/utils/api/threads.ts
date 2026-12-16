@@ -119,6 +119,65 @@ export interface ThreadForkResult {
   turns_borrowed: number;
 }
 
+export interface SideChatSummary {
+  thread_id: string;
+  title: string | null;
+}
+
+export async function getSideChats(parentId: string, signal?: AbortSignal) {
+  const { data } = await api.get<SideChatSummary[]>(
+    `/api/v1/threads/${parentId}/side-chats`, { signal },
+  );
+  return data;
+}
+
+type SideChatRange = { from_turn: number; to_turn: number; bookmark: string; more: boolean; reset_prefixes?: string[] | null };
+type SideChatContext = { kind: 'no_new_turns' } | { kind: 'not_shared'; missing: string[] }
+  | (SideChatRange & ({ kind: 'reference' } | { kind: 'quote'; text: string }));
+
+// A token refresh is shared with other requests. Stop waiting for it at
+// the caller's deadline without cancelling refresh for everyone else.
+async function untilAborted<T>(signal: AbortSignal, call: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let abort: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([call(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort!);
+  }
+}
+
+/** Only needed after a steering POST lost its acknowledgement. */
+export async function missingThreadShares(parentId: string, keys: string[], signal: AbortSignal) {
+  const { data } = await untilAborted(signal, () => api.post<string[]>(
+    `/api/v1/threads/${parentId}/missing-shares`, { share_keys: keys }, { signal },
+  ));
+  return new Set(data);
+}
+
+export async function getSideChatContext(
+  parentId: string, sideId: string, after: string | null, signal: AbortSignal, shareKeys: string[],
+): Promise<SideChatContext> {
+  const path = `/api/v1/threads/${parentId}/side-chats/${sideId}/context`;
+  const { data } = await untilAborted(signal, () => api.post<SideChatContext>(
+    path, { share_keys: shareKeys }, { signal, params: after ? { after } : undefined },
+  ));
+  return data;
+}
+
+/** A fork with its own turn stream and no navigation entry. */
+export async function startSideChat(source: string, creationKey: string): Promise<string> {
+  const signal = AbortSignal.timeout(30_000);
+  const { data } = await untilAborted(signal, () => api.post<{ thread_id: string }>(
+    `/api/v1/threads/${source}/side-chat`, { creation_key: creationKey }, { signal },
+  ));
+  return data.thread_id;
+}
+
 /**
  * Make a new thread that carries on from this one through a turn. The new
  * thread starts no run; the user's next send to it is an ordinary send. A

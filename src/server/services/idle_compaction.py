@@ -192,7 +192,11 @@ async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionC
     if latest is None or str(latest.get("conversation_response_id")) != run_id:
         return "superseded", 0
     run_seq = int(latest["run_seq"])
-    pointer = (await threads_read.get_thread_branch_read(thread_id)).checkpoint_id
+    branch = await threads_read.get_thread_branch_read(thread_id)
+    # A saved aside should cost no model work while the user is away.
+    if isinstance(branch.fork, dict) and branch.fork.get("kind") == "side_chat":
+        return "side_chat", run_seq
+    pointer = branch.checkpoint_id
     saved = await get_checkpointer().aget_tuple(build_checkpoint_config(thread_id, pointer)) if pointer else None
     if saved is None:
         return "no_checkpoint", run_seq

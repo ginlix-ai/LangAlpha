@@ -459,6 +459,7 @@ class ThreadTurnsResponse(BaseModel):
 
 class RetryRequest(BaseModel):
     """Request body for the retry endpoint."""
+    require_side_chat: bool = False
     workspace_id: str = Field(..., description="Workspace ID (required for graph building)")
     checkpoint_id: Optional[str] = Field(
         None,

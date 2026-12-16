@@ -65,6 +65,8 @@ import {
 import './FilePanel.css';
 import ChatInput, { type ChatInputHandle } from '../../../components/ui/chat-input';
 import type { ComposerSend, ContextPayload } from '../../../components/ui/chat-input.types';
+import { SideChats } from './filePanel/SideChats';
+import { createSideChat, liveSideContext, rememberSideDraft, SideChatParent } from './filePanel/sideChat';
 import { attachmentSendParts } from '../utils/fileUpload';
 import { snapshotSendParts } from '../utils/widgetPrompt';
 import { newThreadCarry } from './chatView/newThreadCarry';
@@ -342,7 +344,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // queries so the Memory tab reflects the new content
   // without a manual refresh. classifyAgentPath is the single source of
   // truth — same logic the chat row click routing uses.
-  const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }) => {
+  const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }, profileWritten = profileWrittenRef) => {
     refreshOwnFiles();
     const filePath = fileArtifactPath(event?.payload as FileOperationArtifactPayload | undefined);
     if (!filePath) return;
@@ -359,7 +361,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     } else if (info.kind === 'user-data' && info.entity !== 'automations') {
       // Re-read at turn end rather than now: the profile files are rows the
       // server writes on save, and the turn may write several.
-      profileWrittenRef.current = true;
+      profileWritten.current = true;
     }
     // The Subagents pane is a page away, so this only marks its list stale
     // for the way back.
@@ -544,6 +546,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const showWatchChip = (marketWatch?.symbols?.length ?? 0) > 0;
 
   useComposerGiveBack(chatInputRef, chat, isActive);
+  const sideChatParent = useMemo(() => ({
+    composer: chatInputRef, readShare: chat.readShare,
+  }), [chat.readShare]);
 
   // Read by the unmount cleanup, whose own closure holds a stale thread id
   const readCurrentThreadId = useEffectEvent(() => currentThreadId);
@@ -713,7 +718,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     showMainTranscript,
     handleOpenSubagentTask,
     handleSubagentInstruction,
-    resolveSubagentTelemetry,
+    subagentTelemetry,
     resolveWorkflowRun,
   } = useSubagentTabs({
     threadId,
@@ -736,10 +741,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     resolvedThreadIdRef,
     openChat: isMobile ? undefined : handleOpenChat,
   });
-  const subagentTelemetry = useMemo(
-    () => ({ resolve: resolveSubagentTelemetry, followsRuns: true }),
-    [resolveSubagentTelemetry],
-  );
 
   // A navigation naming a turn (the command palette's "In conversations" hit)
   // opens the thread there, once its entry has landed.
@@ -876,8 +877,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
 
   // Wrapper: converts ChatInput's send into handleSendMessage(message,
   // additionalContext, attachmentMeta), the send itself the draft it gives back.
-  const handleSendWithAttachments = useCallback((send: ComposerSend) => {
-    const { message, files, commands: slashCommands, modelOptions } = send;
+  const prepareSend = useStableHandler((send: ComposerSend) => {
+    const { files, commands: slashCommands, modelOptions } = send;
     const attached = attachmentSendParts(files);
     const contexts: Record<string, unknown>[] = [...attached.contexts];
     const meta = [...attached.meta];
@@ -901,17 +902,44 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // the user message renders chip cards inline below its bubble.
     contexts.push(...snapshotSendParts(modelOptions.widgetSnapshots).contexts);
 
-    const additionalContext = contexts.length > 0 ? contexts : null;
-    const attachmentMeta = meta.length > 0 ? meta : null;
+    return {
+      additionalContext: contexts.length ? contexts : null,
+      attachmentMeta: meta.length ? meta : null,
+      options: { ...modelOptions, ...host.options },
+    };
+  });
+
+  const openSideChat = useStableHandler((take: () => ComposerSend | null) => {
+    if (!panelThreadId) return;
+    handleOpenChat(() => {
+      const send = take();
+      if (!send) return null;
+      // A blank pane inherits tuning and the live step. Page context
+      // belongs to an explicit question in the parent composer.
+      const { options, ...attachments } = send.message
+        ? prepareSend(send)
+        : { options: send.modelOptions, additionalContext: null, attachmentMeta: null };
+      const tab = createSideChat({
+        parentId: panelThreadId, workspaceId, message: send.message, ...attachments,
+        liveContext: isLoading ? liveSideContext(liveMessages.get()) : null,
+        options: { ...options, subagentsAllowed: subagentsToSend, ...tuningToSend },
+      }, t('chat.sideChat.title'));
+      rememberSideDraft(queryClient, panelThreadId, tab);
+      return tab;
+    });
+  });
+
+  const handleSendWithAttachments = useStableHandler((send: ComposerSend) => {
+    const { message } = send;
+    const { additionalContext, attachmentMeta, options } = prepareSend(send);
     // The queued comments, on files and charts, go with every send, the text as their note.
     const artifactComments = takeQueuedComments(message);
     stableSendMessage(message, additionalContext, attachmentMeta, composerSendOptions({
-      ...modelOptions,
+      ...options,
       ...(artifactComments ? { artifactComments } : {}),
-      ...host.options,
       draft: send,
     }));
-  }, [pageSendParts, stableSendMessage, takeQueuedComments, composerSendOptions]);
+  });
 
   // A widget's send goes out as the box's would; its new thread opens in this
   // workspace (Home's, in the Chief of Staff) as a new chat's composer opens one.
@@ -1430,9 +1458,21 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
-  const handleAddContext = useCallback((ctx: ContextPayload) => {
+  const handleAddContext = useStableHandler((ctx: ContextPayload) => {
+    if (ctx.kind === 'chip' && ctx.source === 'side-chat') {
+      if (ctx.parentId !== panelThreadId || activeAgentId !== 'main') return;
+      // Reveal the draft when the workspace covers it.
+      if (isMobile) {
+        leaveFiles(() => {
+          setRightPanelType(null);
+          popPanelHistory();
+        });
+      } else if (panelExpanded) {
+        handleTogglePanelExpanded();
+      }
+    }
     chatInputRef.current?.addContext(ctx);
-  }, []);
+  });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
   // Collapse avatars when the messages column is too narrow to comfortably
@@ -1723,6 +1763,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     <SubagentTelemetryContext value={subagentTelemetry}>
     <WorkflowRunContext value={resolveWorkflowRun}>
     <SharedThreadContext value={sharedThreadView}>
+    <SideChatParent value={sideChatParent}>
     <TranscriptDisplayContext value={transcriptDisplay}>
     <ComposerDockContext value={composerDock.context}>
     {/* `h-full`, never `h-screen`: this fills the shell's content column, which
@@ -1822,6 +1863,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           <div className="flex items-center gap-2">
             {/* A phone has no sidebar search row and, mostly, no ⌘K. */}
             {isMobile && <PaletteSearchButton />}
+            {isActive && panelThreadId && activeAgentId === 'main' && (
+              <SideChats key={panelThreadId} parentId={panelThreadId} workspaceId={workspaceId} openChat={handleOpenChat} />
+            )}
             {botChat && isMobile ? (
               <BotHeaderMenu
                 botId={botChat.botId}
@@ -2002,7 +2046,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                         key={activeAgent.id}
                         agent={activeAgent}
                         onOpenChild={handleOpenSubagentTask}
-                        resolveChildTelemetry={resolveSubagentTelemetry}
+                        resolveChildTelemetry={subagentTelemetry.resolve}
                         onStop={
                           currentThreadId && currentThreadId !== '__default__'
                             ? () => cancelSubagentTask(currentThreadId, taskIdFromAgentId(activeAgent.id) ?? activeAgent.id)
@@ -2116,6 +2160,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}
                           threadId={panelThreadId}
+                          onSideChat={panelThreadId ? openSideChat : undefined}
                           onAction={handleAction}
                           model={threadModel.model}
                           sendModel={threadModel.sendModel}
@@ -2264,6 +2309,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesLoading={filesLoading}
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
+                  onFileArtifact={handleFileArtifact}
                   onAddContext={activeAgentId === 'main' ? handleAddContext : null}
                   agentName={agentName}
                   showSystemFiles={showSystemFiles}
@@ -2340,6 +2386,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesLoading={filesLoading}
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
+                      onFileArtifact={handleFileArtifact}
                       onAddContext={activeAgentId === 'main' ? handleAddContext : null}
                       agentName={agentName}
                       showSystemFiles={showSystemFiles}
@@ -2366,6 +2413,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </div>
     </ComposerDockContext>
     </TranscriptDisplayContext>
+    </SideChatParent>
     </SharedThreadContext>
     </WorkflowRunContext>
     </SubagentTelemetryContext>

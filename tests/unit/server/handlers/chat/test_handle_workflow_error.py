@@ -55,6 +55,7 @@ def _make_request(*, messages=(), checkpoint_id=None, hitl_response=None, additi
 def _run_handle(attempt_no: int = 1):
     return SimpleNamespace(
         run_id="r-1",
+        turn_index=4,
         attempt_no=attempt_no,
         finalized=False,
         workspace_id=None,
@@ -400,6 +401,7 @@ async def test_failure_of_a_started_run_names_retry(
         err, scope=_scope(_run_handle(attempt_no)), request=_make_request(**_SEND)
     )
 
+    assert frames[0][1]["turn_index"] == 4
     # The frame names the run, which is now the thread's latest attempt.
     assert [(name, data["recovery"], data.get("run_id")) for name, data in frames] == [
         (event, "retry", "r-1")

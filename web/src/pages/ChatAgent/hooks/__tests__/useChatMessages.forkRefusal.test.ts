@@ -43,6 +43,7 @@ vi.mock('../utils/threadStorage', () => ({
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
 import { fetchThreadTurns, getReportBackStatus, getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream, sendHitlResponse, sendRetryStream, watchThread } from '../../utils/api';
+import { forgetShared, lastShared, onSideChatAccepted, sharedPosition } from '../utils/sideChatBookmarks';
 import { useChatMessages } from '../useChatMessages';
 import type { AssistantMessage } from '@/types/chat';
 
@@ -165,6 +166,23 @@ describe('useChatMessages – a fork refused at admission', () => {
     // An edit's text opens again in the box of the message it was typed over.
     expect(openEdit(result)).toBe(action === 'edit' ? 'question 1 rewritten' : undefined);
     expect(result.current.returnedEdit).toBeNull();
+  });
+
+  it('keeps the shared range when admission refuses the parent edit', async () => {
+    const { result } = await mountThread(pageOf(2));
+    onSideChatAccepted('th-1', {
+      text: 'context', commands: [], files: [], mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: 'th-1', sideId: 'aside',
+        label: 'Aside', snippet: 'Read turns', bookmark: 'kept', throughTurn: 3, after: null,
+      }],
+    }, 2)!();
+    try {
+      refusals.route();
+      await fork(result, 'edit');
+      expect(lastShared('th-1', 'aside')).toBe('kept');
+    } finally {
+      forgetShared('th-1', 'aside');
+    }
   });
 
   it('hands a refused edit to the composer when its message is gone after the reload', async () => {
@@ -377,6 +395,51 @@ describe('useChatMessages – a fork names the newest run the view saw', () => {
       onEvent({ event: 'metadata', thread_id: 'th-1', run_id: runId });
       return { disconnected: false, aborted: false };
     });
+  });
+
+  it.each(['edit', 'regenerate', 'retry', 'failed'] as const)('rewinds only the context removed by an accepted %s', async (action) => {
+    const { result } = await mountThreadOn(pageOf(2, 'run-2'));
+    const share = (parentTurn: number) => onSideChatAccepted('th-1', {
+      text: 'context', commands: [], files: [], mentions: [{
+        kind: 'chip', source: 'side-chat', parentId: 'th-1', sideId: 'aside',
+        label: 'Aside', snippet: 'Read turns', bookmark: `share-${parentTurn}`,
+        throughTurn: parentTurn + 1, ...sharedPosition('th-1', 'aside'),
+      }],
+    }, parentTurn)!;
+    try {
+      share(0)();
+      share(1)();
+      share(2)();
+      const late = share(3);
+      if (action === 'failed') {
+        mockSendStream.mockImplementationOnce(async (_msg, _ws, _tid, { onEvent }: SendOptions) => {
+          onEvent({ event: 'error', thread_id: 'th-1', run_id: 'run-3', error: 'setup failed', recovery: 'retry' });
+          return { disconnected: false, aborted: false };
+        });
+        await fork(result, 'regenerate');
+      } else if (action === 'retry') {
+        mockSendStream.mockImplementationOnce(async (_msg, _ws, _tid, { onRunIdResolved, onEvent }: SendOptions) => {
+          onRunIdResolved?.('run-3');
+          onEvent({ event: 'retry', thread_id: 'th-1', auto_retry: false, recovery: 'retry' });
+          return { disconnected: false, aborted: false };
+        });
+        mockRetryStream.mockImplementationOnce(async (_ws, _tid, onEvent: Emit) => {
+          onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-4' });
+          return { disconnected: false, aborted: false };
+        });
+        await fork(result, 'regenerate');
+        await act(async () => { await result.current.handleRetry(); });
+        expect(mockRetryStream).toHaveBeenCalledTimes(1);
+      } else {
+        await fork(result, action);
+      }
+      const retained = action === 'edit' ? 'share-0' : 'share-1';
+      expect(lastShared('th-1', 'aside')).toBe(retained);
+      late();
+      expect(lastShared('th-1', 'aside')).toBe(retained);
+    } finally {
+      forgetShared('th-1', 'aside');
+    }
   });
 
   it('names the run the replay ended on, then each run it started since', async () => {

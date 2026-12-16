@@ -9,6 +9,7 @@
  * reply failed, with Retry on it, once it stops.
  */
 
+import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { isOnline, waitForOnline } from '@/lib/network';
 import { holdReload } from '@/lib/reloadHolds';
 import { failAssistantMessage } from './finalizeMessage';
@@ -65,6 +66,12 @@ export interface TurnRequest {
   /** A send the server may never have seen goes again under its first key,
    * so a copy that did arrive is adopted rather than doubled. */
   requestKey?: string;
+  /** A resend still owes the original draft its acceptance receipt. */
+  onAccepted?: (turn?: number, key?: string, steered?: boolean) => void;
+  /** A definite pre-START refusal restores the draft held under its original key. */
+  sideDraftKey?: string;
+  sideIds?: string[];
+  shareDraft?: ComposerDraft;
   /** The file comments the send carries, which a resend carries again,
    * and where the person read as they sent them. */
   artifactComments?: CommentSend;
@@ -76,7 +83,7 @@ export interface TurnRequest {
 /** What a turn carries besides what it sends and where it runs from. */
 type TurnFlags = Pick<TurnRequest, 'keepFullContext'>;
 /** What a send carries that its Retry carries again. */
-type ResentFlags = TurnFlags & Pick<TurnRequest, 'packContext'>;
+type ResentFlags = TurnFlags & Pick<TurnRequest, 'packContext' | 'onAccepted' | 'sideIds'>;
 
 export const sendRequest = (
   message: string,
@@ -125,6 +132,8 @@ export function recoveryRequest(
   return retryRequest(failedRunId, request?.additionalContext ?? null, {
     keepFullContext: request?.keepFullContext,
     packContext: request?.packContext,
+    onAccepted: request?.onAccepted,
+    sideIds: request?.sideIds,
   });
 }
 

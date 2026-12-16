@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
-import { isLargePaste, getModelDisplayName } from './chat-input.helpers';
+import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
 import { isCodexModel, resolveEffort } from '@/lib/modelTuning';
 import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
 import {
@@ -45,7 +45,7 @@ import { useComposerDraft } from './chat-input.useDraft';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
-import { formatContextBlock } from './chat-input.wire';
+import { formatContextBlock, sideChatReferencePrefix } from './chat-input.wire';
 
 /** Autosize cap for the composer textarea; past this the box scrolls. */
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -56,18 +56,10 @@ const MIN_TEXTAREA_HEIGHT_OVER_KEYBOARD = 52;
 /** A thread that follows Settings for both. */
 const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
 
-/** The box with `text` put back: into it when empty, else after what is
- *  typed, a blank line between, and never twice. */
-function withGivenBack(typed: string, text: string): string {
-  const kept = typed.trimEnd();
-  if (!kept) return text;
-  if (kept === text || kept.endsWith(`\n\n${text}`)) return typed;
-  return `${kept}\n\n${text}`;
-}
-
 export interface ChatInputHandle {
   getModelOptions: () => ModelOptions;
   addContext: (ctx: ContextPayload) => void;
+  removeSideReference: (sideId: string) => void;
   /**
    * Imperatively add a widget context snapshot to the deck. Local-only —
    * this does NOT publish to ContextBus. Use this when re-seeding the deck
@@ -159,6 +151,8 @@ export interface ChatInputProps {
   /** The thread the context panel breaks down; absent for a chat with no
    *  thread yet. */
   threadId?: string | null;
+  /** Ask the panel to accept the draft. Taking it commits the send. */
+  onSideChat?: (take: () => ComposerSend | null) => void;
   onAction?: ((cmd: SlashCommand) => void) | null;
   /**
    * The model the pill shows and a send names, owned by the host's thread
@@ -265,6 +259,7 @@ function ChatInput({
   tokenUsagePending = false,
   threadId,
   // Action commands (e.g. /compact) — dispatched on send, not on selection
+  onSideChat,
   onAction = null,
   // Model selector
   model: hostModel,
@@ -439,7 +434,7 @@ function ChatInput({
   useEffect(() => {
     targetWorkspaceRef.current = slashWorkspaceId ?? null;
   }, [slashWorkspaceId]);
-  const slash = useSlashCommands({ textareaRef, message, setMessage, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
+  const slash = useSlashCommands({ textareaRef, message, setMessage, sideChatAvailable: !!onSideChat, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
   const {
     mentionedFiles, setMentionedFiles, pruneRemoved: pruneMentions, detectTrigger: detectMention,
     close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention,
@@ -502,6 +497,11 @@ function ChatInput({
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
       };
+    },
+    removeSideReference(sideId) {
+      // A quoted exchange remains usable after its source is deleted.
+      setMentionedFiles((held) => held.filter((m) => !(m.kind === 'chip' && m.source === 'side-chat'
+        && m.sideId === sideId && m.snippet.startsWith(sideChatReferencePrefix(sideId)))));
     },
     addContext(ctx) {
       // Dictation rewrites the draft from what it held when it started.
@@ -757,17 +757,87 @@ function ChatInput({
   }, [closeMentions, closeSlash]);
 
   // --- Send ---
+  const aside = onSideChat ? sideChatPrompt(message) : null;
+  const startsSideChat = aside !== null;
   const hasContent = message.trim() || attachedFiles.length > 0 || !!chartImage || chips.length > 0 || widgetSnapshots.length > 0 || hasExternalContext;
   // A file still uploading has nothing to send yet, and a failed one is never
   // dropped unseen: either holds the send until it is ready or removed, and
   // says so. A draft's files still on their way back hold it too, for the
   // moment that takes.
   const uploadsHold = uploadingCount > 0 || failedCount > 0;
-  const filesHold = uploadsHold || restoringFiles;
+  const filesHold = aside !== '' && (uploadsHold || restoringFiles);
+  const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
+
+  const takeSend = useCallback((): ComposerSend | null => {
+    if (!textareaRef.current || !canSend) return null;
+    // A bare /btw opens an empty composer. Keep chips, files and widget
+    // snapshots visible in the parent until a question actually takes them.
+    const bareSideChat = aside === '';
+    const readyAttachments = bareSideChat ? [] : takeFiles();
+    // A file too old to name uploads again, and the send waits for it as for
+    // any upload; the hold shows before the render that counts it.
+    if (!readyAttachments) {
+      holdsRef.current = true;
+      return null;
+    }
+    // Quotes go where they sit among the typed words. Chips' blocks trail.
+    let finalMessage = spellOutQuotes(aside ?? message, quotes);
+    if (!bareSideChat && chips.length > 0) {
+      const blocks = chips.map((f) => formatContextBlock(f, t));
+      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
+    }
+    if (!bareSideChat) dropDraft();
+    const send: ComposerSend = {
+      text: message,
+      files: readyAttachments,
+      mentions: bareSideChat ? [] : heldMentions,
+      commands: slashCommands,
+      message: finalMessage,
+      modelOptions: {
+        model: sentModel,
+        reasoningEffort: sentEffort,
+        fastMode: resolvedFastMode,
+        marketWatch: effectiveMarketWatch,
+        subagentsAllowed: draftSubagents,
+        ...ownOverrides,
+        widgetSnapshots: !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined,
+      },
+    };
+    setMessage('');
+    if (!bareSideChat) resetMentions();
+    resetSlash();
+    // Clear widget deck on send. Other mounted chat inputs hear the same
+    // clear via ContextBus so the deck empties everywhere — single source
+    // of truth.
+    if (!bareSideChat && widgetSnapshots.length > 0) {
+      ContextBus.clear();
+    }
+    setDeckFanned(false);
+    settleAfterSend(textareaRef.current);
+    return send;
+  }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
+    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
+    sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
+  const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
+    [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
+  const latestSend = useLatestRef({ takeSend, draft });
 
   /** Whether it sent. */
   const handleSend = useCallback((): boolean => {
-    if (!hasContent || disabled || sendHeld || filesHold) return false;
+    if (!canSend) return false;
+
+    if (startsSideChat && onSideChat) {
+      // A leave dialog may outlive this draft. Never consume a replacement.
+      let taken = false;
+      onSideChat(() => {
+        const current = latestSend.current;
+        if (taken || current.draft !== draft) return null;
+        const send = current.takeSend();
+        taken = !!send;
+        return send;
+      });
+      return taken;
+    }
 
     // System action commands (/compact, /offload) are standalone: they run on
     // send rather than starting a chat turn. If any are present, fire them and
@@ -789,60 +859,16 @@ function ChatInput({
       return true;
     }
 
-    const readyAttachments = takeFiles();
-    // A file too old to name uploads again, and the send waits for it as for
-    // any upload; the hold shows before the render that counts it.
-    if (!readyAttachments) {
-      holdsRef.current = true;
-      return false;
-    }
-    // Quotes go where they sit among the typed words. Chips' blocks trail.
-    let finalMessage = spellOutQuotes(message, quotes);
-    if (chips.length > 0) {
-      const blocks = chips.map((f) => formatContextBlock(f, t));
-      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
-    }
-    dropDraft();
-    onSend({
-      text: message,
-      files: readyAttachments,
-      mentions: heldMentions,
-      commands: slashCommands,
-      message: finalMessage,
-      modelOptions: {
-        model: sentModel,
-        reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
-        marketWatch: effectiveMarketWatch,
-        subagentsAllowed: draftSubagents,
-        ...ownOverrides,
-        widgetSnapshots: widgetSnapshots.length ? widgetSnapshots : undefined,
-      },
-    });
-    setMessage('');
-    resetMentions();
-    resetSlash();
-    // Clear widget deck on send. Other mounted chat inputs hear the same
-    // clear via ContextBus so the deck empties everywhere — single source
-    // of truth.
-    if (widgetSnapshots.length > 0) {
-      ContextBus.clear();
-    }
-    setDeckFanned(false);
-    settleAfterSend(textareaRef.current);
+    const send = takeSend();
+    if (!send) return false;
+    onSend(send);
     return true;
-  }, [hasContent, disabled, sendHeld, filesHold, message, effectiveMarketWatch, draftSubagents, discardFiles, takeFiles, onSend, onAction,
-    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
+  }, [canSend, startsSideChat, onSideChat, latestSend, draft, takeSend,
+    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, onSend]);
   useEffect(() => {
     holdsRef.current = filesHold;
-    sendRef.current = () => {
-      // Held by its files, the draft is still there to send, and the hint
-      // beside Send says what it waits on; nothing went.
-      if (!hasContent || disabled || sendHeld || filesHold) return false;
-      return handleSend();
-    };
-  }, [hasContent, disabled, sendHeld, filesHold, handleSend]);
+    sendRef.current = handleSend;
+  }, [filesHold, handleSend]);
 
   // --- Keyboard & Language Detection ---
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1201,10 +1227,10 @@ function ChatInput({
                 />
               )}
               {/* Also beside Stop: Enter steering a running turn waits on the files too. */}
-              {uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
+              {filesHold && uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
               <SendStopButton
-                running={isLoading || isCompacting}
-                canSend={!!hasContent && !disabled && !sendHeld && !filesHold}
+                running={(isLoading || isCompacting) && !(startsSideChat && canSend)}
+                canSend={canSend}
                 onSend={handleSend}
                 onStop={onStop}
               />

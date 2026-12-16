@@ -401,6 +401,7 @@ async def _reject_duplicate_request(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
             run_status=existing["status"],
+            turn_index=existing.get("turn_index"),
             retryable=can_retry(existing),
         )
         # A steer's run is another message's turn, not one to retry or adopt.
@@ -581,6 +582,9 @@ async def _handle_send_message(
         if owner_id is not None and owner_id != user_id:
             # A shared workspace's member sends into any of its threads.
             await thread_access(thread_id, user_id, meta=thread_meta)
+
+        if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
+            raise HTTPException(status_code=404, detail="Side chat no longer available.")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -1739,6 +1743,8 @@ async def retry_thread(
 
     if checked is not None:
         request = request.model_copy(update={"checked_computer_id": checked})
+    if body and body.require_side_chat:
+        request = request.model_copy(update={"require_side_chat": True})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(
