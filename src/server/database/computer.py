@@ -1079,6 +1079,16 @@ async def hold_stopped_computer_failure(
         return cur.rowcount > 0
 
 
+# Both a failed claim and a switch refused before claiming restore the
+# selection. Older backends only understand the plain Minimal marker.
+SSH_RUNTIME_ROLLBACK = """CASE
+    WHEN c.kind = 'ssh' AND jsonb_typeof(c.config->'ssh_runtime_before_upgrade') = 'object'
+    THEN (c.provider_config - 'runtime_options') || (c.config->'ssh_runtime_before_upgrade')
+    WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
+    THEN (c.provider_config - 'runtime_options') || '{"runtime_profile":"minimal"}'::jsonb
+    ELSE c.provider_config END"""
+
+
 async def update_computer_status(
     computer_id: str,
     status: str,
@@ -1166,13 +1176,7 @@ async def update_computer_status(
         f", config = {config_value}" if drop_config_key or merge_config or settle_upgrade else ""
     )
     if status == "stopped":
-        config_clause += """
-            , provider_config = CASE
-                WHEN c.kind = 'ssh' AND jsonb_typeof(c.config->'ssh_runtime_before_upgrade') = 'object'
-                THEN (c.provider_config - 'runtime_options') || (c.config->'ssh_runtime_before_upgrade')
-                WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
-                THEN c.provider_config || '{"runtime_profile":"minimal"}'::jsonb
-                ELSE c.provider_config END"""
+        config_clause += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
     # the clock going and the failure shown, or says why it stopped.

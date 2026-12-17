@@ -1379,6 +1379,10 @@ class MachineLifecycleMixin:
                     on_start_claimed=on_start_claimed,
                 )
             if status == ComputerStatus.RUNNING:
+                if claim_guard is not None:
+                    # A conditional start can only act through its claim.
+                    # Another owner has already brought this machine online.
+                    return None
                 live = self._machine_session_if_live(computer)
                 if live is not None:
                     # As every acquire does, so a save that did not reach the

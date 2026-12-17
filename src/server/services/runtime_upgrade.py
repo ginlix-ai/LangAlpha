@@ -66,16 +66,16 @@ async def resume(cid: str) -> None:
                 if job["phase"] == "restarting":
                     if row["status"] == "starting":
                         return
-                    if row["status"] == "stopped" and row["config"].get(
-                        "ssh_runtime_before_upgrade"
-                    ):
-                        await account.refuse_machine_use("ssh", str(row["user_id"]))
-                        await start()
+                    if "ssh_runtime_before_upgrade" in row["config"]:
+                        if row["status"] == "stopped":
+                            await account.refuse_machine_use("ssh", str(row["user_id"]))
+                            await start()
                         return
+                    # The claim already settled the selection. Only record the
+                    # outcome here, even if someone started the old runtime.
                     cfg = row["provider_config"]
                     success = (
-                        "ssh_runtime_before_upgrade" not in row["config"]
-                        and cfg.get("runtime_profile")
+                        cfg.get("runtime_profile")
                         == ("minimal" if options else "full")
                         and set(cfg.get("runtime_options", [])) == set(options)
                     )
@@ -146,7 +146,7 @@ async def resume(cid: str) -> None:
             logger.info(
                 "SSH upgrade refused for %s during %s: %s", cid, job["phase"], exc
             )
-            await jobs.advance(cid, job, "failed")
+            await jobs.fail(cid, job)
         except Exception:
             logger.exception("Could not upgrade SSH computer %s", cid)
-            await jobs.advance(cid, job, "failed")
+            await jobs.fail(cid, job)

@@ -424,7 +424,7 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     switched = await get_computer(cid)
     job = jobs.pending(switched)
     assert job["phase"] == "restarting"
-    assert switched["config"]["ssh_runtime_before_upgrade"] == previous
+    assert switched["config"]["ssh_runtime_before_upgrade"] == "minimal"
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
         patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
@@ -441,7 +441,9 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     assert cid not in await jobs.outstanding()
 
 
-@pytest.mark.parametrize("failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race"])
+@pytest.mark.parametrize(
+    "failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race", "recovered"]
+)
 async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     from contextlib import nullcontext
 
@@ -478,7 +480,9 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
         )
         assert await try_claim_computer_for_start(key, guard=claim_guard) is None
 
-    manager.start_computer = AsyncMock(side_effect=lose_race if failure == "lost_race" else unavailable)
+    manager.start_computer = AsyncMock(
+        side_effect=lose_race if failure in {"lost_race", "recovered"} else unavailable
+    )
 
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
@@ -495,10 +499,14 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 await worker.resume(cid)
             if failure == "policy":
                 policy.side_effect = HTTPException(403)
-            elif failure == "lost_race":
+            elif failure in {"lost_race", "recovered"}:
                 await worker.resume(cid)
                 manager.start_computer.assert_awaited_once()
                 assert (await get_computer(cid))["status"] == "stopped"
+                if failure == "recovered":
+                    # A normal start brought Minimal back before the scanner ran.
+                    claim = await try_claim_computer_for_start(cid)
+                    assert await update_computer_status(cid, "running", start_claim=claim["start_claim_id"])
             else:
                 claim = await try_claim_computer_for_start(cid)
                 assert await update_computer_status(
@@ -518,6 +526,10 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 assert (await get_computer(cid))["provider_config"]["runtime_options"] == ["documents"]
         else:
             assert row["config"]["runtime_upgrade"]["phase"] == "failed"
+            if failure == "recovered":
+                assert row["status"] == "running"
+                assert cid not in await jobs.outstanding()
+                assert await jobs.enqueue(row, ("documents",))
 
 
 @pytest.mark.parametrize("locked", [False, True])

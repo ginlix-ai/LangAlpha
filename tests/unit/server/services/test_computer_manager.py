@@ -2914,6 +2914,20 @@ class TestComputerSurface(_Base):
 
     @pytest.mark.asyncio
     @patch(f"{_MACHINES}.get_computer")
+    async def test_a_guarded_start_skips_a_computer_already_running(self, mock_get):
+        manager = _make_manager()
+        mock_get.return_value = _make_computer(status="running")
+        manager._machine_session_if_live = MagicMock()
+        manager._after_machine_sync = AsyncMock()
+        manager._build_machine_session = AsyncMock()
+
+        assert await manager.start_computer("comp-1", claim_guard=object()) is None
+        manager._machine_session_if_live.assert_not_called()
+        manager._after_machine_sync.assert_not_awaited()
+        manager._build_machine_session.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @patch(f"{_MACHINES}.get_computer")
     async def test_a_guarded_start_leaves_a_machine_held_here_without_waiting(
         self, mock_get
     ):
