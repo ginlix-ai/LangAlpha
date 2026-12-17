@@ -11,6 +11,7 @@ direct market tools) against ``agent_docstring_lock.json`` — accidental
 lives in ``scripts/utils/update_agent_docstring_lock.py``.
 """
 
+import ast
 import asyncio
 import difflib
 import importlib
@@ -20,8 +21,12 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_registry import MCPServerConnector
 from harness.core.mcp_schema import parse_tool_description
+from harness.core.tool_generator import ToolFunctionGenerator
 
 # Server key → the module its bundle ships. Imported lazily in _all_tools() so a
 # broken server surfaces as a contained test failure, not a module-wide
@@ -220,3 +225,60 @@ def test_docstrings_match_tuned_lock():
 
     if problems:
         pytest.fail(_DRIFT_PREAMBLE + "\n".join(problems), pytrace=False)
+
+
+_EXAMPLE_SERVERS = {
+    **_SERVERS,
+    "x_api": "plugins.alternative_data.x_mcp_server",
+    "scrape": "plugins.alternative_data.scrape_mcp_server",
+}
+
+
+def _check_market_tool(tool):
+    """Both arms of the published envelope must survive SDK serialization."""
+    schema = tool.output_schema
+    assert schema["type"] == "object" and schema["additionalProperties"] is True
+    assert {frozenset(arm["required"]) for arm in schema["anyOf"]} == {
+        frozenset({"count", "data", "source"}),
+        frozenset({"error", "detail"}),
+    }
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate({"error": "invalid_argument", "detail": "Bad input."})
+
+
+@pytest.mark.parametrize("server", _EXAMPLE_SERVERS)
+def test_examples_match_the_calls_sent_by_the_wrapper(server):
+    """Run every documented example against a recorder, without calling providers."""
+    config = MCPServerConfig(name=server, transport="stdio", command="uv")
+    connector = MCPServerConnector(config, quiet=True)
+    listed = asyncio.run(importlib.import_module(_EXAMPLE_SERVERS[server]).mcp.list_tools())
+    if server in _SERVERS:
+        for item in listed:
+            _check_market_tool(item)
+    tools = [connector._tool_info(t) for t in listed]
+    generator = ToolFunctionGenerator()
+    namespace = {}
+    exec(generator.generate_tool_module(server, tools), namespace)
+    namespace["_call_mcp_tool"] = lambda *args: args
+
+    for tool in tools:
+        doc = generator.generate_tool_documentation(tool)
+        if server in _SERVERS:
+            returns = parse_tool_description(tool.description).returns
+            assert doc.count("## Returns") == 1 and returns in doc
+            assert namespace[tool.name].__annotations__["return"] is dict
+            assert tool.to_dict()["return_type"] == "dict"
+        if tool.name in {"get_tweet_by_id", "get_conversation"}:
+            # Both require a real post ID from the user's task.
+            assert "## Import" in doc and "result =" not in doc
+            continue
+        (call,) = [line for line in doc.splitlines() if line.startswith("result = ")]
+        assert call in namespace[tool.name].__doc__
+        expression = ast.parse(call).body[0].value
+        kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in expression.keywords}
+        sent_server, sent_tool, sent_args = namespace[expression.func.id](**kwargs)
+        assert (sent_server, sent_tool) == (server, tool.name)
+        assert "bearer_token" not in sent_args
+        Draft202012Validator(tool.input_schema).validate(sent_args)
+        for name in tool.input_schema.get("required", []):
+            assert sent_args[name] in tool.input_schema["properties"][name]["examples"]
