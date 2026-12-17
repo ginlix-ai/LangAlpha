@@ -155,15 +155,20 @@ connect() {
 }
 
 restore_standalone() {
-    # Keep the original enabled until handoff succeeds. A failed disable
-    # can mean the unit file vanished, so try stopping the service directly.
-    rm -f "$root/package-id" "$guard"
+    # The standalone unit may have been started manually. Leave its
+    # login policy alone and keep the retry guard until it is running.
+    rm -f "$root/package-id"
     service disable "$unit" || true
     if ! service stop "$unit"; then
-        echo "To restore the previous service, run: systemctl --user stop $unit && systemctl --user enable --now $old" >&2
+        echo "To restore the previous service, run: systemctl --user stop $unit && systemctl --user start $old" >&2
         return 1
     fi
-    service enable --now "$old" || echo "Restore with systemctl --user enable --now $old" >&2
+    if service start "$old" && service is-active --quiet "$old"; then
+        rm -f "$guard"
+    else
+        echo "Restore with systemctl --user start $old" >&2
+        return 1
+    fi
 }
 
 adopt() {
@@ -192,13 +197,23 @@ ConditionPathExists=!%h/.langalpha/helpers/$deployment/package-id"
     fi
     trap restore_standalone EXIT
     service stop "$old"
-    # A retry must verify a fresh connection from the packaged helper.
     if [[ -e $root/package-id ]]; then service stop "$unit"; fi
+    # Both writers are stopped. A previous boot may have used the same
+    # PID. Invalidate its report but keep the file present for last_run.
+    if [[ -f $dir/state ]]; then
+        local blank
+        blank=$(mktemp "$dir/state.XXXXXXXX")
+        mv -T "$blank" "$dir/state"
+    fi
     if activate; then
         for ((i=0; i<30; i++)); do
             local pid
             pid=$(service show -p MainPID --value "$unit")
-            if [[ $pid -gt 1 ]] && grep -qsx "pid=$pid" "$dir/state" && grep -qsx 'state=connected' "$dir/state"; then
+            if [[ $pid -gt 1 && -f $dir/state ]] && awk -v pid="$pid" '
+                $0 == "pid=" pid { owner = 1 }
+                $0 == "state=connected" { connected = 1 }
+                END { exit !(owner && connected) }
+            ' "$dir/state"; then
                 service disable "$old"
                 # The package now owns the connection. Backup failures must
                 # not stop it and try to restore a unit we may have moved.

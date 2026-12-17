@@ -40,10 +40,11 @@ in the same private state directory as the standalone installation.
 
 Run `langalpha-helper adopt` while the standalone service is connected.
 Choose a quiet moment because the tunnel will restart. The command stops
-the managed standalone unit, starts the packaged service and checks that
-its process reports a connection. If startup fails it tries to restore
-the old service. Once the packaged service connects and the old unit
-is disabled, the command backs up the uninstall script and then the old
+the managed standalone unit, starts the packaged service and waits for a
+fresh connection report from that process. If startup fails it tries to
+restart the old service without changing whether it starts at login.
+Once the packaged service connects and the old unit is disabled,
+the command backs up the uninstall script and then the old
 unit in the deployment folder. Keep the state directory. Running the old
 uninstall script would delete it.
 

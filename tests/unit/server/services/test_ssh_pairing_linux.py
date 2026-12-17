@@ -221,8 +221,8 @@ def test_package_connect_protects_restarting_pairing(tmp_path, initial, mode, me
     assert (tmp_path / ".langalpha/helpers/tunnel-12345678/state/paired").is_file()
 
 
-@pytest.mark.parametrize("stop_fails", [False, True])
-def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
+@pytest.mark.parametrize("failure", ["disable", "stop", "start", "is-active"])
+def test_package_rollback_keeps_login_policy_and_retry_guard(tmp_path, failure):
     result = subprocess.run(
         [
             "bash",
@@ -230,37 +230,44 @@ def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
             """
             source helper/debian/cli
             select_target tunnel-12345678
-            mkdir -p "$root"
-            touch "$root/package-id"
+            mkdir -p "$root" "$standalone.d"
+            touch "$root/package-id" "$guard"
             service() {
                 echo "$*"
-                case "$1" in
-                    disable) return 1 ;;
-                    stop) [[ $stop_fails = no ]] ;;
-                esac
+                # A power cut here must leave adopt eligible for retry.
+                [[ -f $guard ]] || exit 72
+                [[ $1 != "$failure" ]]
             }
             restore_standalone
             """,
         ],
         env=dict(
-            os.environ, HOME=str(tmp_path), stop_fails="yes" if stop_fails else "no"
+            os.environ,
+            HOME=str(tmp_path),
+            XDG_CONFIG_HOME=str(tmp_path),
+            failure=failure,
         ),
         text=True,
         capture_output=True,
     )
     assert not list(tmp_path.rglob("package-id"))
     assert "stop langalpha-helper@tunnel-12345678.service" in result.stdout
-    restore = "enable --now langalpha-helper-tunnel-12345678.service"
-    if stop_fails:
-        assert result.returncode != 0
-        assert restore not in result.stdout
-        assert restore in result.stderr
-    else:
+    assert "enable" not in result.stdout + result.stderr
+    restore = "start langalpha-helper-tunnel-12345678.service"
+    assert (restore in result.stdout) == (failure != "stop")
+    if failure == "disable":
+        # A failed disable still allows a direct stop and restore.
         assert result.returncode == 0, result.stderr
-        assert restore in result.stdout
+        assert not list(tmp_path.rglob("langalpha-adopt.conf"))
+    else:
+        assert result.returncode == 1, result.stderr
+        assert restore in result.stderr
+        assert list(tmp_path.rglob("langalpha-adopt.conf"))
 
 
-@pytest.mark.parametrize("interrupt", ["enable", "start", "archive", "retry_disabled"])
+@pytest.mark.parametrize(
+    "interrupt", ["enable", "start", "archive", "retry_disabled", "stale"]
+)
 def test_package_adoption_interrupted(tmp_path, interrupt):
     result = subprocess.run(
         [
@@ -275,7 +282,9 @@ def test_package_adoption_interrupted(tmp_path, interrupt):
             chmod +x "$root/current/langalpha-helper"
             LANGALPHA_PACKAGE_INSTALLATION=$HOME/installation
             echo current > "$LANGALPHA_PACKAGE_INSTALLATION"
+            # The previous boot's helper had the same PID as the new one.
             printf 'pid=42\nstate=connected\n' > "$dir/state"
+            sleep() { :; }
             session() { :; }
             flock() { :; }
             if [[ $interrupt = retry_disabled ]]; then
@@ -290,6 +299,9 @@ def test_package_adoption_interrupted(tmp_path, interrupt):
                     # A reboot skips the EXIT trap and leaves both units enabled.
                     trap - EXIT
                     exit 72
+                fi
+                if [[ $1 = start && $2 = "$unit" && $interrupt != stale ]]; then
+                    printf 'pid=42\nstate=connected\n' > "$dir/state"
                 fi
                 if [[ $1 = show ]]; then echo 42; fi
             }
@@ -312,6 +324,13 @@ def test_package_adoption_interrupted(tmp_path, interrupt):
     root = tmp_path / ".langalpha/helpers/tunnel-12345678"
     old = tmp_path / "systemd/user/langalpha-helper-tunnel-12345678.service"
     guard = old.parent / f"{old.name}.d/langalpha-adopt.conf"
+    if interrupt == "stale":
+        assert result.returncode == 1, result.stderr
+        assert "Package did not connect" in result.stderr
+        assert f"start {old.name}" in result.stderr
+        assert old.is_file()
+        assert not (root / "package-id").exists()
+        return
     assert result.returncode == 72, result.stderr
     assert "stop langalpha-helper@" not in result.stderr
     if interrupt in ("archive", "retry_disabled"):
