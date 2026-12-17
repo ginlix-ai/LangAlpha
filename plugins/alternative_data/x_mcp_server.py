@@ -14,15 +14,17 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import httpx
+from pydantic import Field
 
 try:
     from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
+from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
     ERROR_PROPS,
     INT,
@@ -306,9 +308,9 @@ async def _search(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def search_posts(
-    query: str,
+    query: Annotated[str, Field(examples=["$TSLA -is:retweet lang:en"])],
     bearer_token: Optional[str] = None,
     max_results: int = 10,
     start_time: Optional[str] = None,
@@ -346,9 +348,9 @@ async def search_posts(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def search_all_posts(
-    query: str,
+    query: Annotated[str, Field(examples=["$TSLA (earnings OR guidance)"])],
     bearer_token: Optional[str] = None,
     max_results: int = 10,
     start_time: Optional[str] = None,
@@ -385,9 +387,9 @@ async def search_all_posts(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_user_by_username(
-    username: str,
+    username: Annotated[str, Field(examples=["XDevelopers"])],
     bearer_token: Optional[str] = None,
 ) -> _OUT_USER:
     """Look up an X user profile by handle (without @).
@@ -429,7 +431,7 @@ async def get_user_by_username(
     return {"user": data}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_tweet_by_id(
     tweet_id: str,
     bearer_token: Optional[str] = None,
@@ -472,7 +474,7 @@ async def get_tweet_by_id(
     return {"post": _enrich_post(data, users_by_id)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_conversation(
     conversation_id: str,
     bearer_token: Optional[str] = None,

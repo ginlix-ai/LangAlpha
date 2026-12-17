@@ -8,6 +8,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -98,6 +101,9 @@
           },
           "title": "GetFinancialStatementsOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -106,6 +112,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -190,6 +199,9 @@
           },
           "title": "GetFinancialRatiosOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -198,6 +210,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -282,6 +297,9 @@
           },
           "title": "GetGrowthMetricsOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -290,6 +308,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -362,6 +383,9 @@
           },
           "title": "GetAnalystRatingsOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -370,6 +394,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -451,6 +478,9 @@
           },
           "title": "GetAnalystEstimatesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -459,6 +489,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -528,6 +561,9 @@
           },
           "title": "GetEarningsSurprisesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -536,6 +572,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -604,6 +643,9 @@
           },
           "title": "GetInsiderTradesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -612,6 +654,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -732,6 +777,9 @@
           },
           "title": "GetInstitutionalHoldersOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -740,6 +788,9 @@
         "inputSchema": {
           "properties": {
             "manager": {
+              "examples": [
+                "0001067983"
+              ],
               "title": "Manager",
               "type": "string"
             },
@@ -888,6 +939,9 @@
           },
           "title": "GetManagerHoldingsOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -896,6 +950,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -997,6 +1054,9 @@
           },
           "title": "GetMutualFundHoldersOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1005,6 +1065,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             }
@@ -1062,6 +1125,9 @@
           },
           "title": "GetInsiderRosterOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1070,6 +1136,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -1143,6 +1212,9 @@
           },
           "title": "GetOwnershipBreakdownOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1151,6 +1223,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -1256,6 +1331,9 @@
           },
           "title": "GetProposedInsiderSalesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1264,6 +1342,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             }
@@ -1331,6 +1412,9 @@
           },
           "title": "GetDividendsAndSplitsOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1339,6 +1423,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             }
@@ -1403,6 +1490,9 @@
           },
           "title": "GetSharesFloatOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1411,6 +1501,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             }
@@ -1475,6 +1568,9 @@
           },
           "title": "GetKeyExecutivesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1483,10 +1579,16 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
             "indicator": {
+              "examples": [
+                "rsi"
+              ],
               "title": "Indicator",
               "type": "string"
             },
@@ -1586,6 +1688,9 @@
           },
           "title": "GetTechnicalIndicatorOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       }
     ]
@@ -1599,6 +1704,9 @@
         "inputSchema": {
           "properties": {
             "name": {
+              "examples": [
+                "GDP"
+              ],
               "title": "Name",
               "type": "string"
             },
@@ -1711,6 +1819,9 @@
           },
           "title": "GetEconomicIndicatorOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1812,6 +1923,9 @@
           },
           "title": "GetEconomicCalendarOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1917,6 +2031,9 @@
           },
           "title": "GetTreasuryRatesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1984,6 +2101,9 @@
           },
           "title": "GetMarketRiskPremiumOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -1992,10 +2112,16 @@
         "inputSchema": {
           "properties": {
             "from_date": {
+              "examples": [
+                "2025-10-27"
+              ],
               "title": "From Date",
               "type": "string"
             },
             "to_date": {
+              "examples": [
+                "2025-10-31"
+              ],
               "title": "To Date",
               "type": "string"
             }
@@ -2063,6 +2189,9 @@
           },
           "title": "GetEarningsCalendarOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       }
     ]
@@ -2076,6 +2205,9 @@
         "inputSchema": {
           "properties": {
             "underlying_ticker": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Underlying Ticker",
               "type": "string"
             },
@@ -2213,6 +2345,9 @@
           },
           "title": "GetOptionsChainOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -2221,14 +2356,23 @@
         "inputSchema": {
           "properties": {
             "options_ticker": {
+              "examples": [
+                "O:AAPL260618C00220000"
+              ],
               "title": "Options Ticker",
               "type": "string"
             },
             "from_date": {
+              "examples": [
+                "2026-06-01"
+              ],
               "title": "From Date",
               "type": "string"
             },
             "to_date": {
+              "examples": [
+                "2026-06-05"
+              ],
               "title": "To Date",
               "type": "string"
             },
@@ -2309,6 +2453,9 @@
           },
           "title": "GetOptionsPricesOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -2317,6 +2464,9 @@
         "inputSchema": {
           "properties": {
             "options_tickers": {
+              "examples": [
+                "O:AAPL280121C00200000"
+              ],
               "title": "Options Tickers",
               "type": "string"
             }
@@ -2378,6 +2528,9 @@
           },
           "title": "GetOptionsSnapshotOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       }
     ]
@@ -2391,6 +2544,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -2522,6 +2678,9 @@
           },
           "title": "GetStockDataOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -2530,10 +2689,16 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "BTCUSD"
+              ],
               "title": "Symbol",
               "type": "string"
             },
             "asset_type": {
+              "examples": [
+                "crypto"
+              ],
               "title": "Asset Type",
               "type": "string"
             },
@@ -2669,6 +2834,9 @@
           },
           "title": "GetAssetDataOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       },
       {
@@ -2677,6 +2845,9 @@
         "inputSchema": {
           "properties": {
             "symbol": {
+              "examples": [
+                "AAPL"
+              ],
               "title": "Symbol",
               "type": "string"
             },
@@ -2787,6 +2958,9 @@
           },
           "title": "GetShortDataOut",
           "type": "object"
+        },
+        "annotations": {
+          "readOnlyHint": true
         }
       }
     ]

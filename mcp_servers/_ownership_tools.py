@@ -12,12 +12,15 @@ DirectReader over FMP and EDGAR (mcp_servers._ownership_direct). register adds t
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from data_client.langalpha_data import get_langalpha_data_mcp_client
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import market_of, to_canonical, to_display
 from mcp_servers._envelope import make_error
+from mcp_servers._inputs import READ_ONLY, Ticker
 from mcp_servers._ownership import (
     OwnershipReader,
     breakdown_from_route,
@@ -89,7 +92,7 @@ _OUT_GET_INSTITUTIONAL_HOLDERS = output_model(
 
 
 async def get_institutional_holders(
-    symbol: str,
+    symbol: Ticker,
     period: str | None = None,
     limit: int = 100,
     offset: int = 0,
@@ -148,7 +151,7 @@ _OUT_GET_MANAGER_HOLDINGS = output_model(
 
 
 async def get_manager_holdings(
-    manager: str,
+    manager: Annotated[str, Field(examples=["0001067983"])],
     period: str | None = None,
     limit: int = 500,
     offset: int = 0,
@@ -208,7 +211,7 @@ _OUT_GET_MUTUAL_FUND_HOLDERS = output_model(
 
 
 async def get_mutual_fund_holders(
-    symbol: str,
+    symbol: Ticker,
     limit: int = 100,
     offset: int = 0,
     build: str | None = None,
@@ -249,7 +252,7 @@ _OUT_GET_INSIDER_ROSTER = output_model(
 
 
 async def get_insider_roster(
-    symbol: str,
+    symbol: Ticker,
 ) -> _OUT_GET_INSIDER_ROSTER:
     """Insiders of a US company (officers, directors, 10% owners) and the shares each
     last reported holding on SEC Forms 3, 4 and 5.
@@ -292,7 +295,7 @@ _OUT_GET_OWNERSHIP_BREAKDOWN = output_model(
 
 
 async def get_ownership_breakdown(
-    symbol: str,
+    symbol: Ticker,
     period: str | None = None,
 ) -> _OUT_GET_OWNERSHIP_BREAKDOWN:
     """The shares of a US company held by insiders (officers and directors, by their
@@ -348,7 +351,7 @@ _OUT_GET_PROPOSED_INSIDER_SALES = output_model(
 
 
 async def get_proposed_insider_sales(
-    symbol: str,
+    symbol: Ticker,
     limit: int = 50,
     offset: int = 0,
     build: str | None = None,
@@ -391,4 +394,4 @@ TOOLS = (get_institutional_holders, get_manager_holdings, get_mutual_fund_holder
 def register(mcp: Any) -> None:
     """Add the six tools to *mcp*, in this order in its tools/list."""
     for tool in TOOLS:
-        mcp.tool()(tool)
+        mcp.tool(annotations=READ_ONLY)(tool)

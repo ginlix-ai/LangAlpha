@@ -18,12 +18,15 @@ except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
 from datetime import date, datetime, timedelta
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
+from pydantic import Field
 
 from mcp_servers._envelope import make_error, make_response
+from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
     BOOL,
     OBJECT,
@@ -69,8 +72,10 @@ def _build_equity_query(filter_dict: dict) -> yf.EquityQuery:
 _OUT_SEARCH_TICKERS = output_model("SearchTickersOut", envelope_schema(OBJECT))
 
 
-@mcp.tool()
-def search_tickers(query: str, max_results: int = 8, news_count: int = 5) -> _OUT_SEARCH_TICKERS:
+@mcp.tool(annotations=READ_ONLY)
+def search_tickers(
+    query: Annotated[str, Field(examples=["Apple"])], max_results: int = 8, news_count: int = 5
+) -> _OUT_SEARCH_TICKERS:
     """Look up tickers and related news by free-text keyword. Use to resolve a
     company name to symbols or scan headlines.
 
@@ -105,7 +110,7 @@ _OUT_GET_MARKET_STATUS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_market_status(market: str = "US") -> _OUT_GET_MARKET_STATUS:
     """Current status and index summary for a market. Use to check whether a
     market is open and read headline index moves.
@@ -149,9 +154,9 @@ def get_market_status(market: str = "US") -> _OUT_GET_MARKET_STATUS:
 _OUT_SCREEN_STOCKS = output_model("ScreenStocksOut", envelope_schema(OBJECT))
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def screen_stocks(
-    filters: list[dict],
+    filters: Annotated[list[dict], Field(examples=[[{"operator": "gt", "operands": ["percentchange", 3]}]])],
     sort_field: str = "percentchange",
     sort_asc: bool = False,
     count: int = 25,
@@ -213,8 +218,10 @@ _OUT_GET_PREDEFINED_SCREEN = output_model(
 )
 
 
-@mcp.tool()
-def get_predefined_screen(screen_name: str) -> _OUT_GET_PREDEFINED_SCREEN:
+@mcp.tool(annotations=READ_ONLY)
+def get_predefined_screen(
+    screen_name: Annotated[str, Field(examples=["day_gainers"])],
+) -> _OUT_GET_PREDEFINED_SCREEN:
     """Run a named Yahoo predefined screener. Use for common ready-made scans
     (day_gainers, day_losers, most_actives, most_shorted_stocks,
     undervalued_growth_stocks, growth_technology_stocks, ...); an unknown name
@@ -254,8 +261,11 @@ _OUT_GET_EARNINGS_CALENDAR = output_model(
 )
 
 
-@mcp.tool()
-def get_earnings_calendar(start: str, end: str) -> _OUT_GET_EARNINGS_CALENDAR:
+@mcp.tool(annotations=READ_ONLY)
+def get_earnings_calendar(
+    start: Annotated[str, Field(examples=["2025-10-27"])],
+    end: Annotated[str, Field(examples=["2025-10-31"])],
+) -> _OUT_GET_EARNINGS_CALENDAR:
     """Earnings announcements scheduled within a date range. Use to find which
     companies report in a window.
     US listings only; at most 100 rows.
@@ -322,8 +332,10 @@ _OUT_GET_SECTOR_INFO = output_model(
 )
 
 
-@mcp.tool()
-def get_sector_info(sector_key: str) -> _OUT_GET_SECTOR_INFO:
+@mcp.tool(annotations=READ_ONLY)
+def get_sector_info(
+    sector_key: Annotated[str, Field(examples=["technology"])],
+) -> _OUT_GET_SECTOR_INFO:
     """Overview of a market sector — top companies, ETFs, and its industries.
     Use for sector-level context and constituents.
     Sector keys: technology, healthcare, financial-services, consumer-cyclical,
@@ -367,8 +379,10 @@ _OUT_GET_INDUSTRY_INFO = output_model(
 )
 
 
-@mcp.tool()
-def get_industry_info(industry_key: str) -> _OUT_GET_INDUSTRY_INFO:
+@mcp.tool(annotations=READ_ONLY)
+def get_industry_info(
+    industry_key: Annotated[str, Field(examples=["software-infrastructure"])],
+) -> _OUT_GET_INDUSTRY_INFO:
     """Overview of an industry — top performing and top growth companies plus
     its parent sector. Use for industry-level context and constituents.
 

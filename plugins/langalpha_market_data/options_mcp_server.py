@@ -32,7 +32,9 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone as _tz
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
+
+from pydantic import Field
 
 from data_client.langalpha_data.option_snapshots import snapshot_row
 from market_protocol.calendars import get_calendar, prebuild_calendars
@@ -62,6 +64,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 from mcp_servers._dates import DateBoundError, daily_days
 
+from mcp_servers._inputs import READ_ONLY, Ticker
 from mcp_servers._schemas import (
     BOOL,
     RECORDS,
@@ -154,9 +157,9 @@ _OUT_GET_OPTIONS_CHAIN = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_options_chain(
-    underlying_ticker: str,
+    underlying_ticker: Ticker,
     contract_type: Optional[str] = None,
     expiration_date_gte: Optional[str] = None,
     expiration_date_lte: Optional[str] = None,
@@ -239,11 +242,11 @@ _OUT_GET_OPTIONS_PRICES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_options_prices(
-    options_ticker: str,
-    from_date: str,
-    to_date: str,
+    options_ticker: Annotated[str, Field(examples=["O:AAPL260618C00220000"])],
+    from_date: Annotated[str, Field(examples=["2026-06-01"])],
+    to_date: Annotated[str, Field(examples=["2026-06-05"])],
     interval: str = "1day",
 ) -> _OUT_GET_OPTIONS_PRICES:
     """Fetch OHLCV bars for one options contract.
@@ -318,9 +321,9 @@ _OUT_GET_OPTIONS_SNAPSHOT = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_options_snapshot(
-    options_tickers: str,
+    options_tickers: Annotated[str, Field(examples=["O:AAPL280121C00200000"])],
 ) -> _OUT_GET_OPTIONS_SNAPSHOT:
     """Options snapshots: session prices, greeks, IV and open interest.
 
