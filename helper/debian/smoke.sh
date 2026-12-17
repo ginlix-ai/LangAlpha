@@ -26,6 +26,8 @@ apt-get install --reinstall -yqq /tmp/helper.deb
 test "$id" = "$(cat /var/lib/langalpha-helper/installation)"
 # An idle process still owns its login. Exercise dpkg's abort-remove
 # path entirely inside this container with a fresh, unpaired folder.
+export LANGALPHA_PACKAGE_ID=/tmp/package-id
+cp /var/lib/langalpha-helper/installation "$LANGALPHA_PACKAGE_ID"
 langalpha-helper run --dir /tmp/unpaired &
 pid=$!
 for _ in {1..50}; do
@@ -54,4 +56,12 @@ apt-get purge -yqq langalpha-helper
 test ! -e /var/lib/langalpha-helper/installation
 apt-get install -yqq /tmp/helper.deb
 test "$id" != "$(cat /var/lib/langalpha-helper/installation)"
+# A launch delayed past reinstall must reject the previous deployment's ID.
+if timeout 3 langalpha-helper run --dir /tmp/stale > /tmp/stale.log 2>&1; then
+    exit 1
+else
+    test "$?" = 1
+fi
+grep -F 'different package installation' /tmp/stale.log
+test ! -e /tmp/stale
 CONTAINER

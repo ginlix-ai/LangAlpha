@@ -7,6 +7,7 @@ StartLimitBurst=5
 Type=exec
 Environment=LANGALPHA_BUNDLED_SFTP=1
 Environment=LANGALPHA_PACKAGE_INSTALLATION=/var/lib/langalpha-helper/installation
+Environment="LANGALPHA_PACKAGE_ID=%h/.langalpha/helpers/%i/package-id"
 ExecCondition=/usr/bin/cmp -s /var/lib/langalpha-helper/installation %h/.langalpha/helpers/%i/package-id
 ExecStart=/usr/lib/langalpha/langalpha-helper run --dir %h/.langalpha/helpers/%i/state
 Restart=always
