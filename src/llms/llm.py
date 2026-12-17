@@ -28,7 +28,7 @@ from .model_spec import (
 from .preferences import compaction_profile_for
 from .pricing_utils import get_list_rates
 from .provider_compaction import native_compaction_kind
-from .reasoning import apply_reasoning_effort
+from .reasoning import PERSISTENT, PERSISTENT_MODES, apply_reasoning_effort
 from .reasoning_lineage import ROUTE_ENDPOINT_SEP
 from .task_costs import task_cost, task_cost_baseline, task_cost_estimate
 
@@ -393,6 +393,11 @@ class ModelConfig:
                 entry["reasoning_effort_default"] = self.get_reasoning_effort_default(
                     model_name
                 )
+            # Offered beside the ladder, not on it; the mode tells the picker
+            # whether a thread that ran at a level can still switch.
+            persistent = self.get_persistent_mode(model_name)
+            if persistent:
+                entry["reasoning_persistent"] = persistent
             # What the model itself asks for when the user has picked nothing —
             # the frontend prints it so "Default" names a level rather than an
             # unknown. Absent means the fail-safe (detailed) applies.
@@ -464,6 +469,13 @@ class ModelConfig:
         entry = self.llm_config.get(model_name) or {}
         return list(canonical_reasoning_efforts(reasoning_block(entry).get("efforts")))
 
+    def get_persistent_mode(self, model_name: str) -> str | None:
+        """``hosted`` or ``client`` where the entry offers persistent
+        reasoning (``reasoning.persistent``), else None."""
+        entry = self.llm_config.get(model_name) or {}
+        mode = reasoning_block(entry).get("persistent")
+        return mode if mode in PERSISTENT_MODES else None
+
     def get_reasoning_effort_default(self, model_name: str) -> str | None:
         """Manifest-entry wrapper over :func:`default_reasoning_effort`."""
         entry = self.llm_config.get(model_name) or {}
@@ -479,6 +491,8 @@ class ModelConfig:
         default is chosen with no model in hand, and stored preferences outlive
         manifest edits.
         """
+        if requested == PERSISTENT and self.get_persistent_mode(model_name):
+            return PERSISTENT
         return clamp_reasoning_effort(
             self.get_reasoning_efforts(model_name),
             self.get_reasoning_effort_default(model_name),
@@ -709,7 +723,12 @@ class LLM:
         # a request above the model's ladder is stepped down here, so the two
         # differ. With no request at all the model's own default resolves here
         # and takes the same path, so it is reported and sent as one value.
-        if reasoning_effort:
+        if reasoning_effort == PERSISTENT:
+            # Persistent is not a rung, so it never steps down: a model that
+            # does not offer it runs at its own default, as a level outside the
+            # vocabulary does.
+            effort = PERSISTENT if spec.persistent_mode else spec.reasoning_effort_default
+        elif reasoning_effort:
             effort = clamp_reasoning_effort(
                 spec.reasoning_efforts, spec.reasoning_effort_default, reasoning_effort
             )

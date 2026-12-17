@@ -24,6 +24,11 @@ _patch_langchain_openai_reasoning_status()
 # a Responses stream reports its reasoning, names its failures and keeps its
 # parallel tool calls' arguments.
 _install_responses_stream_bridge()
+# After the bridge, so a persistent item reaches the bridge already dressed as
+# a type langchain-openai keeps (``persistent_items``).
+from src.llms.persistent_items import install as _install_persistent_items
+
+_install_persistent_items()
 
 from .llm import LLM, ModelConfig, create_llm, get_llm_by_type, get_configured_llm_models, get_input_modalities, should_enable_caching
 from .api_call import (

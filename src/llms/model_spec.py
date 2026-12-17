@@ -346,6 +346,12 @@ class ModelSpec:
     #: to ``max_input_tokens``.
     profile: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def persistent_mode(self) -> str | None:
+        """``hosted`` or ``client`` where the model offers persistent reasoning
+        (``reasoning.persistent``), else None."""
+        return self.reasoning_surface.get("persistent")
+
     @classmethod
     def from_manifest(cls, model_config: ManifestSource, model_name: str) -> "ModelSpec":
         info = model_config.get_model_config(model_name)
@@ -424,9 +430,16 @@ class ModelSpec:
             additional_betas=tuple(config.get("additional_betas") or ()),
             reasoning_efforts=efforts,
             reasoning_effort_default=default,
-            reasoning_surface=_checked_surface(
-                config.get("name", config["model_id"]), surface
-            ),
+            # Persistent mode is a manifest declaration only: proven per
+            # route by a live probe, it is not something a user's endpoint
+            # inherits by taking a built-in's name.
+            reasoning_surface={
+                k: v
+                for k, v in _checked_surface(
+                    config.get("name", config["model_id"]), surface
+                ).items()
+                if k != "persistent"
+            },
             sdk_fallback="openai",
             use_response_api_override=(
                 None if declared_response_api is None else bool(declared_response_api)
