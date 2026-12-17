@@ -570,3 +570,42 @@ async fn a_write_the_gateway_never_takes_ends_the_session() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn linux_inventory_uses_a_read_only_subsystem() -> Result<()> {
+    let rig = Rig::new()?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-inventory-v1")
+        .await?;
+    let mut result = Vec::new();
+    let mut status = None;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Data { data } => result.extend_from_slice(&data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::Failure => bail!("subsystem refused"),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    assert_eq!(status, Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&result)?;
+    assert_eq!(report["helper_version"], env!("CARGO_PKG_VERSION"));
+    let programs = report["programs"].as_array().unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../web/src/lib/__tests__/__fixtures__/inventory.json"
+    ))?;
+    let expected = fixture["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), expected.len());
+    for (program, example) in programs.iter().zip(expected) {
+        assert_eq!(program["name"], example["name"]);
+    }
+    assert!(
+        programs.iter().all(|p| p["path"].is_null()
+            || p["path"] == format!("/usr/bin/{}", p["name"].as_str().unwrap()))
+    );
+    Ok(())
+}

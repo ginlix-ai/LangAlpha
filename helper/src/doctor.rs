@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -140,16 +140,14 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
             "no sftp-server; install the openssh-server or openssh-sftp-server package",
         ),
     });
-    if cfg!(target_os = "linux") {
-        checks.push(match on_path("Xvfb") {
-            Some(path) => Check::ok("xvfb", format!("{}: the agent's browser runs headed", path.display())),
-            None => Check::failed(
-                "xvfb",
-                Failure::Missing,
-                "no Xvfb: the agent's browser runs headless, where Google sign-in fails; install the xvfb package",
-            ),
-        });
-    }
+    #[cfg(target_os = "linux")]
+    checks.push(if !Path::new("/usr/bin/Xvfb").is_file() {
+        Check::failed("xvfb", Failure::Missing, "No system Xvfb. The browser can still run headless.")
+    } else if crate::inventory::display_works().await {
+        Check::ok("xvfb", "/usr/bin/Xvfb opened a display")
+    } else {
+        Check::failed("xvfb", Failure::Refused, "Xvfb could not start a display. Check the display socket directory or use headless mode.")
+    });
     checks
 }
 
@@ -369,14 +367,6 @@ fn served(server: Option<Server>) -> Check {
             format!("a helper (pid {pid}) serves this folder"),
         ),
     }
-}
-
-fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain([PathBuf::from("/usr/bin")])
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
 }
 
 /// `langalpha-helper doctor`: every check, for a person. The exit status says

@@ -294,9 +294,19 @@ def _shell_message(message: str) -> str:
 
 
 @router.get("/pairings/{token}/linux-helper", response_class=PlainTextResponse)
-async def linux_helper_script(token: str):
+async def linux_helper_script(token: str, target: bool = False):
     await _ssh_settings(None)
     pairing = await state.load(token)
+    if target:
+        # An installed helper needs only the gateway identity and intent.
+        # It never evaluates the standalone installer.
+        if not pairing or not linux_helper.tunnels_enabled():
+            raise HTTPException(status_code=404, detail=state.expired())
+        deployment = await linux_helper.deployment_tunnel_name()
+        action = "reconnect" if pairing.computer_id else "new"
+        return PlainTextResponse(
+            f"{deployment} {action}\n", headers={"Cache-Control": "no-store"}
+        )
     if not pairing:
         script = _shell_message(state.expired())
     elif not linux_helper.available():

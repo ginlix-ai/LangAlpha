@@ -9,6 +9,8 @@ while both paths are live.
 
 import contextlib
 import functools
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID
@@ -4350,7 +4352,7 @@ async def test_computer_browser_installation(browser_client, computer, method, e
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["check", "repair", "upgrade", "browser"])
+@pytest.mark.parametrize("action", ["check", "repair", "upgrade", "browser", "dependencies"])
 async def test_ssh_runtime_obeys_machine_policy(client, browser_client, computer, action):
     from fastapi import HTTPException
 
@@ -4361,7 +4363,8 @@ async def test_ssh_runtime_obeys_machine_policy(client, browser_client, computer
         patch("src.server.app.computers._computer_manager") as manager,
     ):
         api = browser_client if action == "browser" else client
-        resp = await api.post(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/{action}")
+        request = api.get if action == "dependencies" else api.post
+        resp = await request(f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/{action}")
         assert resp.status_code == 403
         gate.assert_awaited_once_with("ssh", USER)
         manager.assert_not_called()
@@ -4405,3 +4408,69 @@ async def test_resume_checks_policy_and_limits_retries(case):
             manager.prepare_ssh_upgrade.assert_not_awaited()
             manager.upgrade_ssh_runtime.assert_not_awaited()
         advance.assert_awaited_with(COMPUTER_ID, job, "failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ok",
+        "stopped",
+        "direct",
+        "mac",
+        "old",
+        "invalid",
+        "duplicate",
+        "null",
+        "conflict",
+        "coercion",
+    ],
+)
+async def test_read_system_dependencies(client, computer, case):
+    config = {
+        "host": "linux",
+        "os": "Darwin" if case == "mac" else "Linux",
+        "username": "dev",
+        "helper": case != "direct",
+    }
+    row = {
+        **computer,
+        "kind": "ssh",
+        "status": "stopped" if case == "stopped" else "running",
+        "provider_config": config,
+    }
+    report = json.loads(Path("web/src/lib/__tests__/__fixtures__/inventory.json").read_text())
+    if case == "invalid":
+        report["programs"][0]["name"] = "git; extra"
+    if case == "duplicate":
+        report["programs"][0] = report["programs"][1]
+    if case == "conflict":
+        report["programs"][0]["status"] = "missing"
+    if case == "coercion":
+        report["apt"] = 1
+    if case == "null":
+        report = None
+    manager = AsyncMock()
+    manager.ssh_system_dependencies.return_value = (
+        None if case == "old" else json.dumps(report).encode()
+    )
+    with (
+        patch(
+            "src.server.services.ssh_computer_info.profiles_available",
+            return_value=False,
+        ),
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+    ):
+        resp = await client.get(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/dependencies"
+        )
+    if case in ("stopped", "direct", "mac"):
+        assert resp.status_code == 409
+        manager.ssh_system_dependencies.assert_not_awaited()
+    elif case in ("invalid", "duplicate", "null", "conflict", "coercion"):
+        assert resp.status_code == 502
+        assert "extra" not in resp.text
+    else:
+        assert resp.status_code == 200
+        assert resp.json() == (None if case == "old" else report)

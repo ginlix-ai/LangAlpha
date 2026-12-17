@@ -67,3 +67,21 @@ raw bytes, or for the P-384 key a helper makes now, ECDSA's `r` and `s` as
 two mpints. The server refuses a timestamp more than 5 minutes off, and a
 second report within a minute (429). The body's checks are the same as in
 `diagnostics`; it never carries log lines.
+
+## Linux system inventory
+
+An authenticated SSH session can request the `langalpha-inventory-v1`
+subsystem without arguments. Success returns one UTF-8 JSON document on
+stdout, exit status 0 and EOF. See [inventory.json](../../web/src/lib/__tests__/__fixtures__/inventory.json).
+A helper that refuses the subsystem does not offer this capability. A
+timeout, nonzero exit or malformed response is a failed check. The backend
+limits the reply to 16 KiB and waits up to 15 seconds per attempt.
+
+Version 1 returns each of the eight example program names exactly once.
+`ready` means the program answered its startup probe. For Xvfb that means
+it opened a display. `missing` means no file at the checked system path
+and `failed` means the file was present but the probe failed. Package
+and version come from dpkg when available. The `apt` flag indicates
+apt-get and dpkg-query are present. It conveys no permission to install.
+The UI derives suggested commands from a fixed map. No response field is
+executed. Add a new subsystem version for incompatible changes.

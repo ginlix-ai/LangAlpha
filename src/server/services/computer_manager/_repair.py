@@ -59,6 +59,10 @@ class ComputerRepairMixin:
             raise ComputerRepairRefused("not_stopped", "Start this SSH computer first.")
         return await self._provider_for(binding).get(binding.provider_ref)
 
+    async def ssh_system_dependencies(self, computer: dict) -> bytes | None:
+        runtime = await self._linux_runtime(computer)
+        return await runtime.system_dependencies()
+
     async def ssh_runtime_details(self, computer: dict) -> dict:
         runtime = await self._linux_runtime(computer)
         return await runtime.runtime_details()

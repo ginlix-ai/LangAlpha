@@ -8,29 +8,46 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::time::Instant;
 
 use tracing::warn;
 
 /// What is under way that a restart would cut: commands, forwards and a
-/// pairing. Not SFTP, whose channel the backend keeps open for as long as it
-/// keeps the connection.
+/// pairing. SFTP connections stay open even when idle, so wait for a
+/// quiet interval after the last request instead of waiting for closure.
 #[derive(Clone, Default)]
-pub struct Busy(Arc<AtomicUsize>);
+pub struct Busy {
+    active: Arc<AtomicUsize>,
+    transfer: Arc<Mutex<Option<Instant>>>,
+}
 
 /// One thing under way, until dropped.
 pub struct Hold(Arc<AtomicUsize>);
 
 impl Busy {
     pub fn hold(&self) -> Hold {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Hold(self.0.clone())
+        self.active.fetch_add(1, Ordering::SeqCst);
+        Hold(self.active.clone())
     }
 
     pub fn in_flight(&self) -> usize {
-        self.0.load(Ordering::SeqCst)
+        self.active.load(Ordering::SeqCst)
+    }
+
+    pub fn sftp_request(&self) {
+        *self.transfer.lock().unwrap() = Some(Instant::now());
+    }
+
+    fn working(&self) -> bool {
+        self.in_flight() > 0
+            || self
+                .transfer
+                .lock()
+                .unwrap()
+                .is_some_and(|last| last.elapsed() < Duration::from_secs(5))
     }
 }
 
@@ -112,7 +129,7 @@ pub async fn restart_due(
 /// Whether nothing was under way, looked for every `poll`, within `patience`.
 pub async fn idle(busy: &Busy, poll: Duration, patience: Duration) -> bool {
     let idle = async {
-        while busy.in_flight() > 0 {
+        while busy.working() {
             tokio::time::sleep(poll).await;
         }
     };
@@ -130,6 +147,18 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
     const LONG: Duration = Duration::from_secs(10);
+
+    #[tokio::test(start_paused = true)]
+    async fn sftp_requests_delay_an_update_only_until_quiet() {
+        let busy = Busy::default();
+        busy.sftp_request();
+        tokio::time::advance(Duration::from_secs(4)).await;
+        busy.sftp_request();
+        tokio::time::advance(Duration::from_secs(4)).await;
+        assert!(busy.working());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!busy.working());
+    }
 
     fn helper() -> (TempDir, Executable) {
         let dir = tempfile::tempdir().unwrap();

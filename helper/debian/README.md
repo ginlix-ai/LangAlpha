@@ -1,0 +1,135 @@
+# LangAlpha helper for APT
+
+**Local preview.** There is no public APT feed yet. A deployment operator
+can build and distribute packages to testers. For machines without sudo
+use the [standalone installer](../linux.md).
+
+## Connect a computer
+
+Use Ubuntu 22.04 or newer, Debian 12 or newer, or an equivalent WSL
+distribution with a working systemd user session. Packages target amd64
+and arm64. Keep WSL running. On servers, ask the administrator about
+lingering if the helper should stay up after logout.
+
+1. Install a verified package from your operator's configured APT source
+   with `sudo apt install langalpha-helper`. For a local build use
+   `sudo apt install ./langalpha-helper_<version>_<arch>.deb` after
+   checking the artifact against the trusted build. Installation starts
+   no service and grants no access.
+2. As the account that should run agent commands, run
+   `langalpha-helper connect`. In **New computer → Your machine (SSH) →
+   Linux / WSL helper**, copy the command and paste it at the hidden prompt.
+   The helper reads the URL without executing the command. Check the server
+   and account before entering the confirmation code shown in your terminal. Use HTTPS except on loopback. Treat
+   the command as a temporary credential.
+3. Run `langalpha-helper status` and `langalpha-helper doctor`. With several
+   deployments, append the `tunnel-xxxxxxxx` identifier shown by the CLI.
+   For service logs use
+   `journalctl --user -u langalpha-helper@tunnel-xxxxxxxx.service`.
+
+The deployment needs the package pairing endpoint in
+[computers_ssh.py](../../src/server/app/computers_ssh.py) and a reachable
+SSH gateway. The existing UI offers the Linux command when a standalone
+release is configured. A packaged client can also take a fresh pairing
+URL ending in `/script`. It requests the gateway identifier and pairing
+intent with `?target=true`. An old server's shell script fails that check.
+The Rust helper handles the existing pairing protocol and keeps credentials
+in the same private state directory as the standalone installation.
+
+## Already connected
+
+Run `langalpha-helper adopt` while the standalone service is connected.
+Choose a quiet moment because the tunnel will restart. The command stops
+the managed standalone unit, starts the packaged service and waits for a
+fresh connection report from that process. If startup fails it tries to
+restart the old service without changing whether it starts at login.
+Once the packaged service connects and the old unit is disabled,
+the command backs up the uninstall script and then the old
+unit in the deployment folder. Keep the state directory. Running the old
+uninstall script would delete it.
+
+During adoption, a temporary systemd rule keeps the standalone service
+from starting once the package takes ownership. If the machine reboots
+during the handoff, at most one service can start on login. Run `adopt`
+again if the standalone unit is still in place, even if it was disabled
+at login and is now stopped. If it has already moved to
+`standalone.service` in the deployment folder, the handoff is complete.
+Check `langalpha-helper status` instead.
+
+Use **Reconnect** on the existing computer and paste the fresh command
+into `langalpha-helper connect` to replace a pairing. If the service is
+restarting, wait for it to finish and try again. Confirm replacement only
+if you intend to replace the existing connection on this account. A stopped
+service retires its saved login before starting. If pairing fails, request
+a fresh command.
+
+## Update and remove
+
+Use `sudo apt install --only-upgrade langalpha-helper` with the configured
+source. The running helper checks for executable replacement each minute.
+The user service restarts it after a clean exit. To roll back, install a
+known compatible package with `sudo apt install langalpha-helper=<version>`.
+Check status again after the restart. Python, browser and workspace
+dependencies have separate lifecycles in Computer Settings.
+
+Run `langalpha-helper disconnect` for each deployment under its owning
+account. This closes the tunnel and retires its saved pairing. It leaves
+workspace files, saved keys and already launched commands alone.
+Remove the computer in LangAlpha to revoke access on the server. Review
+workspace consequences there first. Then run `sudo apt remove langalpha-helper`.
+Removal refuses to proceed while a packaged helper is running. Package scripts leave
+home directories untouched. A fresh installation gets a new ID, so a
+leftover enabled user unit cannot automatically resume a prior pairing.
+
+## Build and sign
+
+The manual [Helper workflow](../../.github/workflows/helper.yml) builds
+each native package after the Linux smoke test. Download the separate
+`langalpha-helper-deb-*` artifacts from a trusted run. Check each artifact's
+`SHA256SUMS` before collecting the packages. Manual builds from the default
+branch also attest the packages. Before signing, run
+`gh attestation verify <file.deb> --repo ginlix-ai/LangAlpha` for both
+and check the expected workflow and commit. Never reuse a version for
+different bytes.
+
+To reproduce from the same trusted Linux release on a native builder,
+install Python 3, binutils, dpkg-dev, apt-utils, GnuPG and Docker. From the repository root
+supply the release directory and a monotonically increasing Debian revision.
+
+```sh
+deb=$(helper/debian/build.sh dist/linux dist/deb 1)
+helper/debian/check.sh "$deb"
+helper/debian/smoke.sh "$deb"
+```
+
+The build verifies the archive digest, rejects a dynamically linked helper
+and runs both executables. The check uses disposable signing keys to test
+APT selection, tampered metadata and key rotation. The smoke test installs,
+reinstalls and purges the package in a disposable container. It also runs
+the inventory as an unprivileged user and checks Xvfb cleanup.
+
+On a trusted signing host, give the repository builder a signing key
+fingerprint and a fresh directory. Include the previous compatible packages
+for rollback. The example assumes both architectures are in `dist/deb`.
+
+```sh
+helper/debian/repository.sh "$SIGNING_FINGERPRINT" dist/apt dist/deb/*.deb
+```
+
+The output is a flat repository. Refresh signed metadata before its 14-day
+expiry. Distribute the verified public key separately as
+`/etc/apt/keyrings/langalpha-helper.gpg`. Verify its fingerprint through
+a trusted channel. For a local test, place the output in a directory
+readable by APT and use a source entry like this.
+
+```text
+deb [signed-by=/etc/apt/keyrings/langalpha-helper.gpg] file:/srv/langalpha/apt ./
+```
+
+For rotation, distribute a verified keyring containing both public keys
+while the current key still signs the repository. Switch signing only once
+clients trust the successor. Verify an update and retire the old key.
+
+Run `sudo apt update` and check `apt-cache policy langalpha-helper` before
+installing. The builder never uploads packages. See the
+[rollout gates](../roadmap.md#before-publishing) before opening a public feed.

@@ -348,7 +348,12 @@ class Link:
             raise
 
     async def open_process(
-        self, command: str, *, slot: asyncio.Semaphore | None = None, held: bool = False
+        self,
+        command: str | None,
+        *,
+        slot: asyncio.Semaphore | None = None,
+        held: bool = False,
+        subsystem: str | None = None,
     ) -> Any:
         """Open a channel running *command*, with bytes on its streams.
 
@@ -362,13 +367,17 @@ class Link:
             await slot.acquire()
         try:
             process = await self._open(
-                self.conn.create_process(command, encoding=None),
+                self.conn.create_process(command, encoding=None)
+                if subsystem is None
+                else self.conn.create_process(subsystem=subsystem, encoding=None),
                 functools.partial(_give_back, slot),
             )
         except asyncio.CancelledError:
             raise  # _give_back holds the slot until the channel is closed
         except BaseException as e:
-            if isinstance(e, asyncssh.ChannelOpenError):
+            if isinstance(e, asyncssh.ChannelOpenError) and not (
+                subsystem and e.code == asyncssh.OPEN_REQUEST_SESSION_FAILED
+            ):
                 self.refusals += 1
             slot.release()
             raise
@@ -576,6 +585,22 @@ class Link:
             slot = self.slots if long else self.kill_slot if kill else self.control_slot
         async with self.in_use(), asyncio.timeout(timeout):
             run = await self.start(script, root=root, slot=slot)
+            try:
+                return await run.finish()
+            except BaseException:
+                run.abandon()
+                raise
+
+    async def helper_inventory(self) -> ScriptResult | None:
+        """Old helpers refuse this subsystem. A transport failure still needs a retry."""
+        async with self.in_use(), asyncio.timeout(15):
+            try:
+                process = await self.open_process(None, subsystem="langalpha-inventory-v1")
+            except asyncssh.ChannelOpenError as exc:
+                if exc.code == asyncssh.OPEN_REQUEST_SESSION_FAILED:
+                    return None
+                raise
+            run = _Run(process, 16 * 1024, self)
             try:
                 return await run.finish()
             except BaseException:

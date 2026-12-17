@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+id=/var/lib/langalpha-helper/installation
+if [ "$1" = abort-remove ] && [ -f "$id.removing" ]; then
+    mv "$id.removing" "$id"
+fi
+# A reinstall must not revive enabled instances from another installation.
+if [ "$1" = configure ] && [ ! -s "$id" ]; then
+    install -d -m755 /var/lib/langalpha-helper
+    umask 022
+    cat /proc/sys/kernel/random/uuid > "$id"
+fi

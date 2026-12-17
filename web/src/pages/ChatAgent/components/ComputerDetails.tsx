@@ -1,7 +1,7 @@
 /** Shared by the Settings page and the in-chat computer dialog. */
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, Blocks, BookOpen, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
+import { AppWindow, Blocks, BookOpen, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
 
 import { withCopy } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,7 @@ import { MachineArt } from './machineArt/MachineArt';
 import { ComputerStatusIndicator } from './computerStatusUi';
 import { useBrowserQuality } from './browserQuality';
 import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
+import { SystemDependencies } from './SystemDependencies';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
 import { PackageManager, RefreshTools, WorkspaceStats } from './WorkspaceControls';
@@ -125,6 +126,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const machine = computer.kind === 'local' ? localMachine(computer) : computer.ssh;
   const system = machine?.distro || systemName(machine?.os) || machineModelOf(computer) || (managesSpec ? 'Linux' : providerLabel(computer.kind, t));
   const profile = computer.ssh?.runtime_profile;
+  const canInspectSystem = computer.status === 'running' && computer.ssh?.helper && computer.ssh.os?.toLowerCase() === 'linux';
   const phase = computer.ssh?.runtime_upgrade;
   const upgrading = useUpgradingRuntime(computer.computer_id);
   const workspace = workspaceId && computer.status === 'running' && !upgrading
@@ -142,6 +144,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     skills: t('computer.page.skills'),
     manage: t('computer.page.manage'),
     runtime: t('computer.ssh.runtime'),
+    dependencies: t('computer.dependencies.title'),
     browser: t('computer.page.browser'),
     connection: t('computer.connectionDetails.title'),
     system: t('computer.page.system'),
@@ -225,6 +228,11 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           {page === 'mcp' ? <McpTab workspaceId={workspaceId} /> : <SkillsTab workspaceId={workspaceId} />}
         </Suspense>
       )}
+      {page === 'dependencies' && (
+        canInspectSystem
+          ? <SystemDependencies id={computer.computer_id} />
+          : <p role="status">{t('computer.dependencies.offline')}</p>
+      )}
       {page === 'runtime' && profile && !upgrading && <RuntimeSetting computer={computer} />}
       {(overview || page === 'runtime' || page === 'check' || browserPage) && (upgrading || phase === 'failed') && (
         <p role={phase === 'failed' ? 'alert' : 'status'} className="computer-detail-copy">
@@ -251,6 +259,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             {!profile && workspace && row('runtime', SquareTerminal, null)}
             {profile && computer.status !== 'starting' && row('runtime', SquareTerminal,
               computer.ssh?.runtime_options?.length ? t('computer.options.custom') : profile === 'full' ? t('computer.ssh.full') : t('computer.ssh.minimal'))}
+            {canInspectSystem && row('dependencies', PackageSearch, null)}
             {browserHere && row('browser', AppWindow, quality.label(quality.value))}
             <ComputerClaudeCode computerId={computer.computer_id} actions={actions}
               summary={status => row('claude', Terminal, status)} />
@@ -387,7 +396,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   );
 }
 
-type DetailPage = 'overview' | 'manage' | 'runtime' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check' | 'mcp' | 'skills';
+type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check' | 'mcp' | 'skills';
 
 function DetailRow({ icon: Icon, label, value, target, onOpen }: {
   icon: LucideIcon; label: string; value: ReactNode; target: DetailPage; onOpen: (page: DetailPage) => void;

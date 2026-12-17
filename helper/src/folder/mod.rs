@@ -150,6 +150,28 @@ pub fn prepare(dir: &Path) -> Result<()> {
     take_up_next(dir)
 }
 
+/// A local disconnect leaves the keys in place but retires the record
+/// that would open the tunnel. Finish a committed key swap first, just
+/// as on startup, so it cannot resurrect the pairing on the next start.
+#[cfg(target_os = "linux")]
+pub fn disconnect(dir: &Path) -> Result<()> {
+    let _lock = lock(dir)?;
+    take_up_next(dir)?;
+    for name in [REQUEST, TAKEN] {
+        if let Err(e) = fs::remove_file(dir.join(name))
+            && e.kind() != ErrorKind::NotFound
+        {
+            return Err(e).with_context(|| format!("removing {name}"));
+        }
+    }
+    if let Err(e) = fs::rename(dir.join(PAIRED), dir.join("paired.disconnected"))
+        && e.kind() != ErrorKind::NotFound
+    {
+        return Err(e).context("retiring the saved pairing");
+    }
+    Ok(())
+}
+
 /// This machine's hardware UUID, as macOS shows it (`IOPlatformUUID`), or
 /// Linux's machine id. None where neither can be read, and then no folder is
 /// told apart from another machine's.
@@ -249,6 +271,33 @@ mod tests {
     use russh::keys::{Algorithm, PrivateKey};
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn disconnect_cannot_race_a_service_or_leave_a_pending_tunnel() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let lock = lock(dir)?;
+        let next = dir.join(NEXT);
+        fs::create_dir(&next)?;
+        for name in [PAIRED, HOST_KEY, TUNNEL_KEY] {
+            fs::write(next.join(name), "new")?;
+            fs::write(dir.join(name), "old")?;
+        }
+        fs::write(dir.join(REQUEST), "queued")?;
+        assert!(disconnect(dir).is_err());
+        assert!(next.exists());
+        drop(lock);
+        disconnect(dir)?;
+        disconnect(dir)?;
+        prepare(dir)?;
+        assert!(!dir.join(REQUEST).exists());
+        assert!(Identity::load(dir)?.is_none());
+        for name in [HOST_KEY, TUNNEL_KEY, "paired.disconnected"] {
+            assert_eq!(fs::read_to_string(dir.join(name))?, "new");
+        }
+        Ok(())
+    }
 
     pub(super) fn key_line() -> String {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
