@@ -1736,8 +1736,10 @@ async def update_ssh_runtime(
                         CASE WHEN config #>> '{{runtime_upgrade,phase}}' = 'switching'
                              THEN jsonb_set(config, '{{runtime_upgrade,phase}}', '"restarting"')
                              ELSE COALESCE(config, '{{}}'::jsonb) END, '{{ssh_runtime_before_upgrade}}',
-                        jsonb_strip_nulls(jsonb_build_object('runtime_profile', provider_config->'runtime_profile',
-                                                            'runtime_options', provider_config->'runtime_options')))
+                        CASE WHEN provider_config ? 'runtime_options'
+                             THEN jsonb_build_object('runtime_profile', provider_config->'runtime_profile',
+                                                     'runtime_options', provider_config->'runtime_options')
+                             ELSE provider_config->'runtime_profile' END)
                         WHEN config #>> '{{runtime_upgrade,phase}}' = 'failed'
                         THEN config - 'ssh_runtime_before_upgrade' - 'runtime_upgrade'
                         ELSE config - 'ssh_runtime_before_upgrade' END,

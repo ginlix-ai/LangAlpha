@@ -327,6 +327,11 @@ async def test_only_the_owning_start_settles_an_upgrade(seed_user, test_db_pool,
         computer_id, user_id=user_id, expected=previous,
         choice=choice, decision_locked=True,
     )
+    switched = await get_computer(computer_id)
+    # The previous backend recognizes only the scalar "minimal" on rollback.
+    assert switched["config"]["ssh_runtime_before_upgrade"] == (
+        {"runtime_profile": "minimal", "runtime_options": ["documents"]} if custom else "minimal"
+    )
     claim = await try_claim_computer_for_start(computer_id)
     assert not await update_computer_status(computer_id, "stopped", start_claim=str(uuid4()))
     assert (await get_computer(computer_id))["provider_config"] == {**previous, **choice}

@@ -195,8 +195,7 @@ the Full-only import catalog. A matching split release without `options`
 continues to offer Full and Minimal. To enable individual groups, generate
 the `options` catalog for each architecture against its exact wheels and
 publish every individual wheel alongside the packs. Keep this catalog
-available while computers have custom selections. Before reverting to an
-older release, upgrade those computers to Full.
+available while computers have custom selections or pending upgrades.
 
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,
@@ -210,7 +209,36 @@ older release, upgrade those computers to Full.
    all Linux SSH computers of that architecture, including existing ones on
    their next bootstrap. A different digest invalidates the runtime stamp.
    Rebuild when the backend recipe changes. A mismatched recipe fails closed.
-4. Before removing profile support, return Minimal and reuse computers to
-   Full with reuse off. To revert, restore the previous backend and its matching artifacts, or
-   unset both release variables to resume upstream downloads. Existing
-   installed helpers keep running until explicitly updated or removed.
+
+### Revert to a backend without package groups
+
+1. Pause new SSH setup, repair and upgrade requests. Keep a compatible worker
+   running with the matching release catalog and operator access. If a deploy
+   failed mid-switch, restore a worker that understands package groups and runs
+   the upgrade scanner before routing traffic back. The old backend cannot
+   finish pending jobs. If no compatible worker can run, fix the deployment
+   first. Leave the saved selections and rollback markers intact.
+2. Let the scanner finish outstanding jobs. For a stopped computer with a
+   rollback marker and no job, start it on the compatible backend. Check any
+   failed upgrades and confirm the restored selection. Upgrade custom
+   selections to Full and verify **Installation status** after restart.
+   If the target also predates profiles, switch every Minimal computer to
+   Full and turn off reuse.
+3. Drain the remaining workers and run this read-only check. Each returned
+   computer still needs the compatible backend. Resume step 2 until the
+   query returns no rows.
+
+   ```sql
+   SELECT computer_id, status, config #>> '{runtime_upgrade,phase}' AS phase
+   FROM computers
+   WHERE kind = 'ssh' AND status <> 'deleted'
+     AND (provider_config ? 'runtime_options'
+          OR config ? 'ssh_runtime_before_upgrade'
+          OR (config ? 'runtime_upgrade'
+              AND config #>> '{runtime_upgrade,phase}' IS DISTINCT FROM 'failed'));
+   ```
+
+4. Restore the previous backend and its matching artifacts, then resume
+   traffic. For a deployment returning to upstream downloads, unset both
+   release variables only after switching all computers to Full with reuse
+   off. Installed helpers keep running until explicitly updated or removed.
