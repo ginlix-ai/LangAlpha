@@ -35,6 +35,7 @@ from .browsers import BROWSERS
 from .host import Host
 from .protocol import (
     INSTALL_LOCK,
+    INSTALL_PENDING,
     VIDEO_UNIT,
     EngineRelease,
     InstallRefusal,
@@ -90,6 +91,8 @@ def install(*, chrome: bool = False) -> dict[str, object]:
     leaves the machine as it was. One install at a time: another waits.
     """
     with locked(INSTALL_LOCK):
+        if chrome:
+            state_file(INSTALL_PENDING).unlink(missing_ok=True)
         return _install(chrome)
 
 
@@ -101,7 +104,12 @@ def get_chrome() -> None:
     began, which downloads nothing: this one waits for it, and finds Chrome
     already there after another that downloaded it.
     """
-    daemon.detach("install", "chrome", "--wait", log=_LOG)
+    write_state(INSTALL_PENDING, "")
+    try:
+        daemon.detach("install", "chrome", "--wait", log=_LOG)
+    except BaseException:
+        state_file(INSTALL_PENDING).unlink(missing_ok=True)
+        raise
 
 
 def _install(chrome: bool) -> dict[str, object]:

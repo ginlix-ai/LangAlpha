@@ -2540,13 +2540,19 @@ def test_a_start_that_ended_without_a_browser_is_not_joined(state, monkeypatch, 
     assert ended
 
 
-def test_asking_for_chrome_behind_a_setup_under_way_queues_the_download(monkeypatch):
+def test_asking_for_chrome_behind_a_setup_under_way_queues_the_download(state, monkeypatch):
     """The setup under way may be one an acquire began, which downloads nothing."""
     detached = []
     monkeypatch.setattr(daemon, "detach", lambda *argv, log=None: detached.append(argv))
-    monkeypatch.setattr(protocol, "installing", lambda: True)
     install.get_chrome()
+    assert protocol.installing()
+    monkeypatch.setattr(install, "_install", lambda chrome: {"busy": protocol.installing()})
+    assert install.install(chrome=True)["busy"]
+    assert not protocol.installing()
     assert detached == [("install", "chrome", "--wait")]
+    install.get_chrome()
+    os.utime(protocol.state_file(protocol.INSTALL_PENDING), (1, 1))
+    assert not protocol.installing()
 
 
 @pytest.mark.parametrize("wait", ["nan", "inf", "-inf"])

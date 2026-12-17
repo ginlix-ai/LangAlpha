@@ -363,7 +363,7 @@ def test_a_blank_page_moves_and_opens_nothing_again(toolset, browser, engine_ste
     assert asked == [(v1, gate._TABS), (v1, ("close",))]
 
 
-@pytest.mark.parametrize("meanwhile", ["used", "memory"])
+@pytest.mark.parametrize("meanwhile", ["used", "memory", "unseen"])
 def test_a_browser_used_or_short_of_memory_while_its_address_is_read_keeps_it_open(
     toolset, browser, engine_steps, monkeypatch, meanwhile
 ):
@@ -377,9 +377,15 @@ def test_a_browser_used_or_short_of_memory_while_its_address_is_read_keeps_it_op
     full = {"now": False}
     monkeypatch.setattr(care, "memory_full", lambda: full["now"])
 
+    unseen = False
+    monkeypatch.setattr(gate.hold, "unseen", lambda: unseen)
+
     def changed_meanwhile(self, h, *args, timeout):
+        nonlocal unseen
         engine_steps.append(args)
-        if meanwhile == "used":
+        if meanwhile == "unseen":
+            unseen = True
+        elif meanwhile == "used":
             noted = protocol.state_file(care._LAST_USE)
             later = noted.stat().st_mtime + 1
             os.utime(noted, (later, later))

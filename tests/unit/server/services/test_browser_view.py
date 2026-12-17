@@ -862,3 +862,17 @@ async def test_computer_installation_detaches_only_on_request_and_reads_the_mach
         assert await module.browser_installation(row, start=False) == "ready"
         sandbox.runtime.exec.return_value.stdout = "unsupported"
         assert await module.browser_installation(row, start=False) == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_stalled_staging_still_dispatches_detached_chrome_install(monkeypatch):
+    async def stalled(needs):
+        await asyncio.Event().wait()
+
+    runtime = Mock(spec=module.BrowserArtifactProvider, prepare_browser=AsyncMock(side_effect=stalled))
+    ask = AsyncMock(side_effect=[{"browser": "needed"}, {"done": True}])
+    monkeypatch.setattr(module, "ask_runtime", ask)
+    monkeypatch.setattr(module, "_CHROME_STAGE_TIMEOUT_S", 0.01)
+    assert await module.install(runtime, "src", "chrome") == {"done": True}
+    runtime.prepare_browser.assert_awaited_once()
+    assert ask.await_args.args == (runtime, "src", "install", "chrome")

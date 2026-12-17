@@ -302,17 +302,20 @@ def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -
         or seen.busy()
         or not seen.browser_up()
         or care.memory_full()
-        or not _outdated(record, seen.host)
     ):
         return seen, _Moved()
-    # This command's own use, noted as it was admitted.
+    # Starting a display can take seconds. Include that wait in the
+    # interval we check for activity before closing the old browser.
     noted = care.used_at()
+    if not _outdated(record, seen.host):
+        return seen, _Moved()
     tabs = _tabs(record, seen.host)
     address = _reopenable(tabs[0] if tabs else None)
     with hold.moving():
         if (
             address is None
             or hold.held()
+            or hold.unseen()
             or care.used_at() != noted
             or care.memory_full()
         ):

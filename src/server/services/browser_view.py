@@ -63,6 +63,7 @@ _NAVIGATE_TIMEOUT_S = 45
 _CLOSE_TIMEOUT_S = 70
 # A first install downloads the engine, about 18 MB.
 _INSTALL_TIMEOUT_S = 180
+_CHROME_STAGE_TIMEOUT_S = 30
 # The one install refusal the person can act on: by installing a Chrome-family
 # browser, or asking for Chrome for Testing.
 _NO_CHROME: Final[InstallRefusal] = "no_chrome"
@@ -239,15 +240,19 @@ def _local_url(port: int, token: str) -> str:
 async def install(runtime: Any, internal_src: str, *command: str) -> dict[str, Any] | None:
     """What a machine that sets the browser up itself answers ``install``
     with, or None from one that did not."""
+    # Chrome detaches on the computer. Leave room in the two-minute
+    # request for that command even when the mirror stalls.
+    chrome = command == ("chrome",)
     if isinstance(runtime, BrowserArtifactProvider):
         try:
-            needs = await ask_runtime(runtime, internal_src, "install", "requirements", *command, timeout=15)
-            if isinstance(needs, dict) and needs:
-                await runtime.prepare_browser(needs)
+            async with asyncio.timeout(_CHROME_STAGE_TIMEOUT_S if chrome else None):
+                needs = await ask_runtime(runtime, internal_src, "install", "requirements", *command, timeout=15)
+                if isinstance(needs, dict) and needs:
+                    await runtime.prepare_browser(needs)
         except Exception:
             # An older release or unavailable mirror can still use the pinned upstream.
             logger.warning("[browser] Could not stage browser downloads", exc_info=True)
-    answer = await ask_runtime(runtime, internal_src, "install", *command, timeout=_INSTALL_TIMEOUT_S)
+    answer = await ask_runtime(runtime, internal_src, "install", *command, timeout=60 if chrome else _INSTALL_TIMEOUT_S)
     return answer if isinstance(answer, dict) else None
 
 
