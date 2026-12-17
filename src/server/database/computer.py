@@ -1705,6 +1705,10 @@ async def update_ssh_runtime(
     computer_id: str, *, user_id: str, expected: dict, choice: dict, decision_locked: bool = False
 ) -> Optional[Dict[str, Any]]:
     """Serialize with starts and reconnects. Keep any unrelated repair warning."""
+    # A pre-options worker rejects even an empty runtime_options array.
+    settings = {**expected, **choice}
+    if settings.get("runtime_profile") == "full" or not settings.get("runtime_options"):
+        settings.pop("runtime_options", None)
     upgrading = (
         decision_locked
         and expected.get("runtime_profile") == "minimal"
@@ -1723,7 +1727,7 @@ async def update_ssh_runtime(
             await cur.execute(
                 f"""
                 UPDATE computers
-                SET provider_config = provider_config || %s::jsonb,
+                SET provider_config = %s::jsonb,
                     config = CASE WHEN %s THEN jsonb_set(
                         CASE WHEN config #>> '{{runtime_upgrade,phase}}' = 'switching'
                              THEN jsonb_set(config, '{{runtime_upgrade,phase}}', '"restarting"')
@@ -1740,7 +1744,7 @@ async def update_ssh_runtime(
                   AND {FENCE_NOT_DELETED}
                 RETURNING {_COMPUTER_COLS}
                 """,
-                (Json(choice), upgrading, computer_id, user_id, Json(expected), decision_locked),
+                (Json(settings), upgrading, computer_id, user_id, Json(expected), decision_locked),
             )
             return await cur.fetchone()
 

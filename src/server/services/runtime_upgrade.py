@@ -79,12 +79,15 @@ async def resume(cid: str) -> None:
                     )
                     # A claimed start may fail after the scheduler returned.
                     # Its owner has already restored the prior selection.
+                    # A cancelled claim records no failure on release.
                     retries = job.get("retries", 0)
                     if (
                         not success
                         and row["status"] == "stopped"
-                        and (row.get("start_failure") or {}).get("code")
-                        in UNANSWERED_CODES
+                        and (
+                            row.get("start_failure") is None
+                            or row["start_failure"].get("code") in UNANSWERED_CODES
+                        )
                         and jobs.source(row) == job["source"]
                         and retries < 2
                     ):

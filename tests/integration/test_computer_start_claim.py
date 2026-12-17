@@ -430,7 +430,7 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     assert cid not in await jobs.outstanding()
 
 
-@pytest.mark.parametrize("failure", ["policy", "before_claim", "after_claim"])
+@pytest.mark.parametrize("failure", ["policy", "before_claim", "after_claim", "cancelled"])
 async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     import asyncio
     from contextlib import nullcontext
@@ -480,13 +480,13 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 claim = await try_claim_computer_for_start(cid)
                 assert await update_computer_status(
                     cid, "stopped", start_claim=claim["start_claim_id"],
-                    start_failure={"code": "timeout", "message": "offline"},
+                    start_failure=None if failure == "cancelled" else {"code": "timeout", "message": "offline"},
                 )
         await worker.resume(cid)
         row = await get_computer(cid)
         assert row["provider_config"] == previous
         assert "ssh_runtime_before_upgrade" not in row["config"]
-        if failure == "after_claim":
+        if failure in {"after_claim", "cancelled"}:
             assert jobs.pending(row)["phase"] == "switching"
             assert jobs.pending(row)["retries"] == 1
             with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start:
@@ -495,3 +495,17 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 assert (await get_computer(cid))["provider_config"]["runtime_options"] == ["documents"]
         else:
             assert row["config"]["runtime_upgrade"]["phase"] == "failed"
+
+
+@pytest.mark.parametrize("locked", [False, True])
+async def test_full_drops_custom_key_for_pre_options_workers(seed_user, test_db_pool, locked):
+    user = seed_user["user_id"]
+    before = {"runtime_profile": "minimal", "runtime_options": ["documents"], "reuse_dependencies": True}
+    row = await create_computer(user, kind="ssh", name="Full", provider_config=before)
+    cid = str(row["computer_id"])
+    assert await update_computer_status(cid, "stopped")
+    updated = await update_ssh_runtime(
+        cid, user_id=user, expected=before, decision_locked=locked,
+        choice={"runtime_profile": "full", "runtime_options": []},
+    )
+    assert updated["provider_config"] == {"runtime_profile": "full", "reuse_dependencies": True}
