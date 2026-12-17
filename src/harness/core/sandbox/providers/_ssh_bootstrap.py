@@ -22,9 +22,11 @@ lock themselves: uv's cache and the uv-managed Pythons, side by side.
 
 Both are a contract between versions, since one version's collector runs for
 another's computers on the same login: a record holds a bare runtime id on its
-first line, a runtime is a direct child of ``runtime/``, and an id is the 8
-letters and digits ``mktemp`` makes. The collector removes only entries of that
-form, so a later format is left alone, and keeps any that a named runtime's
+first line, a runtime is a direct child of ``runtime/``, and an id is the eight
+letters and digits ``mktemp`` makes, prefixed with ``prep-`` for an online build.
+Older collectors ignore that prefix and cannot delete a prepared environment
+while its computer still names the old one. The collector recognizes both
+forms and keeps any that a named runtime's
 ``.bootstrap.layers`` names as ``from=<path>``. A computer no start under this
 layout has reached has no record.
 
@@ -256,7 +258,8 @@ gone() {
 # collected: older code may install into it or point a computer's env back at
 # it at any time.
 _ID = "[[:alnum:]]" * 8
-GC_SH = f"""la_ours() {{ case "${{1##*/}}" in {_ID}) return 0 ;; esac; return 1; }}
+_PREPARED_ID = "prep-" + _ID
+GC_SH = f"""la_ours() {{ case "${{1##*/}}" in {_ID}|{_PREPARED_ID}) return 0 ;; esac; return 1; }}
 la_shared() {{
   for _d in "$1"/computers/*/; do
     _h=; {{ read -r _h < "${{_d}}{RUNTIME_RECORD}.full"; }} 2>/dev/null || :
@@ -283,12 +286,7 @@ la_gc() {{
   for _r in "$1"/runtime/*/; do
     _r=${{_r%/}}; [ -d "$_r" ] && la_ours "$_r" || continue
     la_held "$1" "${{_r##*/}}" && continue
-    # Keep unreadable user additions outside the eight-character ID
-    # namespace once no computer needs the original path.
-    case " ${{2:-}} " in
-      *" ${{_r##*/}} "*) mv -T "$_r" "$_r.unreadable" || : ;;
-      *) drop "$_r" || : ;;
-    esac
+    drop "$_r" || :
   done
   rmdir -- "$1"/runtime 2>/dev/null || :
   gone
@@ -631,7 +629,6 @@ uvo() {{
   echo "Fetching what uv's cache does not hold"
   "$@"
 }}
-unreadable=
 {carry_script(plan, STAMP_FILE)}name() {{
   [ ! -d {record} ] || {{ echo "The computer's runtime record is a folder: $D/{RUNTIME_RECORD}" >&2; exit 1; }}
   {{ echo "${{1##*/}}" > {record}.new && mv -f {record}.new {record}; }} ||
@@ -678,16 +675,19 @@ fi
 # or the top-level one's if older code started it.
 o=$R
 [ -n "$o$r" ] || [ ! -e "$D/env.sh" ] || o=$L
+# The live source may still gain, lose or upgrade packages until cutover.
+{"o=" if prepare_only else ""}
 # 1. A complete runtime of this recipe. The carry goes first, so a join cut
 # short leaves the computer on its former runtime, which then stays.
 n=
 # Prefer the candidate pinned by this computer. A verified Python install
 # may still owe a browser launcher. Never accept another recipe's marker.
 candidate=; {{ read -r candidate < {active}.full; }} 2>/dev/null || :
-case "$candidate" in {_ID}) ;; *) candidate= ;; esac
+case "$candidate" in {_ID}|{_PREPARED_ID}) ;; *) candidate= ;; esac
 for x in "$L/runtime/$candidate" "$L"/runtime/*/; do
   x=${{x%/}}
   la_ours "$x" || continue
+  {f'case "${{x##*/}}" in {_PREPARED_ID}) ;; *) continue ;; esac' if prepare_only else ""}
   if stamped "$x" || {{ [ "$x" = "$L/runtime/$candidate" ] &&
     grep -qxF pending_browser={want} "$x/{STAMP_FILE}.layers" 2>/dev/null && reusable "$x"; }}; then
     n=$x; break
@@ -702,7 +702,7 @@ if [ -n "$n" ]; then
     fi
     carry_browser "$o" "$n"
   fi
-  name "$n"; la_gc "$L" "$unreadable" || :; phase end; exit 0
+  name "$n"; la_gc "$L" || :; phase end; exit 0
 fi
 {f"exit {JOIN_MISSED}" if join_only else ""}
 # 2. Its runtime, in place, when no other computer names it. Else 3. one no
@@ -714,7 +714,7 @@ if {"true" if plan else "false"}; then
   la_gc "$L" || :
   mkdir -p "$L/runtime"
   # Keep the former record valid until the new venv passes verification.
-  R=$(mktemp -d "$L/runtime/XXXXXXXX")
+  R=$(mktemp -d "$L/runtime/{"prep-" if prepare_only else ""}XXXXXXXX")
   if [ -n "$o" ]; then echo "from=$o" > "$R/{STAMP_FILE}.layers"; fi
 elif [ -z "$R" ] || la_shared "$L" "$r" {me}; then
   R=
@@ -841,7 +841,7 @@ phase prune
 {_stamp(want, layers["browsers"])}
 {f'if ! current browsers {layers["browsers"]}; then record pending_browser {want}; fi' if plan and layers["browsers"] else ''}
 {publish}
-la_gc "$L" "$unreadable" || :
+la_gc "$L" || :
 phase end
 echo "Runtime ready"
 """
@@ -868,10 +868,10 @@ fi
 # A join rechecks health under the lock. Avoid importing Full twice
 # during the switch, and skip the active record we already checked.
 candidate=; {{ read -r candidate < {record}.full; }} 2>/dev/null || :
-case "$candidate" in {_ID})
+case "$candidate" in {_ID}|{_PREPARED_ID})
   if grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$candidate/{STAMP_FILE}.layers" 2>/dev/null; then echo join; exit 0; fi ;;
 esac
-for x in "$HOME"/{RUNTIMES}/{_ID}; do
+for x in "$HOME"/{RUNTIMES}/{_ID} "$HOME"/{RUNTIMES}/{_PREPARED_ID}; do
   if [ "${{x##*/}}" != "$h" ] && grep -qxF {want} "$x/{STAMP_FILE}" 2>/dev/null; then
     echo join; exit 0
   fi

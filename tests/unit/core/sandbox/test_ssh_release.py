@@ -626,7 +626,8 @@ async def test_one_snapshot_reads_the_exact_receipt_and_repair_token(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["interpreter", "baseline"])
-def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage):
+@pytest.mark.parametrize("shared", [False, True])
+def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage, shared):
     import sys
     from harness.core.sandbox.providers._ssh_carry import carry_script
 
@@ -635,6 +636,10 @@ def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage):
     for runtime in (old, new):
         (runtime / "venv/bin").mkdir(parents=True)
         (runtime / "venv/bin/python").symlink_to(sys.executable)
+    if shared:
+        sibling = tmp_path / "computers/sibling/runtime"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text(old.name + "\n")
     (old / "user-package").write_text("recover me")
     if damage == "interpreter":
         (old / "venv/bin/python").unlink()
@@ -647,17 +652,21 @@ def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage):
     script = (bootstrap.GC_SH + carry_script(SimpleNamespace(legacy_baseline=[]), "stamp") + """
 set -eu
 L=$1
-unreadable=
 trash() { :; }
-drop() { exit 99; }
+drop() { rm -rf "$1"; }
 gone() { :; }
-# macOS mv lacks the Linux -T flag.
-mv() { [ "$1" != -T ] || shift; command mv "$@"; }
 carry "$2" "$3"
-la_gc "$L" "$unreadable"
+test -f "$2".unreadable.*/user-package
+la_gc "$L"
+if [ -f "$L/computers/sibling/runtime" ]; then
+  test -f "$2/user-package"
+  rm "$L/computers/sibling/runtime"
+  la_gc "$L"
+fi
 """)
     subprocess.run(["sh", "-c", script, "sh", tmp_path, old, new], check=True)
-    assert (old.with_suffix(".unreadable") / "user-package").read_text() == "recover me"
+    assert not old.exists()
+    assert [file.read_text() for file in old.parent.glob("abcdefgh.unreadable*/user-package")] == ["recover me"]
 
 
 @pytest.mark.asyncio

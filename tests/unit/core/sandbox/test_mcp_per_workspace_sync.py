@@ -998,6 +998,23 @@ class TestWorkspaceOverlayGate:
                 assert "mcp_servers" not in written["modules"]
 
     @pytest.mark.asyncio
+    async def test_ssh_bare_repair_waits_for_workspace_tool_publication(self):
+        sandbox = self._sandbox()
+        sandbox.provider = fake_provider("ssh")
+        ledger = await self._current_ledger(sandbox)
+        installer = sandbox.asset_installer
+        with (
+            patch.object(installer, "_state", AsyncMock(return_value=(b"", "repair"))),
+            patch.object(installer, "finish_repair", AsyncMock()) as finish,
+        ):
+            await self._settled_sync(sandbox, ledger, project=None)
+            sandbox._install_tool_modules.assert_not_awaited()
+            finish.assert_not_awaited()
+            await self._settled_sync(sandbox, ledger)
+            sandbox._install_tool_modules.assert_awaited_once()
+            finish.assert_awaited_once_with(sandbox, "repair")
+
+    @pytest.mark.asyncio
     async def test_ssh_root_repairs_an_interrupted_install_with_a_current_manifest(self):
         self.DIR = ""
         sandbox = self._sandbox()

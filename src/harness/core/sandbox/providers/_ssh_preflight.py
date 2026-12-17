@@ -79,7 +79,7 @@ async def preflight(link, arch: str) -> dict | None:
         result = await link.run(
             SYSTEM_PYTHON
             + """
-for r in "$HOME"/.langalpha/runtime/????????; do
+for r in "$HOME"/.langalpha/runtime/???????? "$HOME"/.langalpha/runtime/prep-????????; do
   if [ -x "$r/venv/bin/python" ] && [ -f "$r/.bootstrap" ]; then head -c 17 "$r/.bootstrap"; fi
 done
 echo inventory

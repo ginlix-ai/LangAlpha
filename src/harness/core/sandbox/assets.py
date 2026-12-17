@@ -1231,7 +1231,9 @@ async def sync_sandbox_assets(
                 _ms,
                 {"phase": _phase, "sandbox": _reuse_label},
             )
-        if repair_request:
+        # A bare SSH sync leaves the generated client and tool overlay to
+        # the next workspace sync. Keep forcing refresh until that happens.
+        if repair_request and not defer_tools:
             try:
                 await sandbox.asset_installer.finish_repair(sandbox, repair_request)
             except Exception:

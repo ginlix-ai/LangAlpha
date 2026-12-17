@@ -45,9 +45,10 @@ The failed code is never replayed automatically. On the same release, a
 cached Minimal install only needs the extra wheel pack.
 Changing profiles keeps workspace files. If a known user-added package
 cannot be reinstalled, check access to its package index before retrying.
-If the old Python or its package inventory is unreadable, setup warns and
-continues. Once no computer uses that runtime, look under
-`~/.langalpha/runtime/<id>.unreadable` for its files. Cached downloads stay on disk.
+If setup cannot read the old Python or its package inventory, it saves a
+copy under `~/.langalpha/runtime/<id>.unreadable.<suffix>` before switching.
+If the copy fails, setup leaves the old environment in place. Check available
+space and file permissions before retrying. Cached downloads stay on disk.
 
 ### What setup checks
 
@@ -161,7 +162,7 @@ workspace documents. It cannot restore local edits to LangAlpha's own code
 or guarantee recovery of packages added to a broken Python environment.
 
 If a LangAlpha tool fails because its files are missing or damaged, start the
-computer and open **Sandbox Settings → Runtime → Sync Tools & Skills** in the
+computer and open **Computer Settings → MCP servers → Refresh tools** in the
 workspace. This reinstalls LangAlpha’s managed files and checks their contents
 and permissions. If verification fails, the panel shows an error and you can
 retry the same action. Your workspace documents and Python environment stay

@@ -42,14 +42,22 @@ def carry_script(plan: RuntimeBundle | None, stamp: str) -> str:
 # the former runtime available for retry if any user packages are missing.
 preserve_unreadable() {{
   echo "Not installed again from the former runtime: $1 could not be read." >&2
-  if {"true" if plan else "false"} && [ "$1" != "$L" ] && la_ours "$1"; then
-    unreadable="$unreadable ${{1##*/}}"
+  if {"true" if plan else "false"} && [ "$1" != "$L" ] && [ -d "$1" ] && la_ours "$1"; then
+    # After publication even an older collector can remove the source.
+    # Keep a snapshot outside every collector's ID namespace first. A
+    # sibling still using the original must keep its path and its own files.
+    _backup=$(mktemp -d "$1.unreadable.XXXXXXXX") || return 1
+    if ! cp -a "$1/." "$_backup/"; then
+      rm -rf -- "$_backup"
+      return 1
+    fi
+    echo "Saved the former runtime in $_backup" >&2
   fi
 }}
 carry() {{
   [ -n "$1" ] || return 0
   [ -x "$1/venv/bin/python" ] || {{
-    [ "$1" = "$L" ] || preserve_unreadable "$1"
+    [ "$1" = "$L" ] || preserve_unreadable "$1" || return 1
     return 0
   }}
   _u="$2/bin/uv"; _py="$2/venv/bin/python"; _k=; _off=
@@ -79,7 +87,7 @@ $_o" in *"
       _status=$?
       rm -rf "$_c"
       [ "$_status" = 65 ] || return 1
-      preserve_unreadable "$1"
+      preserve_unreadable "$1" || return 1
       return 0
     }}
     if [ -s "$_c/more" ] && ! uvo _in -r "$_c/more"; then
@@ -105,7 +113,7 @@ $_o" in *"
       done < "$_c/more"
     fi
   else
-    preserve_unreadable "$1"
+    preserve_unreadable "$1" || return 1
   fi
   rm -rf "$_c"
   if [ -n "$_k" ]; then
