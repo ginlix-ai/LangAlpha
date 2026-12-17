@@ -1868,6 +1868,16 @@ async def clear_computer_disk(
         return cur.rowcount > 0
 
 
+async def owns_start_claim(computer_id: str, start_claim: StartClaim) -> bool:
+    """Check a failed release without renewing the abandoned claim."""
+    async with _computer_cursor() as cur:
+        await cur.execute(
+            f"SELECT 1 FROM computers WHERE computer_id = %(computer_id)s AND {start_claim_fence()}",
+            {"computer_id": computer_id, "start_claim": start_claim},
+        )
+        return await cur.fetchone() is not None
+
+
 async def touch_computer_starting(
     computer_id: str,
     *,

@@ -1657,6 +1657,63 @@ async def test_computer_events_streams_the_transition(client, sample_computer_di
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("same_claim", [True, False])
+async def test_failed_release_rechecks_the_claim_after_a_read_outage(same_claim):
+    from src.server.app import status_stream
+    from src.server.services import computer_start
+
+    async def fail(cid, *, on_start_claimed):
+        on_start_claimed("first")
+        raise RuntimeError("provider failed")
+
+    row = {"status": "starting"}
+    with (
+        patch.object(computer_start, "get_computer", AsyncMock(return_value=row)),
+        patch.object(computer_start, "owns_start_claim", AsyncMock(return_value=True)),
+        patch.object(
+            computer_start, "publish_computer_status_change", AsyncMock()
+        ) as publish,
+        pytest.raises(RuntimeError, match="provider failed"),
+    ):
+        await computer_start.schedule(SimpleNamespace(start_computer=fail), COMPUTER_ID)
+
+    hint = publish.await_args.kwargs["extra"]
+    assert hint["start_claim_id"] == "first"
+    reads = AsyncMock(
+        side_effect=["starting", OSError("connection lost"), "starting", "running"]
+    )
+
+    @contextlib.asynccontextmanager
+    async def subscribe():
+        yield AsyncMock(
+            side_effect=[
+                ("message", dict(hint, computer_id=COMPUTER_ID, status="error")),
+                ("message", {"status": "running"}),
+            ]
+        )
+
+    with patch.object(
+        status_stream, "owns_start_claim", AsyncMock(return_value=same_claim)
+    ) as check:
+        events = [
+            frame
+            async for frame in status_stream.status_event_stream(
+                initial_status="starting",
+                read_status=reads,
+                subscribe=subscribe,
+                frame=functools.partial(status_stream.sse_status_event, {}),
+            )
+        ]
+    check.assert_awaited_once_with(COMPUTER_ID, "first")
+    assert len(events) == 2
+    assert "start_claim_id" not in events[1]
+    if same_claim:
+        assert hint["error"] in events[1]
+    else:
+        assert '"status": "running"' in events[1]
+
+
+@pytest.mark.asyncio
 async def test_computer_events_forwards_a_failed_start_with_its_reason(
     client, sample_computer_dict
 ):
@@ -3694,7 +3751,7 @@ async def test_a_late_failure_does_not_report_against_a_new_start(status):
         patch.object(computer_start, "get_computer", AsyncMock(return_value={"status": status})),
         patch.object(computer_start, "publish_computer_status_change", AsyncMock()) as publish,
     ):
-        await computer_start._report_start_failure(COMPUTER_ID, RuntimeError("previous start"))
+        await computer_start.report_start_failure(COMPUTER_ID, RuntimeError("previous start"))
     publish.assert_not_awaited()
 
 
@@ -3709,7 +3766,7 @@ async def test_a_drained_start_publishes_nothing(mock_computer_manager):
 
     started = asyncio.Event()
 
-    async def _never_finishes(_computer_id):
+    async def _never_finishes(_computer_id, *, on_start_claimed):
         started.set()
         await asyncio.sleep(3600)
 
@@ -3745,7 +3802,7 @@ async def test_drain_cancels_in_flight_starts(mock_computer_manager):
 
     started = asyncio.Event()
 
-    async def _never_finishes(_computer_id):
+    async def _never_finishes(_computer_id, *, on_start_claimed):
         started.set()
         await asyncio.sleep(3600)
 
@@ -3774,7 +3831,7 @@ async def test_a_second_lazy_start_joins_the_one_in_flight(mock_computer_manager
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def _held(_computer_id):
+    async def _held(_computer_id, *, on_start_claimed):
         started.set()
         await release.wait()
 

@@ -3376,9 +3376,11 @@ class TestBareMachine(_Base):
         }
         manager._build_machine_session = AsyncMock(side_effect=RuntimeError("boom"))
 
+        claimed = MagicMock()
         with pytest.raises(RuntimeError, match="boom"):
-            await manager._start_machine("comp-1")
+            await manager._start_machine("comp-1", on_start_claimed=claimed)
 
+        claimed.assert_called_once_with("claim-1")
         mock_status.assert_awaited_once_with(
             "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
         )

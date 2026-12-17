@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from contextlib import AbstractAsyncContextManager
 from typing import (
@@ -18,6 +19,11 @@ from typing import (
     Dict,
     Optional,
 )
+
+from src.server.database.computer import owns_start_claim
+from src.server.database.pool import DATABASE_UNAVAILABLE
+
+logger = logging.getLogger(__name__)
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -78,24 +84,50 @@ async def status_event_stream(
 
     async def reconcile(hint: dict | None = None) -> tuple[str | None, bool]:
         nonlocal last_status, last_read
-        last_read = time.monotonic()
-        status = await read_status()
-        if status is None:
-            return None, True
-        # A failed start normally leaves a stopped row. Its reason lives in
-        # the hint, but a retry may have claimed the row since publication.
+        failure = hint.get("error") if hint and hint.get("status") == "error" else None
+        if not isinstance(failure, str) or not failure:
+            failure = None
+        delay = 0.25
+        while True:
+            last_read = time.monotonic()
+            try:
+                status = await read_status()
+                if status is None:
+                    return None, True
+                # A failed start usually releases to stopped. If cleanup failed
+                # too, only the still-current claim can end a starting stream.
+                current = status in {"stopped", "creating", "error"}
+                if failure and hint and status == "starting":
+                    claim = hint.get("start_claim_id")
+                    cid = hint.get("computer_id")
+                    if claim and cid:
+                        current = await owns_start_claim(cid, claim)
+                break
+            except (*DATABASE_UNAVAILABLE, OSError):
+                # The hint is the only copy of the display reason. Keep it
+                # through a transient read outage without trusting stale errors.
+                if (
+                    not failure
+                    or time.monotonic() - started + delay >= EVENTS_MAX_DURATION_S
+                ):
+                    raise
+                logger.warning(
+                    "Retrying status read after start failure", exc_info=True
+                )
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, EVENTS_KEEPALIVE_S)
         if (
-            hint and hint.get("status") == "error"
-            and status in {"stopped", "creating", "error"}
+            failure
+            and hint
+            and current
             and (not subscription_key or subscription_key() == subscribed_key)
         ):
-            failure = hint.get("error")
-            if isinstance(failure, str) and failure:
-                recorded = hint.get("start_failure")
-                return frame(
-                    "error", error=failure,
-                    start_failure=recorded if isinstance(recorded, dict) else None,
-                ), True
+            recorded = hint.get("start_failure")
+            return frame(
+                "error",
+                error=failure,
+                start_failure=recorded if isinstance(recorded, dict) else None,
+            ), True
         if status == last_status:
             return None, False
         last_status = status

@@ -14,6 +14,7 @@ import pytest
 from src.server.database.computer import (
     create_computer,
     get_computer,
+    owns_start_claim,
     set_claimed_computer_resource_tier,
     touch_computer_starting,
     try_bind_computer_provider_ref,
@@ -96,6 +97,8 @@ async def test_a_reaped_start_cannot_revert_the_next_one(seed_user, test_db_pool
         seed_user, test_db_pool, "Claim revert"
     )
 
+    assert not await owns_start_claim(computer_id, first)
+    assert await owns_start_claim(computer_id, second)
     refused = await update_computer_status(computer_id, "stopped", start_claim=first)
 
     assert refused is None
@@ -447,7 +450,7 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
 
 
 @pytest.mark.parametrize(
-    "failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race", "recovered"]
+    "failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race", "recovered", "exhausted"]
 )
 async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     from contextlib import nullcontext
@@ -485,6 +488,19 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
         )
         assert await try_claim_computer_for_start(key, guard=claim_guard) is None
 
+    async def fail_fast(key, *, on_start_claimed, claim_guard):
+        claim = await try_claim_computer_for_start(key, guard=claim_guard)
+        # Fail before the scheduler regains control. Only the scanner should
+        # spend a retry, even if the claim and failure arrive together.
+        assert await update_computer_status(
+            key,
+            "stopped",
+            start_claim=claim["start_claim_id"],
+            start_failure={"code": "timeout", "message": "offline"},
+        )
+        on_start_claimed(claim["start_claim_id"])
+        await unavailable()
+
     manager.start_computer = AsyncMock(
         side_effect=lose_race if failure in {"lost_race", "recovered"} else unavailable
     )
@@ -493,7 +509,25 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
         patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
         patch.object(worker.account, "refuse_machine_use", AsyncMock()) as policy,
+        patch.object(worker.computer_start, "publish_computer_status_change", AsyncMock()) as publish,
     ):
+        if failure == "exhausted":
+            manager.start_computer.side_effect = fail_fast
+            for attempt in range(3):
+                await worker.resume(cid)
+                publish.assert_not_awaited()
+                await worker.resume(cid)
+                if attempt < 2:
+                    publish.assert_not_awaited()
+            assert manager.start_computer.await_count == 3
+            publish.assert_awaited_once_with(cid, "error", extra=ANY)
+            assert (
+                publish.await_args.kwargs["extra"]["start_failure"]["code"] == "timeout"
+            )
+            assert (await get_computer(cid))["config"]["runtime_upgrade"][
+                "phase"
+            ] == "failed"
+            return
         if failure == "before_claim":
             for attempt in range(1, 3):
                 await worker.resume(cid)

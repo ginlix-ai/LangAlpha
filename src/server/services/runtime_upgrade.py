@@ -52,6 +52,12 @@ async def resume(cid: str) -> None:
         manager = ComputerManager.get_instance()
         options = tuple(job["options"])
 
+        async def fail(exc: Exception) -> None:
+            if await jobs.fail(cid, job) and job["phase"] == "restarting":
+                await computer_start.report_start_failure(
+                    cid, exc, upgrade_id=job["id"]
+                )
+
         async def start():
             # The switch and its new phase were committed together. Fence any
             # pre-claim failure against that phase, including on the first pass.
@@ -95,7 +101,13 @@ async def resume(cid: str) -> None:
                     ):
                         await jobs.advance(cid, job, "switching", retries=retries + 1)
                         return
-                    await jobs.advance(cid, job, None if success else "failed")
+                    settled = await jobs.advance(
+                        cid, job, None if success else "failed"
+                    )
+                    if settled and not success and row["status"] == "stopped":
+                        await computer_start.report_start_failure(
+                            cid, None, upgrade_id=job["id"]
+                        )
                     return
                 if (
                     row["status"] != "running" and job["phase"] != "switching"
@@ -146,7 +158,7 @@ async def resume(cid: str) -> None:
             logger.info(
                 "SSH upgrade refused for %s during %s: %s", cid, job["phase"], exc
             )
-            await jobs.fail(cid, job)
-        except Exception:
+            await fail(exc)
+        except Exception as exc:
             logger.exception("Could not upgrade SSH computer %s", cid)
-            await jobs.fail(cid, job)
+            await fail(exc)

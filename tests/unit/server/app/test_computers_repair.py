@@ -244,7 +244,7 @@ async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
         patch.object(computer_start, "get_computer", AsyncMock(return_value=settled)),
         patch.object(computer_start, "publish_computer_status_change", publish),
     ):
-        await computer_start._report_start_failure(COMPUTER_ID, RuntimeError("boom"))
+        await computer_start.report_start_failure(COMPUTER_ID, RuntimeError("boom"))
 
     [(kind, status, extra)] = events
     assert (kind, status) == ("publish", "error")

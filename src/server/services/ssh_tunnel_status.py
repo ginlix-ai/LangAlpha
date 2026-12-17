@@ -126,7 +126,9 @@ async def _start(computer_id: str) -> bool:
                 claimed = asyncio.Event()
                 start = asyncio.ensure_future(
                     manager.start_computer(
-                        computer_id, on_start_claimed=claimed.set, claim_guard=guard
+                        computer_id,
+                        on_start_claimed=lambda claim=None: claimed.set(),
+                        claim_guard=guard,
                     )
                 )
                 waiter = asyncio.ensure_future(claimed.wait())
