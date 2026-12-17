@@ -149,3 +149,25 @@ def carried_unwatched(request, prior: PriorAttempt) -> Optional[bool]:
     ):
         return None
     return run_unwatched(prev)
+
+
+#: Run metadata: when a persistent turn's clock started (epoch seconds), kept
+#: across the turns that resume it after a restart.
+PERSISTENT_SINCE_META = "persistent_since"
+
+
+def carried_persistent_since(request, prior: PriorAttempt) -> Optional[float]:
+    """When the persistent turn a restart stopped started its clock, for the
+    turn that takes it over (its retry, or the server's resume); None for any
+    other turn. A restart is the server's doing, so it must not hand the
+    work a fresh day."""
+    if getattr(request, "retry_of_run_id", None):
+        prev = prior.retried
+    elif getattr(request, "query_type", None) == "system":
+        prev = prior.latest
+    else:
+        return None
+    if not is_restart_interrupted(prev):
+        return None
+    since = (prev.get("metadata") or {}).get(PERSISTENT_SINCE_META)
+    return float(since) if isinstance(since, (int, float)) else None

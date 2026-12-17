@@ -19,7 +19,7 @@ from pydantic import (
 
 from src.server.models.report import PlatformStatus, ReportClient, ReportFollowUp
 
-from src.llms.reasoning import ReasoningLevel
+from src.llms.reasoning import TurnEffort
 from src.server.utils.thread_stamp import SCANNED_CHARS
 
 
@@ -387,9 +387,9 @@ class ThreadCreateRequest(BaseModel):
         "user's default (other_preference.subagents_default) is on, the thread "
         "follows that default until a PATCH switches it.",
     )
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         default=None,
-        description="The thread's own reasoning effort; omitted, the thread "
+        description="The thread's own reasoning effort, or `persistent`; omitted, the thread "
         "follows the user's Settings until a PATCH sets one.",
     )
     fast_mode: Optional[bool] = Field(
@@ -490,10 +490,10 @@ class ThreadUpdateRequest(BaseModel):
         "default, so it moves when the default does; the other side is the "
         "thread's own and stays whatever the default does.",
     )
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         None,
         description="The thread's reasoning effort from its next turn, any "
-        "level of the vocabulary: a turn clamps it to what the thread's model "
+        "level of the vocabulary or `persistent`: a turn clamps it to what the thread's model "
         "offers, since the model can change under it. null returns the thread "
         "to the user's Settings.",
     )

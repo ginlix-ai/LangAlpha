@@ -44,7 +44,9 @@ async def acquire_slot_member(
     legitimate hold that is not moved on (``extend_slot_member``): a shorter
     window reaps live holders and hands out slots past the limit. ``ttl`` is
     the key's, ``stale_after`` unless given: a caller that moves a member on
-    keeps the key at least as long as that member may live.
+    keeps the key at least as long as that member may live. It only ever
+    lengthens the key's life, so an admission never cuts short a member
+    another caller moved further on.
     """
     slot_id = str(uuid4())
     now = time.time()
@@ -52,7 +54,9 @@ async def acquire_slot_member(
     pipe.zremrangebyscore(key, "-inf", now - stale_after)
     pipe.zadd(key, {slot_id: now})
     pipe.zcard(key)
-    pipe.expire(key, ttl or stale_after)
+    # NX on the key just made, GT on one held longer than this admission needs.
+    pipe.expire(key, ttl or stale_after, nx=True)
+    pipe.expire(key, ttl or stale_after, gt=True)
     current = int((await pipe.execute())[2])
 
     if current > limit:

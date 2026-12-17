@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import jwt
 
+from src.llms.reasoning import PERSISTENT_TURN_S
 from src.server.services.egress.relay_keys import (
     RelaySecretError,
     relay_jwt_key,
@@ -40,13 +41,13 @@ ALGORITHM = "HS256"  # fixed single-entry allowlist — never taken from the hea
 # Minted at session acquisition and re-minted only when the acquire-time check
 # finds the token under the threshold — so the credential life a turn can rely
 # on is the THRESHOLD (a warm acquire keeps anything above it), and the
-# threshold must cover the per-turn cap (config.yaml workflow_timeout=21600)
-# with margin or a long turn loses egress mid-run. TTL minus threshold is only
-# the remint cadence. Long tokens are free here: revocation is a per-request
-# grant lookup, never expiry.
-DEFAULT_TTL_SECONDS = 8 * 60 * 60
+# threshold must cover the longest turn (a persistent turn's day, past the
+# config.yaml workflow_timeout=21600 cap) with margin or a long turn loses
+# egress mid-run. TTL minus threshold is only the remint cadence. Long tokens
+# are free here: revocation is a per-request grant lookup, never expiry.
+DEFAULT_TTL_SECONDS = 32 * 60 * 60
 LEEWAY_SECONDS = 30
-REMINT_THRESHOLD_SECONDS = 21600 + 30 * 60  # turn cap + bringup/skew margin
+REMINT_THRESHOLD_SECONDS = PERSISTENT_TURN_S + 30 * 60  # longest turn + bringup/skew margin
 
 _REQUIRED_CLAIMS = ["iss", "aud", "sub", "workspace_id", "iat", "nbf", "exp", "jti"]
 

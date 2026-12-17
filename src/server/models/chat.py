@@ -30,7 +30,7 @@ from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
 from src.server.utils.pg_sanitize import uuid_text
 
-from src.llms.reasoning import ReasoningLevel
+from src.llms.reasoning import ReasoningLevel, TurnEffort
 
 # The key is stored in a UUID column.
 RequestKey = Annotated[str, AfterValidator(uuid_text)]
@@ -607,11 +607,12 @@ class ChatRequest(BaseModel):
     # not declare is clamped in LLM.__init__, which is the only layer that can
     # see the model's enum. Narrowing here instead turns an unsupported level
     # into a 422 the caller cannot act on.
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         default=None,
-        description="Reasoning effort for this turn. An analyst hand-off also "
-        "saves an explicit effort on the destination thread. Omit to use the "
-        "thread's effort or the user's Settings.",
+        description="Reasoning effort for this turn, or `persistent` on a model "
+        "that offers it (a model without it runs at its default). An analyst "
+        "hand-off also saves an explicit effort on the destination thread. Omit "
+        "to use the thread's effort or the user's Settings.",
     )
 
     fast_mode: Optional[bool] = Field(

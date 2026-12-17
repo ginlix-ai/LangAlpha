@@ -50,6 +50,16 @@ class HomeAway:
 
 
 @dataclass(frozen=True, slots=True)
+class PersistentTurn:
+    """A turn running persistent reasoning: how its model runs the mode
+    (``hosted`` keeps its own clock; ``client`` is told the deadline and the
+    time by the harness) and when the turn must end."""
+
+    mode: str
+    deadline: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ForkNotice:
     """A forked thread's first turn: the history before it was copied from
     another thread, whose live work stays there."""
@@ -124,6 +134,9 @@ class TurnContext:
     # ``timezone``, else the request locale's default, since a tool needs a
     # clock even when nothing named one.
     tool_timezone: str = "UTC"
+    # Set on a turn running persistent reasoning (``reasoning.persistent``);
+    # None on every other turn.
+    persistent: PersistentTurn | None = None
 
     @property
     def continues_request(self) -> bool:

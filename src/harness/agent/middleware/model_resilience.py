@@ -305,6 +305,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
         max_delay: float = 60.0,
         jitter: bool = True,
         compacts_overflow: bool = False,
+        stands_alone: Callable[[Any], bool] | None = None,
     ) -> None:
         super().__init__()
         self.primary_name = primary_name
@@ -322,6 +323,9 @@ class ModelResilienceMiddleware(AgentMiddleware):
         # moves down the chain like any other refusal, where a fallback with a
         # longer window may take it.
         self.compacts_overflow = compacts_overflow
+        # Whether a call on this model may take no fallback at all, judged per
+        # call since the instance serves subagents on other models too.
+        self.stands_alone = stands_alone
 
     # ------------------------------------------------------------------
     # Helpers
@@ -518,6 +522,8 @@ class ModelResilienceMiddleware(AgentMiddleware):
         # summary; another model would answer it as a turn, and the caller
         # has a summarizer of its own to fall back to.
         if is_compaction_request(request.model_settings) or _as_sent.get():
+            return [primary]
+        if self.stands_alone is not None and self.stands_alone(request.model):
             return [primary]
         # A subagent on its own model may be one of the fallbacks.
         target = self._catalog_name(request)

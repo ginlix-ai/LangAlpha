@@ -36,6 +36,7 @@ from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import writer_guard
+from src.server.services.llm import thread_model
 from src.server.services.thread_handles import issue_new
 from src.server.services.forks import materialize
 from src.server.services.forks.model import (
@@ -98,6 +99,8 @@ async def fork_thread(req: ForkRequest) -> ForkResult:
         )
         held_here = await _lanes_held(req.source_thread_id, snapshot.source_borrow, plan)
         lineage = _lineage(req, snapshot, plan, cut, source, held_here)
+        inherited = await thread_model.runs_inherited_by(lineage)
+        lineage = lineage.model_copy(update={"inherited_runs": tuple(sorted(inherited, key=str))})
         # The checkpoints commit on their own connection unless they share
         # the app's database (the writer guard's condition). Decided before
         # that commit, which can land and still raise.

@@ -1,0 +1,17 @@
+{# A persistent turn's paragraph in its turn row (`turn.md.j2`), written once
+   at the turn's start and read from there for the rest of the turn.
+
+   `deadline` is the turn's end, rendered in the turn's zone. `mode` is how the
+   model runs the mode (`reasoning.persistent` in the manifest): on `hosted` the
+   provider tells the model its deadline and the time itself, and briefs the
+   mode, so the row states only the end the user will see; on `client` the
+   provider takes a plain request and this paragraph is the whole brief, with
+   the time following in `persistent_time` rows as the turn goes on.
+
+   The paragraph is about this turn, never "until disabled": the next turn's
+   row says nothing, which is how a thread leaves the mode. #}
+{% if deadline and mode == "client" %}
+This turn runs in persistent mode until {{ deadline }}. The user chose it to have you keep working on this request well past a first answer: take your first good result as a starting point, look for its weaknesses, verify it, and improve it until more work would add little. Before you end the turn, ask what you would do next if the user replied "keep going"; if that would meaningfully improve or verify the result within the request, do it now. Respect any time limit the user sets, and don't fill time with changes that add nothing. To wait on a long job, wait on it rather than ending the turn. The current time is stated as the turn goes on.
+{% elif deadline %}
+This turn runs in persistent mode until {{ deadline }}.
+{% endif %}

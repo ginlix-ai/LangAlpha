@@ -58,7 +58,7 @@ class _FakePipeline:
         self._ops.append(("zcard", key))
         return self
 
-    def expire(self, key, ttl):
+    def expire(self, key, ttl, nx=False, gt=False):
         self._ops.append(("expire", key, ttl))
         return self
 

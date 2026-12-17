@@ -123,6 +123,7 @@ def _turn(credential: CredentialSource) -> SimpleNamespace:
     return SimpleNamespace(
         credential_source=credential, llm_client=main, prompt_guidance=f"guidance:{MAIN}",
         subsidiary_llm_clients={}, role_prompt_guidance={},
+        role_base_client=lambda: main,
     )
 
 

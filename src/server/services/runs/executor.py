@@ -126,6 +126,11 @@ class LocalRunExecution:
     stream_quota: Optional[StreamQuota] = None
 
 
+#: Execution metadata: seconds a run may go unwatched before the cleanup
+#: sweep reaps it, over the configured ``abandoned_timeout`` (a persistent
+#: turn's day).
+ABANDON_AFTER_META = "abandon_after_s"
+
 # Type alias for the key used throughout the manager.
 TaskKey = tuple[str, str]
 
@@ -485,7 +490,13 @@ class LocalRunExecutor:
                     finish = info.finish_failed_finalize
                     if finish is not None and (info.task is None or info.task.done()):
                         unfinalized.append((key, finish))
-                    if info.active_connections == 0 and info.last_access_at < abandoned_threshold:
+                    own = info.metadata.get(ABANDON_AFTER_META)
+                    threshold = (
+                        now - timedelta(seconds=max(own, self.abandoned_timeout))
+                        if isinstance(own, (int, float))
+                        else abandoned_threshold
+                    )
+                    if info.active_connections == 0 and info.last_access_at < threshold:
                         # Locally cold — candidate only. The cross-worker
                         # consumer signal is consulted outside the lock
                         # before anything is cancelled.

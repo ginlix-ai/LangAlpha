@@ -534,7 +534,8 @@ def _summary_fallback(config: AgentConfig) -> BaseChatModel | None:
 
 def _main_client(config: AgentConfig) -> BaseChatModel | None:
     try:
-        return config.get_llm_client()
+        # Never the persistent client itself: a summary is no day-long task.
+        return config.steady_llm_client or config.get_llm_client()
     except Exception as e:
         logger.warning("[Compaction] no fallback model for /compact (%s)", type(e).__name__)
         return None

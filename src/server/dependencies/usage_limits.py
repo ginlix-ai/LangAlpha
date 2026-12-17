@@ -118,6 +118,30 @@ async def _check_burst_guard(user_id: str, max_concurrent: int) -> dict:
     return result
 
 
+async def outlast_burst_slot(user_id: str, slot_id: Optional[str], *, run_s: float) -> None:
+    """Keep a held burst slot for a run that may last ``run_s`` seconds, past
+    the workflow-timeout horizon it was admitted under (a persistent turn).
+    Fails open like the rest: a slot reaped early lets one turn too many in."""
+    if HOST_MODE == "oss" or not slot_id:
+        return
+    from src.config.settings import get_workflow_timeout
+    from src.utils.cache.redis_cache import get_cache_client
+    from src.utils.cache.slot_guard import extend_slot_member
+
+    extra = run_s - get_workflow_timeout()
+    cache = get_cache_client()
+    if extra <= 0 or not cache.enabled or not cache.client:
+        return
+    key = _burst_key(user_id)
+    try:
+        # Moved later by the extra run time, so it is reaped that much later,
+        # and the key kept as long (a later admission never shortens it).
+        await extend_slot_member(cache.client, key, slot_id, score=time.time() + extra)
+        await cache.client.expire(key, int(extra + _burst_reap_horizon()), gt=True)
+    except Exception as e:
+        logger.warning("Burst guard Redis error keeping a long run's slot: %s", e)
+
+
 async def release_burst_slot(
     user_id: str, slot_id: Optional[str] = None, *, strict: bool = False
 ) -> None:

@@ -159,8 +159,9 @@ envelope:
       whose delivery rules are not the last ones still on the wire.
       started_by names who started the turn and the thread it came from;
       reports_back is the sentence, worded by the caller, that a hand-off's
-      dispatching thread is told when the turn ends.
-    kwargs: [opened, local_tz, market_line, elapsed_human, sessions_closed, market, surface, symbol, started_by, reports_back, is_subagent, surface_rules]
+      dispatching thread is told when the turn ends. persistent is the
+      rendered envelope/persistent.md.j2 paragraph on a persistent turn.
+    kwargs: [opened, local_tz, market_line, elapsed_human, sessions_closed, market, surface, symbol, started_by, reports_back, is_subagent, surface_rules, persistent]
 
   surface_rules:
     template: envelope/surface_rules.md.j2
@@ -174,6 +175,15 @@ envelope:
       an automation's, reset a turn with no rules of its own after one that
       stated some. State only, so it reads the same at both levels.
     kwargs: [surface, symbol, origin, is_subagent, surface_rules, handoff, reset]
+
+  persistent:
+    template: envelope/persistent.md.j2
+    description: >-
+      A persistent turn's paragraph in its turn row: the turn's deadline, and
+      on a model that runs the mode on the client the whole brief for it, the
+      time following in persistent_time rows. State and brief only for this
+      turn, so the next turn's row leaves the mode by saying nothing.
+    kwargs: [mode, deadline]
 
   updates:
     template: envelope/updates.md.j2

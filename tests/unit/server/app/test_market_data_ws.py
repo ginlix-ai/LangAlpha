@@ -613,7 +613,7 @@ class _Pipeline:
         self._ops.append(("card", key))
         return self
 
-    def expire(self, key, ttl):
+    def expire(self, key, ttl, nx=False, gt=False):
         self._ops.append(("expire", key))
         return self
 

@@ -28,10 +28,13 @@ def token_expiry(tokens: dict) -> datetime:
     return expires_at
 
 
-async def await_refreshed_tokens(user_id: str, provider: str) -> dict | None:
-    """The stored tokens once the refresh lands; None when it has not landed
-    in time and the stored token has already expired. A row the refresh
-    flagged as needing sign-in comes back at once, for the caller to refuse.
+async def await_refreshed_tokens(
+    user_id: str, provider: str, *, lasts: timedelta = REFRESH_BUFFER
+) -> dict | None:
+    """The stored tokens once the refresh lands, that is once they last past
+    ``lasts`` from now; None when it has not landed in time and the stored
+    token has already expired. A row the refresh flagged as needing sign-in
+    comes back at once, for the caller to refuse.
 
     The old token is handed out only while it still works: an expired one
     comes back from the provider as a 401, which reads the same as a key the
@@ -47,7 +50,7 @@ async def await_refreshed_tokens(user_id: str, provider: str) -> dict | None:
         if tokens.get("needs_reauth_at"):
             return tokens
         now = datetime.now(timezone.utc)
-        if token_expiry(tokens) > now + REFRESH_BUFFER:
+        if token_expiry(tokens) > now + max(lasts, REFRESH_BUFFER):
             return tokens
         if loop.time() >= deadline:
             return tokens if token_expiry(tokens) > now else None

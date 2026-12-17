@@ -28,7 +28,9 @@
    after a row that said it was away, for the same reason, and with `settled`
    on the first one after a row that said the copy was still running.
    `forked` is set on a forked thread's first turn only: the history before
-   it was copied from another thread, whose live work stays there. #}
+   it was copied from another thread, whose live work stays there.
+   `persistent` is set on a turn running persistent reasoning, rendered by
+   `envelope/persistent.md.j2`. #}
 {% if opened %}
 {{ opened }}{% if local_tz %} ({{ local_tz }}){% endif %}
 
@@ -79,6 +81,10 @@ This is a side chat. The main conversation may still be running in the same work
 {% elif forked %}
 
 This thread was forked from another thread just before this turn; the conversation above happened there. Work those turns left running (subagent tasks, commands, wakeups, alerts) stays with the original thread and reports there; if you need its result here, run it again.{% if forked.tasks_copied %} The subagent tasks they finished were forked too: `Task(action="resume", task_id=...)` with a task id from the conversation above continues one from where it was at the fork, separately from the original thread's.{% endif %}{% if forked.scratchpad_copied %} The scratchpad files were copied into this thread's own scratchpad folder; keep working there.{% endif %}
+{% endif %}
+{% if persistent %}
+
+{{ persistent }}
 {% endif %}
 {% if surface_rules %}
 
