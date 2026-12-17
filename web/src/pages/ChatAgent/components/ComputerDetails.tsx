@@ -116,6 +116,8 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const primaryDropped = !computer.is_primary && computer.make_primary?.state === 'dropped' ? computer.make_primary : null;
   const primaryHintId = useId();
   const [page, setPage] = useState<DetailPage>(focus ? 'connection' : 'overview');
+  const [checkFrom, setCheckFrom] = useState<DetailPage>('overview');
+  const parent = page === 'check' ? checkFrom : 'overview';
   const rootRef = useRef<HTMLDivElement>(null);
   const initialFocus = useRef(focus);
   const previous = useRef<DetailPage>('overview');
@@ -158,7 +160,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     // The workspace opens straight into this view. Let ModalShell remember
     // the opener before anything inside the dialog takes focus.
     if (workspaceId && overview && last === 'overview') return;
-    const origin = overview && last !== 'overview'
+    const origin = (overview && last !== 'overview') || last === 'check'
       ? rootRef.current?.querySelector<HTMLButtonElement>(`[data-open="${last}"]`) : null;
     (origin ?? backRef.current)?.focus();
   }, [page, overview, workspaceId]);
@@ -170,9 +172,9 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   return (
     <div ref={rootRef} className="computer-details">
       <div className="computer-details-head">
-        <button ref={backRef} type="button" className="computer-details-back" onClick={overview ? onBack : () => setPage('overview')}>
+        <button ref={backRef} type="button" className="computer-details-back" onClick={overview ? onBack : () => setPage(parent)}>
           <ChevronLeft size={16} />
-          <span>{overview ? backLabel ?? t('computer.computers') : computer.name}</span>
+          <span>{overview ? backLabel ?? t('computer.computers') : labels[parent]}</span>
         </button>
         {overview && (
           <div className="flex items-center gap-3">
@@ -232,7 +234,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
       {canCheck && (overview || page === 'check' || page === 'runtime' || browserPage) && (
           <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id}
             browserEnabled={computer.status === 'running' ? browserHere : undefined} browserPage={browserPage}
-            overview={page !== 'check'} onReview={() => setPage('check')} />
+            overview={page !== 'check'} onReview={() => { setCheckFrom(page); setPage('check'); }} />
       )}
       {page === 'runtime' && (!phase || phase === 'failed') && computer.status === 'running' && profile && (
         <RuntimeOptions key={[computer.computer_id, profile, ...(computer.ssh?.runtime_options ?? [])].join('/')}

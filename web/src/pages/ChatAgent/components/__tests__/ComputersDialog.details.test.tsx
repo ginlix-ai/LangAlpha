@@ -17,6 +17,7 @@ vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 
 vi.mock('../../utils/api', () => import('./computersDialogApi').then((m) => m.computersApi()));
 
+import { queryKeys } from '@/lib/queryKeys';
 import { recordRuntimeProgress } from '../../hooks/computerPreparation';
 import { toast } from '@/components/ui/use-toast';
 import { archiveComputer, getRuntimeDetails, previewRuntime, upgradeComputerRuntime, checkComputerRuntime, repairComputerRuntime, getComputerProviders, getComputers, getComputerStorage, renameComputer, setComputerRuntime } from '../../utils/api';
@@ -249,6 +250,10 @@ describe('ComputersDialog: details', () => {
     expect(repairComputerRuntime).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Second machine' }));
     expect(screen.getByRole('button', { name: 'View results' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: /^Python environment/ }));
+    await user.click(screen.getByRole('button', { name: 'View results' }));
+    await user.click(screen.getByRole('button', { name: 'Python environment' }));
+    expect(screen.getByRole('button', { name: 'View results' })).toHaveFocus();
     expect(checkComputerRuntime).toHaveBeenCalledTimes(1);
   });
 
@@ -271,7 +276,7 @@ describe('ComputersDialog: details', () => {
     vi.mocked(previewRuntime).mockResolvedValue({ estimated: true, reused: 1, system_python: true, download_bytes: 2100 });
     let reject!: (error: Error) => void;
     vi.mocked(upgradeComputerRuntime).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
-    open({ view: 'details', computerId: SECOND_ID });
+    const { queryClient } = open({ view: 'details', computerId: SECOND_ID });
     await user.click(await screen.findByRole('button', { name: /^Python environment/ }));
     await user.click(await screen.findByText('Paths and package sources'));
     expect(screen.getByText('/usr/bin/python3.12')).toBeVisible();
@@ -299,6 +304,11 @@ describe('ComputersDialog: details', () => {
     expect(await screen.findByText(/Couldn’t start the upgrade/)).toBeVisible();
     expect(screen.getByText(/2 packages to add · 1 duplicate/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Install and restart' })).toBeEnabled();
+    vi.mocked(upgradeComputerRuntime).mockResolvedValueOnce({ computer_id: SECOND_ID, status: 'running' });
+    mockGetComputers.mockRejectedValueOnce(new Error('offline'));
+    await user.click(screen.getByRole('button', { name: 'Install and restart' }));
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.computers.lists())?.status).toBe('error'));
+    expect(screen.getByText('Preparing packages…')).toBeVisible();
   });
 
   it.each(['running', 'stopped'])('allows runtime changes only while stopped (%s)', async (status) => {

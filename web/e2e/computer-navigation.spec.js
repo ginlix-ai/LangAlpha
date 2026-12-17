@@ -19,6 +19,8 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     });
     await page.setViewportSize({ width, height });
     await mockAPI(page, {
+      'GET /features': { features: [{ key: 'browser', enabled: true }] },
+      'GET /computers/c-1/ssh/runtime/browser': 'missing',
       'GET /workspaces': { workspaces: [workspace], total: 1 },
       'GET /workspaces/*': workspace,
       'GET /computers': { computers: [computer] },
@@ -32,6 +34,14 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await expect(dialog.getByRole('heading', { name: computer.name })).toBeVisible();
     await dialog.getByRole('button', { name: 'Check installation' }).click();
     await expect(dialog.getByText('Installation healthy')).toBeVisible();
+    await dialog.getByRole('button', { name: /^Python environment/ }).click();
+    const results = dialog.getByRole('button', { name: 'View results' });
+    await results.click();
+    await expect(dialog.getByText('Not installed')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Install browser' })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Python environment', exact: true }).click();
+    await expect(results).toBeFocused();
+    await dialog.getByRole('button', { name: computer.name }).click();
     await dialog.getByRole('button', { name: 'MCP servers' }).click();
     const add = dialog.getByRole('button', { name: 'Add connector' });
     await expect(add).toBeInViewport({ ratio: 1 });

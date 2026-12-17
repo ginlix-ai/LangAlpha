@@ -174,7 +174,8 @@ function ComputersPanel({
   // can be ahead of it (Claude Code's view polls its own rows), so the list is
   // read once more; still missing (removed here or elsewhere), there is no
   // rail to fall back to, so the panel goes.
-  const detailMissing = !!returnTo && detailId !== null && !detail && !isLoading && !isError;
+  const missingTarget = !!returnTo && detailId !== null && !detail;
+  const detailMissing = missingTarget && !isLoading && !isError;
   useEffect(() => {
     if (!detailMissing) return;
     let current = true;
@@ -419,7 +420,7 @@ function ComputersPanel({
 
   const content = (
     <>
-      {(isError && !data) || (workspace && binding.isError) ? (
+      {(isError && (!data || missingTarget)) || (workspace && binding.isError) ? (
         <div role="alert" className="flex items-center justify-center gap-3 py-6 text-sm">
           {t('computer.options.computerFailed')}
           <Button variant="outline" size="sm" onClick={() => {

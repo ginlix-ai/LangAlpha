@@ -25,7 +25,7 @@ export async function installSandboxPackages(workspaceId: string, packages: stri
 }
 
 export async function refreshWorkspace(workspaceId: string) {
-  const { data } = await api.post<{ status: string }>(`/api/v1/workspaces/${workspaceId}/refresh`);
+  const { data } = await api.post<{ status: string; refreshed_tools: boolean; skills_uploaded: boolean }>(`/api/v1/workspaces/${workspaceId}/refresh`);
   return data;
 }
 

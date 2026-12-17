@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useComputer } from './useComputers';
 import { queryKeys } from '@/lib/queryKeys';
-import type { SshRuntimeChoice } from '@/types/api';
+import type { ComputersResponse, SshRuntimeChoice } from '@/types/api';
 import { getRuntimeDetails, previewRuntime, checkComputerRuntime, repairComputerRuntime, setComputerRuntime, upgradeComputerRuntime } from '../utils/api';
 import { patchComputerStatusInCaches } from '../utils/warmWorkspace';
 
@@ -23,6 +23,7 @@ export function useCheckComputerRuntime(id: string) {
     queryFn: async () => {
       const result = await checkComputerRuntime(id);
       void client.invalidateQueries({ queryKey: queryKeys.computers.runtimeDetails(id) });
+      void client.invalidateQueries({ queryKey: queryKeys.computers.browserInstallation(id) });
       return result;
     },
   });
@@ -74,7 +75,16 @@ function useRuntimeRestart(id: string, action: 'upgrade' | 'repair') {
       ? upgradeComputerRuntime(id, options) : restart(id),
     onSuccess: result => {
       void client.resetQueries({ queryKey: queryKeys.computers.runtimeHealth(id) });
-      patchComputerStatusInCaches(client, id, result.status);
+      // A running upgrade is queued. Start polling even if the first list refresh fails.
+      if (action === 'upgrade' && result.status === 'running') {
+        client.setQueriesData<ComputersResponse>({ queryKey: queryKeys.computers.lists() }, data =>
+          data && { ...data, computers: data.computers.map(computer =>
+            computer.computer_id === id && computer.ssh
+              ? { ...computer, ssh: { ...computer.ssh, runtime_upgrade: 'preparing' as const } }
+              : computer) });
+      } else {
+        patchComputerStatusInCaches(client, id, result.status);
+      }
     },
     onSettled: async () => {
       await Promise.all([

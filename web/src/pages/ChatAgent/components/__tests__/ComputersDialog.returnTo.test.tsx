@@ -83,21 +83,25 @@ describe('ComputersDialog: opened directly', () => {
       packages: [], directory_breakdown: [], mcp_servers: [], skills: [],
     });
     vi.mocked(installSandboxPackages).mockResolvedValue({ success: true });
-    vi.mocked(refreshWorkspace).mockResolvedValue({ status: 'ok' });
+    vi.mocked(refreshWorkspace).mockResolvedValue({ status: 'ok', refreshed_tools: true, skills_uploaded: kind !== 'docker' });
     renderWithProviders(<StoreDriven />);
     act(() => openComputersPanel({
       view: 'details', computerId: SECOND_ID, returnTo: { workspaceId: 'ws-1', name: 'Research' },
     }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Computer settings' }));
     await user.click(await dialog.findByRole('button', { name: 'Python environment' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Install Python packages' }), 'requests>=2,<3 pandas');
+    await user.type(dialog.getByRole('textbox', { name: 'Install Python packages' }), 'requests>=2, <3,numpy pandas');
     await user.click(dialog.getByRole('button', { name: 'Install' }));
     expect(await dialog.findByText('Packages installed.')).toBeInTheDocument();
-    expect(installSandboxPackages).toHaveBeenCalledWith('ws-1', ['requests>=2,<3', 'pandas']);
+    expect(installSandboxPackages).toHaveBeenCalledWith('ws-1', ['requests>=2,<3', 'numpy', 'pandas']);
+    vi.mocked(installSandboxPackages).mockRejectedValueOnce(new Error('Invalid package: numpy+pandas'));
+    await user.type(dialog.getByRole('textbox', { name: 'Install Python packages' }), 'numpy+pandas');
+    await user.click(dialog.getByRole('button', { name: 'Install' }));
+    expect(await dialog.findByText('Invalid package: numpy+pandas')).toBeVisible();
     await user.click(dialog.getByRole('button', { name: 'Second machine' }));
     await user.click(dialog.getByRole('button', { name: 'MCP servers' }));
     await user.click(dialog.getByRole('button', { name: 'Refresh tools' }));
-    expect(await dialog.findByText('Tools and skills refreshed.')).toBeInTheDocument();
+    expect(await dialog.findByText(kind === 'docker' ? 'Tools refreshed. Skills were skipped.' : 'Tools and skills refreshed.')).toBeInTheDocument();
     expect(refreshWorkspace).toHaveBeenCalledWith('ws-1');
     await user.click(dialog.getByRole('button', { name: 'Second machine' }));
     await user.click(dialog.getByRole('button', { name: /^System details/ }));
@@ -160,6 +164,18 @@ describe('ComputersDialog: opened directly', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Computers' })).not.toBeInTheDocument());
     expect(screen.queryByTestId('computer-card')).not.toBeInTheDocument();
+  });
+
+  it('offers retry if refreshing a cached list without the requested computer fails', async () => {
+    const user = userEvent.setup();
+    mockGetComputers
+      .mockResolvedValueOnce({ computers: [], total: 0 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(LIVE_LIST);
+    renderWithProviders(<StoreDriven />);
+    act(() => openComputersPanel({ view: 'details', computerId: SECOND_ID, returnTo: 'claudeCode' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Second machine' })).toBeVisible();
   });
 
   it('re-reads a list that is behind the page before giving up on the machine', async () => {

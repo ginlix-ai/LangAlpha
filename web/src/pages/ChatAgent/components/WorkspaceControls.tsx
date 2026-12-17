@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { formatApiErrorDetail } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { queryKeys } from '@/lib/queryKeys';
@@ -29,7 +30,11 @@ export function RefreshTools({ id, workspaceId }: Target) {
       <Button size="sm" variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
         {t('computer.options.refreshTools')}
       </Button>
-      {refresh.isSuccess && <span role="status">{t('computer.options.refreshDone')}</span>}
+      {refresh.isSuccess && <span role="status">
+        {refresh.data.refreshed_tools
+          ? t(refresh.data.skills_uploaded ? 'computer.options.refreshDone' : 'computer.options.toolsOnly')
+          : t(refresh.data.skills_uploaded ? 'computer.options.skillsOnly' : 'computer.options.refreshSkipped')}
+      </span>}
       {refresh.isError && <span role="alert">{t('computer.options.refreshFailed')}</span>}
     </div>
   );
@@ -64,7 +69,8 @@ export function PackageManager({ id, workspaceId }: Target) {
   const stats = useStats({ id, workspaceId });
   const [input, setInput] = useState('');
   const [filter, setFilter] = useState('');
-  const names = input.split(/\s+/).filter(Boolean);
+  // Keep version ranges together, e.g. pandas>=2, <3,numpy.
+  const names = input.replace(/,\s*(?=[<>=!~])/g, ',').split(/\s+|,(?![<>=!~])/).filter(Boolean);
   const packages = stats.data?.packages.filter(pkg => pkg.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const install = useMutation({
     mutationFn: () => installSandboxPackages(workspaceId, names),
@@ -92,7 +98,7 @@ export function PackageManager({ id, workspaceId }: Target) {
       </form>
       {install.data?.success && <p role="status">{t('computer.options.installDone')}</p>}
       {(install.isError || install.data?.success === false) && (
-        <p className="break-all" role="alert">{install.data?.error || t('computer.options.installFailed')}</p>
+        <p className="break-all" role="alert">{install.data?.error || (install.isError && formatApiErrorDetail(install.error, t)) || t('computer.options.installFailed')}</p>
       )}
       {stats.isError && <Button variant="outline" size="sm" onClick={() => stats.refetch()}>
         {t('computer.options.loadFailed')} · {t('computer.page.retryBrowser')}

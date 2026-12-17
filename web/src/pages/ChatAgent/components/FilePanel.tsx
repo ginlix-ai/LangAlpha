@@ -823,6 +823,7 @@ function FilePanel({
 
   // The thread's Status is one tab, so picking it again brings that tab
   // forward. A panel with no thread (the gallery's) has no Status to show.
+  const openSettings = workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings);
   const openStatus = threadId ? () => { cancelPending(); tabs.openStatus(); } : null;
 
   // A right click on the new tab button picks what the tab opens on: the
@@ -1118,7 +1119,7 @@ function FilePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
-              onOpenSettings={workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings)}
+              onOpenSettings={openSettings ? () => { cancelPending(); openSettings(); } : null}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
               overlay={narrow}
