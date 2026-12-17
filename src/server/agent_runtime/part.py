@@ -7,7 +7,6 @@ loads, so loading the part imports none of it.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,18 +57,9 @@ def default_engine(config_data: Mapping[str, Any], *, autodetect: bool = True) -
     """The configured search engine, or with ``autodetect`` the first one with a
     key when it has none, so a key saved in a self-hosted server's setup step is
     the search that runs."""
-    from src.tools.web.manifest import CAPABILITY_SEARCH, providers_with_capability
+    from src.tools.web.search import resolve_engine
 
-    named = str(config_data.get("search_api") or "tavily")
-    if not autodetect:
-        return named
-    engines = providers_with_capability(CAPABILITY_SEARCH)
-    if named not in engines or os.environ.get(engines[named].env_key or ""):
-        return named
-    return next(
-        (name for name, spec in engines.items() if os.environ.get(spec.env_key or "")),
-        named,
-    )
+    return resolve_engine(str(config_data.get("search_api") or "tavily"), autodetect=autodetect)
 
 
 @dataclass(frozen=True)

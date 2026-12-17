@@ -7,8 +7,6 @@ Provides common validation functions for URLs, data formats, and other inputs.
 import asyncio
 import io
 import logging
-import re
-from datetime import datetime
 from typing import Optional
 
 import httpx
@@ -35,44 +33,6 @@ def _image_client(timeout: int) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=GuardedAsyncTransport(http2=True), timeout=float(timeout)
     )
-
-
-def validate_date_format(date_str: Optional[str]) -> Optional[str]:
-    """Validate a YYYY-MM-DD date string, returning it unchanged (None passes)."""
-    if date_str is None:
-        return None
-    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        raise ValueError(f"Date must be in YYYY-MM-DD format, got: {date_str}")
-    try:
-        datetime.strptime(date_str, '%Y-%m-%d')
-    except ValueError as e:
-        raise ValueError(f"Invalid date: {date_str}. {str(e)}")
-    return date_str
-
-
-_ISO_8601 = re.compile(
-    r"^\d{4}(-\d{2}(-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?)?)?$"
-)
-
-
-def validate_iso_8601(value: Optional[str]) -> Optional[str]:
-    """Validate an ISO 8601 date or datetime, returning it unchanged (None passes).
-
-    For an API that takes any ISO 8601 form, where ``validate_date_format``
-    would refuse a datetime or a year-month it accepts.
-    """
-    if value is None:
-        return None
-    if not _ISO_8601.match(value):
-        raise ValueError(
-            f"Date must be ISO 8601 (e.g. 2025-01-31 or 2025-01-31T00:00:00Z), got: {value}"
-        )
-    padded = {4: f"{value}-01-01", 7: f"{value}-01"}.get(len(value), value)
-    try:
-        datetime.fromisoformat(padded)
-    except ValueError as e:
-        raise ValueError(f"Invalid date: {value}. {str(e)}")
-    return value
 
 
 # OpenAI Vision API supported image formats

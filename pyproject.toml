@@ -109,7 +109,6 @@ dependencies = [
     "deepagents>=0.6.11,<0.8",
     "daytona>=0.210.0",
     "boto3>=1.42.28",
-    "tavily-python>=0.7.18",
     "PyJWT[crypto]>=2.13",
     "langalpha-market-protocol",
     "langalpha-chartkit",

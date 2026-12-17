@@ -1,9 +1,9 @@
 """Normalized data types for the web provider protocol.
 
-These are the non-negotiable half of the protocol: every provider adapter
-maps its raw payloads into these types so the fetch fallback chain, billing,
-provenance, and frontend cards never see provider-specific shapes. Request
-schemas stay provider-native — only responses and errors are normalized.
+Every provider adapter reads its request as one of these types and maps its
+raw payloads back into them, so the fetch fallback chain, billing,
+provenance, and frontend cards never see provider-specific shapes. What only
+one provider takes rides in the manifest level's ``native_params``.
 
 Data-only module: stdlib imports only.
 """
@@ -12,7 +12,7 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 
 class WebErrorType(str, Enum):
@@ -140,37 +140,115 @@ class WebToolError(Exception):
 class SearchResult:
     """One normalized search hit.
 
-    Search tools keep the existing dict convention at the tool boundary
-    (``content_and_artifact``); ``as_dict()`` serializes the model-facing
-    content dict only. Frontend cards are assembled by the tool builders —
-    that is where ``favicon`` is consumed, so it is deliberately absent
-    from ``as_dict()``.
+    ``as_dict()`` is the model-facing dict. The search service builds the
+    frontend card from the same result, which is where ``favicon`` is read,
+    so it is deliberately absent from ``as_dict()``.
     """
 
     title: str
     url: str
     content: str = ""
-    excerpts: tuple = ()
+    excerpts: Tuple[str, ...] = ()
     published_date: Optional[str] = None
     author: Optional[str] = None
     favicon: Optional[str] = None
     score: Optional[float] = None
     result_type: str = "page"
+    #: The publisher or site name, where the provider names one.
+    source: Optional[str] = None
+
+    @property
+    def text(self) -> str:
+        """The result's text: its content, else its excerpts joined."""
+        return self.content or "\n\n".join(self.excerpts)
 
     def as_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {
             "type": self.result_type,
             "title": self.title,
             "url": self.url,
-            "content": self.content or "\n\n".join(self.excerpts),
+            "content": self.text,
         }
         if self.published_date:
             d["date"] = self.published_date
+        if self.source:
+            d["source"] = self.source
         if self.author:
             d["author"] = self.author
         if self.score is not None:
             d["score"] = self.score
         return d
+
+
+#: The SearchRequest fields a provider may or may not honour. An adapter
+#: declares the ones it applies in its ``supports``.
+SEARCH_FILTERS = (
+    "topic",
+    "time_range",
+    "start_date",
+    "end_date",
+    "include_domains",
+    "exclude_domains",
+    "country",
+    "language",
+)
+
+
+@dataclass(frozen=True)
+class SearchRequest:
+    """The one search request every provider adapter reads.
+
+    The service validates and normalizes it before any adapter sees it:
+    dates are ``YYYY-MM-DD`` and a date bound has already cleared
+    ``time_range``; domains are bare hosts or host/path prefixes (no scheme,
+    no ``www.``); ``country`` is ISO 3166-1 alpha-2 upper case; ``language``
+    is ISO 639-1 lower case.
+    """
+
+    query: str
+    max_results: int = 10
+    topic: Literal["general", "news"] = "general"
+    time_range: Optional[Literal["h", "d", "w", "m", "y"]] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    include_domains: Tuple[str, ...] = ()
+    exclude_domains: Tuple[str, ...] = ()
+    country: Optional[str] = None
+    language: Optional[str] = None
+
+    def requested(self) -> Tuple[str, ...]:
+        """The filters this request sets, in ``SEARCH_FILTERS`` order."""
+        return tuple(
+            name for name in SEARCH_FILTERS
+            if (self.topic != "general" if name == "topic" else getattr(self, name))
+        )
+
+
+@dataclass(frozen=True)
+class SearchResponse:
+    """One provider's answer to a SearchRequest.
+
+    ``ignored`` names the requested filters the provider dropped for this
+    request's particular combination (Tavily's country on a news search); the
+    search service adds the ones the adapter never ``supports``, so the agent
+    is told rather than handed unfiltered results as filtered. ``extras`` are
+    non-page items the model reads (a knowledge graph, related questions, a
+    quote card); ``ui`` holds artifact-only fields (an answer box, the
+    provider's own usage report) the result cards read.
+    """
+
+    results: Tuple[SearchResult, ...]
+    provider: str
+    search_type: Optional[str] = None
+    ignored: Tuple[str, ...] = ()
+    extras: Tuple[Dict[str, Any], ...] = ()
+    ui: Mapping[str, Any] = field(default_factory=dict)
+    #: What the agent should know about how a filter was applied, when it was
+    #: applied only approximately.
+    notes: Tuple[str, ...] = ()
+    #: Whether the provider charged for this search; some don't bill one that
+    #: found nothing.
+    billed: bool = True
 
 
 @dataclass(frozen=True)
