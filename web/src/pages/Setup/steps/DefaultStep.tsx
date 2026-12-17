@@ -19,6 +19,7 @@ import type { OnboardingProgress } from '@/api/onboarding';
 import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell } from '@/lib/desktop';
 import { useAllModels } from '@/hooks/useAllModels';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useProviderCatalog } from '@/hooks/useProviderCatalog';
@@ -270,9 +271,13 @@ function DefaultForm({ flow, redirect, choices, saved, all }: {
     await setUp(sameAccount);
   };
 
-  // Every step checks the form is still up: leaving setup mid-way (Back,
-  // Exit) ends the run, and no later write or navigation lands for it.
-  const setUp = async (sameAccount: () => boolean) => {
+  // A catalog refetch can change the picks during the check or takeover.
+  // Start the save with the choices the form shows now.
+  const setUp = useStableHandler(async (sameAccount: () => boolean) => {
+    if (missingModel) {
+      setSubmission('idle');
+      return;
+    }
     const active = () => live.current && sameAccount();
     void WELCOME?.load();
     setSubmission('models');
@@ -319,7 +324,7 @@ function DefaultForm({ flow, redirect, choices, saved, all }: {
     setSubmission('done');
     await new Promise((resolve) => setTimeout(resolve, DURATION.reveal * 1000));
     if (active()) flow.toWelcome();
-  };
+  });
 
   // Show the choice in place while editing so taking setup back keeps
   // the picks. A save already in flight must stop and leave the form.

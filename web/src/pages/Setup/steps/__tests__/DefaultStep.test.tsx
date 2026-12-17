@@ -339,6 +339,42 @@ describe('DefaultStep', () => {
       h.refreshProgress.mockResolvedValue(progress('app'));
     });
 
+    it('saves only the current model choices when the catalog changes during the progress check', async () => {
+      let respond!: () => void;
+      h.refreshProgress.mockImplementationOnce(() => new Promise((resolve) => { respond = () => resolve(progress()); }));
+      const view = renderStep();
+      await userEvent.click(screen.getByRole('radio', { name: /GPT Astra/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+      for (const label of ['Background model', 'Web fetch model', 'Compaction model']) {
+        await userEvent.selectOptions(screen.getByLabelText(label), 'gpt-astra');
+      }
+      await userEvent.click(screen.getByRole('button', { name: '+ Add' }));
+      await userEvent.click(screen.getByRole('button', { name: 'GPT Astra' }));
+      await clickContinue();
+      h.codex = ['gpt-sol', 'gpt-luna'];
+      view.rerender(stepTree());
+      await act(async () => respond());
+      expect(saved()).toEqual({ preferred_model: 'gpt-sol', preferred_background_model: 'gpt-luna', background_follows: null });
+      expect(h.finish).toHaveBeenCalledOnce();
+    });
+
+    it('returns to the form if the last required model disappears during takeover', async () => {
+      let landed!: () => void;
+      h.claimHere.mockImplementationOnce(() => new Promise((resolve) => { landed = () => resolve(progress()); }));
+      const view = renderStep();
+      await clickContinue();
+      await takeOver();
+      h.codex = [];
+      view.rerender(stepTree());
+      await act(async () => landed());
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      expect(h.finish).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      h.codex = [...codex];
+      view.rerender(stepTree());
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    });
+
     it('keeps the draft through the refreshed owner and finishes with a single confirmation', async () => {
       const view = renderStep();
       await userEvent.click(screen.getByRole('radio', { name: /GPT Astra/ }));
