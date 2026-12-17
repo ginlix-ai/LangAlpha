@@ -15,14 +15,14 @@ import { FROM_SETUP, WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { afterSetupPathFor } from './afterSetup';
-import { SETUP_STEP_PATHS, followingSetupStep, previousSetupStep, stepRecord, type SetupStep } from './setupSteps';
+import { SETUP_STEP_PATHS, followingSetupStep, previousSetupStep, setupFinished, stepRecord, type SetupStep } from './setupSteps';
 import { useSetupFacts } from './useSetupFacts';
 
 export function useAnswerFlow(step: SetupStep) {
   const setup = useSetupFacts();
   const { rail } = setup;
   const navigate = useNavigate();
-  const { update, isUpdating } = useOnboardingProgress();
+  const { update, isUpdating, refreshProgress, claimSetup } = useOnboardingProgress();
   const [failed, setFailed] = useState(false);
   const afterSetup = afterSetupPathFor(useServerPacks());
 
@@ -32,19 +32,20 @@ export function useAnswerFlow(step: SetupStep) {
   // next step's mount, while the record stays unclaimed; a claim sent or made
   // holds only for the account it was for.
   const claimed = useRef<(() => boolean) | null>(null);
+  const owner = isDesktopShell() ? 'app' : 'browser';
   const unclaimed = !!setup.progress && setup.answers !== null && setup.progress.setup_on === null
-    && !setup.progress.setup_completed_at;
+    && !setupFinished(setup.progress);
   useEffect(() => {
     if (!unclaimed) return;
     const claim = () => {
       if (claimed.current?.()) return;
       claimed.current = authSessionCheck();
-      update({ setup_on: isDesktopShell() ? 'app' : 'browser' }).catch(() => { claimed.current = null; });
+      update({ setup_on: owner }).catch(() => { claimed.current = null; });
     };
     claim();
     window.addEventListener('focus', claim);
     return () => window.removeEventListener('focus', claim);
-  }, [unclaimed, update]);
+  }, [unclaimed, update, owner]);
 
   // A refusal leaves the user on the step, which says so (`finishFailed`).
   const finish = async (): Promise<boolean> => {
@@ -68,6 +69,8 @@ export function useAnswerFlow(step: SetupStep) {
   return {
     ...setup,
     first: rail[0] === step,
+    refreshProgress,
+    claimHere: () => claimSetup(owner),
     finish,
     finishing: isUpdating,
     finishFailed: failed,

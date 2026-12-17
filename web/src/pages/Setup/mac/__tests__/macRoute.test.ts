@@ -63,14 +63,19 @@ describe('afterThisMac', () => {
 });
 
 describe('leftItems', () => {
+  it('lists server setup without promising a subscription or a missing welcome flow', () => {
+    expect(leftItems(['server', 'default'], 'server', { models: 'langalpha_models', runsOn: 'cloud' }, { paired: false, hasWelcome: false }))
+      .toEqual(['server', 'default']);
+  });
+
   it('names the steps from the one setup resumes on, then the welcome and the first chat', () => {
-    expect(leftItems(['computer', 'model', 'default'], 'model', { models: 'claude_code', runsOn: 'own_computer' }, true))
+    expect(leftItems(['computer', 'model', 'default'], 'model', { models: 'claude_code', runsOn: 'own_computer' }, { paired: true, hasWelcome: true }))
       .toEqual(['tokenThisMac', 'default', 'invest', 'firstChat']);
-    expect(leftItems(['computer', 'model', 'default'], 'computer', { models: 'claude_code', runsOn: 'own_computer' }, false))
+    expect(leftItems(['computer', 'model', 'default'], 'computer', { models: 'claude_code', runsOn: 'own_computer' }, { paired: false, hasWelcome: true }))
       .toEqual(['computer', 'token', 'default', 'invest', 'firstChat']);
-    expect(leftItems(['model', 'default'], 'model', { models: 'subscription_or_key', runsOn: 'cloud' }, false))
+    expect(leftItems(['model', 'default'], 'model', { models: 'subscription_or_key', runsOn: 'cloud' }, { paired: false, hasWelcome: true }))
       .toEqual(['subscription', 'default', 'invest', 'firstChat']);
-    expect(leftItems(['default'], 'default', { models: 'langalpha_models', runsOn: 'cloud' }, true))
+    expect(leftItems(['default'], 'default', { models: 'langalpha_models', runsOn: 'cloud' }, { paired: true, hasWelcome: true }))
       .toEqual(['default', 'invest', 'firstChat']);
   });
 });

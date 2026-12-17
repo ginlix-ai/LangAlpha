@@ -4,6 +4,7 @@
  * and what the continue prompt says is left.
  */
 import type { OnboardingSetupOn, OnboardingThisMac } from '@/api/onboarding';
+import { setupHandoff } from '../answers/gate';
 import type { SetupAnswers, SetupStep } from '../answers/setupSteps';
 
 /**
@@ -64,7 +65,8 @@ export function afterThisMac(input: AfterThisMacInput): AfterThisMac {
   if (input.answers) {
     if (input.setupCompleted) return { kind: 'path', to: '/' };
     // Unclaimed setup is this app's: its own step claims it as it opens.
-    if (input.setupOn !== null && input.setupOn !== 'app') return { kind: 'path', to: '/setup/continue' };
+    const handoff = setupHandoff(input.setupOn, true);
+    if (handoff) return { kind: 'path', to: handoff };
     if (input.outcome === 'paired' && input.answers.runsOn === 'own_computer') return { kind: 'finishComputer' };
     if (input.answers.runsOn === 'own_computer' && !input.ownComputer) return { kind: 'path', to: '/setup/computer' };
     return { kind: 'path', to: '/setup' };
@@ -75,20 +77,21 @@ export function afterThisMac(input: AfterThisMacInput): AfterThisMac {
 }
 
 /** One line of what the continue prompt says is left. */
-export type LeftItem = 'computer' | 'tokenThisMac' | 'token' | 'subscription' | 'default' | 'invest' | 'firstChat';
+export type LeftItem = 'server' | 'computer' | 'tokenThisMac' | 'token' | 'subscription' | 'default' | 'invest' | 'firstChat';
 
 /**
  * What is left from the step setup resumes on: the steps on the rail from
- * there, in the words of the answers, then the welcome questions and the
- * first chat, which come after setup on every route.
+ * there, followed by the welcome flow where the server offers one.
  */
-export function leftItems(rail: readonly SetupStep[], next: SetupStep | 'done', answers: SetupAnswers, paired: boolean): LeftItem[] {
+export function leftItems(
+  rail: readonly SetupStep[], next: SetupStep | 'done', answers: SetupAnswers,
+  { paired, hasWelcome }: { paired: boolean; hasWelcome: boolean },
+): LeftItem[] {
   const from = next === 'done' ? rail.length : Math.max(0, rail.indexOf(next));
   const steps: LeftItem[] = rail.slice(from).map((step) => {
-    if (step === 'computer') return 'computer';
-    if (step === 'default') return 'default';
+    if (step !== 'model') return step;
     if (answers.models === 'claude_code') return paired && answers.runsOn === 'own_computer' ? 'tokenThisMac' : 'token';
     return 'subscription';
   });
-  return [...steps, 'invest', 'firstChat'];
+  return hasWelcome ? [...steps, 'invest', 'firstChat'] : steps;
 }

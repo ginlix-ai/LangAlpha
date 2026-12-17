@@ -12,15 +12,12 @@ import type { Computer } from '@/types/api';
 
 vi.mock('@/config/hostMode', () => ({ HOST_MODE: 'platform', isPlatformMode: true, APP_ENTRY_PATH: '/app' }));
 
-const state = vi.hoisted(() => ({ update: vi.fn(), facts: {} as Record<string, unknown>, refetch: [] as unknown[], userId: 'u1', updating: false }));
+const state = vi.hoisted(() => ({ update: vi.fn(), facts: {} as Record<string, unknown>, userId: 'u1', updating: false }));
 vi.mock('@/hooks/useOnboardingProgress', () => ({
   useOnboardingProgress: () => ({ progress: null, isLoading: false, isError: false, update: state.update, isUpdating: state.updating }),
 }));
 vi.mock('@/pages/Setup/answers/useSetupFacts', () => ({
-  useSetupFacts: (options: unknown) => {
-    state.refetch.push(options);
-    return state.facts;
-  },
+  useSetupFacts: () => state.facts,
 }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: { user_id: state.userId, email: 'nadia@example.com' }, isLoading: false }) }));
 
@@ -57,7 +54,6 @@ function open() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.refetch = [];
   state.userId = 'u1';
   state.updating = false;
   state.update.mockImplementation(async (patch: object) => patch);
@@ -75,7 +71,6 @@ describe('continuing on the Mac from a browser', () => {
     expect(opened).toHaveBeenCalledWith('https://langalpha.ai/download', '_blank', 'noopener,noreferrer');
     expect(state.update).toHaveBeenCalledWith({ setup_on: 'mac_pending' });
     expect(screen.getByRole('heading', { name: 'Finish setup in the LangAlpha app on your Mac' })).toBeInTheDocument();
-    expect(state.refetch[0]).toEqual({ refetchInterval: 3000 });
   });
 
   it('starts over for another account signing in here, which never went to get the app', async () => {
@@ -122,8 +117,23 @@ describe('continuing on the Mac from a browser', () => {
     expect(screen.getByTestId('mac-handoff-mac')).toHaveTextContent('Paired');
   });
 
-  it('follows setup to the first chat when the app finishes it', async () => {
-    state.facts = facts(record({ setup_on: 'app', setup_completed_at: '2026-11-15T10:05:00Z' }));
+  it('does not send a cloud setup back to a computer step it never had', () => {
+    state.facts = facts(record({ setup_on: 'app', runs_on: 'cloud' }), { answers: { runsOn: 'cloud' } });
+    open();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue here instead' })).toBeEnabled();
+  });
+
+  it('names just the app when there is no known Mac', () => {
+    state.facts = facts(record({ setup_on: 'app' }));
+    open();
+    expect(screen.getByRole('heading', { name: 'Setup is open in the LangAlpha app' })).toBeInTheDocument();
+    expect(screen.queryByText(/your Mac/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue here instead' })).toBeEnabled();
+  });
+
+  it.each([{ setup_completed_at: '2026-11-15T10:05:00Z' }, { setup_step: 'default' }])('follows completed setup %o to chat', async (completion) => {
+    state.facts = facts(record({ setup_on: 'app', ...completion }));
     open();
     expect(await screen.findByTestId('where')).toHaveTextContent('/chat');
   });
