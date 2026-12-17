@@ -76,12 +76,26 @@ async def status_event_stream(
     last_sandbox_state: str | None = None
     last_stage: str | None = None
 
-    async def reconcile() -> tuple[str | None, bool]:
+    async def reconcile(hint: dict | None = None) -> tuple[str | None, bool]:
         nonlocal last_status, last_read
         last_read = time.monotonic()
         status = await read_status()
         if status is None:
             return None, True
+        # A failed start normally leaves a stopped row. Its reason lives in
+        # the hint, but a retry may have claimed the row since publication.
+        if (
+            hint and hint.get("status") == "error"
+            and status in {"stopped", "creating", "error"}
+            and (not subscription_key or subscription_key() == subscribed_key)
+        ):
+            failure = hint.get("error")
+            if isinstance(failure, str) and failure:
+                recorded = hint.get("start_failure")
+                return frame(
+                    "error", error=failure,
+                    start_failure=recorded if isinstance(recorded, dict) else None,
+                ), True
         if status == last_status:
             return None, False
         last_status = status
@@ -153,23 +167,11 @@ async def status_event_stream(
                     ):
                         last_stage = stage
                         yield frame(event_status, stage=stage)
-                    # A failed background start reverts to stopped, so DB confirmation hides failure.
-                    # Only its error-bearing publish carries the reason and can end the wait.
-                    failure = payload.get("error")
-                    if hinted == "error" and isinstance(failure, str) and failure:
-                        # The row's start_failure as the start recorded it, so
-                        # a client patches its copy without a refetch.
-                        recorded = payload.get("start_failure")
-                        if isinstance(recorded, dict):
-                            yield frame("error", error=failure, start_failure=recorded)
-                        else:
-                            yield frame("error", error=failure)
-                        return
                     # Confirm hints in DB: they may precede commit, be spurious, or name a sibling;
                     # trusting a terminal hint would close the stream incorrectly.
                     if not hinted:
                         continue
-                    event, close = await reconcile()
+                    event, close = await reconcile(payload)
                     if event:
                         yield event
                     if close:

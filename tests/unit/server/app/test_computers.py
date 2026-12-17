@@ -1606,30 +1606,32 @@ async def _collect_sse_events(client, url, *, want_events: int, timeout: float =
 
 
 @pytest.mark.asyncio
-async def test_computer_events_streams_the_transition(client, sample_computer_dict):
+@pytest.mark.parametrize("late_error", [False, True])
+async def test_computer_events_streams_the_transition(client, sample_computer_dict, late_error):
     """The frozen frame: {computer_id, status}. The subject is the machine, so a
     client watching one no longer has to pick a project to watch it through."""
     from contextlib import asynccontextmanager
 
     starting = sample_computer_dict(computer_id=COMPUTER_ID, status="starting")
     running = {**starting, "status": "running"}
-    rows = iter([starting, starting, running])
+    current = starting
     subscribed: list[str] = []
 
     async def fake_get(computer_id):
-        return next(rows, running)
+        return current
 
     @asynccontextmanager
     async def fake_subscribe(computer_id):
         subscribed.append(computer_id)
-        sent = False
 
         async def wait(timeout):
-            nonlocal sent
-            if not sent:
-                sent = True
-                return ("message", {"computer_id": computer_id, "status": "running"})
-            return ("timeout", None)
+            nonlocal current, late_error
+            if late_error:
+                # The retry has claimed the row before the old error arrives.
+                late_error = False
+                return ("message", {"computer_id": computer_id, "status": "error", "error": "previous start"})
+            current = running
+            return ("message", {"computer_id": computer_id, "status": "running"})
 
         yield wait
 
@@ -1658,10 +1660,8 @@ async def test_computer_events_streams_the_transition(client, sample_computer_di
 async def test_computer_events_forwards_a_failed_start_with_its_reason(
     client, sample_computer_dict
 ):
-    """The one hint the stream does not confirm against the row. A failed start
-    hands its claim back, so the row reads 'stopped' again and a confirm finds
-    nothing to report; the reason riding on the publish is both what marks the
-    message as a failure report and the only place that reason exists."""
+    """A failed start hands its claim back. Even with the row stopped again,
+    the stream must carry the reason from the failure notification."""
     from contextlib import asynccontextmanager
 
     stopped = sample_computer_dict(computer_id=COMPUTER_ID, status="stopped")
@@ -3683,6 +3683,19 @@ async def test_a_failed_lazy_start_publishes_the_reason(
         "error",
         extra={"error": "Sandbox is not reachable: please retry in a moment"},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["starting", "running"])
+async def test_a_late_failure_does_not_report_against_a_new_start(status):
+    from src.server.services import computer_start
+
+    with (
+        patch.object(computer_start, "get_computer", AsyncMock(return_value={"status": status})),
+        patch.object(computer_start, "publish_computer_status_change", AsyncMock()) as publish,
+    ):
+        await computer_start._report_start_failure(COMPUTER_ID, RuntimeError("previous start"))
+    publish.assert_not_awaited()
 
 
 @pytest.mark.asyncio

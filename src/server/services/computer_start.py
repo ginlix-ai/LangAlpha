@@ -19,15 +19,15 @@ logger = logging.getLogger(__name__)
 async def _report_start_failure(computer_id: str, exc: Exception) -> None:
     """A background start behind 202 must publish failure or subscribers wait until timeout.
 
-    The start hands its claim back before it raises, with its failure in the
-    same write, so the row read here is settled and the frame carries the
-    failure it records. A start that never claimed the row recorded nothing,
-    and whatever the row holds is all there is to say.
+    A failed start hands its claim back before raising. Another worker can
+    already be starting the computer again by the time we read the row.
     """
     recorded = None
     try:
         row = await get_computer(computer_id)
-        failure = start_failure_from_row(row) if row is not None else None
+        if row is None or row["status"] in {"starting", "running", "deleted"}:
+            return
+        failure = start_failure_from_row(row)
         if failure is not None:
             recorded = failure.model_dump(mode="json")
     except Exception:
