@@ -4,6 +4,8 @@ import asyncio
 import logging
 from typing import Any, Callable
 
+from psycopg import sql
+
 from src.server.database.computer import get_computer
 from src.server.models.computer import CLAIMABLE_FOR_START
 from src.server.ports.workspace_status_pubsub import publish_computer_status_change
@@ -37,11 +39,16 @@ async def _report_start_failure(computer_id: str, exc: Exception) -> None:
 
 
 async def _run_computer_start(
-    manager: Any, computer_id: str, on_start_claimed: Callable[[], None] | None = None
+    manager: Any, computer_id: str, on_start_claimed: Callable[[], None] | None = None,
+    claim_guard: sql.Composable | None = None,
 ) -> None:
     """Do not report shutdown cancellation as failure; the start already reverts its claim."""
     try:
-        if on_start_claimed is None:
+        if claim_guard is not None:
+            await manager.start_computer(
+                computer_id, on_start_claimed=on_start_claimed, claim_guard=claim_guard
+            )
+        elif on_start_claimed is None:
             await manager.start_computer(computer_id)
         else:
             await manager.start_computer(computer_id, on_start_claimed=on_start_claimed)
@@ -59,10 +66,19 @@ def schedule(
     )
 
 
-async def schedule_claimed(manager: Any, computer_id: str) -> str:
+async def schedule_claimed(
+    manager: Any, computer_id: str, *, claim_guard: sql.Composable | None = None
+) -> str:
     """Acknowledge only after the background owner has persisted its start claim."""
     claimed = asyncio.Event()
-    task = schedule(manager, computer_id, claimed.set)
+    if claim_guard is None:
+        task = schedule(manager, computer_id, claimed.set)
+    else:
+        # A conditional no-op must not satisfy an ordinary start request.
+        task = schedule_start(
+            f"upgrade-start:{computer_id}",
+            lambda: _run_computer_start(manager, computer_id, claimed.set, claim_guard),
+        )
     waiter = asyncio.create_task(claimed.wait())
     try:
         while True:

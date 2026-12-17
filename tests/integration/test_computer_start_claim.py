@@ -7,7 +7,7 @@ they match on the claim. These run the single statements on Postgres: the old
 start is refused and the row stays the new start's.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
@@ -396,7 +396,16 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
         manager.upgrade_ssh_runtime.assert_awaited_once()
 
     assert not await jobs.advance(cid, original, "failed")
-    assert jobs.pending(await get_computer(cid))["phase"] == "switching"
+    switching = jobs.pending(await get_computer(cid))
+    assert switching["phase"] == "switching"
+    assert await update_computer_status(cid, "stopping")
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+    ):
+        await worker.resume(cid)
+        manager.upgrade_ssh_runtime.assert_awaited_once()
+        assert jobs.pending(await get_computer(cid)) == switching
     assert await update_computer_status(cid, "stopped")
     assert not await update_ssh_runtime(cid, user_id=user, expected=previous, choice={"runtime_profile": "full"})
     # Drain after the selection is saved, before the start is claimed.
@@ -422,17 +431,18 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
         patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start,
     ):
         await worker.resume(cid)
-        start.assert_awaited_once_with(manager, cid)
-        assert await update_computer_status(cid, "running")
+        start.assert_awaited_once_with(manager, cid, claim_guard=ANY)
+        claim = await try_claim_computer_for_start(cid, guard=start.await_args.kwargs["claim_guard"])
+        assert claim
+        assert await update_computer_status(cid, "running", start_claim=claim["start_claim_id"])
         assert await update_computer_status(cid, "stopped")
         await worker.resume(cid)
         assert "runtime_upgrade" not in (await get_computer(cid))["config"]
     assert cid not in await jobs.outstanding()
 
 
-@pytest.mark.parametrize("failure", ["policy", "before_claim", "after_claim", "cancelled"])
+@pytest.mark.parametrize("failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race"])
 async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
-    import asyncio
     from contextlib import nullcontext
 
     from fastapi import HTTPException
@@ -456,15 +466,24 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     manager._machine_has_active_tasks = AsyncMock(return_value=False)
     manager._forget_machine_handles = AsyncMock()
 
-    async def unavailable():
+    async def unavailable(*args, **kwargs):
         raise worker.SSHConnectError("timeout", "offline")
+
+    async def lose_race(key, *, on_start_claimed, claim_guard):
+        # A competing start already failed after our read, restoring Minimal.
+        claim = await try_claim_computer_for_start(key)
+        assert await update_computer_status(
+            key, "stopped", start_claim=claim["start_claim_id"],
+            start_failure={"code": "auth_failed", "message": "denied"},
+        )
+        assert await try_claim_computer_for_start(key, guard=claim_guard) is None
+
+    manager.start_computer = AsyncMock(side_effect=lose_race if failure == "lost_race" else unavailable)
 
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
         patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
         patch.object(worker.account, "refuse_machine_use", AsyncMock()) as policy,
-        patch("src.server.services.computer_start.schedule",
-              side_effect=lambda *args: asyncio.create_task(unavailable())),
     ):
         if failure == "before_claim":
             for attempt in range(1, 3):
@@ -476,6 +495,10 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 await worker.resume(cid)
             if failure == "policy":
                 policy.side_effect = HTTPException(403)
+            elif failure == "lost_race":
+                await worker.resume(cid)
+                manager.start_computer.assert_awaited_once()
+                assert (await get_computer(cid))["status"] == "stopped"
             else:
                 claim = await try_claim_computer_for_start(cid)
                 assert await update_computer_status(
@@ -491,7 +514,7 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
             assert jobs.pending(row)["retries"] == 1
             with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start:
                 await worker.resume(cid)
-                start.assert_awaited_once_with(manager, cid)
+                start.assert_awaited_once_with(manager, cid, claim_guard=ANY)
                 assert (await get_computer(cid))["provider_config"]["runtime_options"] == ["documents"]
         else:
             assert row["config"]["runtime_upgrade"]["phase"] == "failed"

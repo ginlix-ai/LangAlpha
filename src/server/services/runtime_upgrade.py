@@ -57,7 +57,9 @@ async def resume(cid: str) -> None:
             # pre-claim failure against that phase, including on the first pass.
             nonlocal job
             job = dict(job, phase="restarting")
-            await computer_start.schedule_claimed(manager, cid)
+            await computer_start.schedule_claimed(
+                manager, cid, claim_guard=jobs.restart_guard(job)
+            )
 
         try:
             with computer_cause("repair"):
@@ -99,6 +101,9 @@ async def resume(cid: str) -> None:
                     row["status"] != "running" and job["phase"] != "switching"
                 ) or jobs.source(row) != job["source"]:
                     await jobs.advance(cid, job, "failed")
+                    return
+                if job["phase"] == "switching" and row["status"] == "stopping":
+                    # The stop owner or its reaper must settle the row first.
                     return
                 if job["phase"] == "preparing":
                     await account.refuse_machine_use("ssh", str(row["user_id"]))

@@ -4,6 +4,7 @@ import hashlib
 import json
 from uuid import uuid4
 
+from psycopg import sql
 from psycopg.types.json import Json
 
 from .computer import FENCE_NOT_DELETED, _computer_cursor
@@ -17,6 +18,14 @@ def source(row: dict) -> str:
 def pending(row: dict) -> dict | None:
     job = (row.get("config") or {}).get("runtime_upgrade")
     return job if job and job["phase"] != "failed" else None
+
+
+def restart_guard(job: dict) -> sql.Composable:
+    """A competing start may have already settled or reverted this switch."""
+    return sql.SQL(
+        "c.status = 'stopped' AND c.config ? 'ssh_runtime_before_upgrade' "
+        "AND c.config->'runtime_upgrade' = {}::jsonb"
+    ).format(sql.Literal(Json(job)))
 
 
 async def enqueue(row: dict, options: tuple) -> bool:
