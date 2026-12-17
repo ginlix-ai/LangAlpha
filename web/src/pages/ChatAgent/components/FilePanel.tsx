@@ -26,7 +26,7 @@ import FileHeaderActions from './FileHeaderActions';
 import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice';
 import './FilePanel.css';
 
-const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'sideChat', ...__PACK_COPY_CHAT__]));
+const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'mcp', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 const SaveToDrive = React.lazy(withCopy(() => import('@/pages/Drive/SaveToDrive'), ['drive']));
 

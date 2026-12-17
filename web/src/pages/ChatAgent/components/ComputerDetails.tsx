@@ -59,8 +59,8 @@ import {
 } from './computerParts';
 import { railOrdinal } from './computerRailState';
 
-const McpTab = lazy(withCopy(async () => ({ default: (await import('./mcp/McpTab')).McpTab }), ['mcp', 'plugins']));
-const SkillsTab = lazy(withCopy(async () => ({ default: (await import('./SkillsTab')).SkillsTab }), ['plugins']));
+const McpTab = lazy(withCopy(async () => ({ default: (await import('./mcp/McpTab')).McpTab }), ['mcp', 'plugins', 'vault']));
+const SkillsTab = lazy(withCopy(async () => ({ default: (await import('./SkillsTab')).SkillsTab }), ['mcp', 'plugins']));
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
