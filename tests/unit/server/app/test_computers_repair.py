@@ -65,6 +65,7 @@ def manager(mock_computer_manager, row):
     mock_computer_manager.reinstall_computer = AsyncMock(return_value=row)
     mock_computer_manager.reconnect_computer = AsyncMock()
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=row)),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
         patch(
             "src.server.app.computers._computer_manager",
@@ -223,7 +224,7 @@ async def test_a_reconnect_keeping_its_tunnel_releases_nothing(client, manager, 
 async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
     """The client re-reads the list on the error frame, and the frame carries
     the failure too, for a client that patches its copy."""
-    from src.server.app import computers
+    from src.server.services import computer_start
 
     events = []
     stored = {
@@ -240,10 +241,10 @@ async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
         events.append(("publish", status, extra))
 
     with (
-        patch.object(computers, "get_computer", AsyncMock(return_value=settled)),
-        patch.object(computers, "publish_computer_status_change", publish),
+        patch.object(computer_start, "get_computer", AsyncMock(return_value=settled)),
+        patch.object(computer_start, "publish_computer_status_change", publish),
     ):
-        await computers._report_start_failure(COMPUTER_ID, RuntimeError("boom"))
+        await computer_start._report_start_failure(COMPUTER_ID, RuntimeError("boom"))
 
     [(kind, status, extra)] = events
     assert (kind, status) == ("publish", "error")

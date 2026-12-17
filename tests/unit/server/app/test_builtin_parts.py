@@ -102,6 +102,7 @@ async def test_the_servers_own_services_start_in_order_and_stop_in_reverse(monke
     await lifespan._enter_services(builtin.server_parts(), services)
     started = [line.removeprefix("start ") for line in made.log]
     assert len(started) == _count_services()
+    assert "RuntimeUpgradeScanner" in started
     # The stream sweep and the wake listener first, so every service started
     # after the listener has stopped before it does.
     assert started[:2] == ["StreamRetentionSweeper", "ThreadWakeListener"]

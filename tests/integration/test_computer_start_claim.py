@@ -358,7 +358,7 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     from contextlib import nullcontext
     from uuid import uuid4
 
-    from src.server.app import runtime_upgrade as worker
+    from src.server.services import runtime_upgrade as worker
     from src.server.services.computer_manager._lifecycle import SessionLifecycleMixin
 
     workspace = await create_workspace_on_computer(user, "Busy workspace", cid)
@@ -381,7 +381,7 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     manager.upgrade_ssh_runtime = AsyncMock()
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
-        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
     ):
         await worker.resume(cid)
         assert jobs.pending(await get_computer(cid))["phase"] == "waiting"
@@ -418,11 +418,11 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     assert switched["config"]["ssh_runtime_before_upgrade"] == previous
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
-        patch("src.server.app.computers._computer_manager", return_value=manager),
-        patch("src.server.app.computers._schedule_claimed_start", AsyncMock(return_value="starting")) as start,
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+        patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start,
     ):
         await worker.resume(cid)
-        start.assert_awaited_once_with(cid, for_worker=True)
+        start.assert_awaited_once_with(manager, cid)
         assert await update_computer_status(cid, "running")
         assert await update_computer_status(cid, "stopped")
         await worker.resume(cid)
@@ -437,7 +437,7 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
 
     from fastapi import HTTPException
 
-    from src.server.app import runtime_upgrade as worker
+    from src.server.services import runtime_upgrade as worker
     from src.server.database import runtime_upgrade as jobs
     from src.server.services.computer_manager._repair import ComputerRepairMixin
 
@@ -461,9 +461,9 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
 
     with (
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
-        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
         patch.object(worker.account, "refuse_machine_use", AsyncMock()) as policy,
-        patch("src.server.app.computers.schedule_computer_start",
+        patch("src.server.services.computer_start.schedule",
               side_effect=lambda *args: asyncio.create_task(unavailable())),
     ):
         if failure == "before_claim":
@@ -472,7 +472,7 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 pending = jobs.pending(await get_computer(cid))
                 assert pending["phase"] == "restarting" and pending["retries"] == attempt
         else:
-            with patch("src.server.app.computers._schedule_claimed_start", AsyncMock(return_value="starting")):
+            with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")):
                 await worker.resume(cid)
             if failure == "policy":
                 policy.side_effect = HTTPException(403)
@@ -489,9 +489,9 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
         if failure == "after_claim":
             assert jobs.pending(row)["phase"] == "switching"
             assert jobs.pending(row)["retries"] == 1
-            with patch("src.server.app.computers._schedule_claimed_start", AsyncMock(return_value="starting")) as start:
+            with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start:
                 await worker.resume(cid)
-                start.assert_awaited_once_with(cid, for_worker=True)
+                start.assert_awaited_once_with(manager, cid)
                 assert (await get_computer(cid))["provider_config"]["runtime_options"] == ["documents"]
         else:
             assert row["config"]["runtime_upgrade"]["phase"] == "failed"

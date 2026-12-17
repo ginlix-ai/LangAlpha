@@ -6,13 +6,13 @@ import time
 
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError, UNANSWERED_CODES
 from harness.core.sandbox.runtime import SandboxTransientError
-from src.server.services import account
-
 from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.database import runtime_upgrade as jobs
 from src.server.database.computer import get_computer
 from src.server.database.session_lock import try_own_session_lock
+from src.server.services import account, computer_start
 from src.server.services.background_starts import schedule_start
+from src.server.services.sweep_loop import JitteredSweeper
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.runs.restart_drain import draining
 from src.server.services.ssh_computer_repair import RepairWaitingForWork
@@ -29,18 +29,19 @@ def schedule(cid: str) -> None:
     schedule_start(f"runtime-upgrade:{cid}", lambda: resume(cid))
 
 
-async def scan() -> None:
-    while not draining():
-        try:
-            for cid in await jobs.outstanding():
-                schedule(cid)
-        except Exception:
-            logger.exception("Could not resume SSH upgrades")
-        await asyncio.sleep(10)
+class RuntimeUpgradeScanner(JitteredSweeper):
+    name = "ssh-runtime-upgrades"
+    interval = 10
+
+    async def sweep_once(self) -> None:
+        if draining():
+            return
+        for cid in await jobs.outstanding():
+            schedule(cid)
 
 
 async def resume(cid: str) -> None:
-    from .computers import _computer_manager, _schedule_claimed_start
+    from src.server.services.computer_manager import ComputerManager
 
     async with _slots, try_own_session_lock(f"runtime-upgrade:{cid}") as owner:
         if not owner or draining():
@@ -48,7 +49,7 @@ async def resume(cid: str) -> None:
         row = await get_computer(cid)
         if not row or not (job := jobs.pending(row)):
             return
-        manager = _computer_manager()
+        manager = ComputerManager.get_instance()
         options = tuple(job["options"])
 
         async def start():
@@ -56,7 +57,7 @@ async def resume(cid: str) -> None:
             # pre-claim failure against that phase, including on the first pass.
             nonlocal job
             job = dict(job, phase="restarting")
-            await _schedule_claimed_start(cid, for_worker=True)
+            await computer_start.schedule_claimed(manager, cid)
 
         try:
             with computer_cause("repair"):

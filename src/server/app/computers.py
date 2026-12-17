@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -98,6 +98,7 @@ from src.server.services.computer_disk import (
     disk_from_row,
     storage_breakdown,
 )
+from src.server.services import computer_start
 from src.server.services.computer_start_failure import start_failure_from_row
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
@@ -137,7 +138,6 @@ from src.server.services.workspace_move import (
     move_from_row,
 )
 from src.server.ports.workspace_status_pubsub import (
-    publish_computer_status_change,
     subscribe_to_computer_status,
 )
 from src.server.dependencies import cli_approval
@@ -433,83 +433,18 @@ def _refuse_own_machine(computer: Dict[str, Any], done: str) -> None:
         )
 
 
-async def _report_start_failure(computer_id: str, exc: Exception) -> None:
-    """A background start behind 202 must publish failure or subscribers wait until timeout.
-
-    The start hands its claim back before it raises, with its failure in the
-    same write, so the row read here is settled and the frame carries the
-    failure it records. A start that never claimed the row recorded nothing,
-    and whatever the row holds is all there is to say.
-    """
-    recorded = None
-    try:
-        row = await get_computer(computer_id)
-        failure = start_failure_from_row(row) if row is not None else None
-        if failure is not None:
-            recorded = failure.model_dump(mode="json")
-    except Exception:
-        logger.exception(
-            "Could not read computer %s after a failed start", computer_id
-        )
-    extra: Dict[str, Any] = {"error": sandbox_failure_http(exc).detail}
-    if recorded is not None:
-        extra["start_failure"] = recorded
-    await publish_computer_status_change(computer_id, "error", extra=extra)
+def schedule_computer_start(computer_id: str) -> asyncio.Task:
+    return computer_start.schedule(_computer_manager(), computer_id)
 
 
-async def _run_computer_start(
-    manager: Any, computer_id: str, on_start_claimed: Callable[[], None] | None = None
-) -> None:
-    """Do not report shutdown cancellation as failure; the start already reverts its claim."""
-    try:
-        if on_start_claimed is None:
-            await manager.start_computer(computer_id)
-        else:
-            await manager.start_computer(computer_id, on_start_claimed=on_start_claimed)
-    except Exception as exc:
-        await _report_start_failure(computer_id, exc)
-        raise
-
-
-def schedule_computer_start(
-    computer_id: str, on_start_claimed: Callable[[], None] | None = None
-) -> asyncio.Task:
+async def _schedule_claimed_start(computer_id: str) -> str:
     manager = _computer_manager()
-    return schedule_start(
-        f"computer:{computer_id}",
-        lambda: _run_computer_start(manager, computer_id, on_start_claimed),
-    )
-
-
-async def _schedule_claimed_start(computer_id: str, *, for_worker: bool = False) -> str:
-    """Acknowledge only after the background owner has persisted its start claim."""
-    claimed = asyncio.Event()
-    task = schedule_computer_start(computer_id, claimed.set)
-    waiter = asyncio.create_task(claimed.wait())
     try:
-        while True:
-            # A deduplicated task owns another request's callback. The durable
-            # row lets every waiter observe its claim, including other workers.
-            done, _ = await asyncio.wait(
-                (task, waiter), timeout=0.1, return_when=asyncio.FIRST_COMPLETED
-            )
-            if task in done:
-                try:
-                    await task
-                except HTTPException:
-                    raise
-                except Exception as exc:
-                    if for_worker:
-                        raise
-                    raise sandbox_failure_http(exc) from None
-            computer = await get_computer(computer_id)
-            if computer is None:
-                raise ValueError(f"Computer {computer_id} not found")
-            if done or computer["status"] not in CLAIMABLE_FOR_START:
-                return computer["status"]
-    finally:
-        waiter.cancel()
-        await asyncio.gather(waiter, return_exceptions=True)
+        return await computer_start.schedule_claimed(manager, computer_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise sandbox_failure_http(exc) from None
 
 
 @router.post("", response_model=ComputerResponse, status_code=201)
@@ -869,7 +804,7 @@ async def upgrade_ssh_runtime(computer_id: str, principal: ComputerWritePrincipa
         if not info or info.runtime_profile != "minimal":
             raise HTTPException(status_code=409, detail="Minimal runtime required.")
         from src.server.database import runtime_upgrade as jobs
-        from .runtime_upgrade import schedule
+        from src.server.services.runtime_upgrade import schedule
 
         options = request.selection if request else ()
         if options and not set(info.runtime_options) < set(options):

@@ -1979,6 +1979,7 @@ async def test_lazy_start_returns_202_and_schedules(
         on_start_claimed()
     mock_computer_manager.start_computer.side_effect = start
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=stopped)),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
         patch(
             "src.server.app.computers._computer_manager",
@@ -2008,7 +2009,7 @@ async def test_deduplicated_lazy_waiters_acknowledge_before_provisioning_finishe
     release_provision = asyncio.Event()
     scheduled_twice = asyncio.Event()
     schedules = 0
-    schedule = computers.schedule_computer_start
+    schedule = computers.computer_start.schedule
 
     def tracked_schedule(*args, **kwargs):
         nonlocal schedules
@@ -2026,9 +2027,10 @@ async def test_deduplicated_lazy_waiters_acknowledge_before_provisioning_finishe
 
     mock_computer_manager.start_computer.side_effect = start
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=row)),
         patch.object(computers, "get_computer", AsyncMock(return_value=row)),
         patch.object(computers, "_computer_manager", return_value=mock_computer_manager),
-        patch.object(computers, "schedule_computer_start", tracked_schedule),
+        patch.object(computers.computer_start, "schedule", tracked_schedule),
     ):
         requests = []
         try:
@@ -3056,6 +3058,7 @@ async def test_enabling_always_on_on_a_stopped_computer_starts_it(
         on_start_claimed()
     mock_computer_manager.start_computer.side_effect = start
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=stopped)),
         patch(
             "src.server.app.computers.get_computer",
             AsyncMock(return_value=stopped),
@@ -3659,6 +3662,7 @@ async def test_a_failed_lazy_start_publishes_the_reason(
     publish = AsyncMock()
 
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=stopped)),
         patch(
             "src.server.app.computers.get_computer",
             AsyncMock(side_effect=[stopped, stopped]),
@@ -3667,7 +3671,7 @@ async def test_a_failed_lazy_start_publishes_the_reason(
             "src.server.app.computers._computer_manager",
             return_value=mock_computer_manager,
         ),
-        patch("src.server.app.computers.publish_computer_status_change", publish),
+        patch("src.server.services.computer_start.publish_computer_status_change", publish),
     ):
         resp = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
         assert resp.status_code == 503
@@ -3703,7 +3707,7 @@ async def test_a_drained_start_publishes_nothing(mock_computer_manager):
         patch.object(
             computers, "_computer_manager", return_value=mock_computer_manager
         ),
-        patch.object(computers, "publish_computer_status_change", publish),
+        patch.object(computers.computer_start, "publish_computer_status_change", publish),
     ):
         computers.schedule_computer_start(COMPUTER_ID)
         await started.wait()
@@ -3790,7 +3794,7 @@ async def test_lazy_start_preserves_capacity_denial(client, sample_computer_dict
     with (
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=stopped)),
         patch("src.server.app.computers._computer_manager", return_value=mock_computer_manager),
-        patch("src.server.app.computers.publish_computer_status_change", AsyncMock()),
+        patch("src.server.services.computer_start.publish_computer_status_change", AsyncMock()),
     ):
         response = await client.post(f"/api/v1/computers/{COMPUTER_ID}/start?lazy=true")
         await _drain_start_tasks()
@@ -4134,7 +4138,7 @@ async def test_restart_linux_runtime(client, computer, busy, action):
     manager.retire_computer_session_if_present = AsyncMock()
     with (
         patch("src.server.database.runtime_upgrade.enqueue", AsyncMock(return_value=True)) as enqueue,
-        patch("src.server.app.runtime_upgrade.schedule") as schedule,
+        patch("src.server.services.runtime_upgrade.schedule") as schedule,
         patch("src.server.services.ssh_computer_info.profiles_available", return_value=True),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
         patch("src.server.app.computers._computer_manager", return_value=manager),
@@ -4191,9 +4195,25 @@ async def test_upgrade_preserves_start_failure_when_rollback_fails(computer):
 
 
 @pytest.mark.asyncio
+async def test_runtime_scanner_resumes_pending_upgrades_unless_draining():
+    from src.server.services import runtime_upgrade as worker
+
+    with (
+        patch.object(worker.jobs, "outstanding", AsyncMock(return_value=[COMPUTER_ID])) as outstanding,
+        patch.object(worker, "schedule") as schedule,
+        patch.object(worker, "draining", side_effect=[True, False]),
+    ):
+        scanner = worker.RuntimeUpgradeScanner()
+        await scanner.sweep_once()
+        outstanding.assert_not_awaited()
+        await scanner.sweep_once()
+        schedule.assert_called_once_with(COMPUTER_ID)
+
+
+@pytest.mark.asyncio
 async def test_online_upgrade_resumes_when_idle_and_rechecks_the_latest_intent():
     from contextlib import nullcontext
-    from src.server.app import runtime_upgrade as worker
+    from src.server.services import runtime_upgrade as worker
 
     row = {"computer_id": COMPUTER_ID, "user_id": USER, "status": "running", "provider_config": {}}
     job = dict(id="ticket", source=worker.jobs.source(row), phase="preparing", options=["images"])
@@ -4209,7 +4229,7 @@ async def test_online_upgrade_resumes_when_idle_and_rechecks_the_latest_intent()
         patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
         patch.object(worker, "get_computer", AsyncMock(return_value=row)),
         patch.object(worker.jobs, "advance", advance),
-        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
     ):
         await worker.resume(COMPUTER_ID)
         assert row["config"]["runtime_upgrade"]["phase"] == "waiting"
@@ -4282,7 +4302,7 @@ async def test_ssh_runtime_obeys_machine_policy(client, browser_client, computer
 async def test_resume_checks_policy_and_limits_retries(case):
     from contextlib import nullcontext
     from fastapi import HTTPException
-    from src.server.app import runtime_upgrade as worker
+    from src.server.services import runtime_upgrade as worker
 
     row = {"user_id": USER, "provider_config": {}, "status": "running"}
     job = dict(source=worker.jobs.source(row), options=[], phase="preparing")
@@ -4304,7 +4324,7 @@ async def test_resume_checks_policy_and_limits_retries(case):
         patch.object(worker, "get_computer", AsyncMock(return_value=row)),
         patch.object(worker.account, "refuse_machine_use", policy),
         patch.object(worker.jobs, "advance", AsyncMock()) as advance,
-        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
     ):
         await worker.resume(COMPUTER_ID)
         if case in ("offline", "busy"):
