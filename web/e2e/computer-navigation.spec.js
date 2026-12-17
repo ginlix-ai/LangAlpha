@@ -1,3 +1,4 @@
+import inventory from '../../helper/contract/inventory.json' with { type: 'json' };
 import { test, expect, mockAPI } from './fixtures.js';
 import { sampleWorkspace } from './helpers/mockResponses.js';
 
@@ -53,9 +54,12 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
 
   test(`Computer details open in Settings and return to the list at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    // A deployment can offer the helper without publishing Python profiles.
+    const machine = width === 390 ? { ...computer, ssh: { ...computer.ssh, runtime_profile: null } } : computer;
     await mockAPI(page, {
-      'GET /computers': { computers: [computer] },
+      'GET /computers': { computers: [machine] },
       'GET /computers/providers': { providers: [] },
+      'GET /computers/c-1/ssh/runtime/dependencies': inventory,
       'GET /computers/*/storage': {
         live: true, disk: computer.disk, other_bytes: 3e9,
         workspaces: [{ workspace_id: 'w-1', name: 'Research', bytes: 1e9 }],
@@ -69,7 +73,25 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     const back = details.getByRole('button', { name: 'Computers', exact: true });
     await expect(back).toBeInViewport({ ratio: 1 });
     await expect(details.getByRole('heading', { name: 'WSL Lab' })).toBeVisible();
-    await expect(details.getByRole('button', { name: 'Check installation' })).toBeVisible();
+    await expect(details.getByRole('button', { name: 'Check installation' })).toHaveCount(machine.ssh.runtime_profile ? 1 : 0);
+    const dependencies = details.getByRole('button', { name: 'System dependencies' });
+    // An older helper refuses the subsystem. A recheck after updating it
+    // should show the live inventory without leaving this screen.
+    await page.route('**/computers/c-1/ssh/runtime/dependencies', route =>
+      route.fulfill({ contentType: 'application/json', body: 'null' }), { times: 1 });
+    await dependencies.click();
+    await expect(details.getByText(/Update the Linux helper/)).toBeVisible();
+    await details.getByRole('button', { name: 'Check again' }).click();
+    await details.getByText('curl', { exact: true }).click();
+    await expect(details.getByText('/usr/bin/curl')).toBeVisible();
+    await details.getByText('Xvfb', { exact: true }).click();
+    await expect(details.getByText(/can still run headless/)).toBeVisible();
+    await details.getByText('pdftotext', { exact: true }).click();
+    await expect(details.getByText('sudo apt install poppler-utils')).toBeVisible();
+    await expect(details.getByText('sudo apt install xvfb')).toHaveCount(0);
+    expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await details.getByRole('button', { name: computer.name }).click();
+    await expect(dependencies).toBeFocused();
     const storage = details.getByRole('button', { name: /^Storage & backup/ });
     expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await storage.click();

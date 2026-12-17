@@ -2,6 +2,10 @@
 
 import hashlib
 import json
+import os
+import pty
+import re
+import select
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -95,3 +99,147 @@ async def test_installed_helper_pairing(package, tmp_path, record, reconnect, ex
         check=True,
     )
     assert (tmp_path / "pairing").exists() == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("computer_id, action", [(None, "new"), ("c", "reconnect")])
+async def test_package_target_needs_live_pairing_and_gateway(
+    package, monkeypatch, computer_id, action
+):
+    load = AsyncMock(return_value=SimpleNamespace(computer_id=computer_id))
+    monkeypatch.setattr(routes.state, "load", load)
+    monkeypatch.delenv("SSH_RELEASE_DIR")
+    response = await routes.linux_helper_script("abc", target=True)
+    assert response.body == f"tunnel-12345678 {action}\n".encode()
+    assert response.headers["cache-control"] == "no-store"
+    monkeypatch.setattr(helper, "tunnels_enabled", lambda: False)
+    with pytest.raises(HTTPException) as disabled:
+        await routes.linux_helper_script("abc", target=True)
+    assert disabled.value.status_code == 404
+    monkeypatch.setattr(helper, "tunnels_enabled", lambda: True)
+    load.return_value = None
+    with pytest.raises(HTTPException) as expired:
+        await routes.linux_helper_script("abc", target=True)
+    assert expired.value.status_code == 404
+
+
+def test_package_reads_the_displayed_command_as_data(tmp_path):
+    token = "a" * 32
+    base = f"https://example.com/api/v1/computers/ssh/pairings/{token}"
+    command = helper.command(base + "/script")
+
+    # Capture what curl sees after confirmation. Credentials must
+    # travel in stdin even when the URL came from the standalone installer.
+    def parse(value, answer="yes", response="tunnel-12345678 new"):
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                """
+                source helper/debian/cli
+                curl() { echo "$*" > "$args"; cat > "$body"; echo "$reply"; }
+                confirm() { [[ $answer = yes ]] || fail Cancelled; }
+                read_target
+                echo "$deployment $mode $pair_url"
+                """,
+            ],
+            env=dict(
+                os.environ,
+                args=str(tmp_path / "args"),
+                body=str(tmp_path / "body"),
+                reply=response,
+                answer=answer,
+            ),
+            input=f"{value}\n",
+            text=True,
+            capture_output=True,
+        )
+
+    for bad in (
+        command + f"; touch {tmp_path}/unexpected",
+        base.replace("https:", "http:") + "/script",
+        base.replace("example.com", "evil@example.com") + "/script",
+        base + "/script?redirect=other",
+    ):
+        assert parse(bad).returncode != 0
+    assert parse(command, "no").returncode != 0
+    assert not (tmp_path / "args").exists()
+    assert not (tmp_path / "unexpected").exists()
+    for value in (command, base + "/script"):
+        result = parse(value)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"tunnel-12345678 new {base}/script"
+        assert token not in result.stderr + (tmp_path / "args").read_text()
+        assert (
+            tmp_path / "body"
+        ).read_text() == f'url = "{base}/linux-helper?target=true"\n'
+    assert parse(command, response="#!/bin/sh").returncode != 0
+
+
+@pytest.mark.parametrize("stop_fails", [False, True])
+def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            """
+            source helper/debian/cli
+            select_target tunnel-12345678
+            mkdir -p "$root"
+            touch "$root/package-id"
+            service() {
+                echo "$*"
+                case "$1" in
+                    disable) return 1 ;;
+                    stop) [[ $stop_fails = no ]] ;;
+                esac
+            }
+            restore_standalone
+            """,
+        ],
+        env=dict(
+            os.environ, HOME=str(tmp_path), stop_fails="yes" if stop_fails else "no"
+        ),
+        text=True,
+        capture_output=True,
+    )
+    assert not list(tmp_path.rglob("package-id"))
+    assert "stop langalpha-helper@tunnel-12345678.service" in result.stdout
+    restore = "enable --now langalpha-helper-tunnel-12345678.service"
+    if stop_fails:
+        assert result.returncode != 0
+        assert restore not in result.stdout
+        assert restore in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert restore in result.stdout
+
+
+@pytest.mark.parametrize("pasted", [True, False])
+def test_package_needs_fresh_terminal_confirmation(pasted):
+    master, slave = pty.openpty()
+    try:
+        if pasted:
+            os.write(master, b"yes\nyes\n")
+        with subprocess.Popen(
+            [
+                "bash",
+                "-c",
+                "source helper/debian/cli; confirm 'Replace saved connection?'",
+            ],
+            stdin=slave,
+            stderr=subprocess.PIPE,
+        ) as proc:
+            try:
+                assert select.select([proc.stderr], [], [], 5)[0]
+                prompt = proc.stderr.readline()
+                code = re.search(rb"Type ([0-9a-f]{6}) to confirm", prompt)
+                assert code, prompt
+                if not pasted:
+                    os.write(master, code[1] + b"\n")
+                assert (proc.wait(timeout=5) == 0) is not pasted
+            finally:
+                proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
