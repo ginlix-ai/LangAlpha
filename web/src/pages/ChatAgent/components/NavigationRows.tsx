@@ -24,7 +24,7 @@ import { isImeComposing } from '@/lib/ime';
 import { Loader } from '@/components/ui/loader';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { draftKeys, useWaitingDraft } from '@/lib/composerDrafts';
-import { DraftPencil } from '@/components/ui/draft-mark';
+import { DraftPencilIcon } from '@/components/ui/draft-mark';
 import { NewThreadDraftRow } from './navDraftRows';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
@@ -192,11 +192,7 @@ function WorkspaceTreeRowImpl({
   // A closed shared workspace says it holds something unread; open, its
   // threads say which.
   const unreadMark = !!shared?.hasUnread && !isExpanded;
-  // A new thread written here and not sent: a row of its own atop the open
-  // workspace, the pencil on the closed one.
-  const newDraftKey = draftKeys.newThread(wsId);
-  const newDraft = useWaitingDraft(onNewThread ? newDraftKey : null);
-  const draftMark = newDraft !== null && !isExpanded;
+  const draftMark = useWaitingDraft(!isExpanded && onNewThread ? draftKeys.newThread(wsId) : null) !== null;
   const trailingMark = unreadMark || draftMark;
   const onRenameRow = (menu: 'dropdown' | 'context') => (
     menu === 'context' ? requestRename : canRename ? () => rename.onStart(wsId, ws.name || '') : undefined
@@ -266,7 +262,7 @@ function WorkspaceTreeRowImpl({
                   </span>
                   {trailingMark && (
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                      {draftMark && <DraftPencil draftKey={newDraftKey} />}
+                      {draftMark && <DraftPencilIcon />}
                       {unreadMark && <UnseenMark label={t('nav.workspaceUnread')} />}
                     </span>
                   )}
@@ -348,15 +344,12 @@ function WorkspaceTreeRowImpl({
             shrinks to header height (clean gap), and the DragOverlay chip
             carries the visual instead. */}
         <kit.Collapse show={isExpanded && !isDragging}>
-          {newDraft !== null && <NewThreadDraftRow preview={newDraft} onOpen={() => onNewThread?.(wsId)} />}
-          {!threadsLoading && threads.length === 0 && pendingForks.length === 0 && newDraft === null && (
-            <div
-              className="text-xs px-2 py-1"
-              style={{ paddingLeft: 34, color: 'var(--color-icon-muted)' }}
-            >
-              {t('nav.noConversations')}
-            </div>
-          )}
+          <NewThreadDraftRow
+            workspaceId={wsId}
+            current={isCurrent && (!currentThreadId || currentThreadId === '__default__')}
+            onNewThread={onNewThread}
+            empty={!threadsLoading && threads.length === 0 && pendingForks.length === 0}
+          />
           <kit.ThreadList>
             {pendingForks.map((fork) => (
               <kit.ThreadItem key={fork.key} order={threadOrderSignature}>

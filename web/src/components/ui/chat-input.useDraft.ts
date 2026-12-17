@@ -115,8 +115,7 @@ export function useComposerDraft({
     });
   }, [draftKey, user, shown, owner, fill, restoreFiles, forgetFiles]);
 
-  const openKey = shown?.key ?? null;
-  useLayoutEffect(() => (openKey ? openDraft(openKey) : undefined), [openKey]);
+  useLayoutEffect(() => (shown ? openDraft(shown.key) : undefined), [shown]);
 
   useEffect(() => {
     if (!shown || shown.key !== draftKey || shown.user !== user) return;
