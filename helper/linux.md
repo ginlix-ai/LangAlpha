@@ -212,21 +212,24 @@ available while computers have custom selections or pending upgrades.
 
 ### Revert to a backend without package groups
 
-1. Pause new SSH setup, repair and upgrade requests. Keep a compatible worker
-   running with the matching release catalog and operator access. If a deploy
-   failed mid-switch, restore a worker that understands package groups and runs
-   the upgrade scanner before routing traffic back. The old backend cannot
-   finish pending jobs. If no compatible worker can run, fix the deployment
-   first. Leave the saved selections and rollback markers intact.
-2. Let the scanner finish outstanding jobs. For a stopped computer with a
-   rollback marker and no job, start it on the compatible backend. Check any
-   failed upgrades and confirm the restored selection. Upgrade custom
-   selections to Full and verify **Installation status** after restart.
-   If the target also predates profiles, switch every Minimal computer to
-   Full and turn off reuse.
-3. Drain the remaining workers and run this read-only check. Each returned
-   computer still needs the compatible backend. Resume step 2 until the
-   query returns no rows.
+1. Pause SSH setup, repair and routine runtime changes. Keep one compatible
+   worker serving the affected owners with the matching release catalog and
+   upgrade scanner. Allow those owners to start, stop and check their computers
+   and submit only the Full conversions in step 2. If the deployment failed,
+   restore this worker first. Leave saved selections and rollback markers intact.
+2. Let the scanner finish pending jobs. For a stopped computer with a rollback
+   marker and no job, have its owner start it. Check failed upgrades and confirm
+   the restored selection. For each custom selection, have the owner start
+   the computer if stopped, then choose **Python environment → Select all →
+   Review installation** and confirm the upgrade. This
+   owner-only request is `POST /api/v1/computers/{id}/ssh/runtime/upgrade`
+   with `{"options":[]}` for Full. Verify **Installation status** after restart.
+   If the target predates profiles or you plan to disable the release
+   catalog, also have owners stop computers using Minimal or local reuse,
+   select Full with reuse off, then restart and verify.
+3. Drain the other workers. Keep the compatible worker out of drain mode so
+   its scanner can finish conversions. Run this read-only check and repeat
+   step 2 for any returned computers until the query returns no rows.
 
    ```sql
    SELECT computer_id, status, config #>> '{runtime_upgrade,phase}' AS phase
@@ -238,7 +241,9 @@ available while computers have custom selections or pending upgrades.
               AND config #>> '{runtime_upgrade,phase}' IS DISTINCT FROM 'failed'));
    ```
 
-4. Restore the previous backend and its matching artifacts, then resume
-   traffic. For a deployment returning to upstream downloads, unset both
-   release variables only after switching all computers to Full with reuse
-   off. Installed helpers keep running until explicitly updated or removed.
+4. Pause owner conversions, drain the last worker and repeat the check.
+   If any rows appeared, repeat steps 1–3 before proceeding. Otherwise
+   restore the previous backend and its matching artifacts, then resume
+   traffic. To return to upstream downloads, unset both release variables
+   only after switching all computers to Full with reuse off. Installed
+   helpers keep running until explicitly removed or updated.
