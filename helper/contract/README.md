@@ -72,7 +72,7 @@ second report within a minute (429). The body's checks are the same as in
 
 An authenticated SSH session can request the `langalpha-inventory-v1`
 subsystem without arguments. Success returns one UTF-8 JSON document on
-stdout, exit status 0 and EOF. See [inventory.json](inventory.json).
+stdout, exit status 0 and EOF. See [inventory.json](../../web/src/lib/__tests__/__fixtures__/inventory.json).
 A helper that refuses the subsystem does not offer this capability. A
 timeout, nonzero exit or malformed response is a failed check. The backend
 limits the reply to 16 KiB and waits up to 15 seconds per attempt.
