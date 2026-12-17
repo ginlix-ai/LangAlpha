@@ -25,6 +25,9 @@ install_helper() {
   chmod 700 "$root" "$dir"
   exec 9>"$root/install.lock"
   flock -n 9 || fail "Another installation is running."
+  if [ -e "$root/package-id" ]; then
+    fail "This helper is package-managed. Run langalpha-helper connect and paste the command there."
+  fi
   if [ -e "$units/$unit.service" ] && ! grep -qxF "# managed by $unit" "$units/$unit.service"; then
     fail "A different service already uses $unit."
   fi

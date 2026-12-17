@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|purge)
+        rm -f /var/lib/langalpha-helper/installation /var/lib/langalpha-helper/installation.removing
+        rmdir /var/lib/langalpha-helper 2>/dev/null || true ;;
+esac

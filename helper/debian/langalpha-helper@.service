@@ -1,0 +1,18 @@
+[Unit]
+Description=LangAlpha helper (%i)
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+Environment=LANGALPHA_BUNDLED_SFTP=1
+Environment=LANGALPHA_PACKAGE_INSTALLATION=/var/lib/langalpha-helper/installation
+ExecCondition=/usr/bin/cmp -s /var/lib/langalpha-helper/installation %h/.langalpha/helpers/%i/package-id
+ExecStart=/usr/lib/langalpha/langalpha-helper run --dir %h/.langalpha/helpers/%i/state
+Restart=always
+RestartSec=5
+KillMode=process
+UMask=0077
+
+[Install]
+WantedBy=default.target

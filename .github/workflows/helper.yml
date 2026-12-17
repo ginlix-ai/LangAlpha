@@ -40,6 +40,8 @@ jobs:
             ~/.cargo/registry
             helper/target
           key: helper-${{ matrix.runner }}-${{ hashFiles('helper/Cargo.lock', 'helper/rust-toolchain.toml') }}
+      - if: runner.os == 'Linux'
+        run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh}
       # The version rust-toolchain.toml names, with clippy and rustfmt.
       - run: rustup toolchain install
       # The SFTP test needs the system's sftp-server, which every Mac has and
@@ -119,7 +121,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y musl-tools
+          sudo apt-get install -y musl-tools apt-utils
           target="$(uname -m)-unknown-linux-musl"
           cd helper
           rustup toolchain install
@@ -137,3 +139,39 @@ jobs:
           path: dist/linux/
           compression-level: 0
           if-no-files-found: error
+
+      - name: Build and check the Debian package
+        run: |
+          helper/debian/build.sh dist/linux dist/deb "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          helper/debian/check.sh dist/deb/*.deb
+          helper/debian/smoke.sh dist/deb/*.deb
+          (cd dist/deb && sha256sum ./*.deb > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: langalpha-helper-deb-${{ matrix.runner }}
+          path: dist/deb/
+          compression-level: 0
+          if-no-files-found: error
+
+  attest-deb:
+    needs: linux-release
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: langalpha-helper-deb-*
+          path: packages
+      - run: |
+          for arch in amd64 arm64; do
+            files=(packages/*/langalpha-helper_*_"${arch}".deb)
+            test "${#files[@]}" = 1 && test -f "${files[0]}" || exit 1
+            (cd "$(dirname "${files[0]}")" && sha256sum -c SHA256SUMS)
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'packages/*/*.deb'
