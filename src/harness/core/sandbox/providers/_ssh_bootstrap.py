@@ -115,6 +115,7 @@ RUNTIME_RECORD = "runtime"
 # The runtimes, by id, each with its own ``STAMP_FILE`` and ``.layers``.
 RUNTIMES = f"{STATE_DIR}/runtime"
 STAMP_FILE = ".bootstrap"
+CARRY_PENDING = ".carry-pending"
 # A ``case`` pattern for a record that names no runtime in ``RUNTIMES``: none,
 # or a name that would reach outside it.
 NO_RUNTIME = '""|.*|*/*'
@@ -687,6 +688,7 @@ case "$candidate" in {_ID}|{_PREPARED_ID}) ;; *) candidate= ;; esac
 for x in "$L/runtime/$candidate" "$L"/runtime/*/; do
   x=${{x%/}}
   la_ours "$x" || continue
+  [ ! -e "$x/{CARRY_PENDING}" ] || continue
   {f'case "${{x##*/}}" in {_PREPARED_ID}) ;; *) continue ;; esac' if prepare_only else ""}
   if stamped "$x" || {{ [ "$x" = "$L/runtime/$candidate" ] &&
     grep -qxF pending_browser={want} "$x/{STAMP_FILE}.layers" 2>/dev/null && reusable "$x"; }}; then
@@ -696,13 +698,19 @@ done
 if [ -n "$n" ]; then
   if [ -n "$o" ]; then
     phase carry
+    # A split carry can add some packages before failing or losing its
+    # connection. Until publication, exclude this target from future joins.
+    # Existing users can still use it through their own runtime records.
+    {'touch "$n/' + CARRY_PENDING + '"' if plan else ':'}
     if ! carry_all "$o" "$n"; then
       echo "The computer stays on its former runtime until its packages can go along." >&2
       exit 1
     fi
     carry_browser "$o" "$n"
   fi
-  name "$n"; la_gc "$L" || :; phase end; exit 0
+  name "$n"
+  {'rm -f "$n/' + CARRY_PENDING + '"' if plan else ':'}
+  la_gc "$L" || :; phase end; exit 0
 fi
 {f"exit {JOIN_MISSED}" if join_only else ""}
 # 2. Its runtime, in place, when no other computer names it. Else 3. one no
@@ -869,10 +877,12 @@ fi
 # during the switch, and skip the active record we already checked.
 candidate=; {{ read -r candidate < {record}.full; }} 2>/dev/null || :
 case "$candidate" in {_ID}|{_PREPARED_ID})
-  if grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$candidate/{STAMP_FILE}.layers" 2>/dev/null; then echo join; exit 0; fi ;;
+  if [ ! -e "$HOME/{RUNTIMES}/$candidate/{CARRY_PENDING}" ] &&
+    grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$candidate/{STAMP_FILE}.layers" 2>/dev/null; then echo join; exit 0; fi ;;
 esac
 for x in "$HOME"/{RUNTIMES}/{_ID} "$HOME"/{RUNTIMES}/{_PREPARED_ID}; do
-  if [ "${{x##*/}}" != "$h" ] && grep -qxF {want} "$x/{STAMP_FILE}" 2>/dev/null; then
+  if [ "${{x##*/}}" != "$h" ] && [ ! -e "$x/{CARRY_PENDING}" ] &&
+    grep -qxF {want} "$x/{STAMP_FILE}" 2>/dev/null; then
     echo join; exit 0
   fi
 done

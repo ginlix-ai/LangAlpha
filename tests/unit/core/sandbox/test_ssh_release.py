@@ -395,6 +395,36 @@ def test_catalog_reads_native_and_relocated_imports_without_loading_them(tmp_pat
     assert wheel_imports(wheel) == {"cv2", "PIL", "jinja2", "pyarrow"}
 
 
+@pytest.mark.parametrize("pending_browser", [False, True])
+def test_failed_carry_disqualifies_prepared_runtime(tmp_path, pending_browser):
+    plan = RuntimeBundle((Artifact("0" * 64, tmp_path / "missing.tar.gz", ""),), {})
+    record = tmp_path / bootstrap.COMPUTERS / "c1" / bootstrap.RUNTIME_RECORD
+    record.parent.mkdir(parents=True)
+    record.write_text("abcdefgh\n")
+    target = tmp_path / bootstrap.RUNTIMES / "prep-12345678"
+    record.with_suffix(".full").write_text(target.name + "\n")
+    for root in (target, target.parent / "abcdefgh"):
+        (root / "venv/bin").mkdir(parents=True)
+        (root / "venv/bin/python").symlink_to("/usr/bin/true")
+    (target / "bin").mkdir()
+    (target / "bin/rg").symlink_to("/usr/bin/true")
+    uv = target / "bin/uv"
+    uv.write_text('#!/bin/sh\ntest "$1" = --version\n')  # Fail during carry.
+    uv.chmod(0o755)
+    if pending_browser:
+        (target / ".bootstrap.layers").write_text(f"pending_browser={plan.fingerprint}\n")
+    else:
+        (target / ".bootstrap").write_text(plan.fingerprint + "\n")
+    env = {**os.environ, "HOME": str(tmp_path)}
+    check = bootstrap.stamp_check_script("c1", bundle=plan.digest, check_shared=True)
+    join = bootstrap.bootstrap_script(lock_wait_s=1, computer="c1", plan=plan, join_only=True)
+    assert subprocess.check_output(["bash", "-c", check], env=env).strip() == b"join"
+    assert subprocess.run(["bash", "-c", join], env=env).returncode == 1
+    assert record.read_text() == "abcdefgh\n"
+    assert subprocess.check_output(["bash", "-c", check], env=env).strip() == b"stale"
+    assert subprocess.run(["bash", "-c", join], env=env).returncode == bootstrap.JOIN_MISSED
+
+
 def test_failed_install_discards_only_its_new_runtime(tmp_path):
     previous = tmp_path / bootstrap.RUNTIMES / "abcdefgh"
     previous.mkdir(parents=True)
