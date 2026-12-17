@@ -123,6 +123,7 @@ TOOL_TO_SERVICE_MAPPING = {
     "SerperSearchTool": "serper_search",
     "ExaSearchTool": "exa_search",
     "ParallelSearchTool": "parallel_search",
+    "PerplexitySearchTool": "perplexity_search",
     "DeepSeekSearchTool": "deepseek_search",
     "ExaFetchTool": "exa_fetch",
     "ParallelFetchTool": "parallel_fetch",

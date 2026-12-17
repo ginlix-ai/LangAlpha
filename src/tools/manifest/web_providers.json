@@ -273,6 +273,34 @@
         }
       }
     },
+    "perplexity": {
+      "display_name": "Perplexity",
+      "env_key": "PERPLEXITY_API_KEY",
+      "capabilities": {
+        "search": {
+          "tracking_name": "PerplexitySearchTool",
+          "default_level": "standard",
+          "levels": [
+            {
+              "name": "fast",
+              "display_name": "Fast",
+              "credits": 1,
+              "native_params": {
+                "search_type": "fast"
+              }
+            },
+            {
+              "name": "standard",
+              "display_name": "Standard",
+              "credits": 5,
+              "native_params": {
+                "search_type": "web"
+              }
+            }
+          ]
+        }
+      }
+    },
     "deepseek": {
       "display_name": "DeepSeek",
       "env_key": "DEEPSEEK_API_KEY",

@@ -316,7 +316,7 @@ compaction:
 # =============================================================================
 
 # Search API Configuration
-# Options: tavily, bocha, serper, exa, parallel, deepseek
+# Options: tavily, bocha, serper, exa, parallel, perplexity, deepseek
 search_api: tavily
 
 # Crawler Configuration
