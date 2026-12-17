@@ -1,5 +1,9 @@
 # Linux and WSL helper
 
+If your administrator installed the [APT preview](debian/README.md), use
+`langalpha-helper connect` and paste the command at its prompt. The following
+steps install the standalone helper instead.
+
 In **New computer → Your machine (SSH) → Linux / WSL helper**, copy the command
 into the target Linux terminal. You can read it first with **View script**.
 Treat the command as a temporary credential. Run it as the account that will
@@ -13,6 +17,20 @@ distribution if the user service manager is unavailable. Keep WSL running,
 for example by leaving a WSL terminal open. A user service does not start a
 stopped distribution. For a Linux server, follow the installer's lingering
 hint if the service must run after logout.
+
+## Check system programs
+
+On a running Linux helper, open **Computer settings →
+System dependencies**. Expand a program to see its system path and, when
+available, the Debian package and version. For a missing program, review
+the suggested APT command, run it on that machine if wanted and choose
+**Check again**. The helper never runs sudo. A failed Xvfb check can mean
+WSL's display socket directory is read-only. The browser can still run
+headless.
+
+Helper 0.2.0 also supports `langalpha-helper inventory` locally. Only
+programs under `/usr/bin` are checked. A copy elsewhere on your PATH
+may still work. Update older helpers through their original installer.
 
 ## Choose a Python environment
 
@@ -178,6 +196,9 @@ printed uninstall.sh with sh to disable this service and remove its pairing
 state. Workspace data and shared downloads remain.
 
 ## Operator rollout
+
+For package distribution and planned managed sandbox support, see the
+[helper roadmap](roadmap.md). The steps below apply to the standalone installer.
 
 Run the Helper workflow manually at the backend revision. Each native Linux
 job builds the Rust helper for musl, adds Debian Bookworm's SFTP executable

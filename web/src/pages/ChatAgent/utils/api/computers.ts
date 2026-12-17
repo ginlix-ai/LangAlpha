@@ -172,6 +172,21 @@ export async function installComputerBrowser(computerId: string): Promise<Browse
   return data;
 }
 
+export interface SystemProgram {
+  name: 'curl' | 'tar' | 'unzip' | 'git' | 'make' | 'Xvfb' | 'ffmpeg' | 'pdftotext';
+  path: string | null;
+  package: string | null;
+  version: string | null;
+  status: 'ready' | 'missing' | 'failed';
+}
+
+export async function getSystemDependencies(id: string) {
+  const { data } = await api.get<{ helper_version: string; apt: boolean; programs: SystemProgram[] } | null>(
+    `/api/v1/computers/${id}/ssh/runtime/dependencies`, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
 type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean>;
 
 export async function checkComputerRuntime(computerId: string): Promise<RuntimeHealth> {
