@@ -1,0 +1,62 @@
+{
+  "helper_version": "0.2.0",
+  "apt": true,
+  "programs": [
+    {
+      "name": "curl",
+      "status": "ready",
+      "path": "/usr/bin/curl",
+      "package": "curl",
+      "version": "8.5.0-2ubuntu10.16"
+    },
+    {
+      "name": "tar",
+      "status": "ready",
+      "path": "/usr/bin/tar",
+      "package": "tar",
+      "version": "1.35+dfsg-3ubuntu0.5"
+    },
+    {
+      "name": "unzip",
+      "status": "ready",
+      "path": "/usr/bin/unzip",
+      "package": "unzip",
+      "version": "6.0-28ubuntu4.1"
+    },
+    {
+      "name": "git",
+      "status": "ready",
+      "path": "/usr/bin/git",
+      "package": "git",
+      "version": "1:2.43.0-1ubuntu7.5"
+    },
+    {
+      "name": "make",
+      "status": "ready",
+      "path": "/usr/bin/make",
+      "package": "make",
+      "version": "4.3-4.1build2"
+    },
+    {
+      "name": "Xvfb",
+      "status": "failed",
+      "path": "/usr/bin/Xvfb",
+      "package": "xvfb",
+      "version": "2:21.1.12-1ubuntu1.9"
+    },
+    {
+      "name": "ffmpeg",
+      "status": "ready",
+      "path": "/usr/bin/ffmpeg",
+      "package": "ffmpeg",
+      "version": "7:6.1.1-3ubuntu5"
+    },
+    {
+      "name": "pdftotext",
+      "status": "missing",
+      "path": null,
+      "package": null,
+      "version": null
+    }
+  ]
+}

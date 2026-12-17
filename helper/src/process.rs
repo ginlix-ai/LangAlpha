@@ -43,8 +43,9 @@ pub async fn run(
     let (rx, tx) = channel.split();
     // Before the command starts, as a login reads its shell files first.
     let vars = machine.login_env.vars().await;
+    let transfer = matches!(start, Start::Sftp(_)).then_some(&machine.busy);
     match spawn(start, &machine, &vars, port) {
-        Ok(child) => pipe(child, rx, tx, handle, id).await,
+        Ok(child) => pipe(child, rx, tx, handle, id, transfer).await,
         Err(e) => {
             // As a shell that cannot start its command: a message and 127.
             let _ = tx
@@ -179,6 +180,7 @@ async fn pipe(
     tx: ChannelWriteHalf<Msg>,
     handle: Handle,
     id: ChannelId,
+    transfer: Option<&crate::update::Busy>,
 ) {
     // Gone once the command is reaped, so a signal sent while its output
     // drains never reaches a process that reused the pid.
@@ -197,6 +199,7 @@ async fn pipe(
         tokio::select! {
             msg = rx.wait() => match msg {
                 Some(ChannelMsg::Data { data }) => {
+                    if let Some(busy) = transfer { busy.sftp_request(); }
                     if let Some(feed) = &feed {
                         let _ = feed.send(data);
                     }

@@ -1,6 +1,6 @@
 //! The SSH server at the far end of the tunnel's forward. It offers what the
-//! backend uses of a machine's sshd: a command or SFTP as this account, and a
-//! connection to a port on this machine's loopback for previews. It refuses
+//! backend uses of a machine's sshd, including command execution, SFTP,
+//! Linux inventory and loopback connections for previews. It refuses
 //! the rest: shells, ptys, env, agent and X11 forwarding, any other forward.
 
 use std::borrow::Cow;
@@ -126,7 +126,7 @@ pub struct Machine {
     config: Arc<server::Config>,
     /// The deployment's key, the one login it lets in.
     authorized: PublicKey,
-    busy: Busy,
+    pub busy: Busy,
 }
 
 impl Machine {
@@ -207,8 +207,7 @@ impl Login {
             return Ok(());
         };
         session.channel_success(id)?;
-        // A command holds off a restart for an update while it runs. SFTP does
-        // not: the backend keeps its channel open as long as the connection.
+        // A command holds off updates for its lifetime. SFTP counts requests in the pipe.
         let busy = matches!(start, Start::Shell(_)).then(|| self.machine.busy.hold());
         let run = process::run(
             channel,
@@ -310,6 +309,30 @@ impl server::Handler for Login {
         name: &str,
         session: &mut Session,
     ) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if name == "langalpha-inventory-v1" {
+            let Some(channel) = self.channels.remove(&id) else {
+                session.channel_failure(id)?;
+                return Ok(());
+            };
+            session.channel_success(id)?;
+            let busy = self.machine.busy.hold();
+            tokio::spawn(async move {
+                let _busy = busy;
+                let (_, tx) = channel.split();
+                let status = match crate::inventory::report().await {
+                    Ok(report) => {
+                        let _ = tx.data(report.as_bytes()).await;
+                        0
+                    }
+                    Err(_) => 1,
+                };
+                let _ = tx.exit_status(status).await;
+                let _ = tx.eof().await;
+                let _ = tx.close().await;
+            });
+            return Ok(());
+        }
         match self.machine.sftp_server.clone() {
             Some(server) if name == "sftp" => self.run(id, Start::Sftp(server), session),
             _ => {
