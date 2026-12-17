@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeAll, describe, it, expect, vi, type Mock } from 'vitest';
-import { render as rtlRender, screen, within, waitFor } from '@testing-library/react';
+import { act, render as rtlRender, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
@@ -9,6 +9,8 @@ import NavigationPanel from '../NavigationPanel';
 import { resetNavPanelExpansion, forgetNavPanelExpansion, expandedWorkspaces } from '../navExpansionStore';
 import { loadNavTreeKit } from '../navTreeKit';
 import { markThreadDeleted } from '@/lib/deletedThreads';
+import { draftKeys, flushDrafts, openDraft, scheduleDraftSave } from '@/lib/composerDrafts';
+import { userLocalStorage } from '@/lib/userStorage';
 
 // The panel paints with a static kit until the interactive one loads. Load it
 // up front so these cases run against the tree people actually use.
@@ -37,6 +39,104 @@ function render(ui: React.ReactElement) {
 
 const WS_ID = 'ws-1';
 const THREAD_ID = 'thread-1';
+
+describe('NavigationPanel — new-thread draft', () => {
+  const key = draftKeys.newThread(WS_ID);
+  const save = (text: string) => act(() => {
+    scheduleDraftSave(key, { text, mentions: [], commands: [], files: [] });
+    flushDrafts();
+  });
+  const externalWrite = (value: string | null) => act(() => {
+    if (value === null) userLocalStorage.removeItem('composerDrafts');
+    else userLocalStorage.setItem('composerDrafts', value);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'composerDrafts', newValue: value }));
+  });
+  const panel = (threadId: string | null) => (
+    <NavigationPanel
+      workspaces={[{ workspace_id: WS_ID, name: 'Research', is_home: false }]}
+      workspaceThreads={{ [WS_ID]: { threads: [{ thread_id: THREAD_ID, title: 'Existing thread' }] } }}
+      currentWorkspaceId={WS_ID}
+      currentThreadId={threadId}
+      expandWorkspace={vi.fn()}
+      onNavigateThread={vi.fn()}
+      onNewThread={vi.fn()}
+    />
+  );
+
+  it('selects only the destination while the outgoing composer is still mounted', () => {
+    const close = openDraft(key);
+    const { container, rerender } = render(panel(null));
+    save('Forecast');
+    const row = screen.getByRole('button', { name: /Forecast/ });
+    expect(row).toHaveAttribute('aria-current', 'page');
+    expect(row).toHaveClass('nav-panel-row-active');
+    save('Updated forecast\nSecond line');
+    expect(screen.getByRole('button', { name: /Updated forecast/ })).toBe(row);
+    expect(row).not.toHaveTextContent('Second line');
+
+    rerender(panel(THREAD_ID));
+    expect(row).toBeInTheDocument();
+    expect(row).not.toHaveAttribute('aria-current');
+    expect(container.querySelectorAll('.nav-panel-row-active')).toHaveLength(1);
+    expect(container.querySelector('.nav-panel-row-active')).toHaveTextContent('Existing thread');
+    act(close);
+    expect(row).toBeInTheDocument();
+    save('');
+    expect(row).not.toBeInTheDocument();
+  });
+
+  it('leaves a saved draft unselected while a separate send waits for a thread ID', () => {
+    save('Saved draft');
+    const close = openDraft(key);
+    render(panel('__default__'));
+    const row = screen.getByRole('button', { name: /Saved draft/ });
+    expect(row).toHaveAttribute('aria-current', 'page');
+    act(close);
+    expect(row).toBeInTheDocument();
+    expect(row).not.toHaveAttribute('aria-current');
+    expect(row).not.toHaveClass('nav-panel-row-active');
+    save('');
+  });
+
+  it('keeps local text through external edits and clears, then shows the saved draft on close', () => {
+    save('Other tab');
+    const other = userLocalStorage.getItem('composerDrafts');
+
+    save('Local text');
+    const close = openDraft(key);
+    const { rerender } = render(panel(null));
+    const row = screen.getByRole('button', { name: /Local text/ });
+    externalWrite(other);
+    expect(row).toHaveTextContent('Local text');
+    externalWrite(null);
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveTextContent('Local text');
+
+    externalWrite(other);
+    rerender(panel(THREAD_ID));
+    act(close);
+    expect(row).toHaveTextContent('Other tab');
+    externalWrite(null);
+    expect(row).not.toBeInTheDocument();
+  });
+
+  it('keeps an empty composer empty until the local text catches up with another tab', () => {
+    save('Same words');
+    const other = userLocalStorage.getItem('composerDrafts');
+    save('');
+    const close = openDraft(key);
+    render(panel(null));
+    externalWrite(other);
+    expect(screen.queryByText(/Same words/)).not.toBeInTheDocument();
+
+    // This edit needs a preview update even though storage already matches.
+    save('Same words');
+    expect(screen.getByRole('button', { name: /Same words/ })).toHaveAttribute('aria-current', 'page');
+    save('');
+    expect(screen.queryByText(/Same words/)).not.toBeInTheDocument();
+    act(close);
+  });
+});
 
 it('navigates when the current thread is picked again', async () => {
   const onNavigateThread = vi.fn();
