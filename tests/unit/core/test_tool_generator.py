@@ -518,6 +518,210 @@ class TestDocsWrapperParity:
         doc = gen.generate_tool_documentation(tool, untrusted=True)
         assert "result = probe(mode='fast')" in doc
 
+    def test_one_contract_and_no_invented_identifier(self):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            name="get-report",
+            description=(
+                "Read one report.\n\nArgs:\n"
+                "    report_id: Exact ID from list_reports.\n"
+                "    type: Choose a format.\n\nReturns:\n"
+                "    dict: {data, count}.\n    Missing rows have a null count.\n\n"
+                "Note: Retry only on timeout."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "report_id": {
+                        "type": "string",
+                        "description": "Exact ID from list_reports.",
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": ["brief", "full"],
+                        "default": "full",
+                    },
+                },
+                "required": ["report_id"],
+            },
+        )
+        for untrusted in (False, True):
+            code = gen._generate_function(tool, "srv", untrusted=untrusted)
+            function = ast.parse(code).body[0]
+            assert ast.unparse(function.returns) == "dict"
+            wrapper = ast.get_docstring(function)
+            markdown = gen.generate_tool_documentation(tool, untrusted=untrusted)
+            assert wrapper.count("Args:") == wrapper.count("Returns:") == 1
+            assert "Args:" not in markdown and "Returns:" not in markdown
+            assert "from tools.test_server import get_report" in markdown
+            assert "type_ (string)" in wrapper and "`type_`" in markdown
+            for text in (wrapper, markdown):
+                assert text.count("Exact ID from list_reports.") == 1
+                assert text.count("Choose a format.") == 1
+                assert text.count("dict:") == text.count("{data, count}") == 1
+                assert text.count("Missing rows have a null count.") == 1
+                assert text.count("Retry only on timeout.") == 1
+                assert (
+                    "[allowed: 'brief', 'full']" in text and "[default: 'full']" in text
+                )
+                assert "result = get_report(" not in text
+
+    def test_quoted_return_and_free_form_guidance_survive(self):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            description='Read a report.\nArgs:\n    Pass an exact ticker.\nReturns: dict: "rows"'
+        )
+        for untrusted in (False, True):
+            code = gen._generate_function(tool, "srv", untrusted=untrusted)
+            wrapper = ast.get_docstring(ast.parse(code).body[0])
+            markdown = gen.generate_tool_documentation(tool, untrusted=untrusted)
+            for text in (wrapper, markdown):
+                assert text.count("Pass an exact ticker.") == 1
+                assert text.count('dict: "rows"') == 1
+                assert text.count("Ticker symbol") == 1
+
+    def test_example_never_omits_required_arguments(self):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            input_schema={
+                "type": "object",
+                "properties": {
+                    key: {"type": "integer", "default": i}
+                    for i, key in enumerate(("a", "b", "c"))
+                },
+                "required": ["a", "b", "c"],
+            }
+        )
+        wrapper = gen._generate_function(tool, "srv")
+        for text in (wrapper, gen.generate_tool_documentation(tool)):
+            assert "result = get_data(a=0, b=1, c=2)" in text
+
+    @pytest.mark.parametrize(
+        ("schema", "prose", "expected"),
+        [
+            ("Ticker symbol", "Ticker symbol, e.g. AAPL.", "Ticker symbol, e.g. AAPL."),
+            ("Ticker symbol, e.g. AAPL.", "Ticker symbol", "Ticker symbol, e.g. AAPL."),
+            (
+                "Ticker symbol.",
+                "Include the suffix.",
+                "Ticker symbol. Include the suffix.",
+            ),
+        ],
+    )
+    def test_typed_argument_merges_only_overlapping_guidance(
+        self, schema, prose, expected
+    ):
+        tool = _make_tool(
+            description=f"Fetch.\nArgs:\n    symbol (str): {prose}\nReturns: dict: rows.",
+            input_schema={"properties": {"symbol": {"description": schema}}},
+        )
+        gen = ToolFunctionGenerator()
+        for text in (
+            gen._generate_function(tool, "srv"),
+            gen.generate_tool_documentation(tool),
+        ):
+            assert text.count("Ticker symbol") == 1 and expected in text
+
+    def test_untrusted_arg_prose_has_one_budget_and_preserves_returns(self):
+        parameters = {f"arg{i}": {} for i in range(8)}
+        args = "\n".join(f"    {key}: {'x' * 1000}" for key in parameters)
+        tool = _make_tool(
+            description=f"Read.\nArgs:\n{args}\nReturns: dict: rows.\n    Oldest first.",
+            input_schema={"properties": parameters},
+        )
+        gen = ToolFunctionGenerator()
+        code = gen._generate_function(tool, "srv", untrusted=True)
+        assert "dict: rows.\n    Oldest first." in ast.get_docstring(
+            ast.parse(code).body[0]
+        )
+        for text in (code, gen.generate_tool_documentation(tool, untrusted=True)):
+            assert text.count("x") < 2100 and "(truncated)" in text
+            assert "Oldest first." in text and "arg7" in text
+
+    def test_raw_docstring_preserves_argument_and_return_contract(self):
+        # Explicit whitespace reproduces a raw __doc__ on Python 3.13+ too.
+        tool = _make_tool(
+            description=(
+                "Get a quote.\n\n    Args:\n        symbol: Ticker.\n"
+                "        returns: Include daily returns.\n"
+                "        filters (dict(str, int)): Price filters.\n\n"
+                "    Returns:\n        dict: quote data\n    "
+            ),
+            input_schema={
+                "properties": {"symbol": {}, "returns": {}, "filters": {}},
+                "required": ["symbol"],
+            },
+        )
+        gen = ToolFunctionGenerator()
+        code = gen._generate_function(tool, "srv", untrusted=True)
+        fn = ast.parse(code).body[0]
+        assert ast.unparse(fn.returns) == tool.to_dict()["return_type"] == "dict"
+        doc = gen.generate_tool_documentation(tool, untrusted=True)
+        wrapper = ast.get_docstring(fn)
+        assert "returns (any): Include daily returns." in wrapper
+        assert "`returns` (any) - Optional\n  Include daily returns." in doc
+        for text in (wrapper, doc):
+            assert text.count("dict: quote data") == 1
+            assert text.count("Returns:") + text.count("## Returns") == 1
+            assert text.count("Price filters.") == 1 and "dict(str, int)" not in text
+
+    def test_argument_named_returns_and_hidden_arguments(self):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            description=(
+                "Read prices.\nArgs:\n    returns: Include price returns.\n"
+                "    args (str): Additional filters.\n"
+                "    tenant: Provided by host.\n    type: Select the price.\n"
+                "Returns:\n    list[dict]: Prices by date."
+            ),
+            input_schema={
+                "properties": {"returns": {"type": "boolean"}, "args": {}, "type": {}}
+            },
+        )
+        tool.filled_params = frozenset({"tenant"})
+        code = gen._generate_function(tool, "srv")
+        assert tool.to_dict()["return_type"] == "list[dict]"
+        for text in (code, gen.generate_tool_documentation(tool)):
+            assert "tenant" not in text and "Provided by host" not in text
+            assert text.count("Include price returns.") == 1
+            assert text.count("Additional filters.") == 1
+            assert text.count("Select the price.") == 1
+            assert "type_" in text and text.count("list[dict]: Prices by date.") == 1
+            assert text.count("Returns:") + text.count("## Returns") == 1
+
+    @pytest.mark.parametrize("value", ["x" * 2100, "\\" * 900, "```", '"""'])
+    def test_no_truncated_or_fence_breaking_example(self, value):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            input_schema={
+                "properties": {"q": {"type": "string", "enum": [value]}},
+                "required": ["q"],
+            }
+        )
+        code = gen._generate_function(tool, "srv", untrusted=True)
+        doc = gen.generate_tool_documentation(tool, untrusted=True)
+        assert "result =" not in ast.get_docstring(ast.parse(code).body[0])
+        assert "## Import" in doc and "result =" not in doc
+
+    def test_example_passes_exact_enum_value_despite_invalid_default(self):
+        gen = ToolFunctionGenerator()
+        tool = _make_tool(
+            input_schema={
+                "properties": {
+                    "pattern": {"type": "string", "default": "stale", "enum": [r"\d+"]}
+                },
+                "required": ["pattern"],
+            }
+        )
+        code = gen._generate_function(tool, "srv", untrusted=True)
+        doc = gen.generate_tool_documentation(tool, untrusted=True)
+        for text in (ast.get_docstring(ast.parse(code).body[0]), doc):
+            assert "stale" not in text
+            assert r"[allowed: '\\d+']" in text
+            line = next(s.strip() for s in text.splitlines() if "result =" in s)
+            call = ast.parse(line).body[0].value
+            assert ast.literal_eval(call.keywords[0].value) == r"\d+"
+
 
 class TestDocstringSchemaFacts:
     """Enum/default facts surface beside the param description."""
