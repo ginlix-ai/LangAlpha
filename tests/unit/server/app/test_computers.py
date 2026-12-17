@@ -4439,7 +4439,7 @@ async def test_read_system_dependencies(client, computer, case):
         "status": "stopped" if case == "stopped" else "running",
         "provider_config": config,
     }
-    report = json.loads(Path("helper/contract/inventory.json").read_text())
+    report = json.loads(Path("web/src/lib/__tests__/__fixtures__/inventory.json").read_text())
     if case == "invalid":
         report["programs"][0]["name"] = "git; extra"
     if case == "duplicate":

@@ -595,8 +595,9 @@ async fn linux_inventory_uses_a_read_only_subsystem() -> Result<()> {
     let report: serde_json::Value = serde_json::from_slice(&result)?;
     assert_eq!(report["helper_version"], env!("CARGO_PKG_VERSION"));
     let programs = report["programs"].as_array().unwrap();
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../contract/inventory.json"))?;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../web/src/lib/__tests__/__fixtures__/inventory.json"
+    ))?;
     let expected = fixture["programs"].as_array().unwrap();
     assert_eq!(programs.len(), expected.len());
     for (program, example) in programs.iter().zip(expected) {

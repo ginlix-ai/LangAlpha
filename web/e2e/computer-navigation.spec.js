@@ -1,4 +1,4 @@
-import inventory from '../../helper/contract/inventory.json' with { type: 'json' };
+import inventory from '../src/lib/__tests__/__fixtures__/inventory.json' with { type: 'json' };
 import { test, expect, mockAPI } from './fixtures.js';
 import { sampleWorkspace } from './helpers/mockResponses.js';
 

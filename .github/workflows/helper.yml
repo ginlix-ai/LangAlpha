@@ -8,9 +8,9 @@ name: Helper
 
 on:
   push:
-    paths: [helper/**, .github/workflows/helper.yml]
+    paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
   pull_request:
-    paths: [helper/**, .github/workflows/helper.yml]
+    paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
   workflow_dispatch:
 
 concurrency:
