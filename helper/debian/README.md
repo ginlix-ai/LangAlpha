@@ -47,9 +47,12 @@ is disabled, the command backs up the uninstall script and then the old
 unit in the deployment folder. Keep the state directory. Running the old
 uninstall script would delete it.
 
-If interrupted, run `adopt` again if the standalone unit is still in
-place. If it has already moved to `standalone.service` in the deployment
-folder, the handoff is complete. Check `langalpha-helper status` instead.
+During adoption, a temporary systemd rule keeps the standalone service
+from starting once the package takes ownership. If the machine reboots
+during the handoff, only one service can start on login. Run `adopt` again
+if the standalone unit is still in place. If it has already moved to
+`standalone.service` in the deployment folder, the handoff is complete.
+Check `langalpha-helper status` instead.
 
 Use **Reconnect** on the existing computer and paste the fresh command
 into `langalpha-helper connect` to replace a pairing. Confirm replacement only if you

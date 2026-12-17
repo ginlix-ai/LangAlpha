@@ -215,7 +215,8 @@ def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
         assert restore in result.stdout
 
 
-def test_package_adoption_interrupted_after_archiving_unit(tmp_path):
+@pytest.mark.parametrize("interrupt", ["enable", "start", "archive"])
+def test_package_adoption_interrupted(tmp_path, interrupt):
     result = subprocess.run(
         [
             "bash",
@@ -234,24 +235,46 @@ def test_package_adoption_interrupted_after_archiving_unit(tmp_path):
             flock() { :; }
             service() {
                 echo "$*" >&2
+                if [[ $1 = "$interrupt" && $2 = "$unit" ]]; then
+                    # A reboot skips the EXIT trap and leaves both units enabled.
+                    trap - EXIT
+                    exit 72
+                fi
                 if [[ $1 = show ]]; then echo 42; fi
             }
             mv() {
                 command mv "$2" "$3"
-                exit 72
+                if [[ $3 = "$root/standalone.service" ]]; then exit 72; fi
             }
             adopt
             """,
         ],
-        env=dict(os.environ, HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path)),
+        env=dict(
+            os.environ,
+            HOME=str(tmp_path),
+            XDG_CONFIG_HOME=str(tmp_path),
+            interrupt=interrupt,
+        ),
         text=True,
         capture_output=True,
     )
     root = tmp_path / ".langalpha/helpers/tunnel-12345678"
+    old = tmp_path / "systemd/user/langalpha-helper-tunnel-12345678.service"
+    guard = old.parent / f"{old.name}.d/langalpha-adopt.conf"
     assert result.returncode == 72, result.stderr
-    assert (root / "standalone.service").is_file()
-    assert (root / "package-id").read_text().strip() == "current"
     assert "stop langalpha-helper@" not in result.stderr
+    if interrupt == "archive":
+        assert (root / "standalone.service").is_file()
+        assert not guard.exists()
+    else:
+        assert old.is_file()
+        assert guard.read_text() == (
+            "[Unit]\nConditionPathExists=!%h/.langalpha/helpers/tunnel-12345678/package-id\n"
+        )
+    if interrupt == "enable":
+        assert not (root / "package-id").exists()
+    else:
+        assert (root / "package-id").read_text().strip() == "current"
 
 
 @pytest.mark.parametrize("pasted", [True, False])

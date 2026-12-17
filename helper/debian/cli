@@ -26,6 +26,8 @@ select_target() {
     deployment=$1
     unit=langalpha-helper@$deployment.service
     old=langalpha-helper-$deployment.service
+    standalone=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$old
+    guard=$standalone.d/langalpha-adopt.conf
     root=$base/$deployment
     dir=$root/state
 }
@@ -86,8 +88,12 @@ read_target() {
 
 activate() {
     service daemon-reload || return 1
-    cp "$LANGALPHA_PACKAGE_INSTALLATION" "$root/package-id" || return 1
-    service enable --now "$unit" && service is-active --quiet "$unit"
+    # Enable first. During adoption the atomic rename switches which
+    # of the two enabled units is eligible to start at login.
+    service enable "$unit" || return 1
+    cp "$LANGALPHA_PACKAGE_INSTALLATION" "$root/package-id.new" || return 1
+    mv -T "$root/package-id.new" "$root/package-id" || return 1
+    service start "$unit" && service is-active --quiet "$unit"
 }
 
 deactivate() {
@@ -101,7 +107,7 @@ connect() {
     session
     read_target
     lock_target
-    if [[ -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$old ]]; then
+    if [[ -e $standalone ]]; then
         fail "Standalone installation found. Run langalpha-helper adopt $deployment first."
     fi
     local active=false
@@ -143,7 +149,7 @@ connect() {
 restore_standalone() {
     # Keep the original enabled until handoff succeeds. A failed disable
     # can mean the unit file vanished, so try stopping the service directly.
-    rm -f "$root/package-id"
+    rm -f "$root/package-id" "$guard"
     service disable "$unit" || true
     if ! service stop "$unit"; then
         echo "To restore the previous service, run: systemctl --user stop $unit && systemctl --user enable --now $old" >&2
@@ -153,19 +159,30 @@ restore_standalone() {
 }
 
 adopt() {
-    local file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$old
     session
     lock_target
     if [[ ! -f $dir/paired || ! -x $root/current/langalpha-helper ]] ||
-        ! grep -qsxF "# managed by langalpha-helper-$deployment" "$file" ||
+        ! grep -qsxF "# managed by langalpha-helper-$deployment" "$standalone" ||
         { [[ ! -e $root/package-id ]] && ! service is-active --quiet "$old" && ! service is-enabled --quiet "$old"; }; then
         fail 'No running standalone installation to migrate.'
     fi
-    # Keep the old unit installed until the replacement is actually online.
+    # Both units can be enabled during adoption. Even after a reboot, the
+    # standalone unit must defer to the package while its marker exists.
+    mkdir -p "$standalone.d"
+    local rule="[Unit]
+ConditionPathExists=!%h/.langalpha/helpers/$deployment/package-id"
+    if [[ -e $guard || -L $guard ]]; then
+        # Leave an interrupted handoff intact and never overwrite a user override.
+        cmp -s "$guard" - <<< "$rule" || fail "Unexpected systemd override: $guard"
+    else
+        local tmp
+        tmp=$(mktemp "$guard.XXXXXXXX")
+        printf '%s\n' "$rule" > "$tmp"
+        mv -T "$tmp" "$guard"
+    fi
     trap restore_standalone EXIT
     service stop "$old"
-    # A reboot during handoff can leave both units enabled. Re-run the
-    # connection check from a single, known owner.
+    # A retry must verify a fresh connection from the packaged helper.
     if [[ -e $root/package-id ]]; then service stop "$unit"; fi
     if activate; then
         for ((i=0; i<30; i++)); do
@@ -176,8 +193,9 @@ adopt() {
                 # The package now owns the connection. Backup failures must
                 # not stop it and try to restore a unit we may have moved.
                 trap - EXIT
+                rm -f "$guard"
                 if [[ -f $root/uninstall.sh ]]; then mv -T "$root/uninstall.sh" "$root/standalone-uninstall.sh"; fi
-                mv -T "$file" "$root/standalone.service"
+                mv -T "$standalone" "$root/standalone.service"
                 service daemon-reload
                 echo "Migrated $deployment."
                 return
@@ -206,7 +224,7 @@ case ${1:-} in
         session
         [[ -e $root/package-id ]] || fail 'This deployment is not managed by the package.'
         lock_target
-        [[ ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$old ]] || fail 'This deployment uses the standalone service.'
+        [[ ! -e $standalone ]] || fail 'This deployment uses the standalone service.'
         deactivate
         echo 'Stopped locally. Remove the computer in LangAlpha to revoke its pairing.' ;;
     --help|-h|'')
