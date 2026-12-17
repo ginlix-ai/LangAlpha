@@ -331,6 +331,175 @@ describe('DefaultStep', () => {
     expect(h.finish).not.toHaveBeenCalled();
   });
 
+  describe('Continue before the next poll', () => {
+    const clickContinue = () => userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const takeOver = () => userEvent.click(screen.getByRole('button', { name: 'Continue here' }));
+
+    beforeEach(() => {
+      h.refreshProgress.mockResolvedValue(progress('app'));
+    });
+
+    it('keeps the draft through the refreshed owner and finishes with a single confirmation', async () => {
+      const view = renderStep();
+      await userEvent.click(screen.getByRole('radio', { name: /GPT Astra/ }));
+      await clickContinue();
+      h.progress = progress('app');
+      view.rerender(stepTree());
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(h.claimHere).not.toHaveBeenCalled();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      h.claimHere.mockImplementationOnce(async () => {
+        // Publish the response to every onboarding reader as the hook does.
+        h.progress = progress();
+        view.rerender(stepTree());
+        return h.progress;
+      });
+      await takeOver();
+      expect(h.refreshProgress).toHaveBeenCalledTimes(2);
+      expect(h.claimHere).toHaveBeenCalledBefore(h.mutateAsync);
+      expect(saved()).toMatchObject({ preferred_model: 'gpt-astra' });
+      expect(h.finish).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(h.toWelcome).toHaveBeenCalledTimes(1));
+    });
+
+    it('leaves setup with the other client on cancel', async () => {
+      const view = renderStep();
+      await clickContinue();
+      h.progress = progress('app');
+      view.rerender(stepTree());
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText('Handoff')).toBeInTheDocument();
+      expect(h.claimHere).not.toHaveBeenCalled();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      expect(h.finish).not.toHaveBeenCalled();
+    });
+
+    it('leaves a completed setup alone even if completion arrived during confirmation', async () => {
+      renderStep();
+      await clickContinue();
+      h.refreshProgress.mockResolvedValueOnce({ ...progress('app'), setup_completed_at: '2026-12-17T00:00:00Z' });
+      await takeOver();
+      expect(screen.getByTestId('where').textContent).toBe('/');
+      expect(h.claimHere).not.toHaveBeenCalled();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('rechecks after a failed takeover and keeps the model for retry', async () => {
+      h.claimHere.mockRejectedValueOnce(new Error('offline'));
+      renderStep();
+      await userEvent.click(screen.getByRole('radio', { name: /GPT Astra/ }));
+      await clickContinue();
+      await takeOver();
+      expect(await screen.findByText(/couldn't confirm the handoff/i)).toBeInTheDocument();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      await takeOver();
+      expect(h.claimHere).toHaveBeenCalledTimes(2);
+      expect(saved()).toMatchObject({ preferred_model: 'gpt-astra' });
+    });
+
+    it('finishes without claiming twice when a retry verifies the first takeover', async () => {
+      h.claimHere.mockRejectedValueOnce(new Error('response lost'));
+      renderStep();
+      await clickContinue();
+      await takeOver();
+      h.refreshProgress.mockResolvedValueOnce(progress());
+      await takeOver();
+      expect(h.claimHere).toHaveBeenCalledTimes(1);
+      expect(h.finish).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops after a confirmed takeover if the user leaves while it is in flight', async () => {
+      let landed!: () => void;
+      h.claimHere.mockImplementationOnce(() => new Promise((resolve) => { landed = () => resolve(progress()); }));
+      const view = renderStep();
+      await clickContinue();
+      await takeOver();
+      view.unmount();
+      await act(async () => landed());
+      expect(h.claimHere).toHaveBeenCalledTimes(1);
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      expect(h.finish).not.toHaveBeenCalled();
+      expect(h.toWelcome).not.toHaveBeenCalled();
+    });
+
+    it('does not save if the takeover response still belongs to the app', async () => {
+      h.claimHere.mockResolvedValueOnce(progress('app'));
+      renderStep();
+      await clickContinue();
+      await takeOver();
+      expect(await screen.findByText(/couldn't confirm the handoff/i)).toBeInTheDocument();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      expect(h.finish).not.toHaveBeenCalled();
+    });
+
+    it('keeps the form available to retry a failed progress check', async () => {
+      h.refreshProgress.mockRejectedValueOnce(new Error('offline'));
+      renderStep();
+      await clickContinue();
+      expect(screen.getByText(/couldn't check your setup progress/i)).toBeInTheDocument();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+      h.refreshProgress.mockResolvedValueOnce(progress());
+      await clickContinue();
+      expect(h.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes setup if the other client changed the answers', async () => {
+      h.refreshProgress.mockResolvedValueOnce({ ...progress(), runs_on: 'own_computer' });
+      renderStep();
+      await clickContinue();
+      expect(screen.getByTestId('where').textContent).toBe('/setup');
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('discards a pending confirmation when a poll changes the setup answers', async () => {
+      const view = renderStep();
+      await clickContinue();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      h.models = 'langalpha_models';
+      h.progress = progress('app');
+      view.rerender(stepTree());
+      expect(screen.getByTestId('where').textContent).toBe('/setup');
+      expect(h.claimHere).not.toHaveBeenCalled();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('does not save after leaving with the check in flight', async () => {
+      let respond!: () => void;
+      h.refreshProgress.mockImplementationOnce(() => new Promise((resolve) => { respond = () => resolve(progress()); }));
+      const view = renderStep();
+      await clickContinue();
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      view.unmount();
+      await act(async () => respond());
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps the draft when the browser takes setup back after the app took it', async () => {
+    const view = renderStep();
+    await userEvent.click(screen.getByRole('radio', { name: /GPT Astra/ }));
+    h.progress = { setup_on: 'app' };
+    view.rerender(stepTree());
+    expect(await screen.findByText('Handoff')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+    h.progress = { setup_on: 'browser' };
+    view.rerender(stepTree());
+    expect(screen.getByRole('radio', { name: /GPT Astra/ })).toBeChecked();
+  });
+
+  it('stops before finishing if the app takes setup while the preferences save', async () => {
+    let saved!: () => void;
+    h.mutateAsync = vi.fn(() => new Promise<void>((resolve) => { saved = resolve; }));
+    const view = renderStep();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    h.progress = { setup_on: 'app' };
+    view.rerender(stepTree());
+    await act(async () => saved());
+    expect(screen.getByTestId('where')).toHaveTextContent('/setup/mac');
+    expect(h.finish).not.toHaveBeenCalled();
+  });
+
   it('saves the recommended model where the form opened on none and a refetch offers some', async () => {
     h.codex = [];
     const view = renderStep();
