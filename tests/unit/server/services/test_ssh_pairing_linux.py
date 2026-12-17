@@ -176,6 +176,51 @@ def test_package_reads_the_displayed_command_as_data(tmp_path):
     assert parse(command, response="#!/bin/sh").returncode != 0
 
 
+@pytest.mark.parametrize(
+    "initial, mode, message",
+    [
+        ("active", "new", "Use Reconnect"),
+        ("activating", "new", "Wait for"),
+        ("activating", "reconnect", "Wait for"),
+        ("inactive", "new", "changed"),
+    ],
+)
+def test_package_connect_protects_restarting_pairing(tmp_path, initial, mode, message):
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            """
+            source helper/debian/cli
+            select_target tunnel-12345678
+            mkdir -p "$dir"
+            touch "$root/package-id" "$dir/paired"
+            session() { :; }
+            read_target() { :; }
+            flock() { :; }
+            confirm() { initial=activating; }
+            service() {
+                [[ $* = "show -p ActiveState --value $unit" ]] || exit 72
+                echo "$initial"
+            }
+            connect
+            """,
+        ],
+        env=dict(
+            os.environ,
+            HOME=str(tmp_path),
+            XDG_CONFIG_HOME=str(tmp_path),
+            initial=initial,
+            mode=mode,
+        ),
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 1, result.stderr
+    assert message in result.stderr
+    assert (tmp_path / ".langalpha/helpers/tunnel-12345678/state/paired").is_file()
+
+
 @pytest.mark.parametrize("stop_fails", [False, True])
 def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
     result = subprocess.run(
@@ -215,7 +260,7 @@ def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
         assert restore in result.stdout
 
 
-@pytest.mark.parametrize("interrupt", ["enable", "start", "archive"])
+@pytest.mark.parametrize("interrupt", ["enable", "start", "archive", "retry_disabled"])
 def test_package_adoption_interrupted(tmp_path, interrupt):
     result = subprocess.run(
         [
@@ -233,8 +278,14 @@ def test_package_adoption_interrupted(tmp_path, interrupt):
             printf 'pid=42\nstate=connected\n' > "$dir/state"
             session() { :; }
             flock() { :; }
+            if [[ $interrupt = retry_disabled ]]; then
+                # Adoption stopped a manually started service before the ID rename.
+                mkdir -p "$standalone.d"
+                printf '[Unit]\nConditionPathExists=!%%h/.langalpha/helpers/%s/package-id\n' "$deployment" > "$guard"
+            fi
             service() {
                 echo "$*" >&2
+                if [[ $interrupt = retry_disabled && $1 = is-* && $3 = "$old" ]]; then return 1; fi
                 if [[ $1 = "$interrupt" && $2 = "$unit" ]]; then
                     # A reboot skips the EXIT trap and leaves both units enabled.
                     trap - EXIT
@@ -263,7 +314,7 @@ def test_package_adoption_interrupted(tmp_path, interrupt):
     guard = old.parent / f"{old.name}.d/langalpha-adopt.conf"
     assert result.returncode == 72, result.stderr
     assert "stop langalpha-helper@" not in result.stderr
-    if interrupt == "archive":
+    if interrupt in ("archive", "retry_disabled"):
         assert (root / "standalone.service").is_file()
         assert not guard.exists()
     else:

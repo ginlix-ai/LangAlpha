@@ -110,17 +110,25 @@ connect() {
     if [[ -e $standalone ]]; then
         fail "Standalone installation found. Run langalpha-helper adopt $deployment first."
     fi
-    local active=false
-    if service is-active --quiet "$unit"; then active=true; fi
+    # is-active also returns false while systemd is about to restart
+    # a paired service. Never retire its login during that interval.
+    local state
+    state=$(service show -p ActiveState --value "$unit") || fail "Cannot check $unit."
+    case $state in
+        active|inactive|failed) ;;
+        *) fail "Wait for $unit to finish changing state, then try again." ;;
+    esac
     if [[ -e $dir/paired || -e $dir/next/paired ]]; then
-        if [[ $active = true && $mode != reconnect ]] && ! grep -Eq '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$dir/paired"; then
+        if [[ $state = active && $mode != reconnect ]] && ! grep -Eq '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$dir/paired"; then
             fail 'Already paired. Use Reconnect on the existing computer.'
         fi
         confirm "Replace the saved connection for $deployment? This can disconnect another computer."
+        # The confirmation prompt can stay open across a service restart.
+        [[ $(service show -p ActiveState --value "$unit") = "$state" ]] ||
+            fail "The state of $unit changed. Try again."
     fi
-    if [[ $active = false ]]; then
+    if [[ $state != active ]]; then
         # Never restore the saved tunnel just to pair again.
-        # is-active also returns false during an automatic restart.
         if [[ -e $root/package-id ]]; then service stop "$unit"; fi
         "$bin" disconnect --dir "$dir"
         trap deactivate EXIT
@@ -163,7 +171,8 @@ adopt() {
     lock_target
     if [[ ! -f $dir/paired || ! -x $root/current/langalpha-helper ]] ||
         ! grep -qsxF "# managed by langalpha-helper-$deployment" "$standalone" ||
-        { [[ ! -e $root/package-id ]] && ! service is-active --quiet "$old" && ! service is-enabled --quiet "$old"; }; then
+        { [[ ! -e $root/package-id && ! -f $guard ]] &&
+            ! service is-active --quiet "$old" && ! service is-enabled --quiet "$old"; }; then
         fail 'No running standalone installation to migrate.'
     fi
     # Both units can be enabled during adoption. Even after a reboot, the
@@ -172,7 +181,8 @@ adopt() {
     local rule="[Unit]
 ConditionPathExists=!%h/.langalpha/helpers/$deployment/package-id"
     if [[ -e $guard || -L $guard ]]; then
-        # Leave an interrupted handoff intact and never overwrite a user override.
+        # This also identifies a retry if we stopped a manually started
+        # unit before publishing package-id. Never replace a user override.
         cmp -s "$guard" - <<< "$rule" || fail "Unexpected systemd override: $guard"
     else
         local tmp

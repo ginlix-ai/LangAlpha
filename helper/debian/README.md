@@ -49,14 +49,16 @@ uninstall script would delete it.
 
 During adoption, a temporary systemd rule keeps the standalone service
 from starting once the package takes ownership. If the machine reboots
-during the handoff, only one service can start on login. Run `adopt` again
-if the standalone unit is still in place. If it has already moved to
+during the handoff, at most one service can start on login. Run `adopt`
+again if the standalone unit is still in place, even if it was disabled
+at login and is now stopped. If it has already moved to
 `standalone.service` in the deployment folder, the handoff is complete.
 Check `langalpha-helper status` instead.
 
 Use **Reconnect** on the existing computer and paste the fresh command
-into `langalpha-helper connect` to replace a pairing. Confirm replacement only if you
-intend to replace the existing connection on this account. A stopped
+into `langalpha-helper connect` to replace a pairing. If the service is
+restarting, wait for it to finish and try again. Confirm replacement only
+if you intend to replace the existing connection on this account. A stopped
 service retires its saved login before starting. If pairing fails, request
 a fresh command.
 
