@@ -24,7 +24,7 @@ from harness.core.sandbox.providers.ssh_errors import (
 )
 from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, SandboxTransientError
 from src.config.product import get_product
-from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection
+from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection, SystemDependencies
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import account, activity, browser_settings
 from src.server.services.activity import Action
@@ -749,15 +749,48 @@ async def set_ssh_runtime(
     return await _counted_response(updated)
 
 
-async def _owned_runtime(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+async def _owned_machine(computer_id: str, principal: ComputerWritePrincipal) -> dict:
     if not principal.unlimited:
         raise HTTPException(status_code=403, detail="Manage the runtime in the app.")
     computer = await owned_computer(computer_id, principal.user_id)
     await account.refuse_machine_use(computer["kind"], principal.user_id)
+    return computer
+
+
+async def _owned_runtime(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+    computer = await _owned_machine(computer_id, principal)
     info = ssh_info(computer)
     if not info or not info.runtime_profile:
         raise HTTPException(status_code=409, detail="A configurable Linux runtime is required.")
     return computer
+
+
+@router.get("/{computer_id}/ssh/runtime/dependencies")
+async def ssh_system_dependencies(
+    computer_id: str, principal: ComputerWritePrincipal
+) -> SystemDependencies | None:
+    computer = await _owned_machine(computer_id, principal)
+    config = computer.get("provider_config") or {}
+    if (
+        computer["kind"] != "ssh"
+        or computer["status"] != "running"
+        or not config.get("helper")
+        or (config.get("os") or "").lower() != "linux"
+    ):
+        raise HTTPException(
+            status_code=409, detail="A running Linux helper is required."
+        )
+    async with _computer_action_errors("inspect system dependencies", computer_id):
+        with _repair_refusals():
+            report = await _computer_manager().ssh_system_dependencies(computer)
+            if report is None:
+                return None
+            try:
+                return SystemDependencies.model_validate_json(report, strict=True)
+            except ValueError:
+                raise HTTPException(
+                    status_code=502, detail="Invalid helper inventory."
+                ) from None
 
 
 @router.get("/{computer_id}/ssh/runtime/details", response_model=RuntimeDetails)

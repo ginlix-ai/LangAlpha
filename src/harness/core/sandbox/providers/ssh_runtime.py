@@ -318,6 +318,24 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
         self.verify_on_reconnect = False
         return state
 
+    async def system_dependencies(self) -> bytes | None:
+        """Only a refused subsystem means unsupported. The server validates the wire document."""
+
+        async def inspect(link: Link) -> bytes | None:
+            try:
+                result = await link.helper_inventory()
+                if result is None:
+                    return None
+                if result.exit_code != 0 or result.stdout_bytes != len(result.stdout):
+                    raise SandboxTransientError("Incomplete helper inventory.")
+                return result.stdout
+            except TimeoutError as exc:
+                raise SandboxTransientError("Could not read helper inventory.") from exc
+            except TRANSPORT_ERRORS as exc:
+                raise self._lost(link, exc) from exc
+
+        return await self._on_live_link(inspect)
+
     async def runtime_details(self) -> dict:
         link = await self._link()
         if not self._profiles(link):

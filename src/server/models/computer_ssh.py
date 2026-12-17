@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, List, Literal, Optional, get_args
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.config.product import get_product
 from src.config.ssh_release import RuntimeOption
@@ -52,6 +52,43 @@ class RuntimeReceipt(BaseModel):
     packages: list[RuntimePackage]
     downloaded: int
     saved: int
+
+
+SystemProgramName = Literal[
+    "curl", "tar", "unzip", "git", "make", "Xvfb", "ffmpeg", "pdftotext"
+]
+
+
+class SystemProgram(BaseModel):
+    name: SystemProgramName
+    status: Literal["ready", "missing", "failed"]
+    path: str | None = Field(max_length=256)
+    package: str | None = Field(max_length=128)
+    version: str | None = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def check_location(self) -> "SystemProgram":
+        if self.status == "missing":
+            if any(
+                value is not None for value in (self.path, self.package, self.version)
+            ):
+                raise ValueError("Missing program with installation details")
+        elif self.path != f"/usr/bin/{self.name}":
+            raise ValueError("Unexpected system program path")
+        return self
+
+
+class SystemDependencies(BaseModel):
+    helper_version: str = Field(min_length=1, max_length=64)
+    apt: bool
+    programs: list[SystemProgram] = Field(max_length=len(get_args(SystemProgramName)))
+
+    @field_validator("programs")
+    @classmethod
+    def complete_inventory(cls, programs: list[SystemProgram]) -> list[SystemProgram]:
+        if {p.name for p in programs} != set(get_args(SystemProgramName)):
+            raise ValueError("Expected each system program exactly once")
+        return programs
 
 
 class RuntimeDetails(BaseModel):
