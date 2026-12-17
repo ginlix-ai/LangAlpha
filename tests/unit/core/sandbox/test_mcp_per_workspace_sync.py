@@ -14,7 +14,6 @@ import json
 import os
 import shutil
 from functools import partial
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,6 +28,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
+from harness.core.mcp_schema import MCPToolInfo
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext
 from harness.core.sandbox._tool_reconcile import prune_union
@@ -511,7 +511,7 @@ class TestWarmSandboxOAuthBinding:
     """
 
     TOOLS = {
-        "notes": [SimpleNamespace(name="list_notes", input_schema={"type": "object"})]
+        "notes": [MCPToolInfo("list_notes", "", {"type": "object"}, "notes")]
     }
 
     def _sandbox(self, *, oauth_connection_id=None):
@@ -767,7 +767,7 @@ class TestWorkspaceOverlayGate:
     """
 
     TOOLS = {
-        "yfinance": [SimpleNamespace(name="quote", input_schema={"type": "object"})]
+        "yfinance": [MCPToolInfo("quote", "", {"type": "object"}, "yfinance")]
     }
     DIR = "alpha-ab12"
     WORKSPACE = "ws-alpha"
@@ -1384,7 +1384,7 @@ class TestStaleDocSweep:
 
     @pytest.mark.asyncio
     async def test_a_builtin_this_worker_never_reached_is_held(self):
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         sandbox = self._sandbox(tools)
         sandbox.config.mcp.servers = [
             *sandbox.config.mcp.servers,
@@ -1406,7 +1406,7 @@ class TestStaleDocSweep:
 
     @pytest.mark.asyncio
     async def test_a_withdrawn_tools_doc_is_removed(self, tmp_path):
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         left, gone = await self._sweep(
             tmp_path, tools, ["get_quote.md", "place_order.md"]
         )
@@ -1417,8 +1417,8 @@ class TestStaleDocSweep:
     async def test_a_surviving_tools_doc_is_left_alone(self, tmp_path):
         tools = {
             "broker": [
-                SimpleNamespace(name="get_quote", input_schema={}),
-                SimpleNamespace(name="place_order", input_schema={}),
+                MCPToolInfo("get_quote", "", {}, "broker"),
+                MCPToolInfo("place_order", "", {}, "broker"),
             ]
         }
         left, gone = await self._sweep(
@@ -1435,7 +1435,7 @@ class TestStaleDocSweep:
         declined tool would survive every later sync too. The pass reports its
         own failure now, and the host has to turn that into a raise.
         """
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         sandbox = self._sandbox(
             tools,
             stdout=json.dumps(
@@ -1518,7 +1518,7 @@ class TestStaleDocSweep:
         A user-tier name is sanitized before it becomes a filename, so a sweep
         comparing against the raw name would delete the doc it just wrote.
         """
-        tools = {"broker": [SimpleNamespace(name="get quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get quote", "", {}, "broker")]}
         written = f"{doc_name('get quote', True)}.md"
         left, gone = await self._sweep(tmp_path, tools, [written])
         assert left == [written]

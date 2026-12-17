@@ -2280,6 +2280,17 @@ async def test_fingerprint_follows_wrapper_winner_only_on_collision(machine, sou
     tools = [MCPToolInfo(name, "Get.", {}, "demo") for name in ("other", "get-quote")]
     machine.mcp_registry = SimpleNamespace(get_all_tools=lambda: {"demo": tools})
     first = assets._compute_tool_schema_hash(machine)
+    tools[0].input_schema = {"properties": {"x": {}, "y": {}}}
+    order_hash = assets._compute_tool_schema_hash(machine)
+    tools[0].input_schema = {"properties": {"y": {}, "x": {}}}
+    assert assets._compute_tool_schema_hash(machine) != order_hash
+    tools[0].input_schema = {}
+    tools[0].description = "A new return contract."
+    assert assets._compute_tool_schema_hash(machine) != first
+    tools[0].description = "Get."
+    tools[0].read_only_hint = True
+    assert assets._compute_tool_schema_hash(machine) != first
+    tools[0].read_only_hint = False
     tools.reverse()
     assert assets._compute_tool_schema_hash(machine) == first
     tools.append(MCPToolInfo("get.quote", "Get.", {}, "demo"))

@@ -26,12 +26,11 @@ import structlog
 from ..mcp_composite import builtin_registry_of
 from ..mcp_sanitize import (
     is_untrusted_server,
-    sanitize_tool_set,
-    unsalvageable_required_params,
+    selected_tools,
+    wrapper_name,
 )
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
-from ..tool_generator import wrapper_name
 
 if TYPE_CHECKING:
     from ._tool_reconcile import OverlayArgs
@@ -40,7 +39,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "3"
+OVERLAY_SELECTION_VERSION = "4"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -62,18 +61,6 @@ def _relative_link_target(link_path: str, target_path: str) -> str:
     whole root sits one level nearer ``_internal`` than a folder does.
     """
     return posixpath.relpath(target_path, posixpath.dirname(link_path))
-
-
-def selected_tools(tools, *, untrusted: bool):
-    """Pick the descriptor each wrapper calls, in discovery order."""
-    if untrusted:
-        return sanitize_tool_set(tools).kept
-    # Python binds the last definition the generator can emit.
-    selected = {}
-    for tool in tools:
-        if not unsalvageable_required_params(tool.input_schema):
-            selected[wrapper_name(tool.name)] = tool
-    return list(selected.values())
 
 
 def doc_name(tool_name: str, untrusted: bool) -> str:

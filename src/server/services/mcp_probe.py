@@ -36,7 +36,7 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from harness.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret
+from harness.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret, read_only_hint
 from src.server.database.user_vault_secrets import get_user_secrets_decrypted
 from src.server.models.mcp_server import (
     ProbeResult,
@@ -781,6 +781,7 @@ async def _probe(
             "name": t.name,
             "description": t.description or "",
             "input_schema": t.input_schema or {},
+            "read_only_hint": read_only_hint(t),
         }
         for t in result.tools
     ]

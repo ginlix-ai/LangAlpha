@@ -20,12 +20,13 @@ import structlog
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
+from .mcp_examples import example_inputs
 from .mcp_sanitize import (
     DEFAULT_TOOL_TEXT_MAX_LEN,
     discovery_should_use_secrets,
     is_untrusted_server,
     sanitize_tool_markdown,
-    sanitize_tool_name,
+    wrapper_name,
     sanitize_tool_set,
     sanitize_tool_text,
 )
@@ -69,15 +70,6 @@ _WRAPPER_CODEGEN_MAJOR = "5"
 # lives in sandbox/jobs/protocol.py (``_TRACE_READ_MAX``: the read sizes the
 # file and skips one far past any legit trace).
 RESULT_BODY_TRACE_BUDGET_BYTES = 4 * 1024 * 1024
-
-
-def wrapper_name(name: str) -> str:
-    """Map an MCP tool name to a wrapper function name.
-
-    Uses the shared identifier sanitizer; falls back to a stable placeholder so
-    codegen and overlay selection agree even on the fallback name.
-    """
-    return sanitize_tool_name(name) or "_invalid_tool"
 
 
 @dataclass(frozen=True)
@@ -232,29 +224,36 @@ except ImportError:
         required = [b for b in bindings if b.info["required"]]
         optional = [b for b in bindings if not b.info["required"]]
 
+        # Never overwrite an optional input named "arguments" before
+        # reading it. Leave the public signature intact.
+        local = "arguments"
+        names = {b.py for b in bindings}
+        while local in names:
+            local += "_"
+
         # Untrusted tool names are hostile-capable text — emit server/tool via
         # repr so a hostile name can't escape the string literal and inject
         # code. Builtins keep the historical double-quoted literal.
         if untrusted:
             call_line = (
-                f"    return _call_mcp_tool({server_name!r}, {tool.name!r}, arguments)"
+                f"    return _call_mcp_tool({server_name!r}, {tool.name!r}, {local})"
             )
         else:
             call_line = (
-                f'    return _call_mcp_tool("{server_name}", "{tool.name}", arguments)'
+                f'    return _call_mcp_tool("{server_name}", "{tool.name}", {local})'
             )
 
         if required:
-            body = "    arguments = {\n" + _entries(required) + "\n    }\n"
+            body = f"    {local} = {{\n" + _entries(required) + "\n    }\n"
         else:
-            body = "    arguments = {}\n"
+            body = f"    {local} = {{}}\n"
         if optional:
             body += (
                 "\n"
                 "    # Optional params: None means \"not provided\" — drop the key.\n"
                 "    # (Required params above are always sent; their None is a JSON null.)\n"
                 "    optional = {\n" + _entries(optional) + "\n    }\n"
-                "    arguments.update({k: v for k, v in optional.items() if v is not None})\n"
+                f"    {local}.update({{k: v for k, v in optional.items() if v is not None}})\n"
             )
 
         return f'''def {func_name}({param_str}) -> {docs.return_type}:
@@ -281,9 +280,7 @@ except ImportError:
         not ship.
         """
         bindings: list[_ParamBinding] = []
-        seen: set[str] = set()
-        for wire, info in tool.get_parameters().items():
-            py = sanitize_tool_name(wire)
+        for wire, py, info in tool.wrapper_parameters():
             if py is None:
                 if info["required"]:
                     logger.warning(
@@ -300,9 +297,6 @@ except ImportError:
                     param=wire,
                 )
                 continue
-            while py in seen:
-                py += "_"
-            seen.add(py)
             if not isinstance(info.get("description"), str):
                 info["description"] = ""
             bindings.append(_ParamBinding(wire, py, info))
@@ -311,10 +305,7 @@ except ImportError:
     def _render_signature_params(self, bindings: list[_ParamBinding]) -> str:
         """Render the wrapper parameter list, required params first."""
         rendered = []
-        ordered = [b for b in bindings if b.info["required"]] + [
-            b for b in bindings if not b.info["required"]
-        ]
-        for b in ordered:
+        for b in bindings:
             annotation = self._annotation(b.info)
             if b.info["required"]:
                 rendered.append(f"{b.py}: {annotation}")
@@ -430,45 +421,30 @@ except ImportError:
             if len(enum) > _MAX_DOC_ENUM_VALUES:
                 shown += ", ..."
             parts.append(f"[allowed: {shown}]")
-        default = self._display_default(info)
-        if default is not None:
-            parts.append(f"[default: {default!r}]")
+        default = info.get("default")
+        if info.get("has_default") and default is not None:
+            if not enum or default in enum:
+                parts.append(f"[default: {default!r}]")
+            elif not info["required"]:
+                parts.append("[default outside allowed values, pass an explicit value]")
         return (" " + " ".join(parts)) if parts else ""
 
     def _render_example_call(
         self, tool: MCPToolInfo, bindings: list[_ParamBinding]
     ) -> str | None:
-        """Only show a call if the schema supplies every required value."""
-        example_args = []
-        for b in bindings:
-            if not b.info["required"]:
+        """Only show an executable example for an explicitly read-only tool."""
+        if getattr(tool, "read_only_hint", False) is not True:
+            return None
+        params = {b.wire: b.info for b in bindings if b.wire not in tool.filled_params}
+        for args in example_inputs(tool.input_schema, params):
+            values = [f"{b.py}={args[b.wire]!r}" for b in bindings if b.wire in args]
+            call = f"{wrapper_name(tool.name)}({', '.join(values)})"
+            # The example must fit both renderers without truncation or a fence breakout.
+            if len(call) + call.count("\\") > DEFAULT_TOOL_TEXT_MAX_LEN:
                 continue
-            value = self._example_value(b.info)
-            if value is None:
-                return None
-            example_args.append(f"{b.py}={value}")
-        call = f"{wrapper_name(tool.name)}({', '.join(example_args)})"
-        # Omit a call that would be truncated or escape the Markdown fence.
-        if len(call) + call.count("\\") > DEFAULT_TOOL_TEXT_MAX_LEN:
-            return None
-        if any(fence in call for fence in ('"""', "'''", "```")):
-            return None
-        return call
-
-    @staticmethod
-    def _display_default(info: dict[str, Any]) -> Any:
-        default = info.get("default")
-        enum = info.get("enum")
-        if not info.get("has_default") or (enum and default not in enum):
-            return None
-        return default
-
-    def _example_value(self, info: dict[str, Any]) -> str | None:
-        default = self._display_default(info)
-        if default is not None:
-            return repr(default)
-        enum = info.get("enum")
-        return repr(enum[0]) if enum else None
+            if not any(fence in call for fence in ('"""', "'''", "```")):
+                return call
+        return None
 
     def generate_tool_documentation(
         self, tool: MCPToolInfo, *, untrusted: bool = False
@@ -729,6 +705,7 @@ except ImportError:
 # typed array, a nullable anyOf, and a default.
 _EMISSION_PROBE_TOOL = MCPToolInfo(
     name="probe_tool",
+    read_only_hint=True,
     description=(
         "Emission probe.\n\nArgs:\n    type: Choose a mode.\n"
         "    class: Category.\n\nReturns:\n    dict: probe result"
@@ -736,7 +713,7 @@ _EMISSION_PROBE_TOOL = MCPToolInfo(
     input_schema={
         "type": "object",
         "properties": {
-            "type": {"type": "string", "enum": ["market", "limit"]},
+            "type": {"type": "string", "enum": ["market", "limit"], "examples": ["limit"]},
             "class": {"type": "string", "default": "basic"},
             "tags": {"type": "array", "items": {"type": "string"}},
             "note": {

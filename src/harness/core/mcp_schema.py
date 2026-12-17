@@ -7,10 +7,12 @@ disagreeing about what a tool's parameters or return type are.
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from inspect import cleandoc
 from textwrap import dedent
 from typing import Any, NamedTuple
+
+from .mcp_sanitize import sanitize_tool_name, wrapper_name
 
 
 def client_identity(client: object) -> dict[str, Any] | None:
@@ -104,6 +106,7 @@ def _split_returns(description: str | None) -> tuple[str, str]:
     """An indented parameter can itself be called 'returns'."""
     if not isinstance(description, str) or not description:
         return "", ""
+    description = description.replace("\r\n", "\n").replace("\r", "\n")
     text = dedent(description) if description[0].isspace() else description
     match = _RETURNS_HEADER.search(text)
     if not match and not _ARGS_HEADER.search(text):
@@ -175,7 +178,13 @@ def parse_tool_description(
     if not args:
         return ToolDescription(summary.strip(), descriptions, returns)
 
-    body = dedent(args[0].strip("\n"))
+    # A following section at column zero must not prevent dedenting
+    # the argument block or turn its heading into an argument.
+    body = args[0].strip("\n")
+    tail = ""
+    if body[:1].isspace() and (heading := re.search(r"(?m)^\S", body)):
+        body, tail = body[:heading.start()], body[heading.start():]
+    body = dedent(body)
     fields = re.split(r"(?m)^([\w.-]+)(?:[ \t]*\([^:\n]+\))?:[ \t]*", body)
     prose = [summary.strip(), fields[0].strip()]
     for name, text in zip(fields[1::2], fields[2::2], strict=True):
@@ -185,6 +194,7 @@ def parse_tool_description(
             prose.append(f"{name}: {text}".strip())
             continue
         descriptions[name] = _merge_guidance(descriptions.get(name, ""), text.strip())
+    prose.append(tail.strip())
     return ToolDescription("\n\n".join(filter(None, prose)), descriptions, returns)
 
 
@@ -298,6 +308,9 @@ def hide_host_arguments(
         **input_schema,
         "properties": {k: v for k, v in properties.items() if k not in dropped},
     }
+    # A complete example may name the hidden field and give it a value.
+    # Leave examples on the visible properties available to the generator.
+    schema.pop("examples", None)
     required = input_schema.get("required")
     if isinstance(required, list):
         kept = [r for r in required if r not in dropped]
@@ -318,6 +331,8 @@ class MCPToolInfo:
         input_schema: dict[str, Any],
         server_name: str,
         filled_params: frozenset[str] = frozenset(),
+        *,
+        read_only_hint: bool = False,
     ) -> None:
         self.name = name
         self.description = description
@@ -327,6 +342,7 @@ class MCPToolInfo:
         #: on this tool's calls (``hide_host_arguments``); any other it takes
         #: out of a call.
         self.filled_params = filled_params
+        self.read_only_hint = read_only_hint
 
     def get_parameters(self) -> dict[str, Any]:
         """Return ``{param_name: {type, description, required, default, ...}}``.
@@ -368,11 +384,27 @@ class MCPToolInfo:
 
         return params
 
+    def wrapper_parameters(self) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
+        """Resolve name collisions in schema order, then emit Python signature order."""
+        optional = []
+        seen: set[str] = set()
+        for wire, info in self.get_parameters().items():
+            py = sanitize_tool_name(wire)
+            if py is not None:
+                while py in seen:
+                    py += "_"
+                seen.add(py)
+            if info["required"]:
+                yield wire, py, info
+            else:
+                optional.append((wire, py, info))
+        yield from optional
+
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name,
+            "name": wrapper_name(self.name),
             "description": self.description,
-            "parameters": self.get_parameters(),
+            "parameters": {py: info for _, py, info in self.wrapper_parameters() if py is not None},
             "server_name": self.server_name,
             "return_type": extract_return_type(self.description),
         }

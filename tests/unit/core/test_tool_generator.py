@@ -8,6 +8,7 @@ import ast
 
 import pytest
 
+from harness.agent.prompts.formatter import _format_server_detailed
 from harness.core.mcp_registry import MCPToolInfo
 from harness.core.mcp_schema import parse_tool_description
 from harness.core.tool_generator import ToolFunctionGenerator
@@ -18,6 +19,7 @@ def _make_tool(
     description: str = "Fetch data",
     input_schema: dict | None = None,
     server_name: str = "test_server",
+    read_only: bool = True,
 ) -> MCPToolInfo:
     schema = input_schema or {
         "type": "object",
@@ -34,6 +36,7 @@ def _make_tool(
         description=description,
         input_schema=schema,
         server_name=server_name,
+        read_only_hint=read_only,
     )
 
 
@@ -97,22 +100,88 @@ class TestAnnotation:
         assert gen._annotation(_info(type="custom", nullable=True)) == "Any"
 
 
-class TestExampleValue:
-    """Tests for _example_value (schema-true example precedence)."""
+def _example_call(schema, *, read_only=True):
+    gen = ToolFunctionGenerator()
+    tool = _make_tool(input_schema=schema, read_only=read_only)
+    source = gen._generate_function(tool, "srv", untrusted=True)
+    wrapper = ast.get_docstring(ast.parse(source).body[0])
+    markdown = gen.generate_tool_documentation(tool, untrusted=True)
 
-    def test_type_alone_does_not_supply_a_value(self):
-        gen = ToolFunctionGenerator()
-        for kind in ("string", "number", "integer", "boolean", "array", "object", None):
-            assert gen._example_value(_info(type=kind)) is None
+    def calls(text):
+        return [line.strip() for line in text.splitlines() if line.strip().startswith("result = ")]
 
-    def test_default_wins_over_enum(self):
-        gen = ToolFunctionGenerator()
-        info = _info(enum=["a", "b"], has_default=True, default="b")
-        assert gen._example_value(info) == "'b'"
+    assert calls(wrapper) == calls(markdown)
+    if not calls(wrapper):
+        assert "## Import" in markdown and "from tools.test_server import get_data" in markdown
+        return None
+    (call,) = calls(wrapper)
+    return call
 
-    def test_enum_first_value_when_no_default(self):
-        gen = ToolFunctionGenerator()
-        assert gen._example_value(_info(enum=["market", "limit"])) == "'market'"
+
+def test_complete_example_wins_and_uses_python_names():
+    schema = {
+        "type": "object",
+        "properties": {
+            "type": {"type": "string", "examples": ["fallback"]},
+            "end-date": {"type": "string"},
+        },
+        "required": ["type"],
+        "examples": [
+            {"end-date": "missing required field"},
+            {"type": "unknown field", "tenant": "hidden"},
+            {"type": 0},
+            {"type": "annual", "end-date": "2025-12-31"},
+        ],
+    }
+    assert _example_call(schema) == "result = get_data(type_='annual', end_date='2025-12-31')"
+    assert _example_call(schema, read_only=False) is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "value"),
+    [
+        ({"examples": ["bad", "c"], "default": "b"}, "c"),
+        ({"examples": [42], "default": "b"}, "b"),
+        ({"examples": "bad", "default": "unknown"}, "a"),
+    ],
+)
+def test_required_input_prefers_valid_example_then_default_then_enum(overrides, value):
+    schema = {
+        "properties": {"mode": {"type": "string", "enum": ["a", "b", "c"], **overrides}},
+        "required": ["mode"],
+    }
+    assert _example_call(schema) == f"result = get_data(mode={value!r})"
+
+
+def test_check_the_request_including_wrapper_defaults():
+    schema = {
+        "properties": {
+            "q": {"type": "string", "examples": ["AAPL"]},
+            "limit": {"type": "integer", "default": 20},
+        },
+        "required": ["q"],
+        "not": {"properties": {"limit": {"const": 20}}, "required": ["limit"]},
+    }
+    assert _example_call(schema) is None
+    schema["examples"] = [{"q": "MSFT", "limit": 5}]
+    assert _example_call(schema) == "result = get_data(q='MSFT', limit=5)"
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"type": "string"},
+        {"type": "number", "examples": [True]},
+        {"type": "integer", "examples": [float("inf")]},
+        {"type": "array", "items": {"type": "string"}, "examples": [[1]]},
+        {"pattern": "(a+)+$", "examples": ["a" * 48 + "!"]},
+        {"$ref": "https://example.invalid/schema", "examples": ["AAPL"]},
+        {"type": 1, "examples": ["AAPL"]},
+        {"examples": ["x" * 2100]},
+    ],
+)
+def test_unusable_or_unsafe_examples_keep_the_import(prop):
+    assert _example_call({"properties": {"q": prop}, "required": ["q"]}) is None
 
 
 @pytest.mark.parametrize(
@@ -177,10 +246,17 @@ class TestGenerateFunction:
             }
         )
         code = gen._generate_function(tool, "server")
-        # required_param (int) should appear before optional_param
-        req_pos = code.find("required_param: int")
-        opt_pos = code.find("optional_param: str | None = None")
-        assert req_pos < opt_pos
+        assert "required_param: int, optional_param: str | None = None" in code
+        signature = ast.parse(code).body[0].args
+        prompt = tool.to_dict()
+        assert [arg.arg for arg in signature.args] == list(prompt["parameters"]) == [
+            "required_param", "optional_param"
+        ]
+        lines = _format_server_detailed("server", [prompt], None)
+        assert any(
+            "get_data(required_param: integer, optional_param: string = None)" in line
+            for line in lines
+        )
 
 
 class TestGenerateToolModule:
@@ -299,6 +375,7 @@ class TestWireKeyRoundTrip:
     def _keyword_tool(self):
         return _make_tool(
             name="place-order",
+            read_only=False,
             input_schema={
                 "type": "object",
                 "properties": {
@@ -481,6 +558,7 @@ class TestDocsWrapperParity:
         gen = ToolFunctionGenerator()
         tool = _make_tool(
             name="place-order",
+            read_only=False,
             input_schema={
                 "type": "object",
                 "properties": {
@@ -761,3 +839,62 @@ class TestDocstringSchemaFacts:
         module = gen.generate_tool_module("srv", [tool])
         assert "'v11', ...]" in module
         assert "'v12'" not in module
+
+
+def test_documented_call_keeps_wire_values_when_names_overlap_wrapper_locals():
+    names = ["arguments", "arguments_", "_call_mcp_tool", "__debug__", "type", "type_"]
+    example = {name: index for index, name in enumerate(names)}
+    tool = _make_tool(
+        name="get-value",
+        input_schema={
+            "properties": {name: {"type": "integer"} for name in names},
+            "required": ["type_"],
+            "examples": [example],
+        },
+    )
+    generator = ToolFunctionGenerator()
+    namespace = {}
+    exec(generator.generate_tool_module("test_server", [tool], untrusted=True), namespace)
+    namespace["_call_mcp_tool"] = lambda *args: args
+    doc = generator.generate_tool_documentation(tool, untrusted=True)
+    call, = [line for line in doc.splitlines() if line.startswith("result = ")]
+    exec(call, namespace)
+    assert namespace["result"] == ("test_server", "get-value", example)
+    prompt = tool.to_dict()
+    assert prompt["name"] == "get_value"
+    assert list(prompt["parameters"]) == [
+        "type__", "arguments", "arguments_", "_call_mcp_tool_", "__debug___", "type_"
+    ]
+
+
+def test_windows_docstring_keeps_argument_guidance_separate_from_notes():
+    docs = parse_tool_description(
+        "Read.\r\nArgs:\r\n    symbol: Ticker.\r\n    returns: Series.\r\n"
+        "\r\nNotes:\r\n    Cached.\r\nReturns:\r\n    dict: Data.\r\n"
+    )
+    assert docs.args == {"symbol": "Ticker.", "returns": "Series."}
+    assert docs.summary == "Read.\n\nNotes:\n    Cached."
+    assert docs.returns == "dict: Data."
+
+
+def test_examples_follow_the_declared_json_schema_dialect():
+    schema = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {"symbol": {"examples": ["AAPL"]}, "exchange": {}},
+        "required": ["symbol"],
+        "dependencies": {"symbol": ["exchange"]},
+    }
+    assert _example_call(schema) is None
+    schema["examples"] = [{"symbol": "AAPL", "exchange": "XNAS"}]
+    assert _example_call(schema) == "result = get_data(symbol='AAPL', exchange='XNAS')"
+    schema["$schema"] = "https://example.invalid/unknown-dialect"
+    assert _example_call(schema) is None
+
+
+def test_invalid_optional_enum_default_is_flagged_and_never_sent_as_an_example():
+    schema = {"properties": {"mode": {"default": "old", "enum": ["fast", "slow"]}}}
+    assert _example_call(schema) is None
+    tool = _make_tool(input_schema=schema)
+    doc = ToolFunctionGenerator().generate_tool_documentation(tool)
+    assert "default outside allowed values" in doc
+    assert "[default: 'old']" not in doc

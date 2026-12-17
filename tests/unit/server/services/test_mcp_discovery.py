@@ -17,7 +17,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from harness.config.core import MCPServerConfig
+from harness.config.core import CoreConfig, MCPConfig, MCPServerConfig
+from harness.core.mcp_composite import SchemaOnlyRegistry
+from harness.core.tool_generator import ToolFunctionGenerator
 from src.server.services import mcp_discovery
 from src.server.services.mcp_discovery import (
     MAX_SCHEMA_CHARS_PER_SERVER,
@@ -155,6 +157,11 @@ class TestSanitizeDescription:
         # The literal triple-quote can no longer terminate a docstring.
         assert '"""' not in desc
         assert '\\"\\"\\"' in desc
+
+    def test_cache_does_not_apply_python_literal_escaping(self):
+        description = r"Use C:\data\prices."
+        kept, _ = sanitize_discovered_tools([_tool("t", description=description)])
+        assert kept[0]["description"] == description
 
     def test_none_description_becomes_empty_string(self):
         kept, _ = sanitize_discovered_tools([_tool("t", description=None)])
@@ -749,3 +756,25 @@ class TestToolSnapshotIndex:
         srv = self._srv(source="builtin")
         index = ToolSnapshotIndex(user_rows=[self._row(srv, tools=[_tool("x")])])
         assert index.snapshot(srv) is None
+
+
+def test_cached_read_only_hint_controls_documented_examples():
+    server = MCPServerConfig(name="books", transport="stdio", command="demo", source="user")
+    schema = {"properties": {"q": {"examples": ["ABC"]}}, "required": ["q"]}
+    kept, skipped = sanitize_discovered_tools([
+        {**_tool("lookup", input_schema=schema), "read_only_hint": True},
+        {**_tool("order", input_schema=schema), "read_only_hint": "true"},
+        _tool("unknown", input_schema=schema),
+    ])
+    assert not skipped
+    builtin = SimpleNamespace(
+        config=CoreConfig.model_construct(mcp=MCPConfig()), get_all_tools=lambda: {},
+    )
+    registry = SchemaOnlyRegistry(builtin, [server], {"books": kept})
+    gen = ToolFunctionGenerator()
+    docs = [
+        gen.generate_tool_documentation(t, untrusted=True)
+        for t in registry.get_all_tools()["books"]
+    ]
+    assert "result = lookup(q='ABC')" in docs[0]
+    assert all("## Import" in doc for doc in docs[1:])

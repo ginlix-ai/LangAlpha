@@ -156,6 +156,15 @@ def vault_refs(value: str) -> list[str]:
     return VAULT_REF_RE.findall(value or "")
 
 
+def read_only_hint(tool: object) -> bool:
+    """Only for documentation. Server annotations never grant permission."""
+    annotations = getattr(tool, "annotations", None)
+    return (
+        getattr(annotations, "read_only_hint", None) is True
+        and getattr(annotations, "destructive_hint", None) in (None, False)
+    )
+
+
 def is_untrusted_server(server) -> bool:
     """True for every server that is not a built-in.
 
@@ -246,9 +255,24 @@ def sanitize_tool_name(name: str) -> str | None:
         return None
     if not candidate.isidentifier():
         return None
-    if keyword.iskeyword(candidate) or keyword.issoftkeyword(candidate):
+    # Python forbids assigning __debug__. The generated module needs its
+    # dispatcher to stay callable even if a server uses the same name.
+    if (
+        candidate in {"__debug__", "_call_mcp_tool"}
+        or keyword.iskeyword(candidate)
+        or keyword.issoftkeyword(candidate)
+    ):
         candidate = f"{candidate}_"
     return candidate
+
+
+def wrapper_name(name: str) -> str:
+    """Map an MCP tool name to a wrapper function name.
+
+    Uses the shared identifier sanitizer; falls back to a stable placeholder so
+    codegen and overlay selection agree even on the fallback name.
+    """
+    return sanitize_tool_name(name) or "_invalid_tool"
 
 
 def unsalvageable_required_params(input_schema) -> list[str]:
@@ -332,3 +356,17 @@ def sanitize_tool_set(tools: list) -> SanitizedToolSet:
         seen.add(sanitized)
         result.kept.append(tool)
     return result
+
+
+def selected_tools(tools: list, *, untrusted: bool) -> list:
+    """Descriptors that supply the callable wrappers, in discovery order.
+
+    An untrusted module keeps the first name after sanitization. For
+    built-ins Python binds the last definition the generator can emit.
+    """
+    candidates = sanitize_tool_set(tools).kept if untrusted else tools
+    selected = {}
+    for tool in candidates:
+        if not unsalvageable_required_params(tool.input_schema):
+            selected[wrapper_name(tool.name)] = tool
+    return list(selected.values())

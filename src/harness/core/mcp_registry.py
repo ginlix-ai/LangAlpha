@@ -55,6 +55,7 @@ from .mcp_diagnostics import (
     loggable,
     quotes_the_request,
 )
+from .mcp_sanitize import read_only_hint
 from .mcp_schema import (
     HostArgumentSpelling,
     MCPToolInfo,
@@ -735,6 +736,7 @@ class MCPServerConnector:
             input_schema=view.schema,
             server_name=self.config.name,
             filled_params=view.filled,
+            read_only_hint=read_only_hint(tool),
         )
 
     def _allowed(self, listed: list[MCPToolInfo]) -> list[MCPToolInfo]:

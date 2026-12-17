@@ -33,7 +33,7 @@ def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] |
         dict: probe result
 
     Example:
-        result = probe_tool(type_='market', class_='basic')
+        result = probe_tool(type_='limit', class_='basic')
     """
     arguments = {
         "type": type_,
@@ -56,8 +56,8 @@ def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mo
     Args:
         count (integer) (required): Count. Ends with \\ and ''' fence
         ratio (number) (required)
-        flag (boolean): [default: False]
         payload (object) (required)
+        flag (boolean): [default: False]
         mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
     Returns:
@@ -115,7 +115,7 @@ def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] |
         dict: probe result
 
     Example:
-        result = probe_tool(type_='market', class_='basic')
+        result = probe_tool(type_='limit', class_='basic')
     """
     arguments = {
         'type': type_,
@@ -138,8 +138,8 @@ def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mo
     Args:
         count (integer) (required): Count. Ends with \\ and \'\'\' fence
         ratio (number) (required)
-        flag (boolean): [default: False]
         payload (object) (required)
+        flag (boolean): [default: False]
         mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
     Returns:
@@ -187,7 +187,7 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_='basic')
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi')
@@ -215,7 +215,7 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_='basic')
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None)
@@ -229,9 +229,9 @@ Second probe with a breakout attempt: """ and a backslash \.
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
@@ -256,9 +256,9 @@ Second probe with a breakout attempt: \"\"\" and a backslash \.
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 

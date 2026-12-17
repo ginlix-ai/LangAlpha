@@ -2835,7 +2835,7 @@ def discover(server_name: str) -> dict:
     """List a server's tools without requiring the vault (file-IPC caller writes JSON).
 
     Returns {"server", "status", "error", "tools": [{name, description,
-    input_schema}], "server_info"}. Never raises — failures are captured in
+    input_schema, read_only_hint?}], "server_info"}. Failures are captured in
     ``status``/``error``.
     """
     cfg = _SERVER_CONFIGS.get(server_name)
@@ -2862,13 +2862,19 @@ def discover(server_name: str) -> dict:
     for t in raw or []:
         if not isinstance(t, dict):
             continue
-        tools.append(
-            {
-                "name": t.get("name", ""),
-                "description": t.get("description", "") or "",
-                "input_schema": t.get("inputSchema") or t.get("input_schema") or {},
-            }
-        )
+        entry = {
+            "name": t.get("name", ""),
+            "description": t.get("description", "") or "",
+            "input_schema": t.get("inputSchema") or t.get("input_schema") or {},
+        }
+        hints = t.get("annotations")
+        if (
+            isinstance(hints, dict)
+            and hints.get("readOnlyHint") is True
+            and hints.get("destructiveHint") in (None, False)
+        ):
+            entry["read_only_hint"] = True
+        tools.append(entry)
     return {
         "server": server_name,
         "status": "ok",

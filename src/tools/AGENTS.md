@@ -133,7 +133,8 @@ Returns:
 at runtime, so keys, ordering, units, timestamp format and the error shape are a
 programming contract, not a preview. Codegen also anchors on the literal `Returns:`
 label (`parse_tool_description`). Keep it complete; `AGENT_CONTRACT.md` § Docstring
-standard has the exact pattern.
+standard has the exact pattern. For a read-only MCP tool, supply examples in
+the input schema as described in its "Examples for generated calls" section.
 
 Do not harmonise the two. A direct tool given the MCP treatment buys nothing, and an
 MCP tool given the direct treatment breaks the sandbox code that reads it.

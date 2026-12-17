@@ -38,10 +38,11 @@ from ..paths import SandboxLayout
 from ..mcp_sanitize import (
     discovery_affecting_payload,
     is_untrusted_server,
+    selected_tools,
 )
 from ..tool_generator import MCP_CLIENT_CODEGEN_VERSION
 from ..project_context import ProjectContext, current_project
-from .tool_overlay import OVERLAY_SELECTION_VERSION, read_union_ledger, selected_tools
+from .tool_overlay import OVERLAY_SELECTION_VERSION, read_union_ledger
 from .tree_upload import upload_tree
 from harness.core.sandbox._shared import (
     _LOCK_VOLATILE_KEYS,
@@ -209,8 +210,8 @@ async def publish_vault_secrets(
 def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
     """Hash the current MCP tool schemas from the live registry.
 
-    Captures tool names + input schemas so that adding/removing/modifying
-    a tool on a running MCP server is detected even if the .py file is unchanged.
+    A remote server can change its guidance or read-only hint without
+    changing its input schema or shipping a new server file.
     """
     registry = sync_registry(sandbox)
     if not registry:
@@ -220,15 +221,22 @@ def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
     untrusted = {s.name: is_untrusted_server(s) for s in sandbox.config.mcp.servers}
     for server_name in sorted(all_tools):
         tools = all_tools[server_name]
-        selected = selected_tools(tools, untrusted=untrusted.get(server_name, True))
-        if len(selected) != len(tools):
-            # Sorting raw names hides a change of winner on a collision.
-            winners = sorted(t.name for t in selected)
-            parts.append(f"{server_name}:selected:{json.dumps(winners)}")
-        for tool in sorted(tools, key=lambda t: t.name):
-            parts.append(
-                f"{server_name}:{tool.name}:{json.dumps(tool.input_schema, sort_keys=True)}"
+        # Hash only the descriptors that actually supply the wrappers.
+        # A different winner on a collision changes the wire name or schema.
+        sanitize = untrusted.get(server_name, True)
+        selected = selected_tools(tools, untrusted=sanitize)
+        for tool in sorted(selected, key=lambda t: t.name):
+            inputs = (
+                server_name,
+                sanitize,
+                tool.name,
+                tool.description if isinstance(tool.description, str) else "",
+                tool.input_schema,
+                tool.read_only_hint is True,
+                sorted(tool.filled_params),
             )
+            # Property order sets positional arguments and resolves name collisions.
+            parts.append(json.dumps(inputs))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
