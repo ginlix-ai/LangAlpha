@@ -184,3 +184,44 @@ async def test_no_growth_is_stamped_across_a_fallback_answer():
 
     assert context_growth(after, "m") is None
     assert context_growth(by, "m") is None
+
+
+async def test_rows_the_turn_restates_reach_the_call_answering_from_the_summary(monkeypatch):
+    """A persistent turn's brief, taken from view by the summary, is sent in
+    the same call, after what the summary kept, and saved ahead of the answer."""
+    monkeypatch.setattr(mw_module, "get_stream_writer", lambda: lambda _s: None)
+    brief = HumanMessage("brief", id="brief")
+    seen: list = []
+
+    def restated(state):
+        # The view is past the new cut, so no earlier summary's cut applies.
+        assert state["_summarization_event"] is None
+        seen.append([m.id for m in state["messages"]])
+        return [brief]
+
+    mw = _middleware(build_summary_message("condensed", None)).with_restated(restated)
+    sent: list = []
+
+    async def handler(request):
+        sent.append(list(request.messages))
+        return ModelResponse(result=[AIMessage("done", id="ai-done", response_metadata={"model_name": "m"})])
+
+    history = _history()
+    request = ModelRequest(
+        model=_Model(messages=iter([])), messages=history, system_message=None, tool_choice=None,
+        tools=[], response_format=None,
+        state={
+            "messages": history, "_cached_input_tokens": 500,
+            # An earlier summary whose anchor this one summarizes away.
+            "_summarization_event": {
+                "cutoff_index": 3, "anchor_message_id": "a2",
+                "summary_message": build_summary_message("earlier", None),
+            },
+        },
+        runtime=None,
+    )
+    response = await mw.awrap_model_call(request, handler)
+
+    assert seen and "a0" not in seen[0]
+    assert sent[-1][-1] is brief
+    assert brief in response.model_response.result
