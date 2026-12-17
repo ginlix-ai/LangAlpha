@@ -215,6 +215,45 @@ def test_package_adoption_rollback_when_disable_fails(tmp_path, stop_fails):
         assert restore in result.stdout
 
 
+def test_package_adoption_interrupted_after_archiving_unit(tmp_path):
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            r"""
+            source helper/debian/cli
+            select_target tunnel-12345678
+            mkdir -p "$dir" "$root/current" "$XDG_CONFIG_HOME/systemd/user"
+            echo "# managed by langalpha-helper-$deployment" > "$XDG_CONFIG_HOME/systemd/user/$old"
+            touch "$dir/paired" "$root/current/langalpha-helper"
+            chmod +x "$root/current/langalpha-helper"
+            LANGALPHA_PACKAGE_INSTALLATION=$HOME/installation
+            echo current > "$LANGALPHA_PACKAGE_INSTALLATION"
+            printf 'pid=42\nstate=connected\n' > "$dir/state"
+            session() { :; }
+            flock() { :; }
+            service() {
+                echo "$*" >&2
+                if [[ $1 = show ]]; then echo 42; fi
+            }
+            mv() {
+                command mv "$2" "$3"
+                exit 72
+            }
+            adopt
+            """,
+        ],
+        env=dict(os.environ, HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path)),
+        text=True,
+        capture_output=True,
+    )
+    root = tmp_path / ".langalpha/helpers/tunnel-12345678"
+    assert result.returncode == 72, result.stderr
+    assert (root / "standalone.service").is_file()
+    assert (root / "package-id").read_text().strip() == "current"
+    assert "stop langalpha-helper@" not in result.stderr
+
+
 @pytest.mark.parametrize("pasted", [True, False])
 def test_package_needs_fresh_terminal_confirmation(pasted):
     master, slave = pty.openpty()

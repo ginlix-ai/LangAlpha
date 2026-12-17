@@ -42,9 +42,14 @@ Run `langalpha-helper adopt` while the standalone service is connected.
 Choose a quiet moment because the tunnel will restart. The command stops
 the managed standalone unit, starts the packaged service and checks that
 its process reports a connection. If startup fails it tries to restore
-the old service. If interrupted, run `adopt` again. On success the disabled unit and any old uninstall script
-move into the deployment folder as backups. Keep the state directory.
-Running the old uninstall script would delete it.
+the old service. Once the packaged service connects and the old unit
+is disabled, the command backs up the uninstall script and then the old
+unit in the deployment folder. Keep the state directory. Running the old
+uninstall script would delete it.
+
+If interrupted, run `adopt` again if the standalone unit is still in
+place. If it has already moved to `standalone.service` in the deployment
+folder, the handoff is complete. Check `langalpha-helper status` instead.
 
 Use **Reconnect** on the existing computer and paste the fresh command
 into `langalpha-helper connect` to replace a pairing. Confirm replacement only if you
