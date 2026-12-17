@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   payers: {} as Record<string, string>,
   gone: [] as string[],
   mutateAsync: vi.fn(),
+  refreshProgress: vi.fn(),
+  claimHere: vi.fn(),
   finish: vi.fn(),
   toWelcome: vi.fn(),
   home: vi.fn(),
@@ -37,6 +39,7 @@ const h = vi.hoisted(() => ({
   codex: ['gpt-astra', 'gpt-sol', 'gpt-luna'],
 }));
 vi.mock('@/packs/finance/welcome/Welcome', () => ({ default: () => null }));
+vi.mock('../../mac/MacHandoffStep', () => ({ default: () => <p>Handoff</p> }));
 vi.mock('@/hooks/useHomeWorkspace', () => ({
   homeWorkspaceQuery: () => ({ queryKey: ['home'], queryFn: h.home }),
 }));
@@ -88,6 +91,8 @@ vi.mock('../../answers/flow', async () => {
       tokenTarget: null,
       next: useSyncExternalStore(subscribe, () => h.next),
       progress: h.progress,
+      refreshProgress: h.refreshProgress,
+      claimHere: h.claimHere,
       finish: h.finish,
       retryFacts: h.retryFacts,
       toWelcome: h.toWelcome,
@@ -122,6 +127,7 @@ const stepTree = () => (
 );
 const renderStep = () => render(stepTree());
 const row = (name: string) => screen.getAllByText(name).map((el) => el.closest('li')).find((li) => li !== null) ?? null;
+const progress = (owner = 'browser') => ({ setup_on: owner, models: h.models, runs_on: 'cloud' });
 const saved = () => (h.mutateAsync.mock.calls[0] as unknown as [{ model_preference: Record<string, unknown> }])[0].model_preference;
 
 describe('DefaultStep', () => {
@@ -132,6 +138,8 @@ describe('DefaultStep', () => {
     h.payers = {};
     h.gone = [];
     h.mutateAsync = vi.fn(async () => ({}));
+    h.refreshProgress = vi.fn(async () => progress());
+    h.claimHere = vi.fn(async () => progress());
     h.finish = vi.fn(async () => true);
     h.toWelcome = vi.fn();
     h.home = vi.fn(async () => ({ workspace_id: 'home' }));
@@ -185,10 +193,10 @@ describe('DefaultStep', () => {
     expect(h.finish).not.toHaveBeenCalled();
   });
 
-  it('goes back to a step whose outcome is gone, as /setup would, so setup is not finished without it', () => {
-    h.next = 'model';
+  it.each(['server', 'computer', 'model'])('redirects a deep link when setup still requires %s', (step) => {
+    h.next = step;
     renderStep();
-    expect(screen.getByTestId('where')).toHaveTextContent('/setup/model');
+    expect(screen.getByTestId('where')).toHaveTextContent(`/setup/${step}`);
     expect(h.finish).not.toHaveBeenCalled();
   });
 
@@ -311,14 +319,16 @@ describe('DefaultStep', () => {
     expect(screen.getByText(/No models are available to you yet/)).toBeInTheDocument();
   });
 
-  it('saves nothing once setup was finished, or taken, by the other surface', () => {
-    h.progress = { setup_on: 'browser', setup_completed_at: '2026-11-19T00:00:00Z' };
-    const view = renderStep();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    view.unmount();
-    h.progress = { setup_on: 'app', setup_completed_at: null };
+  it.each([
+    ['browser', '2026-11-19T00:00:00Z', '/'],
+    ['app', null, '/setup/mac'],
+    ['mac_pending', null, '/setup/mac'],
+  ])('leaves a stale model link with owner %s and completion %s', (setup_on, setup_completed_at, path) => {
+    h.progress = { setup_on, setup_completed_at };
     renderStep();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(screen.getByTestId('where').textContent).toBe(path);
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+    expect(h.finish).not.toHaveBeenCalled();
   });
 
   it('saves the recommended model where the form opened on none and a refetch offers some', async () => {

@@ -55,6 +55,11 @@ export function nextSetupPath(next: SetupStep): string {
   return SETUP_STEP_PATHS[next];
 }
 
+// The last step also marks completion on records without a timestamp.
+export function setupFinished(progress: OnboardingProgress | null): boolean {
+  return !!progress?.setup_completed_at || progress?.setup_step === 'default';
+}
+
 /** Both answers, or null while either is missing. */
 export function readAnswers(progress: Pick<OnboardingProgress, 'models' | 'runs_on'> | null): SetupAnswers | null {
   if (!progress?.models || !progress.runs_on) return null;

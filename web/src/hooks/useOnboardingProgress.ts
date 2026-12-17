@@ -11,8 +11,7 @@ import { queryKeys } from '@/lib/queryKeys';
 /**
  * The onboarding progress record, read and written. Read again on every mount
  * and focus, since the hosted onboarding and the app on another device
- * write the same record: a setup screen that waits on the Mac passes
- * `refetchInterval` to see it move.
+ * write the same record. The setup wizard also polls while it is open.
  *
  * A read that fails is not tried again: every reader fails open on it, and a
  * retry would only hold the app's first paint. Nor is it read again on a
@@ -62,6 +61,18 @@ export function useOnboardingProgress(options: { enabled?: boolean; refetchInter
       void queryClient.invalidateQueries({ queryKey: key });
     },
   });
+  // Only a fresh, published record may authorize the next save. A cancelled
+  // refetch resolves with old data and no error. A superseded PATCH can
+  // succeed while the cache is invalidated, waiting on a newer answer.
+  const verifiedProgress = async (request: () => Promise<unknown>) => {
+    const before = queryClient.getQueryState(key)?.dataUpdateCount;
+    await request();
+    const current = queryClient.getQueryState<OnboardingProgress>(key);
+    if (!current?.data || current.status !== 'success' || current.isInvalidated || current.dataUpdateCount === before) {
+      throw new Error('Could not verify setup progress');
+    }
+    return current.data;
+  };
   return {
     progress: query.data ?? null,
     isLoading: query.isLoading,
@@ -69,6 +80,8 @@ export function useOnboardingProgress(options: { enabled?: boolean; refetchInter
     /** Read the record again, for a page whose read failed. */
     refetch: query.refetch,
     update: write.mutateAsync,
+    refreshProgress: () => verifiedProgress(query.refetch),
+    claimSetup: (owner: 'app' | 'browser') => verifiedProgress(() => write.mutateAsync({ setup_on: owner })),
     isUpdating: write.isPending,
   };
 }

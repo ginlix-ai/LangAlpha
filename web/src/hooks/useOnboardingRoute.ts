@@ -8,6 +8,7 @@ import { migrateOnboardingPrefs } from '@/pages/Onboarding/onboardingPrefsSchema
 import { useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { recentThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { onboardingRoute, type OnboardingRoute } from '@/pages/Setup/answers/gate';
+import { setupFinished } from '@/pages/Setup/answers/setupSteps';
 import { useSetupFacts } from '@/pages/Setup/answers/useSetupFacts';
 import { usePreferences } from './usePreferences';
 import { useSetupGate } from './useSetupGate';
@@ -80,7 +81,7 @@ function useReadOnboardingRoute(): OnboardingRoute {
   const legacy = useSetupGate({ enabled: !setup.isLoading && !answered && !unread });
 
   const onboarding = migrateOnboardingPrefs(readOtherPreference(preferences, 'onboarding'));
-  const setupCompleted = !!setup.progress?.setup_completed_at;
+  const setupCompleted = setupFinished(setup.progress);
   const signalled = !prefsLoaded || setup.progressFailed || setup.factsFailed || userUnread
     || !!setup.progress?.account_setup_completed_at
     || !!modelPrefs(preferences).preferred_model

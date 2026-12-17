@@ -293,6 +293,10 @@
       "claudeCodeOnCloud": "在你的云端计算机上运行的 Claude Code",
       "none": "你目前还没有可用的模型，之后可以在设置中选择默认模型。",
       "saveFailed": "默认模型没能保存，请重试。",
+      "takeOverTitle": "要在这里完成设置吗？",
+      "takeOverMessage": "设置将转到这里。继续后会保存你刚选的模型并完成设置。",
+      "takeOverFailed": "暂时无法确认设置是否已转到这里。已保留你选择的模型，请重试。",
+      "checkFailed": "暂时无法确认设置进度。已保留你选择的模型，请重试。",
       "recommendedSetup": "推荐配置",
       "useRecommended": "使用推荐配置",
       "customize": "自定义",
@@ -343,6 +347,7 @@
       "live": "等待你在 Mac 上登录应用…"
     },
     "moved": {
+      "appNote": "在桌面应用中完成设置后，这个标签页会自动跳转。你也可以关闭它。",
       "title": "设置已转到你的 Mac 上",
       "lead": "你正在 {{name}} 上的 {{brand}} 应用中完成设置。",
       "leadUnnamed": "你正在 Mac 上的 {{brand}} 应用中完成设置。",
@@ -393,6 +398,7 @@
     }
   },
   "continueMac": {
+    "appTitle": "要在这个应用中继续设置吗？",
     "kickerNotPaired": "这台 Mac 尚未配对",
     "title": "要在这台 Mac 上继续设置吗？",
     "leadPaired": "从你在浏览器中停下的地方继续。还剩这些：",

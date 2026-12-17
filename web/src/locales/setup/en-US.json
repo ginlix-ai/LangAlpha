@@ -294,6 +294,10 @@
       "claudeCodeOnCloud": "Claude Code on your cloud computer",
       "none": "No models are available to you yet. You can choose a default later in Settings.",
       "saveFailed": "Your default couldn't be saved. Try again.",
+      "takeOverTitle": "Finish setup here?",
+      "takeOverMessage": "Continuing here will move setup to this device, save the models you picked, and finish setup.",
+      "takeOverFailed": "We couldn't confirm the handoff. Your model choices are still here. Try again.",
+      "checkFailed": "We couldn't check your setup progress. Your model choices are still here. Try again.",
       "recommendedSetup": "Recommended setup",
       "useRecommended": "Use recommended",
       "customize": "Customize",
@@ -344,6 +348,7 @@
       "live": "Waiting for you to sign in to the app on your Mac…"
     },
     "moved": {
+      "appNote": "This tab updates when you finish setup in the desktop app. You can also close it.",
       "title": "Setup moved to your Mac",
       "lead": "You're finishing setup in the {{brand}} app on {{name}}.",
       "leadUnnamed": "You're finishing setup in the {{brand}} app on your Mac.",
@@ -394,6 +399,7 @@
     }
   },
   "continueMac": {
+    "appTitle": "Continue setup in this app?",
     "kickerNotPaired": "This Mac isn't paired",
     "title": "Continue setup on this Mac?",
     "leadPaired": "Pick up where you left off in the browser. Here's what's left:",

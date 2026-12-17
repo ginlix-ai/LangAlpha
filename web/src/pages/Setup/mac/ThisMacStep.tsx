@@ -8,6 +8,7 @@ import { useUser } from '@/hooks/useUser';
 import type { OnboardingProgressPatch, OnboardingRunsOn } from '@/api/onboarding';
 import { canAddThisMac, openConsolePage } from '@/lib/desktop';
 import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
+import { setupFinished } from '../answers/setupSteps';
 import { SetupFooter } from '../SetupFooter';
 import { useAnswerFlow } from '../answers/flow';
 import { StepError, StepKicker, StepLoadFailed, StepLoading } from '../answers/parts';
@@ -43,7 +44,7 @@ function ThisMacPage() {
   const [leaving, setLeaving] = useState(false);
 
   const progress = flow.progress;
-  const setupCompleted = !!progress?.setup_completed_at;
+  const setupCompleted = setupFinished(progress);
   const known = !!progress && !flow.isLoading;
   const applies = shell && !setupCompleted && availability.offered && availability.added === false;
   // A server read that failed leaves whether this Mac can pair, or already

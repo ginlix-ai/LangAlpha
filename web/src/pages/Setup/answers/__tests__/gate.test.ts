@@ -106,15 +106,25 @@ describe('shellTarget', () => {
 });
 
 describe('setupStartTarget', () => {
-  it('goes on to the next answer step whoever claimed setup, the Mac app with nothing claimed included', () => {
-    expect(setupStartTarget(answers(null, 'computer') as Exclude<OnboardingRoute, { kind: 'loading' }>)).toEqual({ kind: 'path', to: '/setup/computer' });
-    expect(setupStartTarget(answers('browser', 'model') as Exclude<OnboardingRoute, { kind: 'loading' }>)).toEqual({ kind: 'path', to: '/setup/model' });
+  it.each([
+    [true, 'browser', '/setup/continue'],
+    [true, 'mac_pending', '/setup/continue'],
+    [false, 'app', '/setup/mac'],
+    [false, 'mac_pending', '/setup/mac'],
+    [true, 'app', '/setup/default'],
+    [false, 'browser', '/setup/default'],
+    [true, null, '/setup/default'],
+    [false, null, '/setup/default'],
+  ] as const)('resumes explicit setup on desktop=%s with owner=%s at %s', (desktop, owner, to) => {
+    const route = answers(owner, 'default');
+    if (route.kind !== 'answers') throw new Error('Expected an unfinished setup');
+    expect(setupStartTarget(route, desktop)).toEqual({ kind: 'path', to });
   });
 
   it('asks the questions, sends the platform, opens the provider setup for no model, and the app once done', () => {
-    expect(setupStartTarget({ kind: 'questions', unpaired: false })).toEqual({ kind: 'path', to: '/setup/use' });
-    expect(setupStartTarget({ kind: 'platform' })).toEqual({ kind: 'platform' });
-    expect(setupStartTarget({ kind: 'provider' })).toEqual({ kind: 'path', to: '/setup/method' });
-    expect(setupStartTarget({ kind: 'done' })).toEqual({ kind: 'path', to: '/' });
+    expect(setupStartTarget({ kind: 'questions', unpaired: false }, false)).toEqual({ kind: 'path', to: '/setup/use' });
+    expect(setupStartTarget({ kind: 'platform' }, false)).toEqual({ kind: 'platform' });
+    expect(setupStartTarget({ kind: 'provider' }, false)).toEqual({ kind: 'path', to: '/setup/method' });
+    expect(setupStartTarget({ kind: 'done' }, false)).toEqual({ kind: 'path', to: '/' });
   });
 });

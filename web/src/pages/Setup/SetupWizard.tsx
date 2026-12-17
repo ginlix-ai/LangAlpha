@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
-import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router';
+import { Routes, Route, Navigate, matchPath, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Shield } from 'lucide-react';
 import { ExternalRedirect } from '@/components/ExternalRedirect';
@@ -9,8 +9,9 @@ import { useOnboardingRoute } from '@/hooks/useOnboardingRoute';
 import { useUser } from '@/hooks/useUser';
 import { skipSetup } from '@/hooks/useSetupGate';
 import { captureSetupReturn, returnFromSetup, withoutSetupReturnParam } from '@/lib/setupReturn';
+import { isDesktopShell } from '@/lib/desktop';
 import { SetupFooterSlot } from './SetupFooter';
-import { setupStartTarget } from './answers/gate';
+import { setupStepRedirect, setupStartTarget } from './answers/gate';
 import { StepLoadFailed, StepLoading } from './answers/parts';
 import type { SetupStep } from './answers/setupSteps';
 import { useSetupFacts } from './answers/useSetupFacts';
@@ -68,6 +69,7 @@ interface ProviderPlace {
  */
 type SetupPage =
   | { path: string; element: ReactNode; rail: 'answers'; step: AnswerRailStep }
+  | { path: 'mac' | 'continue' | 'this-mac'; element: ReactNode; rail: 'handoff'; step: 'computer' }
   | { path: string; element: ReactNode; rail: 'provider' | 'connect'; place: ProviderPlace };
 
 const PAGES: readonly SetupPage[] = [
@@ -75,22 +77,22 @@ const PAGES: readonly SetupPage[] = [
   { path: 'provider', element: <ProviderStep />, rail: 'connect', place: { index: 1, dot: 1, securityNote: 'always' } },
   { path: 'connect', element: <ConnectStep />, rail: 'connect', place: { index: 2, dot: 1, securityNote: 'keys' } },
   { path: 'claude-code', element: <ClaudeCodeStep />, rail: 'connect', place: { index: 2, dot: 1, securityNote: false } },
-  { path: 'models', element: <ModelPickStep />, rail: 'provider', place: { index: 3, dot: 2, securityNote: false } },
+  { path: 'models', element: <ModelPickStep />, rail: 'connect', place: { index: 3, dot: 2, securityNote: false } },
   { path: 'defaults', element: <DefaultsStep />, rail: 'provider', place: { index: 4, dot: 2, securityNote: false } },
   { path: 'ready', element: <DoneStep />, rail: 'provider', place: { index: 5, dot: 3, securityNote: false } },
   { path: 'use', element: <UseStep />, rail: 'answers', step: 'use' },
   { path: 'server', element: <ServerStep />, rail: 'answers', step: 'server' },
   { path: 'computer', element: <ComputerStep />, rail: 'answers', step: 'computer' },
   { path: 'ssh', element: <SshStep />, rail: 'answers', step: 'computer' },
-  { path: 'mac', element: <MacHandoffStep />, rail: 'answers', step: 'computer' },
-  { path: 'this-mac', element: <ThisMacStep />, rail: 'answers', step: 'computer' },
-  { path: 'continue', element: <ContinueStep />, rail: 'answers', step: 'computer' },
+  { path: 'mac', element: <MacHandoffStep />, rail: 'handoff', step: 'computer' },
+  { path: 'this-mac', element: <ThisMacStep />, rail: 'handoff', step: 'computer' },
+  { path: 'continue', element: <ContinueStep />, rail: 'handoff', step: 'computer' },
   { path: 'model', element: <ModelStep />, rail: 'answers', step: 'model' },
   { path: 'default', element: <DefaultStep />, rail: 'answers', step: 'default' },
 ];
 
 const pageOf = (pathname: string): SetupPage | null => {
-  const path = pathname.replace(/^\/setup\/?/, '').replace(/\/$/, '');
+  const path = matchPath('/setup/:step', pathname)?.params.step?.toLowerCase();
   return PAGES.find((p) => p.path === path) ?? null;
 };
 
@@ -101,9 +103,9 @@ const pageOf = (pathname: string): SetupPage | null => {
 function SetupStart() {
   const route = useOnboardingRoute();
   if (route.kind === 'loading') return <StepLoading />;
-  const target = setupStartTarget(route);
-  if (target?.kind === 'platform') return ONBOARDING_USE_URL ? <ExternalRedirect to={ONBOARDING_USE_URL} /> : null;
-  return <Navigate to={target?.to ?? '/setup/method'} replace />;
+  const target = setupStartTarget(route, isDesktopShell());
+  if (target.kind === 'platform') return ONBOARDING_USE_URL ? <ExternalRedirect to={ONBOARDING_USE_URL} /> : null;
+  return <Navigate to={target.to} replace />;
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +130,6 @@ export default function SetupWizard() {
   // A page that sent the user here has somewhere to go back to, so the exit
   // shows even before they have any model access.
   const showExit = (canExit || hasReturn) && !mustChooseComputer(deployment.data);
-  const { rail, factsFailed, retryFacts } = useSetupFacts();
   // A connect page the answers' model step sent the user to.
   const answering = (location.state as { answering?: boolean } | null)?.answering === true;
 
@@ -136,12 +137,25 @@ export default function SetupWizard() {
   // after "Your use" where this app asks the questions); the pages Settings
   // links to keep the four dots of connecting a provider.
   const page = pageOf(location.pathname);
-  const answerStep: AnswerRailStep | null = page?.rail === 'answers' ? page.step
+  const answerStep: AnswerRailStep | null = page && 'step' in page ? page.step
     : page?.rail === 'connect' && answering ? 'model' : null;
-  const place = page && page.rail !== 'answers' ? page.place : null;
+  const place = page && 'place' in page ? page.place : null;
+  // Pairing and the two handoff pages must open regardless of ownership.
+  // Settings also uses the provider pages outside of onboarding.
+  const needsFacts = answerStep !== null && answerStep !== 'use';
+  const editing = needsFacts && page?.rail !== 'handoff';
+  // One poll for the visible step, including a handoff shown inside the form.
+  const { rail, factsFailed, retryFacts, progress, isLoading } = useSetupFacts({
+    refetchInterval: needsFacts && page?.path !== 'this-mac' ? 3000 : false,
+  });
+  // The last step keeps its draft across a handoff and owns its success
+  // animation. It applies the same check inside the form.
+  const redirect = editing && answerStep !== 'default'
+    ? setupStepRedirect(progress, isDesktopShell())
+    : null;
   // The answers' pages and /setup itself resume on the facts, so one that
   // could not be read holds them on the way to read it again.
-  const held = factsFailed && (page ? page.rail === 'answers' && page.step !== 'use' : true);
+  const held = factsFailed && (!page || needsFacts);
   const answerRail: AnswerRailStep[] = [...(isPlatformMode ? [] : ['use' as const]), ...(rail.length ? rail : (['computer', 'model', 'default'] as const))];
   const stepperLabels = answerStep
     ? answerRail.map((k) => t(`setup:answers.rail.${k}`))
@@ -179,6 +193,9 @@ export default function SetupWizard() {
     skipSetup();
     navigate(opening);
   };
+
+  if (editing && !progress && isLoading) return <StepLoading />;
+  if (redirect) return <Navigate to={redirect} replace />;
 
   return (
     <WizardShell

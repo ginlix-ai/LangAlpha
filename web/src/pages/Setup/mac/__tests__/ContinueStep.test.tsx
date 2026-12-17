@@ -4,23 +4,24 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes, useLocation } from 'react-router';
+import { Link, Route, Routes, useLocation } from 'react-router';
 
 import { renderWithProviders } from '@/test/utils';
 
 vi.mock('@/config/hostMode', () => ({ HOST_MODE: 'platform', isPlatformMode: true, APP_ENTRY_PATH: '/app' }));
 vi.mock('@/lib/desktop', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/desktop')>()),
+  get desktop() { return { platform: state.platform }; },
   isDesktopShell: () => state.desktop,
   canRemoteControl: () => true,
-  canAddThisMac: () => true,
+  canAddThisMac: () => state.platform === 'darwin',
   getRemoteControl: async () => ({ supported: true, service: 'off', helper: null, paired: false, fingerprint: null, account: 'nadia' }),
 }));
 vi.mock('@/pages/ChatAgent/utils/api', () => ({ getComputers: vi.fn(), getComputerProviders: vi.fn() }));
 
-const state = vi.hoisted(() => ({ update: vi.fn(), facts: {} as Record<string, unknown>, desktop: true, updating: false }));
+const state = vi.hoisted(() => ({ update: vi.fn(), facts: {} as Record<string, unknown>, desktop: true, platform: 'darwin', updating: false }));
 vi.mock('@/hooks/useOnboardingProgress', () => ({
   useOnboardingProgress: () => ({ progress: null, isLoading: false, isError: false, update: state.update, isUpdating: state.updating }),
 }));
@@ -36,6 +37,7 @@ function facts(thisMac: string | null, over: object = {}) {
     answers: { models: 'claude_code', runsOn: 'own_computer' },
     facts: {},
     rail: ['computer', 'model', 'default'],
+    hasWelcome: true,
     next: 'model',
     nextPath: '/setup/model',
     ...over,
@@ -46,10 +48,10 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
-function open() {
+function open(inPlace = false) {
   return renderWithProviders(
     <Routes>
-      <Route path="/setup/continue" element={<ContinueStep />} />
+      <Route path="/setup/continue" element={<ContinueStep inPlace={inPlace} />} />
       <Route path="*" element={<Where />} />
     </Routes>,
     { route: '/setup/continue' },
@@ -59,6 +61,7 @@ function open() {
 beforeEach(() => {
   vi.clearAllMocks();
   state.desktop = true;
+  state.platform = 'darwin';
   state.updating = false;
   state.update.mockImplementation(async (patch: object) => patch);
   state.facts = facts('paired');
@@ -92,6 +95,37 @@ describe('the continue prompt', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
   });
 
+  it('keeps the model draft in place without a pairing detour or a second navigation', async () => {
+    state.facts = facts(null);
+    open(true);
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    expect(state.update).toHaveBeenCalledWith({ setup_on: 'app' });
+    expect(screen.queryByTestId('where')).toBeNull();
+  });
+
+  it('stays outside setup if a takeover resolves after Exit', async () => {
+    let resolve!: () => void;
+    state.update.mockImplementationOnce(() => new Promise<void>((done) => { resolve = done; }));
+    renderWithProviders(
+      <Routes>
+        <Route path="/setup/continue" element={<><Link to="/home">Exit</Link><ContinueStep /></>} />
+        <Route path="*" element={<Where />} />
+      </Routes>,
+      { route: '/setup/continue' },
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await userEvent.click(screen.getByText('Exit'));
+    await act(async () => resolve());
+    expect(screen.getByTestId('where').textContent).toBe('/home');
+  });
+
+  it('resumes an already claimed setup without offering to take it again', async () => {
+    state.facts = facts('paired', { progress: { ...facts('paired').progress, setup_on: 'app' } });
+    open();
+    expect((await screen.findByTestId('where')).textContent).toBe('/setup/model');
+    expect(state.update).not.toHaveBeenCalled();
+  });
+
   it('asks to pair first where this Mac could be paired and was never asked', async () => {
     state.facts = facts(null);
     open();
@@ -107,6 +141,27 @@ describe('the continue prompt', () => {
     expect(screen.queryByRole('heading', { name: 'Continue setup on this Mac?' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByTestId('where')).toHaveTextContent('/setup/this-mac');
+  });
+
+  it('offers takeover without Mac pairing instructions on another desktop', async () => {
+    state.platform = 'win32';
+    open();
+    expect(await screen.findByRole('heading', { name: 'Continue setup in this app?' })).toBeInTheDocument();
+    expect(screen.queryByText(/this Mac/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue here' })).toBeEnabled();
+  });
+
+  it('returns to the setup entry point without answers', async () => {
+    state.facts = facts('paired', { answers: null, next: null });
+    open();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/setup$/);
+  });
+
+  it('leaves a stale prompt once setup has finished elsewhere', async () => {
+    state.facts = facts('paired', { next: 'done' });
+    open();
+    expect((await screen.findByTestId('where')).textContent).toBe('/');
+    expect(state.update).not.toHaveBeenCalled();
   });
 
   it('never lets a browser take setup over, sending it where setup resumes', () => {
