@@ -65,6 +65,13 @@ a fresh command.
 
 ## Update and remove
 
+Before upgrading from 0.1, finish active transfers. The running helper
+decides when to restart. Version 0.1 can restart during an SFTP upload
+and leave a partial file. If a transfer breaks, reconnect, resend the
+file and compare its SHA-256 digest with the original. Starting with
+0.2, the helper waits for five seconds without an SFTP request. A
+stalled transfer can still outlast this interval.
+
 Use `sudo apt install --only-upgrade langalpha-helper` with the configured
 source. The running helper checks for executable replacement each minute.
 The user service restarts it after a clean exit. To roll back, install a
