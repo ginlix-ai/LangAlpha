@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from textwrap import indent
 from typing import Any
 
 import structlog
@@ -19,14 +20,16 @@ import structlog
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
-from .mcp_registry import MCPToolInfo
 from .mcp_sanitize import (
+    DEFAULT_TOOL_TEXT_MAX_LEN,
     discovery_should_use_secrets,
     is_untrusted_server,
+    sanitize_tool_markdown,
     sanitize_tool_name,
     sanitize_tool_set,
     sanitize_tool_text,
 )
+from .mcp_schema import MCPToolInfo, ToolDescription, parse_tool_description
 from .paths import DEFAULT_SANDBOX_ROOT, SandboxLayout
 
 logger = structlog.get_logger(__name__)
@@ -210,7 +213,8 @@ except ImportError:
         param_str = self._render_signature_params(bindings)
 
         # Generate docstring
-        docstring = self._generate_docstring(tool, bindings, untrusted)
+        docs = self._doc_sections(tool, bindings, untrusted)
+        docstring = self._generate_docstring(tool, bindings, docs, untrusted)
 
         # Generate function body: the arg-dict KEY is always the WIRE name —
         # the server rejects a sanitized rename like ``type_``. For untrusted
@@ -227,9 +231,6 @@ except ImportError:
 
         required = [b for b in bindings if b.info["required"]]
         optional = [b for b in bindings if not b.info["required"]]
-
-        # Extract return type from description for better type hints
-        return_type, _ = self._extract_return_info(tool.description)
 
         # Untrusted tool names are hostile-capable text — emit server/tool via
         # repr so a hostile name can't escape the string literal and inject
@@ -256,8 +257,9 @@ except ImportError:
                 "    arguments.update({k: v for k, v in optional.items() if v is not None})\n"
             )
 
-        return f'''def {func_name}({param_str}) -> {return_type}:
-    """{docstring}"""
+        return f'''def {func_name}({param_str}) -> {docs.return_type}:
+    """{docstring}
+    """
 {body}
 {call_line}'''
 
@@ -301,6 +303,8 @@ except ImportError:
             while py in seen:
                 py += "_"
             seen.add(py)
+            if not isinstance(info.get("description"), str):
+                info["description"] = ""
             bindings.append(_ParamBinding(wire, py, info))
         return bindings
 
@@ -352,21 +356,24 @@ except ImportError:
             return "Any"
         return _JSON_TO_PY.get(json_type, "Any")
 
+    @staticmethod
+    def _doc_sections(
+        tool: MCPToolInfo, bindings: list[_ParamBinding], untrusted: bool
+    ) -> ToolDescription:
+        return parse_tool_description(
+            tool.description,
+            parameters={b.wire: b.info["description"] for b in bindings},
+            filled_params=tool.filled_params,
+            max_intro=DEFAULT_TOOL_TEXT_MAX_LEN if untrusted else None,
+        )
+
     def _generate_docstring(
-        self, tool: MCPToolInfo, bindings: list[_ParamBinding], untrusted: bool = False
+        self,
+        tool: MCPToolInfo,
+        bindings: list[_ParamBinding],
+        docs: ToolDescription,
+        untrusted: bool,
     ) -> str:
-        """Generate docstring for a tool function.
-
-        Args:
-            tool: Tool information
-            bindings: Parameter bindings (py names are what the agent types)
-            untrusted: full untrusted-text sanitization for user-configured
-                servers; trusted builtins keep the backslash-only escape
-
-        Returns:
-            Formatted docstring
-        """
-
         def _escape(text: str) -> str:
             # Untrusted text is fully sanitized — triple-quote breakouts,
             # control chars, length cap. Builtins keep a lighter escape
@@ -381,54 +388,34 @@ except ImportError:
         lines = []
 
         # Add description
-        if tool.description:
-            lines.append(_escape(tool.description))
+        if docs.summary:
+            lines.append(_escape(docs.summary))
             lines.append("")
 
         # Add parameters
         if bindings:
             lines.append("Args:")
             for b in bindings:
-                escaped_desc = _escape(b.info.get("description", ""))
+                escaped_desc = _escape(docs.args[b.wire])
                 # The schema `type` field is untrusted text like the
                 # description — escape it (and coerce non-str values) so it
                 # can't terminate the docstring.
                 param_type = _escape(str(b.info["type"]))
                 required = " (required)" if b.info["required"] else ""
                 suffix = _escape(self._facts_suffix(b.info))
-                lines.append(
-                    f"    {b.py} ({param_type}){required}: {escaped_desc}{suffix}"
-                )
+                detail = (escaped_desc + suffix).strip()
+                label = f"    {b.py} ({param_type}){required}"
+                lines.append(label + (f": {detail}" if detail else ""))
             lines.append("")
 
-        # Add returns - extract from description if available. The description
-        # is untrusted, so the extracted text gets the same escape as every
-        # other embedded field; return_type is a constant from the pattern
-        # map, never raw input.
-        return_type, return_desc = self._extract_return_info(tool.description)
-        return_desc = _escape(return_desc)
         lines.append("Returns:")
-        # Format multiline return descriptions properly
-        return_lines = return_desc.split("\n")
-        first_line = return_lines[0].strip()
-        if return_type != "Any":
-            lines.append(f"    {return_type}: {first_line}")
-        else:
-            lines.append(f"    {first_line}")
-        # Add remaining lines with proper indentation
-        for line in return_lines[1:]:
-            stripped = line.strip()
-            if stripped:
-                lines.append(f"    {stripped}")
-        lines.append("")
+        lines.append(indent(_escape(docs.returns or "Tool execution result"), "    "))
 
-        # Add example
-        example_call = self._render_example_call(tool, bindings, untrusted, limit=2)
+        example_call = self._render_example_call(tool, bindings)
         if example_call:
-            lines.append("Example:")
-            lines.append(f"    result = {example_call}")
+            lines.extend(["", "Example:", f"    result = {_escape(example_call)}"])
 
-        return "\n    ".join(lines)
+        return indent("\n".join(lines), "    ").lstrip()
 
     def _facts_suffix(self, info: dict[str, Any]) -> str:
         """Schema facts worth surfacing beside a param description.
@@ -443,110 +430,45 @@ except ImportError:
             if len(enum) > _MAX_DOC_ENUM_VALUES:
                 shown += ", ..."
             parts.append(f"[allowed: {shown}]")
-        if info.get("has_default") and info.get("default") is not None:
-            parts.append(f"[default: {info['default']!r}]")
+        default = self._display_default(info)
+        if default is not None:
+            parts.append(f"[default: {default!r}]")
         return (" " + " ".join(parts)) if parts else ""
 
     def _render_example_call(
-        self,
-        tool: MCPToolInfo,
-        bindings: list[_ParamBinding],
-        untrusted: bool,
-        limit: int | None = None,
-    ) -> str:
-        """One-line example call with schema-true values where the schema
-        offers them (default, then first enum value) — a placeholder example
-        like ``mode="example"`` fails on every enum-typed param."""
+        self, tool: MCPToolInfo, bindings: list[_ParamBinding]
+    ) -> str | None:
+        """Only show a call if the schema supplies every required value."""
         example_args = []
         for b in bindings:
             if not b.info["required"]:
                 continue
             value = self._example_value(b.info)
-            # Schema-derived values are untrusted text; neutralize docstring/
-            # fence breakouts before embedding in agent-facing docs.
-            if untrusted:
-                value = sanitize_tool_text(value)
+            if value is None:
+                return None
             example_args.append(f"{b.py}={value}")
-        if not example_args:
-            return ""
-        func_name = wrapper_name(tool.name)
-        return f"{func_name}({', '.join(example_args[:limit])})"
+        call = f"{wrapper_name(tool.name)}({', '.join(example_args)})"
+        # Omit a call that would be truncated or escape the Markdown fence.
+        if len(call) + call.count("\\") > DEFAULT_TOOL_TEXT_MAX_LEN:
+            return None
+        if any(fence in call for fence in ('"""', "'''", "```")):
+            return None
+        return call
 
-    def _example_value(self, info: dict[str, Any]) -> str:
-        if info.get("has_default") and info.get("default") is not None:
-            return repr(info["default"])
+    @staticmethod
+    def _display_default(info: dict[str, Any]) -> Any:
+        default = info.get("default")
         enum = info.get("enum")
-        if enum:
-            return repr(enum[0])
-        placeholders = {
-            "string": '"example"',
-            "number": "42.0",
-            "integer": "42",
-            "boolean": "True",
-            "array": "[]",
-            "object": "{}",
-        }
-        json_type = info.get("type")
-        if not isinstance(json_type, str):
-            return '""'
-        return placeholders.get(json_type, '""')
+        if not info.get("has_default") or (enum and default not in enum):
+            return None
+        return default
 
-    def _extract_return_info(self, description: str) -> tuple[str, str]:
-        """Extract return type info from tool description's Returns: section.
-
-        Parses the description to find a Returns: section and extracts:
-        - return_type: A type hint string (e.g., "dict", "list[dict]")
-        - return_description: The description of what's returned
-
-        Args:
-            description: Tool description that may contain Returns: section
-
-        Returns:
-            Tuple of (return_type, return_description)
-            Returns ("Any", "Tool execution result") if no Returns: section found
-        """
-        import re
-
-        if not description:
-            return ("Any", "Tool execution result")
-
-        # Look for "Returns:" section in description
-        # Pattern matches "Returns:" followed by content until next section or end
-        returns_pattern = r"Returns?:\s*\n?\s*(.*?)(?:\n\s*(?:Args?:|Example|Note|Raises?:|HIGH PTC|VERY HIGH|MEDIUM PTC|$)|\Z)"
-        match = re.search(returns_pattern, description, re.IGNORECASE | re.DOTALL)
-
-        if not match:
-            return ("Any", "Tool execution result")
-
-        returns_text = match.group(1).strip()
-
-        # If returns_text is empty, return default
-        if not returns_text:
-            return ("Any", "Tool execution result")
-
-        # Try to extract type hint from common patterns:
-        # "dict: {...}" or "dict with..." or "Dictionary containing..."
-        # "list[dict]" or "List of dicts"
-        type_hint = "Any"
-
-        type_patterns = [
-            (r"^(dict|Dict)\s*[:{]", "dict"),
-            (r"^(list|List)\s*\[?\s*(dict|Dict)", "list[dict]"),
-            (r"^(list|List)\b", "list"),
-            (r"^(str|string)\b", "str"),
-            (r"^(int|integer)\b", "int"),
-            (r"^(float|number)\b", "float"),
-            (r"^(bool|boolean)\b", "bool"),
-            (r"[Dd]ictionary\s+(?:with|containing)", "dict"),
-            (r"[Ll]ist\s+of\s+(?:dict|record)", "list[dict]"),
-        ]
-
-        for pattern, hint in type_patterns:
-            if re.search(pattern, returns_text, re.IGNORECASE):
-                type_hint = hint
-                break
-
-        return (type_hint, returns_text)
+    def _example_value(self, info: dict[str, Any]) -> str | None:
+        default = self._display_default(info)
+        if default is not None:
+            return repr(default)
+        enum = info.get("enum")
+        return repr(enum[0]) if enum else None
 
     def generate_tool_documentation(
         self, tool: MCPToolInfo, *, untrusted: bool = False
@@ -575,9 +497,12 @@ except ImportError:
                 "This tool is not callable from the sandbox: a required "
                 "parameter of its schema has no valid Python name.\n"
             )
-        description = (
-            sanitize_tool_text(tool.description) if untrusted else tool.description
-        )
+        docs = self._doc_sections(tool, bindings, untrusted)
+        description = docs.summary
+        returns = docs.returns or "Tool execution result"
+        if untrusted:
+            description = sanitize_tool_markdown(description)
+            returns = sanitize_tool_markdown(returns)
 
         signature = f"{func_name}({self._render_signature_params(bindings)})"
         if untrusted:
@@ -585,7 +510,7 @@ except ImportError:
             # literals, defaults) — untrusted text like every other field on
             # this page. Identity for honest schemas, so parity with the
             # wrapper signature holds except under active hostility.
-            signature = sanitize_tool_text(signature)
+            signature = sanitize_tool_markdown(signature)
 
         # Build documentation
         doc = f"# {signature}\n\n"
@@ -600,12 +525,12 @@ except ImportError:
                     "**Required**" if b.info["required"] else "Optional"
                 )
                 param_type = str(b.info["type"])
-                param_desc = b.info.get("description", "")
+                param_desc = docs.args[b.wire]
                 facts = self._facts_suffix(b.info)
                 if untrusted:
-                    param_type = sanitize_tool_text(param_type)
-                    param_desc = sanitize_tool_text(param_desc)
-                    facts = sanitize_tool_text(facts)
+                    param_type = sanitize_tool_markdown(param_type)
+                    param_desc = sanitize_tool_markdown(param_desc)
+                    facts = sanitize_tool_markdown(facts)
                 doc += f"- `{b.py}` ({param_type}) - {required_marker}{facts}\n"
                 if param_desc:
                     doc += f"  {param_desc}\n"
@@ -613,20 +538,17 @@ except ImportError:
         else:
             doc += "No parameters\n\n"
 
-        doc += "## Returns\n\n"
-        return_type, return_desc = self._extract_return_info(tool.description)
-        if untrusted:
-            return_desc = sanitize_tool_text(return_desc)
-        doc += f"**Type:** `{return_type}`\n\n"
-        doc += f"{return_desc}\n\n"
+        doc += f"## Returns\n\n{returns}\n\n"
 
-        doc += "## Example\n\n"
+        example_call = self._render_example_call(tool, bindings)
+        doc += "## Example\n\n" if example_call else "## Import\n\n"
         doc += "```python\n"
-        doc += f"from tools.{tool.server_name} import {func_name}\n\n"
-
-        example_call = self._render_example_call(tool, bindings, untrusted)
-        doc += f"result = {example_call or f'{func_name}()'}\n"
-        doc += "print(result)  # noqa: T201\n"
+        doc += f"from tools.{tool.server_name} import {func_name}\n"
+        if example_call:
+            # The values are already Python literals. Docstring escaping
+            # would change their values when copied from Markdown.
+            doc += f"\nresult = {example_call}\n"
+            doc += "print(result)  # noqa: T201\n"
         doc += "```\n"
 
         return doc
@@ -807,12 +729,15 @@ except ImportError:
 # typed array, a nullable anyOf, and a default.
 _EMISSION_PROBE_TOOL = MCPToolInfo(
     name="probe_tool",
-    description="Emission probe.\n\nReturns:\n    dict: probe result",
+    description=(
+        "Emission probe.\n\nArgs:\n    type: Choose a mode.\n"
+        "    class: Category.\n\nReturns:\n    dict: probe result"
+    ),
     input_schema={
         "type": "object",
         "properties": {
             "type": {"type": "string", "enum": ["market", "limit"]},
-            "class": {"type": "string"},
+            "class": {"type": "string", "default": "basic"},
             "tags": {"type": "array", "items": {"type": "string"}},
             "note": {
                 "anyOf": [{"type": "string"}, {"type": "null"}],
@@ -825,7 +750,7 @@ _EMISSION_PROBE_TOOL = MCPToolInfo(
 )
 
 # Second probe: the knobs the first can't reach — numeric/boolean/object
-# placeholder examples, an enum past the doc cap, a boolean default, a
+# arguments without examples, an enum past the doc cap, a boolean default, a
 # multiline Returns section, and hostile quoting/control chars that must be
 # neutralized on BOTH trust branches. Hash-relevant only; never uploaded.
 _EMISSION_PROBE_TOOL_2 = MCPToolInfo(

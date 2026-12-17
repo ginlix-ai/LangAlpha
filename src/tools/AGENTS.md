@@ -132,7 +132,7 @@ Returns:
 **MCP tools: the full machine shape.** Agent-written Python indexes `resp["data"]`
 at runtime, so keys, ordering, units, timestamp format and the error shape are a
 programming contract, not a preview. Codegen also anchors on the literal `Returns:`
-label (`_extract_return_info`). Keep it complete; `AGENT_CONTRACT.md` § Docstring
+label (`parse_tool_description`). Keep it complete; `AGENT_CONTRACT.md` § Docstring
 standard has the exact pattern.
 
 Do not harmonise the two. A direct tool given the MCP treatment buys nothing, and an
@@ -158,15 +158,9 @@ You are notified when the task finishes. TaskOutput then returns its
 result.
 ```
 
-**Placement differs by surface, and on the MCP side it is not cosmetic.**
-`_extract_return_info` captures from `Returns:` until it meets `Args:`, `Example`,
-`Note`, `Raises:` or the end of the docstring. A handling section under any other
-label (`Handling:`, `Usage:`, a bare paragraph) is **absorbed into the structured
-return slot** and corrupts the generated wrapper's return description.
-
-- **Direct tools** — a short trailing paragraph after `Returns:`. Nothing parses it.
-- **MCP tools** — put it in the constraint lines under the summary, *before* `Args:`.
-  Never after `Returns:`.
+For direct tools, use a short trailing paragraph after `Returns:`. For MCP tools,
+put handling instructions under the summary before `Args:`. The wrapper treats
+everything after `Returns:` as part of the return contract.
 
 ## Cross-references
 
@@ -182,7 +176,7 @@ tells the model it is expensive should be able to say what to reach for instead.
 | `Returns: Search results or ERROR` | Restates the tool's name. Nothing decided. |
 | Describing an artifact that "never enters the LLM context" | Telling the model about a thing defined as invisible to it |
 | A `Returns:` inventory of the sections a report will contain | A table of contents for a document arriving in full a moment later |
-| `Example:` / `Note:` blocks on an MCP tool | They terminate the codegen `Returns:` capture and rot |
+| `Example:` / `Note:` blocks on an MCP tool | They get folded into the return contract when placed after `Returns:` |
 | A parameter table for the tool copied into a prompt template | Facts about one tool belong with that tool: the description travels with the binding, so an agent that never binds it never pays. See `src/harness/agent/prompts/templates/AGENTS.md`. |
 | An undocumented parameter the tool accepts | The model cannot use what it is not told about, and hits an avoidable failure |
 | Handling advice that is really workflow convention ("dump results to disk first", "synthesise before answering") | True of many tools, so it is paid once per tool instead of once per prompt |

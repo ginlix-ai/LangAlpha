@@ -6,7 +6,10 @@ docstring creation, and return type extraction.
 
 import ast
 
+import pytest
+
 from harness.core.mcp_registry import MCPToolInfo
+from harness.core.mcp_schema import parse_tool_description
 from harness.core.tool_generator import ToolFunctionGenerator
 
 
@@ -97,19 +100,10 @@ class TestAnnotation:
 class TestExampleValue:
     """Tests for _example_value (schema-true example precedence)."""
 
-    def test_type_placeholders(self):
+    def test_type_alone_does_not_supply_a_value(self):
         gen = ToolFunctionGenerator()
-        assert gen._example_value(_info(type="string")) == '"example"'
-        assert gen._example_value(_info(type="number")) == "42.0"
-        assert gen._example_value(_info(type="integer")) == "42"
-        assert gen._example_value(_info(type="boolean")) == "True"
-        assert gen._example_value(_info(type="array")) == "[]"
-        assert gen._example_value(_info(type="object")) == "{}"
-
-    def test_unknown_type_returns_empty_string(self):
-        gen = ToolFunctionGenerator()
-        assert gen._example_value(_info(type="foo")) == '""'
-        assert gen._example_value(_info(type=None)) == '""'
+        for kind in ("string", "number", "integer", "boolean", "array", "object", None):
+            assert gen._example_value(_info(type=kind)) is None
 
     def test_default_wins_over_enum(self):
         gen = ToolFunctionGenerator()
@@ -121,36 +115,44 @@ class TestExampleValue:
         assert gen._example_value(_info(enum=["market", "limit"])) == "'market'"
 
 
-class TestExtractReturnInfo:
-    """Tests for _extract_return_info."""
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (None, "Any"),
+        ("", "Any"),
+        ("Just a description", "Any"),
+        ("Read. Returns: dict: {value}", "dict"),
+        ("Read.\nReturns:\n    list[dict]: records", "list[dict]"),
+        ("Read.\nReturns: List of records", "list[dict]"),
+        ("Read.\nReturns: UnknownType: value", "Any"),
+    ],
+)
+def test_return_contract_agrees_in_prompt_wrapper_and_docs(description, expected):
+    gen = ToolFunctionGenerator()
+    tool = _make_tool(description=description)
+    func = ast.parse(gen._generate_function(tool, "srv")).body[0]
+    assert ast.unparse(func.returns) == tool.to_dict()["return_type"] == expected
+    for text in (ast.get_docstring(func), gen.generate_tool_documentation(tool)):
+        assert ("Tool execution result" in text) == ("Returns:" not in (description or ""))
 
-    def test_no_returns_section(self):
-        gen = ToolFunctionGenerator()
-        rtype, rdesc = gen._extract_return_info("Just a description")
-        assert rtype == "Any"
-        assert rdesc == "Tool execution result"
 
-    def test_empty_description(self):
-        gen = ToolFunctionGenerator()
-        rtype, rdesc = gen._extract_return_info("")
-        assert rtype == "Any"
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Args:\n    returns: Include returns.",
+        "Read.\n    Args:\n        returns: Include returns.",
+    ],
+)
+def test_args_without_return_section_keep_returns_parameter(description):
+    docs = parse_tool_description(description)
+    assert docs.args == {"returns": "Include returns."}
+    assert docs.returns == "" and docs.return_type == "Any"
 
-    def test_none_description(self):
-        gen = ToolFunctionGenerator()
-        rtype, rdesc = gen._extract_return_info(None)
-        assert rtype == "Any"
 
-    def test_dict_return_type(self):
-        gen = ToolFunctionGenerator()
-        desc = "Does something.\n\nReturns:\n    dict: A mapping of values"
-        rtype, rdesc = gen._extract_return_info(desc)
-        assert rtype == "dict"
-
-    def test_list_of_dict_return_type(self):
-        gen = ToolFunctionGenerator()
-        desc = "Fetches data.\n\nReturns:\n    list[dict] with results"
-        rtype, rdesc = gen._extract_return_info(desc)
-        assert rtype == "list[dict]"
+def test_returns_in_prose_stays_in_summary():
+    prose = "Describe what the endpoint returns: a quote and its timestamp."
+    docs = parse_tool_description(prose)
+    assert docs.summary == prose and docs.returns == ""
 
 
 class TestGenerateFunction:
@@ -202,9 +204,16 @@ class TestGenerateToolDocumentation:
 
     def test_documentation_contains_sections(self):
         gen = ToolFunctionGenerator()
-        tool = _make_tool(name="fetch-prices", description="Fetches prices.", server_name="market")
+        tool = _make_tool(
+            name="fetch-prices",
+            description="Fetches prices.",
+            server_name="market",
+            input_schema={"type": "object", "properties": {}},
+        )
         doc = gen.generate_tool_documentation(tool)
         assert "# fetch_prices(" in doc
+        assert "result = fetch_prices()" in doc
+        assert "result = fetch_prices()" in gen._generate_function(tool, "market")
         assert "## Parameters" in doc
         assert "## Returns" in doc
         assert "## Example" in doc

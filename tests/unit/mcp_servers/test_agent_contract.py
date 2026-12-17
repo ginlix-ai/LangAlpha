@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core.tool_generator import ToolFunctionGenerator
+from harness.core.mcp_schema import parse_tool_description
 
 # Server key → the module its bundle ships. Imported lazily in _all_tools() so a
 # broken server surfaces as a contained test failure, not a module-wide
@@ -50,7 +50,7 @@ _LONG_DOCSTRINGS = {
     "fundamentals:get_proposed_insider_sales": 1450,
 }
 
-# Section headers that terminate the codegen Returns: capture and tend to rot.
+# Extra sections that distract from the machine-readable return contract.
 _FORBIDDEN_SECTIONS = re.compile(r"^\s*(Examples?:|Note:)", re.MULTILINE)
 
 
@@ -88,24 +88,22 @@ def test_every_market_data_server_exposes_tools():
 
 @pytest.mark.parametrize(("server", "name", "description", "schema"), _TOOLS, ids=_IDS)
 def test_docstring_contract(server, name, description, schema):
-    extractor = ToolFunctionGenerator()
-
     # A Returns: label must exist — prose-only contracts are lost by codegen.
     assert re.search(r"Returns?:", description), f"{server}:{name} has no Returns: section"
 
     # The extractor must recover a real type hint and description, not defaults.
-    return_type, return_desc = extractor._extract_return_info(description)
-    assert return_type != "Any", (
+    docs = parse_tool_description(description)
+    assert docs.return_type != "Any", (
         f"{server}:{name} Returns: text does not yield a type hint — "
         "start the first line with 'dict:' or 'list[dict]:'"
     )
-    assert return_desc != "Tool execution result"
+    assert docs.returns
 
     # Tools with parameters must document them.
     if schema.get("properties"):
         assert re.search(r"Args?:", description), f"{server}:{name} has params but no Args: section"
 
-    # No Example/Note sections — they truncate the Returns capture and rot.
+    # Keep the return contract self-contained.
     assert not _FORBIDDEN_SECTIONS.search(description), (
         f"{server}:{name} contains an Example/Note section"
     )

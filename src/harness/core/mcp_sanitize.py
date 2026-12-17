@@ -285,18 +285,23 @@ def sanitize_tool_text(text: str | None, max_len: int = DEFAULT_TOOL_TEXT_MAX_LE
     schema can put a number or a dict where a description belongs) collapses to
     "" instead of raising mid-codegen.
     """
+    # Escape real backslashes before neutralizing quote runs. Markdown has
+    # no surrounding Python string literal, so it must keep them verbatim.
+    if not isinstance(text, str):
+        return ""
+    return sanitize_tool_markdown(text.replace("\\", "\\\\"), max_len)
+
+
+def sanitize_tool_markdown(
+    text: str | None, max_len: int = DEFAULT_TOOL_TEXT_MAX_LEN
+) -> str:
+    """Bound untrusted documentation without changing Python literal values."""
     if not isinstance(text, str) or not text:
         return ""
     # Strip control chars except tab/newline (which docstrings tolerate).
     cleaned = "".join(
         ch for ch in text if ch in ("\t", "\n") or (ord(ch) >= 32 and ord(ch) != 127)
     )
-    # Double real backslashes FIRST (so a trailing `\` can't eat the closing
-    # quotes), THEN neutralize triple-quote runs. This order needs no undo step:
-    # the lone backslashes the neutralization inserts are meant to stay single.
-    # (Doing it the other way required un-doubling, which also wrongly
-    # un-doubled pre-existing `\"` sequences in the input.)
-    cleaned = cleaned.replace("\\", "\\\\")
     cleaned = cleaned.replace('"""', '\\"\\"\\"').replace("'''", "\\'\\'\\'")
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len] + "…(truncated)"

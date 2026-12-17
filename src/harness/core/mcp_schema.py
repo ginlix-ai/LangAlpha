@@ -8,6 +8,8 @@ disagreeing about what a tool's parameters or return type are.
 import re
 import unicodedata
 from collections.abc import Iterable
+from inspect import cleandoc
+from textwrap import dedent
 from typing import Any, NamedTuple
 
 
@@ -78,10 +80,6 @@ def resolve_schema_type(prop: dict[str, Any]) -> ResolvedType:
     return ResolvedType(t, nullable, enum, items_type)
 
 
-_RETURNS_TYPE_RE = re.compile(
-    r"Returns?:\s*\n?\s*(\w+(?:\[[\w,\s]+\])?)", re.IGNORECASE
-)
-
 _RETURN_TYPE_NAMES = {
     "dict": "dict",
     "dictionary": "dict",
@@ -98,18 +96,96 @@ _RETURN_TYPE_NAMES = {
 }
 
 
-def extract_return_type(description: str) -> str:
-    """Best-effort return type from a tool description's prose ``Returns:`` line.
+_RETURNS_HEADER = re.compile(r"^returns?:[ \t]*", re.I | re.M)
+_ARGS_HEADER = re.compile(r"^args?:[ \t]*", re.I | re.M)
 
-    A tool's advertised schema describes only its input, so the docstring is
-    the sole signal for what comes back; anything unrecognized stays ``Any``.
-    """
-    if not description:
-        return "Any"
-    match = _RETURNS_TYPE_RE.search(description)
+
+def _split_returns(description: str | None) -> tuple[str, str]:
+    """An indented parameter can itself be called 'returns'."""
+    if not isinstance(description, str) or not description:
+        return "", ""
+    text = dedent(description) if description[0].isspace() else description
+    match = _RETURNS_HEADER.search(text)
+    if not match and not _ARGS_HEADER.search(text):
+        # Raw Python docstrings can have a flush summary and an indented
+        # body. Only clean these when no heading is already at column zero:
+        # cleandoc on an Args-only block would promote its first parameter.
+        text = cleandoc(text)
+        match = _RETURNS_HEADER.search(text)
+        if not match:
+            # Allow "Read. Returns: dict" without splitting "the endpoint returns: ...".
+            summary = text.partition("\n")[0]
+            match = re.search(r"(?i)(?<=[.!?])[ \t]+returns?:[ \t]*", summary)
     if not match:
-        return "Any"
-    return _RETURN_TYPE_NAMES.get(match.group(1).lower(), "Any")
+        return text, ""
+    return text[: match.start()], text[match.end() :]
+
+
+def _type_hint(returns: str) -> str:
+    # Only known constants may reach the generated Python annotation.
+    text = returns.lstrip()
+    if re.match(r"list(?:\s*\[\s*dict\b|\s+of\s+(?:dict|record))", text, re.I):
+        return "list[dict]"
+    token = re.match(r"\w+", text)
+    return _RETURN_TYPE_NAMES.get(token[0].lower(), "Any") if token else "Any"
+
+
+def extract_return_type(description: str | None) -> str:
+    """Prompt formatting needs only the hint, without merging every argument."""
+    _, returns = _split_returns(description)
+    return _type_hint(returns)
+
+
+class ToolDescription(NamedTuple):
+    summary: str
+    args: dict[str, str]
+    returns: str
+
+    @property
+    def return_type(self) -> str:
+        return _type_hint(self.returns)
+
+
+def _merge_guidance(schema: str, prose: str) -> str:
+    """Keep the more specific wording when the two sources overlap."""
+    if schema in prose:
+        return prose
+    if prose in schema:
+        return schema
+    return f"{schema} {prose}"
+
+
+def parse_tool_description(
+    description: str | None,
+    *,
+    parameters: dict[str, str] | None = None,
+    filled_params: frozenset[str] = frozenset(),
+    max_intro: int | None = None,
+) -> ToolDescription:
+    """Merge the author's parameter guidance with the server's schema."""
+    intro, result = _split_returns(description)
+    returns = cleandoc(result).strip()
+
+    # A third-party description gets one budget before we move its Args
+    # into the individual fields. Keep the return contract independent.
+    if max_intro is not None and len(intro) > max_intro:
+        intro = intro[:max_intro] + "…(truncated)"
+    summary, *args = _ARGS_HEADER.split(intro, maxsplit=1)
+    descriptions = dict(parameters or {})
+    if not args:
+        return ToolDescription(summary.strip(), descriptions, returns)
+
+    body = dedent(args[0].strip("\n"))
+    fields = re.split(r"(?m)^([\w.-]+)(?:[ \t]*\([^:\n]+\))?:[ \t]*", body)
+    prose = [summary.strip(), fields[0].strip()]
+    for name, text in zip(fields[1::2], fields[2::2], strict=True):
+        if name in filled_params:
+            continue
+        if parameters is not None and name not in parameters:
+            prose.append(f"{name}: {text}".strip())
+            continue
+        descriptions[name] = _merge_guidance(descriptions.get(name, ""), text.strip())
+    return ToolDescription("\n\n".join(filter(None, prose)), descriptions, returns)
 
 
 def fold_name(name: str | None) -> str:

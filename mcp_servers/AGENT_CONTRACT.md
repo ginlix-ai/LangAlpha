@@ -151,15 +151,17 @@ Returns:
     `currency` major units. On error: {error: <code>, detail}.
 ```
 
-Codegen constraints behind the pattern (`src/harness/core/tool_generator.py`):
+The prompt and generated wrappers use the same section headings and return
+types from `src/harness/core/mcp_schema.py`.
 
-- The `Returns:` label is mandatory — `_extract_return_info` anchors on it; prose
-  contracts are lost from the structured slot.
+- Start `Args:` and `Returns:` on their own lines. Indent parameter names under
+  `Args:` so a parameter named `returns` stays in the argument list.
 - The first `Returns:` line starts with `dict:` (or `list[dict]:`) so the generated
   wrapper gets a real return-type hint instead of `-> Any`.
 - Ordering, timestamp format/timezone, currency semantics, and the error shape live
   *inside* the `Returns:` block — that is the text that survives extraction.
-- No `Example:`/`Note:` sections — they terminate the Returns capture and rot.
+- Keep `Returns:` last. Put usage constraints in the summary and omit separate
+  `Example:` and `Note:` sections.
 - A docstring change needs no version bump to reach warm sandboxes:
   `MCP_CLIENT_CODEGEN_VERSION` is derived (runtime source + emission-probe hash,
   under a hand-set major), and server files resync by content hash regardless.
