@@ -8,7 +8,7 @@
 import type { CompactionProfileName, NativeCompactionKind } from '@/hooks/useAllModels';
 
 export { EFFORT_LABELS, EFFORT_ORDER, effortLabelFor } from './effortLabels';
-import { EFFORT_LABELS, EFFORT_ORDER } from './effortLabels';
+import { EFFORT_LABELS, EFFORT_ORDER, PERSISTENT } from './effortLabels';
 
 /** The levels the composer's model picker lists: those it has a word for. */
 export function tuningMenuLevels(efforts: readonly string[]): string[] {
@@ -37,6 +37,37 @@ export function modelHasTuning(
  * the composer pill and the settings matrix name the inherited level, and a
  * label that disagrees with what the server runs is worse than none.
  */
+/** Whether a model offers persistent reasoning to whoever pays for it here:
+ *  it must declare it, and credits never pay for it (the server runs the
+ *  Settings level there instead). */
+export function offersPersistent(
+  meta: { reasoning_persistent?: string } | undefined,
+  payer: string | undefined,
+): boolean {
+  return !!meta?.reasoning_persistent && payer !== 'credits';
+}
+
+/** What each reply on screen ran, oldest first, for ``persistentClosed``. */
+export function turnModelsOf<T>(
+  messages: ReadonlyArray<{ role: string; turnModel?: T | null }>,
+): T[] {
+  return messages.flatMap((message) => (
+    message.role === 'assistant' && message.turnModel ? [message.turnModel] : []
+  ));
+}
+
+/** Whether ``model``'s API refuses persistent reasoning on a thread whose
+ *  turns ran as ``turns`` did: a hosted model runs it only while every turn
+ *  on the thread ran that model persistent. */
+export function persistentClosed(
+  model: string,
+  meta: { reasoning_persistent?: string } | undefined,
+  turns: readonly { id: string; effort?: string }[],
+): boolean {
+  return meta?.reasoning_persistent === 'hosted'
+    && turns.some((turn) => turn.id !== model || turn.effort !== PERSISTENT);
+}
+
 export function resolveEffort(requested: string, offered: readonly string[]): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(requested)) return requested;

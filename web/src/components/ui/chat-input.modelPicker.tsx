@@ -148,6 +148,7 @@ export function ModelPicker({
   const wide = !!tuning && room >= LIST_WIDTH + PANE_WIDTH;
   const { selectedModel, metadata, payers } = list;
   const currentMeta = selectedModel ? metadata?.[selectedModel] : inheritedModel?.meta;
+  const currentPayer = selectedModel ? payers[selectedModel] : inheritedModel?.payer;
   const range = useMemo(() => catalogCostRange(metadata), [metadata]);
   const close = () => {
     pickToDraft();
@@ -223,13 +224,13 @@ export function ModelPicker({
               </Button>
             </div>
           )}
-          {tuning && !wide && <TuningStrip tuning={tuning} meta={currentMeta} disabled={disabled} />}
+          {tuning && !wide && <TuningStrip tuning={tuning} meta={currentMeta} payer={currentPayer} disabled={disabled} />}
         </div>
         {tuning && wide && (
           <TuningPane
             tuning={tuning}
             meta={currentMeta}
-            payer={selectedModel ? payers[selectedModel] : inheritedModel?.payer}
+            payer={currentPayer}
             range={range}
             disabled={disabled}
           />

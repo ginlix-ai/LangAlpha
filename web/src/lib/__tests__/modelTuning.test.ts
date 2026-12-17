@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { EFFORT_ORDER, TUNING_FIELDS, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
+import { EFFORT_ORDER, TUNING_FIELDS, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
 import type { ModelProfile, TuningField } from '@/lib/modelTuning';
 
 /**
@@ -143,5 +143,41 @@ describe('resolveTuning layers the manifest under the two stored ones', () => {
     const { inherited, effective } = resolveTuning({ native_compaction: true }, { native_compaction: true }, meta);
     expect(inherited.native_compaction).toBeNull();
     expect(effective.native_compaction).toBeNull();
+  });
+});
+
+describe('persistentClosed follows the hosted API\'s rule', () => {
+  const hosted = { reasoning_persistent: 'hosted' };
+  it('stays open on a new thread and on one that only ran persistent', () => {
+    expect(persistentClosed('astra', hosted, [])).toBe(false);
+    expect(persistentClosed('astra', hosted, [{ id: 'astra', effort: 'persistent' }])).toBe(false);
+  });
+  it('closes once a turn ran another level or model, whatever is picked now', () => {
+    expect(persistentClosed('astra', hosted, [{ id: 'astra', effort: 'persistent' }, { id: 'astra', effort: 'medium' }])).toBe(true);
+    expect(persistentClosed('astra', hosted, [{ id: 'other', effort: 'persistent' }])).toBe(true);
+  });
+  it('never closes where the model runs the mode on the client', () => {
+    expect(persistentClosed('astra', { reasoning_persistent: 'client' }, [{ id: 'astra', effort: 'medium' }])).toBe(false);
+  });
+});
+
+describe('offersPersistent', () => {
+  it('needs the model to declare it and someone other than credits to pay', () => {
+    expect(offersPersistent({ reasoning_persistent: 'hosted' }, 'own_key')).toBe(true);
+    expect(offersPersistent({ reasoning_persistent: 'client' }, undefined)).toBe(true);
+    expect(offersPersistent({ reasoning_persistent: 'hosted' }, 'credits')).toBe(false);
+    expect(offersPersistent({}, 'own_key')).toBe(false);
+  });
+});
+
+describe('turnModelsOf', () => {
+  it('reads what each reply ran, skipping the rest', () => {
+    const astra = { id: 'gpt-6.3-astra', effort: 'medium' };
+    expect(turnModelsOf([
+      { role: 'user' },
+      { role: 'assistant', turnModel: astra },
+      { role: 'assistant' },
+      { role: 'notification', turnModel: { id: 'x', effort: 'low' } },
+    ])).toEqual([astra]);
   });
 });
