@@ -1,31 +1,44 @@
 import { PencilLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DraftMark } from '@/components/ui/draft-mark';
-import { draftKeys, useWaitingDraft } from '@/lib/composerDrafts';
+import { draftKeys, useDraftPreview, useWaitingDraft } from '@/lib/composerDrafts';
+import { cn } from '@/lib/utils';
 import { THREAD_INDENT } from './navRowMarks';
 
-/** A new thread written in a workspace and not sent, listed atop its threads
- *  by its first line; opening it opens the composer that holds it. */
-export function NewThreadDraftRow({ preview, onOpen }: { preview: string; onOpen: () => void }) {
+/** Subscribe here so editing the first line never redraws the whole workspace. */
+export function NewThreadDraftRow({ workspaceId, current, onNewThread, empty }: {
+  workspaceId: string;
+  current: boolean;
+  onNewThread?: (workspaceId: string) => void;
+  empty: boolean;
+}) {
   const { t } = useTranslation();
+  const { editing, preview } = useDraftPreview(onNewThread ? draftKeys.newThread(workspaceId) : null);
+  // An incoming Dashboard send uses the new-thread route without opening this draft.
+  const active = current && editing;
+  if (!onNewThread || preview === null) {
+    return empty ? (
+      <div className="text-xs px-2 py-1" style={{ paddingLeft: 34, color: 'var(--color-icon-muted)' }}>
+        {t('nav.noConversations')}
+      </div>
+    ) : null;
+  }
   return (
-    <div
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
       data-nav-key="new-draft"
-      className="nav-panel-row group relative"
+      className={cn('nav-panel-row group relative', active && 'nav-panel-row-active')}
       style={{ paddingLeft: THREAD_INDENT }}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        onOpen();
-      }}
+      onClick={() => onNewThread(workspaceId)}
     >
-      <span className="text-sm truncate" style={{ color: 'var(--color-text-secondary)' }}>
+      <span
+        className={cn('text-sm truncate', active && 'rail-prompt')}
+        style={{ color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
+      >
         <DraftMark prefix />{' '}{preview || t('nav.newThread')}
       </span>
-    </div>
+    </button>
   );
 }
 
