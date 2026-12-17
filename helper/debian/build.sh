@@ -16,7 +16,7 @@ esac
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["helper"])' "$release/linux-$machine.json")
 [[ $digest =~ ^[a-f0-9]{64}$ ]]
 archive="$release/$digest.tar.gz"
-echo "$digest  $archive" | sha256sum -c -
+echo "$digest  $archive" | sha256sum -c - >&2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pkg=$work/package
@@ -52,4 +52,6 @@ Depends: bash, ca-certificates, curl, systemd (>= 243), libpam-systemd, util-lin
 Description: Connect this Linux account to a LangAlpha deployment
  Runs a per-user outbound SSH tunnel after explicit pairing.
 EOF
-dpkg-deb --root-owner-group -Zgzip --build "$pkg" "$out/langalpha-helper_${version}_$arch.deb"
+deb="$out/langalpha-helper_${version}_$arch.deb"
+dpkg-deb --root-owner-group -Zgzip --build "$pkg" "$deb" >&2
+echo "$deb"

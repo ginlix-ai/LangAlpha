@@ -142,9 +142,9 @@ jobs:
 
       - name: Build and check the Debian package
         run: |
-          helper/debian/build.sh dist/linux dist/deb "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-          helper/debian/check.sh dist/deb/*.deb
-          helper/debian/smoke.sh dist/deb/*.deb
+          deb=$(helper/debian/build.sh dist/linux dist/deb "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT")
+          helper/debian/check.sh "$deb"
+          helper/debian/smoke.sh "$deb"
           (cd dist/deb && sha256sum ./*.deb > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

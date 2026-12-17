@@ -86,9 +86,9 @@ install Python 3, binutils, dpkg-dev, apt-utils, GnuPG and Docker. From the repo
 supply the release directory and a monotonically increasing Debian revision.
 
 ```sh
-helper/debian/build.sh dist/linux dist/deb 1
-helper/debian/check.sh dist/deb/*.deb
-helper/debian/smoke.sh dist/deb/*.deb
+deb=$(helper/debian/build.sh dist/linux dist/deb 1)
+helper/debian/check.sh "$deb"
+helper/debian/smoke.sh "$deb"
 ```
 
 The build verifies the archive digest, rejects a dynamically linked helper

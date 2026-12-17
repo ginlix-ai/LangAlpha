@@ -16,8 +16,9 @@ repo=$work/repo
 "$(dirname "$0")/repository.sh" "$key" "$repo" "$package"
 printf 'deb [signed-by=%s/langalpha-helper.gpg] file:%s ./\n' "$repo" "$repo" > "$work/test.list"
 mkdir -p "$work/lists/partial"
+: > "$work/status"
 options=(-o "Dir::Etc::sourcelist=$work/test.list" -o Dir::Etc::sourceparts=-
-         -o "Dir::State::lists=$work/lists" -o "Dir::Cache=$work"
+         -o "Dir::State::status=$work/status" -o "Dir::State::lists=$work/lists" -o "Dir::Cache=$work"
          -o "APT::Sandbox::User=$(id -un)" -o APT::Update::Error-Mode=any)
 apt-get "${options[@]}" update
 candidate=$(apt-cache "${options[@]}" policy langalpha-helper | awk '/Candidate:/ { print $2 }')
