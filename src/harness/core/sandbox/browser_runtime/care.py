@@ -139,11 +139,27 @@ def forget_browser() -> None:
     launch.forget()
 
 
+def _chrome_args(process: Process, chrome: str) -> Process:
+    # Some Linux Chromium builds rewrite /proc/.../cmdline as one title.
+    # Recover the flags only for the exact recorded executable. Preserve
+    # spaces in the profile path, and never adopt a renderer as its parent.
+    if (
+        chrome and process.exe == chrome and process.argv
+        and process.argv[0].startswith(chrome + " --")
+        and not any(process.argv[1:])
+    ):
+        flags = process.argv[0][len(chrome) + 3:].split(" --")
+        if not any(flag.startswith("type=") for flag in flags):
+            return dataclasses.replace(process, argv=[chrome, *("--" + flag for flag in flags)])
+    return process
+
+
 def _reading(h: host.Host, *, admitting: bool = False) -> Look:
     record = launch.current()
     engines = engine.files(h, record)
     mine = engines | {h.chrome}
     processes = system.processes(lambda exe: exe in mine or os.path.basename(exe).lower().startswith("python"))
+    processes = [_chrome_args(p, h.chrome) for p in processes]
     browser = _AppTabs(record.attach) if record is not None and record.attach else _CHROME
     return Look(h, tuple(processes), engines, admitting=admitting, browser=browser)
 

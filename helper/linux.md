@@ -21,19 +21,34 @@ Linux release. **Full** is the default. It includes data analysis, document
 and browser libraries. **Minimal** includes Python, uv, ripgrep and the
 packages for basic Python and MCP calls. It omits pandas and Playwright.
 
-Choose **Upgrade to Full and restart** in computer details or under a chat
-reply when Python reports a missing Full package. The change restarts
-LangAlpha for all workspaces once the machine is idle. If work is running,
-wait for it to finish and try again. The failed code is never replayed
-automatically. On the same release, a cached Minimal install only needs the extra
-wheel pack. The previous runtime stays selected until installation succeeds.
-If **Upgrade to Full and restart** fails to install Full, the computer stops
-with Minimal selected. Start it again to use Minimal, or retry the upgrade.
+On a running Minimal computer, open **Python environment**. Releases with
+a package catalog let you expand each group to see missing packages and
+installed versions. Select data analysis, documents, web automation,
+images or financial data and choose **Review installation**. Shared
+dependencies count once. **Select all** chooses Full. You can add more
+groups later. **Repair installation** keeps your selection. Web automation
+adds Python libraries. Install the browser separately in **Installation status**.
+
+**Paths and package sources** shows the current Python binary, virtual
+environment and detected browser. The last install lists verified local
+sources, skipped candidates, downloads and savings compared with a cold
+install. Paths describe where files came from at install time. Older
+installs without a record still show live paths and versions.
+
+Choose **Upgrade to Full and restart** after reviewing all groups or under a chat
+reply when Python reports a missing Full package. On a running computer,
+LangAlpha downloads and verifies Full while you keep using Minimal. A
+failed download leaves Minimal running. After preparation, LangAlpha waits
+up to five minutes for active work to finish, then restarts all workspaces
+on that computer. If it stays busy, retry when the work finishes.
+The failed code is never replayed automatically. On the same release, a
+cached Minimal install only needs the extra wheel pack.
 Changing profiles keeps workspace files. If a known user-added package
 cannot be reinstalled, check access to its package index before retrying.
-If the previous Python runs but cannot list its packages, setup warns and
-continues. Once no computer uses that runtime, look under
-`~/.langalpha/runtime/<id>.unreadable` for its files. Cached downloads stay on disk.
+If setup cannot read the old Python or its package inventory, it saves a
+copy under `~/.langalpha/runtime/<id>.unreadable.<suffix>` before switching.
+If the copy fails, setup leaves the old environment in place. Check available
+space and file permissions before retrying. Cached downloads stay on disk.
 
 ### What setup checks
 
@@ -73,8 +88,9 @@ builder's normalized wheel digest. It never activates those environments
 or installs into them. The new runtime has its own isolated environment.
 Rebuilt wheels use uncompressed storage, so reuse can cost extra disk space.
 
-When part of a wheel pack is available, the installer downloads missing
-wheels individually. When nothing matches, it downloads the complete pack.
+When some wheels are available, the installer compares the remaining
+downloads with the complete pack. It uses individual wheels only when
+the savings justify the extra requests.
 The displayed estimates exclude the helper, optional tools, user additions
 and transport overhead.
 
@@ -91,7 +107,8 @@ the deployment supplies the release files. Choose any of these delivery paths.
   runtime over the paired SSH connection if its configured mirror fails.
 - To use a different public mirror, create ~/.langalpha and put its HTTPS
   base URL on one line in ~/.langalpha/mirror. A mirror serves only
-  <sha256>.tar.gz archives and <sha256>.whl files. It receives no pairing credentials.
+  `<sha256>.tar.gz` archives, `<sha256>.bin` browser engines and
+  `<sha256>.whl` files. It receives no pairing credentials.
 - To bring a copy, ask the operator for the helper, tools, Python and Minimal
   archives for the processor and deployment version. Include the extra
   archive for Full. Put them under ~/.langalpha/downloads/ with their
@@ -107,6 +124,22 @@ machine file. New managed shells read these as data and set UV_DEFAULT_INDEX,
 PIP_INDEX_URL and npm_config_registry. Delete the files to revert. No global
 package manager settings change.
 
+### Built-in browser
+
+On a release with browser artifacts, LangAlpha can supply the pinned
+agent-browser engine through the same cache, mirror and SSH connection.
+It also supplies the PyAV video wheel when a supported Python environment
+and a browser are available. Neither download is required to start Python.
+For manual staging, use the `browser` digests from the matching release
+manifest. Keep the original filenames under `~/.langalpha/downloads/`.
+
+Use a Chrome-family browser installed on Linux or a full Chromium build
+in the Playwright cache. A Windows browser outside WSL does not count.
+If none is available, the Browser tab offers an optional download that
+requires access to its upstream host. On WSL, an unusable virtual display
+falls back to headless browsing. LangAlpha retries the display after five
+minutes or when its environment changes.
+
 This does not mirror Git repositories, arbitrary URLs, packages added by users
 or optional Chromium downloads. The baseline uses the machine's browser when
 available. For an additional public dependency, copy a compatible wheel or
@@ -114,8 +147,22 @@ tarball and any needed dependencies locally, or use a trusted package index.
 
 ## Maintenance
 
+In **Settings → Computers**, choose the Linux or WSL computer and select
+**Check installation** under Python environment. A working SSH connection can still
+have a damaged Python environment. The check runs the recorded Python and
+command-line tools, imports key packages, checks the recorded package list
+and verifies managed files. The optional browser check looks for the configured executables.
+It does not open a page.
+
+If the check shows a problem, let active work finish, then select **Repair
+installation → Repair and restart**. This rebuilds the selected profile
+with the same reuse setting and refreshes managed files. It restarts the
+computer for all workspaces. Check again when it reconnects. Repair keeps
+workspace documents. It cannot restore local edits to LangAlpha's own code
+or guarantee recovery of packages added to a broken Python environment.
+
 If a LangAlpha tool fails because its files are missing or damaged, start the
-computer and open **Sandbox Settings → Runtime → Sync Tools & Skills** in the
+computer and open **Computer Settings → MCP servers → Refresh tools** in the
 workspace. This reinstalls LangAlpha’s managed files and checks their contents
 and permissions. If verification fails, the panel shows an error and you can
 retry the same action. Your workspace documents and Python environment stay
@@ -140,9 +187,15 @@ normalized wheel identities in the trusted manifest. Allow about 1 GiB
 per architecture for the complete release on the server. The offline smoke
 test runs unprivileged on Ubuntu 22.04. The workflow uploads artifacts to the run only. Dependencies can
 change between builds. Promote the tested bytes and matching manifest together.
-Rebuild older split releases before rollout. Each split manifest must include
-both Full and Minimal recipe hashes, artifact sizes and the Full-only import catalog generated from the resolved
-wheels. A stale recipe or incomplete manifest disables profile selection.
+For offline browser setup, publish both entries under `browser` with the
+runtime files. Older manifests still work for Python and use the original
+upstream browser downloads.
+Each split manifest needs Full and Minimal recipe hashes, artifact sizes and
+the Full-only import catalog. A matching split release without `options`
+continues to offer Full and Minimal. To enable individual groups, generate
+the `options` catalog for each architecture against its exact wheels and
+publish every individual wheel alongside the packs. Keep this catalog
+available while computers have custom selections or pending upgrades.
 
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,
@@ -156,7 +209,41 @@ wheels. A stale recipe or incomplete manifest disables profile selection.
    all Linux SSH computers of that architecture, including existing ones on
    their next bootstrap. A different digest invalidates the runtime stamp.
    Rebuild when the backend recipe changes. A mismatched recipe fails closed.
-4. Before removing profile support, return Minimal and reuse computers to
-   Full with reuse off. To revert, restore the previous backend and its matching artifacts, or
-   unset both release variables to resume upstream downloads. Existing
-   installed helpers keep running until explicitly updated or removed.
+
+### Revert to a backend without package groups
+
+1. Pause SSH setup, repair and routine runtime changes. Keep one compatible
+   worker serving the affected owners with the matching release catalog and
+   upgrade scanner. Allow those owners to start, stop and check their computers
+   and submit only the Full conversions in step 2. If the deployment failed,
+   restore this worker first. Leave saved selections and rollback markers intact.
+2. Let the scanner finish pending jobs. For a stopped computer with a rollback
+   marker and no job, have its owner start it. Check failed upgrades and confirm
+   the restored selection. For each custom selection, have the owner start
+   the computer if stopped, then choose **Python environment → Select all →
+   Review installation** and confirm the upgrade. This
+   owner-only request is `POST /api/v1/computers/{id}/ssh/runtime/upgrade`
+   with `{"options":[]}` for Full. Verify **Installation status** after restart.
+   If the target predates profiles or you plan to disable the release
+   catalog, also have owners stop computers using Minimal or local reuse,
+   select Full with reuse off, then restart and verify.
+3. Drain the other workers. Keep the compatible worker out of drain mode so
+   its scanner can finish conversions. Run this read-only check and repeat
+   step 2 for any returned computers until the query returns no rows.
+
+   ```sql
+   SELECT computer_id, status, config #>> '{runtime_upgrade,phase}' AS phase
+   FROM computers
+   WHERE kind = 'ssh' AND status <> 'deleted'
+     AND (provider_config ? 'runtime_options'
+          OR config ? 'ssh_runtime_before_upgrade'
+          OR (config ? 'runtime_upgrade'
+              AND config #>> '{runtime_upgrade,phase}' IS DISTINCT FROM 'failed'));
+   ```
+
+4. Pause owner conversions, drain the last worker and repeat the check.
+   If any rows appeared, repeat steps 1–3 before proceeding. Otherwise
+   restore the previous backend and its matching artifacts, then resume
+   traffic. To return to upstream downloads, unset both release variables
+   only after switching all computers to Full with reuse off. Installed
+   helpers keep running until explicitly removed or updated.

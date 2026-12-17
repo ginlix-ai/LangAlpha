@@ -364,7 +364,7 @@ describe('useFileTabs persistence', () => {
     expect(stored(threadTabsStorageKey('ws', 't1')).tabs).toEqual([{ kind: 'file', path: 'a.md', preview: false }]);
   });
 
-  it('still reads a strip written before tabs carried a kind', () => {
+  it('drops the retired settings tab while restoring older files and the active preview', () => {
     // File tabs were stored as `{ path, preview }` and every other kind carried
     // `path: null, preview: false` beside its own fields.
     userLocalStorage.setItem(threadTabsStorageKey('ws', 't1'), JSON.stringify({
@@ -377,7 +377,7 @@ describe('useFileTabs persistence', () => {
     }));
     const { result } = renderHook(() => useFileTabs('ws', 't1'));
 
-    expect(result.current.tabs.map((t) => t.kind)).toEqual(['file', 'settings', 'preview']);
+    expect(result.current.tabs.map((t) => t.kind)).toEqual(['file', 'preview']);
     expect(result.current.tabs[0]).toMatchObject({ path: 'a.md', preview: true, location: null, locationSeq: 0 });
     expect(result.current.activeTab).toMatchObject({ port: 8050, title: 'Dashboard' });
   });

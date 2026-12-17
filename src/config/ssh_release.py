@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, PositiveInt
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 WheelName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9._+!-]*\.whl$")]
+RuntimeOption = Literal["analysis", "documents", "browsing", "images", "markets"]
 Profile = Literal["full", "minimal"]
 
 
@@ -32,6 +33,7 @@ class Artifact:
 class RuntimeChoice:
     profile: Profile = "full"
     reuse: bool = False
+    options: tuple[RuntimeOption, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class RuntimeBundle:
     reuse: bool = False
     legacy_baseline: tuple[str, ...] = ()
     groups: frozenset[str] | None = None
+    partial: str | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -65,7 +68,7 @@ class RuntimeBundle:
         return hashlib.sha256(json.dumps(key).encode()).hexdigest()
 
     def transfers(self, found: set[str]) -> Transfers:
-        """Prefer a single pack unless local wheels make a partial install possible."""
+        """Use individual wheels when their savings cover the extra requests."""
         files = []
         reused = 0
         for archive in self.archives:
@@ -74,7 +77,13 @@ class RuntimeBundle:
                 continue
             wheels = self.wheels.get(archive.digest, {}).values()
             missing = [w for w in wheels if w.digest not in found]
-            if len(missing) < len(wheels):
+            # Charge each extra request 256 KiB (25 ms at 10 MiB/s).
+            # A small cache hit rarely pays for dozens of SSH commands.
+            cost = sum(w.size for w in missing) + max(0, len(missing) - 1) * 256 * 1024
+            if archive.digest == self.partial or (
+                len(missing) < len(wheels)
+                and (not missing or not archive.size or cost < archive.size)
+            ):
                 reused += len(wheels) - len(missing)
                 files.extend(missing)
             else:
@@ -84,6 +93,7 @@ class RuntimeBundle:
 
 class LinuxRelease(BaseModel, frozen=True):
     helper: Digest | None = None
+    browser: dict[Literal["agent-browser", "pyav"], Digest] = {}
     recipe: str = ""
     minimal_recipe: str = ""
     runtime: Digest | None = None
@@ -95,6 +105,7 @@ class LinuxRelease(BaseModel, frozen=True):
     identities: dict[Digest, tuple[Digest, Digest]] = {}
     sizes: dict[Digest, PositiveInt] = {}
     full_only_imports: frozenset[str] = frozenset()
+    options: dict[RuntimeOption, frozenset[WheelName]] = {}
     directory: Path
     mirror: str
 
@@ -119,12 +130,20 @@ class LinuxRelease(BaseModel, frozen=True):
             archives.append(self.artifact(self.python))
         wheels = {}
         parts = {"minimal": self.minimal}
-        if choice.profile == "full":
+        if choice.options and (choice.profile != "minimal" or not self.options):
+            raise ValueError("Unsupported runtime selection")
+        if choice.profile == "full" or choice.options:
             parts["extra"] = self.extra
         for name, digest in parts.items():
             entries = self.wheels[name]
+            partial = name == "extra" and choice.options
+            if partial:
+                selected = frozenset().union(
+                    *(self.options[key] for key in choice.options)
+                )
+                entries = {w: h for w, h in entries.items() if w in selected}
             archives.append(self.artifact(digest, packages=len(entries)))
-            if choice.reuse:
+            if choice.reuse or partial:
                 wheels[digest] = {
                     file: self.artifact(key, wheel=True)
                     for file, key in entries.items()
@@ -142,7 +161,10 @@ class LinuxRelease(BaseModel, frozen=True):
             system_python=system,
             reuse=choice.reuse,
             legacy_baseline=legacy,
-            groups=MINIMAL_GROUPS if choice.profile == "minimal" else None,
+            groups=MINIMAL_GROUPS.union(choice.options)
+            if choice.profile == "minimal"
+            else None,
+            partial=self.extra if choice.options else None,
         )
 
 
@@ -169,6 +191,16 @@ def _read(path: Path, mirror: str, version: tuple[int, int, int]) -> LinuxReleas
             not name.isidentifier() for name in release.full_only_imports
         ):
             raise ValueError(f"Rebuild {path.name} with a wheel import catalog")
+        if release.options:
+            from harness.core.sandbox.providers._ssh_bootstrap import LINUX_OPTIONS
+
+            if (
+                release.options.keys() != LINUX_OPTIONS.keys()
+                or not all(release.options.values())
+                or set().union(*release.options.values())
+                != release.wheels["extra"].keys()
+            ):
+                raise ValueError(f"Invalid runtime options in {path.name}")
         digests = {release.tools, release.python, release.minimal, release.extra}
         for part in ("minimal", "extra"):
             digests.update(release.wheels[part].values())
@@ -210,7 +242,10 @@ def runtime_release(arch: str) -> LinuxRelease | None:
     entry = load_release(arch)
     if not entry or not (entry.minimal or entry.runtime):
         return None
-    from harness.core.sandbox.providers._ssh_bootstrap import MINIMAL_GROUPS, recipe_hash
+    from harness.core.sandbox.providers._ssh_bootstrap import (
+        MINIMAL_GROUPS,
+        recipe_hash,
+    )
 
     if entry.recipe != recipe_hash() or (
         entry.minimal and entry.minimal_recipe != recipe_hash(MINIMAL_GROUPS)

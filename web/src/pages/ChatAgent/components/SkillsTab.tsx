@@ -27,7 +27,7 @@ import type { SkillInfo } from '../utils/api';
 import { SkillRow } from './SkillRow';
 
 /**
- * Sandbox settings → Skills tab: this workspace's own skills (upload, toggle,
+ * Workspace skills: this workspace's own skills (upload, toggle,
  * remove; they shadow same-named account skills here) above the inherited
  * ones, grouped as the Plugins page groups them: added by you, one group per
  * plugin, built in. On those the toggle records a workspace-level disable. A skill

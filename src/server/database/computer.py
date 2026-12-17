@@ -1079,6 +1079,16 @@ async def hold_stopped_computer_failure(
         return cur.rowcount > 0
 
 
+# Both a failed claim and a switch refused before claiming restore the
+# selection. Older backends only understand the plain Minimal marker.
+SSH_RUNTIME_ROLLBACK = """CASE
+    WHEN c.kind = 'ssh' AND jsonb_typeof(c.config->'ssh_runtime_before_upgrade') = 'object'
+    THEN (c.provider_config - 'runtime_options') || (c.config->'ssh_runtime_before_upgrade')
+    WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
+    THEN (c.provider_config - 'runtime_options') || '{"runtime_profile":"minimal"}'::jsonb
+    ELSE c.provider_config END"""
+
+
 async def update_computer_status(
     computer_id: str,
     status: str,
@@ -1166,11 +1176,7 @@ async def update_computer_status(
         f", config = {config_value}" if drop_config_key or merge_config or settle_upgrade else ""
     )
     if status == "stopped":
-        config_clause += """
-            , provider_config = CASE
-                WHEN c.kind = 'ssh' AND c.config->>'ssh_runtime_before_upgrade' = 'minimal'
-                THEN c.provider_config || '{"runtime_profile":"minimal"}'::jsonb
-                ELSE c.provider_config END"""
+        config_clause += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
     # the clock going and the failure shown, or says why it stopped.
@@ -1703,10 +1709,15 @@ async def update_ssh_runtime(
     computer_id: str, *, user_id: str, expected: dict, choice: dict, decision_locked: bool = False
 ) -> Optional[Dict[str, Any]]:
     """Serialize with starts and reconnects. Keep any unrelated repair warning."""
+    # A pre-options worker rejects even an empty runtime_options array.
+    settings = {**expected, **choice}
+    if settings.get("runtime_profile") == "full" or not settings.get("runtime_options"):
+        settings.pop("runtime_options", None)
     upgrading = (
         decision_locked
-        and choice.get("runtime_profile") == "full"
         and expected.get("runtime_profile") == "minimal"
+        and (choice.get("runtime_profile") == "full" or
+             bool(set(choice.get("runtime_options", ())) - set(expected.get("runtime_options", ()))))
     )
     async with get_db_connection() as conn, conn.transaction():
         async with _computer_cursor(conn) as cur:
@@ -1720,18 +1731,26 @@ async def update_ssh_runtime(
             await cur.execute(
                 f"""
                 UPDATE computers
-                SET provider_config = provider_config || %s::jsonb,
+                SET provider_config = %s::jsonb,
                     config = CASE WHEN %s THEN jsonb_set(
-                        COALESCE(config, '{{}}'::jsonb), '{{ssh_runtime_before_upgrade}}',
-                        provider_config->'runtime_profile')
+                        CASE WHEN config #>> '{{runtime_upgrade,phase}}' = 'switching'
+                             THEN jsonb_set(config, '{{runtime_upgrade,phase}}', '"restarting"')
+                             ELSE COALESCE(config, '{{}}'::jsonb) END, '{{ssh_runtime_before_upgrade}}',
+                        CASE WHEN provider_config ? 'runtime_options'
+                             THEN jsonb_build_object('runtime_profile', provider_config->'runtime_profile',
+                                                     'runtime_options', provider_config->'runtime_options')
+                             ELSE provider_config->'runtime_profile' END)
+                        WHEN config #>> '{{runtime_upgrade,phase}}' = 'failed'
+                        THEN config - 'ssh_runtime_before_upgrade' - 'runtime_upgrade'
                         ELSE config - 'ssh_runtime_before_upgrade' END,
                     updated_at = NOW()
                 WHERE computer_id = %s AND user_id = %s AND kind = 'ssh'
                   AND status = 'stopped' AND provider_config = %s::jsonb
+                  AND (%s OR coalesce(config #>> '{{runtime_upgrade,phase}}','failed') = 'failed')
                   AND {FENCE_NOT_DELETED}
                 RETURNING {_COMPUTER_COLS}
                 """,
-                (Json(choice), upgrading, computer_id, user_id, Json(expected)),
+                (Json(settings), upgrading, computer_id, user_id, Json(expected), decision_locked),
             )
             return await cur.fetchone()
 
@@ -1847,6 +1866,16 @@ async def clear_computer_disk(
             (computer_id, sandbox_id),
         )
         return cur.rowcount > 0
+
+
+async def owns_start_claim(computer_id: str, start_claim: StartClaim) -> bool:
+    """Check a failed release without renewing the abandoned claim."""
+    async with _computer_cursor() as cur:
+        await cur.execute(
+            f"SELECT 1 FROM computers WHERE computer_id = %(computer_id)s AND {start_claim_fence()}",
+            {"computer_id": computer_id, "start_claim": start_claim},
+        )
+        return await cur.fetchone() is not None
 
 
 async def touch_computer_starting(

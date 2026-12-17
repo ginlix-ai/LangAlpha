@@ -10,7 +10,7 @@ import { buttonSlot } from '@/components/ui/button-class';
 
 /**
  * Shared building blocks for the list surfaces: the Plugins page, the
- * workspace settings MCP tab, and the Orders page. They must read as one
+ * workspace MCP settings, and the Orders page. They must read as one
  * system: same row anatomy (name line, status line, detail), same toggle,
  * same chrome. Anything visual that exists on more than one of them lives
  * here; the surfaces keep only their own semantics.
@@ -307,7 +307,7 @@ export function ListHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2">
         <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-primary)' }} />
         <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
@@ -320,7 +320,7 @@ export function ListHeader({
           {max === undefined ? count : `${count} / ${max}`}
         </span>
       </div>
-      {children && <div className="flex items-center gap-1.5">{children}</div>}
+      {children && <div className="flex flex-wrap items-center gap-1.5">{children}</div>}
     </div>
   );
 }

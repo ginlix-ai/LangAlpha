@@ -36,6 +36,7 @@ import {
   setComputerAlwaysOn,
   setComputerFilesBackup,
   setComputerSpec,
+  archiveComputer,
   startComputer,
   stopComputer,
 } from '../utils/api';
@@ -59,7 +60,7 @@ import {
 import { isMoveShown, seedWorkspaceMove, waitForMoveEnd, watchMove, WORKSPACE_MOVE_POLL_MS } from './useWorkspaceMove';
 import { forgetDeletedWorkspace, invalidateWorkspaceMembership } from './workspaceRowActions';
 
-export type PowerAction = 'start' | 'stop';
+export type PowerAction = 'start' | 'stop' | 'archive';
 
 export interface RemoveComputerVariables {
   computerId: string;
@@ -276,12 +277,15 @@ export function pendingFor(mutation: { isPending: boolean; variables?: { compute
 
 /** Start and stop, for a surface that offers nothing else. */
 function usePowerMutation() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // Start is lazy: the 202 says 'starting' and the status stream reports the rest.
   return useMutation({
     mutationFn: ({ computerId, action }: { computerId: string; action: PowerAction }) =>
-      action === 'start' ? startComputer(computerId, { lazy: true }) : stopComputer(computerId),
-    onSuccess: (res) => {
+      action === 'start' ? startComputer(computerId, { lazy: true })
+        : action === 'archive' ? archiveComputer(computerId) : stopComputer(computerId),
+    onSuccess: (res, { action }) => {
+      if (action === 'archive') toast({ title: t('computer.overview.state.archived') });
       // Reflecting the response status is what brings a transitional machine
       // into the fan-out's watch set, so the stream reports the rest.
       patchComputerStatusInCaches(queryClient, res.computer_id, res.status);

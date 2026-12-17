@@ -214,6 +214,10 @@ export const queryKeys = {
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
     // The browsers on a machine of the person's own, read from the machine.
+    runtimeHealth: (id: string) => [...queryKeys.computers.all, 'runtime-health', id],
+    workspaceStats: (id: string, workspace: string) => [...queryKeys.computers.all, 'stats', id, workspace],
+    runtimeDetails: (id: string) => [...queryKeys.computers.all, 'runtime-details', id],
+    browserInstallation: (computerId: string) => [...queryKeys.computers.all, 'browser-installation', computerId],
     signinSources: (computerId: string) => [...queryKeys.computers.all, 'signin-sources', computerId],
     // The asks for a machine's diagnostics, a mutation key: their answers
     // stay for the session so the details show the last one again.

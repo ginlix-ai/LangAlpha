@@ -7,13 +7,14 @@ they match on the claim. These run the single statements on Postgres: the old
 start is refused and the row stays the new start's.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
 from src.server.database.computer import (
     create_computer,
     get_computer,
+    owns_start_claim,
     set_claimed_computer_resource_tier,
     touch_computer_starting,
     try_bind_computer_provider_ref,
@@ -96,6 +97,8 @@ async def test_a_reaped_start_cannot_revert_the_next_one(seed_user, test_db_pool
         seed_user, test_db_pool, "Claim revert"
     )
 
+    assert not await owns_start_claim(computer_id, first)
+    assert await owns_start_claim(computer_id, second)
     refused = await update_computer_status(computer_id, "stopped", start_claim=first)
 
     assert refused is None
@@ -303,11 +306,16 @@ async def test_a_reaped_start_cannot_write_the_reclaimed_tier(seed_user, test_db
 
 
 @pytest.mark.parametrize("outcome", ["running", "stopped"])
-async def test_only_the_owning_start_settles_an_upgrade(seed_user, test_db_pool, outcome):
+@pytest.mark.parametrize("custom", [False, True])
+async def test_only_the_owning_start_settles_an_upgrade(seed_user, test_db_pool, outcome, custom):
     from uuid import uuid4
 
     user_id = seed_user["user_id"]
     previous = {"runtime_profile": "minimal", "reuse_dependencies": True}
+    choice = {"runtime_profile": "full"}
+    if custom:
+        previous["runtime_options"] = ["documents"]
+        choice = {"runtime_profile": "minimal", "runtime_options": ["documents", "images"]}
     row = await create_computer(
         user_id, kind="ssh", name=f"Upgrade {outcome}", provider_config=previous
     )
@@ -320,16 +328,258 @@ async def test_only_the_owning_start_settles_an_upgrade(seed_user, test_db_pool,
         )
     assert await update_ssh_runtime(
         computer_id, user_id=user_id, expected=previous,
-        choice={"runtime_profile": "full"}, decision_locked=True,
+        choice=choice, decision_locked=True,
+    )
+    switched = await get_computer(computer_id)
+    # The previous backend recognizes only the scalar "minimal" on rollback.
+    assert switched["config"]["ssh_runtime_before_upgrade"] == (
+        {"runtime_profile": "minimal", "runtime_options": ["documents"]} if custom else "minimal"
     )
     claim = await try_claim_computer_for_start(computer_id)
     assert not await update_computer_status(computer_id, "stopped", start_claim=str(uuid4()))
-    assert (await get_computer(computer_id))["provider_config"]["runtime_profile"] == "full"
+    assert (await get_computer(computer_id))["provider_config"] == {**previous, **choice}
     assert await update_computer_status(computer_id, outcome, start_claim=claim["start_claim_id"])
     if outcome == "running":
         assert await update_computer_status(computer_id, "stopped")
     settled = await get_computer(computer_id)
     assert "ssh_runtime_before_upgrade" not in settled["config"]
-    assert settled["provider_config"] == {
-        **previous, "runtime_profile": "full" if outcome == "running" else "minimal",
-    }
+    assert settled["provider_config"] == ({**previous, **choice} if outcome == "running" else previous)
+
+
+async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(seed_user, test_db_pool):
+    from src.server.database import runtime_upgrade as jobs
+
+    user = seed_user["user_id"]
+    previous = {"runtime_profile": "minimal"}
+    row = await create_computer(user, kind="ssh", name="Switch", provider_config=previous)
+    cid = str(row["computer_id"])
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='running', provider_ref='old-sandbox' WHERE computer_id=%s",
+            (cid,),
+        )
+    row = await get_computer(cid)
+    assert await jobs.enqueue(row, ("documents",))
+    assert not await jobs.enqueue(row, ("images",))
+    assert cid in await jobs.outstanding()
+    original = jobs.pending(await get_computer(cid))
+    from contextlib import nullcontext
+    from uuid import uuid4
+
+    from src.server.services import runtime_upgrade as worker
+    from src.server.services.computer_manager._lifecycle import SessionLifecycleMixin
+
+    workspace = await create_workspace_on_computer(user, "Busy workspace", cid)
+    thread, response = uuid4(), uuid4()
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO conversation_threads"
+            " (conversation_thread_id, workspace_id, current_status, thread_index, created_by)"
+            " VALUES (%s, %s, 'completed', 0, %s)",
+            (thread, workspace["workspace_id"], user),
+        )
+        await conn.execute(
+            "INSERT INTO conversation_responses"
+            " (conversation_response_id, conversation_thread_id, turn_index, status, user_id, created_at)"
+            " VALUES (%s, %s, 0, 'in_progress', %s, NOW())",
+            (response, thread, user),
+        )
+    manager = SessionLifecycleMixin()
+    manager.prepare_ssh_upgrade = AsyncMock()
+    manager.upgrade_ssh_runtime = AsyncMock()
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+    ):
+        await worker.resume(cid)
+        assert jobs.pending(await get_computer(cid))["phase"] == "waiting"
+        manager.upgrade_ssh_runtime.assert_not_awaited()
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE conversation_responses SET status='completed' WHERE conversation_response_id=%s",
+                (response,),
+            )
+        await worker.resume(cid)
+        manager.prepare_ssh_upgrade.assert_awaited_once()
+        manager.upgrade_ssh_runtime.assert_awaited_once()
+
+    assert not await jobs.advance(cid, original, "failed")
+    switching = jobs.pending(await get_computer(cid))
+    assert switching["phase"] == "switching"
+    assert await update_computer_status(cid, "stopping")
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+    ):
+        await worker.resume(cid)
+        manager.upgrade_ssh_runtime.assert_awaited_once()
+        assert jobs.pending(await get_computer(cid)) == switching
+    assert await update_computer_status(cid, "stopped")
+    assert not await update_ssh_runtime(cid, user_id=user, expected=previous, choice={"runtime_profile": "full"})
+    # Drain after the selection is saved, before the start is claimed.
+    import asyncio
+    from src.server.services.computer_manager._repair import ComputerRepairMixin
+
+    repair = ComputerRepairMixin()
+    repair._machine_decision_lock = lambda key: nullcontext(True)
+    repair._machine_has_active_tasks = AsyncMock(return_value=False)
+    repair._forget_machine_handles = AsyncMock()
+    with pytest.raises(asyncio.CancelledError):
+        await repair.upgrade_ssh_runtime(
+            await get_computer(cid), options=("documents",),
+            start=AsyncMock(side_effect=asyncio.CancelledError),
+        )
+    switched = await get_computer(cid)
+    job = jobs.pending(switched)
+    assert job["phase"] == "restarting"
+    assert switched["config"]["ssh_runtime_before_upgrade"] == "minimal"
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+        patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start,
+    ):
+        await worker.resume(cid)
+        start.assert_awaited_once_with(manager, cid, claim_guard=ANY)
+        claim = await try_claim_computer_for_start(cid, guard=start.await_args.kwargs["claim_guard"])
+        assert claim
+        assert await update_computer_status(cid, "running", start_claim=claim["start_claim_id"])
+        assert await update_computer_status(cid, "stopped")
+        await worker.resume(cid)
+        assert "runtime_upgrade" not in (await get_computer(cid))["config"]
+    assert cid not in await jobs.outstanding()
+
+
+@pytest.mark.parametrize(
+    "failure", ["policy", "before_claim", "after_claim", "cancelled", "lost_race", "recovered", "exhausted"]
+)
+async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
+    from contextlib import nullcontext
+
+    from fastapi import HTTPException
+
+    from src.server.services import runtime_upgrade as worker
+    from src.server.database import runtime_upgrade as jobs
+    from src.server.services.computer_manager._repair import ComputerRepairMixin
+
+    user = seed_user["user_id"]
+    previous = {"runtime_profile": "minimal"}
+    row = await create_computer(user, kind="ssh", name="Restart", provider_config=previous)
+    cid = str(row["computer_id"])
+    async with test_db_pool.connection() as conn:
+        await conn.execute("UPDATE computers SET status='running' WHERE computer_id=%s", (cid,))
+    assert await jobs.enqueue(await get_computer(cid), ("documents",))
+    assert await jobs.advance(cid, jobs.pending(await get_computer(cid)), "switching")
+    assert await update_computer_status(cid, "stopped")
+
+    manager = ComputerRepairMixin()
+    manager._machine_decision_lock = lambda key: nullcontext(True)
+    manager._machine_has_active_tasks = AsyncMock(return_value=False)
+    manager._forget_machine_handles = AsyncMock()
+
+    async def unavailable(*args, **kwargs):
+        raise worker.SSHConnectError("timeout", "offline")
+
+    async def lose_race(key, *, on_start_claimed, claim_guard):
+        # A competing start already failed after our read, restoring Minimal.
+        claim = await try_claim_computer_for_start(key)
+        assert await update_computer_status(
+            key, "stopped", start_claim=claim["start_claim_id"],
+            start_failure={"code": "auth_failed", "message": "denied"},
+        )
+        assert await try_claim_computer_for_start(key, guard=claim_guard) is None
+
+    async def fail_fast(key, *, on_start_claimed, claim_guard):
+        claim = await try_claim_computer_for_start(key, guard=claim_guard)
+        # Fail before the scheduler regains control. Only the scanner should
+        # spend a retry, even if the claim and failure arrive together.
+        assert await update_computer_status(
+            key,
+            "stopped",
+            start_claim=claim["start_claim_id"],
+            start_failure={"code": "timeout", "message": "offline"},
+        )
+        on_start_claimed(claim["start_claim_id"])
+        await unavailable()
+
+    manager.start_computer = AsyncMock(
+        side_effect=lose_race if failure in {"lost_race", "recovered"} else unavailable
+    )
+
+    with (
+        patch.object(worker, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch("src.server.services.computer_manager.ComputerManager.get_instance", return_value=manager),
+        patch.object(worker.account, "refuse_machine_use", AsyncMock()) as policy,
+        patch.object(worker.computer_start, "publish_computer_status_change", AsyncMock()) as publish,
+    ):
+        if failure == "exhausted":
+            manager.start_computer.side_effect = fail_fast
+            for attempt in range(3):
+                await worker.resume(cid)
+                publish.assert_not_awaited()
+                await worker.resume(cid)
+                if attempt < 2:
+                    publish.assert_not_awaited()
+            assert manager.start_computer.await_count == 3
+            publish.assert_awaited_once_with(cid, "error", extra=ANY)
+            assert (
+                publish.await_args.kwargs["extra"]["start_failure"]["code"] == "timeout"
+            )
+            assert (await get_computer(cid))["config"]["runtime_upgrade"][
+                "phase"
+            ] == "failed"
+            return
+        if failure == "before_claim":
+            for attempt in range(1, 3):
+                await worker.resume(cid)
+                pending = jobs.pending(await get_computer(cid))
+                assert pending["phase"] == "restarting" and pending["retries"] == attempt
+        else:
+            with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")):
+                await worker.resume(cid)
+            if failure == "policy":
+                policy.side_effect = HTTPException(403)
+            elif failure in {"lost_race", "recovered"}:
+                await worker.resume(cid)
+                manager.start_computer.assert_awaited_once()
+                assert (await get_computer(cid))["status"] == "stopped"
+                if failure == "recovered":
+                    # A normal start brought Minimal back before the scanner ran.
+                    claim = await try_claim_computer_for_start(cid)
+                    assert await update_computer_status(cid, "running", start_claim=claim["start_claim_id"])
+            else:
+                claim = await try_claim_computer_for_start(cid)
+                assert await update_computer_status(
+                    cid, "stopped", start_claim=claim["start_claim_id"],
+                    start_failure=None if failure == "cancelled" else {"code": "timeout", "message": "offline"},
+                )
+        await worker.resume(cid)
+        row = await get_computer(cid)
+        assert row["provider_config"] == previous
+        assert "ssh_runtime_before_upgrade" not in row["config"]
+        if failure in {"after_claim", "cancelled"}:
+            assert jobs.pending(row)["phase"] == "switching"
+            assert jobs.pending(row)["retries"] == 1
+            with patch("src.server.services.computer_start.schedule_claimed", AsyncMock(return_value="starting")) as start:
+                await worker.resume(cid)
+                start.assert_awaited_once_with(manager, cid, claim_guard=ANY)
+                assert (await get_computer(cid))["provider_config"]["runtime_options"] == ["documents"]
+        else:
+            assert row["config"]["runtime_upgrade"]["phase"] == "failed"
+            if failure == "recovered":
+                assert row["status"] == "running"
+                assert cid not in await jobs.outstanding()
+                assert await jobs.enqueue(row, ("documents",))
+
+
+@pytest.mark.parametrize("locked", [False, True])
+async def test_full_drops_custom_key_for_pre_options_workers(seed_user, test_db_pool, locked):
+    user = seed_user["user_id"]
+    before = {"runtime_profile": "minimal", "runtime_options": ["documents"], "reuse_dependencies": True}
+    row = await create_computer(user, kind="ssh", name="Full", provider_config=before)
+    cid = str(row["computer_id"])
+    assert await update_computer_status(cid, "stopped")
+    updated = await update_ssh_runtime(
+        cid, user_id=user, expected=before, decision_locked=locked,
+        choice={"runtime_profile": "full", "runtime_options": []},
+    )
+    assert updated["provider_config"] == {"runtime_profile": "full", "reuse_dependencies": True}

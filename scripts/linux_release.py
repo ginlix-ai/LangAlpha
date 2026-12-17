@@ -21,14 +21,27 @@ def recipe(arch: str) -> dict:
     sys.path[:0] = [str(root), str(root / "src")]
     from harness.core.sandbox.providers import _ssh_bootstrap as b
 
+    units = json.loads(
+        (root / "src/harness/core/sandbox/toolset_runtime/units.json").read_text()
+    )
+    platform_key = "linux-x64" if arch == "x86_64" else "linux-arm64"
+    browser = {
+        u["name"]: u["platforms"][platform_key]
+        for u in units["units"]
+        if u["name"] in {"agent-browser", "pyav"} and platform_key in u["platforms"]
+    }
     target = f"{arch}-unknown-linux-musl"
     return {
         "arch": arch,
+        "browser": browser,
         "recipe": b.recipe_hash(),
         "minimal_recipe": b.recipe_hash(b.MINIMAL_GROUPS),
         "python": b.PYTHON_VERSION,
         "packages": list(b._PACKAGES),
         "minimal": list(b.MINIMAL_PACKAGES),
+        "options": {
+            key: list(b._packages(b.MINIMAL_GROUPS | {key})) for key in b.LINUX_OPTIONS
+        },
         "uv": [
             f"https://github.com/astral-sh/uv/releases/download/{b.UV_VERSION}/uv-{target}.tar.gz",
             b._UV_SHA256[target],
@@ -81,6 +94,32 @@ def wheel_imports(wheel: Path) -> set[str]:
     return names
 
 
+def resolve_options(work: Path, options: dict, pip: list) -> dict:
+    """Store wheel names only. Their hashes and sizes already ship in the release."""
+    resolved = {}
+    for key, packages in options.items():
+        directory = work / key
+        subprocess.run(
+            [
+                *pip,
+                "wheel",
+                "--no-index",
+                "--find-links",
+                work / "wheels",
+                "--wheel-dir",
+                directory,
+                *packages,
+            ],
+            check=True,
+        )
+        resolved[key] = sorted(
+            w.name
+            for w in directory.glob("*.whl")
+            if not (work / "minimal" / w.name).exists()
+        )
+    return resolved
+
+
 def package_runtime(out: Path, work: Path, python_dir: Path, spec: dict) -> dict:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/config"))
     from ssh_wheels import wheel_identity
@@ -117,6 +156,25 @@ def package_runtime(out: Path, work: Path, python_dir: Path, spec: dict) -> dict
         if path.name.endswith((".whl", ".tar.gz"))
     }
     return manifest
+
+
+def package_browser(out: Path, spec: dict) -> dict[str, str]:
+    """Keep the optional browser off the Python installation path."""
+    result = {}
+    for name, release in spec["browser"].items():
+        digest = release["sha256"]
+        suffix = ".whl" if name == "pyav" else ".bin"
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            path = Path(tmp) / "download"
+            subprocess.run(
+                ["curl", "-fsSL", "--retry", "3", "-o", str(path), release["url"]],
+                check=True,
+            )
+            if sha(path) != digest:
+                raise ValueError(f"Wrong digest for {name}")
+            path.replace(out / (digest + suffix))
+        result[name] = digest
+    return result
 
 
 def build(spec: dict, helper: Path, sftp: Path, out: Path, work: Path) -> None:
@@ -181,6 +239,21 @@ def build(spec: dict, helper: Path, sftp: Path, out: Path, work: Path) -> None:
         ]
     )
     manifest = package_runtime(out, work, python_dir, spec)
+    manifest["options"] = resolve_options(
+        work,
+        spec["options"],
+        [
+            work / "uv",
+            "tool",
+            "run",
+            "--offline",
+            "--python",
+            python_dir / "bin/python3",
+            "pip",
+        ],
+    )
+    if set().union(*manifest["options"].values()) != manifest["wheels"]["extra"].keys():
+        raise ValueError("The optional package groups do not cover Full")
     binary = archive(
         out,
         {
@@ -190,6 +263,7 @@ def build(spec: dict, helper: Path, sftp: Path, out: Path, work: Path) -> None:
         },
     )
     manifest["helper"] = binary
+    manifest["browser"] = package_browser(out, spec)
     (out / f"linux-{arch}.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

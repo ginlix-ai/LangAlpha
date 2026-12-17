@@ -8,6 +8,7 @@ def unpack_bundle(digest: str, plan: RuntimeBundle | None) -> str:
         return ""
     archives = [a.digest for a in plan.archives] if plan else [digest]
     parts = ["phase bundle", 'mkdir -p "$w/wheels"']
+    reuse = plan is not None and plan.reuse
     for key in archives:
         wheels = plan.wheels.get(key) if plan else None
         extract = f"""archive="$L/downloads/{key}.tar.gz"
@@ -16,7 +17,7 @@ tar -xzf "$archive" -C "$w"
 """
         if wheels:
             listing = "\n".join(
-                f"{a.digest} {a.identity[1] if a.identity else '-'} {name}"
+                f"{a.digest} {a.identity[1] if reuse and a.identity else '-'} {name}"
                 for name, a in wheels.items()
             )
             extract = f"""if verify "$L/downloads/{key}.tar.gz" {key} 2>/dev/null; then

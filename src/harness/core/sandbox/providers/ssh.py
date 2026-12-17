@@ -929,7 +929,7 @@ class SSHProvider(SandboxProvider):
             load_key=load_key,
             bootstrap_timeout=self._config.bootstrap_timeout,
             login_from=tuple(self._config.login_from),
-            choice=RuntimeChoice(self._config.runtime_profile, self._config.reuse_dependencies),
+            choice=RuntimeChoice(self._config.runtime_profile, self._config.reuse_dependencies, self._config.runtime_options),
         )
 
     # -- SandboxProvider interface --
@@ -951,6 +951,9 @@ class SSHProvider(SandboxProvider):
         runtime = self._runtime(uuid.uuid4().hex)
         await runtime.create(env_vars or {})
         return runtime
+
+    async def prepare_reconnect(self, runtime, *, tier: str | None = None) -> None:
+        runtime.verify_on_reconnect = True
 
     async def get(self, sandbox_id: str) -> SSHRuntime:
         return self._runtime(sandbox_id)

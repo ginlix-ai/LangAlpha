@@ -588,6 +588,19 @@ def _is_release(path: str, release: dict) -> bool:
     return digest.hexdigest() == release["sha256"]
 
 
+def verified_file(path: str, release: dict) -> bool:
+    try:
+        return _regular(path) and _is_release(path, release)
+    except OSError:
+        return False
+
+
+def cached_release(release: dict, suffix: str) -> str | None:
+    """An unreadable or damaged cache entry is a miss. Verify the stream too."""
+    path = os.path.expanduser(f"~/.langalpha/downloads/{release['sha256']}{suffix}")
+    return path if verified_file(path, release) else None
+
+
 def _read(path: str) -> bytes:
     with open(path, "rb") as f:
         return f.read()
@@ -610,7 +623,11 @@ def _fetch(unit: Unit, path: str) -> None:
     size = 0
     deadline = time.monotonic() + _DOWNLOAD_TIMEOUT_S
     try:
-        with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_S) as response, open(path, "wb") as out:
+        cached = cached_release(release, ".whl") if unit["name"] == "pyav" else None
+        with (
+            open(cached, "rb") if cached
+            else urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_S)
+        ) as response, open(path, "wb") as out:
             while True:
                 # Whatever has arrived, so a connection that trickles still
                 # meets the deadline between reads.

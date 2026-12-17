@@ -6,7 +6,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import type { Computer, RuntimeEstimate, SshRuntimeChoice } from '@/types/api';
-import { UpgradeAction } from './RuntimeUpgrade';
+
 
 export function RuntimeChoice({ value, onChange, disabled, estimate, diskFree }: {
   estimate?: RuntimeEstimate | null;
@@ -94,25 +94,35 @@ export function RuntimeSetting({ computer }: { computer: Computer }) {
   const { t } = useTranslation();
   const save = useSetComputerRuntime(computer.computer_id);
   if (!computer.ssh?.runtime_profile || computer.status === 'starting') return null;
-  const stopped = computer.status === 'stopped';
-  const canUpgrade = computer.status === 'running' && computer.ssh.runtime_profile === 'minimal';
+  const { runtime_profile: profile, reuse_dependencies: reuse } = computer.ssh;
+  if (computer.status !== 'stopped') {
+    return (
+      <>
+        <dl className="computer-card-spec">
+          <div>
+            <dt>{t('computer.page.profile')}</dt>
+            <dd>{t(computer.ssh.runtime_options?.length ? 'computer.options.custom' : profile === 'minimal' ? 'computer.ssh.minimal' : 'computer.ssh.full')}</dd>
+          </div>
+          <div>
+            <dt>{t('computer.page.reuse')}</dt>
+            <dd>{t(reuse ? 'computer.page.on' : 'computer.page.off')}</dd>
+          </div>
+        </dl>
+        <p className="computer-detail-copy">
+          {reuse && t('computer.page.reuseInfo')} {t('computer.ssh.stopFirst')}
+        </p>
+      </>
+    );
+  }
   return (
     <section className="computer-details-group">
-      <RuntimeChoice
-        value={{ runtime_profile: computer.ssh.runtime_profile, reuse_dependencies: !!computer.ssh.reuse_dependencies }}
-        onChange={save.mutate}
-        disabled={!stopped || save.isPending}
-      />
-      {canUpgrade ? (
-        <UpgradeAction computer={computer} />
-      ) : (
-        <p className="mt-1.5 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {stopped
-            ? t('computer.ssh.nextStart', 'Changes apply the next time you start this computer.')
-            : t('computer.ssh.stopFirst', 'You can edit these settings when the computer is disconnected.')}
-        </p>
-      )}
-      {save.isError && <p role="alert">{t('computer.ssh.saveFailed', 'Could not save the Python environment. Refresh and try again.')}</p>}
+      <RuntimeChoice value={{ runtime_profile: profile, reuse_dependencies: !!reuse }} onChange={save.mutate}
+        disabled={save.isPending} />
+      {!!computer.ssh.runtime_options?.length && <p className="computer-detail-copy">
+        {t('computer.options.custom')} · {computer.ssh.runtime_options.map(key => t(`computer.options.${key}`)).join(' · ')}
+      </p>}
+      <p className="computer-detail-copy">{t('computer.ssh.nextStart')}</p>
+      {save.isError && <p role="alert">{t('computer.ssh.saveFailed')}</p>}
     </section>
   );
 }

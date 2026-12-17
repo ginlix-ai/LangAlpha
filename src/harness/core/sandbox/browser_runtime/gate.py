@@ -297,7 +297,6 @@ def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -
         or record.closing
         or use in ("close", "closes", "reopen")
         or quiet_s < MOVE_AFTER_S
-        or not _outdated(record, seen.host)
         or hold.held()
         or hold.unseen()
         or seen.busy()
@@ -305,14 +304,18 @@ def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -
         or care.memory_full()
     ):
         return seen, _Moved()
-    # This command's own use, noted as it was admitted.
+    # Starting a display can take seconds. Include that wait in the
+    # interval we check for activity before closing the old browser.
     noted = care.used_at()
+    if not _outdated(record, seen.host):
+        return seen, _Moved()
     tabs = _tabs(record, seen.host)
     address = _reopenable(tabs[0] if tabs else None)
     with hold.moving():
         if (
             address is None
             or hold.held()
+            or hold.unseen()
             or care.used_at() != noted
             or care.memory_full()
         ):
@@ -332,7 +335,9 @@ def _outdated(record: Launch, h: Host) -> bool:
     replaced, or draws other than one starting now would: headless where Xvfb
     has since come to a person's own machine (``window.missing_xvfb``), or on
     a screen where it has gone."""
-    now = _chosen(h, record.attach, draws=False)
+    # A retry deadline only permits another attempt. Keep a headless
+    # session (and its tabs) until a display actually starts.
+    now = _chosen(h, record.attach, draws=not record.screen)
     return (bool(record.engine) and record.engine != now.engine) or record.screen != now.screen
 
 
@@ -412,7 +417,11 @@ def _chosen(h: Host, gate: str = "", *, draws: bool = True) -> Launch:
             page_height=page_height,
             attach=gate,
         )
-    on_screen = window.on_own_screen()
+    on_screen = window.on_own_screen() and (draws or not screen.unavailable())
+    display = ""
+    if on_screen and draws:
+        display = _own_screen((page_width, page_height), STREAM_QUALITIES[chosen].scale)
+        on_screen = bool(display)
     return Launch(
         "",
         chosen,
@@ -422,7 +431,7 @@ def _chosen(h: Host, gate: str = "", *, draws: bool = True) -> Launch:
         engine=engine.pinned(h),
         page_width=page_width,
         page_height=page_height,
-        display=_own_screen((page_width, page_height), STREAM_QUALITIES[chosen].scale) if on_screen and draws else "",
+        display=display,
     )
 
 

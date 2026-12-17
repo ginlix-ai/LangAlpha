@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -163,8 +163,6 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
     }
     case 'drive':
       return describeDrive(tab, t);
-    case 'settings':
-      return { name: t('chat.workspaceSettings'), Glyph: Settings, detail: null };
     case 'memory':
       return { name: t('filePanel:tabs.memory'), Glyph: BookMarked, detail: null };
     case 'status':

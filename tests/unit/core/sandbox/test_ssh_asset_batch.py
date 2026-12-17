@@ -459,7 +459,7 @@ async def test_interruption_cannot_fool_worker_requesting_previous_version(
 async def test_retire_legacy_package_added_after_sender_snapshot(machine):
     upload = machine.asset_installer.upload_packages
     await upload(machine, files(), {})
-    _, receipt = await machine.asset_installer.read_snapshot(machine)
+    receipt = (await machine.asset_installer.read_snapshot(machine)).receipt
     extra = Path(machine.layout.internal_src, "legacy.py")
     extra.write_bytes(b"legacy")
     previous = hashes(files() + [(b"legacy", Path(extra.name), None)])
@@ -760,7 +760,7 @@ async def test_delayed_package_cannot_retire_a_successor(machine, monkeypatch, r
     initial = files()
     successor = files(b"new") + [(b"extra", Path("extra.py"), None)]
     await upload(machine, initial, {})
-    _, base = await machine.asset_installer.read_snapshot(machine)
+    base = (await machine.asset_installer.read_snapshot(machine)).receipt
     root = Path(machine.layout.internal_src)
     execute = machine._exec_call
     if race == "full_retry":

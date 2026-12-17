@@ -645,6 +645,12 @@ def _choices_command(args: list[str]) -> object | None:
 
 
 def _install_command(args: list[str]) -> object | None:
+    if args == ["status"]:
+        # The previous host can already name the download path while
+        # the installer is still unpacking a replacement there.
+        return {"state": "installing" if installing() else install.installation_status()}
+    if args[:1] == ["requirements"] and args[1:] in ([], ["chrome"], ["chrome", "--wait"]):
+        return install.requirements(chrome="chrome" in args)
     if args == []:
         return install.install()
     if args == ["chrome", "--wait"]:

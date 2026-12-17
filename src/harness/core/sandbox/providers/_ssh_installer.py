@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import secrets
 import shlex
 from dataclasses import dataclass
@@ -11,7 +12,8 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from src.config.ssh_release import Artifact, LinuxRelease, RuntimeBundle, RuntimeChoice
 from . import _ssh_bootstrap as bootstrap
-from ._ssh_preflight import SYSTEM_PYTHON, inventory, inventory_script
+from ._ssh_preflight import SYSTEM_PYTHON, inventory_script
+from ._ssh_report import receipt_script, transfer_report
 from ._ssh_transport import FramedResult, Link
 from .ssh_errors import SSHConnectError
 from ..runtime import ProgressReporter, RuntimePhase
@@ -62,7 +64,7 @@ class RuntimeInstaller:
     report: ProgressReporter | None = None
 
     async def install(
-        self, release: LinuxRelease, choice: RuntimeChoice
+        self, release: LinuxRelease, choice: RuntimeChoice, *, prepare_only: bool = False
     ) -> FramedResult | None:
         run = self.runtime._run
         if release.minimal:
@@ -80,9 +82,16 @@ class RuntimeInstaller:
             digest,
             check_shared=plan is not None,
         )
-        state = (await run(self.link, check)).strip()
+        # Loading the profile's imports can take seconds on a cold machine.
+        # Keep the shared control channel available for file operations.
+        result = await self.runtime._run_transfer(self.link, check, timeout=30) if plan else await run(self.link, check)
+        state = result.strip()
+        if prepare_only and state == "repair":
+            raise SSHConnectError("runtime_unavailable", "Finish the pending repair first.")
         if state == "current":
             return None
+
+        receipt = ""
 
         async def bootstrap_once(join: bool) -> FramedResult:
             script = bootstrap.bootstrap_script(
@@ -91,6 +100,8 @@ class RuntimeInstaller:
                 bundle="" if plan else digest,
                 plan=plan,
                 join_only=join,
+                receipt=receipt,
+                prepare_only=prepare_only,
             )
             return await self.runtime._framed(
                 self.link, script, timeout=self.timeout, computer=False
@@ -101,12 +112,27 @@ class RuntimeInstaller:
             if result.exit_code != bootstrap.JOIN_MISSED:
                 return result
         if plan:
-            await self.stage(plan)
+            sources, rejected, downloaded = await self.stage(plan)
+            receipt = receipt_script(transfer_report(release, choice, plan, sources, rejected, downloaded))
         else:
             await self.transfer(release.artifact(digest))
         return await bootstrap_once(False)
 
-    async def stage(self, plan: RuntimeBundle) -> None:
+    async def stage_browser(self, release: LinuxRelease, requirements: dict[str, str]) -> None:
+        """Only send pins the installed browser and this release agree on."""
+        async def video(artifact: Artifact) -> None:
+            # Recording is optional. A missing PyAV wheel must not cancel Chrome.
+            with contextlib.suppress(Exception):
+                await self.transfer(artifact)
+
+        async with asyncio.TaskGroup() as tasks:
+            for name, digest in release.browser.items():
+                if requirements.get(name) == digest:
+                    suffix = ".whl" if name == "pyav" else ".bin"
+                    artifact = Artifact(digest, release.directory / (digest + suffix), release.mirror)
+                    tasks.create_task(video(artifact) if name == "pyav" else self.transfer(artifact))
+
+    async def stage(self, plan: RuntimeBundle) -> tuple[dict, dict, int]:
         link, timeout, report = self.link, self.timeout, self.report
         reused = downloaded = total = 0
 
@@ -125,9 +151,20 @@ class RuntimeInstaller:
                         )
 
         await emit("checking")
-        script = inventory_script(plan, stage=True)
-        found = inventory(await self.runtime._run_transfer(link, script, timeout=timeout))
-        needed = plan.transfers(found or set())
+        script = inventory_script(plan, stage=True, details=True)
+        raw = await self.runtime._run_transfer(link, script, timeout=timeout)
+        try:
+            sources, rejected = json.loads(raw)
+            if not all(isinstance(d, dict) and all(isinstance(v, str) for v in d.values())
+                       for d in (sources, rejected)):
+                raise ValueError
+        except (ValueError, TypeError):
+            sources, rejected = {}, {}
+        needed = plan.transfers(set(sources))
+        # A cheaper archive supersedes individual matches from discovery.
+        for archive in needed.files:
+            for wheel in plan.wheels.get(archive.digest, {}).values():
+                sources.pop(wheel.digest, None)
         reused, total = needed.reused, needed.download_bytes
         batches = [needed.files[i : i + 4] for i in range(0, len(needed.files), 4)]
         if batches:
@@ -154,6 +191,7 @@ class RuntimeInstaller:
                 raise errors.exceptions[0] from errors
             for a, _, task in transfers:
                 if task.result() == "cached":
+                    sources[a.digest] = f"{self.runtime._home(link)}/.langalpha/downloads/{a.path.name}"
                     total -= a.size
                     reused += a.packages or int(a.path.suffix == ".whl")
                 else:
@@ -165,6 +203,7 @@ class RuntimeInstaller:
         if total:
             await emit("downloading")
         await emit("installing")
+        return sources, rejected, downloaded
 
     async def transfer(self, artifact: Artifact, *, tmp: str | None = None) -> str:
         link, timeout = self.link, self.timeout

@@ -595,16 +595,6 @@
     min-width: 0;
     min-height: 0;
   }
-  .file-panel-settings {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    padding: 8px 12px 12px;
-  }
-
   /* ====== Mobile responsive ====== */
   @media (max-width: 767px) {
     .chat-split-left { min-width: 0; }

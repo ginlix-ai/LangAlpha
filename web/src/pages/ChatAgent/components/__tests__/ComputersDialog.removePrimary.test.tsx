@@ -144,7 +144,7 @@ function conflict(code: string, message: string) {
 async function openRemove(name: string) {
   const user = userEvent.setup();
   open();
-  await openDetails(user, name);
+  await openDetails(user, name, 'Manage computer');
   await user.click(screen.getByRole('button', { name: 'Remove' }));
   return { user, confirm: await screen.findByRole('dialog', { name: `Remove ${name}?` }) };
 }
@@ -243,7 +243,7 @@ describe('ComputersDialog: removing a primary the user brought', () => {
     acceptRemoval({ move: homeMove('preparing'), list: macPrimary() });
     const user = userEvent.setup();
     const view = open();
-    await openDetails(user, 'Office Mac');
+    await openDetails(user, 'Office Mac', 'Manage computer');
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     const confirm = await screen.findByRole('dialog', { name: 'Remove Office Mac?' });
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));

@@ -4,19 +4,21 @@
  * a computer's token is set where the computer is managed too. A computer
  * Claude Code does not list (a hosted one) shows nothing.
  */
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { StatusActions } from '@/components/modelAccess/parts';
+import { StatusActions, StatusLabel } from '@/components/modelAccess/parts';
 import { TokenActions } from '@/components/modelAccess/ClaudeCodeToken';
 import { computerTokenLine } from '@/components/modelAccess/tokenLine';
 import { useClaudeCodeComputers } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 
 import type { MachineActions } from './computerParts';
 
-export function ComputerClaudeCode({ computerId, actions }: { computerId: string; actions: MachineActions }) {
+export function ComputerClaudeCode({ computerId, actions, summary }: {
+  computerId: string; actions: MachineActions; summary?: (status: ReactNode) => ReactNode;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
@@ -24,9 +26,9 @@ export function ComputerClaudeCode({ computerId, actions }: { computerId: string
   const entry = useClaudeCodeComputers({ whenOff: true }).computers.find((c) => c.computer_id === computerId);
   const line = entry && computerTokenLine(t, locale, entry, now);
   if (!line) return null;
+  if (summary) return summary(<StatusLabel status={line.status} />);
   return (
     <section className="computer-details-group">
-      <h3 className="computer-details-title">{CLAUDE_CODE_CONNECTION.display_name}</h3>
       {/* As the Settings row wraps: too narrow for both, the status and the
           actions take a line of their own under the detail. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

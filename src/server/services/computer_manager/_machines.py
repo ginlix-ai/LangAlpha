@@ -1335,7 +1335,7 @@ class MachineLifecycleMixin:
         *,
         user_id: str | None = None,
         on_state_observed: Callable[[str], None] | None = None,
-        on_start_claimed: Callable[[], None] | None = None,
+        on_start_claimed: Callable[[StartClaim | None], None] | None = None,
         claim_guard: Any = None,
     ) -> Optional[Session]:
         """Another start owner publishes progress, so losing the claim returns None.
@@ -1379,6 +1379,10 @@ class MachineLifecycleMixin:
                     on_start_claimed=on_start_claimed,
                 )
             if status == ComputerStatus.RUNNING:
+                if claim_guard is not None:
+                    # A conditional start can only act through its claim.
+                    # Another owner has already brought this machine online.
+                    return None
                 live = self._machine_session_if_live(computer)
                 if live is not None:
                     # As every acquire does, so a save that did not reach the
@@ -1391,7 +1395,7 @@ class MachineLifecycleMixin:
                 # _build_machine_session re-CASes from 'running'. It holds no
                 # claim, so it has none to renew or release.
                 if on_start_claimed is not None:
-                    on_start_claimed()
+                    on_start_claimed(None)
                 return await self._build_machine_session(
                     computer, user_id=user_id, on_state_observed=on_state_observed
                 )
@@ -1407,7 +1411,7 @@ class MachineLifecycleMixin:
         *,
         user_id: str | None = None,
         on_state_observed: Callable[[str], None] | None = None,
-        on_start_claimed: Callable[[], None] | None = None,
+        on_start_claimed: Callable[[StartClaim | None], None] | None = None,
     ) -> Session:
         """Bring up a machine its caller claimed for start (*computer* is the
         row the claim returned), under the machine lock the caller holds; a
@@ -1416,7 +1420,7 @@ class MachineLifecycleMixin:
         start_claim: StartClaim = computer["start_claim_id"]
         try:
             if on_start_claimed is not None:
-                on_start_claimed()
+                on_start_claimed(start_claim)
 
             async def report(progress: Mapping[str, object]) -> None:
                 await publish_computer_status_change(
@@ -1541,7 +1545,7 @@ class MachineLifecycleMixin:
         self,
         computer_id: str,
         *,
-        on_start_claimed: Callable[[], None] | None = None,
+        on_start_claimed: Callable[[StartClaim | None], None] | None = None,
         claim_guard: Any = None,
     ) -> Optional[Dict[str, Any]]:
         """Starting a computer must not require a project folder.

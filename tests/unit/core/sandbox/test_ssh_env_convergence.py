@@ -89,6 +89,7 @@ async def test_a_replacing_start_retires_the_running_daemon_first(replace):
 
     (command,) = commands
     assert ("--retire" in command) is replace
+    assert command.index("[ -f mcp_client.py ]") < command.index("nohup")
     if replace:
         assert "def wait_ready(" in command
         assert ".daemon import wait_ready" not in command

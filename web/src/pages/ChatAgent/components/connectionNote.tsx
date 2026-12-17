@@ -139,7 +139,8 @@ function HelperOutdatedNote({ way, className }: { way: OwnMachineWay; className?
 }
 
 /** Where a machine's connection is said in full: the line, and beside it a helper that is out of date or keeps restarting. */
-export function ConnectionNotes({ computer, className, onKeepAwake }: {
+export function ConnectionNotes({ computer, className, onKeepAwake, alertsOnly }: {
+  alertsOnly?: boolean;
   computer: Computer;
   className?: string;
   /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
@@ -150,6 +151,7 @@ export function ConnectionNotes({ computer, className, onKeepAwake }: {
   return connectionNotices(connection).map((notice) => {
     switch (notice) {
       case 'line':
+        if (alertsOnly) return null;
         return (
           <ConnectionLine
             key={notice}

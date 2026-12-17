@@ -96,13 +96,17 @@ export function openDialog(panel: ComputersPanelView = { view: 'list' }) {
  * Open the named computer's details: bring its card to the middle of the rail,
  * where it takes input, and press its Details. Resolves to the way back.
  */
-export async function openDetails(user: User, name: string) {
+export async function openDetails(user: User, name: string, section?: 'Manage computer' | 'Storage' | 'System details' | 'Connection') {
   const card = await screen.findByRole('article', { name });
   if (!card.classList.contains('is-active')) {
     await user.click(card);
     await waitFor(() => expect(card).toHaveClass('is-active'));
   }
   await user.click(within(card).getByRole('button', { name: 'Details' }));
+  if (section) {
+    await user.click(await screen.findByRole('button', { name: new RegExp('^' + section) }));
+    return screen.findByRole('button', { name });
+  }
   return screen.findByRole('button', { name: 'Computers' });
 }
 

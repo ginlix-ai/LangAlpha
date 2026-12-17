@@ -23,7 +23,6 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
   default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
     <textarea data-testid="editor" value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} />

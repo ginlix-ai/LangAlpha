@@ -2,6 +2,7 @@
 their everyday browser into it on a machine of their own.
 
 Endpoints:
+- GET / POST /api/v1/computers/{computer_id}/ssh/runtime/browser
 - PATCH /api/v1/computers/{computer_id}/browser
 - POST  /api/v1/computers/{computer_id}/browser-quality (the quality alone, answering the computer)
 - GET   /api/v1/computers/{computer_id}/browser-signins/sources
@@ -25,13 +26,33 @@ from src.server.models.computer import (
     ComputerBrowserQualityRequest,
     ComputerResponse,
 )
-from src.server.services import browser_everyday, browser_settings
+from src.server.dependencies.principal import ComputerWritePrincipal
+from src.server.services import browser_everyday, browser_settings, browser_view
+from src.server.services.features import user_feature_enabled
 from src.server.services.ssh_computers import is_mac_under_remote_control
 from src.server.utils.api import CurrentUserId
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/computers", tags=["Computers"])
+
+
+async def _installation(computer_id: str, principal: ComputerWritePrincipal, *, start: bool) -> browser_view.InstallationState:
+    computer = await computers._owned_runtime(computer_id, principal)
+    if not await user_feature_enabled(principal.user_id, "browser"):
+        raise HTTPException(status_code=403, detail="Enable the browser first.")
+    async with computers._computer_action_errors("access the browser on", computer_id):
+        return await browser_view.browser_installation(computer, start=start)
+
+
+@router.get("/{computer_id}/ssh/runtime/browser")
+async def browser_installation_status(computer_id: str, principal: ComputerWritePrincipal) -> browser_view.InstallationState:
+    return await _installation(computer_id, principal, start=False)
+
+
+@router.post("/{computer_id}/ssh/runtime/browser")
+async def install_computer_browser(computer_id: str, principal: ComputerWritePrincipal) -> browser_view.InstallationState:
+    return await _installation(computer_id, principal, start=True)
 
 
 async def _save(

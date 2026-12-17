@@ -784,7 +784,7 @@ def _running(monkeypatch, found: screen.Screen | None) -> list:
     """Stand *found* in as the running screen; what is ended and started lands
     in the list returned."""
     done: list = []
-    monkeypatch.setattr(screen, "read_record", lambda name, cls: found)
+    monkeypatch.setattr(screen, "read_record", lambda name, cls: found if cls is screen.Screen else None)
     monkeypatch.setattr(screen, "_alive", lambda pid: pid != 66)
     monkeypatch.setattr(screen, "end", Mock(side_effect=AssertionError("ended")))
     monkeypatch.setattr(screen, "_start", lambda w, h, retired: done.append(("start", w, h, retired)) or ":9")

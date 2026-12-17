@@ -72,6 +72,7 @@ from ..tool_generator import ToolFunctionGenerator
 from harness.core.sandbox._shared import (
     SyncResult,
     _internal_package_uploads,
+    package_source_root,
     publish_private_file,
     publish_token_file,
 )
@@ -1018,8 +1019,7 @@ class Sandbox:
 
         # Resolve local paths relative to config file directory if available.
         config_dir = getattr(self.config, "config_file_dir", None)
-        repo_root = config_dir or Path.cwd()
-        local_src_dir = (repo_root / "src").resolve()
+        local_src_dir = package_source_root(config_dir)
 
         files = _internal_package_uploads(local_src_dir, type(self.provider))
         if not files:

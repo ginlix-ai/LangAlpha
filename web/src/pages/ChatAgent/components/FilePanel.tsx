@@ -5,7 +5,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useNarrowContainer } from '@/hooks/useNarrowContainer';
 import {
@@ -26,7 +26,7 @@ import FileHeaderActions from './FileHeaderActions';
 import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice';
 import './FilePanel.css';
 
-const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'sideChat', ...__PACK_COPY_CHAT__]));
+const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'mcp', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 const SaveToDrive = React.lazy(withCopy(() => import('@/pages/Drive/SaveToDrive'), ['drive']));
 
@@ -248,7 +248,6 @@ function FilePanel({
   }, [apiAdapter, workspaceId]);
 
   const { data: wsData } = useWorkspace(workspaceId);
-  const isHome = isHomeWorkspace(wsData);
   const folders = useWorkspaceFolders();
   // The reader's memory store opens here as a tab. A share reads through an
   // adapter with no workspace id: it browses someone else's files and has no
@@ -550,7 +549,6 @@ function FilePanel({
 
   // Opening a singleton tab drops a reference still resolving, like any other
   // open, and leaves every draft parked where it is.
-  const openSettings = useCallback(() => { cancelPending(); tabs.openSettings(); }, [tabs, cancelPending]);
   const openMemory = useCallback(() => { cancelPending(); tabs.openMemory(); }, [tabs, cancelPending]);
   const openDriveFolder = useCallback((dir: string) => {
     cancelPending();
@@ -825,6 +823,7 @@ function FilePanel({
 
   // The thread's Status is one tab, so picking it again brings that tab
   // forward. A panel with no thread (the gallery's) has no Status to show.
+  const openSettings = workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings);
   const openStatus = threadId ? () => { cancelPending(); tabs.openStatus(); } : null;
 
   // A right click on the new tab button picks what the tab opens on: the
@@ -1120,8 +1119,7 @@ function FilePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
-              onOpenSettings={!readOnly && !isHome && capabilities.machineSettings ? openSettings : null}
-              workspaceName={wsData?.name}
+              onOpenSettings={openSettings ? () => { cancelPending(); openSettings(); } : null}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
               overlay={narrow}

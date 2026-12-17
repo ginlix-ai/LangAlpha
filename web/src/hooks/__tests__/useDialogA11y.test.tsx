@@ -205,7 +205,7 @@ describe('useDialogA11y', () => {
   });
 
   /**
-   * The MCP server form opens inside the sandbox settings panel, so both are on
+   * The MCP server form opens inside the computer settings dialog, so both are on
    * the stack and the panel *contains* the form. Every key from the form is
    * "inside" the panel too; only the stack can say which of them it is for.
    */

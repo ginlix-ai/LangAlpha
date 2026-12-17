@@ -9,7 +9,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { registerAuthReset } from '@/lib/authResets';
-import type { ResourceTier } from '@/types/api';
+import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import type { ResourceTier, Workspace } from '@/types/api';
 import { holdReload } from '@/lib/reloadHolds';
 import { createValueStore } from '@/lib/valueStore';
 
@@ -21,7 +22,7 @@ import { createValueStore } from '@/lib/valueStore';
  *
  * `returnTo` names what the panel was opened from when that is where the
  * reader goes back to: Settings' Computers section, which lists the machines
- * itself, or Claude Code's view, which lists those it runs on. The panel then
+ * itself, Claude Code's view, or the workspace on this computer. The panel then
  * holds one machine or the form, and leaving either closes it onto that
  * place rather than going to the rail.
  */
@@ -33,7 +34,7 @@ export type ComputersPanelView =
   | { view: 'create'; pick?: 'thisMac'; returnTo?: ComputersReturn };
 
 /** Where the panel closes back to, in place of its rail. */
-export type ComputersReturn = 'settings' | 'claudeCode';
+export type ComputersReturn = 'settings' | 'claudeCode' | { workspaceId: string; name: string };
 
 /** Settings' Computers section, which lists the machines and mounts the panel. */
 export const COMPUTERS_SETTINGS_URL = '/settings?tab=computers';
@@ -101,6 +102,14 @@ function set(next: Partial<ComputersPanelState>) {
 
 export function openComputersPanel(panel: ComputersPanelView = { view: 'list' }) {
   set({ panel, opening: store.get().opening + 1 });
+}
+
+// A workspace can only open its own machine. Never fall back to the first
+// computer while the workspace or its permissions are loading.
+export function workspaceComputerAction(workspace: Workspace | undefined, allowed: boolean) {
+  if (!allowed || !workspace?.computer_id || isHomeWorkspace(workspace)) return null;
+  const { computer_id: computerId, workspace_id: workspaceId, name } = workspace;
+  return () => openComputersPanel({ view: 'details', computerId, returnTo: { workspaceId, name } });
 }
 
 export function closeComputersPanel() {

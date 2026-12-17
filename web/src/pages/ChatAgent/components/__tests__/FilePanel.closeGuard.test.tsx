@@ -22,7 +22,6 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 // Monaco stands in as a textarea: the guard reads what the editor reports, not how.
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
   default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (

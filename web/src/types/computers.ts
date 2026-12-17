@@ -27,6 +27,8 @@ export interface SshRuntimeChoice {
 }
 
 export interface ComputerSsh {
+  runtime_upgrade?: 'preparing' | 'waiting' | 'switching' | 'restarting' | 'failed' | null;
+  runtime_options?: string[];
   runtime_profile?: SshRuntimeChoice['runtime_profile'] | null;
   reuse_dependencies?: boolean;
   host: string;

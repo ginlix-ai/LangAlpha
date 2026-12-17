@@ -4,7 +4,7 @@
  * market watch itself, which adds the tab without taking focus.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, within } from '@testing-library/react';
+import { act, screen, fireEvent, renderHook, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
@@ -20,9 +20,8 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
     getPreviewUrl: vi.fn(),
   };
 });
-vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
+vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws', workspace_id: 'ws', computer_id: 'machine' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 // The bodies are the panels that used to sit behind the segments; here each
 // reports the entry it was pointed at, which is all the panel has to hand it.
 vi.mock('@/pages/ChatAgent/components/MemoryPanel', () => ({
@@ -35,6 +34,7 @@ vi.mock('@/pages/ChatAgent/components/StatusPanel', () => ({
   default: () => <div data-testid="status-panel" />,
 }));
 
+import { closeComputersPanel, useComputersPanel } from '../../hooks/computerPanelStore';
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { threadTabsStorageKey } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
 import { userLocalStorage } from '@/lib/userStorage';
@@ -79,6 +79,23 @@ beforeEach(() => {
 });
 
 describe('FilePanel store tabs', () => {
+  it('opens computer controls without displacing the active file', async () => {
+    const { result } = renderHook(useComputersPanel);
+    renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 } }));
+    await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
+    fireEvent.click(screen.getByRole('button', { name: 'Computer settings' }));
+    expect(result.current.panel).toEqual({
+      view: 'details', computerId: 'machine', returnTo: { workspaceId: 'ws', name: 'ws' },
+    });
+    act(closeComputersPanel);
+    expect(tabNames()).toEqual(['notes.md']);
+  });
+
+  it('withholds computer controls from a read-only panel', () => {
+    renderWithProviders(panel({ readOnly: true }));
+    expect(screen.queryByRole('button', { name: 'Computer settings' })).toBeNull();
+  });
+
   it('opens the store from its pinned row in the tree', async () => {
     renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 } }));
     await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });

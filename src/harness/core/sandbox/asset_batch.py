@@ -28,7 +28,8 @@ from ._asset_receiver import (
     ToolIndex,
 )
 from ._shared import _hash_dict
-from .asset_installer import RECONCILE, Asset, AssetInstaller
+from .asset_installer import RECONCILE, Asset, AssetInstaller, AssetSnapshot
+from .runtime_capabilities import AssetRepair
 from .retry import RetryPolicy
 from .tree_upload import TreeUploadError
 
@@ -56,14 +57,8 @@ async def package_receipt(sandbox: Sandbox) -> bytes:
     return raw or b""
 
 
-def _package_archive(
-    files: list[Asset],
-    previous: dict[str, str],
-    *,
-    full: bool,
-    expected: bytes,
-    publication: str,
-) -> tuple[bytes, bool]:
+def package_entries(files: list[Asset], previous: dict[str, str] | None = None):
+    """The expected files, modes and version for publication and diagnostics."""
     hashes: dict[str, str] = {}
     entries = {}
     members = []
@@ -77,9 +72,21 @@ def _package_archive(
         digest = hashlib.sha256(data).hexdigest()
         entries[name] = (digest, mode or 0o600)
         hashes[rel.as_posix()] = digest
-        if full or previous.get(rel.as_posix()) != digest:
+        if previous is None or previous.get(rel.as_posix()) != digest:
             members.append((name, data))
 
+    return entries, hashes, members
+
+
+def _package_archive(
+    files: list[Asset],
+    previous: dict[str, str],
+    *,
+    full: bool,
+    expected: bytes,
+    publication: str,
+) -> tuple[bytes, bool]:
+    entries, hashes, members = package_entries(files, None if full else previous)
     index: PackageIndex = {
         "operation": "packages",
         "expected": expected.hex(),
@@ -195,9 +202,17 @@ except SystemExit as exc:
 class SSHAssetInstaller(AssetInstaller):
     requires_tool_project = True
 
-    async def read_snapshot(self, sandbox: Sandbox) -> tuple[dict | None, bytes]:
-        manifest, receipt = await asyncio.gather(
-            sandbox._read_unified_manifest(), package_receipt(sandbox)
+    async def finish_repair(self, sandbox: Sandbox, request: str) -> None:
+        await sandbox.runtime.finish_asset_repair(request, sandbox.config.config_file_dir)
+
+    async def _state(self, sandbox: Sandbox) -> tuple[bytes, str]:
+        if isinstance(sandbox.runtime, AssetRepair):
+            return await sandbox.runtime.asset_state(f"{sandbox.layout.internal}/{RECEIPT}", RECEIPT_LIMIT)
+        return await package_receipt(sandbox), ""
+
+    async def read_snapshot(self, sandbox: Sandbox) -> AssetSnapshot:
+        manifest, (receipt, request) = await asyncio.gather(
+            sandbox._read_unified_manifest(), self._state(sandbox)
         )
         installed, _, writer = receipt.partition(b":")
         packages = (manifest or {}).get("modules", {}).get("internal_packages")
@@ -207,13 +222,13 @@ class SSHAssetInstaller(AssetInstaller):
             and packages.get("files") == {}
             and packages.get("version") == _hash_dict({})
         ):
-            return manifest, receipt
+            return AssetSnapshot(manifest, receipt, request)
         if packages and installed != str(packages.get("version")).encode():
             # A stale writer or interrupted install leaves only delta hints.
             packages.pop("version", None)
         elif packages and writer.startswith(b"~"):
             packages["retirement_pending"] = True
-        return manifest, receipt
+        return AssetSnapshot(manifest, receipt, request)
 
     def overlay_due(
         self, project: ProjectContext, ledger: dict, version: str

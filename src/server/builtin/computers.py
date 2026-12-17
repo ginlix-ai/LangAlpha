@@ -43,6 +43,7 @@ PACK = Pack(
             # Deletes sandboxes a create gave up on once their provider lets it; a
             # claim on each row in Postgres dedups it across workers.
             singleton("AbandonedSandboxSweeper", "src.server.services.abandoned_sandbox_sweep"),
+            singleton("RuntimeUpgradeScanner", "src.server.services.runtime_upgrade"),
         ),
     ),
 )

@@ -230,86 +230,120 @@
 .computer-rail-arrow:hover:not(:disabled) { border-color: var(--color-border-elevated); }
 .computer-rail-arrow:disabled { opacity: 0.35; cursor: default; }
 
-/* One machine's details, in the rail's place: the drawing filling its column
-   beside groups of what can be read and changed, and every action on one line
-   under both. At least as tall as the rail it replaced, so the dialog keeps
-   its size both ways and as the storage list loads in, and never shorter than
-   the drawing's column, which does not scroll: held to a height of its own
-   (440px when the dialog opened straight onto a machine, with no rail to
-   measure), it ran out of the dialog and cut its actions off. The groups beside
-   it scroll in what that leaves. */
+/* Settings and the in-chat dialog each supply one scroll container. */
 .computer-details {
-  display: flex;
-  flex-direction: column;
-  min-height: var(--computer-view-h, 0px);
+  container-type: inline-size;
+  margin: 0 auto;
+  max-width: 640px;
+  font-size: 14px;
+  color: var(--color-text-primary);
 }
 .computer-details-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  gap: 12px;
+  min-height: 36px;
+  margin-bottom: 20px;
 }
-.computer-details-back {
+.computer-details-back, .computer-more {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  margin-left: -4px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  font-size: 12.5px;
+  justify-content: center;
+  min-width: 0;
+  min-height: 34px;
+  border-radius: 7px;
+  gap: 4px;
+  padding-inline: 6px;
+  font-size: 13px;
   color: var(--color-text-secondary);
-  transition: color var(--motion-quick) var(--ease-out);
+  cursor: pointer;
 }
-.computer-details-back:hover { color: var(--color-text-primary); }
-.computer-details-grid {
+.computer-details-back { margin-left: -6px; overflow-wrap: anywhere; text-align: left; }
+.computer-details-back svg { flex-shrink: 0; }
+.computer-more { width: 34px; }
+.computer-details-back:hover, .computer-more:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+.computer-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+.computer-summary > .machine-art {
+  width: 105px;
+  height: 66px;
+  flex-shrink: 0;
+}
+.computer-summary h2, .computer-page-title {
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.computer-page-title { margin-bottom: 24px; }
+.computer-summary-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 2px 8px;
+  margin-top: 5px;
+  color: var(--color-text-secondary);
+}
+.computer-summary-facts > span + span::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--color-text-tertiary);
+}
+.computer-summary > button { margin-left: auto; }
+.computer-check {
   display: grid;
-  flex: 1;
-  min-height: 0;
-  grid-template-columns: 250px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  background: var(--color-bg-tag);
+  border-radius: 10px;
+  margin-top: 20px;
 }
-.computer-details-main {
-  /* No height of its own in the row, which the drawing's column sizes; it
-     fills that and scrolls in it. */
-  height: 0;
-  min-height: 100%;
-  overflow-y: auto;
-  /* The scrollbar's room is kept, so the column does not narrow under the
-     reader when the storage list arrives and makes it scroll. */
-  scrollbar-gutter: stable;
-  padding-right: 4px;
+.computer-check strong { font-weight: 500; }
+.computer-check p {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin-top: 2px;
 }
-@media (max-width: 600px) {
-  .computer-details-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 16px; }
-  .computer-details-main { height: auto; min-height: 0; overflow: visible; }
+.computer-check-report dl > div { padding-block: 12px; }
+.computer-check-report dl > div + div { border-top: 1px solid var(--color-border-muted); }
+.computer-links { margin-top: 28px; }
+/* Leave room for the workspace controls in the shorter chat dialog. */
+[role="dialog"] .computer-links { gap: 18px; margin-top: 18px; }
+[role="dialog"] .computer-links .settings-machine { min-height: 48px; padding-block: 8px; }
+.computer-links > .settings-group:not(:has(button)) { display: none; }
+.computer-links .settings-machine { overflow-wrap: anywhere; }
+.computer-detail-value {
+  max-width: 55%;
+  font-size: var(--cs-text-row, 0.8125rem);
+  text-align: right;
+  color: var(--color-text-secondary);
 }
-/* The card's own drawing, at the card's height, so the machine stays put
-   between the rail and its details; what it is and what can be done to it
-   stack under it, from the top, so a hint arriving below moves nothing. */
-.computer-details-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 0;
+.computer-details-actions { display: flex; flex-direction: column; gap: 16px; }
+@container (max-width: 460px) {
+  .computer-summary { gap: 10px; flex-wrap: wrap; }
+  .computer-summary > .machine-art { width: 72px; height: 48px; }
+  .computer-summary > div { flex: 1 1 175px; }
+  .computer-summary h2 { font-size: 20px; }
+  .computer-summary-facts { font-size: 12px; }
+  .computer-summary-count { display: none; }
+  .computer-details-head { margin-bottom: 14px; }
+  .computer-links { margin-top: 24px; }
+  .computer-check { grid-template-columns: auto 1fr; }
+  .computer-check button { grid-column: 1 / -1; width: 100%; }
+  .computer-detail-value { max-width: 43%; }
 }
-.computer-details-side .art-frame {
-  flex: none;
-  height: 256px;
-  border: 1px solid var(--color-border-muted);
-  border-radius: 8px;
-}
-@media (max-width: 600px) {
-  .computer-details-side .art-frame { height: 210px; }
-}
-.computer-details-machine { margin-top: 0; padding: 0 2px; }
-.computer-details-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.computer-details-actions > button:first-child,
-.computer-details-actions > [data-computer-power] { width: 100%; }
 .computer-details-rarer {
   display: flex;
   align-items: center;
@@ -340,7 +374,43 @@
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
-/* Scrolls with its column, so a machine with many workspaces keeps the dialog's size. */
+/* Use the same row rhythm for read-only facts and editable settings. */
+.computer-details .computer-card-spec {
+  margin: 0;
+  gap: 0;
+}
+.computer-details .computer-card-spec > div {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+.computer-details .computer-card-spec dt, .computer-details .computer-details-title {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--color-text-primary);
+}
+.computer-details .computer-card-spec dd {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.computer-detail-copy {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 12px;
+}
+.computer-upgrade { margin-top: 28px; }
+.computer-upgrade h3 { font-weight: 600; font-size: 15px; }
+.computer-upgrade .computer-detail-copy { margin: 6px 0 14px; }
+.computer-details .computer-card-note { font-size: 13px; color: var(--color-text-secondary); }
+.computer-details .computer-card-kicker { font-size: 14px; margin-bottom: 12px; }
+.computer-details .computer-card-kicker .truncate { white-space: normal; overflow-wrap: anywhere; }
+.computer-details .computer-details-storage li { padding-block: 8px; font-size: 13px; }
+.computer-page-title + .computer-details-group { border-top: 0; padding-top: 0; }
+
 .computer-details-storage {
   display: flex;
   flex-direction: column;

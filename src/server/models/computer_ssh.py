@@ -1,11 +1,12 @@
 """The SSH machine models of a computer: its key, probe, pairing and details."""
 
 from datetime import datetime
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal, Optional, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
 from src.config.product import get_product
+from src.config.ssh_release import RuntimeOption
 from src.server.contracts.tunnel_health import Health
 
 
@@ -27,6 +28,58 @@ class ComputerRuntimeChoice(BaseModel):
 
     runtime_profile: Literal["full", "minimal"] = "full"
     reuse_dependencies: bool = False
+
+
+class RuntimeSelection(BaseModel):
+    """An explicit list of additions. An empty list requests the Full preset."""
+
+    options: list[RuntimeOption] = Field(max_length=len(get_args(RuntimeOption)))
+
+    @property
+    def selection(self) -> tuple[RuntimeOption, ...]:
+        keys = tuple(sorted(set(self.options)))
+        return () if len(keys) == len(get_args(RuntimeOption)) else keys
+
+
+class RuntimePackage(BaseModel):
+    name: str
+    version: str
+    source: str | None
+    rejected: str | None
+
+
+class RuntimeReceipt(BaseModel):
+    packages: list[RuntimePackage]
+    downloaded: int
+    saved: int
+
+
+class RuntimeDetails(BaseModel):
+    executable: str
+    binary: str
+    version: str
+    managed: bool
+    system_available: bool
+    chrome: str | None
+    installed: dict[str, str]
+    options: dict[RuntimeOption, list[str]]
+    receipt: RuntimeReceipt | None
+
+    @field_validator("receipt", mode="before")
+    @classmethod
+    def optional_receipt(cls, value):
+        # A damaged or older receipt must not hide the live environment.
+        try:
+            return RuntimeReceipt.model_validate(value) if value else None
+        except ValueError:
+            return None
+
+
+class RuntimePreview(BaseModel):
+    download_bytes: int
+    reused: int
+    system_python: bool
+    estimated: bool
 
 
 class RuntimeDownload(BaseModel):
@@ -318,6 +371,8 @@ class ComputerSSHInfo(BaseModel):
     port: int
     username: str
     runtime_profile: Literal["full", "minimal"] | None = None
+    runtime_upgrade: Literal["preparing", "waiting", "switching", "restarting", "failed"] | None = None
+    runtime_options: list[RuntimeOption] = Field(default_factory=list)
     reuse_dependencies: bool = False
     fingerprint: Optional[str] = Field(
         None, description="SHA256 fingerprint of the pinned host key"

@@ -18,7 +18,7 @@ import { focusIsLost } from '@/lib/inputModality';
  *
  * Two overlays can be open at once, in either of two shapes: an install outcome
  * opens *beside* the plugin detail that launched it, and the MCP server form
- * opens *inside* the sandbox settings panel. Only the dialog on top acts on a
+ * opens *inside* the computer settings dialog. Only the dialog on top acts on a
  * key or a focus change. That is what lets one Escape close one layer: a
  * containing panel would otherwise hear the key as its own too, and every
  * listener sees it, since they all sit on the document.

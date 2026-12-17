@@ -1052,6 +1052,11 @@ def test_a_handle_on_the_old_folder_or_target_is_stale():
     current = _session("/Users/dev/langalpha")
 
     assert stale(_binding(), current) is None
+    custom = _session("/Users/dev/langalpha", runtime_options=["documents", "images"])
+    options = {**_computer()["provider_config"], "runtime_options": ["documents", "images"]}
+    assert stale(_binding(provider_config=options), custom) is None
+    assert "runtime_options" in stale(_binding(), custom)
+    assert "runtime_options" in stale(_binding(provider_config=options), current)
     assert "root moved" in stale(_binding(root_dir="/srv/la"), current)
     moved = {**_computer()["provider_config"], "tunnel": NEW_TUNNEL}
     assert "target moved" in stale(_binding(provider_config=moved), current)

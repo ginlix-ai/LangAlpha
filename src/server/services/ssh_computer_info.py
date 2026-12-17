@@ -179,6 +179,8 @@ def ssh_info(
             if profiles_available(config.get("os") or "", machine.get("arch") or "")
             else None
         ),
+        runtime_upgrade=(shown.get("runtime_upgrade") or {}).get("phase"),
+        runtime_options=config.get("runtime_options", []),
         reuse_dependencies=bool(config.get("reuse_dependencies")),
         host=config.get("host") or "",
         port=int(config.get("port") or 22),

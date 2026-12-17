@@ -111,17 +111,19 @@ def candidates(cache, sites, wheel):
         yield root, record
 
 
-def restore(cache, sites, wheel, identity, dest=None):
+def restore(cache, sites, wheel, identity, dest=None, rejected=None):
     for root, record in candidates(cache, sites, wheel):
         try:
             path = root / record
             if not path.is_file() or path.stat().st_size > 8_000_000:
                 continue
+            if rejected is not None:
+                rejected[wheel] = str(root)
             rows = inventory(path.read_bytes(), record)
             if hashlib.sha256(rows).hexdigest() != identity[0]:
                 continue
             if dest is None:
-                return True
+                return root
 
             def source(name):
                 path = root / name
@@ -141,7 +143,7 @@ def restore(cache, sites, wheel, identity, dest=None):
                     )
                 if digest == identity[1]:
                     os.replace(path, dest)
-                    return True
+                    return root
             finally:
                 Path(path).unlink(missing_ok=True)
         except (OSError, ValueError, csv.Error):
@@ -182,7 +184,7 @@ def available(path, size, digest, stage):
     return matches(path, size) and (not stage or verified(path, digest))
 
 
-def discover(archives, wheels, stage=False):
+def discover(archives, wheels, stage=False, *, sources=None, rejected=None, reuse=True):
     """Read only during detection. During staging copy into our private cache."""
     home = Path.home()
     base = home / ".langalpha"
@@ -190,12 +192,15 @@ def discover(archives, wheels, stage=False):
     dest = base / "downloads"
     if stage:
         dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sources = {} if sources is None else sources
+    rejected = {} if rejected is None else rejected
     found = set()
-    sites = list(roots(home)) if wheels else []
+    sites = list(roots(home)) if wheels and reuse else []
     pending = {}
     for digest, size in archives.items():
         if available(dest / (digest + ".tar.gz"), size, digest, stage):
             found.add(digest)
+            sources[digest] = str(dest / (digest + ".tar.gz"))
     if not wheels:
         return found
     for name, (digest, size, identity, pack) in wheels.items():
@@ -204,13 +209,19 @@ def discover(archives, wheels, stage=False):
         target = dest / (digest + ".whl")
         if available(target, size, digest, stage):
             found.add(digest)
+            sources[digest] = str(target)
+            continue
+        if not reuse:
             continue
         local = base / "wheels" / name
+        if local.is_file():
+            rejected[name] = str(local)
         if matches(local, size):
             try:
                 with local.open("rb") as src:
                     if not stage or publish(src, target, digest):
                         found.add(digest)
+                        sources[digest] = str(local)
                         continue
             except OSError:
                 pass
@@ -232,6 +243,7 @@ def discover(archives, wheels, stage=False):
                     if stage and not publish(src, dest / (digest + ".whl"), digest):
                         continue
                 found.add(digest)
+                sources[digest] = str(path)
                 del pending[size][digest]
                 if not pending[size]:
                     del pending[size]
@@ -244,14 +256,20 @@ def discover(archives, wheels, stage=False):
             if not identity:
                 continue
             target = dest / (identity[1] + ".whl")
-            if (
-                verified(target, identity[1]) if stage else target.is_file()
-            ) or restore(cache, sites, name, identity, target if stage else None):
+            cached = verified(target, identity[1]) if stage else target.is_file()
+            source = target if cached else restore(cache, sites, name, identity, target if stage else None, rejected)
+            if source:
+                sources[digest] = str(source)
                 found.add(digest)
+    for name, (digest, *_) in wheels.items():
+        if digest in found:
+            rejected.pop(name, None)
     return found
 
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    found = discover(request["archives"], request["wheels"], stage=request["stage"])
-    print(json.dumps(sorted(found)))
+    sources, rejected = {}, {}
+    found = discover(request["archives"], request["wheels"], stage=request["stage"],
+                     sources=sources, rejected=rejected, reuse=request.get("reuse", True))
+    print(json.dumps([sources, rejected] if request.get("details") else sorted(found)))

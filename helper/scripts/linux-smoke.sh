@@ -67,7 +67,9 @@ docker run --rm --network none --cap-drop ALL --user nobody \
     # Playwright cannot start its driver. Python stays usable, and the
     # following start repairs just the launcher in the same venv.
     PLAYWRIGHT_NODEJS_PATH=/missing/node bash /test/full
-    test -x .langalpha/runtime/Continue.unreadable/venv/bin/python
+    set -- .langalpha/runtime/Continue.unreadable.????????
+    test "$#" = 1
+    test -x "$1/venv/bin/python"
     full=$(current)
     python_here "import pandas, mcp"
     test ! -e ".langalpha/runtime/$full/.bootstrap"

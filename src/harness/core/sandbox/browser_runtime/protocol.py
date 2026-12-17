@@ -13,6 +13,7 @@ import json
 import os
 import re
 import struct
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, asdict, dataclass, fields
@@ -541,13 +542,17 @@ def lock(name: str, *, wait: bool = True) -> IO[str] | None:
 #: Held for as long as an install runs (``install``), so another waits for it
 #: and a status, or a command that finds no browser, can say one is under way.
 INSTALL_LOCK = "installing.lock"
+INSTALL_PENDING = "installing.pending"
 
 
 def installing() -> bool:
     """Whether an install is under way."""
     try:
         with locked(INSTALL_LOCK, wait=False) as taken:
-            return not taken
+            if not taken:
+                return True
+            # Cover the spawn-to-lock gap, but not a child that never starts.
+            return time.time() - state_file(INSTALL_PENDING).stat().st_mtime < 60
     except OSError:
         return False
 

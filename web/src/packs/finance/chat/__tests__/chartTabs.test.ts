@@ -251,13 +251,23 @@ describe('a stored strip read back and written again', () => {
   // One entry of every kind the strip keeps, as an earlier build wrote it.
   const STRIPS: Record<string, string> = {
     file: '{"tabs":[{"kind":"file","path":"a.md","preview":false}],"active":0}',
-    settings: '{"tabs":[{"kind":"settings"}],"active":0}',
     memory: '{"tabs":[{"kind":"memory"}],"active":0}',
     browser: '{"tabs":[{"kind":"browser"}],"active":0}',
     preview: '{"tabs":[{"kind":"preview","port":8050,"title":"Dashboard","command":"npm run dev"}],"active":0}',
     chart: '{"tabs":[{"kind":"chart","symbol":"NVDA","timeframe":"4hour"}],"active":0}',
     chartWorkspace: '{"tabs":[{"kind":"chart","symbol":"NVDA","timeframe":"1day","workspaceId":"11111111-1111-4111-8111-111111111111"}],"active":0}',
   };
+
+  it('keeps a saved chart active when a retired settings tab precedes it', () => {
+    const key = threadTabsStorageKey('ws', 't1');
+    userLocalStorage.setItem(key, JSON.stringify({
+      tabs: [{ kind: 'settings' }, { kind: 'chart', symbol: 'NVDA', timeframe: '4hour' }],
+      active: 1,
+    }));
+    const { result } = renderHook(() => useFileTabs('ws', 't1'));
+    expect(result.current.tabs).toHaveLength(1);
+    expect(front(result)).toMatchObject({ kind: 'chart', symbol: 'NVDA', timeframe: '4hour' });
+  });
 
   for (const [name, strip] of Object.entries(STRIPS)) {
     it(`writes ${name} back byte for byte`, () => {

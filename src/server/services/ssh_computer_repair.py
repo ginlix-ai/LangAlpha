@@ -22,7 +22,7 @@ from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolder
 from src.config.product import get_product
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
-from src.config.ssh_release import profiles_available
+from src.config.ssh_release import profiles_available, runtime_release
 from src.server.models.computer import (
     CLAIMABLE_FOR_START,
     ComputerStatus,
@@ -480,6 +480,10 @@ async def plan_reconnect(
             "This machine cannot use the selected Python environment. "
             "Choose Full without reuse on the stopped computer or reconnect to a machine with a matching release.",
         )
+    options = tuple(config.get("runtime_options", ())) if profile == "minimal" else ()
+    release = runtime_release(found.arch) if options else None
+    if options and not (release and release.options):
+        raise SSHConnectError("unsupported", "This machine cannot install the selected Python packages.")
     return ReconnectPlan(
         provider_config=provider_config_for(
             config.get("key_owner") or user_id,
@@ -491,6 +495,7 @@ async def plan_reconnect(
             helper=found.helper,
             os=found.os or config.get("os") or "",
             runtime_profile=profile,
+            runtime_options=options,
             reuse_dependencies=reuse,
         ),
         tunnel_id=machine.tunnel_id,
@@ -541,6 +546,13 @@ _UP_FOR_REPAIR = (ComputerStatus.RUNNING, ComputerStatus.ERROR)
 #: Why a repair of a machine that is up waits: the stop it needs first is
 #: refused while work runs there.
 WORK_RUNNING = "This computer has work running. Try again once it ends."
+
+
+class RepairWaitingForWork(ComputerRepairRefused):
+    """The same repair can proceed after the last turn ends."""
+
+    def __init__(self) -> None:
+        super().__init__("busy", WORK_RUNNING)
 
 
 def check_repairable(computer: Optional[Dict[str, Any]]) -> Dict[str, Any]:

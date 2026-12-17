@@ -1,7 +1,6 @@
 import React, { Suspense, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import { SandboxSettingsContent } from '../SandboxSettingsPanel';
 import type { SubagentInfo } from '../ToolCallDetailView';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ApiAdapter, PanelTarget, PackTarget } from './types';
@@ -18,10 +17,10 @@ import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
 // The gallery also loads the file panel, without the chat message tree.
-const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', ...__PACK_COPY_CHAT__]));
+const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', 'mcp', 'plugins', ...__PACK_COPY_CHAT__]));
 // Tool results draw market-data cards, and those carry the chart stack, so
 // they load when looked at rather than with the panel.
-const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation']));
+const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation', 'mcp']));
 const SourcesPanel = React.lazy(() => import('../SourcesPanel'));
 const ReceivedMessageDetail = React.lazy(() => import('../agentMessages/ReceivedMessageDetail').then((m) => ({ default: m.ReceivedMessageDetail })));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
@@ -89,12 +88,6 @@ export function ActiveTabBody({
       );
     case 'drive':
       return <DriveTabBody tab={activeTab} tabs={tabs} active={active} />;
-    case 'settings':
-      return (
-        <div className="file-panel-settings">
-          <SandboxSettingsContent workspaceId={workspaceId} />
-        </div>
-      );
     case 'tool':
       return (
         <ToolTabBody

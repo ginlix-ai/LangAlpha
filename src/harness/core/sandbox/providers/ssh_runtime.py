@@ -8,7 +8,11 @@ for files, sudo where a command needs root, and the machine's key line.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import json
+import secrets
+import shlex
 import stat
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
@@ -26,7 +30,12 @@ from harness.core.sandbox.providers._machine_folder import (
     too_large,
 )
 from src.config.ssh_release import RuntimeChoice, runtime_release
+from . import _ssh_bootstrap as bootstrap
+from ._ssh_health import diagnostic_script
+from ._ssh_packages import runtime_probe
 from ._ssh_installer import RuntimeInstaller
+from ._ssh_preflight import SYSTEM_PYTHON, inventory, inventory_script
+from ._ssh_report import inspect_script
 from harness.core.sandbox.providers._ssh_authorized_key import (
     admits,
     converge_script,
@@ -65,6 +74,10 @@ from harness.core.sandbox.runtime import (
     STREAM_CHUNK_BYTES,
     ExecResult,
     PreviewInfo,
+    RuntimeState,
+    RuntimeHealth,
+    AssetRepair,
+    BrowserArtifactProvider,
     SandboxHostUnavailableError,
     SandboxTransientError,
 )
@@ -109,7 +122,7 @@ class _ConnectionLost(SandboxTransientError):
     """The connection died under a call."""
 
 
-class SSHRuntime(MachineFolderRuntime[Link]):
+class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepair):
     """Runtime over one computer on an SSH machine, reached through the pool.
 
     Holds no connection of its own: every call takes the process's pooled
@@ -121,6 +134,7 @@ class SSHRuntime(MachineFolderRuntime[Link]):
 
     noun = "SSH computer"
     provider = "ssh"
+    verify_on_reconnect = False
 
     def __init__(
         self,
@@ -267,7 +281,158 @@ class SSHRuntime(MachineFolderRuntime[Link]):
         result = await self._script(link, script, timeout=timeout, long=True)
         return self._checked_stdout(result)
 
+    async def prepare_browser(self, requirements: dict[str, str]) -> None:
+        link = await self._link()
+        facts = link.facts
+        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        if release and release.browser:
+            await RuntimeInstaller(self, link, self._bootstrap_timeout).stage_browser(release, requirements)
+
     # -- Lifecycle --
+
+    def _profiles(self, link: Link) -> bool:
+        facts = link.facts
+        release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+        return bool(release and release.minimal)
+
+    def _probe(self, link: Link, *, thorough: bool = False) -> str:
+        return runtime_probe(minimal=self._choice.profile == "minimal", options=self._choice.options, thorough=thorough) + f"""
+D={shlex.quote(self._dir(link))}
+r=; read -r r < "$D/{bootstrap.RUNTIME_RECORD}" 2>/dev/null || :
+case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTIMES}/$r" ;; esac
+"""
+
+    async def get_state(self) -> RuntimeState:
+        state = await super().get_state()
+        if self.verify_on_reconnect and state == RuntimeState.RUNNING:
+            async def verified(link: Link) -> bool:
+                if not self._profiles(link):
+                    return True
+                script = self._probe(link) + f'if [ ! -f "$D/{bootstrap.REPAIR_REQUEST}" ] && healthy "$R"; then echo ok; fi'
+                return (await self._run_transfer(link, script, timeout=30)).strip() == "ok"
+
+            if not await self._on_live_link(verified):
+                # The ordinary start path performs one locked, staged repair.
+                state = RuntimeState.STOPPED
+                self._set_state(state)
+        self.verify_on_reconnect = False
+        return state
+
+    async def runtime_details(self) -> dict:
+        link = await self._link()
+        if not self._profiles(link):
+            raise SSHConnectError("runtime_unavailable", "Configurable runtime required.")
+        release = runtime_release(link.facts.arch)
+        raw = await self._run_transfer(link, self._probe(link) + inspect_script(self._working_dir), timeout=15)
+        details = json.loads(raw)
+        details["options"] = {
+            k: sorted(w.split("-")[0] for w in names)
+            for k, names in release.options.items()
+        }
+        return details
+
+    async def preview_install(self, options: tuple) -> dict:
+        link = await self._link()
+        if not self._profiles(link):
+            raise SSHConnectError("runtime_unavailable", "Configurable runtime required.")
+        release = runtime_release(link.facts.arch)
+        choice = RuntimeChoice("minimal" if options else "full", self._choice.reuse, options)
+        if options and not release.options:
+            raise SSHConnectError("runtime_unavailable", "Selection unavailable on this release.")
+        plan = release.plan(choice, system_python=False)
+        script = (SYSTEM_PYTHON if choice.reuse else "") + "echo inventory\n" + inventory_script(plan, stage=False)
+        raw = await self._run_transfer(link, script, timeout=30)
+        system, _, result = raw.partition("inventory\n")
+        plan = release.plan(choice, system_python=system.strip() == "yes")
+        found = inventory(result)
+        transfer = plan.transfers(found or set())
+        return dict(download_bytes=transfer.download_bytes, reused=transfer.reused,
+                    system_python=plan.system_python, estimated=found is not None)
+
+    async def prepare_upgrade(self, options: tuple = ()) -> None:
+        """Build under the machine lock without changing the active record."""
+        async def prepare(link: Link) -> None:
+            facts = link.facts
+            release = runtime_release(facts.arch) if facts and facts.os == "Linux" else None
+            if not release or not release.minimal:
+                raise SSHConnectError("runtime_unavailable", "Full runtime unavailable.")
+            if options and not release.options:
+                raise SSHConnectError("runtime_unavailable", "Selection unavailable on this release.")
+            installer = RuntimeInstaller(self, link, self._bootstrap_timeout)
+            result = await installer.install(
+                release, RuntimeChoice("minimal" if options else "full", self._choice.reuse, options), prepare_only=True
+            )
+            if result and (result.timed_out or result.exit_code != 0):
+                raise SSHConnectError("runtime_unavailable", "Could not prepare this environment. Try again.")
+
+        await self._on_live_link(prepare)
+
+    async def check_installation(self, config_dir=None) -> RuntimeHealth:
+        """Use the recorded interpreter even when the machine's PATH works."""
+        link = await self._link()
+        if not self._profiles(link):
+            raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
+        script = self._probe(link, thorough=True) + f"""
+if python_ok "$R"; then
+  echo python
+  if packages_ok "$R"; then echo packages; fi
+fi
+if tools_ok "$R"; then echo tools; fi
+if cd {shlex.quote(self._working_dir)}; then
+  "$R/venv/bin/python" -IB - <<'PYTHON' 2>/dev/null || :
+{await asyncio.to_thread(diagnostic_script, config_dir)}
+PYTHON
+fi
+"""
+        passed = (await self._run_transfer(link, script, timeout=45)).splitlines()
+        return RuntimeHealth(
+            python="python" in passed, packages="packages" in passed,
+            tools="tools" in passed, files="files" in passed, browser="browser" in passed,
+        )
+
+    async def request_repair(self) -> None:
+        """A start can run on another worker. Keep the request with the record."""
+        link = await self._link()
+        if not self._profiles(link):
+            raise SSHConnectError("runtime_unavailable", "This machine needs a Linux release with runtime profiles.")
+        directory = shlex.quote(self._dir(link))
+        marker = f"{directory}/{bootstrap.REPAIR_REQUEST}"
+        await self._run(link, f"umask 077; echo {secrets.token_hex(16)} > {marker}.new && mv -f {marker}.new {marker}")
+
+    async def asset_state(self, receipt: str, limit: int) -> tuple[bytes, str]:
+        link = await self._link()
+        marker = f"{shlex.quote(self._dir(link))}/{bootstrap.REPAIR_ASSETS}"
+        path = shlex.quote(receipt)
+        raw = await self._run(link, f"""
+if [ -f {path} ]; then head -c {limit + 1} {path} | base64; fi
+printf ':'
+if [ -f {marker} ]; then head -c 32 {marker}; fi
+""")
+        encoded, _, token = raw.partition(":")
+        data = base64.b64decode(encoded)
+        return (data if len(data) <= limit else b""), token.strip()
+
+    async def finish_asset_repair(self, request: str, config_dir=None) -> None:
+        # Recheck the published receipt as well as the installed bytes.
+        # The browser remains optional, including on headless machines.
+        report = await self.check_installation(config_dir)
+        verified = all(report[key] for key in ("python", "packages", "tools", "files"))
+        # A completed but unhealthy install needs an explicit retry. Avoid
+        # reinstalling it and blocking every subsequent workspace sync.
+        if not verified:
+            logger.warning("SSH repair failed verification", report=report)
+
+        # A later repair may have replaced this marker in the meantime.
+        link = await self._link()
+        marker = f"{shlex.quote(self._dir(link))}/{bootstrap.REPAIR_ASSETS}"
+        await self._run(link, f"""
+exec 9>"$HOME/{bootstrap.STATE_DIR}/{bootstrap.LOCK_FILE}"
+{bootstrap.LOCK_SH}
+lock 30 || exit 1
+if [ -f {marker} ] && [ "$(cat {marker})" = {shlex.quote(request)} ]; then
+  {f"rm -f {marker} {marker}.failed" if verified else f"mv -f {marker} {marker}.failed"}
+fi
+""")
 
     async def stop(self, timeout: int = 60, *, force: bool = False) -> None:
         await super().stop(timeout, force=force)
