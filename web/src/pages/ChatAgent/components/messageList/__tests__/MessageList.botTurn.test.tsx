@@ -72,7 +72,7 @@ const writing = (id: string, turnIndex: number, text: string) => ({
 function list(messages: MessageRecord[], props: Partial<React.ComponentProps<typeof MessageList>> = {}, bot = true) {
   return (
     <MessageActionsProvider actions={{}}>
-      <TranscriptDisplayContext value={bot ? { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } } : DEFAULT_TRANSCRIPT_DISPLAY}>
+      <TranscriptDisplayContext value={bot ? { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } } : DEFAULT_TRANSCRIPT_DISPLAY}>
         <MessageList messages={messages} {...props} />
       </TranscriptDisplayContext>
     </MessageActionsProvider>
@@ -213,7 +213,7 @@ describe('a settled turn draws by what the server said of it, not by the bot\'s 
   ];
   const oneAnswer = (messages: MessageRecord[]) => (
     <MessageActionsProvider actions={{}}>
-      <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: false } }}>
+      <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: false, name: 'Kit' } }}>
         <MessageList messages={messages} />
       </TranscriptDisplayContext>
     </MessageActionsProvider>

@@ -81,7 +81,7 @@ describe('shared thread: placement', () => {
     expect(theirs.className).not.toContain('justify-end');
     expect(shownName(theirs)).toHaveTextContent('Maya Okafor');
     expect(within(theirs).getByTestId('message-sender-avatar')).toHaveTextContent('MO');
-    expect(theirs.querySelector('.pf-bubble-theirs')).toHaveTextContent('maya-0 text');
+    expect(theirs.querySelector('.pf-bubble-outlined')).toHaveTextContent('maya-0 text');
   });
 
   it("keeps the reader's own at the end in the usual bubble, its sender said only to a screen reader", () => {
@@ -89,7 +89,7 @@ describe('shared thread: placement', () => {
     const mine = row(container, 'mine-1');
     expect(mine.dataset.sender).toBeUndefined();
     expect(mine.className).toContain('justify-end');
-    expect(mine.querySelector('.pf-bubble-theirs')).toBeNull();
+    expect(mine.querySelector('.pf-bubble-outlined')).toBeNull();
     expect(mine.querySelector('[data-testid="message-sender-avatar"]')).toBeNull();
     expect(shownName(mine)).toBeNull();
     expect(within(mine).getByTestId('message-sender')).toHaveClass('sr-only');
@@ -136,10 +136,10 @@ describe('shared thread: runs of one member', () => {
     const second = row(container, 'maya-2');
     expect(shownName(first)).toHaveTextContent('Maya Okafor');
     expect(within(first).getByTestId('message-sender-avatar')).toHaveTextContent('MO');
-    // The rest of the run: no name or picture, the picture's room kept so the
-    // bubbles line up, still said to a screen reader, and stacked closer.
+    // The rest of the run: no name or picture, still said to a screen reader,
+    // and stacked closer.
     expect(shownName(second)).toBeNull();
-    expect(within(second).getByTestId('message-sender-avatar')).toBeEmptyDOMElement();
+    expect(within(second).queryByTestId('message-sender-avatar')).toBeNull();
     expect(within(second).getByTestId('message-sender')).toHaveClass('sr-only');
     expect(within(second).getByTestId('message-sender')).toHaveTextContent('Maya Okafor');
     expect(second.parentElement?.style.marginTop).toBe('8px');
@@ -186,7 +186,7 @@ describe('personal threads', () => {
       expect(el).not.toHaveClass('justify-start');
       expect(el.dataset.sender).toBeUndefined();
       expect(el.parentElement?.style.marginTop).toBe('');
-      expect(el.querySelector('.pf-bubble-theirs')).toBeNull();
+      expect(el.querySelector('.pf-bubble-outlined')).toBeNull();
     }
     expect(container.querySelector('[data-testid="message-sender"], [data-testid="message-sender-avatar"]')).toBeNull();
     expect(within(row(container, 'u-1')).getByTitle('Edit message')).toBeInTheDocument();

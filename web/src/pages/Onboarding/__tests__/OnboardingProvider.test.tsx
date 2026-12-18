@@ -48,6 +48,9 @@ vi.mock('../personalizationBanner', () => ({
 let mockIsMobile = false;
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => mockIsMobile }));
 
+let mockThreadKind: 'group_chat' | 'thread' | null = 'thread';
+vi.mock('@/pages/ChatAgent/hooks/useThreadKind', () => ({ useThreadKind: () => ({ kind: mockThreadKind, reading: false }) }));
+
 // Deterministic regardless of the .env loaded by vitest: provider tests run in
 // OSS mode (platform-only tasks filtered out).
 vi.mock('@/config/hostMode', () => ({ HOST_MODE: 'oss', isPlatformMode: false }));
@@ -164,6 +167,7 @@ const location = () => screen.getByTestId('location').textContent;
 
 describe('OnboardingProvider', () => {
   beforeEach(() => {
+    mockThreadKind = 'thread';
     mockPrefs = emptyOnboardingPrefs();
     mockLoading = false;
     mockLoaded = true;
@@ -188,6 +192,16 @@ describe('OnboardingProvider', () => {
   it('opens the thread intro on a real thread — pages get their own intro', () => {
     renderAt('/chat/t/abc123');
     expect(intro()).toBe('thread');
+  });
+
+  it('keeps the thread intro off a group chat, and off a thread not yet known', () => {
+    mockThreadKind = 'group_chat';
+    const { unmount } = renderAt('/chat/t/abc123');
+    expect(phase()).not.toBe('pageIntro');
+    unmount();
+    mockThreadKind = null;
+    renderAt('/chat/t/abc123');
+    expect(phase()).not.toBe('pageIntro');
   });
 
   it('shows the dashboard intro even after the chat intro was seen (scattered, per page)', () => {

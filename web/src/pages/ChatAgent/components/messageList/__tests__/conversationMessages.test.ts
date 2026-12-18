@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { blockVisible, holdsAnswerText, projectMessageContent, replyStartKey } from '../contentProjection';
-import { conversationVoice, replyPosts } from '../conversationMessage';
+import { conversationVoice, postedTurns, replyPosts } from '../conversationMessage';
 import { computeTurnTails, projectTurns } from '../turnProjection';
 import { planBotRows } from '../botTurnWork';
 import { newRowCount } from '../../chatView/useChatScroll';
@@ -567,6 +567,22 @@ describe('planBotRows: a turn the server posted that posted nothing', () => {
   it('plans every row of one that posted', () => {
     const posted = { ...result, id: 'a1', turnIndex: 1 };
     expect(rowsOf([person, result, notice, posted])).toEqual(['u0', 'a0', 'r1', 'a1']);
+  });
+
+  it.each([
+    ['a group chat', { type: 'thread_post', thread_id: 't-9', thread_title: 'Memory desk' }, true],
+    ['a chat app', { type: 'message_delivery', status: 'sent', platform: 'feishu', files: [] }, true],
+    ['a chat app that refused it', { type: 'message_delivery', status: 'failed', platform: 'feishu', files: [] }, false],
+  ])('keeps one whose only message went to %s, if it went', (_, artifact, kept) => {
+    const sent = prose({
+      contentSegments: [{ type: 'tool_call', toolCallId: 's9', order: 0 }],
+      toolCallProcesses: { s9: send('s9', { text: 'HBM is sold out.', target: 'x' }, { artifact, content: 'ok' }) },
+    });
+    const turns = projectTurns([person, result, notice, sent] as unknown as MessageRecord[]);
+    expect(conversationVoice(turns).unposted.has(1)).toBe(!kept);
+    expect(postedTurns(turns, true).has(1)).toBe(kept);
+    // Any other view draws a pill for it, which a quiet ending may fold.
+    expect(postedTurns(turns).has(1)).toBe(false);
   });
 
   it('keeps a resume after an approval with its turn: it is not the server\'s', () => {

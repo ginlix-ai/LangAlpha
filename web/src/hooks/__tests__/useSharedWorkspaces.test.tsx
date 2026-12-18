@@ -98,6 +98,23 @@ it.each([undefined, { access_revision: 2 }])('invalidates the picker on rename w
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
 
+it.each([
+  [true, true],
+  [undefined, false],
+])("reads the bots there again after a save, and the person's own when members' bots switched (%s)", async (memberBots, mine) => {
+  state.save.mockResolvedValueOnce({ access_revision: 2 });
+  const client = new QueryClient();
+  const keys = [queryKeys.sharedWorkspaces.bots('ws-shared'), queryKeys.sharedWorkspaces.botsIn('ws-shared', 't1'), queryKeys.bots.list()];
+  for (const key of keys) client.setQueryData(key, {});
+  const { result } = renderHook(() => useChangeMembers('ws-shared'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await result.current.mutateAsync({ edits: {
+    member_bots: memberBots, access_revision: 1, everyone: false, team_ids: [], add: [], roles: {}, drive: {},
+  } });
+  expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, mine]);
+});
+
 it.each([4, 6])('keeps the newest members view when a rename response follows revision %i', async (revision) => {
   const client = new QueryClient();
   const key = queryKeys.sharedWorkspaces.members('ws-shared');

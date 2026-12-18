@@ -18,7 +18,7 @@ type Props = Partial<React.ComponentProps<typeof BotLiveBubble>>;
 function inBot(botId: string | undefined, props: Props) {
   const display = botId === undefined
     ? DEFAULT_TRANSCRIPT_DISPLAY
-    : { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { id: botId, sendsMessages: true } };
+    : { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { id: botId, sendsMessages: true, name: 'Ada' } };
   return (
     <TranscriptDisplayContext value={display}>
       <BotLiveBubble turn={0} steps={[]} waiting={false} busy={false} {...props} />

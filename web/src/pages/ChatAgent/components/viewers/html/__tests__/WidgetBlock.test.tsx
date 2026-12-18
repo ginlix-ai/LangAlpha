@@ -167,7 +167,7 @@ describe('WidgetBlock — workspace files', () => {
   // A bot's chat names the widget under it, with a way into the same view.
   it("opens the widget expanded from a bot's caption, which stays outside the widget it hides", () => {
     const { container, getByLabelText } = render(
-      <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } }}>
+      <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } }}>
         {whole('<div>hi</div>')}
       </TranscriptDisplayContext>,
     );

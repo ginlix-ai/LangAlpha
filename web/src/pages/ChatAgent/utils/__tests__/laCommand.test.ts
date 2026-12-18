@@ -84,6 +84,11 @@ describe('parseLaCommand', () => {
     expect(parseLaCommand('la computers list')).toEqual({ kind: 'listComputers', target: null });
     expect(parseLaCommand('la models list')).toEqual({ kind: 'listModels', target: null });
     expect(parseLaCommand('la automations list --status active')).toEqual({ kind: 'listAutomations', target: null });
+    expect(parseLaCommand('la groups list')).toEqual({ kind: 'listGroupChats', target: null });
+    expect(parseLaCommand('la groups read group:ada-bots --grep "q3" -C 2')).toEqual({ kind: 'readGroupChat', target: { type: 'groupChat', handle: 'ada-bots' } });
+    expect(parseLaCommand('la groups read --from bo')).toEqual({ kind: 'readGroupChat', target: null });
+    expect(parseLaCommand('la groups get ada-bots#41 --to files')).toEqual({ kind: 'getGroupChatFiles', target: { type: 'groupChat', handle: 'ada-bots' } });
+    expect(parseLaCommand('la groups get group:ada-bots#41')).toEqual({ kind: 'getGroupChatFiles', target: { type: 'groupChat', handle: 'ada-bots' } });
   });
 
   it('takes the long name and a plain path to either', () => {
@@ -138,7 +143,7 @@ describe('the step labels', () => {
       const spec = LA_COMMANDS.find((c) => c.words.join(' ') === words);
       expect(spec, words).toBeDefined();
       if (!label.target) continue;
-      const names = [...(spec!.operands ?? []).map((o) => o.replace(/\.\.\.$/, '')), ...Object.keys(spec!.flags ?? {})];
+      const names = [...(spec!.operands ?? []).map((o) => o.replace(/(\.\.\.|\?)$/, '')), ...Object.keys(spec!.flags ?? {})];
       expect(names, words).toContain(label.target.from);
     }
   });

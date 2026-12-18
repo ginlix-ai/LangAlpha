@@ -50,7 +50,7 @@ describe("Copy on a bot's turn", () => {
     ];
     const { container } = renderWithProviders(
       <MessageActionsProvider actions={{}}>
-        <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } }}>
+        <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } }}>
           <MessageList messages={messages} />
         </TranscriptDisplayContext>
       </MessageActionsProvider>,

@@ -32,7 +32,7 @@ describe('a projection rebuilt for the clock', () => {
     const built = projectMessageContent(message, { root: null, conversation: true }, undefined, true);
     const { container } = render(
       <MessageActionsProvider actions={{}}>
-        <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } }}>
+        <TranscriptDisplayContext value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } }}>
           <MessageContentSegments
             contentProjection={{ ...built, nextExpiry: 1 }}
             toolCallProcesses={{}}

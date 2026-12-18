@@ -52,6 +52,7 @@ describe('the base strings finance rewords', () => {
       'automation:namePlaceholder',
       'automation:tagline',
       'bots:create.whatPlaceholder',
+      'bots:groupChat.namePlaceholder',
       'settings:desktop.menubarIconDesc',
       'settings:desktop.notifyStartedDesc',
       'settings:desktop.notifyWakeup',

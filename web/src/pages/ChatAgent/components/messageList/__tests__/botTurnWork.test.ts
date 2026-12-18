@@ -193,6 +193,29 @@ describe('planBotRows: rows that draw nothing', () => {
     expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, at(10).getTime(), null, null]);
   });
 
+  it('keeps a call from a shared thread whose answer went there, timed as any row of the person\'s', () => {
+    const start = day('2026-12-13T10:00:00').getTime();
+    const at = (minutes: number) => new Date(start + minutes * 60_000);
+    const mention = {
+      kind: 'mention', threadId: 't1', threadHandle: 'tsmc-capex', threadTitle: null, workspaceId: 'w1',
+      workspaceName: 'Semis coverage', postId: 'p1', senderName: 'Alan', text: 'What capex?',
+    };
+    const messages = [
+      row({ id: 'u0', role: 'user', timestamp: at(0) }, 0),
+      row({ id: 'a0', role: 'assistant', timestamp: at(0) }, 0),
+      row({ id: 'm1', role: 'user', provenance: mention, timestamp: at(30) }, 1),
+      row({ id: 'a1', role: 'assistant', timestamp: at(30) }, 1),
+    ];
+    const { rows, counted } = planBotRows(entries, items, messages, {
+      unposted: new Set([1]), leftOut: new Set(), tails: [false, true, false, true],
+      turnEnds: new Map([[0, at(1).getTime()], [1, at(31).getTime()]]), retains: () => false, draws: () => true,
+    });
+    // The reply stays mounted for a live bubble only, uncounted.
+    expect(rows.map(({ entry }) => entry.item)).toEqual([0, 1, 2, 3]);
+    expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, null, at(30).getTime(), null]);
+    expect([...counted]).toEqual(['u0', 'a0', 'm1']);
+  });
+
   it('opens the day itself once its turn is open and it draws', () => {
     const { rows, counted } = plan(() => true);
     expect(rows.map(({ dividerAt }) => dividerAt !== null)).toEqual([true, true, false, false]);
