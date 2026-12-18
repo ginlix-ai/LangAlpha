@@ -770,6 +770,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(window.shutil, "which", lambda name: None)
     monkeypatch.setattr(screen, "which", lambda name: None)
     monkeypatch.setattr(relay, "ensure", lambda wait_s=0.0: True)
+    monkeypatch.setattr(relay, "screen_ready", lambda: True)
     monkeypatch.setattr(proxy, "ensure", lambda: True)
     monkeypatch.setattr(care.Look, "engine_gone", lambda self: False)
     monkeypatch.setattr(daemon, "listening", _listening(False))
@@ -1792,6 +1793,44 @@ def test_an_idle_bridge_reaps_before_retirement_even_if_the_new_bridge_fails(sta
     monkeypatch.setattr(relay, "start_after_legacy", start)
     assert _check("look").display == ("" if failed else ":8")
     assert events == ["cleanup", "retire", "start"] + ([] if failed else ["screen"])
+
+
+def test_a_token_alone_cannot_authorize_a_screen_on_handoff_or_retry(state, monkeypatch):
+    _legacy_bridge(monkeypatch)
+    monkeypatch.setattr(care.Look, "engine_gone", lambda self: True)
+    monkeypatch.setattr(care.Look, "retire_legacy_bridge", lambda self: None)
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(relay, "start_after_legacy", lambda: protocol.write_state(protocol.TOKEN_FILE, TOKEN))
+    monkeypatch.setattr(relay, "screen_ready", lambda: False)
+    monkeypatch.setattr(screen, "ensure", lambda *args: pytest.fail("no cleanup owner"))
+    assert not _check("look").display
+    monkeypatch.setattr(care.Look, "legacy_bridges", lambda self: [])
+    assert not _check("look").display
+
+
+def test_only_the_running_bridge_can_claim_a_screen(tmp_path, monkeypatch):
+    monkeypatch.setattr(protocol, "_STATE_ROOT", tmp_path)
+    monkeypatch.setattr(daemon, "bind", lambda *args: object())
+    monkeypatch.setattr(daemon, "_WATCH_INTERVAL_S", 0)
+    monkeypatch.setattr(daemon, "listening", lambda port: False)
+    monkeypatch.setattr(relay.tabs, "start", lambda: None)
+    monkeypatch.setattr(install, "start_video", lambda: None)
+    monkeypatch.setattr(video, "encoder_installed", lambda: False)
+
+    async def start(*args, **kwargs):
+        assert protocol.state_file(protocol.TOKEN_FILE).read_text()
+        assert not relay.screen_ready(0)
+        return contextlib.nullcontext()
+
+    def tick(up):
+        assert relay.screen_ready(0)
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(daemon.asyncio, "start_server", start)
+    monkeypatch.setattr(care, "tend", tick)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        relay.serve()
+    assert not relay.screen_ready(0)
 
 
 def test_a_late_successor_can_only_bind_the_port(state, monkeypatch):

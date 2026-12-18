@@ -879,6 +879,7 @@ def _xvfb_installed(monkeypatch) -> None:
     """The person installed Xvfb while the browser ran headless, on a Linux
     machine of their own."""
     monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(relay, "screen_ready", lambda: True)
     monkeypatch.setattr(gate.screen, "ensure", lambda w, h: ":9")
 
 

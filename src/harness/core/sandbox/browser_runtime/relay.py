@@ -28,9 +28,17 @@ import time
 from dataclasses import dataclass
 
 from . import care, daemon, host, install, pacing, proxy_wire, screen, tabs, video
-from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
+from .protocol import (
+    PATH_PREFIX,
+    TOKEN_FILE,
+    VIDEO_SUFFIX,
+    locked,
+    state_file,
+    write_state,
+)
 
 _LOG = "bridge.log"
+_SERVING = "bridge-serving.lock"
 # What the running bridge serves video for: its token's digest. A bridge runs
 # as long as its browser, so it can be older than the files beside it (a paused
 # computer resumes with its processes), and one from before the video records
@@ -65,24 +73,21 @@ def ensure(wait_s: float = 0.0) -> bool:
 
 
 def start_after_legacy() -> None:
-    """Only hand a new screen to a bridge that published its startup state."""
-    path = state_file(TOKEN_FILE)
-
-    def token() -> str:
-        try:
-            return path.read_text().strip()
-        except OSError:
-            return ""
-
-    previous = token()
     daemon.detach("serve", "--per-screen-auth", "--wait-for-port", log=_LOG)
-    # The winner publishes its token only after binding the bridge port.
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        if (current := token()) and current != previous:
-            return
+
+
+def screen_ready(wait_s: float = 2.0) -> bool:
+    """Under admission, wait for the bridge that will reap a new Xvfb.
+    Its token can outlive a failed start. Only the running loop holds the
+    lock, and admission serializes callers checking it."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        with locked(_SERVING, wait=False) as taken:
+            if not taken:
+                return True
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(0.05)
-    raise OSError("replacement browser bridge did not start")
 
 
 def serves_video(token: str) -> bool:
@@ -224,7 +229,11 @@ def serve(*, replacing: bool = False) -> int:
     async def tick(up: bool) -> None:
         care.tend(up)
 
-    asyncio.run(daemon.serve_while_stream(listener, handle, _HEAD_LIMIT, tick))
+    asyncio.run(
+        daemon.serve_while_stream(
+            listener, handle, _HEAD_LIMIT, tick, serving_lock=_SERVING
+        )
+    )
     # The stream has gone with the browser, and the screen it drew on goes too:
     # the next browser's launch starts one again (``screen``). Under the gate's
     # lock, where no command is choosing a launch on it, and not while one

@@ -153,7 +153,7 @@ def _ensure_bridge(seen: Look, streaming: bool) -> bool:
         try:
             relay.ensure()
         except OSError:
-            pass
+            return False
     return True
 
 
@@ -469,6 +469,8 @@ def _own_screen(page: tuple[int, int], scale: int) -> str:
     *page* at *scale*, or empty to leave the screen to the engine, which only
     the JPEG stream can show."""
     try:
+        if not relay.screen_ready():
+            return ""
         return screen.ensure(*screen.size_for(page, scale)) or ""
     except OSError:
         return ""
