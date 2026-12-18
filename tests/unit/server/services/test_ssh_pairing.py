@@ -763,6 +763,37 @@ async def test_a_tunneled_machines_folder_skips_one_its_tunnel_already_has(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "base,enabled,offered",
+    [
+        ("https://example.com", True, True),
+        ("https://example.com:8000/app-v1", True, True),
+        ("https://user@example.com", True, False),
+        ("https://example.com/path%20prefix", True, False),
+        ("http://LOCALHOST", True, False),
+        ("http://127.0.0.1:8000", True, True),
+        ("http://[::1]:8000", True, True),
+        ("http://example.com", True, False),
+        ("https://example.com", False, False),
+    ],
+)
+async def test_package_pairing_needs_gateway_but_no_download(
+    monkeypatch, redis, base, enabled, offered
+):
+    from src.server.services.ssh_pairing import linux_helper
+
+    monkeypatch.setattr(state, "ensure_client_key", AsyncMock())
+    monkeypatch.setattr(state, "pairing_base", lambda _: base)
+    monkeypatch.setattr(linux_helper, "tunnels_enabled", lambda: enabled)
+    monkeypatch.setattr(linux_helper, "available", lambda: False)
+    pairing = await state.create_pairing("u", request_base=base)
+    assert bool(pairing.linux_helper_pairing_code) is offered
+    stored = await state.load(pairing.token)
+    assert stored.package_code == pairing.linux_helper_pairing_code
+    assert pairing.linux_helper_command is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "shell", [s for s in ("sh", "dash", "bash", "zsh") if shutil.which(s)]
 )
 async def test_the_command_hands_curl_its_url_on_stdin(

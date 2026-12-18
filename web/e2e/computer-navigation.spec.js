@@ -86,9 +86,21 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await expect(details.getByText('/usr/bin/curl')).toBeVisible();
     await details.getByText('Xvfb', { exact: true }).click();
     await expect(details.getByText(/can still run headless/)).toBeVisible();
+    const review = details.getByRole('button', { name: 'Review installation' });
+    await expect(review).toBeDisabled();
     await details.getByText('pdftotext', { exact: true }).click();
-    await expect(details.getByText('sudo apt install poppler-utils')).toBeVisible();
-    await expect(details.getByText('sudo apt install xvfb')).toHaveCount(0);
+    await review.click();
+    await expect(details.getByText('sudo apt-get install --reinstall poppler-utils')).toBeVisible();
+    await expect(details.getByRole('checkbox', { name: /Xvfb/ })).toHaveCount(0);
+    await page.route('**/computers/c-1/ssh/runtime/dependencies', route => route.fulfill({ json: {
+      ...inventory, programs: inventory.programs.map(item => item.name === 'pdftotext'
+        ? { ...item, status: 'ready', path: '/usr/bin/pdftotext', package: 'poppler-utils', version: '24.02' }
+        : item),
+    } }), { times: 1 });
+    await details.getByRole('button', { name: 'Check again' }).click();
+    await expect(review).toHaveCount(0);
+    await details.getByText('pdftotext', { exact: true }).click();
+    await expect(details.getByText('/usr/bin/pdftotext')).toBeVisible();
     expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await details.getByRole('button', { name: computer.name }).click();
     await expect(dependencies).toBeFocused();
@@ -105,3 +117,39 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await expect(page).not.toHaveURL(/computer=c-1/);
   });
 }
+
+test('Linux setup hides credentials until requested and preserves the APT checksum when selected', async ({ page }) => {
+  const token = 'a'.repeat(32);
+  const url = `https://example.com/api/v1/computers/ssh/pairings/${token}/script`;
+  await mockAPI(page, {
+    'GET /computers': { computers: [] },
+    'GET /computers/providers': { providers: [
+      { kind: 'daytona', is_default: true, allowed: null, default_name: 'Cloud computer' },
+      { kind: 'ssh', is_default: false, allowed: null, default_name: 'SSH computer' },
+    ] },
+    'POST /computers/ssh/pairings': {
+      token, script_url: url, command: `curl ${url} | sh`, linux_helper_pairing_code: 'a7cf391e',
+      expires_at: new Date(Date.now() + 900000).toISOString(),
+    },
+    'GET /computers/ssh/pairings/*': { status: 'waiting' },
+  });
+  await page.goto('/settings?tab=computers');
+  await page.getByTestId('settings-new-computer').click();
+  await page.getByText('Your machine (SSH)', { exact: true }).click();
+  const linux = page.getByRole('button', { name: 'Linux / WSL helper' });
+  await expect(linux).toBeVisible();
+  const panel = page.getByTestId('ssh-pairing');
+  await expect(panel).not.toContainText(token);
+  await expect(panel.getByRole('link')).toHaveCount(0);
+  await linux.click();
+  await expect(panel.getByText('a7cf391e')).toBeVisible();
+  await expect(panel).not.toContainText(token);
+  await panel.getByText('Install with APT', { exact: true }).click();
+  const install = panel.locator('code').filter({ hasText: 'sha256sum' });
+  await install.selectText();
+  const selected = await page.evaluate(() => window.getSelection().toString());
+  expect(selected).toContain('  $source_file" | sha256sum -c -');
+  expect(selected).toBe(await install.textContent());
+  await panel.getByRole('button', { name: 'Show pairing link' }).click();
+  await expect(panel.getByText(url)).toBeVisible();
+});

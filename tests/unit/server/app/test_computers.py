@@ -4474,3 +4474,53 @@ async def test_read_system_dependencies(client, computer, case):
     else:
         assert resp.status_code == 200
         assert resp.json() == (None if case == "old" else report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["control", "old", "failed", "expired", "forbidden"])
+async def test_tunnel_inventory_route(client, computer, mode):
+    row = {
+        **computer,
+        "user_id": OTHER_USER if mode == "forbidden" else USER,
+        "kind": "ssh",
+        "status": "running",
+        "provider_config": {"helper": True, "os": "linux", "tunnel": "test-tunnel"},
+    }
+    inventory = json.loads(
+        Path("web/src/lib/__tests__/__fixtures__/inventory.json").read_text()
+    )
+    manager = AsyncMock()
+    manager.ssh_system_dependencies.return_value = json.dumps(inventory).encode()
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch(
+            "src.server.database.helper_inventory.request",
+            AsyncMock(return_value=None if mode == "old" else 1),
+        ) as request,
+        patch(
+            "src.server.database.helper_inventory.result",
+            AsyncMock(
+                side_effect=TimeoutError if mode == "expired" else None,
+                return_value={} if mode == "failed" else inventory,
+            ),
+        ) as result,
+    ):
+        response = await client.get(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/dependencies"
+        )
+    if mode == "forbidden":
+        assert response.status_code == 403
+        request.assert_not_awaited()
+    else:
+        request.assert_awaited_once_with("test-tunnel", COMPUTER_ID, USER)
+        if mode in {"failed", "expired"}:
+            assert response.status_code == (504 if mode == "expired" else 502)
+        else:
+            assert response.status_code == 200
+            assert response.json() == inventory
+    if mode == "old":
+        result.assert_not_awaited()
+        manager.ssh_system_dependencies.assert_awaited_once()
+    else:
+        manager.ssh_system_dependencies.assert_not_awaited()

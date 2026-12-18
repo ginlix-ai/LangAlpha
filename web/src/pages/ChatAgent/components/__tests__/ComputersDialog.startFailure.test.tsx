@@ -473,7 +473,7 @@ describe('Reconnect of a Linux helper', () => {
       ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
     }));
     mockMint.mockResolvedValue({
-      token: 'tok-re', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
+      token: 'tok-re', linux_helper_pairing_code: 'abcd1234', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
       expires_at: '2026-10-25T17:00:00Z', local_only: false,
     });
     mockPairing.mockResolvedValue(WAITING);
@@ -482,6 +482,9 @@ describe('Reconnect of a Linux helper', () => {
     const card = await boxCard();
     await user.click(within(card).getByRole('button', { name: 'Reconnect…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    const existing = await within(dialog).findByRole('button', { name: 'Existing helper' });
+    expect(dialog.innerHTML).not.toContain('https://api.example.com/s');
+    await user.click(existing);
     const steps = await within(dialog).findByTestId('reconnect-helper');
     // A request left in the helper's folder, as the Mac app leaves one: every
     // helper takes it while it runs, and no process's arguments hold the token.
@@ -498,6 +501,31 @@ describe('Reconnect of a Linux helper', () => {
     );
     expect(dialog).not.toHaveTextContent('curl');
     expect(within(dialog).queryByRole('button', { name: 'Set it up by hand instead' })).not.toBeInTheDocument();
+  });
+
+  it.each(['failed', 'unsupported'])('retries a %s package pairing for the same computer', async (reason) => {
+    listWith(box({
+      start_failure: NOT_CONNECTED,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    const link = { script_url: 'https://api.example.com/s', command: 'private', expires_at: WAITING.expires_at };
+    mockMint.mockResolvedValueOnce({ ...link, token: 'old', linux_helper_pairing_code: 'abcd1234' })
+      .mockResolvedValueOnce({ ...link, token: 'new', linux_helper_pairing_code: '1234abcd' });
+    mockPairing.mockResolvedValueOnce(reason === 'unsupported' ? {
+      ...WAITING, status: 'ready', target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
+      probe: { helper: true, supported: false, problems: ['Missing bash'] },
+    } : { ...WAITING, status: 'failed', error: { code: 'script_failed', message: 'Connection failed' } })
+      .mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Linux / WSL helper' }));
+    if (reason === 'unsupported') expect(await within(dialog).findByText('Missing bash')).toBeVisible();
+    await user.click(await within(dialog).findByRole('button', { name: 'Get a new link and code' }));
+    expect(await within(dialog).findByText('1234abcd')).toBeVisible();
+    expect(mockMint).toHaveBeenLastCalledWith({ computerId: ID });
+    expect(mockPairing).toHaveBeenLastCalledWith('new');
   });
 
   it('leaves nothing to run on the machine once the helper has paired', async () => {

@@ -255,3 +255,113 @@ async def test_a_computers_tunnel_is_read_with_whether_it_is_down(tunnel, test_d
         async with test_db_pool.connection() as conn:
             await conn.execute("DELETE FROM computers WHERE user_id = %s", (USER,))
             await conn.execute("DELETE FROM ssh_gateway_state")
+
+
+async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
+    tunnel, test_db_pool, kicks
+):
+    import asyncio
+
+    from src.server.database import helper_inventory as jobs
+    from src.server.database.computer import create_computer
+
+    async def add(name):
+        cid = str(uuid.uuid4())
+        await create_computer(
+            USER,
+            computer_id=cid,
+            kind="ssh",
+            status="running",
+            name=name,
+            provider_config={
+                "tunnel": tunnel,
+                "host": "localhost",
+                "username": "test",
+                "helper": True,
+                "os": "Linux",
+            },
+        )
+        return cid
+
+    async def expire():
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE ssh_tunnels SET inventory_expires = NOW() - interval '1 second' WHERE tunnel_id = %s",
+                (tunnel,),
+            )
+
+    async def detach(cid):
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE computers SET provider_config = '{}' WHERE computer_id = %s",
+                (cid,),
+            )
+
+    a, b = await add("Inventory A"), await add("Inventory B")
+    assert await jobs.request(tunnel, a, USER) is None
+    await health_db.record_control(
+        tunnel, [{**HELLO, "os": "linux", "inventory_v1": True}]
+    )
+    with pytest.raises(jobs.BindingChanged):
+        await jobs.request(tunnel, a, "other")
+    first, same, sibling = await asyncio.gather(
+        *(jobs.request(tunnel, cid, USER) for cid in [a, a, b])
+    )
+    assert first and first == same == sibling
+    assert await jobs.pending(tunnel) == str(first)
+    assert await kicks() == [{"tunnel_id": tunnel, "send": "inventory_v1"}]
+    await jobs.complete(tunnel, "stale", {"wrong": True})
+    assert await jobs.result(tunnel, a, USER, first) is None
+
+    # The reader that started the check can leave without breaking the other.
+    await detach(a)
+    assert await jobs.pending(tunnel) == str(first)
+    await jobs.complete(tunnel, str(first), {"ok": True})
+    await jobs.complete(tunnel, str(first), {"wrong": True})
+    assert await jobs.pending(tunnel) is None
+    with pytest.raises(jobs.BindingChanged):
+        await jobs.result(tunnel, a, USER, first)
+    with pytest.raises(jobs.BindingChanged):
+        await jobs.result(tunnel, b, "other", first)
+
+    # An immediate recheck never reuses a finished snapshot. A slow poll
+    # still sees the result even after the publication deadline.
+    retry = await jobs.request(tunnel, b, USER)
+    assert retry > first
+    assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
+    assert await jobs.result(tunnel, b, USER, retry) is None
+    await expire()
+    await jobs.complete(tunnel, str(retry), {"late": True})
+    with pytest.raises(TimeoutError):
+        await jobs.result(tunnel, b, USER, retry)
+    assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
+    last = await jobs.request(tunnel, b, USER)
+    assert last > retry
+    await detach(b)
+    assert await jobs.pending(tunnel) is None
+    await jobs.complete(tunnel, str(last), {"wrong": True})
+    with pytest.raises(jobs.BindingChanged):
+        await jobs.result(tunnel, b, USER, last)
+
+    # The gateway may have already found no eligible reader on the last
+    # notification. A new computer must start a probe and notify it again.
+    c = await add("Inventory C")
+    fresh = await jobs.request(tunnel, c, USER)
+    assert fresh > last
+    assert await jobs.pending(tunnel) == str(fresh)
+    await jobs.complete(tunnel, str(fresh), {})
+    assert await jobs.result(tunnel, c, USER, fresh) == {}
+
+    # A stalled writer must not exhaust the worker pool before polling begins.
+    from fastapi import HTTPException
+    from src.server.services.system_dependencies import _probe
+
+    async with test_db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "SELECT 1 FROM ssh_tunnels WHERE tunnel_id = %s FOR UPDATE", (tunnel,)
+        )
+        async with asyncio.timeout(4):
+            with pytest.raises(HTTPException) as blocked:
+                await _probe(tunnel, c, USER)
+            assert blocked.value.status_code == 504
+    assert await jobs.request(tunnel, c, USER) > fresh
