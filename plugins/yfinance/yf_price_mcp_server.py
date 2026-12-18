@@ -25,7 +25,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 import json
 import math
 from datetime import date
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 import pandas as pd
 import yfinance as yf
@@ -33,6 +33,7 @@ from data_client.normalize import series_labels
 from market_protocol import InstrumentRef, PriceTreatment, to_canonical
 
 from mcp_servers._envelope import make_error, make_response, normalize_interval
+from mcp_servers._inputs import READ_ONLY, Ticker, Tickers
 from mcp_servers._schemas import (
     BOOL,
     ERRORS,
@@ -273,9 +274,9 @@ _OUT_GET_STOCK_HISTORY = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_stock_history(
-    ticker: str,
+    ticker: Ticker,
     period: str = "1y",
     interval: str = "1d",
 ) -> _OUT_GET_STOCK_HISTORY:
@@ -395,9 +396,9 @@ _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_multiple_stocks_history(
-    tickers: List[str],
+    tickers: Tickers,
     period: str = "1y",
     interval: str = "1d",
     start: Optional[str] = None,
@@ -451,8 +452,8 @@ _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
 )
 
 
-@mcp.tool()
-def get_dividends_and_splits(ticker: str) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
+@mcp.tool(annotations=READ_ONLY)
+def get_dividends_and_splits(ticker: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
     """Full dividend and stock-split history for one ticker.
 
     Args:
@@ -509,8 +510,8 @@ _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS = output_model(
 )
 
 
-@mcp.tool()
-def get_multiple_stocks_dividends(tickers: List[str]) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
+@mcp.tool(annotations=READ_ONLY)
+def get_multiple_stocks_dividends(tickers: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
     """Dividend history for several stocks in one call. Use to compare payout
     histories across tickers.
 

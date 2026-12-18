@@ -616,7 +616,7 @@ class TestDockerRuntimeDownload:
         import base64 as b64
 
         content = b"downloaded content"
-        encoded = b64.b64encode(content).decode() + "\n"
+        encoded = "data:" + b64.b64encode(content).decode() + "\n"
 
         exec_mock = make_exec_mock(output=encoded, exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
@@ -627,7 +627,7 @@ class TestDockerRuntimeDownload:
     @pytest.mark.asyncio
     async def test_download_file_not_found(self, runtime, container):
         """download_file raises FileNotFoundError for missing files."""
-        exec_mock = make_exec_mock(output="", exit_code=1)
+        exec_mock = make_exec_mock(output="missing\n", exit_code=0)
         container.exec = AsyncMock(return_value=exec_mock)
 
         with pytest.raises(FileNotFoundError):

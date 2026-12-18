@@ -32,16 +32,18 @@ from harness.core.sandbox.migration import (
     run_layout_migrations,
 )
 from harness.core.sandbox.retry import RetryPolicy
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 
 from ..paths import SandboxLayout
 
 from ..mcp_sanitize import (
     discovery_affecting_payload,
     is_untrusted_server,
+    selected_tools,
 )
 from ..tool_generator import MCP_CLIENT_CODEGEN_VERSION
 from ..project_context import ProjectContext, current_project
-from .tool_overlay import OVERLAY_SELECTION_VERSION, read_union_ledger, selected_tools
+from .tool_overlay import OVERLAY_SELECTION_VERSION, read_union_ledger
 from .tree_upload import upload_tree
 from harness.core.sandbox._shared import (
     _LOCK_VOLATILE_KEYS,
@@ -209,8 +211,8 @@ async def publish_vault_secrets(
 def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
     """Hash the current MCP tool schemas from the live registry.
 
-    Captures tool names + input schemas so that adding/removing/modifying
-    a tool on a running MCP server is detected even if the .py file is unchanged.
+    A remote server can change its guidance or read-only hint without
+    changing its input schema or shipping a new server file.
     """
     registry = sync_registry(sandbox)
     if not registry:
@@ -220,15 +222,22 @@ def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
     untrusted = {s.name: is_untrusted_server(s) for s in sandbox.config.mcp.servers}
     for server_name in sorted(all_tools):
         tools = all_tools[server_name]
-        selected = selected_tools(tools, untrusted=untrusted.get(server_name, True))
-        if len(selected) != len(tools):
-            # Sorting raw names hides a change of winner on a collision.
-            winners = sorted(t.name for t in selected)
-            parts.append(f"{server_name}:selected:{json.dumps(winners)}")
-        for tool in sorted(tools, key=lambda t: t.name):
-            parts.append(
-                f"{server_name}:{tool.name}:{json.dumps(tool.input_schema, sort_keys=True)}"
+        # Hash only the descriptors that actually supply the wrappers.
+        # A different winner on a collision changes the wire name or schema.
+        sanitize = untrusted.get(server_name, True)
+        selected = selected_tools(tools, untrusted=sanitize)
+        for tool in sorted(selected, key=lambda t: t.name):
+            inputs = (
+                server_name,
+                sanitize,
+                tool.name,
+                tool.description if isinstance(tool.description, str) else "",
+                tool.input_schema,
+                tool.read_only_hint is True,
+                sorted(tool.filled_params),
             )
+            # Property order sets positional arguments and resolves name collisions.
+            parts.append(json.dumps(inputs))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -471,26 +480,9 @@ async def _compute_sandbox_manifest(
     # Built-ins only: this module ships local ``uv run python`` server files
     # from the host repo. User servers never ship host-local .py files, so
     # the mcp_servers hash stays byte-identical for builtin-only workspaces.
-    mcp_files: dict[str, str] = {}  # filename → sha256
-    for server in sandbox._builtin_servers():
-        if not server.enabled:
-            continue
-        if server.transport != "stdio" or server.command != "uv":
-            continue
-        if (
-            len(server.args) < 3
-            or server.args[0] != "run"
-            or server.args[1] != "python"
-        ):
-            continue
-        resolved = _resolve_local_path(server.args[2], config_dir)
-        if resolved:
-            mcp_files[Path(resolved).name] = _sha256_file(Path(resolved))
-    if mcp_files:
-        for shared_name in _MCP_SHARED_RUNTIME_FILES:
-            shared = _resolve_local_path(f"mcp_servers/{shared_name}", config_dir)
-            if shared:
-                mcp_files[shared_name] = _sha256_file(Path(shared))
+    mcp_files = {
+        name: _sha256_file(path) for name, path in _mcp_server_sources(sandbox).items()
+    }
     mcp_version = _hash_dict(mcp_files)
     modules["mcp_servers"] = {"version": mcp_version, "files": mcp_files}
 
@@ -638,129 +630,92 @@ async def _cleanup_legacy_manifests(sandbox: "Sandbox") -> None:
         pass  # Best-effort cleanup
 
 
-async def _upload_mcp_server_files_impl(sandbox: "Sandbox") -> set[str]:
-    """Upload MCP server .py files to sandbox (pure upload, no manifest check).
-
-    Returns the filenames the directory should hold. Pruning the rest is left
-    to :func:`_prune_mcp_server_files`, once the config that stops launching
-    them is installed: the live config may still run a file this sync drops.
-    """
-    work_dir = sandbox._work_dir
-    mcp_servers_dir = f"{work_dir}/mcp_servers"
+def _mcp_server_sources(sandbox: "Sandbox") -> dict[str, Path]:
+    """Use the same flat set of trusted entry points for hashing and shipping."""
     config_dir = getattr(sandbox.config, "config_file_dir", None)
-
-    files_to_upload: list[tuple[str, str, str]] = []
-    expected_files: set[str] = set()
-    #: sandbox filename -> the host file already staged under it.
-    claimed: dict[str, str] = {}
-
-    # Built-ins only: only built-in servers ship host-local ``uv run python``
-    # files. User servers run via npx/uvx/http and have nothing to upload here.
+    sources: dict[str, Path] = {}
     for server in sandbox._builtin_servers():
-        if not server.enabled:
+        if not server.enabled or server.transport != "stdio" or server.command != "uv":
             continue
-        if server.transport == "stdio" and server.command == "uv":
-            if (
-                len(server.args) >= 3
-                and server.args[0] == "run"
-                and server.args[1] == "python"
-            ):
-                resolved = _resolve_local_path(server.args[2], config_dir)
-                if resolved:
-                    filename = Path(resolved).name
-                    sandbox_path = f"{mcp_servers_dir}/{filename}"
-                    # The sandbox is one flat directory, so the file a server
-                    # came from is gone by the time it lands: two servers that
-                    # name their entry point the same thing stage to the same
-                    # destination. Bundled servers never get this far -- a
-                    # collision between them is dropped at composition, in
-                    # bundled_mcp_servers -- so what reaches here is a server
-                    # an operator added in YAML. Skipping the upload keeps the
-                    # first server correct; the second still launches against
-                    # the surviving file, which the error names so the fix is
-                    # to rename, not to guess.
-                    if (clash := claimed.get(filename)) and clash != resolved:
-                        logger.error(
-                            "MCP server entry points collide in the sandbox: "
-                            f"{clash} and {resolved} both stage as {filename}",
-                            server=server.name,
-                        )
-                        continue
-                    claimed[filename] = resolved
-                    expected_files.add(filename)
-                    files_to_upload.append((server.name, resolved, sandbox_path))
-                else:
-                    searched = [server.args[2]]
-                    if config_dir:
-                        searched.append(str(config_dir / server.args[2]))
-                    logger.warning(
-                        f"MCP server file not found: {server.args[2]}",
-                        server=server.name,
-                        searched_paths=searched,
-                    )
-
-    # Shared runtime siblings (imported by the server files) ship alongside
-    # them; adding them to expected_files also shields them from the prune.
-    if files_to_upload:
-        for shared_name in _MCP_SHARED_RUNTIME_FILES:
-            shared = _resolve_local_path(f"mcp_servers/{shared_name}", config_dir)
+        if len(server.args) < 3 or server.args[:2] != ["run", "python"]:
+            continue
+        resolved = _resolve_local_path(server.args[2], config_dir)
+        if not resolved:
+            logger.warning(f"MCP server file not found: {server.args[2]}", server=server.name)
+            continue
+        path = Path(resolved)
+        # An operator's YAML can still collide after bundle composition.
+        first = sources.setdefault(path.name, path)
+        if first != path:
+            logger.error(
+                f"MCP server entry points collide in the sandbox: {first} and "
+                f"{path} both stage as {path.name}",
+                server=server.name,
+            )
+    if sources:
+        for name in _MCP_SHARED_RUNTIME_FILES:
+            shared = _resolve_local_path(f"mcp_servers/{name}", config_dir)
             if shared:
-                expected_files.add(shared_name)
-                files_to_upload.append(
-                    ("_shared", shared, f"{mcp_servers_dir}/{shared_name}")
-                )
+                sources[name] = Path(shared)
+    return sources
 
-    assert sandbox.runtime is not None
 
-    await sandbox._exec_call(
-        f"mkdir -p {shlex.quote(mcp_servers_dir)}",
-        retry_policy=RetryPolicy.SAFE,
-    )
+def _stage_mcp_server_files(sandbox: "Sandbox", expected: dict[str, str]) -> dict[str, bytes]:
+    files = {name: path.read_bytes() for name, path in _mcp_server_sources(sandbox).items()}
+    if {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} != expected:
+        raise RuntimeError("MCP server files changed during sync")
+    return files
 
-    # Batch upload — single HTTP request via upload_files
-    if files_to_upload:
-        batch = [(local, remote) for _, local, remote in files_to_upload]
+
+async def _upload_mcp_server_files_impl(sandbox: "Sandbox") -> set[str]:
+    """Bootstrap a new computer before its first workspace publication."""
+    folder = SandboxLayout(sandbox._work_dir).mcp_servers
+    sources = _mcp_server_sources(sandbox)
+    await sandbox._exec_call(f"mkdir -p {shlex.quote(folder)}", retry_policy=RetryPolicy.SAFE)
+    if sources:
         await sandbox._upload_files_call(
-            batch,
+            [(str(path), f"{folder}/{name}") for name, path in sources.items()],
             retry_policy=RetryPolicy.SAFE,
         )
-        for name, local, remote in files_to_upload:
-            logger.info(
-                "Uploaded MCP server file",
-                server=name,
-                local_path=local,
-                sandbox_path=remote,
-            )
-    return expected_files
+    return set(sources)
 
 
-async def _prune_mcp_server_files(sandbox: "Sandbox", expected: set[str]) -> None:
-    """Remove server files the upload no longer ships."""
-    mcp_servers_dir = f"{sandbox._work_dir}/mcp_servers"
-    assert sandbox.runtime is not None
-
-    # Prune stale files — single rm command instead of N
-    existing_entries = await sandbox.als_directory(mcp_servers_dir)
-    if existing_entries:
-        files_to_remove = [
-            entry["path"]
-            for entry in existing_entries
-            if not entry.get("is_dir", False)
-            and entry.get("name") not in expected
-            and entry.get("name")
-            not in (".mcp_manifest.json", ".sandbox_manifest.json")
-        ]
-        if files_to_remove:
-            rm_cmd = "rm -f " + " ".join(shlex.quote(p) for p in files_to_remove)
-            await sandbox._exec_call(
-                rm_cmd,
+async def _tool_snapshot(sandbox: "Sandbox") -> tuple[dict | None, Exception | None]:
+    """Try the receiver's local file when the download transport is down."""
+    layout = SandboxLayout(sandbox._work_dir)
+    try:
+        return await read_union_ledger(sandbox, layout), None
+    except (SandboxGoneError, ValueError):
+        raise
+    except Exception as error:
+        if sandbox.asset_installer.requires_tool_project or not (
+            isinstance(error, (SandboxTransientError, TimeoutError, ConnectionError))
+            or sandbox.provider.is_transient_error(error)
+        ):
+            raise
+        # One bounded read over the command channel. Only a complete ledger
+        # can authorize a publication. Missing or cut output proves nothing.
+        limit = 1024 * 1024
+        try:
+            result = await sandbox._exec_call(
+                f"head -c {limit + 1} -- {shlex.quote(layout.union_ledger)}",
+                timeout=5,
+                total_timeout=5,
                 retry_policy=RetryPolicy.SAFE,
             )
-            logger.info(
-                "Pruned MCP server files",
-                removed=len(files_to_remove),
-                sandbox_root=mcp_servers_dir,
-            )
+            if (
+                result.exit_code == 0
+                and not result.stdout_truncated
+                and len(result.stdout.encode()) <= limit
+            ):
+                ledger = json.loads(result.stdout)
+                if isinstance(ledger, dict):
+                    return ledger, None
+        except SandboxGoneError:
+            raise
+        except Exception:
+            logger.debug("Could not recover tool ledger over exec", exc_info=True)
+        return None, error
 
 
 async def sync_sandbox_assets(
@@ -869,7 +824,11 @@ async def sync_sandbox_assets(
         # overlay would be built for the computer root instead.
         # A bare machine start has no workspace claim. An explicit root
         # project can have an empty id and folder and still owns its overlay.
-        defer_tools = project is None and sandbox.asset_installer.requires_tool_project
+        bare_start = project is None and sandbox.asset_installer.requires_tool_project
+        # Only a registry can build the matching wrappers. A skills-only
+        # sync can proceed without reading or advancing the tool ledger.
+        registry = sync_registry(sandbox)
+        defer_tools = bare_start or registry is None
         project = project or ProjectContext("", "")
         if project.dir_name is None:
             # Downstream joins a folder name onto the root; the root owner is
@@ -892,7 +851,7 @@ async def sync_sandbox_assets(
         # a concurrent prune can still remove this workspace's files.
         snapshot = await asyncio.gather(
             sandbox._prune_disabled_tool_modules(project=project)
-            if not defer_tools
+            if not bare_start
             else asyncio.sleep(0),
             sandbox._compute_sandbox_manifest(
                 skill_roots=skill_roots,
@@ -902,13 +861,7 @@ async def sync_sandbox_assets(
             sandbox.asset_installer.read_snapshot(sandbox),
             # The claim and vault reads ride along with the manifest's, so
             # they cost no wall time.
-            read_union_ledger(
-                sandbox,
-                SandboxLayout(sandbox._work_dir),
-                strict=sandbox.asset_installer.requires_tool_project,
-            )
-            if not defer_tools
-            else asyncio.sleep(0, result={}),
+            _tool_snapshot(sandbox) if not defer_tools else asyncio.sleep(0, result=(None, None)),
             _read_vault_digest(sandbox)
             if vault_secrets is not None
             else _no_vault_digest(),
@@ -921,13 +874,17 @@ async def sync_sandbox_assets(
             _,
             local_manifest,
             (remote_manifest, package_receipt, repair_request),
-            union_ledger,
+            (union_ledger, ledger_error),
             vault_on_disk,
         ) = snapshot
+        if ledger_error:
+            if not remote_manifest or not skill_dirs or force_refresh or rebuild_overlay:
+                raise ledger_error
+            defer_tools = True
         tool_version = local_manifest["modules"]["tool_modules"]["version"]
         # The shared manifest may describe a sibling that discovered identical
         # tools first. Only this project's completed install satisfies its sync.
-        overlay_due = not defer_tools and sync_registry(sandbox) is not None and (
+        overlay_due = union_ledger is not None and (
             rebuild_overlay
             or sandbox.asset_installer.overlay_due(project, union_ledger, tool_version)
         )
@@ -1006,6 +963,8 @@ async def sync_sandbox_assets(
         if cleanup_only:
             changed_modules.add("internal_packages")
 
+        if ledger_error and "skills" not in changed_modules:
+            raise ledger_error
         restart_pending = bool((remote_manifest or {}).get("supervisor_restart_pending"))
         if not changed_modules:
             # `is None` guard (like the slow path): the cached manifest may
@@ -1051,9 +1010,8 @@ async def sync_sandbox_assets(
         skill_collisions: set[str] = set()
 
         # 4. Upload changed modules
-        # Intent-based ordering: tool_modules after mcp_servers (derived from
-        # MCP definitions). All other modules write to disjoint sandbox paths
-        # and are safe to run in parallel.
+        # Stage server bytes locally. Only the receiver that accepts the
+        # matching wrappers may replace or retire their launchers.
 
         async def _do_skills_upload() -> None:
             """Skills sub-chain: collect → prune → upload (internally sequential)."""
@@ -1088,9 +1046,9 @@ async def sync_sandbox_assets(
         if "mcp_servers" in changed_modules:
             if on_progress:
                 on_progress("Syncing MCP server files...")
-            parallel_uploads.append(
-                ("mcp_servers", sandbox._upload_mcp_server_files_impl())
-            )
+            expected = local_manifest["modules"]["mcp_servers"]["files"]
+            stage = asyncio.to_thread(_stage_mcp_server_files, sandbox, expected)
+            parallel_uploads.append(("mcp_servers", stage))
         if "internal_packages" in changed_modules:
             if on_progress:
                 on_progress("Syncing internal packages...")
@@ -1109,7 +1067,7 @@ async def sync_sandbox_assets(
             parallel_uploads.append(("skills", _do_skills_upload()))
 
         packages_replaced = False
-        mcp_expected: set[str] | None = None
+        server_files: dict[str, bytes] | None = None
         skills_error: Exception | None = None
         if parallel_uploads:
             results = await asyncio.gather(
@@ -1119,13 +1077,11 @@ async def sync_sandbox_assets(
                 if not isinstance(result, BaseException):
                     refreshed.append(name)
                     if name == "mcp_servers":
-                        mcp_expected = result
+                        server_files = result
                     elif name == "internal_packages":
                         packages_replaced = result
                 elif name == "skills" and isinstance(result, Exception):
-                    # Skills are independent of the MCP config, so their
-                    # failure waits until the config below is installed to
-                    # match the server files just uploaded.
+                    # A skills failure need not block the tool update.
                     skills_error = result
                 else:
                     # The tool modules are built on the server files and
@@ -1133,8 +1089,8 @@ async def sync_sandbox_assets(
                     raise result
         _mark_sync("uploads")
 
-        # Group 2: tool_modules AFTER mcp_servers (intent: derived from MCP definitions)
-        install_tools = "tool_modules" in changed_modules or overlay_due
+        # Even a server-only change needs the workspace publication check.
+        install_tools = server_files is not None or "tool_modules" in changed_modules or overlay_due
         if install_tools:
             if on_progress:
                 on_progress("Regenerating tool modules...")
@@ -1142,7 +1098,8 @@ async def sync_sandbox_assets(
                 project=project,
                 tool_version=tool_version,
                 union_ledger=union_ledger,
-                mcp_registry=sync_registry(sandbox),
+                server_files=server_files,
+                mcp_registry=registry,
             )
             refreshed.append("tool_modules")
             _mark_sync("tool_modules")
@@ -1176,11 +1133,6 @@ async def sync_sandbox_assets(
                 local_manifest["supervisor_restart_pending"] = True
             _mark_sync("mcp_start")
 
-        # Only after the install: the config must never launch a file the
-        # sync already removed, so any failure above leaves the old ones.
-        if mcp_expected is not None:
-            await sandbox._prune_mcp_server_files(mcp_expected)
-
         # Unwritten manifest, so the next acquire retries the skills.
         if skills_error is not None:
             raise skills_error
@@ -1209,6 +1161,10 @@ async def sync_sandbox_assets(
             sandbox._cleanup_legacy_manifests(),
         )
         _mark_sync("finalize")
+        if ledger_error:
+            # The skills are delivered. Leave the workspace sync owed so
+            # the manager won't stamp an unverified MCP configuration.
+            raise ledger_error
 
         total = sum(_sync_phases.values())
         phases = " ".join(f"{k}={v:.0f}ms" for k, v in _sync_phases.items())
@@ -1231,8 +1187,8 @@ async def sync_sandbox_assets(
                 _ms,
                 {"phase": _phase, "sandbox": _reuse_label},
             )
-        # A bare SSH sync leaves the generated client and tool overlay to
-        # the next workspace sync. Keep forcing refresh until that happens.
+        # Keep forcing refresh until a workspace with a registry can
+        # install the generated client and tool overlay.
         if repair_request and not defer_tools:
             try:
                 await sandbox.asset_installer.finish_repair(sandbox, repair_request)

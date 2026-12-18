@@ -59,6 +59,7 @@ class SchemaOnlyRegistry:
                     description=schema.get("description", "") or "",
                     input_schema=schema.get("input_schema") or {},
                     server_name=server.name,
+                    read_only_hint=schema.get("read_only_hint") is True,
                 )
                 for schema in schemas
             ]
@@ -140,7 +141,7 @@ def build_composite_registry(
     enabled servers the CALLER selected — the filter lives in
     ``WorkspaceManager``, not here — in resolver order (built-ins
     config-order, then user servers alphabetical). ``tool_schemas``
-    maps a server name to its sanitized ``[{name, description, input_schema}]``
+    maps a server name to its sanitized tool
     snapshot; only ``status='ok'`` servers appear. ``disabled_builtin_names``
     are built-ins a workspace turned off — excluded from tools/connectors/config
     so the agent can't see or call them at runtime.

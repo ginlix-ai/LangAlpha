@@ -37,9 +37,10 @@ import os
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone as _tz
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Annotated, Any, Literal, NamedTuple, Optional
 
 import httpx
+from pydantic import Field
 
 from data_client.fmp import close_fmp_client, get_fmp_client
 from data_client.lifespan import closing_lifespan
@@ -104,6 +105,7 @@ from mcp_servers._dates import (
     intraday_window,
     whole_daily_days,
 )
+from mcp_servers._inputs import READ_ONLY, Ticker
 from mcp_servers._schemas import (
     BAR_LABELS,
     FALLBACK_FROM,
@@ -609,9 +611,9 @@ _OUT_GET_STOCK_DATA = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_stock_data(
-    symbol: str,
+    symbol: Ticker,
     interval: str = "1day",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
@@ -656,10 +658,10 @@ _OUT_GET_ASSET_DATA = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_asset_data(
-    symbol: str,
-    asset_type: str,
+    symbol: Annotated[str, Field(examples=["BTCUSD"])],
+    asset_type: Annotated[str, Field(examples=["crypto"])],
     interval: str = "1day",
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -804,9 +806,9 @@ _OUT_GET_SHORT_DATA = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_short_data(
-    symbol: str,
+    symbol: Ticker,
     data_type: Literal["short_interest", "short_volume", "both"] = "both",
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,

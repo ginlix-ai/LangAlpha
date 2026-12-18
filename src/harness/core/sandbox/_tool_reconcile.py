@@ -22,6 +22,7 @@ class OverlayArgs(TypedDict):
     root: str
     dirName: str
     servers: dict
+    serverFiles: Optional[list[str]]
     held: list[str]
     unionTools: str
     unionDocs: str
@@ -32,6 +33,8 @@ class OverlayArgs(TypedDict):
     wsConfigPath: str
     wsConfig: dict
     expectedDocs: dict[str, list[str]]
+    readOnlyHints: dict[str, list[str]]
+    renderedHints: dict[str, list[str]]
     links: list[list[str]]
     legacyClient: str
 
@@ -223,6 +226,31 @@ def listdir(path):
         return []
     except OSError as exc:
         fail("cannot list %s: %s" % (path, exc))
+
+
+def prune_server_files(args, ledger):
+    """Retire old launchers under the same lock as the replacement config."""
+    names = args.get("serverFiles")
+    if names is None:
+        return
+    folder = Path(args["root"], "mcp_servers")
+    if folder.is_symlink():
+        raise ValueError("Invalid MCP server directory")
+    keep = set(names) | {".mcp_manifest.json", ".sandbox_manifest.json"}
+    # An older entry point still claimed by a sibling may import shared
+    # runtime modules even when this workspace no longer ships any.
+    retained = {
+        Path(arg).name
+        for entry in ledger["servers"].values()
+        for arg in entry.get("args") or ()
+        if isinstance(arg, str) and Path(arg).parent == folder
+    } - keep
+    for name in listdir(folder):
+        if retained and (name in retained or name.startswith("_")):
+            continue
+        path = folder / name
+        if name not in keep and (path.is_symlink() or path.is_file()):
+            path.unlink(missing_ok=True)
 
 
 def prune_union(orphaned, *, union_tools, union_docs, expected, legacy_client):
@@ -499,6 +527,64 @@ def commit_tools(args, ledger, journal, recovery, remaining):
         print(f"Could not update tool recovery journal: {exc}", file=sys.stderr)
 
 
+def owner_hints(previous, name, owners, claim, updates):
+    """A claim made before hints were recorded endorses no examples."""
+    prior = previous.get("read_only_hints", {}).get(name, {})
+    current = {owner: prior.get(owner, []) for owner in owners}
+    if name in updates:
+        current[claim] = updates[name]
+    return current
+
+
+def shared_hints(by_owner):
+    """Only publish examples endorsed by every snapshot sharing the files."""
+    return set.intersection(*(set(names) for names in by_owner.values())) if by_owner else set()
+
+
+def record_guidance(args, previous, ledger):
+    """Validate staged examples under the union lock before replacing any file."""
+    claim = args["claim"]
+    versions = ledger["tool_versions"]
+    prior = previous.get("rendered_hints", {})
+    withdrawn = {}
+    hints = {}
+    published = {}
+    for name, owners in ledger["claims"].items():
+        current = owner_hints(previous, name, owners, claim, args.get("readOnlyHints", {}))
+        hints[name] = current
+        allowed = shared_hints(current)
+        if name in args["renderedHints"]:
+            rendered = args["renderedHints"][name]
+            if rejected := set(rendered) - allowed:
+                withdrawn[name] = sorted(rejected)
+            published[name] = rendered
+        elif name in prior:
+            # A held server still serves the last successful render.
+            published[name] = prior[name]
+
+        # A receipt covers the workspace's discovery and the shared example
+        # selection. Different cached descriptions cannot repair each other.
+        if published.get(name) != sorted(allowed):
+            for owner in owners:
+                versions.pop(owner, None)
+        elif published[name] != prior.get(name):
+            for owner in owners:
+                if owner != claim:
+                    versions.pop(owner, None)
+    ledger["rendered_hints"] = published
+    ledger["read_only_hints"] = hints
+    return withdrawn
+
+
+def sibling_receipts(receipts, root, folder):
+    """Keep receipts for the root and sibling folders still on this computer."""
+    return {
+        key: value
+        for key, value in receipts.items()
+        if key != folder and (not key or ("/" not in key and os.path.isdir(os.path.join(root, key))))
+    }
+
+
 def reconcile(
     args: OverlayArgs, *, consume=None, publish=None, track=None, files=None, publication=None
 ):
@@ -516,16 +602,7 @@ def reconcile(
             publications = previous.get("publications", {})
             if publications.get(folder) != args.get("expectedPublication"):
                 fail("Tool installation superseded by another sync")
-            previous["publications"] = {
-                key: value
-                for key, value in publications.items()
-                if not key
-                or key == folder
-                or ("/" not in key and os.path.isdir(os.path.join(args["root"], key)))
-            }
-            # Fence stale writers immediately, but never acknowledge an
-            # interrupted publication when a sibling later commits.
-            previous["publications"][folder] = ":" + publication
+            refusals = sibling_receipts(previous.get("hint_refusals", {}), args["root"], folder)
         journal = Path(args["ledger"] + ".pending")
         if publish is not None and "publication" not in previous:
             recover_pending(args, previous, journal)
@@ -543,7 +620,25 @@ def reconcile(
             servers=args["servers"],
             held=held,
         )
+        if args.get("toolVersion") and not unavailable:
+            ledger["tool_versions"][claim] = args["toolVersion"]
+        else:
+            ledger["tool_versions"].pop(claim, None)
+        if withdrawn := record_guidance(args, previous, ledger):
+            # The archive has been consumed. Record only the latest refusal
+            # per folder so a lost reply can recover the exact omissions.
+            # Leave the committed publication and workspace fence intact.
+            if publish is not None:
+                refusals[folder] = {"id": publication, "withdrawn": withdrawn}
+                write_json(args["ledger"], dict(previous, hint_refusals=refusals), private=True)
+            return {"status": "hints_changed", "withdrawn": withdrawn}
         if publish is not None:
+            if refusals:
+                ledger["hint_refusals"] = refusals
+            # Fence stale writers immediately, but never acknowledge an
+            # interrupted publication when a sibling later commits.
+            previous["publications"] = sibling_receipts(publications, args["root"], folder)
+            previous["publications"][folder] = ":" + publication
             # An interrupted first install may have linked a server just
             # before committing its claim. Keep a held view only if this
             # workspace actually completed the install.
@@ -586,6 +681,7 @@ def reconcile(
         config["servers"] = {**held_view(path, held), **(config.get("servers") or {})}
         config["computer_config_version"] = ledger["config_version"]
         write_json(path, config)
+        prune_server_files(args, ledger)
         pruned = prune_union(
             orphaned,
             union_tools=args["unionTools"],
@@ -600,10 +696,6 @@ def reconcile(
             recovery["relinking"] = claim
             write_json(journal, recovery)
         linked = link_overlay(args["wsDocs"], args["links"])
-        if args.get("toolVersion") and not unavailable:
-            ledger["tool_versions"][claim] = args["toolVersion"]
-        else:
-            ledger["tool_versions"].pop(claim, None)
         if publish is None:
             write_json(args["ledger"], ledger)
         else:
@@ -619,10 +711,3 @@ def reconcile(
         "swept": swept,
         "linked": linked,
     }
-
-
-def install_uploaded(path):
-    with open(path, encoding="utf-8") as fh:
-        args = json.load(fh)
-    os.unlink(path)
-    print(json.dumps(reconcile(args)))

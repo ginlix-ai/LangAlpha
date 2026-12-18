@@ -10,11 +10,12 @@ errors + parses file-IPC output.
 import asyncio
 import errno
 import hashlib
+import io
 import json
 import os
 import shutil
+import tarfile
 from functools import partial
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,6 +30,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
+from harness.core.mcp_schema import MCPToolInfo
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext
 from harness.core.sandbox._tool_reconcile import prune_union
@@ -511,7 +513,7 @@ class TestWarmSandboxOAuthBinding:
     """
 
     TOOLS = {
-        "notes": [SimpleNamespace(name="list_notes", input_schema={"type": "object"})]
+        "notes": [MCPToolInfo("list_notes", "", {"type": "object"}, "notes")]
     }
 
     def _sandbox(self, *, oauth_connection_id=None):
@@ -541,6 +543,7 @@ class TestWarmSandboxOAuthBinding:
         sandbox._wait_ready = AsyncMock()
         sandbox.ensure_sandbox_ready = AsyncMock(side_effect=mid_sync)
         sandbox._prune_disabled_tool_modules = AsyncMock()
+        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
         sandbox._read_unified_manifest = AsyncMock(return_value=remote_manifest)
         sandbox._install_tool_modules = AsyncMock(side_effect=installing)
         sandbox._start_internal_mcp_servers = AsyncMock()
@@ -734,6 +737,7 @@ class TestInternalPackagesUpload:
         sandbox._wait_ready = AsyncMock()
         sandbox.ensure_sandbox_ready = AsyncMock()
         sandbox._prune_disabled_tool_modules = AsyncMock()
+        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
         sandbox._read_unified_manifest = AsyncMock(return_value=remote)
         sandbox._install_tool_modules = AsyncMock()
         sandbox._start_internal_mcp_servers = AsyncMock()
@@ -767,7 +771,7 @@ class TestWorkspaceOverlayGate:
     """
 
     TOOLS = {
-        "yfinance": [SimpleNamespace(name="quote", input_schema={"type": "object"})]
+        "yfinance": [MCPToolInfo("quote", "", {"type": "object"}, "yfinance")]
     }
     DIR = "alpha-ab12"
     WORKSPACE = "ws-alpha"
@@ -800,7 +804,6 @@ class TestWorkspaceOverlayGate:
         sandbox._write_unified_manifest = AsyncMock()
         sandbox._cleanup_legacy_manifests = AsyncMock()
         sandbox._upload_mcp_server_files_impl = AsyncMock(return_value=set())
-        sandbox._prune_mcp_server_files = AsyncMock()
         sandbox._upload_internal_packages = AsyncMock(
             return_value=kwargs.pop("packages_replaced", False)
         )
@@ -819,9 +822,10 @@ class TestWorkspaceOverlayGate:
             )
 
     @pytest.mark.asyncio
-    async def test_ssh_read_failure_does_not_publish_against_an_empty_ledger(self):
+    @pytest.mark.parametrize("provider", ["ssh", "daytona", "e2b", "docker"])
+    async def test_ledger_read_failure_stops_before_server_uploads(self, provider):
         sandbox = self._sandbox()
-        sandbox.provider = fake_provider("ssh")
+        sandbox.provider = fake_provider(provider)
         sandbox.adownload_file_bytes_capped = AsyncMock(return_value=b"")
         failed = asyncio.Event()
         release = asyncio.Event()
@@ -837,7 +841,7 @@ class TestWorkspaceOverlayGate:
             raise TimeoutError("ledger unavailable")
 
         sync = asyncio.create_task(
-            self._settled_sync(sandbox, {}, ledger_error=fail, prune=prune)
+            self._settled_sync(sandbox, {}, ledger_error=fail, prune=prune, force_refresh=True)
         )
         try:
             await asyncio.wait_for(failed.wait(), timeout=5)
@@ -849,6 +853,7 @@ class TestWorkspaceOverlayGate:
             with pytest.raises(TimeoutError, match="ledger unavailable"):
                 await sync
         assert finished.is_set()
+        sandbox._upload_mcp_server_files_impl.assert_not_awaited()
         sandbox._install_tool_modules.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -940,6 +945,7 @@ class TestWorkspaceOverlayGate:
             project=ProjectContext(self.WORKSPACE, self.DIR),
             tool_version=version,
             union_ledger=ledger,
+            server_files=None,
             mcp_registry=sandbox.mcp_registry,
         )
 
@@ -983,7 +989,6 @@ class TestWorkspaceOverlayGate:
         assert "tool_modules" not in result.refreshed_modules
         assert "mcp_servers" not in result.refreshed_modules
         sandbox._upload_mcp_server_files_impl.assert_not_awaited()
-        sandbox._prune_mcp_server_files.assert_not_awaited()
         sandbox._install_tool_modules.assert_not_awaited()
         sandbox._prune_disabled_tool_modules.assert_not_awaited()
         if force:
@@ -1360,10 +1365,15 @@ class TestStaleDocSweep:
             sandbox,
             project=ProjectContext("ws-broker", self.DIR),
             mcp_registry=sandbox.mcp_registry,
+            union_ledger={},
         )
-        uploads = sandbox._runtime_call.await_args_list[0].args[1]
-        blob = next(body for body, path in uploads if ".union_args." in path)
-        return json.loads(blob)
+        return self._uploaded_args(sandbox)
+
+    @staticmethod
+    def _uploaded_args(sandbox):
+        archive = sandbox._runtime_call.await_args_list[0].args[1]
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as batch:
+            return json.load(batch.extractfile("index.json"))["args"]
 
     async def _sweep(self, tmp_path, tools, on_disk):
         """One server's docs after the real pass over a real directory."""
@@ -1384,7 +1394,7 @@ class TestStaleDocSweep:
 
     @pytest.mark.asyncio
     async def test_a_builtin_this_worker_never_reached_is_held(self):
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         sandbox = self._sandbox(tools)
         sandbox.config.mcp.servers = [
             *sandbox.config.mcp.servers,
@@ -1397,16 +1407,16 @@ class TestStaleDocSweep:
             sandbox,
             project=ProjectContext("ws-broker", self.DIR),
             mcp_registry=sandbox.mcp_registry,
+            union_ledger={},
         )
 
-        uploads = sandbox._runtime_call.await_args_list[0].args[1]
-        args = json.loads(next(body for body, path in uploads if ".union_args." in path))
+        args = self._uploaded_args(sandbox)
         assert args["held"] == ["market"]
         assert set(args["servers"]) == {"broker"}
 
     @pytest.mark.asyncio
     async def test_a_withdrawn_tools_doc_is_removed(self, tmp_path):
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         left, gone = await self._sweep(
             tmp_path, tools, ["get_quote.md", "place_order.md"]
         )
@@ -1417,8 +1427,8 @@ class TestStaleDocSweep:
     async def test_a_surviving_tools_doc_is_left_alone(self, tmp_path):
         tools = {
             "broker": [
-                SimpleNamespace(name="get_quote", input_schema={}),
-                SimpleNamespace(name="place_order", input_schema={}),
+                MCPToolInfo("get_quote", "", {}, "broker"),
+                MCPToolInfo("place_order", "", {}, "broker"),
             ]
         }
         left, gone = await self._sweep(
@@ -1435,7 +1445,7 @@ class TestStaleDocSweep:
         declined tool would survive every later sync too. The pass reports its
         own failure now, and the host has to turn that into a raise.
         """
-        tools = {"broker": [SimpleNamespace(name="get_quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get_quote", "", {}, "broker")]}
         sandbox = self._sandbox(
             tools,
             stdout=json.dumps(
@@ -1447,6 +1457,7 @@ class TestStaleDocSweep:
                 sandbox,
                 project=ProjectContext("ws-broker", self.DIR),
                 mcp_registry=sandbox.mcp_registry,
+                union_ledger={},
             )
 
     def test_a_path_another_writer_took_is_not_a_failure(
@@ -1518,7 +1529,7 @@ class TestStaleDocSweep:
         A user-tier name is sanitized before it becomes a filename, so a sweep
         comparing against the raw name would delete the doc it just wrote.
         """
-        tools = {"broker": [SimpleNamespace(name="get quote", input_schema={})]}
+        tools = {"broker": [MCPToolInfo("get quote", "", {}, "broker")]}
         written = f"{doc_name('get quote', True)}.md"
         left, gone = await self._sweep(tmp_path, tools, [written])
         assert left == [written]

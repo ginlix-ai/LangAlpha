@@ -18,7 +18,7 @@ from harness.config.core import MCPServerConfig
 from harness.core.mcp_sanitize import (
     discovery_affecting_payload,
     sanitize_tool_name,
-    sanitize_tool_text,
+    sanitize_tool_markdown,
     unsalvageable_required_params,
 )
 
@@ -201,9 +201,11 @@ def sanitize_discovered_tools(
             continue
         entry = {
             "name": name,
-            "description": sanitize_tool_text(tool.get("description")),
+            "description": sanitize_tool_markdown(tool.get("description")),
             "input_schema": raw_schema,
         }
+        if tool.get("read_only_hint") is True:
+            entry["read_only_hint"] = True
         entry_chars = len(json.dumps(entry, ensure_ascii=False))
         if total_chars + entry_chars > MAX_SCHEMA_CHARS_PER_SERVER:
             skipped.append((name, "server exceeds total schema size cap"))

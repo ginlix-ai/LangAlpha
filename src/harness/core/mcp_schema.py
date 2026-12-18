@@ -7,8 +7,12 @@ disagreeing about what a tool's parameters or return type are.
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from inspect import cleandoc
+from textwrap import dedent
 from typing import Any, NamedTuple
+
+from .mcp_sanitize import sanitize_tool_name, wrapper_name
 
 
 def client_identity(client: object) -> dict[str, Any] | None:
@@ -78,10 +82,6 @@ def resolve_schema_type(prop: dict[str, Any]) -> ResolvedType:
     return ResolvedType(t, nullable, enum, items_type)
 
 
-_RETURNS_TYPE_RE = re.compile(
-    r"Returns?:\s*\n?\s*(\w+(?:\[[\w,\s]+\])?)", re.IGNORECASE
-)
-
 _RETURN_TYPE_NAMES = {
     "dict": "dict",
     "dictionary": "dict",
@@ -98,18 +98,104 @@ _RETURN_TYPE_NAMES = {
 }
 
 
-def extract_return_type(description: str) -> str:
-    """Best-effort return type from a tool description's prose ``Returns:`` line.
+_RETURNS_HEADER = re.compile(r"^returns?:[ \t]*", re.I | re.M)
+_ARGS_HEADER = re.compile(r"^args?:[ \t]*", re.I | re.M)
 
-    A tool's advertised schema describes only its input, so the docstring is
-    the sole signal for what comes back; anything unrecognized stays ``Any``.
-    """
-    if not description:
-        return "Any"
-    match = _RETURNS_TYPE_RE.search(description)
+
+def _split_returns(description: str | None) -> tuple[str, str]:
+    """An indented parameter can itself be called 'returns'."""
+    if not isinstance(description, str) or not description:
+        return "", ""
+    description = description.replace("\r\n", "\n").replace("\r", "\n")
+    text = dedent(description) if description[0].isspace() else description
+    match = _RETURNS_HEADER.search(text)
+    if not match and not _ARGS_HEADER.search(text):
+        # Raw Python docstrings can have a flush summary and an indented
+        # body. Only clean these when no heading is already at column zero:
+        # cleandoc on an Args-only block would promote its first parameter.
+        text = cleandoc(text)
+        match = _RETURNS_HEADER.search(text)
+        if not match:
+            # Allow "Read. Returns: dict" without splitting "the endpoint returns: ...".
+            summary = text.partition("\n")[0]
+            match = re.search(r"(?i)(?<=[.!?])[ \t]+returns?:[ \t]*", summary)
     if not match:
-        return "Any"
-    return _RETURN_TYPE_NAMES.get(match.group(1).lower(), "Any")
+        return text, ""
+    return text[: match.start()], text[match.end() :]
+
+
+def _type_hint(returns: str) -> str:
+    # Only known constants may reach the generated Python annotation.
+    text = returns.lstrip()
+    if re.match(r"list(?:\s*\[\s*dict\b|\s+of\s+(?:dict|record))", text, re.I):
+        return "list[dict]"
+    token = re.match(r"\w+", text)
+    return _RETURN_TYPE_NAMES.get(token[0].lower(), "Any") if token else "Any"
+
+
+def extract_return_type(description: str | None) -> str:
+    """Prompt formatting needs only the hint, without merging every argument."""
+    _, returns = _split_returns(description)
+    return _type_hint(returns)
+
+
+class ToolDescription(NamedTuple):
+    summary: str
+    args: dict[str, str]
+    returns: str
+
+    @property
+    def return_type(self) -> str:
+        return _type_hint(self.returns)
+
+
+def _merge_guidance(schema: str, prose: str) -> str:
+    """Keep the more specific wording when the two sources overlap."""
+    if schema in prose:
+        return prose
+    if prose in schema:
+        return schema
+    return f"{schema} {prose}"
+
+
+def parse_tool_description(
+    description: str | None,
+    *,
+    parameters: dict[str, str] | None = None,
+    filled_params: frozenset[str] = frozenset(),
+    max_intro: int | None = None,
+) -> ToolDescription:
+    """Merge the author's parameter guidance with the server's schema."""
+    intro, result = _split_returns(description)
+    returns = cleandoc(result).strip()
+
+    # A third-party description gets one budget before we move its Args
+    # into the individual fields. Keep the return contract independent.
+    if max_intro is not None and len(intro) > max_intro:
+        intro = intro[:max_intro] + "…(truncated)"
+    summary, *args = _ARGS_HEADER.split(intro, maxsplit=1)
+    descriptions = dict(parameters or {})
+    if not args:
+        return ToolDescription(summary.strip(), descriptions, returns)
+
+    # A following section at column zero must not prevent dedenting
+    # the argument block or turn its heading into an argument.
+    body = args[0].strip("\n")
+    tail = ""
+    if body[:1].isspace() and (heading := re.search(r"(?m)^\S", body)):
+        body, tail = body[:heading.start()], body[heading.start():]
+    body = dedent(body)
+    fields = re.split(r"(?m)^([\w.-]+)(?:[ \t]*\([^:\n]+\))?:[ \t]*", body)
+    prose = [summary.strip(), fields[0].strip()]
+    for name, text in zip(fields[1::2], fields[2::2], strict=True):
+        if name in filled_params:
+            continue
+        if parameters is not None and name not in parameters:
+            prose.append(f"{name}: {text}".strip())
+            continue
+        descriptions[name] = _merge_guidance(descriptions.get(name, ""), text.strip())
+    prose.append(tail.strip())
+    return ToolDescription("\n\n".join(filter(None, prose)), descriptions, returns)
 
 
 def fold_name(name: str | None) -> str:
@@ -222,6 +308,9 @@ def hide_host_arguments(
         **input_schema,
         "properties": {k: v for k, v in properties.items() if k not in dropped},
     }
+    # A complete example may name the hidden field and give it a value.
+    # Leave examples on the visible properties available to the generator.
+    schema.pop("examples", None)
     required = input_schema.get("required")
     if isinstance(required, list):
         kept = [r for r in required if r not in dropped]
@@ -242,6 +331,8 @@ class MCPToolInfo:
         input_schema: dict[str, Any],
         server_name: str,
         filled_params: frozenset[str] = frozenset(),
+        *,
+        read_only_hint: bool = False,
     ) -> None:
         self.name = name
         self.description = description
@@ -251,6 +342,7 @@ class MCPToolInfo:
         #: on this tool's calls (``hide_host_arguments``); any other it takes
         #: out of a call.
         self.filled_params = filled_params
+        self.read_only_hint = read_only_hint
 
     def get_parameters(self) -> dict[str, Any]:
         """Return ``{param_name: {type, description, required, default, ...}}``.
@@ -292,11 +384,27 @@ class MCPToolInfo:
 
         return params
 
+    def wrapper_parameters(self) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
+        """Resolve name collisions in schema order, then emit Python signature order."""
+        optional = []
+        seen: set[str] = set()
+        for wire, info in self.get_parameters().items():
+            py = sanitize_tool_name(wire)
+            if py is not None:
+                while py in seen:
+                    py += "_"
+                seen.add(py)
+            if info["required"]:
+                yield wire, py, info
+            else:
+                optional.append((wire, py, info))
+        yield from optional
+
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name,
+            "name": wrapper_name(self.name),
             "description": self.description,
-            "parameters": self.get_parameters(),
+            "parameters": {py: info for _, py, info in self.wrapper_parameters() if py is not None},
             "server_name": self.server_name,
             "return_type": extract_return_type(self.description),
         }

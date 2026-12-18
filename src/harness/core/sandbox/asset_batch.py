@@ -1,4 +1,4 @@
-"""One authenticated transfer per SSH package or tool update.
+"""One authenticated transfer per tool update or SSH package update.
 
 Unlike a skills tree, these files include private data, executables and
 workspace files, and a tool update must publish inside the union lock.
@@ -199,6 +199,49 @@ except SystemExit as exc:
         raise
 
 
+async def install_tool_batch(
+    sandbox: Sandbox, uploads: list[tuple[bytes, str]], args: OverlayArgs
+) -> ExecResult:
+    from .runtime import ExecResult
+    from .tool_overlay import read_union_ledger
+
+    publication = uuid.uuid4().hex
+    archive = await asyncio.to_thread(
+        _tool_archive, Path(sandbox.layout.root), uploads, args, publication
+    )
+    result = await _transfer(
+        sandbox, archive, claim=(args["claim"], args["dirName"])
+    )
+    if result.exit_code != ARCHIVE_GONE:
+        return result
+    # Recover only this batch's recorded outcome. A missing archive alone
+    # cannot distinguish a lost reply from a revoked or interrupted install.
+    ledger = await read_union_ledger(sandbox, sandbox.layout)
+    folder = args["dirName"]
+    current = ledger.get("publications", {}).get(folder)
+    if current != publication:
+        refusal = ledger.get("hint_refusals", {}).get(folder, {})
+        if current == args["expectedPublication"] and refusal.get("id") == publication:
+            return ExecResult(
+                json.dumps({"status": "hints_changed", "withdrawn": refusal["withdrawn"]}),
+                "",
+                0,
+            )
+        return result
+    return ExecResult(
+        json.dumps(
+            {
+                "status": "ok",
+                "unionServers": sorted(ledger["claims"]),
+                "unionVersion": ledger["union_version"],
+                "configVersion": ledger["config_version"],
+            }
+        ),
+        "",
+        0,
+    )
+
+
 class SSHAssetInstaller(AssetInstaller):
     requires_tool_project = True
 
@@ -287,36 +330,3 @@ class SSHAssetInstaller(AssetInstaller):
                 f"{(result.stderr or result.stdout or '').strip()[-500:]}"
             )
         return replaced
-
-    async def install_tools(
-        self, sandbox: Sandbox, uploads: list[tuple[bytes, str]], args: OverlayArgs
-    ) -> ExecResult:
-        from .runtime import ExecResult
-        from .tool_overlay import read_union_ledger
-
-        publication = uuid.uuid4().hex
-        archive = await asyncio.to_thread(
-            _tool_archive, Path(sandbox.layout.root), uploads, args, publication
-        )
-        result = await _transfer(
-            sandbox, archive, claim=(args["claim"], args["dirName"])
-        )
-        if result.exit_code != ARCHIVE_GONE:
-            return result
-        # A lost acknowledgement never authorizes a second publication. A
-        # newer worker may already have changed this workspace's tool set.
-        ledger = await read_union_ledger(sandbox, sandbox.layout)
-        if ledger.get("publications", {}).get(args["dirName"]) != publication:
-            return result
-        return ExecResult(
-            json.dumps(
-                {
-                    "status": "ok",
-                    "unionServers": sorted(ledger["claims"]),
-                    "unionVersion": ledger["union_version"],
-                    "configVersion": ledger["config_version"],
-                }
-            ),
-            "",
-            0,
-        )

@@ -449,6 +449,19 @@ class TestReplyHandling:
         ns["cleanup_mcp_servers"]()
 
 
+def test_discover_keeps_only_an_explicit_read_only_hint(tmp_path):
+    ns, _ = _client_ns(tmp_path, "modern")
+    ns["_discover_stdio"] = lambda name: [
+        {"name": "read", "annotations": {"readOnlyHint": True}},
+        {"name": "write", "annotations": {"readOnlyHint": False}},
+        {"name": "both", "annotations": {"readOnlyHint": True, "destructiveHint": True}},
+        {"name": "malformed", "annotations": {"readOnlyHint": "true"}},
+        {"name": "unknown"},
+    ]
+    tools = ns["discover"]("fake")["tools"]
+    assert [t["name"] for t in tools if t.get("read_only_hint")] == ["read"]
+
+
 class TestTransportRouting:
     def test_legacy_sse_transport_rejected(self, tmp_path):
         ns, _ = _client_ns(tmp_path, "modern", transport="sse")

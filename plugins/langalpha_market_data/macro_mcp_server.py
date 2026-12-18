@@ -25,12 +25,14 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
-from typing import Optional
+from typing import Annotated, Optional
 
+from pydantic import Field
 
 from data_client.fmp import get_fmp_client, fmp_lifespan
 from mcp_servers._dates import calendar_days, rates_days, upcoming_days
 from mcp_servers._envelope import error_from_exception, make_error, make_response
+from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
     BOOL,
     NULLABLE_STR,
@@ -158,9 +160,9 @@ _OUT_GET_ECONOMIC_INDICATOR = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_economic_indicator(
-    name: str,
+    name: Annotated[str, Field(examples=["GDP"])],
     limit: int = 50,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -238,7 +240,7 @@ _OUT_GET_ECONOMIC_CALENDAR = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_economic_calendar(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -313,7 +315,7 @@ _OUT_GET_TREASURY_RATES = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_treasury_rates(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -385,7 +387,7 @@ _OUT_GET_MARKET_RISK_PREMIUM = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_market_risk_premium() -> _OUT_GET_MARKET_RISK_PREMIUM:
     """Fetch market risk premium by country for CAPM/WACC — get the equity risk
     premium for a DCF cost of equity, or compare premiums across markets.
@@ -426,10 +428,10 @@ _OUT_GET_EARNINGS_CALENDAR = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_earnings_calendar(
-    from_date: str,
-    to_date: str,
+    from_date: Annotated[str, Field(examples=["2025-10-27"])],
+    to_date: Annotated[str, Field(examples=["2025-10-31"])],
 ) -> _OUT_GET_EARNINGS_CALENDAR:
     """Fetch the earnings calendar for all companies reporting in a date range —
     build a catalyst calendar.

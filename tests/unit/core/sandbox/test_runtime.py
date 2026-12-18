@@ -8,7 +8,7 @@ Covers:
 """
 
 import base64
-import re
+import shlex
 
 import pytest
 
@@ -272,12 +272,11 @@ class _FileRuntime(_NoSessions, SandboxRuntime):
 
     async def exec(self, command, timeout=60):
         if self.content is None:
-            return ExecResult("", "", 1)
+            return ExecResult("missing", "", 0)
         self.reads += 1
-        start = int(re.search(r"tail -c \+(\d+)", command).group(1)) - 1
-        size = int(re.search(r"head -c (\d+)", command).group(1))
+        start, size = map(int, shlex.split(command)[-2:])
         chunk = self.content[start : start + size]
-        return ExecResult(base64.b64encode(chunk).decode(), "", 0)
+        return ExecResult("data:" + base64.b64encode(chunk).decode(), "", 0)
 
     async def start(self, timeout=120):
         pass
@@ -315,6 +314,21 @@ class TestWholeDownload:
     async def test_a_missing_file_is_not_found(self):
         with pytest.raises(FileNotFoundError):
             await _FileRuntime(None).download_file("/work/missing")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "result",
+        [ExecResult("", "", 1), ExecResult("", "", -1), ExecResult("", "", 0, True), ExecResult("", "", 0)],
+    )
+    async def test_failed_first_range_is_not_a_missing_file(self, result, monkeypatch):
+        runtime = _FileRuntime(None)
+
+        async def fail(command, timeout):
+            return result
+
+        monkeypatch.setattr(runtime, "exec", fail)
+        with pytest.raises(RuntimeError, match="failed at byte 0"):
+            await runtime.download_file("/work/ledger")
 
     @pytest.mark.asyncio
     async def test_a_file_at_the_cap_arrives_whole(self, monkeypatch):

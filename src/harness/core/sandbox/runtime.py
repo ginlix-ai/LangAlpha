@@ -291,6 +291,23 @@ class SandboxAllocation:
     archive_after_s: int | None = None
 
 
+# A failed exec is not evidence of a missing file. Only the reader can
+# report that, and an empty file must also have a positive response.
+_READ_RANGE = """
+import base64, os, stat, sys
+path, offset, size = sys.argv[1:]
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+except FileNotFoundError:
+    print("missing")
+else:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise OSError("Not a regular file")
+    with os.fdopen(fd, "rb") as stream:
+        stream.seek(int(offset))
+        print("data:" + base64.b64encode(stream.read(int(size))).decode("ascii"))
+"""
+
 # One ranged read of a streamed download. Large enough that a file costs few
 # execs, small enough that a stream holds little memory at any moment.
 STREAM_CHUNK_BYTES = 8 * 1024 * 1024
@@ -650,19 +667,20 @@ class SandboxRuntime(ABC):
         which keeps each exec's output far below any provider's output limit.
         A provider with a native streaming download should override it.
         """
-        quoted = shlex.quote(path)
         offset = 0
         while True:
-            result = await self.exec(
-                f"test -f {quoted} && tail -c +{offset + 1} {quoted} 2>/dev/null"
-                f" | head -c {STREAM_CHUNK_BYTES} | base64",
-                timeout=120,
+            command = shlex.join(
+                ["python3", "-I", "-S", "-c", _READ_RANGE, path, str(offset), str(STREAM_CHUNK_BYTES)]
             )
-            if result.exit_code != 0:
-                if offset == 0:
-                    raise FileNotFoundError(f"File not found or unreadable: {path}")
+            result = await self.exec(command, timeout=120)
+            reply = result.stdout.strip()
+            if result.exit_code != 0 or result.stdout_truncated:
                 raise RuntimeError(f"Ranged read of {path} failed at byte {offset}")
-            chunk = base64.b64decode(result.stdout)
+            if offset == 0 and reply == "missing":
+                raise FileNotFoundError(path)
+            if not reply.startswith("data:"):
+                raise RuntimeError(f"Ranged read of {path} failed at byte {offset}")
+            chunk = base64.b64decode(reply[5:], validate=True)
             if chunk:
                 yield chunk
             if len(chunk) < STREAM_CHUNK_BYTES:

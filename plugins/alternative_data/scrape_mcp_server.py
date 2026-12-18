@@ -22,7 +22,9 @@ import math
 import re
 import sys
 import time
-from typing import Any, List, Optional
+from typing import Annotated, Any, List, Optional
+
+from pydantic import Field
 
 try:
     from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
@@ -36,6 +38,7 @@ from mcp_servers._browser import (
     url_block_reason,
 )
 from mcp_servers._extract import to_markdown, to_text
+from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
     BOOL,
     ERROR_PROPS,
@@ -358,9 +361,9 @@ def _check_budget(mode: str, timeout: float, url_count: int) -> Optional[dict]:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def scrape_page(
-    url: str,
+    url: Annotated[str, Field(examples=["https://www.iana.org/domains/reserved"])],
     mode: str = "fast",
     extraction: str = "markdown",
     timeout: float = _DEFAULT_TIMEOUT_S,
@@ -397,9 +400,12 @@ async def scrape_page(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def scrape_pages(
-    urls: List[str],
+    urls: Annotated[
+        List[str],
+        Field(examples=[["https://www.iana.org/domains/reserved", "https://www.iana.org/domains/root"]]),
+    ],
     mode: str = "fast",
     extraction: str = "markdown",
     timeout: float = _DEFAULT_TIMEOUT_S,

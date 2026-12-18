@@ -942,7 +942,7 @@ async def test_reverting_interrupted_package_addition_restores_import(
 async def test_strict_ledger_matches_receiver_encoding(machine, invalid):
     Path(machine.layout.union_ledger).write_bytes(invalid)
     with pytest.raises(ValueError):
-        await tool_overlay.read_union_ledger(machine, machine.layout, strict=True)
+        await tool_overlay.read_union_ledger(machine, machine.layout)
 
 
 async def test_legacy_manifest_does_not_read_non_files(tmp_path, monkeypatch):
@@ -1207,6 +1207,82 @@ async def test_revoked_first_install_cannot_recreate_workspace(machine, monkeypa
     assert not folder.exists()
     assert not Path(machine.layout.union_ledger).exists()
     assert not list(Path(machine.layout.internal).glob(".assets-*"))
+
+
+async def test_retirement_keeps_a_siblings_launcher_and_shared_runtime(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[
+        MCPServerConfig(name="demo", command="uv", args=["run", "python", "demo.py"])
+    ]))
+    tool = MCPToolInfo("lookup", "Read.", {"type": "object"}, "demo")
+    await tool_overlay.install_tool_modules(
+        machine,
+        project=ProjectContext("alpha", "alpha"),
+        mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": [tool]}),
+        server_files={"demo.py": b"import _bootstrap", "_bootstrap.py": b"shared"},
+    )
+    machine.config.mcp.servers = []
+    await tool_overlay.install_tool_modules(
+        machine,
+        project=ProjectContext("beta", "beta"),
+        mcp_registry=SimpleNamespace(get_all_tools=lambda: {}),
+        server_files={},
+    )
+    folder = Path(machine.layout.mcp_servers)
+    assert (folder / "demo.py").read_bytes() == b"import _bootstrap"
+    assert (folder / "_bootstrap.py").read_bytes() == b"shared"
+
+
+async def test_superseded_sync_cannot_replace_or_prune_server_files(machine, tmp_path):
+    from tests.unit.core.sandbox.test_sync_partial_failure import _make_sandbox
+
+    sandbox = _make_sandbox([])
+    sandbox._work_dir = machine._work_dir
+    sandbox._upload_call = machine._upload_call
+    sandbox._exec_call = machine._exec_call
+    sandbox.adownload_file_bytes = machine.adownload_file_bytes
+    sandbox._install_tool_modules = Sandbox._install_tool_modules.__get__(sandbox)
+    sandbox.tool_generator = ToolFunctionGenerator()
+    source = tmp_path / "demo.py"
+    sandbox.config.mcp.servers = [
+        MCPServerConfig(name="demo", command="uv", args=["run", "python", str(source)])
+    ]
+    target = Path(machine.layout.mcp_servers, "demo.py")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    registry = sandbox.mcp_registry
+    project = ProjectContext("alpha", "alpha")
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(version):
+        source.write_text(version)
+        registry.get_all_tools.return_value = {
+            "demo": [MCPToolInfo("lookup", version, {"type": "object"}, "demo")]
+        }
+        await assets.sync_sandbox_assets(
+            sandbox, project=project, known_layout_version=assets.CURRENT_LAYOUT_VERSION
+        )
+
+    await sync("initial")
+    snapshot = ledger.read_bytes()
+    await sync("winning")
+    committed = ledger.read_bytes()
+    extra = target.with_name("retired.py")
+    extra.write_bytes(b"keep until accepted")
+    sandbox.adownload_file_bytes = AsyncMock(return_value=snapshot)
+    with pytest.raises(tool_overlay.ToolOverlayError, match="superseded"):
+        await sync("stale")
+    assert ledger.read_bytes() == committed
+    assert target.read_text() == "winning"
+    assert extra.exists()
+    assert "winning" in Path(machine.layout.tools, "demo.py").read_text()
+
+    sandbox.adownload_file_bytes = machine.adownload_file_bytes
+    await sync("current")
+    assert target.read_text() == "current"
+    assert not extra.exists()
+    assert "mcp_servers/demo.py" in machine.members()
+    sandbox._upload_mcp_server_files_impl.assert_not_awaited()
 
 
 async def test_delayed_tool_archive_cannot_restore_a_withdrawn_server(machine, monkeypatch):
@@ -2168,6 +2244,20 @@ async def test_held_server_keeps_only_committed_workspace_links(machine, monkeyp
     assert wrapper.is_file() and docs.is_dir()
     assert "demo" in json.loads(Path(ws.mcp_client_config).read_text())["servers"]
 
+    # An interrupted refresh can no longer be held. Losing the final claim
+    # also withdraws both sets of hints before discovery recovers.
+    registry.get_all_tools = lambda: tools
+    with monkeypatch.context() as patch:
+        receive_locally(patch)
+        patch.setattr(_tool_reconcile, "commit_tools", stop_before_claim)
+        with pytest.raises(tool_overlay.ToolOverlayError):
+            await sync()
+    registry.get_all_tools = lambda: {}
+    await sync()
+    state = json.loads(Path(machine.layout.union_ledger).read_bytes())
+    for key in ("claims", "read_only_hints", "rendered_hints"):
+        assert "demo" not in state[key]
+
 
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_interrupted_refresh_stays_pending_across_sibling_sync(
@@ -2271,6 +2361,268 @@ async def test_colliding_docs_match_the_retained_wrapper(machine, source, invali
     assert winner in wrapper and skipped not in wrapper
 
 
+@pytest.mark.parametrize("provider", ["ssh", "daytona"])
+async def test_shared_examples_converge_across_different_cached_hints(machine, provider, monkeypatch):
+    from tests.unit.core.sandbox.fake_provider import fake_provider
+
+    machine.provider = fake_provider(provider)
+    machine.tool_generator = ToolFunctionGenerator()
+
+    async def sync(folder, server, *, read_only=False, ledger=None, extra=False):
+        config = MCPServerConfig(
+            name=server, transport="http", url="https://example.invalid", source="user"
+        )
+        machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[config]))
+        tool = MCPToolInfo("quote", "Get.", {"type": "object"}, server, read_only_hint=read_only)
+        agreed = MCPToolInfo("other", "Get.", {"type": "object"}, server, read_only_hint=True)
+        tools = [tool, agreed]
+        if extra:
+            tools.append(MCPToolInfo("added", "Added.", {"type": "object"}, server))
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: tools}),
+            tool_version="new" if read_only else "old",
+            union_ledger=ledger,
+        )
+        assert tool.read_only_hint is read_only
+        return json.loads(Path(machine.layout.union_ledger).read_bytes())
+
+    await sync("alpha", "shared")
+    await sync("other", "separate")
+    before = await sync("beta", "shared")
+    assert before["tool_versions"] == {"alpha": "old", "beta": "old", "other": "old"}
+    page = Path(machine.layout.for_workspace("alpha").tools_docs, "shared/quote.md")
+    assert "## Import" in page.read_text()
+
+    wrapper = Path(machine.layout.for_workspace("alpha").tools, "shared.py")
+    for folder in ("beta", "alpha", "beta"):
+        after = await sync(folder, "shared", read_only=folder == "beta")
+        assert "## Import" in page.read_text()
+        assert "result = quote()" not in wrapper.read_text()
+        assert "result = other()" in wrapper.read_text()
+        assert after["config_version"] == before["config_version"]
+        assert after["tool_versions"] == {"alpha": "old", "beta": "new", "other": "old"}
+
+    # The last dissenting workspace refreshes, changing actual shared content.
+    current = await sync("alpha", "shared", read_only=True)
+    assert "result = quote()" in page.read_text()
+    assert current["tool_versions"] == {"alpha": "new", "other": "old"}
+    assert machine.asset_installer.overlay_due(ProjectContext("beta", "beta"), current, "new")
+    current = await sync("beta", "shared", read_only=True)
+    assert current["tool_versions"] == {"alpha": "new", "beta": "new", "other": "old"}
+
+    # Alpha withdrew its hint after beta read the ledger. The stale batch
+    # must never land, but beta must still finish installing its new tools.
+    before_race = await sync("alpha", "shared")
+    committed = [path.read_bytes() for path in (page, wrapper)]
+    execute = machine._exec_call
+    attempts = 0
+
+    async def check_first(command, **kwargs):
+        nonlocal attempts
+        result = await execute(command, **kwargs)
+        attempts += 1
+        if attempts == 1:
+            assert [path.read_bytes() for path in (page, wrapper)] == committed
+            state = json.loads(Path(machine.layout.union_ledger).read_bytes())
+            assert state.pop("hint_refusals")["beta"]["withdrawn"] == {"shared": ["quote"]}
+            assert state == before_race
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(machine, "_exec_call", check_first)
+        repaired = await sync("beta", "shared", read_only=True, ledger=current, extra=True)
+    assert attempts == 2
+    assert repaired["tool_versions"]["beta"] == "new"
+    assert "## Import" in page.read_text()
+    assert "result = quote()" not in wrapper.read_text()
+    assert "result = other()" in wrapper.read_text()
+    assert "def added(" in wrapper.read_text()
+
+    # Removing the dissenting owner lets beta publish the example again.
+    removed = await sync("alpha", "separate")
+    assert "beta" not in removed["tool_versions"]
+    assert not page.exists()
+    await sync("beta", "shared", read_only=True)
+    beta = Path(machine.layout.for_workspace("beta").tools_docs, "shared/quote.md")
+    assert "result = quote()" in beta.read_text()
+
+
+@pytest.mark.parametrize("intervening", [None, "sibling", "same"])
+async def test_lost_hint_refusal_recovers_only_the_current_batch(machine, monkeypatch, intervening):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(folder, version, snapshot=None):
+        tools = [
+            MCPToolInfo("quote", version, {"type": "object"}, "demo", read_only_hint=folder != "alpha"),
+            MCPToolInfo("other", version, {"type": "object"}, "demo", read_only_hint=True),
+        ]
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            tool_version=version,
+            union_ledger=snapshot,
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": tools}),
+        )
+        return json.loads(ledger.read_bytes())
+
+    stale = await sync("beta", "initial")
+    await sync("alpha", "dissent")
+    execute = machine._exec_call
+
+    async def lose_refusal(command, **kwargs):
+        monkeypatch.setattr(machine, "_exec_call", execute)
+        refused = await execute(command, **kwargs)
+        assert json.loads(refused.stdout)["status"] == "hints_changed"
+        if intervening:
+            await sync("beta" if intervening == "same" else "gamma", "newer")
+        replay = await execute(command, **kwargs)
+        assert replay.exit_code == _asset_receiver.ARCHIVE_GONE
+        return replay
+
+    monkeypatch.setattr(machine, "_exec_call", lose_refusal)
+    wrapper = Path(machine.layout.tools, "demo.py")
+    if intervening == "same":
+        with pytest.raises(tool_overlay.ToolOverlayError):
+            await sync("beta", "candidate", stale)
+        assert "newer" in wrapper.read_text()
+        assert len(machine.archives) == 4  # two initial installs, refused batch and newer writer
+        return
+    current = await sync("beta", "candidate", stale)
+    assert current["tool_versions"]["beta"] == "candidate"
+    assert "candidate" in wrapper.read_text()
+    assert "result = quote()" not in wrapper.read_text()
+    assert "result = other()" in wrapper.read_text()
+    assert not current.get("hint_refusals")
+
+
+@pytest.mark.parametrize("newer_writer", ["alpha", "beta"])
+async def test_hint_retry_keeps_the_workspace_fence_and_bounds_contention(
+    machine, monkeypatch, newer_writer
+):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(folder, hints, version, snapshot=None):
+        tools = [
+            MCPToolInfo(name, version, {"type": "object"}, "demo", read_only_hint=name in hints)
+            for name in ("one", "two", "three")
+        ]
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            tool_version=version,
+            union_ledger=snapshot,
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": tools}),
+        )
+        return json.loads(ledger.read_bytes())
+
+    all_hints = {"one", "two", "three"}
+    await sync("alpha", all_hints, "start")
+    stale = await sync("beta", all_hints, "start")
+    await sync("alpha", {"two", "three"}, "withdraw one")
+    execute = machine._exec_call
+    wrapper = Path(machine.layout.tools, "demo.py")
+
+    async def race_again(command, **kwargs):
+        monkeypatch.setattr(machine, "_exec_call", execute)
+        result = await execute(command, **kwargs)
+        assert json.loads(result.stdout)["status"] == "hints_changed"
+        await sync(newer_writer, {"three"}, "newer")
+        return result
+
+    monkeypatch.setattr(machine, "_exec_call", race_again)
+    if newer_writer == "beta":
+        with pytest.raises(tool_overlay.ToolOverlayError, match="superseded"):
+            await sync("beta", all_hints, "stale", stale)
+        assert "newer" in wrapper.read_text() and "stale" not in wrapper.read_text()
+        return
+
+    # A second withdrawal finishes the refresh with imports only. The next
+    # ordinary sync restores the remaining agreed call.
+    state = await sync("beta", all_hints, "updated", stale)
+    assert "updated" in wrapper.read_text() and "Example:" not in wrapper.read_text()
+    assert "beta" not in state["tool_versions"]
+    repaired = await sync("beta", all_hints, "updated")
+    assert repaired["tool_versions"]["beta"] == "updated"
+    assert "result = three()" in wrapper.read_text()
+    assert "result = one()" not in wrapper.read_text()
+    assert "result = two()" not in wrapper.read_text()
+
+
+async def test_different_descriptions_do_not_start_a_sibling_refresh_loop(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+    for folder in ("alpha", "beta", "alpha", "beta"):
+        project = ProjectContext(folder, folder)
+        version = f"version-{folder}"
+        state = json.loads(ledger.read_bytes()) if ledger.exists() else {}
+        if machine.asset_installer.overlay_due(project, state, version):
+            tool = MCPToolInfo(
+                "quote", f"Description from {folder}.", {"type": "object"}, "demo", read_only_hint=True
+            )
+            await tool_overlay.install_tool_modules(
+                machine, project=project, tool_version=version, union_ledger=state,
+                mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": [tool]}),
+            )
+    assert len(machine.archives) == 2
+    assert json.loads(ledger.read_bytes())["tool_versions"] == {
+        "alpha": "version-alpha", "beta": "version-beta",
+    }
+    page = Path(machine.layout.tools_docs, "demo/quote.md").read_text()
+    assert "Description from beta." in page and "result = quote()" in page
+
+
+async def test_legacy_owner_and_held_server_cannot_endorse_new_examples(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+    page = Path(machine.layout.tools_docs, "demo/quote.md")
+
+    async def sync(folder, *, enabled=True, held=False, hint=True):
+        machine.config.mcp.servers = [server] if enabled else []
+        tool = MCPToolInfo("quote", "Get.", {"type": "object"}, "demo", read_only_hint=hint)
+        registry = SimpleNamespace(
+            get_all_tools=lambda: {"demo": [tool]} if enabled and not held else {},
+            failed_builtin_remote={"demo": "offline"} if held else {},
+        )
+        await tool_overlay.install_tool_modules(
+            machine, project=ProjectContext(folder, folder), mcp_registry=registry, tool_version="v"
+        )
+        return json.loads(ledger.read_bytes())
+
+    await sync("alpha")
+    legacy = await sync("beta")
+    legacy.pop("read_only_hints")
+    legacy.pop("rendered_hints")
+    ledger.write_text(json.dumps(legacy))
+    first = await sync("alpha")
+    assert first["read_only_hints"]["demo"]["beta"] == []
+    assert "## Import" in page.read_text()
+    await sync("beta")
+    assert "result = quote()" in page.read_text()
+
+    await sync("alpha", hint=False)
+    await sync("beta")
+    await sync("alpha", enabled=False)
+    for _ in range(2):
+        held = await sync("beta", held=True)
+        assert "beta" not in held["tool_versions"]
+        assert "## Import" in page.read_text()
+    repaired = await sync("beta")
+    assert repaired["tool_versions"]["beta"] == "v"
+    assert "result = quote()" in page.read_text()
+
+
 @pytest.mark.parametrize("source", ["builtin", "user"])
 async def test_fingerprint_follows_wrapper_winner_only_on_collision(machine, source):
     server = MCPServerConfig(
@@ -2280,6 +2632,17 @@ async def test_fingerprint_follows_wrapper_winner_only_on_collision(machine, sou
     tools = [MCPToolInfo(name, "Get.", {}, "demo") for name in ("other", "get-quote")]
     machine.mcp_registry = SimpleNamespace(get_all_tools=lambda: {"demo": tools})
     first = assets._compute_tool_schema_hash(machine)
+    tools[0].input_schema = {"properties": {"x": {}, "y": {}}}
+    order_hash = assets._compute_tool_schema_hash(machine)
+    tools[0].input_schema = {"properties": {"y": {}, "x": {}}}
+    assert assets._compute_tool_schema_hash(machine) != order_hash
+    tools[0].input_schema = {}
+    tools[0].description = "A new return contract."
+    assert assets._compute_tool_schema_hash(machine) != first
+    tools[0].description = "Get."
+    tools[0].read_only_hint = True
+    assert assets._compute_tool_schema_hash(machine) != first
+    tools[0].read_only_hint = False
     tools.reverse()
     assert assets._compute_tool_schema_hash(machine) == first
     tools.append(MCPToolInfo("get.quote", "Get.", {}, "demo"))

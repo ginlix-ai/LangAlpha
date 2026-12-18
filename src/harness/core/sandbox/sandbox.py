@@ -1340,9 +1340,6 @@ class Sandbox:
     async def _upload_mcp_server_files_impl(self) -> set[str]:
         return await _assets._upload_mcp_server_files_impl(self)
 
-    async def _prune_mcp_server_files(self, expected: set[str]) -> None:
-        return await _assets._prune_mcp_server_files(self, expected)
-
     async def sync_sandbox_assets(
         self,
         *,
@@ -1429,6 +1426,7 @@ class Sandbox:
         mcp_registry: MCPRegistry,
         tool_version: str | None = None,
         union_ledger: dict | None = None,
+        server_files: dict[str, bytes] | None = None,
     ) -> None:
         return await _tool_overlay.install_tool_modules(
             self,
@@ -1436,6 +1434,7 @@ class Sandbox:
             mcp_registry=mcp_registry,
             tool_version=tool_version,
             union_ledger=union_ledger,
+            server_files=server_files,
         )
 
     async def workspace_overlay_missing(

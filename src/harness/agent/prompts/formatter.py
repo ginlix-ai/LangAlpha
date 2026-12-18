@@ -12,8 +12,10 @@ import structlog
 
 from harness.core.mcp_sanitize import (
     is_untrusted_server,
+    sanitize_tool_markdown,
     sanitize_tool_name,
     sanitize_tool_text,
+    selected_tools,
 )
 from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
 
@@ -120,7 +122,7 @@ def _safe_param_text(text: Any, *, workspace: bool) -> str:
     """
     if not workspace:
         return str(text)
-    return sanitize_tool_text(
+    return sanitize_tool_markdown(
         str(text).replace("\r", " ").replace("\n", " "),
         WORKSPACE_DETAILED_MAX_CHARS,
     )
@@ -492,15 +494,19 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
         tools_by_server = mcp_registry.get_all_tools()
         if not tools_by_server:
             return None
-        tools_dict = {
-            server_name: [tool.to_dict() for tool in tools]
-            for server_name, tools in tools_by_server.items()
-        }
         server_configs: dict[str, Any] = {}
         if hasattr(mcp_registry, "config") and hasattr(mcp_registry.config, "mcp"):
             server_configs = {
                 s.name: s for s in mcp_registry.config.mcp.servers if s.enabled
             }
+        tools_dict = {}
+        for name, tools in tools_by_server.items():
+            config = server_configs.get(name)
+            if name.casefold() == "__init__":
+                continue
+            untrusted = config is None or is_untrusted_server(config)
+            selected = selected_tools(tools, untrusted=untrusted)
+            tools_dict[name] = [tool.to_dict() for tool in selected]
         return RegistryTools(tools_dict, server_configs)
     except Exception:
         logger.warning("failed to build MCP tool summary", exc_info=True)

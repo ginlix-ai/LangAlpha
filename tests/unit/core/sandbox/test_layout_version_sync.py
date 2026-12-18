@@ -59,6 +59,7 @@ def _make_sandbox():
     runtime.fetch_working_dir = AsyncMock(return_value=WORK_DIR)
     sandbox.runtime = runtime
     sandbox._wait_ready = AsyncMock()
+    sandbox.adownload_file_bytes = AsyncMock(return_value=None)
     sandbox.ensure_sandbox_ready = AsyncMock()
     sandbox._prune_disabled_tool_modules = AsyncMock()
     sandbox._install_tool_modules = AsyncMock()

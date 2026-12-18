@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+from copy import copy
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -26,12 +27,13 @@ import structlog
 from ..mcp_composite import builtin_registry_of
 from ..mcp_sanitize import (
     is_untrusted_server,
-    sanitize_tool_set,
-    unsalvageable_required_params,
+    selected_tools,
+    wrapper_name,
 )
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
-from ..tool_generator import wrapper_name
+from ._tool_reconcile import owner_hints, shared_hints
+from .asset_batch import install_tool_batch
 
 if TYPE_CHECKING:
     from ._tool_reconcile import OverlayArgs
@@ -40,7 +42,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "3"
+OVERLAY_SELECTION_VERSION = "9"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -62,18 +64,6 @@ def _relative_link_target(link_path: str, target_path: str) -> str:
     whole root sits one level nearer ``_internal`` than a folder does.
     """
     return posixpath.relpath(target_path, posixpath.dirname(link_path))
-
-
-def selected_tools(tools, *, untrusted: bool):
-    """Pick the descriptor each wrapper calls, in discovery order."""
-    if untrusted:
-        return sanitize_tool_set(tools).kept
-    # Python binds the last definition the generator can emit.
-    selected = {}
-    for tool in tools:
-        if not unsalvageable_required_params(tool.input_schema):
-            selected[wrapper_name(tool.name)] = tool
-    return list(selected.values())
 
 
 def doc_name(tool_name: str, untrusted: bool) -> str:
@@ -106,36 +96,22 @@ def union_ledger_holds(ledger: dict, claim: str) -> bool:
     )
 
 
-async def read_union_ledger(
-    sandbox: "Sandbox", layout: SandboxLayout, *, strict: bool = False
-) -> dict:
-    """The union ledger, or an empty one.
+async def read_union_ledger(sandbox: "Sandbox", layout: SandboxLayout) -> dict:
+    """Only a missing ledger means there is no previous publication.
 
-    Only a missing ledger can be initialized by reconciliation. An SSH
-    publication must distinguish a missing file from a failed download
-    because it uses the result to detect a superseding writer.
+    All providers check the workspace publication ID. Abort a failed read
+    before uploading server files that would need matching wrappers.
     """
     try:
         raw = await sandbox.adownload_file_bytes(layout.union_ledger)
     except FileNotFoundError:
         return {}
-    except Exception:
-        if strict:
-            raise
-        return {}
     if raw is None:
         return {}
-    try:
-        if strict and isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
-        parsed = json.loads(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError("Invalid tool ledger")
-        return parsed
-    except (TypeError, ValueError):
-        if strict:
-            raise
-        return {}
+    parsed = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("Invalid tool ledger")
+    return parsed
 
 
 async def overlay_claim_missing(sandbox: "Sandbox", project: ProjectContext) -> bool:
@@ -180,6 +156,7 @@ async def install_tool_modules(
     mcp_registry: Any,
     tool_version: str | None = None,
     union_ledger: dict | None = None,
+    server_files: dict[str, bytes] | None = None,
 ) -> None:
     """Publish this workspace's wrappers and reconcile the computer's union.
 
@@ -192,8 +169,8 @@ async def install_tool_modules(
     """
     layout = SandboxLayout(sandbox._work_dir)
     workspace = layout.for_workspace(project.dir_name)
-    if union_ledger is None and sandbox.asset_installer.requires_tool_project:
-        union_ledger = await read_union_ledger(sandbox, layout, strict=True)
+    if union_ledger is None:
+        union_ledger = await read_union_ledger(sandbox, layout)
 
     # Trust is computed ONCE here, per server, and passed across the codegen
     # boundary as a bool -- codegen never re-derives it from the raw source
@@ -216,7 +193,9 @@ async def install_tool_modules(
         }
     server_names = sorted(tools_by_server)
 
-    uploads: list[tuple[bytes, str]] = []
+    uploads = [
+        (data, f"{layout.mcp_servers}/{name}") for name, data in (server_files or {}).items()
+    ]
 
     # The client ships with this workspace's own server entries as a floor and
     # folds in the union at import, reading the ledger the reconcile writes.
@@ -254,34 +233,42 @@ async def install_tool_modules(
     )
 
     expected_docs: dict[str, list[str]] = {}
+    selected_by_server = {}
+    read_only_hints: dict[str, list[str]] = {}
+    rendered_hints: dict[str, list[str]] = {}
+    claims = union_ledger.get("claims", {})
     for server_name, tools in tools_by_server.items():
         # Fail closed: a server present in the registry but missing from the
         # trust map (config drift mid-sync) is treated as untrusted -- a wrong
         # guess here costs sanitization, not a docstring breakout.
         untrusted = untrusted_by_name.get(server_name, True)
         selected = selected_tools(tools, untrusted=untrusted)
-        uploads.append(
-            (
-                sandbox.tool_generator.generate_tool_module(
-                    server_name, tools if untrusted else selected, untrusted=untrusted
-                ).encode("utf-8"),
-                f"{layout.tools}/{server_name}.py",
-            )
+        selected_by_server[server_name] = selected
+        read_only_hints[server_name] = sorted(t.name for t in selected if t.read_only_hint is True)
+        by_owner = owner_hints(
+            union_ledger, server_name, claims.get(server_name, ()), project.claim, read_only_hints
         )
-        names: list[str] = []
-        # Use the same winner as the wrapper when names share an identifier.
-        for tool in selected:
-            name = f"{doc_name(tool.name, untrusted)}.md"
-            names.append(name)
-            uploads.append(
-                (
-                    sandbox.tool_generator.generate_tool_documentation(
-                        tool, untrusted=untrusted
-                    ).encode("utf-8"),
-                    f"{layout.tools_docs}/{server_name}/{name}",
-                )
-            )
-        expected_docs[server_name] = names
+        rendered_hints[server_name] = sorted(shared_hints(by_owner))
+        expected_docs[server_name] = [f"{doc_name(t.name, untrusted)}.md" for t in selected]
+
+    def render() -> list[tuple[bytes, str]]:
+        batch = uploads.copy()
+        generator = sandbox.tool_generator
+        for server, selected in selected_by_server.items():
+            untrusted = untrusted_by_name.get(server, True)
+            allowed = set(rendered_hints[server])
+            tools = []
+            for tool in selected:
+                if tool.read_only_hint is True and tool.name not in allowed:
+                    tool = copy(tool)
+                    tool.read_only_hint = False
+                tools.append(tool)
+            module = generator.generate_tool_module(server, tools, untrusted=untrusted)
+            batch.append((module.encode(), f"{layout.tools}/{server}.py"))
+            for tool, name in zip(tools, expected_docs[server], strict=True):
+                doc = generator.generate_tool_documentation(tool, untrusted=untrusted)
+                batch.append((doc.encode(), f"{layout.tools_docs}/{server}/{name}"))
+        return batch
 
     # ``__init__.py`` for the union directory. Nothing imports it by that name
     # any more (the wrappers reach the client as a top-level ``mcp_client``),
@@ -301,6 +288,7 @@ async def install_tool_modules(
         "root": layout.root,
         "dirName": project.dir_name or "",
         "servers": my_entries,
+        "serverFiles": sorted(server_files) if server_files is not None else None,
         "held": held,
         "unionTools": layout.tools,
         "unionDocs": layout.tools_docs,
@@ -316,19 +304,30 @@ async def install_tool_modules(
             project.workspace_id, project.dir_name or "", server_names
         ),
         "expectedDocs": expected_docs,
+        "readOnlyHints": read_only_hints,
+        "renderedHints": rendered_hints,
         "links": [
             list(pair) for pair in overlay_link_plan(layout, workspace, server_names)
         ],
         "legacyClient": f"{layout.tools}/mcp_client.py",
     }
-    result = await sandbox.asset_installer.install_tools(sandbox, uploads, args)
-    stdout = (getattr(result, "stdout", "") or "").strip()
-    try:
-        payload = json.loads(stdout.splitlines()[-1]) if stdout else {}
-    except (json.JSONDecodeError, IndexError):
-        raise ToolOverlayError(
-            f"unparsable tool-overlay output: {stdout[:500]!r}"
-        ) from None
+    # Only retry an explicit pre-publication refusal. Keep the original
+    # workspace fence and discovery snapshot. If a second sibling races us,
+    # finish installing the tools without calls and leave guidance due.
+    for attempt in range(3):
+        result = await install_tool_batch(sandbox, render(), args)
+        stdout = (getattr(result, "stdout", "") or "").strip()
+        try:
+            payload = json.loads(stdout.splitlines()[-1]) if stdout else {}
+        except (json.JSONDecodeError, IndexError):
+            raise ToolOverlayError(
+                f"unparsable tool-overlay output: {stdout[:500]!r}"
+            ) from None
+        if result.exit_code != 0 or payload.get("status") != "hints_changed":
+            break
+        for server, names in rendered_hints.items():
+            withdrawn = payload["withdrawn"].get(server, ())
+            rendered_hints[server] = sorted(set(names) - set(withdrawn)) if attempt == 0 else []
     if result.exit_code != 0 or payload.get("status") != "ok":
         raise ToolOverlayError(
             payload.get("error") or f"Tool installation failed (exit {result.exit_code})"

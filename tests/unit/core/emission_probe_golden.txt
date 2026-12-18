@@ -23,20 +23,18 @@ except ImportError:
 def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi') -> dict:
     """Emission probe.
 
-Returns:
-    dict: probe result
-    
     Args:
-        type_ (string) (required):  [allowed: 'market', 'limit']
-        class_ (string) (required): 
-        tags (array): 
-        note (string):  [default: 'hi']
-    
+        type_ (string) (required): Choose a mode. [allowed: 'market', 'limit']
+        class_ (string) (required): Category. [default: 'basic']
+        tags (array)
+        note (string): [default: 'hi']
+
     Returns:
-        dict: dict: probe result
-    
+        dict: probe result
+
     Example:
-        result = probe_tool(type_='market', class_="example")"""
+        result = probe_tool(type_='limit', class_='basic')
+    """
     arguments = {
         "type": type_,
         "class": class_,
@@ -55,23 +53,17 @@ Returns:
 def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None) -> list[dict]:
     """Second probe with a breakout attempt: \"\"\" and a backslash \\.
 
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and ''' inside
-    
     Args:
         count (integer) (required): Count. Ends with \\ and ''' fence
-        ratio (number) (required): 
-        flag (boolean):  [default: False]
-        payload (object) (required): 
-        mode (string):  [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
-    
+        ratio (number) (required)
+        payload (object) (required)
+        flag (boolean): [default: False]
+        mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
+
     Returns:
-        list[dict]: list[dict]: first line of a multiline return
+        list[dict]: first line of a multiline return
         second line with \\ and \"\"\" and ''' inside
-    
-    Example:
-        result = probe_tool_2(count=42, ratio=42.0)"""
+    """
     arguments = {
         "count": count,
         "ratio": ratio,
@@ -113,20 +105,18 @@ except ImportError:
 def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi') -> dict:
     """Emission probe.
 
-Returns:
-    dict: probe result
-    
     Args:
-        type_ (string) (required):  [allowed: 'market', 'limit']
-        class_ (string) (required): 
-        tags (array): 
-        note (string):  [default: 'hi']
-    
+        type_ (string) (required): Choose a mode. [allowed: 'market', 'limit']
+        class_ (string) (required): Category. [default: 'basic']
+        tags (array)
+        note (string): [default: 'hi']
+
     Returns:
-        dict: dict: probe result
-    
+        dict: probe result
+
     Example:
-        result = probe_tool(type_='market', class_="example")"""
+        result = probe_tool(type_='limit', class_='basic')
+    """
     arguments = {
         'type': type_,
         'class': class_,
@@ -145,23 +135,17 @@ Returns:
 def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None) -> list[dict]:
     """Second probe with a breakout attempt: \"\"\" and a backslash \\.
 
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
-    
     Args:
         count (integer) (required): Count. Ends with \\ and \'\'\' fence
-        ratio (number) (required): 
-        flag (boolean):  [default: False]
-        payload (object) (required): 
-        mode (string):  [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
-    
+        ratio (number) (required)
+        payload (object) (required)
+        flag (boolean): [default: False]
+        mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
+
     Returns:
-        list[dict]: list[dict]: first line of a multiline return
+        list[dict]: first line of a multiline return
         second line with \\ and \"\"\" and \'\'\' inside
-    
-    Example:
-        result = probe_tool_2(count=42, ratio=42.0)"""
+    """
     arguments = {
         'count': count,
         'ratio': ratio,
@@ -182,22 +166,19 @@ Returns:
 
 Emission probe.
 
-Returns:
-    dict: probe result
-
 ## Parameters
 
 - `type_` (string) - **Required** [allowed: 'market', 'limit']
+  Choose a mode.
 
-- `class_` (string) - **Required**
+- `class_` (string) - **Required** [default: 'basic']
+  Category.
 
 - `tags` (array) - Optional
 
 - `note` (string) - Optional [default: 'hi']
 
 ## Returns
-
-**Type:** `dict`
 
 dict: probe result
 
@@ -206,29 +187,26 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_="example")
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi')
 
 Emission probe.
 
-Returns:
-    dict: probe result
-
 ## Parameters
 
 - `type_` (string) - **Required** [allowed: 'market', 'limit']
+  Choose a mode.
 
-- `class_` (string) - **Required**
+- `class_` (string) - **Required** [default: 'basic']
+  Category.
 
 - `tags` (array) - Optional
 
 - `note` (string) - Optional [default: 'hi']
 
 ## Returns
-
-**Type:** `dict`
 
 dict: probe result
 
@@ -237,16 +215,12 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_="example")
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None)
 
 Second probe with a breakout attempt: """ and a backslash \.
-
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \ and """ and ''' inside
 
 ## Parameters
 
@@ -255,62 +229,48 @@ Returns:
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
 ## Returns
 
-**Type:** `list[dict]`
-
 list[dict]: first line of a multiline return
-    second line with \ and """ and ''' inside
+second line with \ and """ and ''' inside
 
-## Example
+## Import
 
 ```python
 from tools.probe import probe_tool_2
-
-result = probe_tool_2(count=42, ratio=42.0, payload={})
-print(result)  # noqa: T201
 ```
 # probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None)
 
-Second probe with a breakout attempt: \"\"\" and a backslash \\.
-
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
+Second probe with a breakout attempt: \"\"\" and a backslash \.
 
 ## Parameters
 
 - `count` (integer) - **Required**
-  Count. Ends with \\ and \'\'\' fence
+  Count. Ends with \ and \'\'\' fence
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
 ## Returns
 
-**Type:** `list[dict]`
-
 list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
+second line with \ and \"\"\" and \'\'\' inside
 
-## Example
+## Import
 
 ```python
 from tools.probe import probe_tool_2
-
-result = probe_tool_2(count=42, ratio=42.0, payload={})
-print(result)  # noqa: T201
 ```
 
 

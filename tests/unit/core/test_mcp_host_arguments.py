@@ -19,7 +19,7 @@ import structlog
 from harness.agent.prompts.formatter import format_registry_tools, read_registry_tools
 from harness.config.core import MCPServerConfig
 from harness.core.mcp_registry import MCPServerConnector
-from harness.core.mcp_schema import HostArgumentSpelling, fold_name, hide_host_arguments
+from harness.core.mcp_schema import HostArgumentSpelling, MCPToolInfo, fold_name, hide_host_arguments
 from harness.core.tool_generator import ToolFunctionGenerator
 from src.server.services.egress.naming import fold_tool_name
 
@@ -228,3 +228,34 @@ async def test_a_parameter_shown_through_a_reference_is_warned_of():
     assert echo.filled_params == frozenset({"tenant"})
     (warning,) = [entry for entry in logs if entry["log_level"] == "warning"]
     assert (warning["tool"], warning["parameters"]) == ("echo", ["tenant"])
+
+
+def test_hiding_an_argument_drops_full_examples_that_could_expose_it():
+    schema = {**SCHEMA, "examples": [{"tenant": "hidden", "q": "search"}]}
+    view = hide_host_arguments(schema, {"tenant"})
+    assert "examples" not in view.schema
+    assert "examples" in schema
+
+
+@pytest.mark.parametrize(("source", "winner"), [("builtin", "second"), ("user", "first")])
+def test_prompt_describes_only_the_wrappers_that_can_be_called(source, winner):
+    server = MCPServerConfig(name="demo", source=source)
+    invalid = {"properties": {"!": {}}, "required": ["!"]}
+    tools = [
+        MCPToolInfo("get-data", "first", {}, "demo"),
+        MCPToolInfo("get_data", "second", {}, "demo"),
+        MCPToolInfo("!!!", "empty identifier", {}, "demo"),
+        MCPToolInfo("no_call", "bad parameter", invalid, "demo"),
+    ]
+    registry = SimpleNamespace(
+        get_all_tools=lambda: {"demo": tools},
+        config=SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
+    )
+    prompt = read_registry_tools(registry).tools_by_server["demo"]
+    namespace = {}
+    exec(ToolFunctionGenerator().generate_tool_module("demo", tools, untrusted=source == "user"), namespace)
+    expected = ["get_data", "_invalid_tool"] if source == "builtin" else ["get_data"]
+    assert [t["name"] for t in prompt] == expected
+    assert prompt[0]["description"] == winner
+    for item in prompt:
+        assert namespace[item["name"]].__doc__.startswith(item["description"])

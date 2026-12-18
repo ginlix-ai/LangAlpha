@@ -26,12 +26,12 @@ except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._bootstrap import MCPServer
 
 import json
-from typing import List
 
 import pandas as pd
 import yfinance as yf
 
 from mcp_servers._envelope import make_error, make_response
+from mcp_servers._inputs import READ_ONLY, Ticker, Tickers
 from mcp_servers._schemas import (
     BOOL,
     ERRORS,
@@ -127,9 +127,9 @@ _OUT_GET_INCOME_STATEMENT = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_income_statement(
-    ticker: str, quarterly: bool = True
+    ticker: Ticker, quarterly: bool = True
 ) -> _OUT_GET_INCOME_STATEMENT:
     """Income statement (revenue, expenses, margins, net income). Use for
     profitability and top-line trends.
@@ -179,8 +179,8 @@ _OUT_GET_BALANCE_SHEET = output_model(
 )
 
 
-@mcp.tool()
-def get_balance_sheet(ticker: str, quarterly: bool = True) -> _OUT_GET_BALANCE_SHEET:
+@mcp.tool(annotations=READ_ONLY)
+def get_balance_sheet(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_BALANCE_SHEET:
     """Balance sheet (assets, liabilities, equity). Use for leverage, liquidity,
     and capital-structure analysis.
 
@@ -229,8 +229,8 @@ _OUT_GET_CASH_FLOW = output_model(
 )
 
 
-@mcp.tool()
-def get_cash_flow(ticker: str, quarterly: bool = True) -> _OUT_GET_CASH_FLOW:
+@mcp.tool(annotations=READ_ONLY)
+def get_cash_flow(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_CASH_FLOW:
     """Cash flow statement (operating, investing, financing). Use for cash
     generation and capex analysis.
 
@@ -275,8 +275,8 @@ _OUT_GET_COMPANY_INFO = output_model(
 )
 
 
-@mcp.tool()
-def get_company_info(ticker: str) -> _OUT_GET_COMPANY_INFO:
+@mcp.tool(annotations=READ_ONLY)
+def get_company_info(ticker: Ticker) -> _OUT_GET_COMPANY_INFO:
     """Company profile and key statistics. Use for sector/industry, market cap,
     valuation ratios, and business summary.
 
@@ -330,8 +330,8 @@ _OUT_GET_EARNINGS_DATES = output_model(
 )
 
 
-@mcp.tool()
-def get_earnings_dates(ticker: str) -> _OUT_GET_EARNINGS_DATES:
+@mcp.tool(annotations=READ_ONLY)
+def get_earnings_dates(ticker: Ticker) -> _OUT_GET_EARNINGS_DATES:
     """Earnings announcement dates with EPS estimate vs. actual. Use for the
     earnings schedule and recent surprises.
 
@@ -370,8 +370,8 @@ _OUT_GET_EARNINGS_DATA = output_model(
 )
 
 
-@mcp.tool()
-def get_earnings_data(ticker: str) -> _OUT_GET_EARNINGS_DATA:
+@mcp.tool(annotations=READ_ONLY)
+def get_earnings_data(ticker: Ticker) -> _OUT_GET_EARNINGS_DATA:
     """Historical EPS estimate vs. actual per quarter. Use to review earnings
     beats/misses. Same data as get_earnings_history (analysis server).
 
@@ -425,9 +425,9 @@ _OUT_COMPARE_FINANCIALS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def compare_financials(
-    tickers: List[str],
+    tickers: Tickers,
     statement_type: str = "income",
     quarterly: bool = True,
 ) -> _OUT_COMPARE_FINANCIALS:
@@ -519,8 +519,8 @@ _OUT_COMPARE_VALUATIONS = output_model(
 )
 
 
-@mcp.tool()
-def compare_valuations(tickers: List[str]) -> _OUT_COMPARE_VALUATIONS:
+@mcp.tool(annotations=READ_ONLY)
+def compare_valuations(tickers: Tickers) -> _OUT_COMPARE_VALUATIONS:
     """Valuation multiples across several stocks for side-by-side comparison.
 
     Args:
@@ -608,9 +608,9 @@ _OUT_GET_MULTIPLE_STOCKS_EARNINGS = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_multiple_stocks_earnings(
-    tickers: List[str],
+    tickers: Tickers,
 ) -> _OUT_GET_MULTIPLE_STOCKS_EARNINGS:
     """Historical earnings (EPS estimate vs. actual) for several stocks at once.
 

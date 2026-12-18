@@ -11,6 +11,7 @@ direct market tools) against ``agent_docstring_lock.json`` — accidental
 lives in ``scripts/utils/update_agent_docstring_lock.py``.
 """
 
+import ast
 import asyncio
 import difflib
 import importlib
@@ -20,7 +21,11 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_registry import MCPServerConnector
+from harness.core.mcp_schema import parse_tool_description
 from harness.core.tool_generator import ToolFunctionGenerator
 
 # Server key → the module its bundle ships. Imported lazily in _all_tools() so a
@@ -50,7 +55,7 @@ _LONG_DOCSTRINGS = {
     "fundamentals:get_proposed_insider_sales": 1450,
 }
 
-# Section headers that terminate the codegen Returns: capture and tend to rot.
+# Extra sections that distract from the machine-readable return contract.
 _FORBIDDEN_SECTIONS = re.compile(r"^\s*(Examples?:|Note:)", re.MULTILINE)
 
 
@@ -88,24 +93,22 @@ def test_every_market_data_server_exposes_tools():
 
 @pytest.mark.parametrize(("server", "name", "description", "schema"), _TOOLS, ids=_IDS)
 def test_docstring_contract(server, name, description, schema):
-    extractor = ToolFunctionGenerator()
-
     # A Returns: label must exist — prose-only contracts are lost by codegen.
     assert re.search(r"Returns?:", description), f"{server}:{name} has no Returns: section"
 
     # The extractor must recover a real type hint and description, not defaults.
-    return_type, return_desc = extractor._extract_return_info(description)
-    assert return_type != "Any", (
+    docs = parse_tool_description(description)
+    assert docs.return_type != "Any", (
         f"{server}:{name} Returns: text does not yield a type hint — "
         "start the first line with 'dict:' or 'list[dict]:'"
     )
-    assert return_desc != "Tool execution result"
+    assert docs.returns
 
     # Tools with parameters must document them.
     if schema.get("properties"):
         assert re.search(r"Args?:", description), f"{server}:{name} has params but no Args: section"
 
-    # No Example/Note sections — they truncate the Returns capture and rot.
+    # Keep the return contract self-contained.
     assert not _FORBIDDEN_SECTIONS.search(description), (
         f"{server}:{name} contains an Example/Note section"
     )
@@ -222,3 +225,62 @@ def test_docstrings_match_tuned_lock():
 
     if problems:
         pytest.fail(_DRIFT_PREAMBLE + "\n".join(problems), pytrace=False)
+
+
+_EXAMPLE_SERVERS = {
+    **_SERVERS,
+    "x_api": "plugins.alternative_data.x_mcp_server",
+    "scrape": "plugins.alternative_data.scrape_mcp_server",
+}
+
+
+def _check_market_tool(tool):
+    """Both arms of the published envelope must survive SDK serialization."""
+    schema = tool.output_schema
+    assert schema["type"] == "object" and schema["additionalProperties"] is True
+    assert {frozenset(arm["required"]) for arm in schema["anyOf"]} == {
+        frozenset({"count", "data", "source"}),
+        frozenset({"error", "detail"}),
+    }
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate({"error": "invalid_argument", "detail": "Bad input."})
+
+
+@pytest.mark.parametrize("server", _EXAMPLE_SERVERS)
+def test_examples_match_the_calls_sent_by_the_wrapper(server):
+    """Run every documented example against a recorder, without calling providers."""
+    config = MCPServerConfig(name=server, transport="stdio", command="uv")
+    connector = MCPServerConnector(config, quiet=True)
+    listed = asyncio.run(importlib.import_module(_EXAMPLE_SERVERS[server]).mcp.list_tools())
+    if server in _SERVERS:
+        for item in listed:
+            _check_market_tool(item)
+    tools = [connector._tool_info(t) for t in listed]
+    generator = ToolFunctionGenerator()
+    namespace = {}
+    exec(generator.generate_tool_module(server, tools), namespace)
+    namespace["_call_mcp_tool"] = lambda *args: args
+
+    for tool in tools:
+        doc = generator.generate_tool_documentation(tool)
+        if server in _SERVERS:
+            returns = parse_tool_description(tool.description).returns
+            assert doc.count("## Returns") == 1 and returns in doc
+            assert namespace[tool.name].__annotations__["return"] is dict
+            assert tool.to_dict()["return_type"] == "dict"
+        if server == "x_api":
+            # The caller must supply a bearer token from the vault.
+            assert "## Import" in doc and "result =" not in doc
+            assert "result =" not in namespace[tool.name].__doc__
+            assert "bearer_token" in doc
+            continue
+        (call,) = [line for line in doc.splitlines() if line.startswith("result = ")]
+        assert call in namespace[tool.name].__doc__
+        expression = ast.parse(call).body[0].value
+        kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in expression.keywords}
+        sent_server, sent_tool, sent_args = namespace[expression.func.id](**kwargs)
+        assert (sent_server, sent_tool) == (server, tool.name)
+        assert "bearer_token" not in sent_args
+        Draft202012Validator(tool.input_schema).validate(sent_args)
+        for name in tool.input_schema.get("required", []):
+            assert sent_args[name] in tool.input_schema["properties"][name]["examples"]

@@ -24,7 +24,7 @@ from harness.core.paths import SandboxLayout, WorkspaceLayout
 from harness.core.project_context import ROOT_CLAIM, ProjectContext
 from harness.core.sandbox import mcp_client_runtime as runtime
 from harness.core.sandbox._tool_reconcile import merge_ledger
-from harness.core.sandbox.asset_installer import _build_command
+from harness.core.sandbox.asset_installer import RECONCILE
 from harness.core.sandbox.tool_overlay import (
     _relative_link_target,
     overlay_link_plan,
@@ -492,14 +492,15 @@ class _Computer:
                 project.workspace_id, project.dir_name or "", names
             ),
             "expectedDocs": {name: [] for name in names},
+            "readOnlyHints": {name: [] for name in names},
+            "renderedHints": {name: [] for name in names},
             "links": [list(pair) for pair in overlay_link_plan(self.layout, ws, names)],
             "legacyClient": f"{self.layout.tools}/mcp_client.py",
         }
-        args_path = f"{self.layout.internal}/.union_args.json"
-        with open(args_path, "w", encoding="utf-8") as fh:
-            json.dump(args, fh)
+        source = RECONCILE + "\nprint(json.dumps(reconcile(json.load(sys.stdin))))"
         out = subprocess.run(
-            _build_command(args_path), shell=True, capture_output=True, text=True
+            [sys.executable, "-I", "-c", source],
+            input=json.dumps(args), capture_output=True, text=True,
         )
         assert out.returncode == 0, out.stdout + out.stderr
         return json.loads(out.stdout.strip().splitlines()[-1])

@@ -151,18 +151,54 @@ Returns:
     `currency` major units. On error: {error: <code>, detail}.
 ```
 
-Codegen constraints behind the pattern (`src/harness/core/tool_generator.py`):
+The prompt and generated wrappers use the same section headings and return
+types from `src/harness/core/mcp_schema.py`.
 
-- The `Returns:` label is mandatory — `_extract_return_info` anchors on it; prose
-  contracts are lost from the structured slot.
+- Start `Args:` and `Returns:` on their own lines. Indent parameter names under
+  `Args:` so a parameter named `returns` stays in the argument list.
 - The first `Returns:` line starts with `dict:` (or `list[dict]:`) so the generated
   wrapper gets a real return-type hint instead of `-> Any`.
 - Ordering, timestamp format/timezone, currency semantics, and the error shape live
   *inside* the `Returns:` block — that is the text that survives extraction.
-- No `Example:`/`Note:` sections — they terminate the Returns capture and rot.
+- Keep `Returns:` last. Put usage constraints in the summary and omit separate
+  `Example:` and `Note:` sections.
 - A docstring change needs no version bump to reach warm sandboxes:
   `MCP_CLIENT_CODEGEN_VERSION` is derived (runtime source + emission-probe hash,
   under a hand-set major), and server files resync by content hash regardless.
+
+## Examples for generated calls
+
+For a tool that only reads data, use `@mcp.tool(annotations=READ_ONLY)` from
+`mcp_servers._inputs`. Give each required input a public, representative value.
+Use `symbol: Ticker` for a stock, `tickers: Tickers` for a list, or a field such
+as `indicator: Annotated[str, Field(examples=["rsi"])]`. A field example keeps
+the input required. Set a default only when the tool should use it at runtime.
+
+When inputs depend on one another, supply complete objects in
+`inputSchema.examples` if your server supports them. The generator tries those
+first. Otherwise it fills each required input from its examples, default, then
+enum values, in that order. Use values that work together, such as an option
+contract and a date range before its expiration.
+
+The wrapper and Markdown show the same call. A tool without an explicit
+`readOnlyHint: true`, a tool marked destructive, or a tool without a complete
+valid example gets only an import in Markdown. Workspaces on one computer share
+the server's wrapper and Markdown. If their cached snapshots disagree about
+a tool's read-only hint, the shared docs omit that call until the snapshots
+agree or the dissenting workspace stops using the server. Hints affect
+documentation only.
+Keep credentials, private IDs and host-filled arguments out of examples.
+If callers must supply a vault secret, leave the call out and document how
+to retrieve the secret in the argument description.
+
+Validation checks the request the wrapper sends, including optional defaults.
+The generator uses the declared JSON Schema dialect or 2020-12 when omitted.
+It skips examples for unknown dialects, schemas that require reference resolution,
+regular expressions, uniqueness checks, `unevaluatedProperties` or
+`unevaluatedItems`, and schemas over the size or depth limits. Each validation
+attempt counts the encoded rule length times the encoded input length against
+a shared budget for that tool. If the budget runs out, the docs keep the import
+and omit the call. Validation cannot confirm that a dated contract is still listed.
 
 ## Content pinning
 
@@ -173,8 +209,10 @@ signature (the market-data MCP servers above **plus** the direct tools in
 `tests/unit/mcp_servers/test_agent_contract.py::test_docstrings_match_tuned_lock`,
 which runs in the default unit suite.
 
-Any edit — rewording, adding examples, renaming or adding parameters — fails that
-test with a diff against the locked text. Rules of engagement:
+The lock covers the source wording, parameter names and required inputs. Adding
+examples to an input schema leaves those pins unchanged. The generated-call
+test checks those examples against the actual wrapper and the published schema.
+Changes to the locked text or parameters follow these rules.
 
 - **Never** rephrase or "improve" these docstrings as a side effect of other work.
   If the gate fires and you didn't mean to change a docstring, restore the locked
@@ -194,8 +232,8 @@ test with a diff against the locked text. Rules of engagement:
 
 `mcp_servers/contract/market_data.tools.json` holds the `tools/list` of the four
 market-data servers (`price_data`, `fundamentals`, `macro`, `options`): each
-server's name and every tool's name, description, input schema and output
-schema, exactly as the SDK sends them. A deployment that serves these servers
+server's name and every tool's name, description, input schema, output
+schema and annotations, exactly as the SDK sends them. A deployment that serves these servers
 over HTTP from another implementation publishes this file as its tool list, so
 skills, prompts and generated wrappers see the same surface on either path.
 That implementation still has to return the envelope and row fields described
