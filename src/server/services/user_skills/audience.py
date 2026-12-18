@@ -6,7 +6,11 @@ A skill is withheld where its owner falls short of what it needs
 (``SkillNeeds``): a shared workspace's holder goes without every skill whose
 work is the sender's own data; whoever goes without a built-in server goes
 without the skills that need it. The owner also needs every feature the
-skill declares. The turn reads the answer off its config (``withheld_skills``).
+skill declares, and one of the roles it names, if it names any, as the
+audience source it names says (``mcp_audience.source_roles``). Roles fail
+closed: a source that cannot answer withholds the skill, since an admin's
+how-to would show a member commands that refuse them. The turn reads the
+answer off its config (``withheld_skills``).
 The sandbox sync, Skills and Plugins pages and subagent settings ask the
 rule with an audience of their own.
 """
@@ -22,7 +26,7 @@ from harness.config import plugins
 from harness.config.plugins import SkillNeeds
 from src.server.database.shared_workspaces import SharedRow, is_holder
 from src.server.services.features import owner_flags
-from src.server.services.mcp_audience import declared_builtins
+from src.server.services.mcp_audience import declared_builtins, source_roles
 
 if TYPE_CHECKING:
     from src.server.services.mcp_config import BuiltinAccess
@@ -47,6 +51,12 @@ class Audience:
     flags: Mapping[str, bool] | None = None
     #: The built-ins the owner goes without.
     servers_without: frozenset[str] = frozenset()
+    #: The roles the owner holds, by the audience source word that said so.
+    #: None for an audience built without asking, which judges no role
+    #: (``workspace_skill_exclusions`` scopes servers alone). Within it, a
+    #: word with no answer, or one never asked, withholds every skill whose
+    #: roles it answers.
+    roles: Mapping[str, frozenset[str] | None] | None = None
 
     def admits(self, needs: SkillNeeds) -> bool:
         if needs.own_data and self.holder:
@@ -57,6 +67,10 @@ class Audience:
         # holds, so an unread account changes nothing for it.
         if not needs.readable:
             return False
+        if needs.roles and self.roles is not None:
+            held = self.roles.get(needs.role_source or "")
+            if held is None or held.isdisjoint(needs.roles):
+                return False
         if self.flags is None:
             return True
         return all(self.flags.get(k, False) for k in needs.features)
@@ -130,6 +144,7 @@ async def skill_audience(
     needs = shipped_skill_needs()
     taught = frozenset(s for n in needs.values() for s in n.servers or ())
     gated = any(n.features for n in needs.values())
+    words = sorted({n.role_source for n in needs.values() if n.roles and n.role_source})
 
     async def gone() -> frozenset[str]:
         if access is not None:
@@ -147,7 +162,19 @@ async def skill_audience(
             return flags
         return await owner_flags(owner_id, shared=shared, sender=sender)
 
-    servers_without, resolved = await asyncio.gather(gone(), owned())
+    async def held() -> dict[str, frozenset[str] | None]:
+        # A shared workspace's holder holds no role: its members' rights do
+        # not steer the agent there.
+        if not owner_id or is_holder(owner_id):
+            return dict.fromkeys(words, frozenset())
+        answers = await asyncio.gather(*(source_roles(word, owner_id) for word in words))
+        return dict(zip(words, answers, strict=True))
+
+    servers_without, resolved, roles_held = await asyncio.gather(gone(), owned(), held())
     return Audience(
-        needs, holder=bool(owner_id and is_holder(owner_id)), flags=resolved, servers_without=servers_without
+        needs,
+        holder=bool(owner_id and is_holder(owner_id)),
+        flags=resolved,
+        servers_without=servers_without,
+        roles=roles_held,
     )

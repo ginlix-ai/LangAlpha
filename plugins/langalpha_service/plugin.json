@@ -22,7 +22,12 @@
       "skills": {
         "onboarding": { "needs_own_data": true },
         "knowledge-base": { "needs_features": ["org_library", "drive"] },
-        "org-catalog": { "needs_features": ["org_library"] }
+        "org-catalog": { "needs_features": ["org_library"] },
+        "org-admin": {
+          "needs_features": ["org_library"],
+          "needs_roles": ["org_admin", "team_admin", "catalog_maintainer"],
+          "role_source": "org_catalog"
+        }
       }
     }
   }

@@ -11,6 +11,7 @@ rows are the database's business; here the database layer is stood in for.
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -328,21 +329,36 @@ def test_a_maintainer_who_removed_themselves_out_of_sight_is_answered_204(client
     remove.assert_awaited_once()
 
 
-def test_a_blank_note_on_an_archive_is_refused_before_anything_is_read(client, state, monkeypatch):
+def test_a_blank_note_on_a_folder_zip_is_refused_before_anything_is_read(client, state, monkeypatch):
     read = AsyncMock()
     monkeypatch.setattr(route.publish, "from_archive", read)
 
     response = client.post(
-        "/api/v1/org-catalog/publish-archive",
-        data={"note": "   "},
-        files={"archive": ("dcf.zip", b"PK", "application/zip")},
+        "/api/v1/org-catalog/publish-zip?note=%20%20",
+        content=b"PK", headers={"content-type": "application/zip"},
     )
 
     assert response.status_code == 422
     read.assert_not_awaited()
 
 
-# --- a computer reads the catalog and changes none of it ----------------------------
+def test_a_persons_publish_expects_the_last_version_it_names(client, state, monkeypatch):
+    content = SimpleNamespace(name="dcf", content_hash="h1", archive=b"PK")
+    monkeypatch.setattr(route.publish, "from_skill", AsyncMock(return_value=content))
+    publish = AsyncMock(return_value=_published())
+    monkeypatch.setattr(route.publish, "publish", publish)
+
+    client.post("/api/v1/org-catalog/publish", json={"skill_name": "dcf", "note": "n"})
+    assert publish.await_args.kwargs == {"note": "n", "draft": False, "expected": None}
+
+    client.post(
+        "/api/v1/org-catalog/publish",
+        json={"skill_name": "dcf", "note": "n", "expected_last_version": 3},
+    )
+    assert publish.await_args.kwargs["expected"] == {"last_version": 3}
+
+
+# --- a computer's change waits for the user's OK ---------------------------------------
 
 
 @pytest.fixture
@@ -360,45 +376,327 @@ def computer_client(state, db):
     return TestClient(app)
 
 
+@pytest.fixture
+def asked(monkeypatch):
+    """The hold, answered yes: what each request asked is kept, its
+    details read as the app is shown them."""
+    from src.server.dependencies.cli_approval import core
+
+    asks = []
+
+    async def gate(request, principal, build):
+        if not core.held_for_approval(principal):
+            return
+        ask = await build(None)
+        details = ask.details if isinstance(ask.details, dict) else await ask.details()
+        asks.append(replace(ask, details=details))
+        # After the OK the route checks again, as the real hold does.
+        assert (await build(None)).digest == ask.digest
+
+    monkeypatch.setattr(core, "gate", gate)
+    return asks
+
+
+async def _unpublishing():
+    from src.server.models.org_catalog import VersionChange
+
+    return VersionChange(kind="unpublish", version=2)
+
+
+def _change(**overrides):
+    from src.server.services.org_catalog.changes import Change
+
+    return Change(**{
+        "item_id": ITEM, "name": "dcf", "doing": "changing dcf", "describe": _unpublishing,
+        "expected": {"live_version": 2, "draft_version": 4}, **overrides,
+    })
+
+
+def _published():
+    from src.server.models.org_catalog import Audience, ItemSummary
+
+    item = ItemSummary(
+        item_id=ITEM, name="dcf", description="d", live_version=4, draft_version=None,
+        last_version=4, audience=Audience(org=True, teams=[]), reaches_me=True, maintainer=True,
+        may_publish=True, waiting=False, shadows_own=False, live_note="n",
+        live_published_at=_AT, updated_at=_AT,
+    )
+    return SimpleNamespace(_asdict=lambda: {"item": item, "version": 4, "created": False})
+
+
+WRITES = [
+    ("POST", f"/api/v1/org-catalog/items/{ITEM}/live", {"version": 1}, "live", "live_change", "versions", "make_live"),
+    ("POST", f"/api/v1/org-catalog/items/{ITEM}/unpublish", None, "unpublish", "unpublish_change", "versions", "unpublish"),
+    ("DELETE", f"/api/v1/org-catalog/items/{ITEM}/draft", None, "discard", "discard_change", "versions", "discard_draft"),
+    ("PUT", f"/api/v1/org-catalog/items/{ITEM}/audience", {"org": True, "team_ids": []}, "audience", "audience_change", "audience", "set_audience"),
+    ("POST", f"/api/v1/org-catalog/items/{ITEM}/requests", {"org": True, "team_ids": [], "note": "n"}, "ask", "ask_change", "requests", "ask"),
+    ("DELETE", f"/api/v1/org-catalog/items/{ITEM}/maintainers/u-2", None, "maintainer_remove", "maintainer_remove_change", "maintainers", "remove"),
+    ("DELETE", f"/api/v1/org-catalog/requests/{ITEM}", None, "dismiss", "dismiss_change", "requests", "dismiss"),
+]
+
+
 @pytest.mark.parametrize(
-    ("method", "path", "body"),
-    [
-        ("POST", "/api/v1/org-catalog/publish", {"skill_name": "dcf", "note": "n"}),
-        ("POST", f"/api/v1/org-catalog/items/{ITEM}/live", {"version": 1}),
-        ("POST", f"/api/v1/org-catalog/items/{ITEM}/unpublish", None),
-        ("PUT", f"/api/v1/org-catalog/items/{ITEM}/audience", {"org": True, "team_ids": []}),
-        ("POST", f"/api/v1/org-catalog/items/{ITEM}/maintainers", {"email": "a@example.com"}),
-        ("POST", f"/api/v1/org-catalog/items/{ITEM}/requests", {"org": True, "team_ids": [], "note": "n"}),
-        ("DELETE", f"/api/v1/org-catalog/items/{ITEM}/draft", None),
-        ("DELETE", f"/api/v1/org-catalog/items/{ITEM}/maintainers/u-2", None),
-        ("DELETE", f"/api/v1/org-catalog/requests/{ITEM}", None),
-    ],
-    ids=["publish", "live", "unpublish", "audience", "maintainer", "request", "draft",
-         "remove-maintainer", "dismiss"],
+    ("method", "path", "body", "kind", "builder", "service", "write"), WRITES,
+    ids=[w[3] for w in WRITES],
 )
-def test_a_computer_token_changes_nothing(computer_client, method, path, body):
-    resp = computer_client.request(method, path, json=body)
-    assert resp.status_code == 403
-    assert resp.json()["detail"]["type"] == "forbidden_for_token"
+def test_a_computer_token_changes_the_catalog_once_the_user_approves(
+    computer_client, asked, monkeypatch, method, path, body, kind, builder, service, write
+):
+    monkeypatch.setattr(route.changes, builder, AsyncMock(return_value=_change()))
+    done = AsyncMock()
+    monkeypatch.setattr(getattr(route, service), write, done)
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    computer_client.request(method, path, json=body)
+
+    (ask,) = asked
+    assert ask.action == "catalog_change"
+    assert ask.target == {"id": ITEM, "name": "dcf"}
+    assert ask.details == {"kind": "unpublish", "version": 2}
+    assert ask.intent["kind"] == kind
+    assert ask.intent["path"] == {
+        k: v for k, v in {
+            "item_id": ITEM if "/items/" in path else None,
+            "request_id": ITEM if "/requests/" in path and "/items/" not in path else None,
+            "user_id": "u-2" if "/maintainers/" in path else None,
+        }.items() if v
+    }
+    assert ask.intent["acts_on"] == {
+        "org": "org-a", "item": ITEM, "expected": {"live_version": 2, "draft_version": 4}, "pinned": {},
+    }
+    done.assert_awaited_once()
 
 
-def test_a_computer_token_publishes_no_archive(computer_client, monkeypatch):
-    """A well-formed upload, so only the token can refuse it, and before
-    the archive is read."""
-    from_archive, publish = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(route.publish, "from_archive", from_archive)
-    monkeypatch.setattr(route.publish, "publish", publish)
+BODIES = [
+    (f"/api/v1/org-catalog/items/{ITEM}/live", "POST", "live_change", {"version": 1}, {"version": 2}),
+    (f"/api/v1/org-catalog/items/{ITEM}/audience", "PUT", "audience_change", {"org": True}, {"org": False, "team_ids": ["t1"]}),
+    (f"/api/v1/org-catalog/items/{ITEM}/requests", "POST", "ask_change", {"org": True, "note": "a"}, {"org": True, "note": "b"}),
+    (f"/api/v1/org-catalog/items/{ITEM}/maintainers", "POST", "maintainer_add_change", {"email": "a@x.com"}, {"email": "b@x.com"}),
+]
 
-    resp = computer_client.post(
-        "/api/v1/org-catalog/publish-archive",
-        data={"note": "Adds a table"},
-        files={"archive": ("dcf.zip", b"PK", "application/zip")},
+
+@pytest.mark.parametrize(("path", "method", "builder", "one", "other"), BODIES, ids=[b[2] for b in BODIES])
+def test_a_different_body_is_a_different_ask(computer_client, asked, monkeypatch, path, method, builder, one, other):
+    monkeypatch.setattr(route.changes, builder, AsyncMock(return_value=_change(pinned={"person": "u-7"})))
+    for service, write in (("versions", "make_live"), ("audience", "set_audience"), ("requests", "ask"), ("maintainers", "change")):
+        monkeypatch.setattr(getattr(route, service), write, AsyncMock())
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    computer_client.request(method, path, json=one)
+    computer_client.request(method, path, json=other)
+
+    assert asked[0].digest != asked[1].digest
+
+
+def test_an_approved_version_change_expects_what_the_dialog_showed(computer_client, asked, monkeypatch):
+    """The dialog's item, which agrees with what the command's body states."""
+    monkeypatch.setattr(route.changes, "live_change", AsyncMock(return_value=_change()))
+    make_live = AsyncMock()
+    monkeypatch.setattr(route.versions, "make_live", make_live)
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    computer_client.post(
+        f"/api/v1/org-catalog/items/{ITEM}/live",
+        json={"version": 4, "expected": {"live_version": 2, "draft_version": 4}},
     )
 
+    assert make_live.await_args.kwargs == {"expected": {"live_version": 2, "draft_version": 4}}
+
+
+def _item_now(monkeypatch, **row):
+    """The item as the builders read it, through the real ``changes``."""
+    from src.server.services.org_catalog import changes
+
+    shown = _item_row(maintainer=True, **row)
+    monkeypatch.setattr(changes.views, "visible_item", AsyncMock(return_value=(shown, [])))
+    monkeypatch.setattr(changes.versions, "require_version", AsyncMock())
+
+
+STATED = [
+    ("POST", f"/api/v1/org-catalog/items/{ITEM}/live",
+     {"version": 4, "expected": {"live_version": 9, "draft_version": None}}, "changed", "versions", "make_live"),
+    ("PUT", f"/api/v1/org-catalog/items/{ITEM}/audience",
+     {"org": True, "expected": {"org": False, "team_ids": ["t9"]}}, "audience_changed", "audience", "set_audience"),
+    ("POST", f"/api/v1/org-catalog/items/{ITEM}/unpublish?version=9", None, "changed", "versions", "unpublish"),
+    ("DELETE", f"/api/v1/org-catalog/items/{ITEM}/draft?version=9", None, "changed", "versions", "discard_draft"),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body", "kind", "service", "write"), STATED, ids=[s[5] for s in STATED])
+def test_a_command_stating_what_the_item_no_longer_holds_is_refused_before_anyone_is_asked(
+    computer_client, asked, monkeypatch, method, path, body, kind, service, write
+):
+    _item_now(monkeypatch, live_version=2, draft_version=4, last_version=4)
+    done = AsyncMock()
+    monkeypatch.setattr(getattr(route, service), write, done)
+
+    resp = computer_client.request(method, path, json=body)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["type"] == kind
+    assert asked == []
+    done.assert_not_awaited()
+
+
+def test_making_the_live_version_live_is_refused_before_anyone_is_asked(computer_client, asked, monkeypatch):
+    _item_now(monkeypatch, live_version=2, draft_version=None, last_version=2)
+
+    resp = computer_client.post(f"/api/v1/org-catalog/items/{ITEM}/live", json={"version": 2})
+
+    assert (resp.status_code, resp.json()["detail"]["type"]) == (409, "already_live")
+    assert asked == []
+
+
+def test_an_approved_audience_expects_what_the_dialog_showed_and_what_the_command_stated(
+    computer_client, asked, monkeypatch
+):
+    _item_now(monkeypatch, audience_org=False, audience_team_ids=["t1"])
+    set_audience = AsyncMock()
+    monkeypatch.setattr(route.audience, "set_audience", set_audience)
+    monkeypatch.setattr(route.audience, "move", lambda viewer, item, org, ids: route.audience.Move(
+        (False, ["t1"]), org, list(ids), {}
+    ))
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    computer_client.put(
+        f"/api/v1/org-catalog/items/{ITEM}/audience",
+        json={"org": True, "expected": {"org": False, "team_ids": ["t1"]}},
+    )
+
+    assert set_audience.await_args.kwargs == {
+        "expected": {"audience_org": False, "audience_team_ids": ["t1"]}
+    }
+
+
+def test_a_declined_change_writes_nothing(computer_client, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.server.dependencies.cli_approval import core
+
+    async def declined(request, principal, build):
+        await build(None)
+        raise HTTPException(403, {"type": "approval_rejected", "message": "declined"})
+
+    monkeypatch.setattr(core, "gate", declined)
+    monkeypatch.setattr(route.changes, "unpublish_change", AsyncMock(return_value=_change()))
+    unpublish = AsyncMock()
+    monkeypatch.setattr(route.versions, "unpublish", unpublish)
+
+    resp = computer_client.post(f"/api/v1/org-catalog/items/{ITEM}/unpublish")
+
     assert resp.status_code == 403
-    assert resp.json()["detail"]["type"] == "forbidden_for_token"
-    from_archive.assert_not_awaited()
-    publish.assert_not_awaited()
+    assert resp.json()["detail"]["type"] == "approval_rejected"
+    unpublish.assert_not_awaited()
+
+
+def test_a_change_refused_up_front_asks_no_one(computer_client, asked, monkeypatch):
+    refused = CatalogRefusal(409, "not_live", "dcf has nothing live.")
+    monkeypatch.setattr(route.changes, "unpublish_change", AsyncMock(side_effect=refused))
+    unpublish = AsyncMock()
+    monkeypatch.setattr(route.versions, "unpublish", unpublish)
+
+    resp = computer_client.post(f"/api/v1/org-catalog/items/{ITEM}/unpublish")
+
+    assert resp.status_code == 409
+    assert asked == []
+    unpublish.assert_not_awaited()
+
+
+def test_an_approved_maintainer_is_the_person_the_dialog_named(computer_client, asked, monkeypatch):
+    change = _change(expected={}, pinned={"person": "u-7"})
+    monkeypatch.setattr(route.changes, "maintainer_add_change", AsyncMock(return_value=change))
+    maintainers = AsyncMock()
+    monkeypatch.setattr(route.maintainers, "change", maintainers)
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    computer_client.post(f"/api/v1/org-catalog/items/{ITEM}/maintainers", json={"email": "a@x.com"})
+
+    assert asked[0].intent["acts_on"] == {"org": "org-a", "item": ITEM, "expected": {}, "pinned": {"person": "u-7"}}
+    assert maintainers.await_args.kwargs == {"add_ids": ["u-7"]}
+
+
+@pytest.fixture
+def publishing(monkeypatch):
+    """Both publish routes reading the same folder, planned by the real
+    ``changes.publish_change`` over an item with v3 live."""
+    content = SimpleNamespace(name="dcf", content_hash="h1", archive=b"PK")
+    monkeypatch.setattr(route.publish, "from_archive", AsyncMock(return_value=content))
+    monkeypatch.setattr(route.publish, "from_skill", AsyncMock(return_value=content))
+    shown = _item_row(maintainer=True, live_version=3, last_version=3, draft_version=None)
+    monkeypatch.setattr(route.changes.publish, "precheck", AsyncMock(return_value=shown))
+    monkeypatch.setattr(route.changes, "_version_files", AsyncMock(return_value={}))
+    monkeypatch.setattr(route.changes.diff, "archive_files", AsyncMock(return_value={}))
+    publish = AsyncMock(return_value=_published())
+    monkeypatch.setattr(route.publish, "publish", publish)
+    return publish
+
+
+def _send_publish(client, how: str, note: str, draft: bool):
+    if how == "zip":
+        return client.post(
+            f"/api/v1/org-catalog/publish-zip?note={note}&draft={str(draft).lower()}",
+            content=b"PK\x03\x04", headers={"content-type": "application/zip"},
+        )
+    return client.post(
+        "/api/v1/org-catalog/publish", json={"skill_name": "dcf", "note": note, "draft": draft}
+    )
+
+
+@pytest.mark.parametrize("how", ["zip", "skill"])
+def test_a_folder_publishes_once_approved_and_pins_its_content_note_and_draft(
+    computer_client, asked, publishing, how
+):
+    resp = _send_publish(computer_client, how, "Adds", False)
+
+    assert resp.status_code == 200, resp.text
+    (ask,) = asked
+    # A live publish reaches the item's audience, so the OK is bound to it.
+    expected = {
+        "last_version": 3, "live_version": 3, "draft_version": None,
+        "audience_org": True, "audience_team_ids": [],
+    }
+    assert ask.intent["acts_on"] == {
+        "org": "org-a",
+        "item": ITEM,
+        "expected": expected,
+        "pinned": {"content": "h1", "note": "Adds", "draft": False},
+    }
+    assert ask.details == {
+        "kind": "publish", "new": False, "draft": False, "note": "Adds", "replaces_draft": None,
+        "audience": {"org": True, "teams": []}, "diff": [],
+    }
+    assert publishing.await_args.kwargs == {"note": "Adds", "draft": False, "expected": expected}
+
+
+@pytest.mark.parametrize("how", ["zip", "skill"])
+def test_a_draft_and_a_live_publish_of_the_same_folder_are_different_asks(
+    computer_client, asked, publishing, how
+):
+    """An OK for a draft must never publish live, nor one for one note another's."""
+    for note, draft in (("Adds", True), ("Adds", False), ("Other", True)):
+        _send_publish(computer_client, how, note, draft)
+
+    assert len({ask.digest for ask in asked}) == 3
+
+
+def test_a_person_is_not_asked(client, state, asked, monkeypatch):
+    built = AsyncMock()
+    monkeypatch.setattr(route.changes, "unpublish_change", built)
+    monkeypatch.setattr(route.versions, "unpublish", AsyncMock())
+    monkeypatch.setattr(route.views, "detail", AsyncMock(side_effect=not_found()))
+
+    client.post(f"/api/v1/org-catalog/items/{ITEM}/unpublish?version=2")
+
+    built.assert_not_awaited()
+    assert asked == []
+
+
+def test_the_folder_upload_has_one_route():
+    """A second transport for the same act is how one once forgot what the
+    OK stands for."""
+    paths = {r.path for r in route.router.routes}
+    assert "/api/v1/org-catalog/publish-archive" not in paths
+    assert "/api/v1/org-catalog/publish-zip" in paths
 
 
 def test_a_computer_token_still_reads_the_catalog(computer_client):

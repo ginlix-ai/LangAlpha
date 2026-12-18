@@ -164,6 +164,20 @@ harness.agent.parts.SandboxWheel.name: required field #1 str
 harness.agent.parts.SandboxWheel.version: required field #2 str
 harness.agent.parts.SkillBuild: dataclass frozen
 harness.agent.parts.SkillBuild.direct_tools: required field #1 tuple[Any, ...]
+harness.agent.parts.SkillDefinition: dataclass
+harness.agent.parts.SkillDefinition.command: field #7 str | None = None
+harness.agent.parts.SkillDefinition.description: required field #2 str
+harness.agent.parts.SkillDefinition.feature: field #8 str | None = None
+harness.agent.parts.SkillDefinition.hidden: field #6 bool = False
+harness.agent.parts.SkillDefinition.listed_tool_names: method def (self) -> list[str]
+harness.agent.parts.SkillDefinition.name: required field #1 str
+harness.agent.parts.SkillDefinition.origin: field #11 Literal['platform', 'user'] = 'platform'
+harness.agent.parts.SkillDefinition.requires: field #12 tuple[str, ...] = ()
+harness.agent.parts.SkillDefinition.skill_md_path: field #5 str | None = None
+harness.agent.parts.SkillDefinition.source_dir: field #10 str | None = None
+harness.agent.parts.SkillDefinition.switched_tools: field #4 tuple[str, ...] = ()
+harness.agent.parts.SkillDefinition.system_gate: field #9 Callable[[], bool] | None = None
+harness.agent.parts.SkillDefinition.tool_names: field #3 tuple[str, ...] = ()
 harness.agent.parts.ToolBuild: dataclass frozen
 harness.agent.parts.ToolBuild.computers: required field #7 ComputerReach | None
 harness.agent.parts.ToolBuild.feature_enabled: required field #1 FeatureEnabled
@@ -900,6 +914,7 @@ harness.core.sandbox: module
 harness.core.sandbox.Sandbox
 harness.core.sandbox.SandboxGoneError
 harness.core.sandbox.SandboxTransientError
+harness.core.sandbox.SkillDelivery
 harness.core.sandbox.SyncResult
 harness.core.sandbox._DaytonaRetryPolicy
 harness.core.sandbox._hash_dict

@@ -1,5 +1,5 @@
 """Publishing a version: from one of the publisher's own skills, or from an
-archive (``la catalog publish <folder>``).
+archive (``la admin catalog publish <folder>``).
 
 The skill's name is the item's. A name the catalog does not hold yet makes
 a new item, which waits for a deployer to give it an audience; the
@@ -115,15 +115,17 @@ async def _require_next(
     viewer: Viewer,
     item: Mapping[str, Any],
     content: Content,
-    expected_last_version: int | None,
+    expected: Mapping[str, Any] | None,
     *,
     conn: Any = None,
 ) -> None:
     """Refuse unless ``content`` may be the item's next version: the viewer
-    maintains the item or admins the organization, the last version is the
-    one they expect, and ``content`` differs from it. The precheck and the
-    transaction each run it on the item as they read it. An item the viewer
-    may not see is refused naming no one, since its name is still taken."""
+    maintains the item or admins the organization, it is as the caller
+    expects (``expected``, ``edit.require_unchanged``; a newer version is
+    named as such), and ``content`` differs from its last version. The
+    precheck and the transaction each run it on the item as they read it.
+    An item the viewer may not see is refused naming no one, since its name
+    is still taken."""
     if not rights.may_see(viewer, item):
         raise CatalogRefusal(
             409, "name_taken",
@@ -137,17 +139,19 @@ async def _require_next(
             "Someone else maintains this skill in your organization. Ask a maintainer to add you.",
             maintainers=[n for n in names if n],
         )
-    if expected_last_version is not None and expected_last_version != item["last_version"]:
+    last = (expected or {}).get("last_version")
+    if last is not None and last != item["last_version"]:
         raise CatalogRefusal(
             409, "changed", "A newer version was published since you looked.",
             last_version=item["last_version"],
         )
+    require_unchanged(item, expected)
     if item["last_hash"] == content.content_hash:
         raise CatalogRefusal(409, "unchanged", "This is the same as the latest version.")
 
 
 async def precheck(
-    viewer: Viewer, content: Content, expected_last_version: int | None
+    viewer: Viewer, content: Content, expected: Mapping[str, Any] | None
 ) -> dict[str, Any] | None:
     """Refuse up front what the transaction would refuse anyway, so neither
     an upload nor the user's OK is spent on it; the item of that name, if
@@ -164,7 +168,7 @@ async def precheck(
     if item is None:
         viewer.require_create()
         return None
-    await _require_next(viewer, item, content, expected_last_version)
+    await _require_next(viewer, item, content, expected)
     return item
 
 
@@ -193,15 +197,14 @@ async def publish(
     *,
     note: str,
     draft: bool,
-    expected_last_version: int | None = None,
     expected: Mapping[str, Any] | None = None,
 ) -> Published:
     """Write ``content`` as the next version of the item of its name.
     ``draft`` sets it as the draft; otherwise it goes live at once and any
-    older draft is dropped. ``expected`` is the rest of the item as the
-    caller acted on it (``edit.require_unchanged``): a rollback moves the
-    live version without a new one."""
-    await precheck(viewer, content, expected_last_version)
+    older draft is dropped. ``expected`` is the item as the caller acted on
+    it, its ``last_version`` included (``edit.require_unchanged``): a
+    rollback moves the live version without a new one."""
+    await precheck(viewer, content, expected)
     key, blob = await _store(viewer, content)
     write = db.write_item_by_name(
         viewer.org_id, content.name, viewer.user_id, create=viewer.can_create
@@ -211,8 +214,7 @@ async def publish(
         tx = edit.tx
         if tx.created:
             await tx.add_maintainer(viewer.user_id, viewer.user_id)
-        await _require_next(viewer, tx.item, content, expected_last_version, conn=tx.conn)
-        require_unchanged(tx.item, expected)
+        await _require_next(viewer, tx.item, content, expected, conn=tx.conn)
         version = await tx.add_version(
             note=note,
             publisher_id=viewer.user_id,

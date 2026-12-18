@@ -98,6 +98,80 @@ def test_a_bundle_declares_only_for_the_skills_it_carries(bundles_dir):
     assert plugins.skill_needs() == {"own": SkillNeeds(features=frozenset({"drive"}))}
 
 
+SOURCE = "org_catalog"
+
+
+def test_a_bundle_declares_the_roles_a_skill_needs_and_who_answers_them(bundles_dir):
+    _bundle(bundles_dir, "a", {
+        "admin": {"needs_roles": ["org_admin", "team_admin"], "role_source": SOURCE},
+        "plain": {"needs_features": ["drive"]},
+    })
+    needs = plugins.skill_needs()
+    assert needs["admin"] == SkillNeeds(
+        roles=frozenset({"org_admin", "team_admin"}), role_source=SOURCE
+    )
+    assert (needs["plain"].roles, needs["plain"].role_source) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("declared", "said"),
+    [
+        ({"needs_roles": [], "role_source": SOURCE}, "invalid needs_roles"),
+        ({"needs_roles": "org_admin", "role_source": SOURCE}, "invalid needs_roles"),
+        ({"needs_roles": None, "role_source": SOURCE}, "invalid needs_roles"),
+        ({"needs_roles": {"org_admin": True}, "role_source": SOURCE}, "invalid needs_roles"),
+        ({"needs_roles": ["org_admin", ""], "role_source": SOURCE}, "invalid needs_roles"),
+        ({"needs_roles": ["org_admin", 3], "role_source": SOURCE}, "invalid needs_roles"),
+        # A source with no roles for it to answer.
+        ({"role_source": SOURCE}, "invalid needs_roles"),
+        # Roles with no source, or a source that is no word.
+        ({"needs_roles": ["org_admin"]}, "role_source"),
+        ({"needs_roles": ["org_admin"], "role_source": None}, "role_source"),
+        ({"needs_roles": ["org_admin"], "role_source": ""}, "role_source"),
+        ({"needs_roles": ["org_admin"], "role_source": "Org-Catalog"}, "role_source"),
+        ({"needs_roles": ["org_admin"], "role_source": ["org_catalog"]}, "role_source"),
+    ],
+)
+def test_a_roles_declaration_that_does_not_read_withholds_the_skill_with_a_warning(
+    bundles_dir, declared, said, caplog
+):
+    _bundle(bundles_dir, "a", {"admin": declared})
+    with caplog.at_level("WARNING"):
+        needs = plugins.skill_needs()
+    assert needs == {"admin": SkillNeeds(readable=False)}
+    assert said in caplog.text
+
+
+def test_roles_beside_features_are_read_alongside_them(bundles_dir):
+    _bundle(bundles_dir, "a", {
+        "admin": {
+            "needs_features": ["org_library"], "needs_roles": ["org_admin"], "role_source": SOURCE,
+        },
+    })
+    assert plugins.skill_needs()["admin"] == SkillNeeds(
+        features=frozenset({"org_library"}), roles=frozenset({"org_admin"}), role_source=SOURCE
+    )
+
+
+@pytest.mark.parametrize(
+    "roles", [{"needs_roles": []}, {"needs_roles": ["org_admin"]}], ids=["empty", "no-source"]
+)
+def test_unreadable_roles_drop_the_features_beside_them(bundles_dir, roles):
+    _bundle(bundles_dir, "a", {"admin": {"needs_features": ["org_library"], **roles}})
+    assert plugins.skill_needs()["admin"] == SkillNeeds(readable=False)
+
+
+def test_the_shipped_role_source_is_one_a_running_part_declares():
+    """A word no part declares would withhold the skill from everyone."""
+    from src.server.services.egress.builtin_parts import audience_sources
+
+    shipped = audience.shipped_skill_needs()
+    words = {n.role_source for n in shipped.values() if n.roles}
+    assert words == {SOURCE}
+    assert words <= set(audience_sources())
+    assert shipped["org-admin"].roles == {"org_admin", "team_admin", "catalog_maintainer"}
+
+
 # --- the rule --------------------------------------------------------------------
 
 
@@ -120,6 +194,52 @@ def test_a_bundle_declares_only_for_the_skills_it_carries(bundles_dir):
 def test_one_rule_judges_every_need(needs, who, withheld):
     who = replace(who, needs={"s": needs})
     assert computer_withheld_skills(who) == ({"s"} if withheld else set())
+
+
+ADMINS = SkillNeeds(roles=frozenset({"org_admin", "team_admin"}), role_source=SOURCE)
+
+
+@pytest.mark.parametrize(
+    ("held", "admitted"),
+    [
+        # The source could not answer: an admin's how-to is withheld.
+        (None, False),
+        (frozenset(), False),
+        (frozenset({"catalog_maintainer"}), False),
+        (frozenset({"team_admin"}), True),
+        (frozenset({"catalog_maintainer", "org_admin"}), True),
+    ],
+)
+def test_a_skill_needing_roles_is_admitted_on_any_overlap_and_withheld_when_unknown(
+    held, admitted
+):
+    assert Audience({}, roles={SOURCE: held}).admits(ADMINS) is admitted
+
+
+def test_a_source_the_audience_never_asked_withholds():
+    assert Audience({}, roles={}).admits(ADMINS) is False
+    assert Audience({}, roles={"other": frozenset({"org_admin"})}).admits(ADMINS) is False
+
+
+def test_an_audience_built_without_asking_judges_no_role():
+    """``workspace_skill_exclusions`` scopes servers alone; the turn's own
+    audience judges the roles."""
+    assert Audience({}).admits(ADMINS) is True
+    assert Audience({}, servers_without=frozenset({"x"})).admits(ADMINS) is True
+
+
+@pytest.mark.parametrize("held", [None, frozenset(), frozenset({"org_admin"})])
+def test_roles_change_nothing_for_a_skill_that_needs_none(held):
+    assert Audience({}, roles={SOURCE: held}).admits(SkillNeeds()) is True
+    assert Audience({}, roles={SOURCE: held}).admits(SkillNeeds(own_data=True)) is True
+
+
+def test_a_role_does_not_admit_what_another_need_refuses():
+    held = {SOURCE: frozenset({"org_admin"})}
+    assert Audience({}, roles=held, flags=NO_KB).admits(
+        replace(ADMINS, features=frozenset({"org_library"}))
+    ) is False
+    assert Audience({}, roles=held).admits(replace(ADMINS, readable=False)) is False
 
 
 # --- whose features --------------------------------------------------------------
@@ -164,6 +284,136 @@ async def test_no_skill_needing_a_feature_reads_nothing(monkeypatch):
 @pytest.mark.asyncio
 async def test_with_no_owner_every_skill_a_feature_limits_is_left_out(needs):
     assert "pdf" in await _withheld(None)
+
+
+ROLE_NEEDS = {"pdf": SkillNeeds(features=frozenset({"org_library"})), "admin": ADMINS}
+
+
+@pytest.fixture
+def role_needs(monkeypatch):
+    monkeypatch.setattr(audience, "shipped_skill_needs", lambda: dict(ROLE_NEEDS))
+
+
+def _roles(held):
+    return patch.object(audience, "source_roles", AsyncMock(return_value=held))
+
+
+@pytest.mark.asyncio
+async def test_roles_are_read_for_the_owner_when_a_shipped_skill_asks_for_them(role_needs):
+    with _flags(BOTH), _roles(frozenset({"team_admin"})) as read:
+        who = await audience.skill_audience(USER)
+    read.assert_awaited_once_with(SOURCE, USER)
+    assert who.roles == {SOURCE: {"team_admin"}}
+    assert computer_withheld_skills(who) == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_an_owner_holding_no_role_is_not_given_a_skill_that_needs_one(role_needs):
+    with _flags(BOTH), _roles(frozenset()):
+        assert await _withheld(USER) == {"admin"}
+
+
+@pytest.mark.asyncio
+async def test_roles_that_could_not_be_read_withhold_the_skill(role_needs):
+    with _flags(BOTH), _roles(None):
+        who = await audience.skill_audience(USER)
+    assert who.roles == {SOURCE: None}
+    assert computer_withheld_skills(who) == {"admin"}
+
+
+@pytest.mark.asyncio
+async def test_each_source_is_asked_once_beside_the_other_reads(monkeypatch):
+    other = replace(ADMINS, role_source="other")
+    monkeypatch.setattr(
+        audience, "shipped_skill_needs",
+        lambda: {"a": ADMINS, "b": replace(ADMINS, roles=frozenset({"x"})), "c": other},
+    )
+    with _flags(BOTH), _roles(frozenset({"org_admin"})) as read:
+        who = await audience.skill_audience(USER)
+    assert sorted(c.args for c in read.await_args_list) == [("org_catalog", USER), ("other", USER)]
+    assert computer_withheld_skills(who) == {"b"}
+
+
+@pytest.mark.asyncio
+async def test_no_skill_asking_for_roles_asks_no_source(needs):
+    with _flags(BOTH), _roles(frozenset({"org_admin"})) as read:
+        who = await audience.skill_audience(USER)
+    read.assert_not_awaited()
+    assert who.roles == {}
+
+
+@pytest.mark.asyncio
+async def test_with_no_owner_the_roles_are_empty_and_the_skill_is_left_out(role_needs):
+    with _roles(frozenset({"org_admin"})) as read:
+        who = await audience.skill_audience(None)
+    read.assert_not_awaited()
+    assert who.roles == {SOURCE: frozenset()}
+    assert "admin" in computer_withheld_skills(who)
+
+
+@pytest.mark.asyncio
+async def test_a_shared_workspaces_holder_holds_no_role(role_needs):
+    with _flags(BOTH), _roles(frozenset({"org_admin"})) as read:
+        who = await audience.skill_audience(HOLDER)
+    read.assert_not_awaited()
+    assert who.roles == {SOURCE: frozenset()}
+    assert "admin" in computer_withheld_skills(who)
+
+
+# --- the source, as the mechanism asks it ----------------------------------------
+
+
+@pytest.fixture
+def catalog_source(monkeypatch, role_needs):
+    """The real ``org_catalog`` source behind ``source_roles``, with no Redis
+    to remember an unknown answer in."""
+    from src.server.services import mcp_audience
+    from src.server.services.org_catalog import rights
+
+    monkeypatch.setattr(mcp_audience, "_memo", lambda: None)
+    return rights
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("admin", [True, False], ids=["admin", "member"])
+async def test_a_failed_maintainer_lookup_withholds_the_admin_skill(
+    catalog_source, monkeypatch, admin, caplog
+):
+    from tests.unit.server.services.org_catalog._support import viewer
+
+    who = viewer(admin=admin, teams=(("t1", "member"),))
+    monkeypatch.setattr(catalog_source, "viewer_for", AsyncMock(return_value=who))
+    monkeypatch.setattr(
+        catalog_source.db, "maintains_any", AsyncMock(side_effect=RuntimeError("db down"))
+    )
+    with _flags(BOTH), caplog.at_level("WARNING"):
+        assert await _withheld(USER) == {"admin"}
+    # Logged by type alone: an error may quote what it read.
+    assert "RuntimeError" in caplog.text and "db down" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_source_no_running_part_declares_withholds(monkeypatch, caplog):
+    from src.server.services import mcp_audience
+
+    monkeypatch.setattr(mcp_audience, "_memo", lambda: None)
+    monkeypatch.setattr(
+        audience, "shipped_skill_needs",
+        lambda: {"admin": replace(ADMINS, role_source="no_such_source")},
+    )
+    with _flags(BOTH), caplog.at_level("WARNING"):
+        assert await _withheld(USER) == {"admin"}
+    assert "no_such_source" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_source_admits_an_admin(catalog_source, monkeypatch):
+    from tests.unit.server.services.org_catalog._support import viewer
+
+    monkeypatch.setattr(catalog_source, "viewer_for", AsyncMock(return_value=viewer(admin=True)))
+    monkeypatch.setattr(catalog_source.db, "maintains_any", AsyncMock(return_value=False))
+    with _flags(BOTH):
+        assert await _withheld(USER) == frozenset()
 
 
 SHARED = SharedRow(
@@ -310,16 +560,18 @@ def test_a_users_own_skill_of_a_withheld_builtins_name_stays():
 
 @pytest.mark.asyncio
 async def test_the_sync_keeps_a_users_own_skill_of_a_withheld_builtins_name(tmp_path):
-    from harness.core.sandbox.assets import _collect_local_skill_names
+    from harness.core.sandbox import SkillDelivery
+    from harness.core.sandbox.skill_delivery import _collect_local_skill_names
 
     builtin, own = tmp_path / "builtin", tmp_path / "own"
     for root in (builtin, own):
         (root / "pdf").mkdir(parents=True)
         (root / "pdf" / "SKILL.md").write_text("body")
     roots = [str(builtin), str(own)]
-    assert await _collect_local_skill_names(roots, disabled=frozenset({"pdf"})) == set()
+    withheld = frozenset({"pdf"})
+    assert await _collect_local_skill_names(roots, SkillDelivery(withheld=withheld)) == set()
     assert await _collect_local_skill_names(
-        roots, disabled=frozenset({"pdf"}), managed_root=str(own)
+        roots, SkillDelivery(dir=str(own), withheld=withheld)
     ) == {"pdf"}
 
 
@@ -359,7 +611,7 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
 
     with _flags(NO_KB):
         synced = await materialize.sandbox_skill_sync_params(USER)
-    assert "pdf" in synced["withheld_skills"]
+    assert "pdf" in synced["skills"].withheld
 
 
 @pytest.mark.asyncio

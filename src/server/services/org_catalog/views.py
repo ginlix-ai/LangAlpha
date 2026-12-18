@@ -19,6 +19,7 @@ from src.server.models.org_catalog import (
     Rights,
     ServiceLibraryItem,
     ServiceLibraryPage,
+    Team,
     Version,
 )
 from src.server.services.activity import Action
@@ -64,6 +65,7 @@ async def listing(viewer: Viewer) -> ItemsPage:
         items=[summary(viewer, row) for row in rows if rights.may_see(viewer, row)],
         can_publish=viewer.can_create,
         deployer=deployer(viewer),
+        teams=[Team(id=tid, name=name) for tid, name in viewer.team_names.items()],
     )
 
 

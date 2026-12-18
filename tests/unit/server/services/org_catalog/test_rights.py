@@ -8,6 +8,9 @@ on a viewer built the way a request builds one.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from src.server.services.org_catalog import rights
@@ -200,3 +203,89 @@ def test_a_plain_member_dismisses_nothing():
 def test_a_version_never_live_is_read_only_by_those_who_maintain_the_item(who, maintainer, went_live, expected):
     version = {"version": 2, "went_live_at": "2026-12-01" if went_live else None}
     assert rights.may_read_version(who, item(maintainer=maintainer), version) is expected
+
+
+# --- roles -----------------------------------------------------------------------
+
+
+def _roles_of(monkeypatch, who, maintains=False):
+    monkeypatch.setattr(rights, "viewer_for", AsyncMock(return_value=who))
+    held = AsyncMock(return_value=maintains)
+    monkeypatch.setattr(rights.db, "maintains_any", held)
+    return held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("who", "maintains", "expected"),
+    [
+        (ORG_ADMIN, False, {"org_admin"}),
+        (TEAM_ADMIN, False, {"team_admin"}),
+        (MEMBER, True, {"catalog_maintainer"}),
+        (MEMBER, False, set()),
+        (viewer(admin=True, teams=(("t1", "admin"),)), True,
+         {"org_admin", "team_admin", "catalog_maintainer"}),
+    ],
+    ids=["org-admin", "team-admin", "maintainer", "member", "all-three"],
+)
+async def test_roles_are_the_ones_the_user_holds_over_the_catalog(monkeypatch, who, maintains, expected):
+    held = _roles_of(monkeypatch, who, maintains)
+
+    result = await rights.roles("u-1")
+
+    assert result == frozenset(expected) and isinstance(result, frozenset)
+    held.assert_awaited_once_with("u-1", who.org_id)
+
+
+@pytest.mark.asyncio
+async def test_a_user_outside_the_catalog_holds_no_role(monkeypatch):
+    monkeypatch.setattr(rights, "viewer_for", AsyncMock(side_effect=CatalogRefusal(404, "not_found", "Not found")))
+    held = AsyncMock()
+    monkeypatch.setattr(rights.db, "maintains_any", held)
+
+    assert await rights.roles("u-1") == frozenset()
+    held.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError("auth down"), CatalogRefusal(503, "unavailable", "Try again")],
+    ids=["error", "refusal-not-404"],
+)
+async def test_an_account_that_cannot_be_read_raises_for_the_source_to_judge(monkeypatch, failure):
+    """The audience source's caller logs it by type and takes it as unknown."""
+    monkeypatch.setattr(rights, "viewer_for", AsyncMock(side_effect=failure))
+
+    with pytest.raises(type(failure)):
+        await rights.roles("u-1")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_maintainer_lookup_raises(monkeypatch):
+    monkeypatch.setattr(rights, "viewer_for", AsyncMock(return_value=ORG_ADMIN))
+    monkeypatch.setattr(rights.db, "maintains_any", AsyncMock(side_effect=RuntimeError("db down")))
+
+    with pytest.raises(RuntimeError):
+        await rights.roles("u-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("row", "expected"), [((True,), True), ((False,), False), (None, False)])
+async def test_maintaining_any_item_is_one_exists_read(monkeypatch, row, expected):
+    cur = MagicMock()
+    cur.execute = AsyncMock()
+    cur.fetchone = AsyncMock(return_value=row)
+    conn = MagicMock()
+    conn.cursor.return_value.__aenter__ = AsyncMock(return_value=cur)
+    conn.cursor.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    @asynccontextmanager
+    async def connection():
+        yield conn
+
+    monkeypatch.setattr(rights.db, "get_db_connection", connection)
+
+    assert await rights.db.maintains_any("u-1", "org-1") is expected
+    sql, params = cur.execute.await_args.args
+    assert "SELECT EXISTS" in sql and params == ("u-1", "org-1")

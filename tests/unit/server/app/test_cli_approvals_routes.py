@@ -712,6 +712,9 @@ def test_the_gated_deletes_are_the_ones_pinned_above():
         ("DELETE", "/api/v1/automations/{automation_id}"),
         ("DELETE", "/api/v1/computers/{computer_id}"),
         ("DELETE", "/api/v1/cli/vault/secrets/{name}"),
+        ("DELETE", "/api/v1/org-catalog/items/{item_id}/draft"),
+        ("DELETE", "/api/v1/org-catalog/items/{item_id}/maintainers/{user_id}"),
+        ("DELETE", "/api/v1/org-catalog/requests/{request_id}"),
     }
 
 

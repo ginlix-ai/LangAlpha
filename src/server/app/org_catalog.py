@@ -2,10 +2,10 @@
 
 Every route answers 404 unless the caller is an active member of an
 organization with ``org_library`` on (``services/org_catalog/rights.py``
-says who may do what). A computer's token reads the catalog and changes
-none of it, since any code on the computer holds that token: the agent
-changes it through tools the server runs for the turn's user, each asking
-the user first (``src/tools/org_catalog``).
+says who may do what). A computer's token changes it only with the user's
+OK in the app, since any code on the computer holds that token: each write
+holds such a request for the user's answer (``la admin catalog``,
+``cli_approval.catalog_change``).
 
 The platform console still lists and removes the organization's skills
 through the two ``/api/v1/org-library/service`` routes at the end, answered
@@ -16,14 +16,21 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Awaitable, Callable
-from typing import Annotated, ParamSpec, TypeVar
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Annotated, Any, ParamSpec, TypeVar
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel
 
 from src.server.database.org_catalog import CONSOLE_PAGE
-from src.server.dependencies.principal import ReadPrincipal, WorkspaceWritePrincipal, refuse_computer
+from src.server.dependencies import cli_approval
+from src.server.dependencies.principal import (
+    Principal,
+    ReadPrincipal,
+    WorkspaceDeletePrincipal,
+    WorkspaceWritePrincipal,
+)
 from src.server.models.org_catalog import (
     NOTE_MAX,
     AudienceIn,
@@ -43,6 +50,7 @@ from src.server.models.org_catalog import (
 )
 from src.server.services.org_catalog import (
     audience,
+    changes,
     diff,
     maintainers,
     publish,
@@ -51,20 +59,16 @@ from src.server.services.org_catalog import (
     versions,
     views,
 )
+from src.server.services.org_catalog.changes import Change
 from src.server.services.org_catalog.errors import CatalogRefusal
 from src.server.services.org_catalog.rights import Viewer
 from src.server.services.user_skills.limits import MAX_SKILL_ARCHIVE_BYTES
 from src.server.utils.api import ServiceCaller, handle_api_exceptions
-from src.server.utils.uploads import read_capped
+from src.server.utils.uploads import read_body
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/org-catalog", tags=["Organization catalog"])
-
-_PERSON_ONLY = (
-    "A computer cannot change the catalog. Ask the user to do it in the app, or use the "
-    "catalog tools if you have them."
-)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -78,10 +82,14 @@ def _answered(func: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
         try:
             return await func(*args, **kwargs)
         except CatalogRefusal as e:
-            detail = e.message if e.plain else {"type": e.kind, "message": e.message, **e.extra}
-            raise HTTPException(status_code=e.status, detail=detail) from None
+            raise _refusal(e) from None
 
     return run
+
+
+def _refusal(e: CatalogRefusal) -> HTTPException:
+    detail = e.message if e.plain else {"type": e.kind, "message": e.message, **e.extra}
+    return HTTPException(status_code=e.status, detail=detail)
 
 
 def _route(action: str) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:
@@ -99,15 +107,66 @@ async def _reader(principal: ReadPrincipal) -> Viewer:
     return await rights.viewer_for(principal.user_id)
 
 
-@_answered
-async def _editor(principal: WorkspaceWritePrincipal) -> Viewer:
-    """A person changing the catalog, their rights read fresh."""
-    refuse_computer(principal, _PERSON_ONLY)
-    return await rights.viewer_for(principal.user_id, recheck=True)
+class CatalogEdit:
+    """A change to the catalog by the caller, whose rights were read fresh.
+
+    A person changes it at once, expecting what their own request says. A
+    computer's token waits for the user's OK in the app and then writes as
+    its rights stand once the OK is given (``cli_approval.catalog_change``),
+    expecting what the dialog showed as well."""
+
+    def __init__(self, viewer: Viewer, principal: Principal, request: Request) -> None:
+        self.viewer = viewer
+        self.principal = principal
+        self.request = request
+
+    async def run(
+        self,
+        kind: str,
+        plan: Callable[[Viewer, Mapping[str, Any]], Awaitable[Change]],
+        write: Callable[[Viewer, Mapping[str, Any] | None, Change | None], Awaitable[T]],
+        *,
+        stated: Mapping[str, Any] | None = None,
+        body: BaseModel | None = None,
+    ) -> T:
+        """``write`` the change ``plan`` reads, given the viewer to write as,
+        what to expect of the item (None for nothing) and the approved
+        change (None when no one was asked). ``stated`` is what the request
+        says it expects of the item; ``body`` its parsed body, which the OK
+        stands for with its path and query."""
+        stated = dict(stated or {})
+        approved = await cli_approval.catalog_change(
+            self.request, self.principal, kind, lambda viewer: plan(viewer, stated),
+            viewer=self.viewer, body=body,
+        )
+        if approved is None:
+            return await write(self.viewer, stated or None, None)
+        self.viewer = approved.viewer
+        expected = {**stated, **approved.change.expected}
+        return await write(self.viewer, expected or None, approved.change)
+
+
+async def _edit(principal: Principal, request: Request) -> CatalogEdit:
+    try:
+        viewer = await rights.viewer_for(principal.user_id, recheck=True)
+    except CatalogRefusal as e:
+        raise _refusal(e) from None
+    return CatalogEdit(viewer, principal, request)
+
+
+async def _editor(principal: WorkspaceWritePrincipal, request: Request) -> CatalogEdit:
+    return await _edit(principal, request)
+
+
+async def _deleter(principal: WorkspaceDeletePrincipal, request: Request) -> CatalogEdit:
+    """For a DELETE, which a computer's token may send only to a route that
+    holds it for the user's OK, as each of these does."""
+    return await _edit(principal, request)
 
 
 CatalogViewer = Annotated[Viewer, Depends(_reader)]
-CatalogEditor = Annotated[Viewer, Depends(_editor)]
+CatalogEditor = Annotated[CatalogEdit, Depends(_editor)]
+CatalogDeleter = Annotated[CatalogEdit, Depends(_deleter)]
 
 
 # --- reads ------------------------------------------------------------------------
@@ -168,36 +227,57 @@ async def get_diff(
 
 
 # --- publishing ---------------------------------------------------------------------
+# Each write below goes through ``CatalogEdit.run``: it asks the user first
+# when a computer's token sends it, and expects what its request says.
 
 
 @router.post("/publish", response_model=PublishOut)
 @_route("publish to the catalog")
-async def publish_skill(body: PublishIn, viewer: CatalogEditor) -> PublishOut:
+async def publish_skill(body: PublishIn, edit: CatalogEditor) -> PublishOut:
     """Publish one of the caller's own skills as the next version of the
     item of its name, creating the item when the catalog has none."""
-    content = await publish.from_skill(viewer.user_id, body.skill_name, body.workspace_id)
-    published = await publish.publish(
-        viewer, content, note=body.note, draft=body.draft,
-        expected_last_version=body.expected_last_version,
-    )
-    return PublishOut(**published._asdict())
+    content = await publish.from_skill(edit.principal.user_id, body.skill_name, body.workspace_id)
+    return await _publish(edit, content, body.note, body.draft, body.expected_last_version, body)
 
 
-@router.post("/publish-archive", response_model=PublishOut)
-@_route("publish an archive to the catalog")
-async def publish_archive(
-    viewer: CatalogEditor,
-    note: Annotated[Note, Form(min_length=1, max_length=NOTE_MAX)],
-    archive: UploadFile = File(...),
-    draft: bool = Form(False),
-    expected_last_version: int | None = Form(None),
+@router.post(
+    "/publish-zip",
+    response_model=PublishOut,
+    openapi_extra={"requestBody": {"content": {"application/zip": {}}, "required": True}},
+)
+@_route("publish a skill folder to the catalog")
+async def publish_zip(
+    request: Request,
+    edit: CatalogEditor,
+    note: Annotated[Note, Query(min_length=1, max_length=NOTE_MAX)],
+    draft: bool = False,
 ) -> PublishOut:
-    """Publish a zip of a skill folder, checked as a skill upload is."""
-    content = await publish.from_archive(await read_capped(archive, MAX_SKILL_ARCHIVE_BYTES))
-    published = await publish.publish(
-        viewer, content, note=note, draft=draft, expected_last_version=expected_last_version
+    """Publish a zip of a skill folder sent as the request body, as ``la
+    admin catalog publish`` sends the folder it zipped; checked as a skill
+    upload is."""
+    content = await publish.from_archive(await read_body(request, MAX_SKILL_ARCHIVE_BYTES))
+    return await _publish(edit, content, note, draft)
+
+
+async def _publish(
+    edit: CatalogEdit,
+    content: publish.Content,
+    note: str,
+    draft: bool,
+    last_version: int | None = None,
+    body: PublishIn | None = None,
+) -> PublishOut:
+    async def write(viewer: Viewer, expected: Mapping[str, Any] | None, _: Any) -> PublishOut:
+        published = await publish.publish(viewer, content, note=note, draft=draft, expected=expected)
+        return PublishOut(**published._asdict())
+
+    return await edit.run(
+        "publish",
+        lambda viewer, stated: changes.publish_change(viewer, content, note, draft, stated),
+        write,
+        stated={"last_version": last_version} if last_version is not None else None,
+        body=body,
     )
-    return PublishOut(**published._asdict())
 
 
 # --- what is live -----------------------------------------------------------------
@@ -205,39 +285,55 @@ async def publish_archive(
 
 @router.post("/items/{item_id}/live", response_model=ItemDetail)
 @_route("make a catalog version live")
-async def make_live(item_id: UUID, body: LiveIn, viewer: CatalogEditor) -> ItemDetail:
+async def make_live(item_id: UUID, body: LiveIn, edit: CatalogEditor) -> ItemDetail:
     """Promote the draft, or roll back to an earlier version; 409 ``changed``
     when ``expected`` no longer is the item's live version and draft."""
-    expected = body.expected.model_dump() if body.expected else None
-    await versions.make_live(viewer, str(item_id), body.version, expected=expected)
-    return await views.detail(viewer, str(item_id))
+    item = str(item_id)
+    await edit.run(
+        "live",
+        lambda viewer, stated: changes.live_change(viewer, item, body.version, stated),
+        lambda viewer, expected, _: versions.make_live(viewer, item, body.version, expected=expected),
+        stated=body.expected.model_dump() if body.expected else None,
+        body=body,
+    )
+    return await views.detail(edit.viewer, item)
 
 
 @router.post("/items/{item_id}/unpublish", response_model=ItemDetail)
 @_route("unpublish a catalog item")
 async def unpublish(
     item_id: UUID,
-    viewer: CatalogEditor,
+    edit: CatalogEditor,
     version: int | None = Query(None, ge=1, description="The live version the user chose to take down."),
 ) -> ItemDetail:
     """Take the live version down; the draft and the audience stay. 409
     ``changed`` when ``version`` is no longer the live one."""
-    expected = {"live_version": version} if version is not None else None
-    await versions.unpublish(viewer, str(item_id), expected=expected)
-    return await views.detail(viewer, str(item_id))
+    item = str(item_id)
+    await edit.run(
+        "unpublish",
+        lambda viewer, stated: changes.unpublish_change(viewer, item, stated),
+        lambda viewer, expected, _: versions.unpublish(viewer, item, expected=expected),
+        stated=None if version is None else {"live_version": version},
+    )
+    return await views.detail(edit.viewer, item)
 
 
 @router.delete("/items/{item_id}/draft", response_model=ItemDetail)
 @_route("discard a catalog draft")
 async def discard_draft(
     item_id: UUID,
-    viewer: CatalogEditor,
+    edit: CatalogDeleter,
     version: int | None = Query(None, ge=1, description="The draft the user chose to discard."),
 ) -> ItemDetail:
     """Drop the draft; 409 ``changed`` when ``version`` is no longer the draft."""
-    expected = {"draft_version": version} if version is not None else None
-    await versions.discard_draft(viewer, str(item_id), expected=expected)
-    return await views.detail(viewer, str(item_id))
+    item = str(item_id)
+    await edit.run(
+        "discard",
+        lambda viewer, stated: changes.discard_change(viewer, item, stated),
+        lambda viewer, expected, _: versions.discard_draft(viewer, item, expected=expected),
+        stated=None if version is None else {"draft_version": version},
+    )
+    return await views.detail(edit.viewer, item)
 
 
 # --- audience, maintainers and requests ---------------------------------------------
@@ -245,21 +341,41 @@ async def discard_draft(
 
 @router.put("/items/{item_id}/audience", response_model=ItemDetail)
 @_route("set a catalog item's audience")
-async def set_audience(item_id: UUID, body: AudienceIn, viewer: CatalogEditor) -> ItemDetail:
+async def set_audience(item_id: UUID, body: AudienceIn, edit: CatalogEditor) -> ItemDetail:
     """409 ``audience_changed`` when ``expected`` no longer is the audience."""
-    expected = body.expected
-    await audience.set_audience(
-        viewer, str(item_id), body.org, body.team_ids,
-        expected=audience.as_expected(expected.org, expected.team_ids) if expected else None,
+    item = str(item_id)
+    stated = body.expected
+    await edit.run(
+        "audience",
+        lambda viewer, stated: changes.audience_change(viewer, item, body.org, body.team_ids, stated),
+        lambda viewer, expected, _: audience.set_audience(
+            viewer, item, body.org, body.team_ids, expected=expected
+        ),
+        stated=audience.as_expected(stated.org, stated.team_ids) if stated else None,
+        body=body,
     )
-    return await views.detail(viewer, str(item_id))
+    return await views.detail(edit.viewer, item)
 
 
 @router.post("/items/{item_id}/maintainers", response_model=ItemDetail)
 @_route("add a catalog maintainer")
-async def add_maintainer(item_id: UUID, body: MaintainerIn, viewer: CatalogEditor) -> ItemDetail:
-    await maintainers.add(viewer, str(item_id), body.email)
-    return await views.detail(viewer, str(item_id))
+async def add_maintainer(item_id: UUID, body: MaintainerIn, edit: CatalogEditor) -> ItemDetail:
+    item = str(item_id)
+
+    async def write(viewer: Viewer, _: Any, change: Change | None) -> None:
+        if change is None:
+            await maintainers.add(viewer, item, body.email)
+        else:
+            # The person the dialog named, never the address resolved again.
+            await maintainers.change(viewer, item, add_ids=[change.pinned["person"]])
+
+    await edit.run(
+        "maintainer_add",
+        lambda viewer, _: changes.maintainer_add_change(viewer, item, body.email),
+        write,
+        body=body,
+    )
+    return await views.detail(edit.viewer, item)
 
 
 @router.delete(
@@ -270,14 +386,19 @@ async def add_maintainer(item_id: UUID, body: MaintainerIn, viewer: CatalogEdito
 @_route("remove a catalog maintainer")
 async def remove_maintainer(
     item_id: UUID,
-    viewer: CatalogEditor,
+    edit: CatalogDeleter,
     user_id: str = Path(..., min_length=1, max_length=255),
 ) -> ItemDetail | Response:
     """The item after the removal; 204 when a maintainer removing themselves
     can no longer see it (nothing live, and not a deployer)."""
-    await maintainers.remove(viewer, str(item_id), user_id)
+    item = str(item_id)
+    await edit.run(
+        "maintainer_remove",
+        lambda viewer, _: changes.maintainer_remove_change(viewer, item, user_id),
+        lambda viewer, _, __: maintainers.remove(viewer, item, user_id),
+    )
     try:
-        return await views.detail(viewer, str(item_id))
+        return await views.detail(edit.viewer, item)
     except CatalogRefusal as e:
         if e.status != 404:
             raise
@@ -286,15 +407,26 @@ async def remove_maintainer(
 
 @router.post("/items/{item_id}/requests", response_model=ItemDetail)
 @_route("ask for a catalog audience")
-async def ask_audience(item_id: UUID, body: RequestIn, viewer: CatalogEditor) -> ItemDetail:
-    await requests.ask(viewer, str(item_id), body.org, body.team_ids, body.note)
-    return await views.detail(viewer, str(item_id))
+async def ask_audience(item_id: UUID, body: RequestIn, edit: CatalogEditor) -> ItemDetail:
+    item = str(item_id)
+    await edit.run(
+        "ask",
+        lambda viewer, _: changes.ask_change(viewer, item, body.org, body.team_ids, body.note),
+        lambda viewer, _, __: requests.ask(viewer, item, body.org, body.team_ids, body.note),
+        body=body,
+    )
+    return await views.detail(edit.viewer, item)
 
 
 @router.delete("/requests/{request_id}", status_code=204)
 @_route("dismiss a catalog request")
-async def dismiss_request(request_id: UUID, viewer: CatalogEditor) -> None:
-    await requests.dismiss(viewer, str(request_id))
+async def dismiss_request(request_id: UUID, edit: CatalogDeleter) -> None:
+    request = str(request_id)
+    await edit.run(
+        "dismiss",
+        lambda viewer, _: changes.dismiss_change(viewer, request),
+        lambda viewer, _, __: requests.dismiss(viewer, request),
+    )
 
 
 # --- the console ---------------------------------------------------------------------

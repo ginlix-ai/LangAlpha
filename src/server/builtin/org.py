@@ -3,7 +3,13 @@ bases."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
 from src.packs import HttpPart, Pack, ServerPart
+
+if TYPE_CHECKING:
+    from src.server.services.egress.builtin_parts import AudienceSource
 
 
 def _http() -> HttpPart:
@@ -22,4 +28,19 @@ def _http() -> HttpPart:
     )
 
 
-PACK = Pack(name="server.org", server=ServerPart(http=_http))
+#: The word a skill's ``role_source`` (or a built-in's audience) names for
+#: the roles a user holds over the catalog.
+CATALOG_ROLES = "org_catalog"
+
+
+def _audience_sources() -> Mapping[str, AudienceSource]:
+    # No catalog write bumps a workspace's MCP config version, so a built-in
+    # naming this source sees a change on a warm computer late
+    # (``AudienceSource``); a skill naming it asks on every turn.
+    from src.server.services.egress.builtin_parts import AudienceSource
+    from src.server.services.org_catalog.rights import roles
+
+    return {CATALOG_ROLES: AudienceSource(roles=roles)}
+
+
+PACK = Pack(name="server.org", server=ServerPart(http=_http, audience_sources=_audience_sources))

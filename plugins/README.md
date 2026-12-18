@@ -99,7 +99,12 @@ instead of bending `mcp.json`:
   and a shared workspace's through its organization, is not given the skill,
   and neither the turn nor the Plugins page lists it. While the owner's
   features cannot be read, the skill stays. A `needs_features` that is not
-  such a list withholds the skill from everyone. A declaration for a skill
+  such a list withholds the skill from everyone. `"needs_roles": ["<role>",
+  ...], "role_source": "<word>"` marks one only people holding at least one
+  of those roles get (an admin's how-to): the roles come from the audience
+  source a part registers under that word, the same one an MCP server's
+  audience uses. While the roles cannot be read the skill is withheld, and
+  one naming a word no part registers is withheld from everyone. A declaration for a skill
   directory the bundle does not carry is ignored. Read from a bundle only.
 - **`icon`** names the site that owns the plugin's mark, or the `https`
   address of the image itself when no site serves it as an icon. The plugin's

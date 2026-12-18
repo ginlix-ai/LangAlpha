@@ -13,7 +13,8 @@ stands and the roles the audience source gives at that moment; an answer the
 source cannot give withholds. Its name stays reserved, so routes that take
 any server name (a workspace's own switch, discovery) still know it.
 
-A skill goes with the servers it requires (``user_skills.audience``).
+A skill goes with the servers it requires (``user_skills.audience``), and
+one naming roles asks their source here too (``source_roles``).
 """
 
 from __future__ import annotations
@@ -101,6 +102,14 @@ async def _roles(word: str, user_id: str) -> frozenset[str] | None:
     if roles is None:
         await _remember_unknown(word, user_id)
     return roles
+
+
+async def source_roles(word: str, user_id: str) -> frozenset[str] | None:
+    """The roles the audience source ``word`` says ``user_id`` holds, or
+    None when it cannot say, bounded and remembered as a built-in's
+    audience asks: for a shipped skill's ``needs_roles``
+    (``user_skills.audience``)."""
+    return await _roles(word, user_id)
 
 
 async def _ask(source, word: str, user_id: str, limit: float) -> frozenset[str] | None:

@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from src.server.database import org_catalog as db
 from src.server.services.features import Member, org_member
 from src.server.services.org_catalog.errors import CatalogRefusal, not_found
 from src.server.services.policy import ORG_LIBRARY_PUBLISH
@@ -76,6 +77,28 @@ async def viewer_for(user_id: str, *, recheck: bool = False) -> Viewer:
     if member is None:
         raise not_found()
     return Viewer(user_id, member)
+
+
+async def roles(user_id: str) -> frozenset[str]:
+    """The roles a user holds over the catalog, as the ``org_catalog``
+    audience source answers them (``src.server.builtin.org``):
+    ``org_admin``, ``team_admin``, ``catalog_maintainer`` (of at least one
+    item). Empty outside the catalog. A failed read raises, and the source's
+    caller takes it as unknown, which withholds what the roles would give."""
+    try:
+        viewer = await viewer_for(user_id)
+    except CatalogRefusal as refusal:
+        if refusal.status != 404:
+            raise
+        return frozenset()
+    held = set()
+    if viewer.admin:
+        held.add("org_admin")
+    if viewer.admin_team_ids:
+        held.add("team_admin")
+    if await db.maintains_any(user_id, viewer.org_id):
+        held.add("catalog_maintainer")
+    return frozenset(held)
 
 
 # Each rule below reads an item as ``database.org_catalog`` reads one for the
