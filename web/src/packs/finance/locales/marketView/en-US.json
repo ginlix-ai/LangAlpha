@@ -245,6 +245,8 @@
     "profileWindow": "Volume profile range"
   },
   "pageHeading": "{{symbol}} market view",
+  "showChat": "Show chat",
+  "hideChat": "Hide chat",
   "companyOverview": "Company Overview",
   "quote": {
     "live": "Live",

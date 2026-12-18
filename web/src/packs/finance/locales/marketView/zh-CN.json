@@ -245,6 +245,8 @@
     "profileWindow": "成交量统计范围"
   },
   "pageHeading": "{{symbol}} 行情",
+  "showChat": "显示对话",
+  "hideChat": "隐藏对话",
   "companyOverview": "公司概览",
   "quote": {
     "live": "实时",
