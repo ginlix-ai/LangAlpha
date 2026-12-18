@@ -395,9 +395,11 @@ async def test_a_restore_waiting_on_the_pass_freezes_it(monkeypatch):
     report, where that restore already shows."""
     flag = {"up": False}
 
-    async def _report(sandbox, *, base):
+    async def _report(sandbox, *, base, shared=None):
         flag["up"] = True
-        return {"demo": _rep(tree_hash="tree-2", entry=_linked_entry(tree="tree-1"))}
+        return reconcile.skill_sync.TierReport(
+            {"demo": _rep(tree_hash="tree-2", entry=_linked_entry(tree="tree-1"))}, 0
+        )
 
     async def _flag(workspace_id):
         return flag["up"]
@@ -411,7 +413,8 @@ async def test_a_restore_waiting_on_the_pass_freezes_it(monkeypatch):
     async def _noop(*args, **kwargs):
         return []
 
-    monkeypatch.setattr(reconcile.skill_sync, "report", _report)
+    monkeypatch.setattr(reconcile.skill_sync, "scan", _report)
+    monkeypatch.setattr(reconcile.skill_sync, "skills_base", lambda sandbox: "/home/workspace/.agents/skills")
     monkeypatch.setattr(reconcile.skill_sync, "apply_actions", _noop)
     monkeypatch.setattr(reconcile, "files_restore_incomplete", _flag)
     monkeypatch.setattr(reconcile, "list_user_skills", _rows)
@@ -680,8 +683,8 @@ def catalog_pass(monkeypatch):
 
     state: dict = {"report": {}, "results": [], "links": []}
 
-    async def _report(sandbox, *, base):
-        return state["report"]
+    async def _report(sandbox, *, base, shared=None):
+        return reconcile.skill_sync.TierReport(state["report"], 0)
 
     async def _apply(sandbox, actions, *, base):
         state["actions"] = actions
@@ -694,7 +697,7 @@ def catalog_pass(monkeypatch):
         state["links"].append(sorted(own))
         return {"linked": [], "relinked": [], "pruned": [], "blocked": [], "unpinned": []}
 
-    monkeypatch.setattr(reconcile.skill_sync, "report", _report)
+    monkeypatch.setattr(reconcile.skill_sync, "scan", _report)
     monkeypatch.setattr(reconcile.skill_sync, "apply_actions", _apply)
     monkeypatch.setattr(reconcile.skill_sync, "link_shared_skills", _link)
     monkeypatch.setattr(reconcile.skill_sync, "skills_base", lambda sandbox: "/home/workspace/.agents/skills")

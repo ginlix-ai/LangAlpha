@@ -1724,6 +1724,13 @@ class TestSetComputerSpecDiskGuard:
     The guard lives on the computer because one disk holds every project on it.
     """
 
+    @pytest.fixture(autouse=True)
+    def no_kept_edits(self):
+        """No skill edit is set aside on these computers; a replacement's
+        wait for one is pinned in test_computer_manager."""
+        with patch(f"{_SPEC}.adopt_before_teardown", AsyncMock()):
+            yield
+
     def setup_method(self):
         WorkspaceManager.reset_instance()
 

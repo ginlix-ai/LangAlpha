@@ -70,6 +70,7 @@ from ..project_context import ProjectContext, current_project
 from ..tool_generator import ToolFunctionGenerator
 
 from harness.core.sandbox._shared import (
+    SkillDelivery,
     SyncResult,
     _internal_package_uploads,
     package_source_root,
@@ -78,6 +79,7 @@ from harness.core.sandbox._shared import (
 )
 from harness.core.sandbox.asset_installer import AssetInstaller
 from harness.core.sandbox import assets as _assets
+from harness.core.sandbox import skill_delivery as _skill_delivery
 from harness.core.sandbox import execution as _execution
 from harness.core.sandbox import files as _files
 from harness.core.sandbox import path_resolution as _paths
@@ -1311,22 +1313,17 @@ class Sandbox:
         return _assets._compute_user_mcp_config_hash(self)
 
     async def _compute_skills_module(
-        self,
-        skill_roots: list[str],
-        *,
-        managed_root: str | None = None,
-        disabled: frozenset[str] = frozenset(),
+        self, skill_roots: list[str], skills: SkillDelivery | None = None
     ) -> dict[str, Any]:
-        return await _assets._compute_skills_module(self, skill_roots, managed_root=managed_root, disabled=disabled)
+        return await _skill_delivery._compute_skills_module(self, skill_roots, skills or SkillDelivery())
 
     async def _compute_sandbox_manifest(
         self,
         *,
         skill_roots: list[str] | None = None,
-        managed_skill_root: str | None = None,
-        disabled_skills: frozenset[str] = frozenset(),
+        skills: SkillDelivery | None = None,
     ) -> dict[str, Any]:
-        return await _assets._compute_sandbox_manifest(self, skill_roots=skill_roots, managed_skill_root=managed_skill_root, disabled_skills=disabled_skills)
+        return await _assets._compute_sandbox_manifest(self, skill_roots=skill_roots, skills=skills)
 
     async def _read_unified_manifest(self) -> dict[str, Any] | None:
         return await _assets._read_unified_manifest(self)
@@ -1344,9 +1341,7 @@ class Sandbox:
         self,
         *,
         skill_dirs: list[str] | None = None,
-        user_skill_dir: str | None = None,
-        disabled_skills: frozenset[str] = frozenset(),
-        withheld_skills: frozenset[str] = frozenset(),
+        skills: SkillDelivery | None = None,
         reusing_sandbox: bool = False,
         force_refresh: bool = False,
         rebuild_overlay: bool = False,
@@ -1359,9 +1354,7 @@ class Sandbox:
         result = await _assets.sync_sandbox_assets(
             self,
             skill_dirs=skill_dirs,
-            user_skill_dir=user_skill_dir,
-            disabled_skills=disabled_skills,
-            withheld_skills=withheld_skills,
+            skills=skills,
             reusing_sandbox=reusing_sandbox,
             force_refresh=force_refresh,
             rebuild_overlay=rebuild_overlay,
@@ -1381,21 +1374,24 @@ class Sandbox:
     ) -> None:
         return await _assets._prune_disabled_tool_modules(self, project=project)
 
+    # -- skill_delivery --
+
     async def _download_skills_lock(self) -> dict[str, Any] | None:
-        return await _assets._download_skills_lock(self)
+        return await _skill_delivery._download_skills_lock(self)
 
     def _build_complete_skills_cache(
         self, skills_mod: dict[str, Any], merged_lock: dict[str, Any]
     ) -> None:
-        return _assets._build_complete_skills_cache(self, skills_mod, merged_lock)
+        return _skill_delivery._build_complete_skills_cache(self, skills_mod, merged_lock)
 
     async def _prune_remote_skills(
         self,
         local_skill_names: set[str],
         *,
         existing_lock: dict[str, Any] | None = None,
-    ) -> None:
-        return await _assets._prune_remote_skills(self, local_skill_names, existing_lock=existing_lock)
+        baselines: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> list[str]:
+        return await _skill_delivery._prune_remote_skills(self, local_skill_names, existing_lock=existing_lock, baselines=baselines)
 
     async def _upload_skills(
         self,
@@ -1403,10 +1399,10 @@ class Sandbox:
         *,
         manifest: dict[str, Any] | None = None,
         existing_lock: dict[str, Any] | None = None,
-        disabled: frozenset[str] = frozenset(),
-        managed_root: str | None = None,
+        skills: SkillDelivery | None = None,
+        baselines: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[dict[str, Any] | None, set[str]]:
-        return await _assets._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, disabled=disabled, managed_root=managed_root)
+        return await _skill_delivery._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, skills=skills or SkillDelivery(), baselines=baselines)
 
 
     # -- mcp_setup --

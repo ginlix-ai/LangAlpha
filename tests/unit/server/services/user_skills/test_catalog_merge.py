@@ -140,6 +140,26 @@ async def test_a_catalog_skill_is_delivered_and_specced_from_the_catalog_row(wor
 
 
 @pytest.mark.asyncio
+async def test_the_catalog_skills_are_delivered_read_only(world, monkeypatch):
+    world["catalog"] = [_catalog("dcf")]
+    world["rows"] = [_row("notes")]
+    monkeypatch.setattr(materialize, "skill_audience", AsyncMock(return_value=None))
+    monkeypatch.setattr(materialize, "computer_withheld_skills", lambda _a: frozenset())
+
+    params = await materialize.sandbox_skill_sync_params("u-1")
+
+    assert params["skills"].readonly == frozenset({"dcf"})
+
+
+def test_a_catalog_skill_moves_the_view_off_an_own_skill_of_its_content():
+    """Published from a user's own skill, it has that skill's content hash,
+    and is delivered read-only where the own one is not."""
+    own = dict(_row("dcf"), content_hash="sha256:org")
+    assert materialize._view_hash([own]) != materialize._view_hash([_catalog("dcf")])
+    assert materialize._view_hash([own]) == materialize._view_hash([dict(own)])
+
+
+@pytest.mark.asyncio
 async def test_an_own_account_row_and_a_workspace_row_of_a_catalog_name_are_in_neither_view(world):
     world["catalog"] = [_catalog("dcf")]
     own_account, own_workspace = _row("dcf"), _row("dcf", workspace_id="ws-1")

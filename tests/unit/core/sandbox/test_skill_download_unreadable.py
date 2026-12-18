@@ -39,12 +39,9 @@ def _download(tmp_path: Path, *, upload: bool) -> tuple[dict, Path]:
         "maxTotalBytes": 1 << 22,
         "upload": upload,
     }
-    script = skill_sync._SCRIPT.replace("__ARGS_ENV__", repr("ARGS")).replace(
-        "__ARGS_FILE_ENV__", repr("ARGS_FILE")
-    )
     done = subprocess.run(
-        [sys.executable, "-I", "-c", script],
-        env={"ARGS": json.dumps(args)},
+        [sys.executable, "-I", "-c", skill_sync._SCRIPT],
+        env={skill_sync._ARGS_ENV: json.dumps(args)},
         capture_output=True,
         text=True,
         check=False,

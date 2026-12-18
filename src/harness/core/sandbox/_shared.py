@@ -9,6 +9,7 @@ import secrets
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
@@ -189,6 +190,32 @@ class SyncResult:
     refreshed_modules: list[str]
     forced: bool
     layout_version: int | None = None
+
+
+@dataclass(frozen=True)
+class SkillDelivery:
+    """What an asset sync delivers of one user's own skills to the
+    computer's shared tier, beside the deployment's built-ins."""
+
+    #: Host cache view of the user's server-managed tier, delivered after the
+    #: built-ins so it can never be overridden; its skills are ledgered as
+    #: managed, the rest as the platform's.
+    dir: str | None = None
+    #: Built-ins this user disabled, which leave the computer. A user's own
+    #: skill of that name stays, as the effective registry keeps it.
+    disabled: frozenset[str] = frozenset()
+    #: Unavailable to this user even when another skill requires them.
+    withheld: frozenset[str] = frozenset()
+    #: Skills of ``dir`` delivered read-only (the organization's), so an
+    #: agent's write fails at once rather than being replaced unsaid.
+    readonly: frozenset[str] = frozenset()
+
+    @cached_property
+    def left_out(self) -> frozenset[str]:
+        """The built-ins that leave the computer: ``disabled`` as the sync
+        reads it (one an enabled skill ``requires`` stays, so the dependent's
+        mandated read finds a file), and every withheld one."""
+        return _resolve_disabled_skills(self.disabled) | self.withheld
 
 
 # Same-directory rename(2): atomic, and it fails rather than copying across a

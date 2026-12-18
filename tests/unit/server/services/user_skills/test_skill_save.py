@@ -281,7 +281,10 @@ class TestPassFillsTheWatch:
             return state.results
 
         report = {"demo": _rep(), "other": _rep()}
-        monkeypatch.setattr(R.skill_sync, "report", AsyncMock(return_value=report))
+        monkeypatch.setattr(
+            R.skill_sync, "scan", AsyncMock(return_value=R.skill_sync.TierReport(report, 0))
+        )
+        monkeypatch.setattr(R.skill_sync, "skills_base", lambda sandbox: "/w/.agents/skills")
         monkeypatch.setattr(R.skill_sync, "apply_actions", _apply)
         monkeypatch.setattr(R, "list_user_skills", _rows)
         monkeypatch.setattr(R, "files_restore_incomplete", _flag)

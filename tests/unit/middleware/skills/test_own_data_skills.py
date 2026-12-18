@@ -104,9 +104,10 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
     )
     holder = await materialize.sandbox_skill_sync_params("shared-0000")
     person = await materialize.sandbox_skill_sync_params("b7000000")
-    assert holder["disabled_skills"] == {"pdf"}
-    assert holder["withheld_skills"] == OWN_DATA
-    assert person["disabled_skills"] == frozenset({"pdf"})
+    assert holder["skills"].disabled == {"pdf"}
+    # A holder holds no catalog role, so the admin's how-to is withheld too.
+    assert holder["skills"].withheld == OWN_DATA | {"org-admin"}
+    assert person["skills"].disabled == frozenset({"pdf"})
 
 
 @pytest.mark.asyncio

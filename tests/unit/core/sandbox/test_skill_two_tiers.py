@@ -728,12 +728,12 @@ class TestScriptTransport:
         # long ones: each stays well inside macOS's 1,024-byte PATH_MAX, so
         # the fake runtime can make them on a Mac too.
         deep = "/".join(["a" * 70] * 6)
-        files = [(f"dir-{i:03}/{deep}/file.txt", f"file-{i}".encode()) for i in range(320)]
-        assert sum(len(rel) for rel, _ in files) > 128 * 1024
+        files = [(f"dir-{i:03}/{deep}/file.txt", f"file-{i}".encode(), False) for i in range(320)]
+        assert sum(len(rel) for rel, _, _ in files) > 128 * 1024
 
         staged = Path(asyncio.run(skill_sync.stage_skill_files(sandbox, files)))
 
-        for rel, content in files:
+        for rel, content, _ in files:
             assert (staged / rel).read_bytes() == content
         assert asyncio.run(skill_sync.report(sandbox)) == {}
         assert _payloads_kept_out_of_argv(sandbox.runtime.commands)
@@ -928,10 +928,10 @@ class TestScriptTransport:
 
         monkeypatch.setattr(sandbox, "_runtime_call", replay_unpack)
         with pytest.raises(TreeUploadError, match="exit 97"):
-            asyncio.run(skill_sync.stage_skill_files(sandbox, [("SKILL.md", b"new")]))
+            asyncio.run(skill_sync.stage_skill_files(sandbox, [("SKILL.md", b"new", False)]))
         assert not (tiers.user / "skills-lock.json").exists()
         monkeypatch.setattr(sandbox, "_runtime_call", call)
-        staged = asyncio.run(skill_sync.stage_skill_files(sandbox, [("SKILL.md", b"new")]))
+        staged = asyncio.run(skill_sync.stage_skill_files(sandbox, [("SKILL.md", b"new", False)]))
         assert (Path(staged) / "SKILL.md").read_bytes() == b"new"
 
 

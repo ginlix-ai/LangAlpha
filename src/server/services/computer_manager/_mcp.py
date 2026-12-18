@@ -40,6 +40,7 @@ from src.server.services.computer_manager._types import (
     WorkspaceToolView,
     builtin_without,
 )
+from src.server.services.user_skills.kept_edits import adopt_kept_edits
 from src.server.services.user_skills.reconcile import (
     SkillSaved,
     reconcile_workspace_skills,
@@ -760,6 +761,8 @@ class McpSecretsMixin:
                             project=ProjectContext(workspace_id, dir_name) if dir_name else None,
                         )
                     complete = stats is not None and not stats.link_failed
+                    if stats is not None and stats.kept_edits:
+                        self._schedule_kept_edits(sandbox, user_id)
                 except WorkspaceFolderMoving:
                     logger.info(f"[skill_sync] {source} pass for {workspace_id} waits for its folder to land")
                 except Exception as e:
@@ -775,6 +778,15 @@ class McpSecretsMixin:
 
     # Strong refs prevent task GC; never consult this set as state.
     _skill_reconcile_tasks: set[asyncio.Task] = set()
+
+    @classmethod
+    def _schedule_kept_edits(cls, sandbox: Any, user_id: str) -> None:
+        """Adopt the edits a delivery set aside on this computer, off the
+        pass's path: the adoption downloads and stores each one, and its
+        own lock keeps a second run from overlapping it."""
+        task = asyncio.create_task(adopt_kept_edits(sandbox, user_id))
+        cls._skill_reconcile_tasks.add(task)
+        task.add_done_callback(cls._skill_reconcile_tasks.discard)
 
     @classmethod
     def schedule_skill_reconcile(

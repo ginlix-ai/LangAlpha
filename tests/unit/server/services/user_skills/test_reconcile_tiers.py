@@ -439,8 +439,9 @@ class TestHomeStandIn:
             }
         }
         monkeypatch.setattr(
-            R.skill_sync, "report", AsyncMock(return_value=report)
+            R.skill_sync, "scan", AsyncMock(return_value=R.skill_sync.TierReport(report, 0))
         )
+        monkeypatch.setattr(R.skill_sync, "skills_base", lambda sandbox: "/w/.agents/skills")
         monkeypatch.setattr(R.skill_sync, "apply_actions", AsyncMock(return_value=[]))
         monkeypatch.setattr(R, "list_user_skills", _rows)
         monkeypatch.setattr(R, "create_user_skill", _create)

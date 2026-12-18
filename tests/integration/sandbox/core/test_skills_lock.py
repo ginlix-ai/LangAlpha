@@ -13,6 +13,7 @@ because integration sandbox lacks mcp_registry for tool module install.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -242,24 +243,40 @@ class TestPruneProtection:
 
         # Create stale platform skill dir
         stale_dir = f"{skills_base}/old-platform"
+        content = _make_test_skill("old-platform").encode()
         await sb.runtime.exec(f"mkdir -p {stale_dir}")
-        await sb.runtime.upload_file(
-            _make_test_skill("old-platform").encode(),
-            f"{stale_dir}/SKILL.md",
-        )
+        await sb.runtime.upload_file(content, f"{stale_dir}/SKILL.md")
 
+        # The prune re-reads the ledger file under the sandbox flock, and
+        # deletes a folder only when it matches what was delivered (the last
+        # manifest's baseline); otherwise it sets the folder aside as an edit.
         existing_lock = {
             "old-platform": _make_lock_entry(
                 "old-platform", owner="platform", description="Stale"
             ),
         }
-
-        await sb._prune_remote_skills(
-            local_skill_names=set(), existing_lock=existing_lock
+        await sb.runtime.upload_file(
+            json.dumps({"version": 1, "skills": existing_lock}).encode(),
+            f"{skills_base}/skills-lock.json",
         )
+        baselines = {
+            "old-platform": {
+                "files": {"SKILL.md": hashlib.sha256(content).hexdigest()},
+                "executable": [],
+            }
+        }
+
+        held = await sb._prune_remote_skills(
+            local_skill_names=set(), existing_lock=existing_lock, baselines=baselines
+        )
+        assert held == []
 
         # Verify stale dir was removed
         result = await sb.runtime.exec(
             f"test -d {stale_dir} && echo EXISTS || echo GONE"
         )
         assert "GONE" in result.stdout, "Stale platform skill was not pruned"
+        kept = await sb.runtime.exec(f"ls -a {skills_base} | grep -c '^\\.kept-' || true")
+        assert kept.stdout.strip() == "0", "An unedited skill was set aside as an edit"
+        lock_data = await _read_lock_from_sandbox(sb.runtime, f"{skills_base}/skills-lock.json")
+        assert "old-platform" not in (lock_data or {}).get("skills", {})
