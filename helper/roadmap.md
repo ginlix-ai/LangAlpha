@@ -116,13 +116,21 @@ that the browser launches before reporting it ready.
 
 The helper opens an outbound tunnel, serves SSH and exchanges
 diagnostics, settings and a read-only Linux inventory through [langalpha-control](contract/README.md).
-Helper 0.3.0 adds the first direct job, `inventory_v1`. Apply migration 178,
-update all gateways, then update the API workers before releasing the helper. Until a Linux helper advertises this capability,
-the API uses the existing SSH subsystem. The control channel still runs
-over SSH. It has a 64 KiB line limit and older peers ignore
-unknown message types. Keep artifacts off this channel. A future outbound
-API transport can use the same operations without requiring the backend
-to open an SSH session for each change.
+Helper 0.3.0 adds the first direct job, `inventory_v1`. Apply migration 178
+and update all gateways first. Publish and verify helper 0.3.0 in APT
+before switching the API workers and enabling the new pairing UI.
+
+Coordinate the package and API releases closely. For new pairings and
+reconnects, the 0.2.0 CLI rejects the new response and 0.3.0 requires a
+code that the older API omits. [Upgrade the package](debian/README.md)
+before pairing against the new API. Existing tunnels keep working.
+Until a Linux helper advertises inventory support, the API uses the
+existing SSH subsystem.
+
+The control channel still runs over SSH. It has a 64 KiB line limit and
+older peers ignore unknown message types. Keep artifacts off this channel.
+A future outbound API transport can use the same operations without
+requiring the backend to open an SSH session for each change.
 
 Negotiate supported operations and schema versions in both directions.
 A missing capability means the existing backend path stays in charge.
