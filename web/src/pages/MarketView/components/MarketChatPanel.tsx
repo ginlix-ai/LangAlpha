@@ -911,7 +911,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         notices={notices}
       />
 
-      <MarketDetailDialog payload={dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
     </div>
   );
 }
