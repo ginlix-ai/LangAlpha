@@ -124,7 +124,7 @@ pub async fn converse<L: Standing>(
     target: &Target,
     woke: u64,
     mut link: watch::Receiver<L>,
-    _busy: &crate::update::Busy,
+    _machine: &std::sync::Arc<crate::server::Machine>,
 ) -> Parted {
     // Watched here rather than beside the conversation, so a farewell is
     // never cut off part way through a line.
@@ -220,11 +220,15 @@ pub async fn converse<L: Standing>(
                         if id.len() <= 64 && (inventory.is_empty() || id != inventory_id) {
                             inventory_id.clone_from(&id);
                             inventory = tokio::task::JoinSet::new();
-                            let hold = _busy.hold();
+                            let machine = _machine.clone();
+                            let hold = machine.busy.hold();
                             inventory.spawn(async move {
                                 let _hold = hold;
-                                let report = crate::inventory::snapshot().await.unwrap_or_default();
-                                FromHelper::InventoryV1 { id, report }
+                                let report = crate::inventory::report().await.ok();
+                                let signature = report.as_deref().and_then(|body| {
+                                    machine.sign_inventory(&id, body).ok()
+                                });
+                                FromHelper::InventoryV1 { id, report, signature }
                             });
                         }
                         #[cfg(not(target_os = "linux"))]

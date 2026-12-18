@@ -26,6 +26,7 @@ import logging
 from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any, Optional
+from uuid import uuid4
 
 import asyncssh
 from pydantic import ValidationError
@@ -362,30 +363,37 @@ class Controls:
         # Serialize reads so a slow reconciliation cannot supersede a newer kick.
         async with session.inventory_lock:
             ask = await self._read(session, "inventory", helper_inventory.pending)
+        pending = session.inventory_request
         if (
-            isinstance(ask, str)
-            and ask != session.inventory_id
-            and self.session_of(session.tunnel_id) is session
-            and session.send({"type": KICK_INVENTORY, "id": ask})
+            not isinstance(ask, str)
+            or (pending and pending[0] == ask)
+            or self.session_of(session.tunnel_id) is not session
         ):
-            session.inventory_id = ask
+            return
+        # A database generation is predictable and shared across logins.
+        # Challenge each delivery separately so a saved signature cannot replay.
+        challenge = str(uuid4())
+        if session.send({"type": KICK_INVENTORY, "id": challenge}):
+            session.inventory_request = (ask, challenge)
 
     def inventory_received(self, session: ControlSession, message: dict) -> None:
-        ask = session.inventory_id
-        if not ask or message.get("id") != ask:
+        pending = session.inventory_request
+        if not pending or message.get("id") != pending[1]:
             return
+        ask, challenge = pending
         # If dials move back to this login, reconciliation can ask it again.
-        session.inventory_id = None
+        session.inventory_request = None
         if self.session_of(session.tunnel_id) is not session:
             return
-        report = message.get("report")
-        if report is not None:
+        body, signature = message.get("report"), message.get("signature")
+        report = {}
+        if isinstance(body, str) and isinstance(signature, str):
             try:
-                report = SystemDependencies.model_validate(report, strict=True).model_dump()
+                SystemDependencies.model_validate_json(body, strict=True)
+                report = {"id": challenge, "report": body, "signature": signature}
             except ValidationError:
                 logger.warning("Invalid inventory from tunnel %s", session.tunnel_id)
-                report = None
-        self._spawn(self._record_inventory(session, ask, report or {}))
+        self._spawn(self._record_inventory(session, ask, report))
 
     async def _record_inventory(
         self, session: ControlSession, ask: str, report: dict
@@ -491,7 +499,7 @@ class ControlSession(asyncssh.SSHServerSession):
         self._greeted = False
         self.inventory_capable = False
         self.inventory_lock = asyncio.Lock()
-        self.inventory_id: str | None = None
+        self.inventory_request: tuple[str, str] | None = None
         # Its helper's latest hello, state and farewell, each with when it
         # was heard (``_WORD``), and how many it has said: written whole, so
         # this login's word never mixes with another's.
@@ -542,7 +550,7 @@ class ControlSession(asyncssh.SSHServerSession):
         self._open = False
         if self.inventory_capable:
             self.inventory_capable = False
-            self.inventory_id = None
+            self.inventory_request = None
             # Let the same connection's forward close first on a full teardown.
             asyncio.get_running_loop().call_soon(self._withdraw_inventory)
 

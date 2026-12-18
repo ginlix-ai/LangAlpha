@@ -34,8 +34,8 @@ _RUNNING = """
     AND c.provider_config->'helper' = 'true'::jsonb
     AND lower(c.provider_config->>'os') = 'linux'
 """
-_BOUND = f"""EXISTS (SELECT 1 FROM computers c WHERE c.computer_id = %s::uuid
-                     AND c.user_id = %s AND {_RUNNING})"""
+_READER = f"c.computer_id = %s::uuid AND c.user_id = %s AND {_RUNNING}"
+_BOUND = f"EXISTS (SELECT 1 FROM computers c WHERE {_READER})"
 _CONNECTED = f"({LIVE_SQL} AND health = 'connected')"
 _CAPABLE = "(health_detail->'inventory_v1' IS NOT DISTINCT FROM 'true'::jsonb)"
 _PENDING = "inventory_generation > inventory_completed AND inventory_expires > clock_timestamp()"
@@ -112,7 +112,7 @@ async def complete(
 
 
 async def result(
-    tunnel: str, computer: str, owner: str, generation: int
+    tunnel: str, computer: str, owner: str, generation: int, *, host_key: str | None = None
 ) -> dict | None:
     """None while waiting, an empty dict for a failed probe. Expiry is a timeout."""
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -120,8 +120,10 @@ async def result(
             f"""SELECT CASE WHEN inventory_completed >= %s THEN inventory_report END AS report,
                        ({_PENDING}) AS pending,
                        ({_CONNECTED} AND NOT {_CAPABLE}) AS ssh_only
-                FROM ssh_tunnels t WHERE tunnel_id = %s::uuid AND {_BOUND}""",
-            (generation, tunnel, computer, owner),
+                FROM ssh_tunnels t WHERE tunnel_id = %s::uuid
+                  AND EXISTS (SELECT 1 FROM computers c WHERE {_READER}
+                              AND c.provider_config->>'host_key' IS NOT DISTINCT FROM %s::text)""",
+            (generation, tunnel, computer, owner, host_key),
         )
         row = await cur.fetchone()
         if not row:

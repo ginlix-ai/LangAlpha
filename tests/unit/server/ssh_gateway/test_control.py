@@ -335,7 +335,8 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
     monkeypatch.setattr(control.helper_inventory, "complete", complete)
     monkeypatch.setattr(control, "helper_api", lambda: None)
     health.keep_awake = None
-    control.helper_inventory.pending.return_value = request["id"]
+    control.helper_inventory.pending.return_value = "7"
+    monkeypatch.setattr(control, "uuid4", lambda: request["id"])
     async with _machine(machine) as (gateway, box):
         box.say(of("hello")[1])
         assert (received := await box.heard()) == [request]
@@ -343,7 +344,7 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         box.say({**answer, "id": "stale"}, answer, answer)
         await asyncio.wait_for(_until(lambda: complete.await_count > 0), 2)
         complete.assert_awaited_once_with(
-            TUNNEL, request["id"], answer["report"], is_current=ANY
+            TUNNEL, "7", {k: answer[k] for k in ("id", "report", "signature")}, is_current=ANY
         )
 
     shapes = {_shape(m) for m in FROM_GATEWAY}
@@ -1520,7 +1521,7 @@ async def test_returning_login_can_retry_a_discarded_inventory_reply(
     complete = AsyncMock()
     monkeypatch.setattr(control.helper_inventory, "complete", complete)
     answer = next(m for m in FROM_HELPER if m["type"] == "inventory_v1")
-    control.helper_inventory.pending.return_value = answer["id"]
+    control.helper_inventory.pending.return_value = "7"
     async with _gateway() as (gateway, port):
         older = await _first_login(gateway, port, machine)
         async with older.conn:
@@ -1531,12 +1532,14 @@ async def test_returning_login_can_retry_a_discarded_inventory_reply(
             newer = await _second_login(gateway, port, machine, session)
             async with newer.conn:
                 newer.say(FROM_HELPER[1])
-                assert await newer.heard() == request
-                older.say(answer, FROM_HELPER[2])
+                second = await newer.heard()
+                assert second[0]["id"] != request[0]["id"]
+                older.say({**answer, "id": request[0]["id"]}, FROM_HELPER[2])
                 await asyncio.wait_for(_until(lambda: len(session.word()) == 2), 2)
                 complete.assert_not_awaited()
-            assert await older.heard() == request
-            older.say(answer)
+            retry = await older.heard()
+            assert retry[0]["id"] not in {request[0]["id"], second[0]["id"]}
+            older.say({**answer, "id": retry[0]["id"]})
             await asyncio.wait_for(_until(lambda: complete.await_count == 1), 2)
 
 
@@ -1552,7 +1555,8 @@ async def test_failed_inventory_report_survives_one_lost_write(
     control.helper_inventory.pending.return_value = "7"
     async with _machine(machine) as (_, box):
         box.say(FROM_HELPER[1])
-        assert await box.heard() == [{"type": "inventory_v1", "id": "7"}]
-        box.say({"type": "inventory_v1", "id": "7", "report": None})
+        (request,) = await box.heard()
+        assert request["type"] == "inventory_v1" and request["id"] != "7"
+        box.say({**request, "report": None, "signature": None})
         await asyncio.wait_for(_until(lambda: complete.await_count == 2), 2)
         complete.assert_awaited_with(TUNNEL, "7", {}, is_current=ANY)

@@ -228,7 +228,7 @@ impl Gateway {
             &self.target,
             woke,
             link.subscribe(),
-            &machine.busy,
+            machine,
         );
         let parted = tokio::select! {
             _ = session_ended => None,

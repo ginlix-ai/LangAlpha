@@ -4477,18 +4477,29 @@ async def test_read_system_dependencies(client, computer, case):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["control", "old", "failed", "expired", "forbidden"])
+@pytest.mark.parametrize(
+    "mode", ["control", "old", "failed", "expired", "forbidden", "wrong-pin", "replay", "tampered"]
+)
 async def test_tunnel_inventory_route(client, computer, mode):
+    contract = Path("helper/contract")
+    pin = (contract / "inventory-host.pub").read_text().strip()
     row = {
         **computer,
         "user_id": OTHER_USER if mode == "forbidden" else USER,
         "kind": "ssh",
         "status": "running",
-        "provider_config": {"helper": True, "os": "linux", "tunnel": "test-tunnel"},
+        "provider_config": {
+            "helper": True, "os": "linux", "tunnel": "test-tunnel",
+            "host_key": _HOST_KEY if mode == "wrong-pin" else pin,
+        },
     }
-    inventory = json.loads(
-        Path("web/src/lib/__tests__/__fixtures__/inventory.json").read_text()
-    )
+    messages = (contract / "control-from-helper").read_text().splitlines()
+    answer = next(m for m in map(json.loads, messages) if m["type"] == "inventory_v1")
+    inventory = json.loads(answer["report"])
+    if mode == "replay":
+        answer["id"] = "different-delivery"
+    if mode == "tampered":
+        answer["report"] += " "
     manager = AsyncMock()
     manager.ssh_system_dependencies.return_value = json.dumps(inventory).encode()
     with (
@@ -4502,7 +4513,7 @@ async def test_tunnel_inventory_route(client, computer, mode):
             "src.server.database.helper_inventory.result",
             AsyncMock(
                 side_effect=TimeoutError if mode == "expired" else None,
-                return_value={} if mode == "failed" else inventory,
+                return_value={} if mode == "failed" else answer,
             ),
         ) as result,
     ):
@@ -4514,7 +4525,7 @@ async def test_tunnel_inventory_route(client, computer, mode):
         request.assert_not_awaited()
     else:
         request.assert_awaited_once_with("test-tunnel", COMPUTER_ID, USER)
-        if mode in {"failed", "expired"}:
+        if mode in {"failed", "expired", "wrong-pin", "replay", "tampered"}:
             assert response.status_code == (504 if mode == "expired" else 502)
         else:
             assert response.status_code == 200

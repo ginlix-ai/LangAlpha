@@ -71,19 +71,30 @@ second report within a minute (429). The body's checks are the same as in
 ## Linux system inventory
 
 On Linux a helper can advertise `"inventory_v1":true` in its control
-`hello`. The gateway then sends `inventory_v1` with a request `id`. The
-helper answers on the same channel with that type, the same ID and a
-`report` in the format below. The operation accepts no commands. A null
-report signals a failed probe.
+`hello`. The gateway sends `inventory_v1` with a fresh random UUID as
+the `id` on each delivery. The helper answers on the same channel with the
+same type and ID. The operation accepts no commands.
+
+The helper puts the exact UTF-8 inventory JSON in the `report` string.
+It signs three lines with its SSH **host key**. The lines are
+`langalpha-inventory-v1`, the ID and the lowercase hex SHA-256 of the
+report bytes, with no trailing newline. The `signature` uses standard
+base64 of the SSH signature bytes described above. A failed probe sends
+a null report and signature. [The example host key](inventory-host.pub)
+verifies the [example reply](control-from-helper).
 
 The backend checks the owner's machine policy first. Concurrent requests
 share one in-flight probe per tunnel. The gateway rechecks pending work on
-reconnect and accepts a reply only from the current login within 12 seconds.
-A different ID supersedes an expired probe. Each new check after completion
+reconnect. It matches the reply to the challenge and checks the selected
+login under the tunnel row lock before committing. A later login change
+does not revoke an accepted snapshot. Each reader verifies the signature
+against its own computer's pinned host key. A bad signature fails the
+check. A probe has 12 seconds to answer.
+A new delivery supersedes an expired probe. Each new check after completion
 starts a fresh probe. The tunnel retains the last completed result while
 the next probe runs, so a delayed reader can get that result or a newer one.
 Each reader must still own a running Linux helper computer on that tunnel.
-A change of owner or tunnel invalidates that reader alone. Without the
+A change of owner, tunnel or host key invalidates that reader alone. Without the
 advertised capability the backend uses the existing SSH subsystem. If the
 control channel closes while forwarding stays up, the gateway withdraws
 the capability. Waiting and subsequent checks then use SSH. A failed probe

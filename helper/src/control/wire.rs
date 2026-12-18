@@ -73,7 +73,8 @@ pub enum FromHelper {
     },
     InventoryV1 {
         id: String,
-        report: serde_json::Value,
+        report: Option<String>,
+        signature: Option<String>,
     },
     Diagnostics {
         id: String,

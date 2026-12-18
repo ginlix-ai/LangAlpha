@@ -261,7 +261,7 @@ async def test_a_computers_tunnel_is_read_with_whether_it_is_down(tunnel, test_d
 def inventory_computer(tunnel):
     from src.server.database.computer import create_computer
 
-    async def add(name):
+    async def add(name, **config):
         cid = str(uuid.uuid4())
         await create_computer(
             USER,
@@ -275,6 +275,7 @@ def inventory_computer(tunnel):
                 "username": "test",
                 "helper": True,
                 "os": "Linux",
+                **config,
             },
         )
         return cid
@@ -372,7 +373,7 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
         )
         async with asyncio.timeout(4):
             with pytest.raises(HTTPException) as blocked:
-                await _probe(tunnel, c, USER)
+                await _probe(tunnel, c, USER, "test-pin")
             assert blocked.value.status_code == 504
     assert await jobs.request(tunnel, c, USER) > fresh
 
@@ -429,7 +430,7 @@ async def test_inventory_falls_back_when_control_withdraws(tunnel, inventory_com
 
     from src.server.services.system_dependencies import system_dependencies
 
-    cid = await inventory_computer("Control lost")
+    cid = await inventory_computer("Control lost", host_key="test-pin")
     computer = {
         "computer_id": cid,
         "kind": "ssh",
@@ -446,3 +447,56 @@ async def test_inventory_falls_back_when_control_withdraws(tunnel, inventory_com
     result = await asyncio.wait_for(check, timeout=3)
     assert result.model_dump() == json.loads(inventory)
     manager.ssh_system_dependencies.assert_awaited_once_with(computer)
+
+
+async def test_shared_inventory_verifies_each_computers_pin(
+    tunnel, test_db_pool, inventory_computer
+):
+    import asyncio
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    import asyncssh
+    from fastapi import HTTPException
+
+    from src.server.database import helper_inventory as jobs
+    from src.server.services.system_dependencies import system_dependencies
+
+    # A real signed Linux reply, shared by two computers with different pins.
+    contract = Path("helper/contract")
+    messages = (contract / "control-from-helper").read_text().splitlines()
+    answer = next(m for m in map(json.loads, messages) if m["type"] == "inventory_v1")
+    pin = (contract / "inventory-host.pub").read_text().strip()
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
+    await health_db.record_control(tunnel, [{**HELLO, "os": "linux", "inventory_v1": True}])
+    manager = AsyncMock()
+
+    async def check(name, key):
+        cid = await inventory_computer(name, host_key=key)
+        computer = {
+            "computer_id": cid,
+            "kind": "ssh",
+            "provider_config": {"tunnel": tunnel, "host_key": key},
+        }
+        return await system_dependencies(computer, USER, manager)
+
+    async def respond():
+        async with asyncio.timeout(3), test_db_pool.connection() as conn:
+            while True:
+                cur = await conn.execute(
+                    "SELECT inventory_generation, inventory_readers FROM ssh_tunnels WHERE tunnel_id = %s",
+                    (tunnel,),
+                )
+                row = await cur.fetchone()
+                if len(row["inventory_readers"] or {}) == 2:
+                    break
+                await asyncio.sleep(0.01)
+        await jobs.complete(tunnel, str(row["inventory_generation"]), answer, is_current=lambda: True)
+
+    accepted, refused, sent = await asyncio.gather(
+        check("Pinned", pin), check("Other host", other), respond(), return_exceptions=True
+    )
+    assert sent is None
+    assert accepted.model_dump() == json.loads(answer["report"])
+    assert isinstance(refused, HTTPException) and refused.status_code == 502
+    manager.ssh_system_dependencies.assert_not_awaited()
