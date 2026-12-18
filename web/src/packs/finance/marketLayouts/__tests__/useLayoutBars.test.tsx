@@ -212,6 +212,13 @@ it.each([{ revision: 2 }, { priceTreatment: 'raw' }])('replaces the entire serie
     await act(async () => { await result.current.loadOlder(); });
     await waitFor(() => expect(result.current.olderFailed).toBe(true));
     expect(closes()).toEqual([4, 5, 6]);
+    const adjusted = { ...rebuilt, priceTreatment: 'incompatible' };
+    fetch.mockResolvedValueOnce({ data: [bar(6, 50), bar(7, 60)], meta: adjusted })
+      .mockResolvedValueOnce({ data: [bar(5, 40)], meta: adjusted });
+    await act(async () => { await result.current.loadOlder(); });
+    await waitFor(() => expect(closes()).toEqual([50, 60]));
+    await act(async () => { await result.current.loadOlder(); });
+    await waitFor(() => expect(closes()).toEqual([40, 50, 60]));
   } finally {
     unmount();
     client.clear();
