@@ -43,7 +43,7 @@ grep -F "Stop each user's packaged helper" /tmp/removal
 test "$id" = "$(cat /var/lib/langalpha-helper/installation)"
 kill -TERM "$pid"
 wait "$pid" || :
-# Simulate a service that already passed ExecCondition when removal began.
+# Simulate a service starting while the installation file is withdrawn.
 /var/lib/dpkg/info/langalpha-helper.prerm remove
 if timeout 3 langalpha-helper run --dir /tmp/unpaired; then
     exit 1
@@ -56,12 +56,19 @@ apt-get purge -yqq langalpha-helper
 test ! -e /var/lib/langalpha-helper/installation
 apt-get install -yqq /tmp/helper.deb
 test "$id" != "$(cat /var/lib/langalpha-helper/installation)"
-# A launch delayed past reinstall must reject the previous deployment's ID.
-if timeout 3 langalpha-helper run --dir /tmp/stale > /tmp/stale.log 2>&1; then
-    exit 1
-else
-    test "$?" = 1
-fi
-grep -F 'different package installation' /tmp/stale.log
-test ! -e /tmp/stale
+# An enabled unit left behind after removal must neither start a new
+# pairing nor trigger Restart=always, even on systemd 249.
+unit=/usr/lib/systemd/user/langalpha-helper@.service
+grep -Fx 'SuccessExitStatus=78' "$unit"
+grep -Fx 'RestartPreventExitStatus=78' "$unit"
+for reason in stale missing; do
+    if [[ $reason = missing ]]; then rm "$LANGALPHA_PACKAGE_ID"; fi
+    if timeout 3 langalpha-helper run --dir /tmp/stale > /tmp/stale.log 2>&1; then
+        exit 1
+    else
+        test "$?" = 78
+    fi
+    grep -F 'different package installation' /tmp/stale.log
+    test ! -e /tmp/stale
+done
 CONTAINER
