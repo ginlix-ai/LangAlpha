@@ -24,12 +24,21 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import time
 from dataclasses import dataclass
 
 from . import care, daemon, host, install, pacing, proxy_wire, screen, tabs, video
-from .protocol import PATH_PREFIX, TOKEN_FILE, VIDEO_SUFFIX, state_file, write_state
+from .protocol import (
+    PATH_PREFIX,
+    TOKEN_FILE,
+    VIDEO_SUFFIX,
+    locked,
+    state_file,
+    write_state,
+)
 
 _LOG = "bridge.log"
+_SERVING = "bridge-serving.lock"
 # What the running bridge serves video for: its token's digest. A bridge runs
 # as long as its browser, so it can be older than the files beside it (a paused
 # computer resumes with its processes), and one from before the video records
@@ -60,7 +69,25 @@ _STREAM_SETTINGS = frozenset({b"pacing", b"maxFps"})
 
 def ensure(wait_s: float = 0.0) -> bool:
     """Whether the bridge is up, starting it when it is not."""
-    return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s)
+    return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s, "--per-screen-auth")
+
+
+def start_after_legacy() -> None:
+    daemon.detach("serve", "--per-screen-auth", "--wait-for-port", log=_LOG)
+
+
+def screen_ready(wait_s: float = 2.0) -> bool:
+    """Under admission, wait for the bridge that will reap a new Xvfb.
+    Its token can outlive a failed start. Only the running loop holds the
+    lock, and admission serializes callers checking it."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        with locked(_SERVING, wait=False) as taken:
+            if not taken:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def serves_video(token: str) -> bool:
@@ -147,9 +174,15 @@ def read_upgrade(head: bytes, token: str) -> tuple[Upgrade | None, bytes]:
     return Upgrade(video, query, parts[2], kept, key), b""
 
 
-def serve() -> int:
+def serve(*, replacing: bool = False) -> int:
     h = host.current()
+    deadline = time.monotonic() + 1 if replacing else 0
     listener = daemon.bind(h.bridge_address, h.bridge_port, 64)
+    # The old bridge can disappear from /proc before its last thread
+    # releases the port. Ordinary racing starts still give way at once.
+    while listener is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+        listener = daemon.bind(h.bridge_address, h.bridge_port, 64)
     if listener is None:
         # One is already up, whose token this must not overwrite.
         return 0
@@ -196,7 +229,11 @@ def serve() -> int:
     async def tick(up: bool) -> None:
         care.tend(up)
 
-    asyncio.run(daemon.serve_while_stream(listener, handle, _HEAD_LIMIT, tick))
+    asyncio.run(
+        daemon.serve_while_stream(
+            listener, handle, _HEAD_LIMIT, tick, serving_lock=_SERVING
+        )
+    )
     # The stream has gone with the browser, and the screen it drew on goes too:
     # the next browser's launch starts one again (``screen``). Under the gate's
     # lock, where no command is choosing a launch on it, and not while one

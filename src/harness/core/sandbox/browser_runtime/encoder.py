@@ -94,7 +94,7 @@ class Encoder:
         # The screen takes only clients holding its cookie (``screen``). Set
         # here, on the loop's thread, since a thread writing the environment
         # races every other reading it.
-        os.environ["XAUTHORITY"] = screen.auth_file()
+        os.environ["XAUTHORITY"] = screen.auth_file(self._display)
         self._thread.start()
 
     def stop(self) -> None:
@@ -136,6 +136,12 @@ class Encoder:
         except (AttributeError, OSError):
             pass
         region = self._region
+        # x11grab opens its own persistent connection by display number.
+        # Require the same Xvfb to own that address across the open, even
+        # without DAMAGE. No buffered frame may reach the viewer first.
+        owner = screen.capture_owner(self._display)
+        if owner is None:
+            raise xdamage.Gone
         source = av.open(
             f"{self._display}+{region.x},{region.y}",
             format="x11grab",
@@ -143,10 +149,17 @@ class Encoder:
                 "video_size": f"{region.width}x{region.height}",
                 "framerate": str(self._fps),
                 "draw_mouse": "0",
+                # x11grab knows the format. Keep the probe short and discard
+                # its frames. They predate the damage watch, so the first
+                # repaint could otherwise stay hidden until another draw.
+                "probesize": "32",
+                "fflags": "nobuffer",
             },
         )
         damage: xdamage.Damage | None = None
         try:
+            if screen.capture_owner(self._display) != owner:
+                raise xdamage.Gone
             encoder = av.CodecContext.create("libx264", "w")
             encoder.width, encoder.height = region.width, region.height
             encoder.pix_fmt = "yuv420p"

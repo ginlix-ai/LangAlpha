@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import io
 import json
-import os
-import stat
 import struct
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -276,10 +274,22 @@ def test_the_pointer_sends_xtest_fake_input_holding_the_modifiers(state):
     server.close()
 
 
-def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state):
-    screen._write_cookie()
-    record = (state / "xauth").read_bytes()
-    assert screen.cookie() == record[-16:]
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state, monkeypatch, platform):
+    monkeypatch.setattr(screen, "sys", SimpleNamespace(platform=platform))
+    if platform == "linux":
+        # Linux reads the connected server's authority, including for a retired screen.
+        protocol.write_record(screen._RECORD, screen.Screen(":8", 988, 320, 240, retired="987"))
+        auth = {987: screen._SERVER_AUTH + "a" * 24, 988: screen._SERVER_AUTH + "b" * 24}
+        monkeypatch.setattr(screen, "_peer_pid", lambda sock: sock.pid)
+        monkeypatch.setattr(screen, "_server_auth", auth.get)
+        screen._write_auth(state / auth[987], screen._entry(b"", b"a" * 16))
+        screen._write_auth(state / auth[988], screen._entry(b"", b"b" * 16))
+    else:
+        screen._publish(7, b"a" * 16, "")
+        screen._publish(8, b"b" * 16, "987")
+    assert screen.cookie(":7", Mock(pid=987)) == b"a" * 16
+    assert screen.cookie(":8", Mock(pid=988)) == b"b" * 16
 
 
 # -- the codec a decoder is configured with ---------------------------------------
@@ -425,6 +435,20 @@ def test_a_unit_goes_out_as_its_source_made_it():
     hub._unit(True, key)
     hub._unit(False, delta)
     assert [_message(data) for data in viewer.writer.written] == [(BINARY, key), (BINARY, delta)]
+
+
+def test_capture_drops_even_the_probe_frame_if_the_display_changes_during_open(monkeypatch):
+    av = Mock()
+    monkeypatch.setitem(sys.modules, "av", av)
+    monkeypatch.setitem(sys.modules, "av.video.frame", SimpleNamespace(PictureType=object()))
+    monkeypatch.setattr(encoder.os, "setpriority", Mock(), raising=False)
+    monkeypatch.setattr(screen, "capture_owner", Mock(side_effect=[123, 456]))
+    region = encoder.Region(0, 0, 320, 240, (320, 240))
+    made = encoder.Encoder(":7", region, 30, 1000, Mock(), Mock(), Mock())
+    with pytest.raises(encoder.xdamage.Gone):
+        made._encode()
+    av.open.return_value.close.assert_called_once()
+    av.CodecContext.create.assert_not_called()
 
 
 def test_an_encoding_is_announced_and_viewers_start_again_from_its_keyframe():
@@ -760,223 +784,6 @@ def test_a_page_is_not_measured_against_a_larger_screen_started_since(monkeypatc
 def test_the_frame_rate_follows_the_cpus_that_encode_it(monkeypatch, cpus, fps):
     monkeypatch.setattr(quality, "cpus", lambda: cpus)
     assert _source()._fps() == fps
-
-
-# -- the screen ----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("page", "scale", "size"),
-    [
-        ((1280, 800), 1, (1280, 1008)),
-        ((1600, 1000), 1, (1600, 1200)),
-        ((1600, 1000), 2, (3200, 2400)),
-        ((1281, 801), 1, (1296, 1008)),
-    ],
-)
-def test_a_screen_holds_the_page_and_chrome_s_toolbar_in_blocks_of_16(page, scale, size):
-    width, height = screen.size_for(page, scale)
-    assert (width, height) == size
-    assert width >= page[0] * scale and height >= (page[1] + screen._CHROME_PX) * scale
-
-
-def _running(monkeypatch, found: screen.Screen | None) -> list:
-    """Stand *found* in as the running screen; what is ended and started lands
-    in the list returned."""
-    done: list = []
-    monkeypatch.setattr(screen, "read_record", lambda name, cls: found if cls is screen.Screen else None)
-    monkeypatch.setattr(screen, "_alive", lambda pid: pid != 66)
-    monkeypatch.setattr(screen, "end", Mock(side_effect=AssertionError("ended")))
-    monkeypatch.setattr(screen, "_start", lambda w, h, retired: done.append(("start", w, h, retired)) or ":9")
-    return done
-
-
-@pytest.mark.parametrize("asked", [(1600, 1200), (2000, 1500)])
-def test_a_running_screen_at_least_as_big_is_kept(monkeypatch, asked):
-    done = _running(monkeypatch, screen.Screen(":3", 10, 2000, 1500))
-    assert screen.ensure(*asked) == ":3"
-    assert done == []
-
-
-@pytest.mark.parametrize("asked", [(2048, 1200), (1600, 1600)])
-def test_a_smaller_screen_is_retired_for_a_larger_one_not_ended(monkeypatch, asked):
-    """A browser still closing may draw on it, and a viewer's reader be on it."""
-    done = _running(monkeypatch, screen.Screen(":3", 10, 2000, 1500, retired="7"))
-    assert screen.ensure(*asked) == ":9"
-    assert done == [("start", *asked, "7 10")]
-
-
-def test_a_screen_whose_server_is_gone_is_replaced_and_not_retired(monkeypatch):
-    done = _running(monkeypatch, screen.Screen(":3", 66, 2000, 1500, retired="7"))
-    assert screen.ensure(1280, 1008) == ":9"
-    assert done == [("start", 1280, 1008, "7")]
-
-
-def test_a_screen_is_started_where_none_runs(monkeypatch):
-    done = _running(monkeypatch, None)
-    assert screen.ensure(1280, 1008) == ":9"
-    assert done == [("start", 1280, 1008, "")]
-
-
-class _Server:
-    def __init__(self) -> None:
-        self.pid = 4321
-        self.killed = False
-
-    def kill(self) -> None:
-        self.killed = True
-
-
-def _spawning(monkeypatch, written: bytes) -> dict:
-    """An X server that writes *written* to its display fd and stays up."""
-    spawned: dict = {}
-
-    def popen(argv, **kwargs):
-        (fd,) = kwargs["pass_fds"]
-        if written:
-            os.write(fd, written)
-        spawned.update(argv=argv, server=_Server(), **kwargs)
-        return spawned["server"]
-
-    monkeypatch.setattr(screen, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(screen.subprocess, "Popen", popen)
-    return spawned
-
-
-def test_a_screen_starts_where_its_server_names_its_display_and_takes_only_its_cookie(state, monkeypatch):
-    spawned = _spawning(monkeypatch, b"42\n")
-    assert screen._start(1600, 1200, "") == ":42"
-    argv = spawned["argv"]
-    assert argv[0] == protocol.VIRTUAL_SCREEN
-    assert argv[argv.index("-screen") + 2] == "1600x1200x24"
-    assert argv[argv.index("-auth") + 1] == screen.auth_file()
-    assert argv[argv.index("-nolisten") + 1] == "tcp"
-    assert protocol.read_record(screen._RECORD, screen.Screen) == screen.Screen(":42", 4321, 1600, 1200)
-    cookie = state / screen._AUTH
-    assert stat.S_IMODE(cookie.stat().st_mode) == 0o600
-    # One MIT-MAGIC-COOKIE-1 record for any display.
-    record = cookie.read_bytes()
-    assert record[:2] == b"\xff\xff" and b"MIT-MAGIC-COOKIE-1" in record
-
-
-def test_every_screen_takes_the_one_cookie_until_the_screen_ends(state, monkeypatch):
-    """Clients of a smaller screen still running read the auth file whenever
-    they connect, so a larger screen, started or not, must not change it."""
-    _spawning(monkeypatch, b"42\n")
-    assert screen._start(1280, 1008, "") == ":42"
-    first = screen.cookie()
-    # A larger one that does not come up leaves the running one its cookie.
-    _spawning(monkeypatch, b"")
-    monkeypatch.setattr(screen, "_START_S", 0.05)
-    assert screen._start(1600, 1200, "4321") is None
-    assert screen.cookie() == first
-    # One that does takes the same.
-    _spawning(monkeypatch, b"43\n")
-    assert screen._start(1600, 1200, "4321") == ":43"
-    assert screen.cookie() == first
-    # The next screen after the last ends gets a cookie of its own.
-    monkeypatch.setattr(screen, "_alive", lambda pid: False)
-    screen.end()
-    _spawning(monkeypatch, b"44\n")
-    assert screen._start(1280, 1008, "") == ":44"
-    assert screen.cookie() != first
-
-
-def test_the_auth_file_is_never_left_empty_or_half_written(state, monkeypatch):
-    """An X server that reads an empty authority file takes any local client."""
-    _spawning(monkeypatch, b"42\n")
-    real = os.fdopen
-
-    class _Full:
-        def __init__(self, f) -> None:
-            self.f = f
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc) -> None:
-            self.f.close()
-
-        def write(self, data: bytes) -> int:
-            self.f.write(data[:3])
-            raise OSError("no space left on device")
-
-    monkeypatch.setattr(screen.os, "fdopen", lambda fd, mode: _Full(real(fd, mode)))
-    assert screen._start(1600, 1200, "") is None
-    assert list(state.iterdir()) == []
-
-
-@pytest.mark.parametrize("written", [b"", b"not a number\n"])
-def test_a_server_that_names_no_display_is_ended_and_no_screen_kept(state, monkeypatch, written):
-    spawned = _spawning(monkeypatch, written)
-    monkeypatch.setattr(screen, "_START_S", 0.05)
-    assert screen._start(1600, 1200, "") is None
-    assert spawned["server"].killed
-    assert protocol.read_record(screen._RECORD, screen.Screen) is None
-
-
-def test_a_server_whose_record_cannot_be_kept_is_ended(state, monkeypatch):
-    """One no record names is one ``end`` could never stop."""
-    spawned = _spawning(monkeypatch, b"42\n")
-    real = screen.write_record
-
-    def write_record(name, record):
-        if name == screen._RECORD:
-            raise OSError("no space left on device")
-        real(name, record)
-
-    monkeypatch.setattr(screen, "write_record", write_record)
-    assert screen._start(1600, 1200, "") is None
-    assert spawned["server"].killed
-
-
-def test_no_screen_starts_where_there_is_no_x_server(state, monkeypatch):
-    monkeypatch.setattr(screen, "which", lambda name: None)
-    monkeypatch.setattr(screen.subprocess, "Popen", Mock(side_effect=AssertionError("spawned")))
-    assert screen._start(1600, 1200, "") is None
-
-
-def test_ending_the_screen_stops_its_server_and_takes_its_cookie(state, monkeypatch):
-    protocol.write_record(screen._RECORD, screen.Screen(":42", 4321, 1600, 1200, retired="55 66"))
-    protocol.write_state(screen._AUTH, "cookie")
-    # The screens it replaced go with it, but for one already gone.
-    monkeypatch.setattr(screen, "_alive", lambda pid: pid != 66)
-    killed = []
-    monkeypatch.setattr(screen.os, "kill", lambda pid, sig: killed.append((pid, sig)))
-    screen.end()
-    assert killed == [(4321, screen.signal.SIGTERM), (55, screen.signal.SIGTERM)]
-    assert not (state / screen._RECORD).exists() and not (state / screen._AUTH).exists()
-
-
-def test_a_screen_whose_server_is_gone_is_not_current_and_not_killed(state, monkeypatch):
-    """Its pid may be another process's by now."""
-    protocol.write_record(screen._RECORD, screen.Screen(":42", 4321, 1600, 1200))
-    monkeypatch.setattr(screen, "_alive", lambda pid: False)
-    monkeypatch.setattr(screen.os, "kill", Mock(side_effect=AssertionError("killed")))
-    assert screen.current() is None
-    screen.end()
-    assert not (state / screen._RECORD).exists()
-
-
-@pytest.mark.parametrize(
-    ("argv", "alive"),
-    [
-        (lambda auth: [b"/usr/bin/Xvfb", b"-displayfd", b"5", b"-auth", auth], True),
-        (lambda auth: [b"Xvfb", b"-auth", auth], True),
-        # A pid reused: another program, or another runtime's screen.
-        (lambda auth: [b"/usr/bin/python3", b"-auth", auth], False),
-        (lambda auth: [b"/usr/bin/Xvfb", b"-auth", b"/elsewhere/xauth"], False),
-    ],
-)
-def test_only_the_runtime_s_own_server_is_its_screen(state, monkeypatch, argv, alive):
-    cmdline = b"\0".join(argv(screen.auth_file().encode())) + b"\0"
-
-    def opened(path, mode="r"):
-        assert path == "/proc/4321/cmdline"
-        return io.BytesIO(cmdline)
-
-    monkeypatch.setattr(screen, "open", opened, raising=False)
-    assert screen._alive(4321) is alive
 
 
 # -- what review found -------------------------------------------------------------------
@@ -1622,7 +1429,7 @@ def test_the_pointer_s_connection_blocks_up_to_a_timeout(monkeypatch):
     monkeypatch.setattr(xclient.socket, "socket", _Socket)
     monkeypatch.setattr(xinput.Pointer, "_setup", lambda self, cookie: 0x1234)
     monkeypatch.setattr(xinput.Pointer, "_extension", lambda self, name: (140, 0))
-    monkeypatch.setattr(xclient.screen, "cookie", lambda: b"\0" * 16)
+    monkeypatch.setattr(xclient.screen, "cookie", lambda display, sock: b"\0" * 16)
     xinput.Pointer(":7")
     assert [sock.timeout for sock in made] == [2.0]
 

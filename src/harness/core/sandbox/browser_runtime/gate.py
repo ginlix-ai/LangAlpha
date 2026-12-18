@@ -134,6 +134,29 @@ def _person_closed() -> bool:
     return time.time() - at < launch.IDLE_CLOSE_S
 
 
+def _ensure_bridge(seen: Look, streaming: bool) -> bool:
+    """Whether the bridge can own a new screen. A legacy bridge keeps its
+    browser, its clients and any pressed buttons until that browser ends.
+    Only the gate may retire it, under admission, never a delayed child."""
+    if sys.platform.startswith("linux") and seen.legacy_bridges():
+        if streaming or not seen.engine_gone() or seen.browsers():
+            return False
+        try:
+            # No browser or command left on these displays. Reap them
+            # before retiring their owner, even if the new bridge fails.
+            screen.end()
+            seen.retire_legacy_bridge()
+            relay.start_after_legacy()
+        except OSError:
+            return False
+    else:
+        try:
+            relay.ensure()
+        except OSError:
+            return False
+    return True
+
+
 def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> Launch:
     """``look`` only reads the page, ``act`` changes it, ``grow`` opens another tab
     or runs script that can, ``close`` ends the browser, ``closes`` acts on it and
@@ -152,10 +175,7 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
         proxy.ensure()
     except OSError:
         pass
-    try:
-        relay.ensure()
-    except OSError:
-        pass
+    can_start_screen = _ensure_bridge(seen, streaming)
     seen = seen.tend(streaming)
     # Tending ends a daemon whose Chrome died, and its stream with it, so this
     # command may be the one that opens a browser. Probed again either way: one
@@ -240,7 +260,9 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
         # too; a close opens none, and has nothing to wait for.
         if not desktop_host.close_tabs(record.attach) and use != "close":
             raise Refused(TABS_CLOSING_MESSAGE)
-    found = _chosen(seen.host, app_gate, draws=use != "close") if opens else record
+    found = _chosen(
+        seen.host, app_gate, draws=use != "close", reuse_only=not can_start_screen
+    ) if opens else record
     settled = dataclasses.replace(
         found,
         user_agent=user_agent if use == "reopen" else user_agent or held_agent,
@@ -307,7 +329,7 @@ def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -
     # Starting a display can take seconds. Include that wait in the
     # interval we check for activity before closing the old browser.
     noted = care.used_at()
-    if not _outdated(record, seen.host):
+    if not _outdated(record, seen.host, reuse_only=bool(seen.legacy_bridges())):
         return seen, _Moved()
     tabs = _tabs(record, seen.host)
     address = _reopenable(tabs[0] if tabs else None)
@@ -330,14 +352,14 @@ def _move_browser(seen: Look, record: Launch | None, use: str, quiet_s: float) -
     return seen, _Moved(record.user_agent, address, closed)
 
 
-def _outdated(record: Launch, h: Host) -> bool:
+def _outdated(record: Launch, h: Host, *, reuse_only: bool = False) -> bool:
     """Whether *record*'s browser runs on an engine a tool update has since
     replaced, or draws other than one starting now would: headless where Xvfb
     has since come to a person's own machine (``window.missing_xvfb``), or on
     a screen where it has gone."""
     # A retry deadline only permits another attempt. Keep a headless
     # session (and its tabs) until a display actually starts.
-    now = _chosen(h, record.attach, draws=not record.screen)
+    now = _chosen(h, record.attach, draws=not record.screen, reuse_only=reuse_only)
     return (bool(record.engine) and record.engine != now.engine) or record.screen != now.screen
 
 
@@ -400,7 +422,7 @@ def _app_gate(h: Host, use: str) -> str:
     return gate or ""
 
 
-def _chosen(h: Host, gate: str = "", *, draws: bool = True) -> Launch:
+def _chosen(h: Host, gate: str = "", *, draws: bool = True, reuse_only: bool = False) -> Launch:
     """The launch the computer's choices give a browser starting now, on the
     engine's newest version, which it keeps until it closes: in the desktop
     app at *gate*, else Chrome. A command that *draws* nothing, a close with
@@ -420,7 +442,14 @@ def _chosen(h: Host, gate: str = "", *, draws: bool = True) -> Launch:
     on_screen = window.on_own_screen() and (draws or not screen.unavailable())
     display = ""
     if on_screen and draws:
-        display = _own_screen((page_width, page_height), STREAM_QUALITIES[chosen].scale)
+        page = page_width, page_height
+        scale = STREAM_QUALITIES[chosen].scale
+        if reuse_only:
+            existing = screen.current()
+            if existing and existing.fits(*screen.size_for(page, scale)):
+                display = existing.display
+        else:
+            display = _own_screen(page, scale)
         on_screen = bool(display)
     return Launch(
         "",
@@ -440,6 +469,8 @@ def _own_screen(page: tuple[int, int], scale: int) -> str:
     *page* at *scale*, or empty to leave the screen to the engine, which only
     the JPEG stream can show."""
     try:
+        if not relay.screen_ready():
+            return ""
         return screen.ensure(*screen.size_for(page, scale)) or ""
     except OSError:
         return ""

@@ -194,7 +194,7 @@ class Launch:
                 env.pop(name, None)
             if self.display:
                 env["DISPLAY"] = self.display
-                env["XAUTHORITY"] = screen.auth_file()
+                env["XAUTHORITY"] = screen.auth_file(self.display)
             env["PATH"] = os.pathsep.join((str(APP_LINKS), env.get("PATH", os.defpath)))
         env.update(
             {

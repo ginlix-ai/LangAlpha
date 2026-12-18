@@ -59,7 +59,7 @@ class XClient:
         # Requests sent: a reply carries the low 16 bits of its request's.
         self._sequence = 0
         try:
-            self._root = self._setup(screen.cookie())
+            self._root = self._setup(screen.cookie(display, self._sock))
             self._opcode, self._first_event = self._extension(extension)
         except (OSError, ValueError, struct.error) as e:
             self._sock.close()

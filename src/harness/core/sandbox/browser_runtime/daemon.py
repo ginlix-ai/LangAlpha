@@ -11,10 +11,11 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import host
-from .protocol import state_file
+from .protocol import locked, state_file
 
 Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
@@ -69,13 +70,13 @@ def _spawn(command: list[str], out: object, env: Mapping[str, str]) -> None:
     )
 
 
-def ensure(command: str, port: int, log: str, wait_s: float = 0.0) -> bool:
+def ensure(command: str, port: int, log: str, wait_s: float = 0.0, *args: str) -> bool:
     """Whether this package's *command* listens on *port*: started once when it
     does not, then waited for up to *wait_s*. Two racing starts are fine: only
     one can listen, and the other exits having written nothing."""
     if listening(port):
         return True
-    detach(command, log=log)
+    detach(command, *args, log=log)
     return wait_s > 0 and listening(port, wait_s)
 
 
@@ -99,6 +100,8 @@ async def serve_while_stream(
     handle: Handler,
     limit: int,
     tick: Callable[[bool], Awaitable[None]],
+    *,
+    serving_lock: str | None = None,
 ) -> None:
     """Serve *handle* until the stream has been gone long enough that a restart
     is not what it is waiting out, so it ends with the browser however the
@@ -107,12 +110,14 @@ async def serve_while_stream(
     last_seen = time.monotonic()
     stream = host.current().stream_port
     async with server:
-        while time.monotonic() - last_seen < _STREAM_GONE_S:
-            await asyncio.sleep(_WATCH_INTERVAL_S)
-            up = listening(stream)
-            if up:
-                last_seen = time.monotonic()
-            await tick(up)
+        # Binding the port alone does not guarantee startup finished.
+        with locked(serving_lock) if serving_lock else nullcontext():
+            while time.monotonic() - last_seen < _STREAM_GONE_S:
+                await asyncio.sleep(_WATCH_INTERVAL_S)
+                up = listening(stream)
+                if up:
+                    last_seen = time.monotonic()
+                await tick(up)
 
 
 def split_head(head: bytes) -> list[bytes] | None:

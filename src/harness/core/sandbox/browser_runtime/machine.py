@@ -491,6 +491,7 @@ def _release_on_screen(display: str) -> None:
         return
     try:
         pointer.button("left", False)
+        pointer.sync()
     except xinput.XInputError:
         pass
     finally:
@@ -690,7 +691,7 @@ def main(argv: list[str]) -> int:
     command, args = (argv[0], argv[1:]) if argv else ("", [])
     # The bridge and the proxy run as processes of their own, until they end.
     if command == "serve":
-        return relay.serve()
+        return relay.serve(replacing="--wait-for-port" in args)
     if command == "proxy":
         return proxy.serve()
     handler = _COMMANDS.get(command)

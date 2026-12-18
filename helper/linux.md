@@ -39,9 +39,13 @@ available, the Debian package and version. On APT systems, select missing progra
 those packages for all users. The command uses `--reinstall` to restore
 missing files even when APT still considers their packages installed.
 Choose **Check again** to verify the result. Elsewhere use the system
-package manager and recheck. The helper never runs sudo. A failed Xvfb check can mean
-WSL's display socket directory is read-only. The browser can still run
-headless.
+package manager and recheck. The helper never runs sudo.
+
+On WSL, leave the WSLg display directory mounted as provided. When it
+is read-only, the helper and browser use a Linux abstract socket for
+Xvfb. Each tries up to three display numbers from 1000 to 9999 within
+one startup deadline and checks which process owns the socket. If a
+display still cannot start, the browser can run headless.
 
 Helper 0.2.0 and later support `langalpha-helper inventory` locally. Only
 programs under `/usr/bin` are checked. A copy elsewhere on your PATH
@@ -177,6 +181,34 @@ This does not mirror Git repositories, arbitrary URLs, packages added by users
 or optional Chromium downloads. The baseline uses the machine's browser when
 available. For an additional public dependency, copy a compatible wheel or
 tarball and any needed dependencies locally, or use a trusted package index.
+
+An open browser keeps its current bridge through a runtime update. To pick
+up the new screen support immediately, close the browser from the Browser
+tab, then open it again. If the new bridge fails to start, browser commands
+can still run headless.
+
+### Rolling back the browser runtime
+
+Before restoring a runtime that uses one shared X11 cookie, pause browser
+commands on each affected computer. In **Settings → Computers**, select the
+computer and open **System details**. From the **Folder** shown there, check
+`_internal/.browser/screen` for the Xvfb PID (`pid`) and any earlier PIDs
+(`retired`). Record them before closing the browser from the Browser tab.
+
+Keep the newer runtime in place while its bridge exits (usually about a
+minute). The older runtime cannot clean up the newer displays. Confirm both
+of the following from that same computer folder, as the SSH login user.
+
+- `_internal/.browser` exists and contains neither `screen` nor `xauth*`.
+- Run `ps -ww -u "$(id -u)" -o pid,stat,args | grep '[X]vfb'`. Check that no
+  recorded Xvfb is still running and no Xvfb uses an `-auth` file under this
+  computer's `_internal/.browser` directory. Check the path even if the
+  screen record was already gone.
+
+If files remain, reopen and close the browser with the newer runtime and
+check again. Keep the screen record until cleanup succeeds. If an Xvfb
+remains after its files disappear, defer rollback until that process exits.
+Rolling back just the Debian helper package does not change the browser runtime.
 
 ## Maintenance
 

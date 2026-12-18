@@ -10,9 +10,9 @@ and XTest is one request, so this speaks the protocol itself (``xclient``).
 from __future__ import annotations
 
 import logging
-import select
 import struct
 
+from . import screen
 from .xclient import XClient
 from .xclient import XError as XInputError
 
@@ -105,6 +105,16 @@ class Pointer(XClient):
         for key in reversed(keys):
             self._fake(_KEY_RELEASE, key)
 
+    def sync(self) -> None:
+        """Wait for the server to process a final release before disconnect.
+        Closing immediately can leave XTEST requests unread on the socket."""
+        try:
+            self._request(struct.pack("<BBH", 43, 0, 1))  # GetInputFocus
+            if self._read(32)[0] != 1:
+                raise XInputError("the screen refused the pointer request")
+        except OSError as e:
+            raise XInputError(str(e)) from e
+
     def _fake(self, kind: int, detail: int, x: int = 0, y: int = 0) -> None:
         request = struct.pack(
             "<BBHBBHIIIIhhIHBB",
@@ -112,10 +122,10 @@ class Pointer(XClient):
             0, 0, x, y, 0, 0, 0, 0,
         )
         try:
-            # Replies are never read past the handshake; an error the server
-            # sends back is drained so its buffer cannot fill. Asked of select
+            # Input events have no replies. An error the server
+            # sends back is drained so its buffer cannot fill. Check readiness
             # first: a socket with a timeout waits that long in recv for data.
-            while select.select([self._sock], [], [], 0)[0]:
+            while screen.readable(self._sock.fileno(), 0):
                 if not self._sock.recv(4096):
                     raise XInputError("the X server closed the connection")
         except OSError as e:

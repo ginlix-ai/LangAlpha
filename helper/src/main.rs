@@ -109,14 +109,20 @@ fn hold_installation() -> Result<Option<std::fs::File>> {
         (opened.dev(), opened.ino()) == (current.dev(), current.ino()),
         "Package installation changed during startup"
     );
-    // ExecCondition may have passed before a complete remove and reinstall.
-    // Only the user service has a saved deployment ID. Check it under the lock.
+    // systemd 249 retries a skipped ExecCondition with Restart=always.
+    // Check once under the lock, before opening any pairing state. The unit
+    // treats EX_CONFIG as a clean, non-restarting exit.
     if let Some(expected) = std::env::var_os("LANGALPHA_PACKAGE_ID") {
         let id = std::io::read_to_string(&file)?;
-        anyhow::ensure!(
-            !id.is_empty() && id == std::fs::read_to_string(expected)?,
-            "Deployment belongs to a different package installation"
-        );
+        let saved = match std::fs::read_to_string(expected) {
+            Ok(saved) => saved,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        if id.is_empty() || saved != id {
+            eprintln!("Deployment belongs to a different package installation");
+            std::process::exit(78);
+        }
     }
     Ok(Some(file))
 }

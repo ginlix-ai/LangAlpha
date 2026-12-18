@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -43,17 +43,32 @@ fn command(path: &str) -> Command {
     cmd
 }
 
-// Xvfb prints a display number only once it has bound the display. On
-// WSLg the executable can exist while the socket directory is read-only.
+// On WSLg, automatic selection scans unusable filesystem sockets. An
+// explicit number lets Xvfb bind just the Linux abstract socket. Keep the
+// same three attempts and shared deadline as browser_runtime/screen.py.
 pub async fn display_works() -> bool {
-    // Avoid Xvfb scanning thousands of unusable displays on a read-only mount.
     // SAFETY: the path is a static, nul-terminated C string.
-    if Path::new("/tmp/.X11-unix").is_dir()
-        && unsafe { libc::access(c"/tmp/.X11-unix".as_ptr(), libc::W_OK) } != 0
-    {
-        return false;
+    let explicit = Path::new("/tmp/.X11-unix").is_dir()
+        && unsafe { libc::access(c"/tmp/.X11-unix".as_ptr(), libc::W_OK) } != 0;
+    let deadline = tokio::time::Instant::now() + LIMIT;
+    for _ in 0..if explicit { 3 } else { 1 } {
+        let number = explicit.then(|| rand::random_range(1000..10000));
+        if try_display(number, deadline).await {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
     }
-    let Ok(mut child) = command("/usr/bin/Xvfb")
+    false
+}
+
+async fn try_display(number: Option<u16>, deadline: tokio::time::Instant) -> bool {
+    let mut cmd = command("/usr/bin/Xvfb");
+    if let Some(n) = number {
+        cmd.arg(format!(":{n}")).args(["-nolisten", "unix"]);
+    }
+    let Ok(mut child) = cmd
         .args([
             "-displayfd",
             "1",
@@ -68,8 +83,26 @@ pub async fn display_works() -> bool {
     else {
         return false;
     };
-    let mut out = child.stdout.take().expect("piped");
-    let ready = matches!(timeout(LIMIT, out.read_u8()).await, Ok(Ok(b'0'..=b'9')));
+    let out = child.stdout.take().expect("piped");
+    let ready = tokio::time::timeout_at(deadline, async {
+        let mut line = String::new();
+        let mut reader = BufReader::new(out.take(16));
+        reader.read_line(&mut line).await.ok()?;
+        let reported = line.strip_suffix('\n')?.parse::<u16>().ok()?;
+        if let Some(n) = number {
+            if reported != n {
+                return None;
+            }
+            let addr = format!("\0/tmp/.X11-unix/X{n}");
+            let socket = tokio::net::UnixStream::connect(addr).await.ok()?;
+            if socket.peer_cred().ok()?.pid()? as u32 != child.id()? {
+                return None;
+            }
+        }
+        Some(())
+    })
+    .await
+    .is_ok_and(|result| result.is_some());
     // Give Xvfb a chance to remove its display lock and socket.
     if let Some(pid) = child.id() {
         // SAFETY: this child is still ours and has not been reaped.
