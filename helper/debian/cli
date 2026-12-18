@@ -56,9 +56,9 @@ confirm() {
 }
 
 read_target() {
-    local input url pattern target
-    echo 'Paste the Linux / WSL helper command from Computer Settings (input hidden):' >&2
-    IFS= read -rs input || fail 'No pairing command supplied.'
+    local input url pattern target code
+    echo 'Paste the private pairing link or Linux / WSL helper command from Computer Settings (input hidden):' >&2
+    IFS= read -rs input || fail 'No pairing link or command supplied.'
     echo >&2
     # Extract the URL as data. Never evaluate a pasted command or run server code.
     local prefix="printf '%s\\n' 'url = \"" suffix="\"' | curl -q -fsS -K - | sh"
@@ -80,7 +80,13 @@ read_target() {
     target=$(printf 'url = "%s/linux-helper?target=true"\n' "$pairing" |
         curl -q -fs "${options[@]}" --max-time 15 --max-filesize 256 --config -) ||
         fail 'Cannot read the deployment. Check the server and request a fresh pairing.'
-    [[ $target =~ ^(tunnel-[0-9a-f]{8})\ (new|reconnect)$ ]] || fail 'This server does not support package pairing.'
+    [[ $target =~ ^(tunnel-[0-9a-f]{8})\ (new|reconnect)\ ([0-9a-f]{8})$ ]] ||
+        fail 'Request a new link from a server that supports verified package pairing.'
+    # Keep the random terminal challenge above. A pasted link may include
+    # extra lines, even the matching code from somebody else's Settings.
+    printf 'Enter the pairing code from your own LangAlpha Settings: ' >&2
+    IFS= read -r code && [[ $code = "${BASH_REMATCH[3]}" ]] ||
+        fail 'Pairing code mismatch. Get a fresh link and code from your own Settings.'
     mode=${BASH_REMATCH[2]}
     select_target "${BASH_REMATCH[1]}"
     pair_url=$pairing/script

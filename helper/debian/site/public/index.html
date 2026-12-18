@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install LangAlpha Helper on Linux</title>
+<link rel="icon" href="/apt/logo.svg">
+<style>
+:root { color-scheme:light dark; --ink:#211f1c; --paper:#fff; --muted:#605e5a; --rule:#e5e3df; --panel:#f6f5f2 }
+@media (prefers-color-scheme:dark) {
+  :root { --ink:#f4f2ec; --paper:#1e1d1b; --muted:#bfbcb5; --rule:#413f3c; --panel:#2a2927 }
+}
+body { margin:auto; max-width:46rem; padding:0 clamp(1rem,5vw,3rem) 3rem; font:16px/1.55 system-ui,sans-serif; color:var(--ink); background:var(--paper) }
+header,section,footer { border-bottom:1px solid var(--rule); padding:1.5rem 0 }
+header,header a,h2 { display:flex; align-items:center; gap:.65rem }
+header { justify-content:space-between; margin-bottom:3rem; font-size:.9rem }
+header a:first-child { font-size:1.12rem; font-weight:650; text-decoration:none; color:var(--ink) }
+a,p,footer { color:var(--muted) }
+a { text-underline-offset:3px }
+a:hover { color:var(--ink) }
+h1 { font-size:clamp(2rem,5vw,2.7rem); line-height:1.15; letter-spacing:-.04em; margin:0 }
+h2 { margin:0; line-height:1.3; font-size:1.16rem; letter-spacing:-.02em }
+p { margin:.65rem 0 }
+pre { background:var(--panel); border-radius:.65rem; padding:1rem; margin:1rem 0 0; white-space:pre-wrap }
+code { font: .86rem/1.65 ui-monospace,monospace; overflow-wrap:anywhere }
+button { margin-left:auto; background:transparent; border:1px solid var(--rule); border-radius:.5rem; color:inherit; padding:.45rem .8rem; font:500 .84rem system-ui; cursor:pointer }
+button:hover { background:var(--panel) }
+footer { font-size:.89rem; border:0 }
+</style>
+</head>
+<body>
+<header><a href="https://langalpha.ai"><img src="/apt/logo.svg" width="30" height="30" alt="">LangAlpha</a>
+<a href="https://github.com/ginlix-ai/LangAlpha/tree/main/helper">Source on GitHub ↗</a></header>
+<main>
+<h1>Install LangAlpha Helper</h1>
+<p>Connect a Linux computer to LangAlpha without setting up an SSH server. Use Debian 12+, Ubuntu 22.04+ or WSL with systemd on amd64 or arm64.</p>
+<section>
+<h2>1. Add the APT source</h2>
+<p>This downloads the repository settings and signing key, then checks the file before adding it to APT. You’ll need sudo for installation.</p>
+<pre><code>source_file=$(mktemp) &amp;&amp;
+curl -q -fsSL https://packages.langalpha.ai/apt/langalpha-helper.sources -o "$source_file" &amp;&amp;
+echo "9dfea6012ef1fec0e11acf33e546f4a99b054f04fc0f46b05ed9df370edcefaa  $source_file" | sha256sum -c - &amp;&amp;
+sudo install -m 644 "$source_file" /etc/apt/sources.list.d/langalpha-helper.sources &amp;&amp;
+rm "$source_file"</code></pre>
+</section>
+<section>
+<h2>2. Install the helper</h2>
+<pre><code>sudo apt update &amp;&amp; sudo apt install langalpha-helper</code></pre>
+<p>Installation alone grants no access. Future releases arrive through APT.</p>
+</section>
+<section>
+<h2>3. Connect your account</h2>
+<p>Run this as the user who will run agent commands. In LangAlpha, open <strong>New computer → Your machine (SSH) → Linux / WSL helper</strong>. Use helper 0.3.0 or later. Paste the private link at the hidden prompt. Check the server and Linux username, confirm in the terminal, then enter the pairing code from your own Settings page.</p>
+<pre><code>langalpha-helper connect</code></pre>
+<p>Already using the standalone helper? Run <code>langalpha-helper adopt</code> instead to keep your pairing.</p>
+</section>
+</main>
+<footer><a href="/apt/langalpha-helper.gpg">Signing key</a> · <a href="/apt/InRelease">Signed release</a> · <a href="/apt/SHA256SUMS">Package checksums</a>
+<p>Key fingerprint<br><code>0572 285E 18D4 DB1E 4D10 650C CC24 A811 6FC6 DE78</code></p></footer>
+<script>
+for (const section of document.querySelectorAll("section")) {
+  const button = document.createElement("button");
+  button.textContent = "Copy";
+  button.setAttribute("aria-label", "Copy command for " + section.querySelector("h2").textContent);
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(section.querySelector("pre").textContent);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Select text to copy";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  };
+  section.querySelector("h2").append(button);
+}
+</script>
+</body>
+</html>

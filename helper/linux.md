@@ -1,14 +1,26 @@
 # Linux and WSL helper
 
-If your administrator installed the [APT preview](debian/README.md), use
-`langalpha-helper connect` and paste the command at its prompt. The following
-steps install the standalone helper instead.
+Open **New computer → Your machine (SSH) → Linux / WSL helper**.
 
-In **New computer → Your machine (SSH) → Linux / WSL helper**, copy the command
-into the target Linux terminal. You can read it first with **View script**.
-Treat the command as a temporary credential. Run it as the account that will
-execute the agent's commands. That account must be able to reach the pairing
-API and the deployment's SSH gateway outbound.
+- **Ubuntu / Debian** uses the [signed APT feed](debian/README.md).
+  Expand **Install with APT** to install or update the helper.
+  Then run `langalpha-helper connect` as your regular user. Paste the
+  private pairing link only when prompted. Check the server and Linux
+  username and confirm in the terminal. Enter the pairing code from your
+  own Settings page. Upgrade older packages to 0.3.0 or later before pairing.
+- **Standalone · no sudo** is available when your server hosts the helper
+  download. Copy the command into the target Linux terminal. You can read
+  it first with **View script**.
+- **Already connected with the standalone helper?** In the existing
+  computer’s **System dependencies**, expand **Switch a standalone helper
+  to APT**. Install the package, then use `langalpha-helper adopt` to keep
+  the pairing. Wait for work to finish first as the connection restarts.
+
+Treat the pairing link or command as a temporary credential. Run the
+helper as the account that will execute the agent's commands. That account
+must be able to reach the pairing API and SSH gateway outbound.
+
+## Standalone requirements
 
 Use a glibc distribution with a systemd user session, Bash, curl, CA certificates,
 tar, gzip, sha256sum, flock and the standard GNU utilities. The installer needs
@@ -22,13 +34,16 @@ hint if the service must run after logout.
 
 On a running Linux helper, open **Computer settings →
 System dependencies**. Expand a program to see its system path and, when
-available, the Debian package and version. For a missing program, review
-the suggested APT command, run it on that machine if wanted and choose
-**Check again**. The helper never runs sudo. A failed Xvfb check can mean
+available, the Debian package and version. On APT systems, select missing programs and choose
+**Review installation**. Run the command on the Linux machine to install
+those packages for all users. The command uses `--reinstall` to restore
+missing files even when APT still considers their packages installed.
+Choose **Check again** to verify the result. Elsewhere use the system
+package manager and recheck. The helper never runs sudo. A failed Xvfb check can mean
 WSL's display socket directory is read-only. The browser can still run
 headless.
 
-Helper 0.2.0 also supports `langalpha-helper inventory` locally. Only
+Helper 0.2.0 and later support `langalpha-helper inventory` locally. Only
 programs under `/usr/bin` are checked. A copy elsewhere on your PATH
 may still work. Update older helpers through their original installer.
 
