@@ -84,7 +84,7 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
 
     from harness.config.core import MCPConfig, MCPServerConfig
 
-    servers = [MCPServerConfig(name=n) for n in ("firecrawl", "scrape", "x_api")]
+    servers = [MCPServerConfig(name=n) for n in ("firecrawl", "scrape", "x_api", "monid")]
     monkeypatch.setattr(
         "src.server.runtime.agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=servers))
     )

@@ -1683,7 +1683,13 @@ def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deploy)
     assert {"data-prep", "equity-analyst"} <= absent_subagents()
 
 
-BASE_BUNDLES = ["alternative_data", "firecrawl", "langalpha_deliverables", "langalpha_service"]
+BASE_BUNDLES = [
+    "alternative_data",
+    "firecrawl",
+    "langalpha_deliverables",
+    "langalpha_service",
+    "monid",
+]
 SHIPPED_BUNDLES = {
     "alternative-data",
     "firecrawl",
@@ -1691,6 +1697,7 @@ SHIPPED_BUNDLES = {
     "langalpha-market-data",
     "langalpha-research",
     "langalpha-service",
+    "monid",
     "yfinance",
 }
 
@@ -1705,6 +1712,7 @@ def test_with_no_pack_running_only_the_bases_bundles_load(deploy):
         "x_api",
         "scrape",
         "firecrawl",
+        "monid",
     ]
     assert [d.parent.name for d in bundled_skill_dirs()] == BASE_BUNDLES
 
