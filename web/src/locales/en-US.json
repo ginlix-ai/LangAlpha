@@ -1356,7 +1356,8 @@
         "firecrawl_scrape": "Scrapes",
         "firecrawl_search": "Searches",
         "firecrawl_crawl": "Crawls",
-        "firecrawl_map": "Site maps"
+        "firecrawl_map": "Site maps",
+        "run_channel": "Channel runs"
       }
     },
     "contextPanel": {

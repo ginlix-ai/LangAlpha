@@ -28,6 +28,7 @@ export const KEY_SIGNUP_URLS: Readonly<Record<string, string>> = {
   parallel: 'https://parallel.ai/',
   perplexity: 'https://console.perplexity.ai/',
   firecrawl: 'https://www.firecrawl.dev/',
+  monid: 'https://monid.ai/',
   daytona: 'https://www.daytona.io/',
   e2b: 'https://e2b.dev/dashboard?tab=keys',
 };
