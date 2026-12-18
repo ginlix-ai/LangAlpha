@@ -480,8 +480,8 @@ def _let_go(holder: str, releases: list[list[str]]) -> bool:
     return True
 
 
-def _release_on_screen(display: str, buttons: tuple[str, ...] = ("left",)) -> None:
-    """Let go of buttons on the browser's screen. A press through the
+def _release_on_screen(display: str) -> None:
+    """Let go of the left button on the browser's screen. A press through the
     video lands on the screen itself, which the engine's release, sent to the
     page, never reaches, and the bridge lets go of it only once no one holds
     the page. The X server drops a release of a button that is not down."""
@@ -490,8 +490,7 @@ def _release_on_screen(display: str, buttons: tuple[str, ...] = ("left",)) -> No
     except xinput.XInputError:
         return
     try:
-        for button in buttons:
-            pointer.button(button, False)
+        pointer.button("left", False)
         pointer.sync()
     except xinput.XInputError:
         pass
@@ -692,14 +691,7 @@ def main(argv: list[str]) -> int:
     command, args = (argv[0], argv[1:]) if argv else ("", [])
     # The bridge and the proxy run as processes of their own, until they end.
     if command == "serve":
-        if "--replace-legacy" in args and care.look().retire_legacy_bridge():
-            # A lease may have lapsed just before the old bridge's check.
-            # Its in-memory list of pressed buttons died with it.
-            record = launch.current()
-            if record and record.display:
-                _release_on_screen(record.display, tuple(xinput.BUTTONS))
-            return relay.serve(replacing=True)
-        return relay.serve()
+        return relay.serve(replacing="--wait-for-port" in args)
     if command == "proxy":
         return proxy.serve()
     handler = _COMMANDS.get(command)

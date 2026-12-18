@@ -52,6 +52,9 @@ class Screen:
     height: int
     retired: str = ""
 
+    def fits(self, width: int, height: int) -> bool:
+        return self.width >= width and self.height >= height
+
 
 def size_for(page: tuple[int, int], scale: int) -> tuple[int, int]:
     """A screen that holds a window whose page is *page* CSS pixels at *scale*,
@@ -112,7 +115,7 @@ def ensure(width: int, height: int) -> str | None:
     and a viewer's reader be connected to it."""
     found = read_record(_RECORD, Screen)
     alive = found is not None and _alive(found.pid)
-    if found is not None and alive and found.width >= width and found.height >= height:
+    if found is not None and alive and found.fits(width, height):
         return found.display
     retired = found.retired.split() if found is not None else []
     if found is not None and alive:

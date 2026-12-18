@@ -1736,39 +1736,70 @@ def test_an_open_with_memory_short_tries_nothing_and_says_so(state, monkeypatch)
     assert spawned == []
 
 
-def test_a_legacy_bridge_stays_until_the_viewer_lets_go(state, monkeypatch):
-    replacements = []
+def _legacy_bridge(monkeypatch):
     monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="linux", stderr=sys.stderr))
     monkeypatch.setattr(care.Look, "legacy_bridges", lambda self: [object()])
-    monkeypatch.setattr(care.Look, "live", lambda self: True)
-    monkeypatch.setattr(relay, "replace_legacy", lambda: replacements.append(True))
+    monkeypatch.setattr(daemon, "detach", lambda *a, **kw: pytest.fail("unexpected detached replacement"))
+
+
+def test_reads_leave_a_live_legacy_bridge_in_place_before_and_during_a_hold(state, monkeypatch):
+    _legacy_bridge(monkeypatch)
+    monkeypatch.setattr(daemon, "listening", _listening(True))
+    launch.write(_STANDARD)
+    assert _check("look") == _STANDARD
     assert hold.control("a", "take")
-    _check("look")
-    assert replacements == []
-    assert hold.control("a", "release") is False
-    _check("look")
-    assert replacements == [True]
-
-
-def test_a_failed_handoff_cannot_admit_an_ungated_command(state, monkeypatch):
-    def unavailable():
-        raise OSError("unable to spawn")
-
-    monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(care.Look, "legacy_bridges", lambda self: [object()])
-    monkeypatch.setattr(relay, "replace_legacy", unavailable)
-    with pytest.raises(gate.Refused, match="retry"):
+    assert _check("look") == _STANDARD
+    with pytest.raises(gate.Refused, match=re.escape(protocol.HELD_MESSAGE)):
         _check("act")
 
 
-def test_the_detached_successor_releases_stale_buttons_before_serving(state, monkeypatch):
+def test_a_quiet_headless_browser_cannot_create_a_screen_its_bridge_cannot_reap(state, monkeypatch):
+    _legacy_bridge(monkeypatch)
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(care.Look, "browser_up", lambda self: True)
+    monkeypatch.setattr(care, "memory_full", lambda: False)
+    monkeypatch.setattr(screen, "ensure", lambda *args: pytest.fail("created an incompatible screen"))
+    seen = care.look()
+    assert gate._move_browser(seen, _STANDARD, "look", gate.MOVE_AFTER_S + 1) == (seen, gate._Moved())
+
+
+@pytest.mark.parametrize("size, display", [(4096, ":7"), (1, "")])
+def test_reopen_with_a_legacy_bridge_can_only_reuse_a_screen(state, monkeypatch, size, display):
+    _legacy_bridge(monkeypatch)
+    monkeypatch.setattr(daemon, "listening", _listening(True))
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(screen, "current", lambda: screen.Screen(":7", 123, size, size))
+    monkeypatch.setattr(screen, "ensure", lambda *args: pytest.fail("created an incompatible screen"))
+    launch.write(_STANDARD)
+    assert _check("reopen").display == display
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_an_idle_bridge_reaps_before_retirement_even_if_the_new_bridge_fails(state, monkeypatch, failed):
+    _legacy_bridge(monkeypatch)
     events = []
+    monkeypatch.setattr(care.Look, "engine_gone", lambda self: True)
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(screen, "end", lambda: events.append("cleanup"))
+    monkeypatch.setattr(care.Look, "retire_legacy_bridge", lambda self: events.append("retire"))
+    monkeypatch.setattr(screen, "ensure", lambda *args: events.append("screen") or ":8")
+
+    def start():
+        events.append("start")
+        if failed:
+            raise OSError("startup state unavailable")
+
+    monkeypatch.setattr(relay, "start_after_legacy", start)
+    assert _check("look").display == ("" if failed else ":8")
+    assert events == ["cleanup", "retire", "start"] + ([] if failed else ["screen"])
+
+
+def test_a_late_successor_can_only_bind_the_port(state, monkeypatch):
+    monkeypatch.setattr(care.Look, "retire_legacy_bridge", lambda self: pytest.fail("retired live bridge"))
+    monkeypatch.setattr(machine, "_release_on_screen", lambda display: pytest.fail("interrupted a drag"))
     launch.write(Launch("", "standard", screen=True, display=":7"))
-    monkeypatch.setattr(care.Look, "retire_legacy_bridge", lambda self: events.append("retire") or True)
-    monkeypatch.setattr(machine, "_release_on_screen", lambda display, buttons: events.append((display, buttons)))
-    monkeypatch.setattr(relay, "serve", lambda replacing: events.append(("serve", replacing)) or 0)
-    assert machine.main(["serve", "--per-screen-auth", "--replace-legacy"]) == 0
-    assert events == ["retire", (":7", tuple(machine.xinput.BUTTONS)), ("serve", True)]
+    monkeypatch.setattr(relay, "serve", lambda replacing: 0 if replacing else 1)
+    assert machine.main(["serve", "--per-screen-auth", "--wait-for-port"]) == 0
 
 
 def test_only_a_legacy_bridge_of_this_runtime_is_retired(monkeypatch):

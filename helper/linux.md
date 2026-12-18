@@ -182,21 +182,33 @@ or optional Chromium downloads. The baseline uses the machine's browser when
 available. For an additional public dependency, copy a compatible wheel or
 tarball and any needed dependencies locally, or use a trusted package index.
 
+An open browser keeps its current bridge through a runtime update. To pick
+up the new screen support immediately, close the browser from the Browser
+tab, then open it again. If the new bridge fails to start, browser commands
+can still run headless.
+
 ### Rolling back the browser runtime
 
 Before restoring a runtime that uses one shared X11 cookie, pause browser
-commands on each affected computer and close the browser from the Browser
-tab. Keep the newer runtime in place while its bridge exits (usually about
-a minute). The older runtime cannot clean up the newer displays.
+commands on each affected computer. In **Settings → Computers**, select the
+computer and open **System details**. From the **Folder** shown there, check
+`_internal/.browser/screen` for the Xvfb PID (`pid`) and any earlier PIDs
+(`retired`). Record them before closing the browser from the Browser tab.
 
-In **Settings → Computers**, select each computer and open **System details**.
-Use the **Folder** shown there as that computer’s root. From that directory,
-confirm that `_internal/.browser` exists and that `screen` and `xauth*` are
-gone from it. Checking from the SSH login’s home can miss the files.
+Keep the newer runtime in place while its bridge exits (usually about a
+minute). The older runtime cannot clean up the newer displays. Confirm both
+of the following from that same computer folder, as the SSH login user.
 
-If the files remain, reopen and close the browser with the newer runtime
-and check again. Keep the screen record until cleanup succeeds. Rolling
-back just the Debian helper package does not change the browser runtime.
+- `_internal/.browser` exists and contains neither `screen` nor `xauth*`.
+- Run `ps -ww -u "$(id -u)" -o pid,stat,args | grep '[X]vfb'`. Check that no
+  recorded Xvfb is still running and no Xvfb uses an `-auth` file under this
+  computer's `_internal/.browser` directory. Check the path even if the
+  screen record was already gone.
+
+If files remain, reopen and close the browser with the newer runtime and
+check again. Keep the screen record until cleanup succeeds. If an Xvfb
+remains after its files disappear, defer rollback until that process exits.
+Rolling back just the Debian helper package does not change the browser runtime.
 
 ## Maintenance
 

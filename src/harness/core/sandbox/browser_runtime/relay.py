@@ -64,9 +64,8 @@ def ensure(wait_s: float = 0.0) -> bool:
     return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s, "--per-screen-auth")
 
 
-def replace_legacy() -> None:
-    """The successor retires its predecessor so a gate that dies mid-swap
-    cannot strand the screens without a bridge to clean them up."""
+def start_after_legacy() -> None:
+    """Only hand a new screen to a bridge that published its startup state."""
     path = state_file(TOKEN_FILE)
 
     def token() -> str:
@@ -76,7 +75,7 @@ def replace_legacy() -> None:
             return ""
 
     previous = token()
-    daemon.detach("serve", "--per-screen-auth", "--replace-legacy", log=_LOG)
+    daemon.detach("serve", "--per-screen-auth", "--wait-for-port", log=_LOG)
     # The winner publishes its token only after binding the bridge port.
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
