@@ -32,6 +32,7 @@ from harness.core.sandbox.migration import (
     run_layout_migrations,
 )
 from harness.core.sandbox.retry import RetryPolicy
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 
 from ..paths import SandboxLayout
 
@@ -771,6 +772,39 @@ async def _prune_mcp_server_files(sandbox: "Sandbox", expected: set[str]) -> Non
             )
 
 
+async def _tool_snapshot(sandbox: "Sandbox") -> tuple[dict | None, Exception | None]:
+    """Try the receiver's local file when the download transport is down."""
+    layout = SandboxLayout(sandbox._work_dir)
+    try:
+        return await read_union_ledger(sandbox, layout), None
+    except (SandboxTransientError, TimeoutError, ConnectionError) as error:
+        if sandbox.asset_installer.requires_tool_project:
+            raise
+        # One bounded read over the command channel. Only a complete ledger
+        # can authorize a publication. Missing or cut output proves nothing.
+        limit = 1024 * 1024
+        try:
+            result = await sandbox._exec_call(
+                f"head -c {limit + 1} -- {shlex.quote(layout.union_ledger)}",
+                timeout=5,
+                total_timeout=5,
+                retry_policy=RetryPolicy.SAFE,
+            )
+            if (
+                result.exit_code == 0
+                and not result.stdout_truncated
+                and len(result.stdout.encode()) <= limit
+            ):
+                ledger = json.loads(result.stdout)
+                if isinstance(ledger, dict):
+                    return ledger, None
+        except SandboxGoneError:
+            raise
+        except Exception:
+            logger.debug("Could not recover tool ledger over exec", exc_info=True)
+        return None, error
+
+
 async def sync_sandbox_assets(
     sandbox: "Sandbox",
     *,
@@ -914,9 +948,7 @@ async def sync_sandbox_assets(
             sandbox.asset_installer.read_snapshot(sandbox),
             # The claim and vault reads ride along with the manifest's, so
             # they cost no wall time.
-            read_union_ledger(sandbox, SandboxLayout(sandbox._work_dir))
-            if not defer_tools
-            else asyncio.sleep(0, result={}),
+            _tool_snapshot(sandbox) if not defer_tools else asyncio.sleep(0, result=(None, None)),
             _read_vault_digest(sandbox)
             if vault_secrets is not None
             else _no_vault_digest(),
@@ -929,13 +961,17 @@ async def sync_sandbox_assets(
             _,
             local_manifest,
             (remote_manifest, package_receipt, repair_request),
-            union_ledger,
+            (union_ledger, ledger_error),
             vault_on_disk,
         ) = snapshot
+        if ledger_error:
+            if not remote_manifest or not skill_dirs or force_refresh or rebuild_overlay:
+                raise ledger_error
+            defer_tools = True
         tool_version = local_manifest["modules"]["tool_modules"]["version"]
         # The shared manifest may describe a sibling that discovered identical
         # tools first. Only this project's completed install satisfies its sync.
-        overlay_due = not defer_tools and (
+        overlay_due = union_ledger is not None and (
             rebuild_overlay
             or sandbox.asset_installer.overlay_due(project, union_ledger, tool_version)
         )
@@ -1014,6 +1050,8 @@ async def sync_sandbox_assets(
         if cleanup_only:
             changed_modules.add("internal_packages")
 
+        if ledger_error and "skills" not in changed_modules:
+            raise ledger_error
         restart_pending = bool((remote_manifest or {}).get("supervisor_restart_pending"))
         if not changed_modules:
             # `is None` guard (like the slow path): the cached manifest may
@@ -1217,6 +1255,10 @@ async def sync_sandbox_assets(
             sandbox._cleanup_legacy_manifests(),
         )
         _mark_sync("finalize")
+        if ledger_error:
+            # The skills are delivered. Leave the workspace sync owed so
+            # the manager won't stamp an unverified MCP configuration.
+            raise ledger_error
 
         total = sum(_sync_phases.values())
         phases = " ".join(f"{k}={v:.0f}ms" for k, v in _sync_phases.items())

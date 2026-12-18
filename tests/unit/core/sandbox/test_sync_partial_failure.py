@@ -25,7 +25,7 @@ from harness.config.core import (
 from harness.core.project_context import ProjectContext
 from harness.core.sandbox import assets
 from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from harness.core.sandbox.runtime import SandboxRuntime
+from harness.core.sandbox.runtime import ExecResult, SandboxRuntime, SandboxTransientError
 from tests.unit.core.sandbox.fake_provider import fake_provider
 from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
@@ -117,6 +117,63 @@ async def test_skills_without_a_registry_do_not_need_the_tool_ledger(tmp_path, s
     written = sandbox._write_unified_manifest.await_args.args[0]
     for name in ("mcp_servers", "tool_modules"):
         assert written["modules"][name] == manifest["modules"][name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project", [PROJECT, ProjectContext("", "")])
+async def test_ledger_outage_delivers_skills_but_leaves_tools_due(tmp_path, project):
+    sandbox = _make_sandbox([])
+    previous = await sandbox._compute_sandbox_manifest()
+    sandbox._read_unified_manifest.return_value = previous
+    sandbox.adownload_file_bytes.side_effect = SandboxTransientError("ledger unavailable")
+    sandbox._exec_call = AsyncMock(return_value=ExecResult("", "", 1))
+
+    with pytest.raises(SandboxTransientError, match="ledger unavailable"):
+        await sandbox.sync_sandbox_assets(
+            reusing_sandbox=True, project=project, skill_dirs=_skill_dirs(tmp_path)
+        )
+
+    sandbox._upload_skills.assert_awaited_once()
+    sandbox._install_tool_modules.assert_not_awaited()
+    sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+    written = sandbox._write_unified_manifest.await_args.args[0]["modules"]
+    assert "charting" in written["skills"]["skills"]
+    assert written["tool_modules"] == previous["modules"]["tool_modules"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        ExecResult("{}", "", 1),
+        ExecResult("{}", "", 0, stdout_truncated=True),
+        ExecResult("not json", "", 0),
+        ExecResult("[]", "", 0),
+        ExecResult("{}" + " " * 1_048_576, "", 0),
+    ],
+    ids=["failed", "truncated", "malformed", "not a ledger", "oversized"],
+)
+async def test_inconclusive_receiver_read_cannot_start_a_publication(tmp_path, response):
+    sandbox = _make_sandbox([])
+    sandbox.adownload_file_bytes.side_effect = SandboxTransientError("cannot download")
+    sandbox._exec_call = AsyncMock(return_value=response)
+    with pytest.raises(SandboxTransientError, match="cannot download"):
+        await _sync(sandbox, tmp_path)
+    sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+    sandbox._install_tool_modules.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_download_outage_uses_receiver_ledger_for_publication(tmp_path):
+    sandbox = _make_sandbox([])
+    sandbox.adownload_file_bytes.side_effect = SandboxTransientError("cannot download")
+    sandbox._exec_call = AsyncMock(
+        return_value=ExecResult('{"publications":{"acme-ab12":"original"}}', "", 0)
+    )
+
+    await _sync(sandbox, tmp_path)
+    ledger = sandbox._install_tool_modules.await_args.kwargs["union_ledger"]
+    assert ledger["publications"][PROJECT.dir_name] == "original"
 
 
 class TestASkillFailure:
