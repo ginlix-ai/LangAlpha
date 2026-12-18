@@ -420,3 +420,29 @@ async def test_inventory_handoff_during_blocked_completion(
     assert await jobs.result(tunnel, cid, USER, generation) is None
     await controls._record_inventory(current, str(generation), {"from": "current"})
     assert await jobs.result(tunnel, cid, USER, generation) == {"from": "current"}
+
+
+async def test_inventory_falls_back_when_control_withdraws(tunnel, inventory_computer, kicks):
+    import asyncio
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    from src.server.services.system_dependencies import system_dependencies
+
+    cid = await inventory_computer("Control lost")
+    computer = {
+        "computer_id": cid,
+        "kind": "ssh",
+        "provider_config": {"tunnel": tunnel, "host_key": "test-pin"},
+    }
+    manager = AsyncMock()
+    inventory = Path("web/src/lib/__tests__/__fixtures__/inventory.json").read_bytes()
+    manager.ssh_system_dependencies.return_value = inventory
+    hello = {**HELLO, "os": "linux"}
+    await health_db.record_control(tunnel, [{**hello, "inventory_v1": True}])
+    check = asyncio.create_task(system_dependencies(computer, USER, manager))
+    assert await kicks() == [{"tunnel_id": tunnel, "send": "inventory_v1"}]
+    await health_db.record_control(tunnel, [hello], continues=True)
+    result = await asyncio.wait_for(check, timeout=3)
+    assert result.model_dump() == json.loads(inventory)
+    manager.ssh_system_dependencies.assert_awaited_once_with(computer)

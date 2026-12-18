@@ -23,6 +23,10 @@ class BindingChanged(RuntimeError):
     """The computer no longer belongs to this owner on this tunnel."""
 
 
+class ControlWithdrawn(RuntimeError):
+    """The forward is live but no longer advertises inventory."""
+
+
 # Computers sharing a tunnel can have different owners after a transfer.
 _RUNNING = """
     c.provider_config->>'tunnel' = t.tunnel_id::text
@@ -32,6 +36,8 @@ _RUNNING = """
 """
 _BOUND = f"""EXISTS (SELECT 1 FROM computers c WHERE c.computer_id = %s::uuid
                      AND c.user_id = %s AND {_RUNNING})"""
+_CONNECTED = f"({LIVE_SQL} AND health = 'connected')"
+_CAPABLE = "(health_detail->'inventory_v1' IS NOT DISTINCT FROM 'true'::jsonb)"
 _PENDING = "inventory_generation > inventory_completed AND inventory_expires > clock_timestamp()"
 _WANTED = f"""{_PENDING} AND EXISTS (
     SELECT 1 FROM jsonb_each_text(inventory_readers) AS r(computer, owner)
@@ -46,8 +52,7 @@ async def request(tunnel: str, computer: str, owner: str) -> int | None:
             await cur.execute(
                 f"""SELECT inventory_generation, inventory_readers,
                            ({_WANTED}) AS pending,
-                           ({LIVE_SQL} AND health = 'connected'
-                            AND health_detail->'inventory_v1' = 'true'::jsonb) AS capable
+                           ({_CONNECTED} AND {_CAPABLE}) AS capable
                     FROM ssh_tunnels t WHERE tunnel_id = %s::uuid AND {_BOUND}
                     FOR UPDATE OF t""",
                 (tunnel, computer, owner),
@@ -113,13 +118,17 @@ async def result(
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""SELECT CASE WHEN inventory_completed >= %s THEN inventory_report END AS report,
-                       ({_PENDING}) AS pending
+                       ({_PENDING}) AS pending,
+                       ({_CONNECTED} AND NOT {_CAPABLE}) AS ssh_only
                 FROM ssh_tunnels t WHERE tunnel_id = %s::uuid AND {_BOUND}""",
             (generation, tunnel, computer, owner),
         )
         row = await cur.fetchone()
         if not row:
             raise BindingChanged
-        if row["report"] is None and not row["pending"]:
-            raise TimeoutError
+        if row["report"] is None:
+            if row["ssh_only"]:
+                raise ControlWithdrawn
+            if not row["pending"]:
+                raise TimeoutError
         return row["report"]

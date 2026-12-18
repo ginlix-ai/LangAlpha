@@ -86,7 +86,7 @@ Each reader must still own a running Linux helper computer on that tunnel.
 A change of owner or tunnel invalidates that reader alone. Without the
 advertised capability the backend uses the existing SSH subsystem. If the
 control channel closes while forwarding stays up, the gateway withdraws
-the capability so subsequent checks can use SSH. A failed direct probe
+the capability. Waiting and subsequent checks then use SSH. A failed probe
 returns an error so the user can check the connection and retry.
 
 An authenticated SSH session can request the `langalpha-inventory-v1`

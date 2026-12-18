@@ -38,6 +38,8 @@ async def _probe(tunnel: str, computer: str, owner: str) -> SystemDependencies |
                         )
                     return SystemDependencies.model_validate(report, strict=True)
                 delay = min(1, delay * 2)
+    except helper_inventory.ControlWithdrawn:
+        return None
     except TimeoutError:
         raise HTTPException(
             status_code=504, detail="Check the computer connection and retry."
