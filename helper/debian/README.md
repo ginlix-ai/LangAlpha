@@ -67,7 +67,8 @@ Publish helper 0.3.0 before enabling this flow on the server. The 0.2.0 CLI
 rejects the new response and the new CLI rejects replies without a code.
 For a new pairing or reconnect, update with
 `sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
-Existing tunnels keep working without a new pairing.
+Then follow [Update and remove](#update-and-remove) to reload the user
+service configuration. Existing tunnels keep working without a new pairing.
 The Rust helper handles the existing pairing protocol and keeps credentials
 in the same private state directory as the standalone installation.
 
@@ -108,9 +109,14 @@ file and compare its SHA-256 digest with the original. Starting with
 stalled transfer can still outlast this interval.
 
 Use `sudo apt install --only-upgrade langalpha-helper` with the configured
-source. The running helper checks for executable replacement each minute.
-The user service restarts it after a clean exit. To roll back, install a
-known compatible package with `sudo apt install langalpha-helper=<version>`.
+source. Each user running the helper should then run
+`systemctl --user daemon-reload` in their own session to load the updated
+restart policy. This leaves active transfers running. The helper checks
+for executable replacement each minute and the user service restarts
+it after a clean exit. Run `langalpha-helper status` to confirm it returned.
+
+To roll back, install a known compatible package with
+`sudo apt install langalpha-helper=<version>` and reload the user manager.
 Check status again after the restart. Python, browser and workspace
 dependencies have separate lifecycles in Computer Settings.
 
