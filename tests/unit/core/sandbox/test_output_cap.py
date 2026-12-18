@@ -9,8 +9,8 @@ the output, the rest is read and dropped so the code is still known.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
+import shlex
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -221,18 +221,27 @@ class TestDockerExecOutputCap:
         assert not result.stdout_truncated
 
     @pytest.mark.asyncio
-    async def test_a_whole_download_reads_in_ranges_under_the_cap(self, runtime):
-        """A download never asks one exec for the whole file's base64, which
-        the cap would cut."""
-        sent: list[str] = []
+    async def test_a_whole_download_reads_in_ranges_under_the_cap(self, runtime, tmp_path, monkeypatch):
+        """Run the actual reader on a file whose name needs shell quoting."""
+        monkeypatch.setattr("harness.core.sandbox.runtime.STREAM_CHUNK_BYTES", 4)
+        path = tmp_path / "a 'quoted' name"
+        path.write_bytes(b"fullrange")
+        replies = []
 
-        async def exec_(command, timeout=60, **_):
-            sent.append(command)
-            return ExecResult(stdout=base64.b64encode(b"data").decode(), stderr="", exit_code=0)
+        async def exec_(command, timeout):
+            process = await asyncio.create_subprocess_exec(
+                *shlex.split(command), stdout=asyncio.subprocess.PIPE
+            )
+            output, _ = await process.communicate()
+            replies.append(output)
+            return ExecResult(output.decode(), "", process.returncode)
 
         runtime.exec = exec_
-        assert await runtime.download_file("/home/workspace/f") == b"data"
-        assert "head -c" in sent[0]
+        assert await runtime.download_file(str(path)) == b"fullrange"
+        assert len(replies) == 3
+        path.unlink()
+        with pytest.raises(FileNotFoundError):
+            await runtime.download_file(str(path))
 
 
 class TestDockerSessionLogsUnderTheCap:
