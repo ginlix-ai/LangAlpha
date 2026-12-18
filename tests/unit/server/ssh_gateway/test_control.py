@@ -16,6 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import asyncssh
 import pytest
@@ -141,6 +142,9 @@ class _HealthDb:
 def health(monkeypatch: pytest.MonkeyPatch) -> _HealthDb:
     fake = _HealthDb()
     monkeypatch.setattr(control, "health_db", fake)
+    monkeypatch.setattr(
+        control.helper_inventory, "pending", AsyncMock(return_value=None)
+    )
     monkeypatch.setattr(control, "helper_api", lambda: None)
     return fake
 
@@ -267,7 +271,10 @@ def test_every_helper_message_in_the_contract_parses_and_is_acted_on():
     and what the gateway acts on has an example there."""
     for message in FROM_HELPER:
         assert control.parse(json.dumps(message).encode()) == message
-    assert {m["type"] for m in FROM_HELPER} == control.HEALTH_MESSAGES | {"diagnostics"}
+    assert {m["type"] for m in FROM_HELPER} == control.HEALTH_MESSAGES | {
+        "diagnostics",
+        "inventory_v1",
+    }
 
 
 def test_what_is_not_a_message_is_none():
@@ -319,11 +326,28 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         gateway._drop(TUNNEL, "it was removed", Ending.REMOVED)
         sent += await box.heard()
 
+    assert health.word == word
+
+    # Reconnect with the Linux capability after the original kick was lost.
+    request = next(m for m in FROM_GATEWAY if m["type"] == "inventory_v1")
+    answer = of("inventory_v1")[0]
+    complete = AsyncMock()
+    monkeypatch.setattr(control.helper_inventory, "complete", complete)
+    monkeypatch.setattr(control, "helper_api", lambda: None)
+    health.keep_awake = None
+    control.helper_inventory.pending.return_value = request["id"]
+    async with _machine(machine) as (gateway, box):
+        box.say(of("hello")[1])
+        assert (received := await box.heard()) == [request]
+        sent += received
+        box.say({**answer, "id": "stale"}, answer, answer)
+        await asyncio.wait_for(_until(lambda: complete.await_count > 0), 2)
+        complete.assert_awaited_once_with(TUNNEL, request["id"], answer["report"])
+
     shapes = {_shape(m) for m in FROM_GATEWAY}
     assert all(_shape(m) in shapes for m in sent), sent
     assert {_shape(m) for m in sent} == shapes
     assert [m["of"] for m in sent if m["type"] == "ack"] == [m["type"] for m in farewells]
-    assert health.word == word
     with_logs, without = health.diagnostics
     assert with_logs["log_tail"] == of("diagnostics")[0]["log_tail"]
     assert with_logs["checks"] == of("diagnostics")[0]["checks"]
@@ -1463,3 +1487,70 @@ def test_diagnostics_keep_only_checks_as_a_report_reads_them():
         {"name": "n" * 64, "ok": True, "failure": None},
     ]
     assert log_tail == ["one", "three"]
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_closing_only_control_withdraws_inventory_but_keeps_ssh(
+    tunnels, health, machine
+):
+    async with _machine(machine) as (gateway, box):
+        box.say(FROM_HELPER[1])
+        await asyncio.wait_for(
+            _until(lambda: health.stored.detail.get("inventory_v1")), 2
+        )
+        since = health.stored.since
+        box._writer.close()
+        await asyncio.wait_for(
+            _until(lambda: "inventory_v1" not in health.stored.detail), 2
+        )
+        assert health.stored.health == "connected" and health.stored.since == since
+        assert not box.conn.is_closed() and TUNNEL in gateway._forwards
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_returning_login_can_retry_a_discarded_inventory_reply(
+    tunnels, machine, monkeypatch
+):
+    complete = AsyncMock()
+    monkeypatch.setattr(control.helper_inventory, "complete", complete)
+    answer = next(m for m in FROM_HELPER if m["type"] == "inventory_v1")
+    control.helper_inventory.pending.return_value = answer["id"]
+    async with _gateway() as (gateway, port):
+        older = await _first_login(gateway, port, machine)
+        async with older.conn:
+            older.say(FROM_HELPER[1])
+            request = await older.heard()
+            session = _channel(gateway)
+            assert session is not None
+            newer = await _second_login(gateway, port, machine, session)
+            async with newer.conn:
+                newer.say(FROM_HELPER[1])
+                assert await newer.heard() == request
+                older.say(answer, FROM_HELPER[2])
+                await asyncio.wait_for(_until(lambda: len(session.word()) == 2), 2)
+                complete.assert_not_awaited()
+            assert await older.heard() == request
+            older.say(answer)
+            await asyncio.wait_for(_until(lambda: complete.await_count == 1), 2)
+
+
+@pytest.mark.needs_host("loopback")
+@pytest.mark.enable_socket
+@pytest.mark.asyncio
+async def test_failed_inventory_report_survives_one_lost_write(
+    tunnels, machine, monkeypatch
+):
+    complete = AsyncMock(side_effect=[ConnectionError(), None])
+    monkeypatch.setattr(control.helper_inventory, "complete", complete)
+    monkeypatch.setattr(control, "_RETRY_S", (0.01,))
+    control.helper_inventory.pending.return_value = "7"
+    async with _machine(machine) as (_, box):
+        box.say(FROM_HELPER[1])
+        assert await box.heard() == [{"type": "inventory_v1", "id": "7"}]
+        box.say({"type": "inventory_v1", "id": "7", "report": None})
+        await asyncio.wait_for(_until(lambda: complete.await_count == 2), 2)
+        complete.assert_awaited_with(TUNNEL, "7", {})

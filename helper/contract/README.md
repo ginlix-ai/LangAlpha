@@ -70,6 +70,25 @@ second report within a minute (429). The body's checks are the same as in
 
 ## Linux system inventory
 
+On Linux a helper can advertise `"inventory_v1":true` in its control
+`hello`. The gateway then sends `inventory_v1` with a request `id`. The
+helper answers on the same channel with that type, the same ID and a
+`report` in the format below. The operation accepts no commands. A null
+report signals a failed probe.
+
+The backend checks the owner's machine policy first. Concurrent requests
+share one in-flight probe per tunnel. The gateway rechecks pending work on
+reconnect and accepts a reply only from the current login within 12 seconds.
+A different ID supersedes an expired probe. Each new check after completion
+starts a fresh probe. The tunnel retains the last completed result while
+the next probe runs, so a delayed reader can get that result or a newer one.
+Each reader must still own a running Linux helper computer on that tunnel.
+A change of owner or tunnel invalidates that reader alone. Without the
+advertised capability the backend uses the existing SSH subsystem. If the
+control channel closes while forwarding stays up, the gateway withdraws
+the capability so subsequent checks can use SSH. A failed direct probe
+returns an error so the user can check the connection and retry.
+
 An authenticated SSH session can request the `langalpha-inventory-v1`
 subsystem without arguments. Success returns one UTF-8 JSON document on
 stdout, exit status 0 and EOF. See [inventory.json](../../web/src/lib/__tests__/__fixtures__/inventory.json).

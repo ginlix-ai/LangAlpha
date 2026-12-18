@@ -430,3 +430,24 @@ fn waits_longer_after_each_drop_up_to_a_cap() {
     assert!(backoff.after_drop() <= Duration::from_millis(7500));
     assert!(backoff.after_refusal() >= Duration::from_secs(300));
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_replacement_inventory_probe_gets_its_own_answer() -> Result<()> {
+    let key = key();
+    let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
+    let (_gateway, _link, _task) = holding(&fake, key)?;
+    let to_helper = fake.login().await;
+    assert_eq!(fake.line("hello").await["inventory_v1"], true);
+    fake.line("state").await;
+    for id in ["expired", "current"] {
+        to_helper.send(serde_json::json!({"type":"inventory_v1", "id": id}).to_string())?;
+    }
+    let mut answer = fake.line("inventory_v1").await;
+    if answer["id"] == "expired" {
+        answer = fake.line("inventory_v1").await;
+    }
+    assert_eq!(answer["id"], "current");
+    assert_eq!(answer["report"]["programs"].as_array().unwrap().len(), 8);
+    Ok(())
+}

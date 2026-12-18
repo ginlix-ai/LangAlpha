@@ -128,6 +128,7 @@ from src.server.services.ssh_computers import (
 )
 from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, save_runtime_choice
 from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.system_dependencies import system_dependencies
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
@@ -774,7 +775,7 @@ async def ssh_system_dependencies(
     if (
         computer["kind"] != "ssh"
         or computer["status"] != "running"
-        or not config.get("helper")
+        or config.get("helper") is not True
         or (config.get("os") or "").lower() != "linux"
     ):
         raise HTTPException(
@@ -782,15 +783,9 @@ async def ssh_system_dependencies(
         )
     async with _computer_action_errors("inspect system dependencies", computer_id):
         with _repair_refusals():
-            report = await _computer_manager().ssh_system_dependencies(computer)
-            if report is None:
-                return None
-            try:
-                return SystemDependencies.model_validate_json(report, strict=True)
-            except ValueError:
-                raise HTTPException(
-                    status_code=502, detail="Invalid helper inventory."
-                ) from None
+            return await system_dependencies(
+                computer, principal.user_id, _computer_manager()
+            )
 
 
 @router.get("/{computer_id}/ssh/runtime/details", response_model=RuntimeDetails)

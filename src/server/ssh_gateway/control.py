@@ -31,9 +31,10 @@ import asyncssh
 from pydantic import ValidationError
 
 from src.server.contracts import tunnel_health
+from src.server.database import helper_inventory
 from src.server.database import ssh_tunnel_health as health_db
-from src.server.database.ssh_tunnel_health import KICK_COLLECT, KICK_SETTINGS
-from src.server.models.computer_ssh import ComputerSSHCheck
+from src.server.database.ssh_tunnel_health import KICKS, KICK_INVENTORY, KICK_SETTINGS
+from src.server.models.computer_ssh import ComputerSSHCheck, SystemDependencies
 from src.server.services.ssh_tunnels import helper_api
 
 if TYPE_CHECKING:
@@ -244,10 +245,11 @@ class Controls:
             self._written[tunnel_id] = wanted
 
     def hello(self, session: ControlSession) -> None:
-        """Send a machine that said hello its settings, and its owner's ask
-        for diagnostics if one waits: a kick that found no channel is lost."""
+        """Reconcile settings and pending probes after a missed kick."""
         self._spawn(self._send_settings(session))
         self._spawn(self._send_collect(session))
+        if session.inventory_capable:
+            self._spawn(self._send_inventory(session))
 
     def leaving(self, session: ControlSession) -> None:
         """A machine was told its farewell was heard, and closes its tunnel
@@ -354,9 +356,60 @@ class Controls:
         if ask is not None and ask is not _UNREAD:
             session.send({"type": "collect", "id": ask["id"], "logs": ask["logs"]})
 
+    async def _send_inventory(self, session: ControlSession) -> None:
+        if not session.inventory_capable:
+            return
+        # Serialize reads so a slow reconciliation cannot supersede a newer kick.
+        async with session.inventory_lock:
+            ask = await self._read(session, "inventory", helper_inventory.pending)
+        if (
+            isinstance(ask, str)
+            and ask != session.inventory_id
+            and self.session_of(session.tunnel_id) is session
+            and session.send({"type": KICK_INVENTORY, "id": ask})
+        ):
+            session.inventory_id = ask
+
+    def inventory_received(self, session: ControlSession, message: dict) -> None:
+        ask = session.inventory_id
+        if not ask or message.get("id") != ask:
+            return
+        # If dials move back to this login, reconciliation can ask it again.
+        session.inventory_id = None
+        if self.session_of(session.tunnel_id) is not session:
+            return
+        report = message.get("report")
+        if report is not None:
+            try:
+                report = SystemDependencies.model_validate(report, strict=True).model_dump()
+            except ValidationError:
+                logger.warning("Invalid inventory from tunnel %s", session.tunnel_id)
+                report = None
+        self._spawn(self._record_inventory(session, ask, report or {}))
+
+    async def _record_inventory(
+        self, session: ControlSession, ask: str, report: dict
+    ) -> None:
+        # Retry a transient write once. The row rejects an expired, superseded
+        # or already completed generation, even after an ambiguous commit.
+        for delay in (0, _RETRY_S[0]):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
+                    if self.session_of(session.tunnel_id) is session:
+                        await helper_inventory.complete(session.tunnel_id, ask, report)
+                return
+            except Exception:
+                logger.warning(
+                    "Could not store inventory for tunnel %s",
+                    session.tunnel_id,
+                    exc_info=True,
+                )
+
     def kicked(self, payload: str) -> None:
         """A worker's kick, as its NOTIFY carried it: send the tunnel's
-        machine its settings, or its owner's ask for diagnostics.
+        machine its settings or a pending request.
 
         Sent on the channel of the login dials go to now. A login that comes
         up while the row is read is sent both at its own hello, so the kick
@@ -368,12 +421,14 @@ class Controls:
         except (ValueError, KeyError, TypeError):
             logger.warning("Ignored an unreadable control request")
             return
-        if send not in (KICK_SETTINGS, KICK_COLLECT):
+        if not isinstance(send, str) or send not in KICKS:
             logger.warning("Ignored a control request to send %r", send)
             return
         session = self.session_of(tunnel_id)
         if session is None:
             logger.info("Tunnel %s was kicked with no control channel", tunnel_id)
+        elif send == KICK_INVENTORY:
+            self._spawn(self._send_inventory(session))
         elif send == KICK_SETTINGS:
             self._spawn(self._send_settings(session))
         else:
@@ -381,7 +436,7 @@ class Controls:
 
     def reconcile(self) -> None:
         """Send every machine with a control channel what a kick would: its
-        settings and its owner's ask for diagnostics, as the rows now say.
+        settings and pending requests, as the rows now say.
         A machine with nothing to be told is sent nothing, and one whose ask
         it already has answers it once: the second answer finds no ask."""
         for tunnel_id in list(self._tunnels()):
@@ -391,8 +446,7 @@ class Controls:
         """Send one tunnel's machine what :meth:`reconcile` sends each."""
         session = self.session_of(tunnel_id)
         if session is not None:
-            self._spawn(self._send_settings(session))
-            self._spawn(self._send_collect(session))
+            self.hello(session)
 
     async def listen(self) -> None:
         """Take the workers' kicks: they NOTIFY, and this process, which
@@ -430,6 +484,9 @@ class ControlSession(asyncssh.SSHServerSession):
         # Set once the channel is gone, which a removed machine's close waits on.
         self.closed = asyncio.Event()
         self._greeted = False
+        self.inventory_capable = False
+        self.inventory_lock = asyncio.Lock()
+        self.inventory_id: str | None = None
         # Its helper's latest hello, state and farewell, each with when it
         # was heard (``_WORD``), and how many it has said: written whole, so
         # this login's word never mixes with another's.
@@ -476,10 +533,26 @@ class ControlSession(asyncssh.SSHServerSession):
         for line in lines:
             self._receive(line)
 
+    def _stop_sending(self) -> None:
+        self._open = False
+        if self.inventory_capable:
+            self.inventory_capable = False
+            self.inventory_id = None
+            # Let the same connection's forward close first on a full teardown.
+            asyncio.get_running_loop().call_soon(self._withdraw_inventory)
+
+    def _withdraw_inventory(self) -> None:
+        if self.login.forward is None:
+            return
+        # The forward survived. Let the usual health writer select the login.
+        self._word["hello"].pop("inventory_v1", None)
+        self._said += 1
+        self._controls.sync(self.tunnel_id)
+
     def _hang_up(self, why: str) -> None:
         logger.info("Closing the control channel of tunnel %s: %s", self.tunnel_id, why)
         assert self._chan is not None
-        self._open = False
+        self._stop_sending()
         self._buffer = b""
         self._chan.close()
 
@@ -515,6 +588,9 @@ class ControlSession(asyncssh.SSHServerSession):
                 logger.info("Tunnel %s said hello twice on one channel", self.tunnel_id)
                 return
             self._greeted = True
+            self.inventory_capable = (
+                message.get("inventory_v1") is True and message.get("os") == "linux"
+            )
         if kind in HEALTH_MESSAGES:
             heard = {**message, "heard_at": datetime.now(timezone.utc)}
             self._word["farewell" if kind in FAREWELLS else kind] = heard
@@ -526,6 +602,8 @@ class ControlSession(asyncssh.SSHServerSession):
             self.login.ending.announce(tunnel_health.announced(message))
             if self.send({"type": "ack", "of": kind}):
                 self._controls.leaving(self)
+        elif kind == KICK_INVENTORY:
+            self._controls.inventory_received(self, message)
         elif kind == "diagnostics":
             self._controls.diagnostics_received(self.tunnel_id, message)
 
@@ -540,7 +618,7 @@ class ControlSession(asyncssh.SSHServerSession):
         try:
             self._chan.write(encode(message))
         except Exception as e:
-            self._open = False
+            self._stop_sending()
             logger.info("Control channel of tunnel %s took no more: %r", self.tunnel_id, e)
             return False
         return True
@@ -558,9 +636,9 @@ class ControlSession(asyncssh.SSHServerSession):
 
     def eof_received(self) -> bool:
         # Returning False closes the channel, so nothing more is written to it.
-        self._open = False
+        self._stop_sending()
         return False
 
     def connection_lost(self, exc: Optional[Exception]) -> None:
-        self._open = False
+        self._stop_sending()
         self.closed.set()
