@@ -390,6 +390,9 @@ class Controls:
     async def _record_inventory(
         self, session: ControlSession, ask: str, report: dict
     ) -> None:
+        def is_current() -> bool:
+            return self.session_of(session.tunnel_id) is session
+
         # Retry a transient write once. The row rejects an expired, superseded
         # or already completed generation, even after an ambiguous commit.
         for delay in (0, _RETRY_S[0]):
@@ -397,8 +400,10 @@ class Controls:
                 await asyncio.sleep(delay)
             try:
                 async with asyncio.timeout(_ROW_TIMEOUT_S), self._lookups:
-                    if self.session_of(session.tunnel_id) is session:
-                        await helper_inventory.complete(session.tunnel_id, ask, report)
+                    if is_current():
+                        await helper_inventory.complete(
+                            session.tunnel_id, ask, report, is_current=is_current
+                        )
                 return
             except Exception:
                 logger.warning(

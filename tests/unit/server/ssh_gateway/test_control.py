@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import asyncssh
 import pytest
@@ -342,7 +342,9 @@ async def test_the_gateway_sends_every_message_of_the_contract_and_only_those(
         sent += received
         box.say({**answer, "id": "stale"}, answer, answer)
         await asyncio.wait_for(_until(lambda: complete.await_count > 0), 2)
-        complete.assert_awaited_once_with(TUNNEL, request["id"], answer["report"])
+        complete.assert_awaited_once_with(
+            TUNNEL, request["id"], answer["report"], is_current=ANY
+        )
 
     shapes = {_shape(m) for m in FROM_GATEWAY}
     assert all(_shape(m) in shapes for m in sent), sent
@@ -1553,4 +1555,4 @@ async def test_failed_inventory_report_survives_one_lost_write(
         assert await box.heard() == [{"type": "inventory_v1", "id": "7"}]
         box.say({"type": "inventory_v1", "id": "7", "report": None})
         await asyncio.wait_for(_until(lambda: complete.await_count == 2), 2)
-        complete.assert_awaited_with(TUNNEL, "7", {})
+        complete.assert_awaited_with(TUNNEL, "7", {}, is_current=ANY)

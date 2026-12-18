@@ -257,12 +257,8 @@ async def test_a_computers_tunnel_is_read_with_whether_it_is_down(tunnel, test_d
             await conn.execute("DELETE FROM ssh_gateway_state")
 
 
-async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
-    tunnel, test_db_pool, kicks
-):
-    import asyncio
-
-    from src.server.database import helper_inventory as jobs
+@pytest.fixture
+def inventory_computer(tunnel):
     from src.server.database.computer import create_computer
 
     async def add(name):
@@ -283,6 +279,19 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
         )
         return cid
 
+    return add
+
+
+async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
+    tunnel, test_db_pool, kicks, inventory_computer
+):
+    import asyncio
+
+    from src.server.database import helper_inventory as jobs
+
+    async def complete(ask, report):
+        await jobs.complete(tunnel, ask, report, is_current=lambda: True)
+
     async def expire():
         async with test_db_pool.connection() as conn:
             await conn.execute(
@@ -297,7 +306,8 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
                 (cid,),
             )
 
-    a, b = await add("Inventory A"), await add("Inventory B")
+    a = await inventory_computer("Inventory A")
+    b = await inventory_computer("Inventory B")
     assert await jobs.request(tunnel, a, USER) is None
     await health_db.record_control(
         tunnel, [{**HELLO, "os": "linux", "inventory_v1": True}]
@@ -310,14 +320,14 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     assert first and first == same == sibling
     assert await jobs.pending(tunnel) == str(first)
     assert await kicks() == [{"tunnel_id": tunnel, "send": "inventory_v1"}]
-    await jobs.complete(tunnel, "stale", {"wrong": True})
+    await complete("stale", {"wrong": True})
     assert await jobs.result(tunnel, a, USER, first) is None
 
     # The reader that started the check can leave without breaking the other.
     await detach(a)
     assert await jobs.pending(tunnel) == str(first)
-    await jobs.complete(tunnel, str(first), {"ok": True})
-    await jobs.complete(tunnel, str(first), {"wrong": True})
+    await complete(str(first), {"ok": True})
+    await complete(str(first), {"wrong": True})
     assert await jobs.pending(tunnel) is None
     with pytest.raises(jobs.BindingChanged):
         await jobs.result(tunnel, a, USER, first)
@@ -331,7 +341,7 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
     assert await jobs.result(tunnel, b, USER, retry) is None
     await expire()
-    await jobs.complete(tunnel, str(retry), {"late": True})
+    await complete(str(retry), {"late": True})
     with pytest.raises(TimeoutError):
         await jobs.result(tunnel, b, USER, retry)
     assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
@@ -339,17 +349,17 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     assert last > retry
     await detach(b)
     assert await jobs.pending(tunnel) is None
-    await jobs.complete(tunnel, str(last), {"wrong": True})
+    await complete(str(last), {"wrong": True})
     with pytest.raises(jobs.BindingChanged):
         await jobs.result(tunnel, b, USER, last)
 
     # The gateway may have already found no eligible reader on the last
     # notification. A new computer must start a probe and notify it again.
-    c = await add("Inventory C")
+    c = await inventory_computer("Inventory C")
     fresh = await jobs.request(tunnel, c, USER)
     assert fresh > last
     assert await jobs.pending(tunnel) == str(fresh)
-    await jobs.complete(tunnel, str(fresh), {})
+    await complete(str(fresh), {})
     assert await jobs.result(tunnel, c, USER, fresh) == {}
 
     # A stalled writer must not exhaust the worker pool before polling begins.
@@ -365,3 +375,48 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
                 await _probe(tunnel, c, USER)
             assert blocked.value.status_code == 504
     assert await jobs.request(tunnel, c, USER) > fresh
+
+
+async def test_inventory_handoff_during_blocked_completion(
+    tunnel, test_db_pool, inventory_computer
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    import asyncssh
+
+    from src.server.database import helper_inventory as jobs
+    from src.server.ssh_gateway.server import Gateway
+
+    cid = await inventory_computer("Inventory takeover")
+    await health_db.record_control(
+        tunnel, [{**HELLO, "os": "linux", "inventory_v1": True}]
+    )
+    generation = await jobs.request(tunnel, cid, USER)
+    assert generation
+    controls = Gateway(asyncssh.generate_private_key("ssh-ed25519")).controls
+    older = current = SimpleNamespace(tunnel_id=tunnel)
+    controls.session_of = lambda _: current
+
+    async with test_db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "SELECT 1 FROM ssh_tunnels WHERE tunnel_id = %s FOR UPDATE", (tunnel,)
+        )
+        writer = asyncio.create_task(
+            controls._record_inventory(older, str(generation), {"from": "older"})
+        )
+        # Switch only once the UPDATE is actually waiting on our row lock.
+        async with asyncio.timeout(3):
+            while True:
+                blocked = await conn.execute(
+                    "SELECT 1 FROM pg_locks WHERE NOT granted "
+                    "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                )
+                if await blocked.fetchone():
+                    break
+                await asyncio.sleep(0.01)
+        current = SimpleNamespace(tunnel_id=tunnel)
+    await writer
+    assert await jobs.result(tunnel, cid, USER, generation) is None
+    await controls._record_inventory(current, str(generation), {"from": "current"})
+    assert await jobs.result(tunnel, cid, USER, generation) == {"from": "current"}

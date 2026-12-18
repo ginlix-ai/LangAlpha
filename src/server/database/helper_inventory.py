@@ -6,6 +6,9 @@ readable while the next runs so even a delayed poll can get a fresh answer.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from psycopg import Rollback
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
@@ -87,14 +90,20 @@ async def pending(tunnel: str) -> str | None:
         return row["id"] if row else None
 
 
-async def complete(tunnel: str, ask: str, report: dict) -> None:
-    async with get_db_connection() as conn:
+async def complete(
+    tunnel: str, ask: str, report: dict, *, is_current: Callable[[], bool]
+) -> None:
+    async with get_db_connection() as conn, conn.transaction() as tx:
         await conn.execute(
             f"""UPDATE ssh_tunnels t SET inventory_report = %s,
                     inventory_completed = inventory_generation, inventory_readers = NULL
                 WHERE tunnel_id = %s::uuid AND inventory_generation::text = %s AND {_WANTED}""",
             (Json(report), tunnel, ask),
         )
+        # The gateway can switch logins while we wait for the pool or row.
+        # Recheck under the row lock before making this generation visible.
+        if not is_current():
+            raise Rollback(tx)
 
 
 async def result(
