@@ -14,10 +14,9 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, Optional
+from typing import Any, Optional
 
 import httpx
-from pydantic import Field
 
 try:
     from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
@@ -310,7 +309,7 @@ async def _search(
 
 @mcp.tool(annotations=READ_ONLY)
 async def search_posts(
-    query: Annotated[str, Field(examples=["$TSLA -is:retweet lang:en"])],
+    query: str,
     bearer_token: Optional[str] = None,
     max_results: int = 10,
     start_time: Optional[str] = None,
@@ -350,7 +349,7 @@ async def search_posts(
 
 @mcp.tool(annotations=READ_ONLY)
 async def search_all_posts(
-    query: Annotated[str, Field(examples=["$TSLA (earnings OR guidance)"])],
+    query: str,
     bearer_token: Optional[str] = None,
     max_results: int = 10,
     start_time: Optional[str] = None,
@@ -389,7 +388,7 @@ async def search_all_posts(
 
 @mcp.tool(annotations=READ_ONLY)
 async def get_user_by_username(
-    username: Annotated[str, Field(examples=["XDevelopers"])],
+    username: str,
     bearer_token: Optional[str] = None,
 ) -> _OUT_USER:
     """Look up an X user profile by handle (without @).

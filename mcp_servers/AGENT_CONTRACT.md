@@ -184,12 +184,15 @@ The wrapper and Markdown show the same call. A tool without an explicit
 `readOnlyHint: true`, a tool marked destructive, or a tool without a complete
 valid example gets only an import in Markdown. Hints affect documentation only.
 Keep credentials, private IDs and host-filled arguments out of examples.
+If callers must supply a vault secret, leave the call out and document how
+to retrieve the secret in the argument description.
 
 Validation checks the request the wrapper sends, including optional defaults.
 The generator uses the declared JSON Schema dialect or 2020-12 when omitted.
 It skips examples for unknown dialects, schemas that require reference resolution,
-regular expressions or uniqueness checks, and schemas over the size or depth
-limits. Schema validation cannot confirm that a dated contract is still listed.
+regular expressions, uniqueness checks, `unevaluatedProperties` or
+`unevaluatedItems`, and schemas over the size or depth limits. Schema validation
+cannot confirm that a dated contract is still listed.
 
 ## Content pinning
 

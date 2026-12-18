@@ -268,9 +268,11 @@ def test_examples_match_the_calls_sent_by_the_wrapper(server):
             assert doc.count("## Returns") == 1 and returns in doc
             assert namespace[tool.name].__annotations__["return"] is dict
             assert tool.to_dict()["return_type"] == "dict"
-        if tool.name in {"get_tweet_by_id", "get_conversation"}:
-            # Both require a real post ID from the user's task.
+        if server == "x_api":
+            # The caller must supply a bearer token from the vault.
             assert "## Import" in doc and "result =" not in doc
+            assert "result =" not in namespace[tool.name].__doc__
+            assert "bearer_token" in doc
             continue
         (call,) = [line for line in doc.splitlines() if line.startswith("result = ")]
         assert call in namespace[tool.name].__doc__

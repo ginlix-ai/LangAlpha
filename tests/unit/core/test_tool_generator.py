@@ -877,6 +877,20 @@ def test_windows_docstring_keeps_argument_guidance_separate_from_notes():
     assert docs.returns == "dict: Data."
 
 
+@pytest.mark.parametrize("keyword", ["unevaluatedProperties", "unevaluatedItems"])
+def test_unevaluated_keywords_skip_validation_even_in_nested_schemas(monkeypatch, keyword):
+    def unexpected_validation(*args, **kwargs):
+        pytest.fail("Unsupported schema reached the validator")
+
+    monkeypatch.setattr("harness.core.mcp_examples.Draft202012Validator", unexpected_validation)
+    schema = {
+        "type": "object",
+        "properties": {"query": {"allOf": [{keyword: False}]}},
+        "examples": [{"query": {}}],
+    }
+    assert _example_call(schema) is None
+
+
 def test_examples_follow_the_declared_json_schema_dialect():
     schema = {
         "$schema": "http://json-schema.org/draft-07/schema#",

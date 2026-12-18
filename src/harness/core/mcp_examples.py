@@ -14,13 +14,26 @@ from referencing import Registry
 _MAX_SCHEMA_CHARS = 32_768
 _MAX_CHOICES = 8
 
+# Tracking evaluated fields or items can revisit the same subschemas many
+# times even when both the input and the schema are small.
+_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "$ref",
+        "$dynamicRef",
+        "$recursiveRef",
+        "patternProperties",
+        "unevaluatedProperties",
+        "unevaluatedItems",
+    }
+)
+
 
 def _safe_schema(node: Any, depth: int = 0) -> bool:
     if depth > 24:
         return False
     if isinstance(node, dict):
         if (
-            any(k in node for k in ("$ref", "$dynamicRef", "$recursiveRef", "patternProperties"))
+            not _UNSUPPORTED_KEYWORDS.isdisjoint(node)
             or isinstance(node.get("pattern"), str)
             or node.get("uniqueItems") is True
         ):
