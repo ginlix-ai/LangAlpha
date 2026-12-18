@@ -10,9 +10,9 @@ and XTest is one request, so this speaks the protocol itself (``xclient``).
 from __future__ import annotations
 
 import logging
-import select
 import struct
 
+from . import screen
 from .xclient import XClient
 from .xclient import XError as XInputError
 
@@ -113,9 +113,9 @@ class Pointer(XClient):
         )
         try:
             # Replies are never read past the handshake; an error the server
-            # sends back is drained so its buffer cannot fill. Asked of select
+            # sends back is drained so its buffer cannot fill. Check readiness
             # first: a socket with a timeout waits that long in recv for data.
-            while select.select([self._sock], [], [], 0)[0]:
+            while screen.readable(self._sock.fileno(), 0):
                 if not self._sock.recv(4096):
                     raise XInputError("the X server closed the connection")
         except OSError as e:

@@ -15,10 +15,13 @@ only this user can read, which reaches Chrome through the engine's environment.
 from __future__ import annotations
 
 import os
+import secrets
 import select
 import signal
+import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -124,72 +127,113 @@ def end() -> None:
 
 
 def _start(width: int, height: int, retired: str) -> str | None:
-    if os.path.isdir("/tmp/.X11-unix") and not os.access("/tmp/.X11-unix", os.W_OK):
-        return None
     if which(VIRTUAL_SCREEN) is None:
         return None
     try:
         _keep_cookie()
     except OSError:
         return None
-    read_end, write_end = os.pipe()
-    try:
-        # The server picks a free display itself and writes its number here:
-        # probing for one would race another server starting.
-        server = subprocess.Popen(
-            [
-                VIRTUAL_SCREEN,
-                "-displayfd", str(write_end),
-                "-screen", "0", f"{width}x{height}x24",
-                "-nolisten", "tcp",
-                "-auth", auth_file(),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            pass_fds=(write_end,),
-            start_new_session=True,
-            cwd="/",
-        )
-    except OSError:
-        os.close(read_end)
-        os.close(write_end)
+    # WSLg can mount the socket directory read-only. Automatic selection
+    # then scans unusable paths, but an explicit display can listen on the
+    # Linux abstract socket alone. Let Xvfb arbitrate collisions.
+    explicit = os.path.isdir("/tmp/.X11-unix") and not os.access(
+        "/tmp/.X11-unix", os.W_OK
+    )
+    if explicit and not sys.platform.startswith("linux"):
         return None
-    os.close(write_end)
-    try:
-        number = _read_display(read_end)
-    finally:
-        os.close(read_end)
-    if number is None:
-        server.kill()
-        return None
-    display = f":{number}"
-    try:
-        write_record(_RECORD, Screen(display, server.pid, width, height, retired))
-    except OSError:
-        # A server no record names is one ``end`` could never stop.
-        server.kill()
-        return None
-    return display
-
-
-def _read_display(fd: int) -> int | None:
-    """The display number the server writes once it listens, or None when it
-    exits first or takes longer than ``_START_S``."""
     deadline = time.monotonic() + _START_S
-    written = b""
-    while b"\n" not in written:
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([fd], [], [], left)[0]:
+    for _ in range(3 if explicit else 1):
+        requested = 1000 + secrets.randbelow(9000) if explicit else None
+        try:
+            display = _launch(width, height, retired, requested, deadline)
+        except OSError:
             return None
-        chunk = os.read(fd, 16)
+        if display or time.monotonic() >= deadline:
+            return display
+    return None
+
+
+def _owns_socket(number: int, pid: int, deadline: float) -> bool:
+    # Never send the cookie to another server that won the display number.
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(max(0, deadline - time.monotonic()))
+            sock.connect(f"\0/tmp/.X11-unix/X{number}")
+            peer = sock.getsockopt(
+                socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
+            )
+            return struct.unpack("iII", peer)[0] == pid
+    except OSError:
+        return False
+
+
+def _launch(
+    width: int, height: int, retired: str, requested: int | None, deadline: float
+) -> str | None:
+    # Use stdout for Xvfb's readiness pipe, just as the helper probe does.
+    server = subprocess.Popen(
+        [
+            VIRTUAL_SCREEN,
+            *([f":{requested}", "-nolisten", "unix"] if requested is not None else []),
+            "-displayfd", "1",
+            "-screen", "0", f"{width}x{height}x24",
+            # Keep the screen between clients so a reset cannot drop the next one.
+            "-noreset",
+            "-nolisten", "tcp",
+            "-auth", auth_file(),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        cwd="/",
+    )
+    kept = False
+    try:
+        assert server.stdout is not None
+        with server.stdout as pipe:
+            number = _read_display(pipe.fileno(), deadline)
+        if number is None:
+            return None
+        if requested is not None and (
+            number != requested or not _owns_socket(requested, server.pid, deadline)
+        ):
+            return None
+        display = f":{number}"
+        write_record(_RECORD, Screen(display, server.pid, width, height, retired))
+        kept = True
+        return display
+    finally:
+        # A failed attempt must never leave an untracked server.
+        if not kept:
+            server.terminate()
+            try:
+                server.wait(timeout=max(0, min(1, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+
+
+def readable(fd: int, timeout_s: float) -> bool:
+    """The browser bridge can have descriptors above select()'s limit."""
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(max(0, timeout_s) * 1000))
+
+
+def _read_display(fd: int, deadline: float) -> int | None:
+    written = b""
+    while len(written) < 16:
+        left = deadline - time.monotonic()
+        if left <= 0 or not readable(fd, left):
+            return None
+        chunk = os.read(fd, 16 - len(written))
         if not chunk:
             return None
         written += chunk
-    try:
-        return int(written.split(b"\n", 1)[0])
-    except ValueError:
-        return None
+        if written.endswith(b"\n"):
+            return int(written[:-1]) if written[:-1].isdigit() else None
+    return None
 
 
 def cookie() -> bytes:

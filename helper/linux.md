@@ -39,9 +39,13 @@ available, the Debian package and version. On APT systems, select missing progra
 those packages for all users. The command uses `--reinstall` to restore
 missing files even when APT still considers their packages installed.
 Choose **Check again** to verify the result. Elsewhere use the system
-package manager and recheck. The helper never runs sudo. A failed Xvfb check can mean
-WSL's display socket directory is read-only. The browser can still run
-headless.
+package manager and recheck. The helper never runs sudo.
+
+On WSL, leave the WSLg display directory mounted as provided. When it
+is read-only, the helper and browser use a Linux abstract socket for
+Xvfb. Each tries up to three display numbers from 1000 to 9999 within
+one startup deadline and checks which process owns the socket. If a
+display still cannot start, the browser can run headless.
 
 Helper 0.2.0 and later support `langalpha-helper inventory` locally. Only
 programs under `/usr/bin` are checked. A copy elsewhere on your PATH

@@ -21,6 +21,11 @@ for name in ("curl", "tar", "Xvfb"):
     tool = programs[name]
     assert tool["status"] == "ready" and tool["package"] and tool["version"], tool
 PY
+# Simulate WSLg for an unprivileged process. An existing but unwritable
+# directory must allow an abstract-only display, with no socket left behind.
+chmod 1555 /tmp/.X11-unix
+runuser -u nobody -- langalpha-helper inventory > /tmp/restricted
+cmp /tmp/inventory /tmp/restricted
 test -z "$(ls -A /tmp/.X11-unix)"
 apt-get install --reinstall -yqq /tmp/helper.deb
 test "$id" = "$(cat /var/lib/langalpha-helper/installation)"

@@ -8,9 +8,9 @@ ends the process when the screen ends under it.
 
 from __future__ import annotations
 
-import select
 import struct
 
+from . import screen
 from .xclient import XClient, XError
 
 _QUERY_VERSION, _CREATE, _SUBTRACT = 0, 1, 3
@@ -67,7 +67,7 @@ class Damage(XClient):
         if self._drawn or self._refused:
             return True
         try:
-            if select.select([self._sock], [], [], timeout_s)[0]:
+            if screen.readable(self._sock.fileno(), timeout_s):
                 self._receive()
         except OSError as e:
             raise Gone from e

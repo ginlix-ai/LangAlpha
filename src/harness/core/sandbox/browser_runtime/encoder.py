@@ -143,6 +143,11 @@ class Encoder:
                 "video_size": f"{region.width}x{region.height}",
                 "framerate": str(self._fps),
                 "draw_mouse": "0",
+                # x11grab knows the format. Keep the probe short and discard
+                # its frames. They predate the damage watch, so the first
+                # repaint could otherwise stay hidden until another draw.
+                "probesize": "32",
+                "fflags": "nobuffer",
             },
         )
         damage: xdamage.Damage | None = None
