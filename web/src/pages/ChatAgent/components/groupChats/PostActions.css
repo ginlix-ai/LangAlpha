@@ -1,0 +1,51 @@
+/* A post's actions: the selection toolbar's surface and buttons, placed in
+   the post's own box rather than fixed to the screen. */
+.post-actions {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-muted);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-card);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.post-actions .selection-quote-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.post-actions .selection-quote-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (pointer: coarse) {
+  .post-actions .selection-quote-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .post-actions .selection-quote-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* A post in the list, which keyboard focus reaches one at a time. */
+[data-post-row] {
+  position: relative;
+  border-radius: 8px;
+  outline: none;
+}
+
+[data-post-row]:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}

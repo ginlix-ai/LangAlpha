@@ -28,6 +28,13 @@ export function isFeatureEnabled(features: FeatureState[] | undefined, key: stri
   return features?.find((f) => f.key === key)?.enabled ?? false;
 }
 
+/** Whether the deployment has a flag on at all, whatever this person's own
+ *  value: the server lists only those (a switched-off one is left out, with
+ *  every surface it opens). No read yet means off. */
+export function isFeatureOffered(features: FeatureState[] | undefined, key: string): boolean {
+  return features?.some((f) => f.key === key) ?? false;
+}
+
 /**
  * Effective enabled state for one flag. Features fail CLOSED in the UI: this
  * returns false while the query is loading or errored, so a gated surface never

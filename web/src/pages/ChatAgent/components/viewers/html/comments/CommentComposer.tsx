@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,7 @@ import { CommentField, FieldFrame } from './CommentField';
 import { FieldFocus } from './fieldFocus';
 import { useSubmitting } from './useSubmitting';
 import { INTENT_LABEL, enterFor, footerLayout } from './composerFooter';
+import { useComposerFocus } from './useComposerFocus';
 import { useCommentSurface } from './commentSurface';
 import type { CommentIntent } from '../../../artifactComments/destinations';
 
@@ -81,6 +82,87 @@ interface CommentComposerProps {
 }
 
 /**
+ * Over the page, a new comment's box names its spot over the field: the
+ * name with the box's ×, the parts as chips, the words picked, and "Add a
+ * part" on a touch screen.
+ */
+export function DraftHead({ mode }: { mode: ComposerMode }): React.ReactElement | null {
+  const { t } = useTranslation();
+  if (mode.kind !== 'over') return null;
+  const over = mode;
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1 truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }} title={over.head}>
+          {over.head}
+        </div>
+        {/* Its 28 px reach the box's padding, so the row stays the line's height. */}
+        <button
+          type="button"
+          className="page-comment-icon-btn page-comment-draft-close tap-target -my-1.5 -mr-1.5 shrink-0"
+          onClick={over.onClose}
+          aria-label={t('pageViewer:comments.cancelDraft')}
+          aria-keyshortcuts="Escape"
+          title={t('pageViewer:comments.cancelDraftTitle')}
+        >
+          <X className="h-[15px] w-[15px]" aria-hidden />
+        </button>
+      </div>
+      {over.parts && <PartChips labels={over.parts.labels} onDrop={over.parts.onDrop} />}
+      {over.quote && <p className={cn('page-comment-quote text-xs', over.fullQuote ? 'page-comment-quote-full' : 'line-clamp-2')}>{over.quote}</p>}
+      {over.addPart && (
+        <button
+          type="button"
+          className="page-comment-add-part tap-target hidden pointer-coarse:inline-flex"
+          aria-pressed={over.addPart.on}
+          onClick={over.addPart.onToggle}
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden />
+          {t('pageViewer:comments.addPart')}
+        </button>
+      )}
+    </>
+  );
+}
+
+/**
+ * The question that takes the footer's place when the owner leaves a new
+ * comment with words in it: keep writing, or throw them away.
+ */
+export function DiscardQuestion({ mode, buttonSize, fieldRef }: {
+  mode: Exclude<ComposerMode, { kind: 'reply' }>;
+  buttonSize: string;
+  fieldRef: React.RefObject<HTMLTextAreaElement | null>;
+}): React.ReactElement {
+  const { t } = useTranslation();
+  return (
+    <>
+      {/* Held whole: past the line's room, the buttons wrap under it instead. */}
+      <span role="alert" className="max-w-full shrink-0 grow truncate text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+        {t('pageViewer:comments.discardConfirm')}
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={cn(buttonSize, 'px-2 text-xs')}
+          onClick={() => {
+            mode.onKeepWriting();
+            fieldRef.current?.focus();
+          }}
+        >
+          {t('pageViewer:comments.keepWriting')}
+        </Button>
+        <Button type="button" size="sm" variant="destructive" className={cn(buttonSize, 'px-2.5 text-xs')} onClick={mode.onDiscard}>
+          {t('pageViewer:comments.discard')}
+        </Button>
+      </span>
+    </>
+  );
+}
+
+/**
  * The owner's words and where they go, one compact card: the spot it is on,
  * the field, and a footer whose layout and keys are `composerFooter`'s.
  * Unticking "For the agent" keeps the words on the page as a note.
@@ -99,6 +181,7 @@ export function CommentComposer({
   const embedded = mode.kind !== 'over';
   const autoFocus = drafting?.takesFocus ?? false;
   const confirmDiscard = drafting?.confirmDiscard ?? false;
+  useComposerFocus({ mode, rootRef, fieldRef });
   const forAgent = drafting ? drafting.forAgent : ownTick;
   const setForAgent = drafting ? drafting.onForAgentChange : setOwnTick;
   const head = over?.head;
@@ -119,41 +202,6 @@ export function CommentComposer({
   const tickedPrimary = footerLayout(true, shownQueue, enter).primary;
   const untickedPrimary = footerLayout(false, shownQueue, enter).primary;
 
-  // Words carried in from another box (a new spot picked, or the list a
-  // version change sent the draft to) are written on from their end; a field
-  // focused on mount puts the caret at the start.
-  useEffect(() => {
-    const field = fieldRef.current;
-    if (!autoFocus || !field || document.activeElement !== field) return;
-    field.setSelectionRange(field.value.length, field.value.length);
-  }, [autoFocus]);
-
-  // A part added or dropped is a press on the page or on a chip, which takes
-  // the focus from the words; it comes back so typing goes on. Not on a touch
-  // screen, where it would raise the keyboard over the page being picked on.
-  const partsKey = over ? [over.head, ...(over.parts?.labels ?? [])].join('\n') : null;
-  const partsSeen = useRef(partsKey);
-  useEffect(() => {
-    if (partsSeen.current === partsKey) return;
-    partsSeen.current = partsKey;
-    const active = document.activeElement;
-    const left = !active || active === document.body || active instanceof HTMLIFrameElement;
-    if (left && !window.matchMedia?.('(pointer: coarse)').matches) fieldRef.current?.focus({ preventScroll: true });
-  }, [partsKey]);
-
-  // The question going (Esc, or writing on) takes its buttons with it: the
-  // focus they held, or the ×'s, comes back to the words rather than the page.
-  const asked = useRef(confirmDiscard);
-  useEffect(() => {
-    const was = asked.current;
-    asked.current = confirmDiscard;
-    if (!was || confirmDiscard) return;
-    const active = document.activeElement;
-    if (active === document.body || (active && active !== fieldRef.current && rootRef.current?.contains(active))) {
-      fieldRef.current?.focus({ preventScroll: true });
-    }
-  }, [confirmDiscard]);
-
   // Held, not hidden, while the destination is read: it comes in a moment.
   const held = (route: CommentIntent) => empty || busy || (route !== 'note' && !canSend);
   const submit = (route: CommentIntent) => {
@@ -165,37 +213,7 @@ export function CommentComposer({
 
   return (
     <FieldFrame ref={rootRef} data-comment-composer="" inline={embedded}>
-      {over && (
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 truncate text-xs" style={{ color: 'var(--color-text-tertiary)' }} title={over.head}>
-            {over.head}
-          </div>
-          {/* Its 28 px reach the box's padding, so the row stays the line's height. */}
-          <button
-            type="button"
-            className="page-comment-icon-btn page-comment-draft-close tap-target -my-1.5 -mr-1.5 shrink-0"
-            onClick={over.onClose}
-            aria-label={t('pageViewer:comments.cancelDraft')}
-            aria-keyshortcuts="Escape"
-            title={t('pageViewer:comments.cancelDraftTitle')}
-          >
-            <X className="h-[15px] w-[15px]" aria-hidden />
-          </button>
-        </div>
-      )}
-      {over?.parts && <PartChips labels={over.parts.labels} onDrop={over.parts.onDrop} />}
-      {over?.quote && <p className={cn('page-comment-quote text-xs', over.fullQuote ? 'page-comment-quote-full' : 'line-clamp-2')}>{over.quote}</p>}
-      {over?.addPart && (
-        <button
-          type="button"
-          className="page-comment-add-part tap-target hidden pointer-coarse:inline-flex"
-          aria-pressed={over.addPart.on}
-          onClick={over.addPart.onToggle}
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          {t('pageViewer:comments.addPart')}
-        </button>
-      )}
+      <DraftHead mode={mode} />
       <CommentField
         ref={fieldRef}
         value={value}
@@ -225,29 +243,7 @@ export function CommentComposer({
           line, right-aligned, rather than cutting the label short. */}
       <SwapCell as="div" sizeToIncoming swapKey={confirmDiscard ? 'discard' : 'routes'} layerClassName="flex min-h-7 flex-wrap items-center gap-1">
         {drafting?.confirmDiscard ? (
-          <>
-            {/* Held whole: past the line's room, the buttons wrap under it instead. */}
-            <span role="alert" className="max-w-full shrink-0 grow truncate text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('pageViewer:comments.discardConfirm')}
-            </span>
-            <span className="ml-auto flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={cn(buttonSize, 'px-2 text-xs')}
-                onClick={() => {
-                  drafting.onKeepWriting();
-                  fieldRef.current?.focus();
-                }}
-              >
-                {t('pageViewer:comments.keepWriting')}
-              </Button>
-              <Button type="button" size="sm" variant="destructive" className={cn(buttonSize, 'px-2.5 text-xs')} onClick={drafting.onDiscard}>
-                {t('pageViewer:comments.discard')}
-              </Button>
-            </span>
-          </>
+          <DiscardQuestion mode={drafting} buttonSize={buttonSize} fieldRef={fieldRef} />
         ) : (
           <>
             <CheckboxChoice

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
+import { knownGroupChat } from '@/lib/groupChats';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Workspace } from '@/types/api';
 import { navThreadRows } from './useNavigationData';
@@ -46,8 +47,11 @@ export function useRemoveThread(currentThreadId: string | null | undefined, fall
   const openThread = useCallback((wsId: string, threadId: string, { replace = false } = {}) => {
     // A second history entry for the thread on screen would make Back look dead.
     if (threadId === currentRef.current) return;
-    navigate(`/chat/t/${threadId}`, { replace, state: { workspaceId: wsId, ...routeState(wsId) } });
-  }, [navigate, routeState]);
+    navigate(`/chat/t/${threadId}`, {
+      replace,
+      state: { workspaceId: wsId, ...routeState(wsId), groupChat: knownGroupChat(queryClient, threadId) },
+    });
+  }, [navigate, routeState, queryClient]);
 
   /**
    * `remove` resolves whether the server took it (or rejects, which reaches

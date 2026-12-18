@@ -209,6 +209,14 @@ describe('useFileAttachments', () => {
     expect(discard).toHaveBeenCalledExactlyOnceWith('att-z');
   });
 
+  it('holds as many files as its composer allows', async () => {
+    heldRelay();
+    const { result } = renderHook(() => useFileAttachments({ maxFiles: 10 }));
+    act(() => result.current.handleFiles(Array.from({ length: 12 }, (_, i) => csv(`f${i}.csv`))));
+    await flush();
+    expect(result.current.attachedFiles).toHaveLength(10);
+  });
+
   it('takes the ready files for a send without discarding them, and puts back given-back files as ready', async () => {
     const sends = heldRelay();
     const { result } = renderHook(() => useFileAttachments());

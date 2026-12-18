@@ -3,7 +3,9 @@
  * the caller, so only code behind `useFeatureEnabled('bots')` calls them.
  */
 import { api } from '@/api/client';
-import type { Bot, BotCreate, BotPatch, BotsResponse, BotSuggestMore, BotSuggestResponse } from '@/types/bots';
+import type {
+  Bot, BotCreate, BotPatch, BotsResponse, BotSuggestMore, BotSuggestResponse, SeatedBotsResponse,
+} from '@/types/bots';
 import type { ThreadsResponse } from '@/types/api';
 
 const BASE = '/api/v1/bots';
@@ -49,4 +51,37 @@ export async function deleteBot(botId: string): Promise<void> {
 export async function listBotThreads(botId: string, limit: number, offset = 0): Promise<ThreadsResponse> {
   const { data } = await api.get<ThreadsResponse>(`${one(botId)}/threads`, { params: { limit, offset } });
   return data;
+}
+
+const seat = (botId: string, workspaceId: string) => `${one(botId)}/seats/${encodeURIComponent(workspaceId)}`;
+const inChat = (threadId?: string | null) => (threadId ? { params: { thread_id: threadId } } : undefined);
+
+/** Puts a bot in a shared workspace, where its owner can then call it: the
+ *  whole workspace, or with `threadId` that one chat, which replaces a
+ *  whole-workspace seat and keeps its other chats. Idempotent. Needs
+ *  `bots_in_shared_workspaces` on for the caller, and the workspace to let
+ *  members bring their bots (403 `member_bots_off` otherwise). */
+export async function seatBot(botId: string, workspaceId: string, threadId?: string | null): Promise<Bot> {
+  const { data } = await api.put<Bot>(seat(botId, workspaceId), undefined, inChat(threadId));
+  return data;
+}
+
+/** Takes a bot out of a shared workspace and every chat in it, or with
+ *  `threadId` out of that chat only, which changes nothing while it is in
+ *  the whole workspace. */
+export async function unseatBot(botId: string, workspaceId: string, threadId?: string | null): Promise<void> {
+  await api.delete(seat(botId, workspaceId), inChat(threadId));
+}
+
+/** The bots in a shared workspace, for any of its members; with `threadId`,
+ *  only those that can be called in that chat. */
+export async function listSeatedBots(
+  workspaceId: string,
+  { threadId, signal }: { threadId?: string | null; signal?: AbortSignal } = {},
+): Promise<SeatedBotsResponse> {
+  const { data } = await api.get<SeatedBotsResponse>(
+    `/api/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/bots`,
+    { signal, ...inChat(threadId) },
+  );
+  return { member_bots: !!data.member_bots, bots: data.bots ?? [] };
 }

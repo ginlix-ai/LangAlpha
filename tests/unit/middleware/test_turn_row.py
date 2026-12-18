@@ -1181,6 +1181,30 @@ class TestWhereAHomeTurnRuns:
         assert "home_away" not in _provenance(sub)
 
 
+class TestTheMessageThatOpenedTheTurn:
+    """In a bot's own chat the row names the id of the user's message, which
+    the bot may quote it by (``services/bots/own_chat.py``)."""
+
+    LINE = "The user's message in this turn is ada-bots-1234#4."
+
+    @pytest.mark.asyncio
+    async def test_the_row_names_its_id_after_the_clock(self):
+        text = (await _row(message_ref="ada-bots-1234#4")).content
+
+        assert text.startswith("5:00 PM UTC, Wednesday, September 9, 2026")
+        assert self.LINE in text.splitlines()
+
+    @pytest.mark.asyncio
+    async def test_a_turn_with_no_id_says_nothing_of_one(self):
+        assert "message in this turn" not in (await _row()).content
+
+    @pytest.mark.asyncio
+    async def test_a_subagent_says_nothing_of_it(self):
+        sub = await _row(is_subagent=True, message_ref="ada-bots-1234#4")
+
+        assert "message in this turn" not in sub.content
+
+
 class TestTheRowIsRenderedOnce:
     @pytest.mark.asyncio
     async def test_it_renders_identically_at_both_guidance_levels(self):

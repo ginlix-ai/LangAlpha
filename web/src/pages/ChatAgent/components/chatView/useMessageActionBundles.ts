@@ -26,6 +26,7 @@ export interface MessageActionSources {
   downloadKeyFor?: Action<'downloadKeyFor'>;
   onRevealFiles?: Action<'onRevealFiles'>;
   onRevealMessage: Action<'onRevealMessage'>;
+  onOpenQuoted?: Action<'onOpenQuoted'>;
   onOpenSources?: Action<'onOpenSources'>;
   onOpenAgentMessage?: Action<'onOpenAgentMessage'>;
   onToolCallDetailClick: Action<'onToolCallDetailClick'>;

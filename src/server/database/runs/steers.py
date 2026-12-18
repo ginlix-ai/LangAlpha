@@ -33,6 +33,7 @@ from src.server.database.runs._outbox_sql import (
     _steer_sql,
 )
 from src.server.database.runs.alerts import table as alert_table
+from src.server.database.runs.hook_jobs import MENTION_RUN_META, MIXED_CALL_SET_SQL
 from src.server.database.runs.outbox_alerts import alert_ordering_keys
 from src.server.database.runs.report_holds import (
     confirm_steered_report_jobs,
@@ -631,8 +632,13 @@ async def hold_jobs(
     is settled with them, and one that waits behind them takes nothing. A run
     taking a Chief of Staff hand-off is stamped with its report-back origin
     in the same transaction, as ``admit_steer`` stamps the run it was
-    sent into, so the run that reads it is the one that reports back. A
-    report-back is held as ``hold_steered_report_jobs`` holds it."""
+    sent into, so the run that reads it is the one that reports back. A run
+    taking a steer never posts its closing text as a group chat's answer,
+    since it may answer the steer, so the same statement marks the call's
+    stamp, for a task's steer on the run that began the task, which reads
+    its result; the run's row is locked for that update, not shared, since two
+    holds that share it and then update it deadlock. A report-back is held
+    as ``hold_steered_report_jobs`` holds it."""
     if not job_ids:
         return []
     kind, owner_id = owner
@@ -642,9 +648,26 @@ async def hold_jobs(
                 home = None
                 if kind == "run":
                     home = await _hand_off_home(cur, job_ids, owner_id)
+                # The run's own row is updated below; a task's is only read,
+                # and the row marked for it is the run that began it, whose
+                # closing text reads the task's result.
+                lock = "FOR NO KEY UPDATE" if kind == "run" else "FOR SHARE"
+                called = (
+                    "%(owner)s::uuid"
+                    if kind == "run"
+                    else "(SELECT parent_run_id FROM subagent_runs"
+                    " WHERE task_run_id = %(owner)s::uuid)"
+                )
+                mixed = f""", mixed AS (
+                    UPDATE conversation_responses
+                    SET {MIXED_CALL_SET_SQL}
+                    WHERE conversation_response_id = {called}
+                      AND metadata ? '{MENTION_RUN_META}'
+                      AND EXISTS (SELECT 1 FROM taken)
+                )"""
                 await cur.execute(
                     f"""
-                    WITH owner AS ({_owner_sql(owner)} FOR SHARE)
+                    WITH owner AS ({_owner_sql(owner)} {lock}), taken AS (
                     UPDATE hook_outbox o
                     SET status = 'pending',
                         next_retry_at = 'infinity'::timestamptz,
@@ -662,6 +685,8 @@ async def hold_jobs(
                       AND EXISTS (SELECT 1 FROM owner)
                     RETURNING o.hook_outbox_id,
                               o.payload->'origin'->>'origin_dispatch_gen' AS gen
+                    ){mixed}
+                    SELECT hook_outbox_id, gen FROM taken
                     """,
                     {
                         "owner": owner_id,

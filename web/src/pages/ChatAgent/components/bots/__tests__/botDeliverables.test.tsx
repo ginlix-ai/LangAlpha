@@ -25,7 +25,7 @@ vi.mock('@/hooks/useAutoApprove', async (importOriginal) => {
   return { AUTO_APPROVE: actual.AUTO_APPROVE, useApproveAlways: () => ({ approveAlways: approveAlways.fn, saving: false }) };
 });
 
-const BOT = { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true } };
+const BOT = { ...DEFAULT_TRANSCRIPT_DISPLAY, bot: { sendsMessages: true, name: 'Kit' } };
 
 function inBot(ui: React.ReactElement, lane = 'main', queryClient = createTestQueryClient()) {
   return renderWithProviders(

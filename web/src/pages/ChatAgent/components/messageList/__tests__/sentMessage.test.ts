@@ -93,7 +93,7 @@ describe('contextSource', () => {
 describe('markDraftTokens', () => {
   it('marks a command only at the start, and a file anywhere outside code', () => {
     expect(markDraftTokens('/dcf see @a/b.md and /tmp')).toBe(
-      '<span class="draft-token">/dcf</span> see <span class="draft-token">@a/b.md</span> and /tmp',
+      '<draft-token>/dcf</draft-token> see <draft-token>@a/b.md</draft-token> and /tmp',
     );
     expect(markDraftTokens('run `@x` and a@b.com')).toBe('run `@x` and a@b.com');
   });

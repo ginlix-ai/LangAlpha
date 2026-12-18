@@ -73,7 +73,12 @@ def _owned(
     else:
         sql = "w.user_id = %(user_id)s AND w.status <> 'deleted'"
     if thread:
-        sql += " AND t.archived_at IS NULL AND " + _sql.not_side_chat()
+        # A group chat's messages are no thread's turns, and its title is
+        # found in its workspace's list of group chats.
+        sql += (
+            f" AND t.archived_at IS NULL AND NOT {_sql.group_chat('t')} AND "
+            + _sql.not_side_chat()
+        )
         if shared:
             # Another's thread there is one shared with its workspace or
             # theirs: the thread rule every list applies.

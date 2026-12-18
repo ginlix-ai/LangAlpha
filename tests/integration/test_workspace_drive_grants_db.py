@@ -415,6 +415,7 @@ async def test_people_draft_commits_once_or_rolls_back_every_change(
         name="Research", description="Weekly reports",
         access_revision=0, everyone=True, team_ids=[], add=["guest@example.org"],
         drive={files.space_id: True, other.space_id: True}, sharing="members", member_context=False,
+        member_bots=False,
     )
     monkeypatch.setattr(service, "_resolve_person", AsyncMock(return_value={"user_id": guest}))
     monkeypatch.setattr(service.drive, "checked", AsyncMock(return_value=[files, other]))
@@ -473,7 +474,7 @@ async def test_people_draft_commits_once_or_rolls_back_every_change(
     workspace = await service.workspace_db.get_workspace(ws)
     assert (workspace["name"], workspace["description"]) == ("Research", "Weekly reports")
     assert saved.everyone and saved.has_drive and saved.share_out == "members"
-    assert not saved.member_context and saved.access_revision == 1
+    assert not saved.member_context and not saved.member_bots and saved.access_revision == 1
     assert await db.get_member_role(ws, guest) == "member"
     notify.assert_awaited_once_with("org", ws)
     with pytest.raises(HTTPException) as stale:

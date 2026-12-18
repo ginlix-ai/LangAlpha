@@ -79,7 +79,7 @@ describe('useBotChat', () => {
 });
 
 describe('the transcript under the switch', () => {
-  const BOT: BotChatDisplay = { sendsMessages: true };
+  const BOT: BotChatDisplay = { sendsMessages: true, name: 'Kit' };
   const segments = (isSubagentView: boolean) => (
       <ProjectedSegments
         segments={[{ type: 'text', order: 0, content: 'Chips were up **2%**.\n\n| A | B |\n|---|---|\n| 1 | 2 |' }] as never}

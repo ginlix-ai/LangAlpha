@@ -15,6 +15,8 @@ interface RenameThreadModalProps {
   onCancel: () => void;
   isRenaming: boolean;
   error?: string | null;
+  /** The dialog's title, where it renames something other than a thread. */
+  heading?: string;
 }
 
 /**
@@ -23,7 +25,7 @@ interface RenameThreadModalProps {
  * Modal for renaming a thread.
  * Bottom-sheet on mobile, centered on desktop.
  */
-function RenameThreadModal({ isOpen, currentTitle, onConfirm, onCancel, isRenaming, error }: RenameThreadModalProps) {
+function RenameThreadModal({ isOpen, currentTitle, onConfirm, onCancel, isRenaming, error, heading }: RenameThreadModalProps) {
   const { t } = useTranslation();
   const titleInputId = useId();
   const [newTitle, setNewTitle] = useState('');
@@ -62,7 +64,7 @@ function RenameThreadModal({ isOpen, currentTitle, onConfirm, onCancel, isRenami
             <Edit2 className="h-5 w-5" style={{ color: 'var(--color-accent-primary)' }} />
           </div>
           <DialogTitle className="text-xl font-semibold" style={{ color: 'var(--color-text-primary)' }}>
-            {t('thread.renameThread')}
+            {heading ?? t('thread.renameThread')}
           </DialogTitle>
         </div>
 

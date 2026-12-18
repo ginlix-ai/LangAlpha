@@ -154,7 +154,7 @@ class TestTheToolsExistOnlyWithAGateway:
 
 class TestBothRolesBindThem:
     def _agent_build(
-        self, role: str = "analyst", own_data: bool = True, speaks_in_messages: bool = False
+        self, role: str = "analyst", own_data: bool = True, in_own_chat: bool = False
     ):
         """Build the agent far enough to see the tools it binds, and the
         tools its subagents inherit."""
@@ -164,6 +164,7 @@ class TestBothRolesBindThem:
 
         from harness.agent.agent import AgentBuilder
         from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
+        from src.server.contracts.message_refs import OwnChat
         from harness.config import AgentConfig, LLMConfig
         from harness.config.core import (
             DaytonaConfig,
@@ -211,7 +212,11 @@ class TestBothRolesBindThem:
                 owner_id="u",
                 own_data=own_data,
                 role=role,
-                part_inputs={RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages)},
+                part_inputs={
+                    RUNTIME.name: RuntimeInputs(
+                        own_chat=OwnChat("t-1", "ada-bots-1234", 2) if in_own_chat else None
+                    )
+                },
             )
         self.captured = captured
         main = {getattr(t, "name", None): t for t in captured["tools"]}
@@ -277,9 +282,9 @@ class TestBothRolesBindThem:
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
     def test_a_bot_that_answers_in_messages_posts_with_no_gateway(self, monkeypatch, role):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
-        main, inherited = self._agent_build(role, speaks_in_messages=True)
+        main, inherited = self._agent_build(role, in_own_chat=True)
 
-        assert set(main["send_message"].args) == {"text"}
+        assert set(main["send_message"].args) == {"text", "quote"}
         assert "list_message_targets" not in main
         # Its subagents report to it, never to the person.
         assert "send_message" not in inherited
@@ -287,9 +292,9 @@ class TestBothRolesBindThem:
         assert "## Over Chat" not in self.captured["system_prompt"]
 
     def test_a_bots_shared_workspace_turn_still_posts_here(self, configured):
-        main, _ = self._agent_build(own_data=False, speaks_in_messages=True)
+        main, _ = self._agent_build(own_data=False, in_own_chat=True)
 
-        assert set(main["send_message"].args) == {"text"}
+        assert set(main["send_message"].args) == {"text", "quote"}
         assert "list_message_targets" not in main
 
     def test_the_prompt_has_no_chat_section_by_default(self, monkeypatch):

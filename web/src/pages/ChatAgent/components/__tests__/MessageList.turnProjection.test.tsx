@@ -145,7 +145,7 @@ describe('reply metadata', () => {
       assistant('a0-cont', { isSteering: true, completedAt: Date.now() }),
     ];
     const { container } = renderWithProviders(
-      <TranscriptDisplayContext.Provider value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: bot ? { sendsMessages: false } : null }}>
+      <TranscriptDisplayContext.Provider value={{ ...DEFAULT_TRANSCRIPT_DISPLAY, bot: bot ? { sendsMessages: false, name: 'Kit' } : null }}>
         <MessageActionsProvider actions={{}}>
           <MessageList messages={messages} />
         </MessageActionsProvider>

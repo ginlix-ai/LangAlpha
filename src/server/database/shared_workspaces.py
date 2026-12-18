@@ -68,6 +68,9 @@ class SharedRow:
     member_context: bool = True
     has_drive: bool = False
     access_revision: int = 0
+    #: Members may bring their bots here; while false no seat on it counts
+    #: (``services/bots/seats.py``, migration 179).
+    member_bots: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "team_ids", tuple(self.team_ids))
@@ -81,7 +84,7 @@ SHARED_COLS = """
            WHERE t.workspace_id = s.workspace_id ORDER BY t.position) AS team_ids,
     s.member_context,
     EXISTS (SELECT 1 FROM shared_workspace_drive g WHERE g.workspace_id = s.workspace_id) AS has_drive,
-    s.access_revision
+    s.access_revision, s.member_bots
 """
 
 
@@ -104,16 +107,15 @@ def reach_sql(shared: str, listed: str, teams: Optional[str]) -> str:
     return f"({listed} OR {shared}.everyone{team})"
 
 
-async def reach_held(
+async def lock_reach(
     conn, holder_id: str, user_id: str, org_id: str, team_ids: Collection[str]
 ) -> bool:
-    """:func:`reaches` for a turn's START, on its connection: whether
-    ``user_id``, in ``org_id`` and the teams ``team_ids`` (read before the
-    transaction), reaches the workspace of ``holder_id``. Locks the rows that
-    grant it until START commits: the workspace's row, which a change of its
+    """:func:`reaches`, read on ``conn``'s transaction: whether ``user_id``,
+    in ``org_id`` and the teams ``team_ids`` (read before the transaction),
+    reaches the workspace of ``holder_id``. Locks the rows that grant it
+    until the transaction ends: the workspace's row, which a change of its
     audience updates, and the person's member row, which a removal deletes.
-    A change that committed first is read here; one still to come waits and
-    then finds the run to stop (``turns.end_access``)."""
+    A change that committed first is read here; one still to come waits."""
     listed = (
         "EXISTS (SELECT 1 FROM shared_workspace_members m"
         " WHERE m.workspace_id = s.workspace_id AND m.user_id = %(user)s"
@@ -123,32 +125,41 @@ async def reach_held(
     if team_ids:
         params["teams"] = sorted(team_ids)
     reach = reach_sql("s", listed, "%(teams)s" if team_ids else None)
-    async with get_db_connection(conn) as conn, conn.cursor(row_factory=tuple_row) as cur:
+    async with conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
             "SELECT workspace_id FROM shared_workspaces "
             "WHERE holder_id = %(holder)s AND org_id = %(org)s FOR SHARE", params,
         )
         if not await cur.fetchone():
             return False
-        # Record the sender in START's transaction. A refused or rolled-back
-        # turn leaves no trace, and deleting the thread cannot erase the
-        # association needed to revoke a copied shared-computer credential.
         await cur.execute(
-            f"""
-            WITH admitted AS (
-                SELECT s.workspace_id FROM shared_workspaces s
-                 WHERE s.holder_id = %(holder)s AND {reach}
-            ), remembered AS (
-                INSERT INTO shared_workspace_senders (workspace_id, user_id)
-                SELECT workspace_id, %(user)s FROM admitted
-                ON CONFLICT DO NOTHING
-            )
-            SELECT EXISTS (SELECT 1 FROM admitted)
-            """,
+            f"SELECT EXISTS (SELECT 1 FROM shared_workspaces s"
+            f" WHERE s.holder_id = %(holder)s AND {reach})",
             params,
         )
         row = await cur.fetchone()
     return bool(row and row[0])
+
+
+async def reach_held(
+    conn, holder_id: str, user_id: str, org_id: str, team_ids: Collection[str]
+) -> bool:
+    """:func:`lock_reach` for a turn's START, on its connection: a removal
+    or audience change still to come waits and then finds the run to stop
+    (``turns.end_access``). Records the sender in START's transaction, so a
+    refused or rolled-back turn leaves no trace, and deleting the thread
+    cannot erase the association needed to revoke a copied shared-computer
+    credential."""
+    async with get_db_connection(conn) as conn:
+        if not await lock_reach(conn, holder_id, user_id, org_id, team_ids):
+            return False
+        await conn.execute(
+            "INSERT INTO shared_workspace_senders (workspace_id, user_id)"
+            " SELECT workspace_id, %(user)s FROM shared_workspaces WHERE holder_id = %(holder)s"
+            " ON CONFLICT DO NOTHING",
+            {"holder": holder_id, "user": user_id},
+        )
+    return True
 
 
 async def _one(where: str, *params: Any) -> Optional[SharedRow]:
@@ -391,7 +402,7 @@ async def _name_teams(cur, workspace_id: str, team_ids: tuple[str, ...]) -> None
 async def set_audience(
     workspace_id: str, *, everyone: bool, team_ids: tuple[str, ...] = (),
     by: str, expected: int, sharing: ShareOut | None = None, member_context: bool | None = None,
-    conn=None,
+    member_bots: bool | None = None, conn=None,
 ) -> None:
     """Commit the final audience and settings together. Only that state can owe a takedown."""
     from src.server.database.drive import publications
@@ -414,10 +425,11 @@ async def set_audience(
                 UPDATE shared_workspaces SET
                     everyone_since = CASE WHEN %s THEN COALESCE(everyone_since, now()) END,
                     everyone = %s, share_out = COALESCE(%s, share_out),
-                    member_context = COALESCE(%s, member_context)
+                    member_context = COALESCE(%s, member_context),
+                    member_bots = COALESCE(%s, member_bots)
                 WHERE workspace_id = %s
                 """,
-                (everyone, everyone, sharing, member_context, workspace_id),
+                (everyone, everyone, sharing, member_context, member_bots, workspace_id),
             )
             if team_ids:
                 await _name_teams(cur, workspace_id, team_ids)

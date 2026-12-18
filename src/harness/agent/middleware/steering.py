@@ -99,6 +99,13 @@ class SteeredReport:
     #: In a shared workspace, the member who wrote a steer, as of sending,
     #: tagged as their messages are (``transcript/sender.py``); None elsewhere.
     member: MemberSender | None = None
+    #: What the agent may call a steer, in a conversation whose messages it
+    #: can quote. It opens the steer's words as the model reads them.
+    ref: str | None = None
+
+    @property
+    def read_as(self) -> str:
+        return f"[{self.ref}] {self.content}" if self.ref else self.content
 
 
 @dataclass(frozen=True)
@@ -627,7 +634,7 @@ def _steering_message(
             sender_runs(
                 (
                     SteerSender(s.sender or "user", s.member),
-                    s.content if s.member is not None else plain(s.content),
+                    s.read_as if s.member is not None else plain(s.read_as),
                 )
                 for s in steers
             )

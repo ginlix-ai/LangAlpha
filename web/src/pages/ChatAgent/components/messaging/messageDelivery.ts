@@ -8,6 +8,8 @@
  * tool result rather than parsed out of its text.
  */
 
+import { groupHandle } from '../threadPosts/botMentionWire';
+
 export type DeliveryStatus = 'sent' | 'partial' | 'failed' | 'unknown';
 
 /** `not_sent` is a file the send never reached; `null` is one whose fate the
@@ -76,6 +78,12 @@ export function platformOf(address: unknown): string | null {
   if (typeof address !== 'string') return null;
   const prefix = address.split(':', 1)[0].trim().toLowerCase();
   return prefix || null;
+}
+
+/** What a send's address names in its row: a group chat's handle for a
+ *  bot's answer to one (`group:<handle>`), else the app it belongs to. */
+export function sendTargetName(address: unknown): string | null {
+  return groupHandle(address) ?? messagingAppName(platformOf(address));
 }
 
 /** An address that is the user's DM in an app: the bare app name, `<app>:@me`,

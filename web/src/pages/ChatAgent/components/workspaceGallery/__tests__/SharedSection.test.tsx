@@ -41,7 +41,7 @@ function gallery(canManage = true, listed = true, candidates = false) {
         shared: {
           member_count: 8, avatars: [{ user_id: 'a', name: 'Alice', email: null, avatar_url: null }],
           can_manage: canManage, listed, everyone: !listed, role: 'member', created_by: null,
-          sharing: 'managers', can_share_out: false, can_change_links: false,
+          sharing: 'managers', can_share_out: false, can_change_links: false, member_bots: false,
         },
       }] }}
       query=""

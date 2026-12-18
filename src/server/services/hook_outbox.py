@@ -80,6 +80,7 @@ _INFLIGHT_QUOTAS = {
     "command_report_back": COMMAND_RB_INFLIGHT_QUOTA,
     "agent_message": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "automation_stopped": AGENT_MESSAGE_INFLIGHT_QUOTA,
+    "bot_mention": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,

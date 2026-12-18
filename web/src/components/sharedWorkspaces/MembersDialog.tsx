@@ -29,6 +29,8 @@ import { MemberContextSetting } from './MemberContextSetting';
 import { SwitchRow } from './SwitchRow';
 import { ShareOutSetting } from './ShareOutSetting';
 import { SectionLabel, TeamSection } from './TeamSection';
+import { MemberBotsSetting } from './MemberBotsSetting';
+import { useBotsInSharedAccess } from '@/hooks/useBotSeats';
 import { personLabel } from '@/lib/sharedThreads';
 
 interface Props {
@@ -43,8 +45,8 @@ interface Props {
  * Who is in a shared workspace and what each may do. Everyone sees the list,
  * and anyone added to it may leave; a manager adds people by email, opens it
  * to the whole organization or names teams, chooses who may
- * share its work outside it, changes roles and removes people, and deletes
- * the workspace. A workspace that names teams shows them before the
+ * share its work outside it, whether members may bring their bots, changes
+ * roles and removes people, and deletes the workspace. A workspace that names teams shows them before the
  * people added individually: someone reaches it through either, so a person
  * in both is marked, and taking them off the list keeps them in.
  * Refusals stay visible beside the actions while the member list scrolls.
@@ -107,6 +109,7 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
     .filter((team) => !userId || team.people?.some((person) => person.active && person.user_id === userId))
     .map((team) => team.name ?? t('sharedWorkspace.team.unnamed')).join(', ');
   const listed = !!view && view.you.listed !== false;
+  const botsShared = useBotsInSharedAccess().read;
 
   /** The workspace is no longer the caller's to open: leave it. */
   const goneFromHere = () => {
@@ -386,6 +389,14 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
                 canManage={canManage}
                 disabled={locked}
                 onChange={(on) => stage({ member_context: on === view.member_context.workspace ? undefined : on })}
+              />
+            )}
+            {view && botsShared && (
+              <MemberBotsSetting
+                on={edits?.member_bots ?? view.member_bots}
+                canManage={canManage}
+                disabled={locked}
+                onChange={(on) => stage({ member_bots: on === view.member_bots ? undefined : on })}
               />
             )}
           </div>

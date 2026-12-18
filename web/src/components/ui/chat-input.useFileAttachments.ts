@@ -28,8 +28,11 @@ export function useFileAttachments({
   disabled = false,
   workspaceIdRef,
   workspaceId = null,
+  maxFiles = MAX_FILES,
 }: {
   disabled?: boolean;
+  /** Files one message takes; more are left out as they come. */
+  maxFiles?: number;
   /** Where the message is going as it stands when a file starts uploading. */
   workspaceIdRef?: { readonly current: string | null };
   /** The same, for a render: a large file is checked again when it changes. */
@@ -139,7 +142,7 @@ export function useFileAttachments({
 
   const handleFiles = useCallback((newFilesList: FileList | File[]) => {
     if (disabled) return;
-    const room = Math.max(0, MAX_FILES - filesRef.current.length);
+    const room = Math.max(0, maxFiles - filesRef.current.length);
     const taken = Array.from(newFilesList).slice(0, room);
     if (taken.length === 0) return;
     const tiles: FileAttachment[] = taken.map((file) => ({
@@ -150,7 +153,7 @@ export function useFileAttachments({
     }));
     commit((prev) => [...prev, ...tiles]);
     for (const tile of tiles) void upload(tile.id, tile.file);
-  }, [disabled, commit, upload]);
+  }, [disabled, maxFiles, commit, upload]);
 
   /** Sends a failed file again. */
   const retryFile = useCallback((id: string) => {
@@ -170,7 +173,7 @@ export function useFileAttachments({
    */
   const restoreFiles = useCallback((files: HeldFile[]) => {
     const fresh = files.filter((f) => !f.id || !filesRef.current.some((t) => t.id === f.id));
-    const room = Math.max(0, MAX_FILES - filesRef.current.length);
+    const room = Math.max(0, maxFiles - filesRef.current.length);
     for (const f of fresh.slice(room)) if (f.attachmentId) discardAttachment(f.attachmentId);
     const tiles = fresh.slice(0, room).map((f): FileAttachment => ({
       id: f.id ?? newId(),
@@ -186,7 +189,7 @@ export function useFileAttachments({
       if (t.upload.status === 'ready') keepStaged(t.id, t.upload.readyAt);
       else void upload(t.id, t.file);
     }
-  }, [commit, keepStaged, upload]);
+  }, [maxFiles, commit, keepStaged, upload]);
 
   const removeFile = useCallback((id: string) => {
     const tile = filesRef.current.find((f) => f.id === id);

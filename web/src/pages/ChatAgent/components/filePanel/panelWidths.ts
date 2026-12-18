@@ -41,11 +41,13 @@ export function panelWidthKind(kind: PanelTabKind | null): PanelWidthKind {
     case 'tool':
     case 'sources':
     case 'message':
+    case 'post':
       return 'detail';
     case null:
     case 'empty':
     case 'chat':
     case 'file':
+    case 'postFile':
     case 'drive':
     case 'memory':
       return 'document';

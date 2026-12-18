@@ -1,0 +1,365 @@
+/**
+ * A message in a group chat.
+ *
+ * The viewer's own bot is told apart by looks alone: its avatar a solid disc,
+ * its `@handle` tinted in the accent. Anyone else's is quiet, its avatar badged
+ * with its owner's picture and its name followed by whose it is. The words
+ * "your bot" reach a screen reader only.
+ *
+ * A member's call to their bot draws as that member's message does (their
+ * side, their picture, their name over it), the bot's `@handle` at its head,
+ * which opens the bot's card. Where another person's bot in the chat shares
+ * that name or handle, a quiet owner's name follows the handle of a bot that
+ * is not the viewer's. Until the bot's first post after it, a quiet line under
+ * it says where it went, or, once the bot's turn is over, that it did not
+ * answer. While that turn runs the list shows the bot itself at work
+ * (`BotAtWork`) and the post says nothing.
+ *
+ * A bot's answer draws as another member's message does: its avatar and name
+ * (and whose it is) on one line over its bubble; each opens its card. A message that `continues` its sender's run keeps
+ * the line of picture and name out.
+ *
+ * A post that quotes another has it on a line of its own over its bubble.
+ * Its files sit under the bubble, in the writer's column; a message of files
+ * alone draws no bubble, only the name over them where one is drawn.
+ * A message about a place in a file says so over its bubble ("Bo Bell
+ * commented on deck.html"), the reader's own too, with the words there under
+ * that, as a quote is drawn; both open the file at that place.
+ * `CommentRow` draws a comment flat, as a message's tab lists them:
+ * picture, name and time on one line, the words under it.
+ */
+import React, { useContext, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { PersonAvatar } from '@/components/organization/PersonAvatar';
+import { useLocale } from '@/hooks/useLocale';
+import { useNow } from '@/hooks/useNow';
+import { chatTime } from '@/lib/format';
+import { listedFiles } from '@/lib/threadPosts';
+import { cn } from '@/lib/utils';
+import type { ThreadPost, ThreadPostSpot } from '@/types/bots';
+import type { BubbleSender } from '../../session/sharedThread';
+import Markdown from '../Markdown';
+import { BotReplyBubble } from '../bots/BotReplyBubble';
+import { DraftTokenContext, type DraftTokenRenderer } from '../markdown/draftTokenContext';
+import { CAPTION } from '../messageList/MessageProvenance';
+import { SharedThreadContext } from '../messageList/SharedThreadContext';
+import { SentMessageBody } from '../messageList/SentMessageBody';
+import { UserBubble } from '../messageList/UserBubble';
+import { SENDER_GAP, SENDER_NAME, useSenderPicturePx } from '../messageList/senderLayout';
+import { SentQuote } from '../groupChats/postQuote';
+import { BotCard } from './BotCard';
+import { BotCommentFace, BotCommentName, BotRow, TRIGGER } from './BotRow';
+import { PostFiles } from './PostFiles';
+import {
+  authorRef, calledRef, ChatBotsContext, clashingOwners, ownerClash, shortOwnerName, type BotRef,
+} from './chatBots';
+
+/** What a post says of the bot it called and has no answer from: where it
+ *  went, that no answer came, or nothing while the bot is shown at work. */
+export type Awaiting = 'sent' | 'unanswered' | null;
+
+interface PostRowProps {
+  post: ThreadPost;
+  /** A member's post the bot it called has not answered: where it stands. */
+  awaiting?: Awaiting;
+  /** Sent from here, not yet taken by the server. */
+  pending?: boolean;
+  /** Follows another message of its sender's: no picture or name of its own. */
+  continues?: boolean;
+  /** Goes to the post a quote names. */
+  onOpenQuote?: (postId: string) => void;
+  /** Opens the file of a message about a place in one, there. */
+  onOpenSpot?: () => void;
+  /** Under the bubble: the line of its comments. */
+  footer?: ReactNode;
+  /** This browser's copies of its files, by file id: a send from here. */
+  localFiles?: ReadonlyMap<string, File> | null;
+}
+
+/** A post's files as its row draws them. A post on its way has no id to read them by. */
+function filesOf(post: ThreadPost, pending: boolean, localFiles: PostRowProps['localFiles'], end = false) {
+  return (
+    <PostFiles
+      threadId={post.thread_id}
+      postId={pending ? null : post.post_id}
+      post={post}
+      files={listedFiles(post)}
+      localFiles={localFiles}
+      end={end}
+    />
+  );
+}
+
+export function ThreadPostRow({ post, awaiting = null, pending = false, continues = false, onOpenQuote, onOpenSpot, footer, localFiles }: PostRowProps): React.ReactElement {
+  return post.author.kind === 'bot'
+    ? <BotPost post={post} continues={continues} onOpenQuote={onOpenQuote} footer={footer} localFiles={localFiles} />
+    : <MemberPost post={post} awaiting={awaiting} pending={pending} continues={continues} onOpenQuote={onOpenQuote} onOpenSpot={onOpenSpot} footer={footer} localFiles={localFiles} />;
+}
+
+/** A quote on a message that continues a run sits clear of the bubble before it. */
+const QUOTE_IN_RUN = 'pt-2';
+
+/** Another person's bot's handle: neutral, where the viewer's own keeps the accent tint. */
+const THEIRS_TOKEN: React.CSSProperties = {
+  backgroundColor: 'var(--color-bg-hover)',
+  boxShadow: '0 0 0 2px var(--color-bg-hover)',
+};
+
+/** The called bot's `@handle`, which opens its card, and its owner's name
+ *  after it where another person's bot here shares its name or handle. */
+function CalledBot({ bot, token, mine, owner }: { bot: BotRef; token: string; mine: boolean; owner: string | null }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <BotCard bot={bot}>
+        <button
+          type="button"
+          aria-label={mine ? `${token}, ${t('bots:threadPost.yourBot')}` : undefined}
+          className="draft-token tap-target cursor-default [--tap-target-h:1.6em] outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          style={mine ? undefined : THEIRS_TOKEN}
+          data-testid="post-called-bot"
+          data-mine={mine || undefined}
+        >
+          {token}
+        </button>
+      </BotCard>
+      {owner && (
+        <span className="ms-1.5 text-[0.85em] text-(--color-text-tertiary)" data-testid="post-called-owner">{owner}</span>
+      )}
+    </>
+  );
+}
+
+/** A member's call to a bot, as its words draw it: the `@handle` that opens
+ *  the bot's card at their head, and the line saying where it went. */
+function useCalledBot(post: ThreadPost, awaiting: Awaiting): { content: string; renderToken: DraftTokenRenderer | null; standing: string | null } {
+  const { t } = useTranslation();
+  const view = useContext(SharedThreadContext);
+  const dir = useContext(ChatBotsContext);
+  const called = calledRef(post);
+  const bot = post.to_bot;
+  // Words sent by a client that kept the handle in them carry it already.
+  const content = bot && !post.text.startsWith(`@${bot.handle}`) ? `@${bot.handle} ${post.text}` : post.text;
+  // Named with its owner only where another person's bot here could be taken for it.
+  const clash = !!called && ownerClash(dir, called);
+  const calledYours = !!called && !!view && view.me.userId === called.owner.userId;
+  const ownerFull = called ? called.owner.name ?? view?.names[called.owner.userId] ?? null : null;
+  const ownerShort = called && clash && !calledYours
+    ? t('bots:threadPost.chipOwner', { owner: shortOwnerName(ownerFull, clashingOwners(dir, called)) || t('sharedWorkspace.someone') })
+    : null;
+  const token = bot ? `@${bot.handle}` : '';
+  const renderToken: DraftTokenRenderer | null = called
+    ? (text) => (text === token ? <CalledBot bot={called} token={token} mine={calledYours} owner={ownerShort} /> : null)
+    : null;
+  const owned = { name: bot?.name, owner: ownerFull || t('sharedWorkspace.someone') };
+  const standing = !bot || !called || !awaiting ? null
+    : awaiting === 'sent'
+      ? clash && !calledYours ? t('bots:threadPost.sentToOwned', owned) : t('bots:threadPost.sentTo', owned)
+      : clash && !calledYours ? t('bots:threadPost.noAnswerOwned', owned) : t('bots:threadPost.noAnswer', owned);
+  return { content, renderToken, standing };
+}
+
+function MemberPost({ post, awaiting, pending, continues, onOpenQuote, onOpenSpot, footer, localFiles }: Required<Pick<PostRowProps, 'awaiting' | 'pending' | 'continues'>> & PostRowProps) {
+  const view = useContext(SharedThreadContext);
+  const { user_id: userId, name } = post.author;
+  const mine = !!view && view.me.userId === userId;
+  const sender: BubbleSender = {
+    userId,
+    name: name ?? view?.names[userId] ?? null,
+    avatarUrl: view?.avatars[userId] ?? null,
+    mine,
+  };
+  const { content, renderToken, standing } = useCalledBot(post, awaiting);
+  const files = filesOf(post, pending, localFiles, mine);
+  // Files alone: no bubble, and the name over them as over a bubble.
+  const listed = listedFiles(post);
+  const spot = post.spot ?? null;
+  const bubbled = !!content.trim() || !listed?.length;
+  return (
+    <div
+      data-post-id={post.post_id}
+      data-message-role="user"
+      data-sender={mine ? undefined : 'theirs'}
+      className={cn('flex items-start', mine ? 'justify-end' : 'justify-start')}
+    >
+      <div className={cn('flex max-w-[80%] min-w-0 flex-col gap-1.5', mine ? 'items-end' : 'items-start')}>
+        <UserBubble
+          sender={sender}
+          continues={continues}
+          about={spot?.file && <SpotAbout file={spot.file.name} mine={mine} onOpen={onOpenSpot} />}
+          over={(spot || post.quote) && (
+            <>
+              {spot && <SpotWords spot={spot} onOpen={onOpenSpot} />}
+              {post.quote && <SentQuote quote={post.quote} onOpen={onOpenQuote} />}
+            </>
+          )}
+          bare={!bubbled}
+          className={cn(pending && 'opacity-70', continues && (spot || post.quote) && QUOTE_IN_RUN)}
+        >
+          {bubbled ? content.trim() && (
+            <DraftTokenContext value={renderToken}>
+              <SentMessageBody content={content} isStreaming={false} />
+            </DraftTokenContext>
+          ) : files}
+        </UserBubble>
+        {bubbled && listed?.length ? <div className={cn('max-w-full', pending && 'opacity-70')}>{files}</div> : null}
+        {standing && <span className={CAPTION} data-testid="post-sent-to">{standing}</span>}
+        {footer}
+      </div>
+    </div>
+  );
+}
+
+function BotPost({ post, continues, onOpenQuote, footer, localFiles }: Required<Pick<PostRowProps, 'continues'>> & PostRowProps) {
+  return (
+    <BotRow bot={authorRef(post)!} continues={continues} data-post-id={post.post_id} data-message-role="assistant" data-bot-post="">
+      {post.quote && <div className={cn('flex max-w-full min-w-0', continues && QUOTE_IN_RUN)}><SentQuote quote={post.quote} onOpen={onOpenQuote} /></div>}
+      {(post.text.trim() || !post.files?.length) && (
+        <BotReplyBubble>
+          <Markdown variant="chat" content={post.text} className="text-base" />
+        </BotReplyBubble>
+      )}
+      {post.files?.length ? <div className="max-w-full pt-1.5">{filesOf(post, false, localFiles)}</div> : null}
+      {footer && <div className="self-stretch pt-1.5">{footer}</div>}
+    </BotRow>
+  );
+}
+
+/**
+ * A post drawn flat, as the comments panel lists them, the message they sit
+ * under included: the writer's picture, then their name and the time on one
+ * line, then the words. A bot is named as in the chat: the viewer's own by
+ * its accent avatar alone, anyone else's with whose it is.
+ */
+export function CommentRow({ post, impliedBotId = null, awaiting = null, pending = false, onOpenQuote, onOpenSpot, localFiles }: Omit<PostRowProps, 'continues' | 'footer' | 'onOpenSpot'> & {
+  /** The bot this comment went to with no `@` (`chainBotId`): it reads as
+   *  written, with no `@handle` before it. */
+  impliedBotId?: string | null;
+  /** Opens the file a message is about, at the place. */
+  onOpenSpot?: (spot: ThreadPostSpot) => void;
+}): React.ReactElement {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const now = useNow(60_000);
+  const view = useContext(SharedThreadContext);
+  const px = useSenderPicturePx();
+  const at = Date.parse(post.created_at);
+  const time = Number.isFinite(at) ? (
+    <time dateTime={post.created_at} className="shrink-0 text-xs text-(--color-text-tertiary)" data-testid="comment-time">
+      {chatTime(at, locale, now)}
+    </time>
+  ) : null;
+  const isBot = post.author.kind === 'bot';
+  return (
+    <div
+      data-post-id={post.post_id}
+      data-message-role={isBot ? 'assistant' : 'user'}
+      data-comment=""
+      className={cn('flex items-start', SENDER_GAP, pending && 'opacity-70')}
+    >
+      {isBot ? <BotCommentFace bot={authorRef(post)!} /> : (
+        <div className="shrink-0" style={{ width: px }}>
+          <PersonAvatar
+            name={post.author.name ?? view?.names[post.author.user_id] ?? null}
+            avatarUrl={view?.avatars[post.author.user_id] ?? null}
+            size={px}
+          />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col" data-post-body="">
+        <div className="flex min-w-0 items-baseline gap-2">
+          {isBot ? <BotCommentName bot={authorRef(post)!} /> : (
+            <span className={SENDER_NAME} data-testid="comment-name">
+              {post.author.name ?? view?.names[post.author.user_id] ?? t('sharedWorkspace.someone')}
+            </span>
+          )}
+          {time}
+        </div>
+        {post.spot && post.spot.root_post_id === post.post_id && <SpotLine spot={post.spot} onOpen={onOpenSpot} />}
+        {post.quote && <div className="flex min-w-0 pt-1"><SentQuote quote={post.quote} onOpen={onOpenQuote} /></div>}
+        {isBot
+          ? post.text.trim() && <Markdown variant="chat" content={post.text} className="text-base" />
+          : <MemberCommentWords post={post} implied={!!impliedBotId && post.to_bot?.bot_id === impliedBotId} awaiting={awaiting} />}
+        {post.files?.length ? <div className="pt-1.5">{filesOf(post, pending, localFiles)}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+const spotWords = (spot: ThreadPostSpot) => (spot.quote ?? spot.label ?? '').replace(/\s+/g, ' ').trim();
+
+/** After the writer's name, the file a message is about: "commented on deck.html". */
+function SpotAbout({ file, mine, onOpen }: { file: string; mine: boolean; onOpen?: () => void }) {
+  const { t } = useTranslation();
+  const name = 'min-w-0 truncate text-sm leading-5 font-medium text-(--color-text-secondary)';
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5" data-post-about="" data-testid="spot-about">
+      <span className="shrink-0 text-sm leading-5 text-(--color-text-tertiary)">
+        {mine ? t('bots:groupChat.spot.youCommentedOn') : t('bots:groupChat.spot.commentedOn')}
+      </span>
+      {onOpen ? (
+        <button type="button" onClick={onOpen} title={file} className={cn(TRIGGER, name, 'underline-offset-2 transition-colors hover:text-(--color-text-primary) hover:underline')} data-testid="spot-file">
+          {file}
+        </button>
+      ) : <span className={name} title={file}>{file}</span>}
+    </span>
+  );
+}
+
+/** The words at the place a message is about, over its bubble, as a quote is drawn. */
+function SpotWords({ spot, onOpen }: { spot: ThreadPostSpot; onOpen?: () => void }) {
+  const { t } = useTranslation();
+  const words = spotWords(spot);
+  if (!words) return null;
+  const body = <span className="post-quote-text font-content">{words}</span>;
+  if (!onOpen) return <div className="post-quote post-quote--words" data-testid="spot-words">{body}</div>;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="post-quote post-quote--words post-quote--link"
+      aria-label={t('bots:groupChat.spot.open', { file: spot.file?.name ?? '', words })}
+      data-testid="spot-words"
+    >
+      {body}
+    </button>
+  );
+}
+
+/** Where in a file the message at the head of its tab is: the file's name and the words there. */
+function SpotLine({ spot, onOpen }: { spot: ThreadPostSpot; onOpen?: (spot: ThreadPostSpot) => void }) {
+  const { t } = useTranslation();
+  const words = spotWords(spot);
+  const file = spot.file?.name ?? '';
+  const line = words ? t('bots:groupChat.spot.on', { file, words }) : t('bots:groupChat.spot.onFile', { file });
+  const tone = 'text-(--color-text-tertiary)';
+  if (!onOpen) return <span className={cn('min-w-0 truncate pt-0.5 text-xs', tone)} data-testid="spot-line">{line}</span>;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(spot)}
+      title={line}
+      className={cn(TRIGGER, 'flex max-w-full min-w-0 -translate-x-1 px-1 pt-0.5 text-start text-xs transition-colors hover:text-(--color-text-primary)', tone)}
+      data-testid="spot-line"
+    >
+      <span className="min-w-0 truncate">{line}</span>
+    </button>
+  );
+}
+
+function MemberCommentWords({ post, implied, awaiting }: { post: ThreadPost; implied: boolean; awaiting: Awaiting }) {
+  const { content, renderToken, standing } = useCalledBot(post, awaiting);
+  const words = implied ? post.text : content;
+  return (
+    <>
+      {words.trim() && (
+        <div className="min-w-0 wrap-break-word text-(--color-text-primary)">
+          <DraftTokenContext value={renderToken}>
+            <SentMessageBody content={words} isStreaming={false} />
+          </DraftTokenContext>
+        </div>
+      )}
+      {standing && <span className={cn(CAPTION, 'pt-1')} data-testid="post-sent-to">{standing}</span>}
+    </>
+  );
+}

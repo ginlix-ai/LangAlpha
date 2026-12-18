@@ -269,8 +269,14 @@ def _required(cls) -> list[str]:
 
 def _requires_teams(key: str) -> bool:
     """``teams`` itself, or a feature that requires it directly or through
-    another: an organization can grant each of them."""
-    return key == "teams" or any(_requires_teams(p) for p in feature_catalog()[key].requires)
+    another and has a gate of its own: an organization can grant each of
+    them. One on the ``none`` gate only follows its parents, so nothing
+    grants it and no organization is asked about it."""
+
+    def under_teams(key: str) -> bool:
+        return key == "teams" or any(under_teams(p) for p in feature_catalog()[key].requires)
+
+    return under_teams(key) and feature_catalog()[key].gate is not FeatureGate.NONE
 
 
 def _readable_now() -> dict:

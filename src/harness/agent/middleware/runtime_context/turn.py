@@ -329,6 +329,8 @@ class TurnContextMiddleware(AgentMiddleware):
             more, naming the folder, after one that said the copy was not done.
         forked: On a forked thread's first turn, what the fork carried;
             stated on that turn's row.
+        message_ref: What the agent may call the message that opened the turn,
+            in a conversation whose messages it can quote.
         is_subagent: Whether this stack belongs to a subagent.
     """
 
@@ -350,6 +352,7 @@ class TurnContextMiddleware(AgentMiddleware):
         home_back: dict[str, Any] | None = None,
         forked: ForkNotice | None = None,
         persistent: PersistentTurn | None = None,
+        message_ref: str | None = None,
         is_subagent: bool = False,
     ) -> None:
         super().__init__()
@@ -368,6 +371,7 @@ class TurnContextMiddleware(AgentMiddleware):
         self._home_away = home_away
         self._home_back = home_back
         self._forked = None if is_subagent else forked
+        self._message_ref = None if is_subagent else message_ref
         self._is_subagent = is_subagent
         self._persistent = None if is_subagent else persistent
         # Set once the turn-open hook has run on this instance; see
@@ -690,6 +694,7 @@ class TurnContextMiddleware(AgentMiddleware):
             "persistent": (
                 persistent_paragraph(self._persistent, zone) if self._persistent else None
             ),
+            "message_ref": self._message_ref,
         }
         return render_template("envelope/turn.md.j2", **fields)
 

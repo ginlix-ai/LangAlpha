@@ -107,6 +107,9 @@ STAYS: dict[str, str] = {
     "user_subagents": "its workspace_id is reserved and always NULL, so a former Home holds none",
     "bots": "nothing offers Home as a bot's workspace, so a former Home holds none; "
     "a bot's conversation in it moves with its threads",
+    "bot_seats": "a bot is seated only on a shared workspace, so a former Home holds none",
+    "bot_file_copies": "a record of a copy on the row's computer: one against a former "
+    "Home reads as not there, and the next call copies the file again",
     "shared_workspaces": "a Home is never shared, so a former Home holds none",
     "shared_workspace_members": "a Home is never shared, so a former Home holds none",
     "shared_workspace_teams": "a Home is never shared, so a former Home holds none",

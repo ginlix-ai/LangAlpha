@@ -51,18 +51,19 @@ type TaskReport = Extract<MessageProvenance, { kind: 'task_report' }>;
 type CommandReport = Extract<MessageProvenance, { kind: 'command_report' }>;
 type AutomationStopped = Extract<MessageProvenance, { kind: 'automation_stopped' }>;
 export type AgentMessage = Extract<MessageProvenance, { kind: 'agent_message' }>;
+type Mention = Extract<MessageProvenance, { kind: 'mention' }>;
 /** A message as the report predicates read it. */
 export type ReportMessage = MessageLike & { provenance?: unknown };
 
 /** The provenance a report-back's row carries. */
-export type ReportProvenance = AnalystReport | TaskReport | CommandReport | AgentMessage | AutomationStopped;
+export type ReportProvenance = AnalystReport | TaskReport | CommandReport | AgentMessage | AutomationStopped | Mention;
 
 /** The provenance kinds a report-back's row carries, drawn as a row of its
  *  own and never counted as a turn the user started: the reports, another
  *  agent's message, and an automation's stop notice. */
 export function isReportKind(kind: unknown): boolean {
   return kind === 'analyst_report' || kind === 'task_report' || kind === 'command_report'
-    || kind === 'agent_message' || kind === 'automation_stopped';
+    || kind === 'agent_message' || kind === 'automation_stopped' || kind === 'mention';
 }
 
 function isReportProvenance(value: unknown): value is ReportProvenance {
@@ -87,6 +88,8 @@ export function reportShape(message: ReportMessage): 'line' | 'box' | null {
   if (message.role !== 'user') return null;
   const report = reportOf(message);
   if (!report) return null;
+  // A bot's call from a shared thread is the person's words: boxed, however it arrived.
+  if (report.kind === 'mention') return 'box';
   return report.kind === 'agent_message' && !message.steeringDelivered ? 'box' : 'line';
 }
 

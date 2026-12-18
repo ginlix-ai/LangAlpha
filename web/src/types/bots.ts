@@ -4,6 +4,7 @@
  * to carry its `bot_id` with `bot_role: 'work'`.
  */
 import type { Thread } from '@/types/api';
+import type { ArtifactCommentAnchor } from '@/types/artifacts';
 
 /** Where a bot works: across every workspace, or in one. */
 export type BotReach = 'all' | 'workspace';
@@ -47,8 +48,226 @@ export interface Bot {
    *  reach them, so the app reads it there and not off the bot. Null while it
    *  has none. */
   conversation: Thread | null;
+  /** The shared workspaces it sits in, one entry each, where its owner can
+   *  call it. A workspace whose managers do not let members bring bots is
+   *  left out while that holds. Absent from a server without the feature. */
+  seats?: BotSeat[];
   created_at: string;
   updated_at: string;
+}
+
+/** Where a bot sits in a shared workspace: the whole workspace, or only the
+ *  chats its seat lists. */
+export type SeatPlace = 'workspace' | 'chats';
+
+/** One chat (a shared thread) a bot was added to on its own. */
+export interface BotSeatChat {
+  thread_id: string;
+  title: string | null;
+  added_at: string;
+}
+
+/** A shared workspace a bot sits in. */
+export interface BotSeat {
+  workspace_id: string;
+  workspace_name: string;
+  added_at: string;
+  place: SeatPlace;
+  /** For `chats`, the chats it is in; empty for `workspace`. */
+  chats: BotSeatChat[];
+}
+
+/** A bot in a shared workspace, as its members see it
+ *  (`GET /shared-workspaces/{id}/bots`). */
+export interface SeatedBot {
+  bot_id: string;
+  name: string;
+  handle: string;
+  owner: { user_id: string; name: string | null };
+  /** The caller owns it, so the caller may call it. */
+  mine: boolean;
+  added_at: string;
+  place: SeatPlace;
+  /** The chats it is in for `chats`; 0 for `workspace`. */
+  chat_count: number;
+}
+
+export interface SeatedBotsResponse {
+  /** The workspace lets members bring their bots. While it does not, `bots`
+   *  is empty. */
+  member_bots: boolean;
+  bots: SeatedBot[];
+}
+
+/** Who wrote a post: a member, or a bot answering as its owner's. */
+export interface ThreadPostAuthor {
+  kind: 'member' | 'bot';
+  /** The member, or the bot's owner. */
+  user_id: string;
+  /** The member's name; for a bot, its owner's when the server gives none apart. */
+  name: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
+  bot_handle?: string | null;
+  owner_name?: string | null;
+}
+
+/**
+ * A message in a group chat: a member's, which may call one of their bots,
+ * or a bot's answer. None starts a turn; only a called bot answers.
+ */
+export interface ThreadPost {
+  post_id: string;
+  thread_id: string;
+  author: ThreadPostAuthor;
+  text: string;
+  /** The bot a member's post calls, named as it is now; null once deleted.
+   *  `owner` is absent from an older server. */
+  to_bot: { bot_id: string; name: string; handle: string; owner?: { user_id: string; name: string | null } | null } | null;
+  created_at: string;
+  /** Rises with every message; a reader's cursor is in the same order. */
+  seq?: number;
+  /** The message a comment sits under; null on a message in the chat. */
+  parent_id?: string | null;
+  /** What it quotes, from the same place: the whole message or words of it. */
+  quote?: ThreadPostQuote | null;
+  /** On a message in the chat with comments under it; null without. */
+  comments?: ThreadPostComments | null;
+  /** Its files, in the order attached; empty for none. */
+  files?: ThreadPostFile[];
+  /** On a message about a place in a file, and on each comment under it;
+   *  null for any other post, and absent from an older server. */
+  spot?: ThreadPostSpot | null;
+  /** Set from the feed event only: the request key it was sent under, so the
+   *  sender's stand-in can give way to it before the send's answer comes.
+   *  Never on a post read from a list. */
+  request_key?: string;
+}
+
+/** A call in a group chat its bot has yet to finish with. */
+export interface ThreadPostCall {
+  post_id: string;
+  /** The message whose comments it is answered in; null for the chat itself. */
+  answered_in: string | null;
+  bot: NonNullable<ThreadPost['to_bot']>;
+  /** `waiting`: the bot waits on its owner, in its own chat. */
+  state: 'working' | 'waiting';
+  since: string;
+}
+
+/** The post a file is on, as much of it as opening the file takes. */
+export type ThreadPostFileOn = Pick<ThreadPost, 'post_id' | 'parent_id' | 'author' | 'created_at'>;
+
+/**
+ * A place in a file that a message is about. `root_post_id` is that message,
+ * its comments naming it too. `label` and `quote` are the server's words for
+ * the place; `anchor` comes on the message only, null on a comment.
+ */
+export interface ThreadPostSpot {
+  root_post_id: string;
+  /** Null once the file is gone, as is the post it was on. */
+  file: ThreadPostFile | null;
+  file_on: ThreadPostFileOn | null;
+  label: string | null;
+  quote: string | null;
+  anchor: ArtifactCommentAnchor | null;
+}
+
+/** A file on a post. It lives as long as its post; its bytes are read through
+ *  a short-lived link (`/posts/{post_id}/files/{file_id}/link`). */
+export interface ThreadPostFile {
+  /** The upload's attachment id, which the post took over. */
+  file_id: string;
+  name: string;
+  mime_type: string;
+  size: number;
+  /** Where it was put in the shared workspace's folder; none until then, which
+   *  waits for the workspace to run. */
+  workspace_path?: string | null;
+}
+
+/** Where a post's file is read: a signed store URL, or null where the server
+ *  holds the bytes itself and serves them from `/content`. */
+export interface ThreadPostFileLink {
+  url: string | null;
+  expires_at: string | null;
+}
+
+/** A quote as a post carries it. `whole` text is cut short by the server;
+ *  `post_id` and `author` are null only once the original is gone. */
+export interface ThreadPostQuote {
+  post_id: string | null;
+  author: ThreadPostAuthor | null;
+  text: string;
+  whole: boolean;
+  /** The original's files when the whole of it is quoted; a message of files
+   *  alone quotes with empty `text`. */
+  file_names?: string[];
+}
+
+/** The line under a message with comments: how many, the newest, and up to
+ *  three of the people (and bots) who wrote them, most recent first. */
+export interface ThreadPostComments {
+  count: number;
+  last_at: string;
+  last_post_id: string;
+  last_seq: number;
+  people: ThreadPostAuthor[];
+}
+
+/** A message with comments by others past the reader's cursor. */
+export interface UnseenComments {
+  post_id: string;
+  count: number;
+  first_seq: number;
+}
+
+/** A page of a group chat's posts (`GET /threads/{id}/posts`), oldest first
+ *  within it: the newest page first, then each older one `before` the oldest read. */
+export interface ThreadPostsResponse {
+  posts: ThreadPost[];
+  /** Older posts are left to read. */
+  has_more?: boolean;
+  /** On the newest page only: messages with comments the reader has not seen,
+   *  oldest first. */
+  unseen_comments?: UnseenComments[];
+}
+
+/** A message's comments (`GET /threads/{id}/posts/{post_id}/comments`), paged
+ *  as the chat's messages are, with the message itself. */
+export interface ThreadCommentsResponse {
+  post: ThreadPost;
+  posts: ThreadPost[];
+  has_more?: boolean;
+}
+
+export interface ThreadPostCreate {
+  text: string;
+  /** The bot it calls, one of the writer's own; none for a message to everyone. */
+  bot_id?: string | null;
+  /** With `bot_id`: puts that bot in this chat with the post, where no seat of it covers the chat. */
+  join_bot?: boolean;
+  request_key?: string;
+  /** A comment, under this message. */
+  parent_id?: string | null;
+  /** Quotes a post of the same place: words of it, or with no `text` the whole. */
+  quote?: { post_id: string; text?: string | null } | null;
+  /** Ready uploads the post takes over, at most 10; `text` may be blank with them. */
+  attachment_ids?: string[];
+  /** A place in a file of the chat the message is about; top level only. */
+  spot?: { file_id: string; anchor: ArtifactCommentAnchor } | null;
+  /** A message on a workspace file, which the server copies onto it; top level only. */
+  workspace_file?: { path: string; anchor?: ArtifactCommentAnchor | null } | null;
+}
+
+/** Every post of every spot chain on one file (`…/files/{file_id}/spots`), oldest first. */
+export interface ThreadPostFileSpotsResponse {
+  posts: ThreadPost[];
+}
+
+/** Where a post's file was saved in the workspace's folder (`…/files/{file_id}/save`). */
+export interface ThreadPostFileSaved {
+  path: string;
 }
 
 export interface BotsResponse {

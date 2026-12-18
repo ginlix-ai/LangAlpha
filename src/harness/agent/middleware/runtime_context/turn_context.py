@@ -125,6 +125,9 @@ class TurnContext:
     # On a forked thread's first turn (``services.forks``), what the fork
     # carried. None on every other turn.
     forked: ForkNotice | None = None
+    # What the agent may call the message that opened the turn, in a
+    # conversation whose messages it can quote. None on every other turn.
+    message_ref: str | None = None
     # The zone the profile or the request names. The stamp, the identity block
     # and a subagent's row state it, so "9am tomorrow" means the same thing to
     # the model and a tool. None when neither names one: the stamp then keeps

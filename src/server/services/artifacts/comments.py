@@ -228,9 +228,11 @@ _RENDERERS: dict[str, anchors.AnchorRenderer] = {
 }
 
 
-def _render_anchor(
+def render_anchor(
     anchor: dict[str, Any], place: FilePlace | None, parts: Parts
 ) -> list[str]:
+    """An anchor as the agent reads it, one ``<anchor>`` block, or nothing
+    for one that names nothing."""
     kind = anchor.get("kind")
     render = _RENDERERS.get(kind) or anchors.renderer(kind) or _render_generic
     return render(anchor, place, parts)
@@ -274,7 +276,7 @@ def _render_comment(
     ]
     if title := _text(comment.title):
         lines.append(f"<title>{title}</title>")
-    lines.extend(_render_anchor(comment.anchor, _pictures_place(comment, place), parts))
+    lines.extend(render_anchor(comment.anchor, _pictures_place(comment, place), parts))
     if comment.earlier:
         lines.append("<earlier>")
         for author, body in comment.earlier[-_EARLIER_MESSAGES:]:
@@ -341,7 +343,8 @@ def _cells_place(anchor: dict[str, Any]) -> str | None:
     return f"{sheet}!{names}"
 
 
-def _shown_anchor(anchor: dict[str, Any], key: str) -> str | None:
+def shown_anchor(anchor: dict[str, Any], key: str) -> str | None:
+    """An anchor's ``label`` or ``quote`` as people are shown it, on one line."""
     # Cells have no label of their own: their place is what names them. One
     # block picked on a page is quoted by the words inside it, as words
     # selected there are.
@@ -383,8 +386,8 @@ def shown_send(
                 number=c.number,
                 text=_clip("\n".join(c.delivered), _SHOWN_CHARS),
                 follow_up=bool(c.earlier),
-                label=_shown_anchor(c.anchor, "label"),
-                quote=_shown_anchor(c.anchor, "quote"),
+                label=shown_anchor(c.anchor, "label"),
+                quote=shown_anchor(c.anchor, "quote"),
             )
             for c in claimed
         ],

@@ -31,6 +31,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from langchain_core.tools.base import _get_runnable_config_param
 from pydantic import Field, create_model
 
+from harness.agent.tools.command_handoff import on_shared_computer
 from harness.core.paths import SandboxLayout, WorkspaceLayout
 from harness.core.path_fold import THREAD_INDEX, on_file_mount
 from harness.core.project_context import ProjectContext, project_bound
@@ -171,6 +172,12 @@ class ComputerTarget:
     project: ProjectContext
     #: Where its workspace folders sit, and where a call on it starts.
     root: str
+    #: Whether a command there may move to the background, which reports to
+    #: the turn's thread later (``HandOff.background``). False on a computer
+    #: the thread may lose its way to before the command ends: one its user
+    #: does not own, so a call there also carries nothing of the turn's
+    #: (``command_handoff.on_shared_computer``).
+    background: bool = True
 
     @property
     def sandbox(self) -> Sandbox:
@@ -230,7 +237,16 @@ class Shipped:
 
 class ComputerReach(Protocol):
     """Resolves the ``computer`` a call names. The host implements it,
-    since the user's computers and their sessions are its own."""
+    since the user's computers and their sessions are its own, and since it
+    decides which computers a turn may reach: the user's other computers,
+    and for a bot, the computers of the shared workspaces it is seated in."""
+
+    #: What the ``computer`` argument says, which names the computers this
+    #: reach holds (``COMPUTER_FIELD`` for the user's own alone).
+    field: str
+    #: Whether it holds the user's own other computers, which a send's files
+    #: and a copy may also name (``ToolBuild.computers``, CopyFile).
+    user_computers: bool
 
     async def reach(self, computer: str) -> ComputerTarget | None:
         """The computer ``computer`` names, awake and ready for a call, or
@@ -323,7 +339,7 @@ def _with_computer(tool: BaseTool, tools: ComputerTools, reach: ComputerReach) -
     schema = create_model(
         f"{tool.name}WithComputer",
         __base__=tool.args_schema,
-        **{COMPUTER_ARG: (str | None, Field(default=None, description=COMPUTER_FIELD))},
+        **{COMPUTER_ARG: (str | None, Field(default=None, description=reach.field))},
     )
     inner = tool.coroutine
     assert inner is not None, f"{tool.name} has no coroutine to route"
@@ -350,6 +366,8 @@ def _with_computer(tool: BaseTool, tools: ComputerTools, reach: ComputerReach) -
         if refused := file_refusal(target, tool.name, kwargs):
             return _refusal(tool, refused)
         there = tools.on(target)[tool.name]
+        if not target.background:
+            config = on_shared_computer(config)
         # The tool's metadata names the turn's own computer.
         stamp_tool_provider(target.sandbox.config.sandbox.provider)
         stamp_tool_channel(target.sandbox.channel)

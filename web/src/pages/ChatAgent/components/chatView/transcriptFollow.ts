@@ -161,9 +161,10 @@ export interface TranscriptFollow {
   /** The first line of reply `id` under the viewport top, for a turn that
    *  finished under 'follow_start'. */
   landOnReply(id: string): void;
-  /** A link's jump to message `id`, under the viewport top as a placement
-   *  lands it, then focus there. False when this transcript does not draw it. */
-  reveal(id: string): boolean;
+  /** A link's jump to message `id` (or `part` of it), under the viewport top
+   *  as a placement lands it, then focus there. False when this transcript
+   *  does not draw it. */
+  reveal(id: string, part?: AnchorPart): boolean;
   /** The mobile top bar's tap: to the top, which is a place like any other. */
   toTop(): void;
 }
@@ -387,14 +388,14 @@ export function createTranscriptFollow({
       if ((pin.current && pin.current.mode !== 'bottom') || !following.current) return;
       follow.place({ mode: 'anchor', id, part: 'reply' }, { smooth: true, newest: true });
     },
-    reveal(id) {
+    reveal(id, part) {
       // Only this transcript's own messages count: the threads kept mounted
       // behind it are hidden, and a message loaded from history is named by
       // its place there, so another can share its name.
       const el = c && findMessageElement(c, id);
       if (!c || !el) return false;
       const drawn = c.querySelectorAll('[data-message-id]');
-      if (!follow.place({ mode: 'anchor', id }, { smooth: true, newest: drawn[drawn.length - 1] === el })) return false;
+      if (!follow.place({ mode: 'anchor', id, part }, { smooth: true, newest: drawn[drawn.length - 1] === el })) return false;
       el.focus({ preventScroll: true });
       return true;
     },

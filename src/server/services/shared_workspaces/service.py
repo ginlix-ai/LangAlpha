@@ -264,6 +264,7 @@ def _block(shared: SharedAccess, manager: bool, refs: list[TeamRef]) -> SharedBl
         team=refs[0] if refs else None,
         teams=refs,
         team_admin=shared.team_admin,
+        member_bots=shared.row.member_bots,
     )
 
 
@@ -349,6 +350,7 @@ async def members_view(shared: SharedAccess) -> MembersView:
         teams=block.teams,
         access_revision=shared.row.access_revision,
         member_context=context,
+        member_bots=shared.row.member_bots,
     )
 
 
@@ -404,7 +406,7 @@ async def update_sharing(shared: SharedAccess, patch: SharingUpdate) -> None:
         access_revision=row.access_revision if patch.access_revision is None else patch.access_revision,
         everyone=everyone, team_ids=[] if everyone else list(selected),
         sharing=patch.sharing, member_context=patch.member_context,
-        drive_confirmation=patch.drive_confirmation,
+        member_bots=patch.member_bots, drive_confirmation=patch.drive_confirmation,
     ))
 
 
@@ -533,7 +535,8 @@ async def save_edits(
     details_changed = edits.name is not None or edits.description is not None
     sharing_changed = edits.sharing is not None and edits.sharing != row.share_out
     context_changed = edits.member_context is not None and edits.member_context != row.member_context
-    settings_changed = sharing_changed or context_changed
+    bots_changed = edits.member_bots is not None and edits.member_bots != row.member_bots
+    settings_changed = sharing_changed or context_changed or bots_changed
     if not (details_changed or settings_changed or audience_changed or added or edits.roles or edits.drive):
         # A no-op skips the conditional revision update in _commit.
         current = await db.get_shared_workspace(ws)
@@ -585,6 +588,8 @@ def _record_edits(
         detail.update(sharing=edits.sharing, was=row.share_out)
     if edits.member_context is not None and edits.member_context != row.member_context:
         detail.update(member_context=edits.member_context, was_member_context=row.member_context)
+    if edits.member_bots is not None and edits.member_bots != row.member_bots:
+        detail.update(member_bots=edits.member_bots, was_member_bots=row.member_bots)
     if edits.drive:
         detail.update(
             drive=drive.summary(grants)[: activity.MAX_DETAIL_LIST],
@@ -631,7 +636,8 @@ async def _commit(
                 await db.set_audience(
                     ws, everyone=edits.everyone, team_ids=tuple(edits.team_ids), by=caller,
                     expected=edits.access_revision, sharing=edits.sharing,
-                    member_context=edits.member_context, conn=conn,
+                    member_context=edits.member_context, member_bots=edits.member_bots,
+                    conn=conn,
                 )
             else:
                 await db.advance_access(cur, ws, edits.access_revision)

@@ -165,15 +165,27 @@ _IS_USER_SQL = "COALESCE(o.payload->>'sender', 'user') = 'user'"
 async def _end_thread_steers(
     cur, params: Dict[str, Any], where: str, outcome: str
 ) -> List[Dict[str, Any]]:
+    """End the thread's steers ``where`` picks as given back or dropped:
+    unread either way. One a turn of a bot's own chat held has a number
+    there (``bot_chat_messages.steer_key``), which goes with it, as the
+    message is no part of the chat."""
     await cur.execute(
         f"""
-        UPDATE hook_outbox o
-        SET {_closed_steer_set()}
-            || CASE WHEN %(outcome)s::text = 'returned'
-                    THEN jsonb_build_object('returned_run_id', %(run_id)s::text)
-                    ELSE '{{}}'::jsonb END
-        WHERE {_THREAD_STEERS_SQL} AND {where}
-        RETURNING o.payload, o.created_at
+        WITH ended AS (
+            UPDATE hook_outbox o
+            SET {_closed_steer_set()}
+                || CASE WHEN %(outcome)s::text = 'returned'
+                        THEN jsonb_build_object('returned_run_id', %(run_id)s::text)
+                        ELSE '{{}}'::jsonb END
+            WHERE {_THREAD_STEERS_SQL} AND {where}
+            RETURNING o.hook_outbox_id, o.payload, o.created_at
+        ), unnumbered AS (
+            UPDATE bot_chat_messages m SET gone = true
+              FROM ended e
+             WHERE m.thread_id = split_part(%(okey)s, ':', 1)::uuid
+               AND m.source_key = 'steer:' || e.hook_outbox_id::text AND NOT m.gone
+        )
+        SELECT payload, created_at FROM ended
         """,
         {**params, "outcome": outcome},
     )

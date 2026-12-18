@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.services.bots import notes
+from src.server.database.runs.hook_jobs import BOT_RUN_META
 from src.server.services.bots.notes import (
-    BOT_RUN_META,
     FIRST_AT,
     NOTES_MAX,
     REFRESH_EVERY,

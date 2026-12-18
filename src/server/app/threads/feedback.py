@@ -113,7 +113,7 @@ async def follow_up_feedback(
     if note and not request.note_id:
         raise HTTPException(status_code=422, detail="A note needs its note_id")
 
-    access = await shared_access.thread_access(thread_id, x_user_id)
+    access = await shared_access.turn_access(thread_id, x_user_id)
     await _refuse_borrowed(thread_id, request.turn_index)
     if access.is_shared and request.human_review:
         await refuse_others_review(thread_id, request.turn_index, x_user_id)

@@ -7,7 +7,9 @@ import { MembersDialog } from '../MembersDialog';
 const onClose = vi.fn();
 const mutate = vi.hoisted(() => vi.fn());
 const refetch = vi.hoisted(() => vi.fn());
-const saved = vi.hoisted(() => ({ revision: 7, conflict: false, trading: true, listed: false, everyone: false }));
+const saved = vi.hoisted(() => ({
+  revision: 7, conflict: false, trading: true, listed: false, everyone: false, manager: true, memberBots: false, botsShared: true,
+}));
 vi.mock('@/api/sharedWorkspaces', () => ({ workspacePeople: async () => [
   { user_id: 'other', name: 'Maya Ma', email: 'maya@example.org' },
 ] }));
@@ -15,15 +17,19 @@ vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: { user_id: 'me' } })
 vi.mock('@/hooks/useAccount', () => ({
   useAccount: () => ({ organizationLabel: 'Northfield', teams: [{ id: 't1', name: 'Research' }] }),
 }));
+vi.mock('@/hooks/useBotSeats', () => ({
+  useBotsInSharedAccess: () => ({ read: saved.botsShared, act: saved.botsShared }),
+}));
 vi.mock('@/hooks/useSharedWorkspaces', () => ({
   useSharedEntry: () => null,
   useWorkspaceAudience: () => ({ teams: [], inTeam: () => false }),
   useWorkspaceMembers: () => ({ refetch, isError: saved.conflict, data: {
-    you: { role: 'manager', can_manage: true },
+    you: saved.manager ? { role: 'manager', can_manage: true } : { role: 'member', can_manage: false },
     name: 'Lab', description: 'Reports', members: saved.listed ? [
       { user_id: 'm', email: 'Maya@example.org', role: 'member', active: true },
     ] : [], teams: [], workspace_id: 'ws', everyone: saved.everyone, sharing: 'managers', access_revision: saved.revision,
     member_context: { workspace: true, organization: true },
+    member_bots: saved.memberBots,
     drive: [{ space_id: 'org', name: 'Northfield', writable: true }],
   } }),
   useChangeMembers: () => ({
@@ -66,6 +72,9 @@ describe('Confirming workspace updates', () => {
     saved.trading = true;
     saved.listed = false;
     saved.everyone = false;
+    saved.manager = true;
+    saved.memberBots = false;
+    saved.botsShared = true;
     onClose.mockReset();
     mutate.mockReset().mockResolvedValue({});
     const { rerender } = render(tree());
@@ -325,5 +334,54 @@ describe('Confirming workspace updates', () => {
     expect(edits.everyone).toBe(true);
     fireEvent.click(allow);
     await waitFor(() => expect(mutate).toHaveBeenLastCalledWith({ edits: { ...edits, drive_confirmation: 'retry' } }));
+  });
+
+  describe('the switch for members\' bots', () => {
+    const bots = () => screen.getByRole('switch', { name: /Members can bring their bots/ });
+
+    it('is staged with the draft and sent with Confirm', async () => {
+      expect(bots()).not.toBeChecked();
+      expect(confirm()).toBeDisabled();
+      fireEvent.click(bots());
+      expect(bots()).toBeChecked();
+      expect(mutate).not.toHaveBeenCalled();
+      fireEvent.click(confirm());
+      await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+      expect(mutate.mock.calls[0][0].edits).toMatchObject({ member_bots: true });
+    });
+
+    it('is undone by Reset, and turned back leaves nothing to save', () => {
+      fireEvent.click(bots());
+      expect(confirm()).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      expect(bots()).not.toBeChecked();
+      fireEvent.click(bots());
+      fireEvent.click(bots());
+      expect(confirm()).toBeDisabled();
+    });
+
+    it('sends off when a manager turns it off', async () => {
+      saved.memberBots = true;
+      refresh();
+      expect(bots()).toBeChecked();
+      fireEvent.click(bots());
+      fireEvent.click(confirm());
+      await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+      expect(mutate.mock.calls[0][0].edits).toMatchObject({ member_bots: false });
+    });
+
+    it('shows a member its state without letting them change it', () => {
+      saved.manager = false;
+      saved.memberBots = true;
+      refresh();
+      expect(bots()).toBeChecked();
+      expect(bots()).toBeDisabled();
+    });
+
+    it('is absent while the deployment has bots in shared workspaces off', () => {
+      saved.botsShared = false;
+      refresh();
+      expect(screen.queryByRole('switch', { name: /Members can bring their bots/ })).toBeNull();
+    });
   });
 });

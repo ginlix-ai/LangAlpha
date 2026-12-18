@@ -123,6 +123,7 @@ async def _stamped(
     latest: dict | None = None,
     extra_configurable: dict | None = None,
     run_metadata: dict | None = None,
+    prior: PriorThread | None = None,
 ) -> dict:
     """Run the turn up to its START write; what it stamped there."""
     from src.server.handlers.chat.agent_run import astream_agent_workflow
@@ -133,7 +134,7 @@ async def _stamped(
     with (
         patch(f"{AGENT_RUN}.runtime"),
         patch(f"{AGENT_RUN}.WorkspaceManager") as workspaces,
-        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=prior or PriorThread())),
         patch(f"{AGENT_RUN}.wait_or_steer", new=AsyncMock(return_value=(True, None))),
         patch(f"{AGENT_RUN}.read_disk_notice", new=AsyncMock(return_value=(None, False))),
         patch("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", new=AsyncMock(return_value=None)),

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useR
 import ActivityBlock from '../ActivityBlock';
 import type { ActivityItem } from './activityTypes';
 import { INLINE_ARTIFACT_MAP, openCardTarget } from '../charts/InlineArtifactCards';
-import { PILL_ROW_CLASS } from '../charts/pillArtifacts';
+import { PILL_ROW_CLASS, SENT_COLUMN_CLASS } from '../charts/pillArtifacts';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import UserQuestionCard from '../UserQuestionCard';
 import CreateWorkspaceCard from '../CreateWorkspaceCard';
@@ -34,12 +34,13 @@ import StructuredResultBlock from './StructuredResultBlock';
 import { parseStructuredResult } from '../../utils/structuredResult';
 import { useMessageActions } from './MessageActionsContext';
 import { FoldPanel } from './FoldPanel';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { SaidQuote } from './SaidQuote';
 import { CardArrivals, type ArrivingCard } from './CardArrivals';
 import { CardBoundary, CardFallbackRow } from './CardBoundary';
 import { useMotionSafe } from '@/lib/reducedMotion';
 import { isPageUnseen } from '@/lib/pageVisibility';
 import { DURATION } from '@/lib/motion';
-import { Disclosure } from '@/components/ui/Disclosure';
 import { playEntrance } from './transcriptMotion';
 import { BOT_SAY_CPS, BOT_SAY_DRAIN_SECONDS, BOT_SAY_ROOM_MS, BOT_SAY_WHOLE_CHARS } from './liveZoneTiming';
 import { useProseReport } from './proseTyping';
@@ -297,10 +298,23 @@ function SaidBlock({ block, onOpenFile, onRevealed, messageId }: {
     return playEntrance(entering.current, 0, BOT_SAY_ROOM_MS / 1000);
   }, [arriving]);
 
+  // A quote lands with the call's result, over a message already drawn, so it
+  // unfolds as any block of the transcript does; one there from the start
+  // (a replay) is simply drawn. The flex row keeps the line to its words.
+  const quote = (
+    <Disclosure open={!!block.quote}>
+      {block.quote && <div className="flex min-w-0"><SaidQuote quote={block.quote} /></div>}
+    </Disclosure>
+  );
   if (!bot) {
     // Drawn as prose where the thread is no longer a bot's conversation (a
     // fork of one), so what the person read stays in place.
-    return <div><TextMessageContent content={block.text} isStreaming={block.writing} onOpenFile={onOpenFile} onRevealed={report} linkHandles /></div>;
+    return (
+      <div data-said={block.key}>
+        {quote}
+        <div><TextMessageContent content={block.text} isStreaming={block.writing} onOpenFile={onOpenFile} onRevealed={report} linkHandles /></div>
+      </div>
+    );
   }
   const full = (
     <TextMessageContent
@@ -331,11 +345,16 @@ function SaidBlock({ block, onOpenFile, onRevealed, messageId }: {
       <BotReplyBubble hidden={!block.text}>{said}</BotReplyBubble>
     </TranscriptDisplayContext>
   );
-  return arriving ? (
-    <Disclosure open appear>
-      <div ref={entering}>{bubble}</div>
-    </Disclosure>
-  ) : bubble;
+  return (
+    <div data-said={block.key}>
+      {quote}
+      {arriving ? (
+        <Disclosure open appear>
+          <div ref={entering}>{bubble}</div>
+        </Disclosure>
+      ) : bubble}
+    </div>
+  );
 }
 
 /** Blocks that ask the person something. A bot's chat frames each at a
@@ -912,7 +931,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ con
                 .filter((c): c is React.ReactElement => c !== null);
               content = members.length === 0 ? null
                 : members.length === 1 ? members[0]
-                : <div key={`pills-${firstKey}`} data-pill-row className={PILL_ROW_CLASS}>{members}</div>;
+                : <div key={`pills-${firstKey}`} data-pill-row className={bot ? SENT_COLUMN_CLASS : PILL_ROW_CLASS}>{members}</div>;
             }
             if (content) out.push(wrap(run[0], content));
             continue;

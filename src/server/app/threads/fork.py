@@ -14,7 +14,7 @@ from src.server.models.conversation import ThreadForkRequest
 from src.server.models.transcript import SideChatCreated, SideChatSummary
 from src.server.services.forks import CUTS, ForkRequest, fork_thread
 from src.server.services.forks.model import SIDE_CHAT, LatestStep
-from src.server.services.shared_workspaces.access import thread_access
+from src.server.services.shared_workspaces.access import thread_access, turn_access
 
 from ._deps import router
 from .crud import get_thread
@@ -31,6 +31,8 @@ async def fork_thread_endpoint(
     from the chats it came from) and, for a ``before_turn`` cut, the cut
     turn's message as ``prefill``."""
     refuse_computer(principal, "A computer's token cannot copy a chat")
+    # A group chat has no turns to carry on from.
+    await turn_access(thread_id, principal.user_id)
     await _admit(thread_id, principal.user_id, request.platform)
     result = await fork_thread(
         ForkRequest(
@@ -56,6 +58,8 @@ async def start_side_chat(
     refuse_computer(principal, "A computer's token cannot copy a chat")
     if not env.SIDE_CHAT_CREATION_ENABLED:
         raise HTTPException(503, "Starting side chats is temporarily disabled.")
+    # A group chat has no conversation to freeze.
+    await turn_access(thread_id, principal.user_id)
     await _admit(thread_id, principal.user_id, "web")
     result = await fork_thread(ForkRequest(
         source_thread_id=thread_id,

@@ -10,6 +10,7 @@ turns read those inputs here, and an input added for one reaches the other.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 from harness.core.project_context import ProjectContext
 from src.server.ports.workspace_layout import resolve_project_placement
+from src.server.contracts.message_refs import OwnChat
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
 if TYPE_CHECKING:
@@ -35,6 +37,9 @@ if TYPE_CHECKING:
     from src.server.services.bots.profile import BotTurn
     from src.server.services.livefs.history_files import ThreadHistory
     from src.server.services.turn_runtime import TurnRoute
+
+
+logger = logging.getLogger(__name__)
 
 
 def thread_resolver(
@@ -121,6 +126,20 @@ async def resolve_project_context(session: Any, workspace_id: str) -> ProjectCon
     )
 
 
+async def _chat_handle(thread_id: str | None) -> str | None:
+    """A bot chat's handle, which its message ids start with. One that cannot
+    be read leaves them bare numbers: an id is never why a turn fails."""
+    if thread_id is None:
+        return None
+    from src.server.database.thread_handles import current_handles
+
+    try:
+        return (await current_handles([thread_id])).get(thread_id)
+    except Exception:
+        logger.warning(f"[OWN_CHAT] no handle read for {thread_id}", exc_info=True)
+        return None
+
+
 @dataclass(frozen=True)
 class AgentInputs:
     """What the agent is built from that its prompt and tools depend on, read
@@ -158,6 +177,8 @@ class AgentInputs:
     #: The bot whose own conversation the thread is, read once here: its
     #: profile key, its messaging and where its hand-offs go follow from it.
     bot: BotTurn | None = None
+    #: That conversation's thread handle, which opens its messages' ids.
+    chat_handle: str | None = None
 
     @classmethod
     async def read(
@@ -173,13 +194,15 @@ class AgentInputs:
         member_context: MemberContext | None = None,
         fork: ForkLineage | None = None,
         bot_id: str | None = None,
+        answers: str | None = None,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
         stand-in). ``fork`` is the thread's lineage, and ``bot_id`` the bot
         whose own conversation the thread is, both read by the caller with
         its row. A failed read of that bot raises: the turn is refused
-        rather than run as an ordinary agent."""
+        rather than run as an ordinary agent. ``answers`` is the group chat
+        post whose call the turn answers, which the bot's posts name."""
         from dataclasses import replace
 
         from src.server.services.bots.profile import read_bot_turn
@@ -210,19 +233,26 @@ class AgentInputs:
             return project, history
 
         # Independent reads; a failed one raises out of the gather.
-        (project, thread_history), bot, direct_mcp = await asyncio.gather(
+        (project, thread_history), bot, direct_mcp, chat_handle = await asyncio.gather(
             project_reads(),
             read_bot_turn(bot_id, user_id=identity.owner),
             # The connectors are the workspace owner's, as on the computer.
             direct_tools_for_turn(
                 session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
             ),
+            _chat_handle(thread_id if bot_id else None),
         )
         # Off the resolve, not the bind, so it moves only when a setting does.
         user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
         if bot is not None:
             # A new dict: the profile read may be the cached one, shared.
             user_profile = {**(user_profile or {}), **bot.profile(role)}
+            if bot.group_bot is not None:
+                # Its files are read from where the turn runs.
+                bot = replace(
+                    bot,
+                    group_bot=replace(bot.group_bot, workspace_id=workspace_id, answers=answers),
+                )
         return cls(
             identity=identity,
             thread_id=thread_id,
@@ -237,7 +267,17 @@ class AgentInputs:
             transcript_origin=start.origin,
             member_context=member_context,
             bot=bot,
+            chat_handle=chat_handle,
         )
+
+    def own_chat(self, turn_index: int | None = None) -> OwnChat | None:
+        """The bot's own chat, for a bot that answers in messages: it talks
+        there by what it posts, and may quote the chat's messages. None for
+        any other agent. ``turn_index`` is the turn's; a build between turns
+        has none."""
+        if self.bot is None or self.bot.reply_style != "messages":
+            return None
+        return OwnChat(self.thread_id, self.chat_handle, turn_index)
 
     def build_kwargs(self, turn: TurnIds | None = None) -> dict[str, Any]:
         """The arguments ``build_agent_graph_with_session`` takes from these.
@@ -265,7 +305,10 @@ class AgentInputs:
             "member_context": self.member_context,
             # A bot that answers in messages talks in its conversation by
             # what it posts there.
-            "speaks_in_messages": self.bot is not None and self.bot.reply_style == "messages",
+            "own_chat": self.own_chat(turn.turn_index if turn is not None else None),
+            # A seated bot reads the group chats it is called in, and one
+            # that speaks in messages posts in them.
+            "group_bot": self.bot.group_bot if self.bot is not None else None,
             "part_inputs": turn_inputs(turn) if turn is not None else {},
         }
 

@@ -681,7 +681,7 @@ async def list_computer_threads(
             JOIN workspaces w ON w.workspace_id = t.workspace_id
             {_sql.current_handle_join("cur")}
             WHERE w.computer_id = %(computer)s AND w.status <> 'deleted'
-              AND {served_on_computer_sql('t')}
+              AND {served_on_computer_sql('t')} AND NOT {_sql.group_chat('t')}
           UNION ALL
             SELECT t.conversation_thread_id, t.title, t.created_at,
                    t.updated_at, h.workspace_id,
@@ -840,7 +840,7 @@ async def thread_person(thread_id: str) -> Optional[str]:
 async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """Owner ``user_id`` + ``is_shared`` + ``msg_type`` + ``workspace_id`` +
     ``llm_model`` + ``reasoning_effort`` + ``fast_mode`` + ``title`` +
-    ``created_at`` + ``bot_id`` + ``bot_role`` in one query.
+    ``created_at`` + ``bot_id`` + ``bot_role`` + ``group_chat`` in one query.
 
     Lets ``/status`` authorize the caller and read share state from a single
     round-trip, and lets a send authorize, find its workspace and read the
@@ -859,7 +859,7 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                     """
                     SELECT w.user_id, t.is_shared, t.msg_type, t.workspace_id,
                            t.llm_model, t.reasoning_effort, t.fast_mode, t.title,
-                           t.created_at, t.bot_id, t.bot_role,
+                           t.created_at, t.bot_id, t.bot_role, t.group_chat,
                            t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat
                     FROM conversation_threads t
                     JOIN workspaces w ON w.workspace_id = t.workspace_id

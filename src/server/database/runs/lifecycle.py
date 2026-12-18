@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 from src.server.database import conversation as qr_db
 from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
+from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
@@ -57,7 +58,8 @@ from src.server.database.conversation.shared_thread_reads import (
 )
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
-from src.server.database.runs.hook_jobs import SHARED_ORG_META, is_news_to_nobody
+from src.server.database.runs.hook_jobs import BOT_RUN_META, SHARED_ORG_META, is_news_to_nobody
+from src.server.database.thread_posts import call_again_if_left
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -514,6 +516,14 @@ async def start_run(
                     # branch no longer owns; re-anchor the task rows in the
                     # same transaction so no window exists where a resume can
                     # read an empty latest_run_id.
+                    # The messages it cut leave a bot's own chat, whose
+                    # numbers the chat's next ones must not reuse.
+                    await bot_chat_messages.rewind(
+                        conn,
+                        thread_id,
+                        fork.from_turn,
+                        edit=not fork.preserve_query_at_fork,
+                    )
                     await subagent_repair.repair_task_chains(thread_id, conn=conn)
                     await tt_db.drop_rewound(thread_id, fork.checkpoint_id, conn=conn)
                     # The run row is the one record of this pin that outlives a
@@ -891,6 +901,11 @@ async def finalize_run(
                             f"[turn_lifecycle] released {released} deferred "
                             f"notification job(s) for thread={thread_id}"
                         )
+
+                if final_status == "completed" and run_meta.get(BOT_RUN_META):
+                    # A call the bot read mid-turn and left unanswered is
+                    # owed a turn of its own.
+                    await call_again_if_left(conn, thread_id, run_id)
 
                 # The thread's steers settle with the run they were sent to,
                 # in the same transaction, so no steer outlives its run

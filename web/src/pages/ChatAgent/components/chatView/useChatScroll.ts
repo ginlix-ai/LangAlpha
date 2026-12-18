@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, isNearBottom } from '../../utils/scrollHelpers';
-import { findMessageElement, resolveScrollContent, resolveScrollViewport } from '../../utils/scrollDom';
+import { findMessageElement, resolveScrollContent, resolveScrollViewport, type AnchorPart } from '../../utils/scrollDom';
 import { scrollMemory } from '@/lib/scrollMemory';
 import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
@@ -346,7 +346,7 @@ export function useChatScroll({
 
   // A link to a message further on (a hand-off's report), landed as the
   // minimap's jump lands, then focused, so the next Tab reaches what it holds.
-  const revealMessage = useCallback((id: string) => getFollow().reveal(id), [getFollow]);
+  const revealMessage = useCallback((id: string, part?: AnchorPart) => getFollow().reveal(id, part), [getFollow]);
 
   // For a turn that finished under 'follow_start': the first line of the reply
   // under the viewport top (transcriptFollow), once the thread's entry is.

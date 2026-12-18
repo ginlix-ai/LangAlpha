@@ -286,6 +286,10 @@ describe('messaging tools: a named step, not a bare wrench', () => {
   });
 });
 
+it('names a send to a group chat by its handle', () => {
+  expect(getCompletedSummary('send_message', { args: { text: 'hi', target: 'group:tsmc-capex-4248' } })).toBe('tsmc-capex-4248');
+});
+
 describe('schedule_wakeup row summary', () => {
   const call = (args: Record<string, unknown>) => ({ args });
   const answered = (artifact: Record<string, unknown>) => ({ record: { toolCallResult: { artifact } } });

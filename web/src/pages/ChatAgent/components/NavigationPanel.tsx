@@ -21,6 +21,8 @@ import { useThreadDeleteConfirm } from './threadDeleteAction';
 import type { ShareThreadTarget } from './ShareThreadDialog';
 import { NavTreeContext, useNavTreeKit, type DragGate } from './navTreeKit';
 import { isThreadRemoved } from '@/lib/deletedThreads';
+import { knownGroupChat } from '@/lib/groupChats';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAccount } from '@/hooks/useAccount';
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
 import type { SharedNavRow } from './sharedNavRows';
@@ -182,8 +184,8 @@ function NavigationPanel({
   // The right-click menu's delete and share open one dialog each here, for
   // the same reason.
   const { requestDelete, dialog: deleteDialog } = useThreadDeleteConfirm();
-  const handleDeleteThread = useCallback((wsId: string, threadId: string, title: string) => {
-    requestDelete(threadId, title, async () => { await onDeleteThread?.(wsId, threadId); });
+  const handleDeleteThread = useCallback((wsId: string, threadId: string, title: string, kind?: 'groupChat') => {
+    requestDelete(threadId, title, async () => { await onDeleteThread?.(wsId, threadId); }, kind);
   }, [requestDelete, onDeleteThread]);
   const [shareTarget, setShareTarget] = useState<ShareThreadTarget | null>(null);
   const handleShareThread = useCallback((wsId: string, threadId: string) => {
@@ -226,6 +228,7 @@ function NavigationPanel({
   // lands, and a navigation is a transition that each landed page defers
   // again, so paging for it walked the whole tail.
   const revealAttemptRef = useRef<{ key: string; pages: number }>({ key: '', pages: 0 });
+  const queryClient = useQueryClient();
   React.useEffect(() => {
     // Only the visible ChatView's panel pages threads. Up to 5 panels stay
     // mounted under display:none; without this each could fire MAX_REVEAL_PAGES
@@ -242,6 +245,7 @@ function NavigationPanel({
     const loaded = data.threads || [];
     if (loaded.some((thr) => thr.thread_id === currentThreadId)) return; // already visible
     if (isThreadRemoved(currentThreadId)) return; // archived or deleted: no page holds it
+    if (knownGroupChat(queryClient, currentThreadId)) return; // a group chat: its own rows show it
     if (typeof data.total !== 'number' || loaded.length >= data.total) return; // nothing more to page
 
     const key = `${currentWorkspaceId}:${currentThreadId}`;
@@ -249,7 +253,7 @@ function NavigationPanel({
     if (revealAttemptRef.current.pages >= MAX_REVEAL_PAGES) return; // give up — leave "Show more" for manual paging
     revealAttemptRef.current.pages += 1;
     onLoadMoreThreads(currentWorkspaceId);
-  }, [isActive, currentWorkspaceId, currentThreadId, workspaces, sharedWorkspaces, workspaceThreads, onLoadMoreThreads]);
+  }, [isActive, currentWorkspaceId, currentThreadId, workspaces, sharedWorkspaces, workspaceThreads, onLoadMoreThreads, queryClient]);
 
   const toggleWorkspace = useCallback((wsId: string) => {
     // Capture pre-toggle state: only an *expand* should lazy-load threads.

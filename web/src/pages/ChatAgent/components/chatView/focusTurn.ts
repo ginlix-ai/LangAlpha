@@ -1,34 +1,37 @@
 /**
  * A jump to one turn of a thread (the command palette's "In conversations"
- * hit, `LocationState.focusTurn`): what the view does next to get there, from
- * the transcript it holds and what the top of it can do.
+ * hit, `LocationState.focusTurn`), or to the original a bot's message quotes:
+ * what the view does next to get there, from the transcript it holds and
+ * what the top of it can do.
  */
+import type { ConversationQuote } from '@/types/chat';
 import type { OlderHistoryStatus } from '../../session/history/historyWindow';
+import type { AnchorPart } from '../../utils/scrollDom';
+import { quotedOriginal, type QuotableMessage } from '../messageList/conversationMessage';
 import { opensTurn } from '../messageList/messagePredicates';
 
 /**
- * `reveal` the bubble named; `load` the next older page toward the target (a
- * far one takes several); `wait` while a page or a reload is on its way, or a
- * fork holds the top; `failed` when the last page did not arrive, which the
- * jump asks for once more; `missing` when the thread does not have the turn
- * (a fork cut it, or the index is past the newest turn), so the reader is
- * left at the newest turn.
+ * `reveal` the bubble named (`part` of it for a bot's message); `load` the
+ * next older page toward the target (a far one takes several); `wait` while
+ * a page or a reload is on its way, or a fork holds the top; `failed` when
+ * the last page did not arrive, which the jump asks for once more; `missing`
+ * when the thread does not have the target (a fork cut it, the index is past
+ * the newest turn, or a quote's original is gone).
  */
 export type FocusTurnStep =
-  | { kind: 'reveal'; id: string }
+  | { kind: 'reveal'; id: string; part?: AnchorPart }
   | { kind: 'load' }
   | { kind: 'wait' }
   | { kind: 'failed' }
   | { kind: 'missing' };
 
-interface FocusMessage {
-  id?: unknown;
-  role?: unknown;
-  turnIndex?: unknown;
-  steering?: unknown;
-  steeringDelivered?: unknown;
-  queueError?: unknown;
-}
+type FocusMessage = QuotableMessage;
+
+/** Where a jump goes: a turn's opening, or a quote's original. */
+export type FocusTarget = number | ConversationQuote;
+
+/** The turn a jump pages in toward, or null for a quote that names none. */
+export const targetTurn = (target: FocusTarget): number | null => (typeof target === 'number' ? target : target.turn_index);
 
 const turnOf = (m: FocusMessage): number | null => (typeof m.turnIndex === 'number' ? m.turnIndex : null);
 
@@ -48,13 +51,18 @@ export function turnOpenerId(messages: readonly FocusMessage[], turn: number): s
   return first;
 }
 
+/** A quote's original is found as `quotedOriginal` reads it; the turn's
+ *  opener is never a stand-in for one gone. */
 export function focusTurnStep(
   messages: readonly FocusMessage[],
-  turn: number,
+  target: FocusTarget,
   status: OlderHistoryStatus,
 ): FocusTurnStep {
-  const id = turnOpenerId(messages, turn);
-  if (id) return { kind: 'reveal', id };
+  const found = typeof target === 'number' ? turnOpenerId(messages, target) : quotedOriginal(messages, target);
+  if (typeof found === 'string') return { kind: 'reveal', id: found };
+  if (found) return { kind: 'reveal', ...found };
+  const turn = targetTurn(target);
+  if (turn === null) return { kind: 'missing' };
   // The transcript runs from its oldest loaded turn to the newest, so a turn
   // at or after the oldest one loaded and not in it is not in the thread.
   let oldest: number | null = null;

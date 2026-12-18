@@ -51,6 +51,8 @@ export interface BotChatDisplay {
   /** The bot talks in the messages it sends (`send_message`), so one is
    *  drawn from its first word. */
   sendsMessages: boolean;
+  /** The bot's name, as a quote of its words names it. */
+  name: string;
 }
 
 export interface TranscriptDisplay {
@@ -75,9 +77,9 @@ export function useTranscriptDisplay(): TranscriptDisplay {
 }
 
 /** Whether this transcript is a bot's chat (`bot`), one whose bot talks in
- *  the messages it sends (`conversation`), and which bot. False and null for
- *  any other. */
-export function useBotChatMode(): { bot: boolean; conversation: boolean; botId: string | null } {
+ *  the messages it sends (`conversation`), which bot and its name. False and
+ *  null for any other. */
+export function useBotChatMode(): { bot: boolean; conversation: boolean; botId: string | null; name: string | null } {
   const { bot } = useContext(TranscriptDisplayContext);
-  return { bot: !!bot, conversation: !!bot?.sendsMessages, botId: bot?.id ?? null };
+  return { bot: !!bot, conversation: !!bot?.sendsMessages, botId: bot?.id ?? null, name: bot ? bot.name : null };
 }

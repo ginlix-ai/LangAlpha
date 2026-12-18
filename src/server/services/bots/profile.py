@@ -27,10 +27,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from harness.agent.roles import AgentRole
+from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.turn_kinds import posted_by_server
 from src.server.models.bot import ReplyStyle, WorkStyle, settings_of
 
@@ -88,7 +89,9 @@ REPLY_STYLES = {
         "send the result when you have it, and nothing for the steps between. "
         "Keep each message short, the result or what you did first, with no "
         "headings, long lists or reports; put "
-        "anything long in a file and say where it is. Assume send_message is "
+        "anything long in a file and say where it is. When you answer or come "
+        "back to a message that is not the newest in the chat, pass its id as "
+        "quote. Assume send_message is "
         "the only way the user sees anything from you: what you write outside "
         "it, your final answer included, does not reach them."
     ),
@@ -171,6 +174,10 @@ class BotTurn:
     reply_style: ReplyStyle
     hands_to: Optional[str]
     hands_to_name: Optional[str] = None
+    #: The bot as it posts in group chats, when it has a seat that counts on a
+    #: shared workspace (answering in messages, with ``send_message``). A bot
+    #: with none has its tools as they were.
+    group_bot: Optional[GroupBot] = None
 
     @classmethod
     def of_row(cls, row: Mapping[str, Any]) -> BotTurn:
@@ -230,7 +237,14 @@ async def read_bot_turn(bot_id: Optional[str], *, user_id: str) -> Optional[BotT
     from src.server.database.bots import get_turn_bot
 
     row = await get_turn_bot(bot_id, user_id)
-    return BotTurn.of_row(row) if row is not None else None
+    if row is None:
+        return None
+    from src.server.services.bots.seats import has_counting_seat
+
+    bot = BotTurn.of_row(row)
+    if not await has_counting_seat(user_id, str(bot_id)):
+        return bot
+    return replace(bot, group_bot=GroupBot(str(bot_id), user_id))
 
 
 @dataclass(frozen=True)

@@ -13,10 +13,11 @@ vi.mock('@/contexts/ThemeContext', () => ({
 
 import Markdown from '../Markdown';
 import { markDraftTokens } from '../messageList/sentMessage';
+import { DraftTokenContext } from '../markdown/draftTokenContext';
 
-function render(content: string): HTMLElement {
+function render(content: string, element = <Markdown variant="chat" content={content} />): HTMLElement {
   const host = document.createElement('div');
-  host.innerHTML = renderToStaticMarkup(<Markdown variant="chat" content={content} />);
+  host.innerHTML = renderToStaticMarkup(element);
   return host;
 }
 
@@ -43,11 +44,22 @@ describe('Markdown raw HTML', () => {
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://x.example/login');
   });
 
-  it('keeps the tint a sent message marks its /skill and @file tokens with, and no other class', () => {
+  it('keeps the tint a sent message marks its /skill and @file tokens with, and no class a span names', () => {
     const host = render(`${markDraftTokens('/dcf compare with @report.pdf')} <span class="fixed draft-token">x</span>`);
 
-    expect([...host.querySelectorAll('.draft-token')].map((el) => el.textContent)).toEqual(['/dcf', '@report.pdf', 'x']);
+    expect([...host.querySelectorAll('span.draft-token')].map((el) => el.textContent)).toEqual(['/dcf', '@report.pdf']);
     expect(host.querySelector('.fixed')).toBeNull();
+  });
+
+  it('hands a host its marked tokens alone, never a span of the words', () => {
+    const content = `${markDraftTokens('@ada look')} <span class="draft-token">@ada</span>`;
+    const drawn = render(content, (
+      <DraftTokenContext value={(token) => <b>{token}</b>}>
+        <Markdown variant="chat" content={content} />
+      </DraftTokenContext>
+    ));
+
+    expect([...drawn.querySelectorAll('b')].map((el) => el.textContent)).toEqual(['@ada']);
   });
 
   it('still renders math, with KaTeX\'s own styles, after the sanitizer', () => {

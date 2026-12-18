@@ -34,18 +34,21 @@ from src.server.database.runs.command_runs import COMMAND_OWED_SQL
 from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
 from src.server.database.runs.command_runs import notice_ordering_key
-from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
+from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK, RESTART_RESUME_HOOK
+from src.server.database.thread_posts import MENTION_HOOK
 from src.server.database.wakeups.contract import WAKEUP_OWED_SQL, owed_sql
 from src.server.database.wakeups.contract import ordering_key as wakeup_key
 
 #: The report-backs that are not alerts: a task's, an analyst's, a command's,
-#: another agent's message and an automation's stop notice.
+#: another agent's message, an automation's stop notice and a call to a bot
+#: from a group chat.
 REPORT_HOOK_TYPES = (
     "task_report_back",
     "report_back",
     COMMAND_REPORT_HOOK,
     AGENT_MESSAGE_HOOK,
     AUTOMATION_STOPPED_HOOK,
+    MENTION_HOOK,
 )
 #: The report-backs on their thread's own chain, keyed by that thread rather
 #: than the thread they report on (an analyst's ``report_back``), and what
@@ -55,6 +58,7 @@ THREAD_CHAIN_REPORT_KINDS = {
     COMMAND_REPORT_HOOK: "command",
     AGENT_MESSAGE_HOOK: "message",
     AUTOMATION_STOPPED_HOOK: "message",
+    MENTION_HOOK: "message",
 }
 THREAD_CHAIN_REPORT_TYPES = tuple(THREAD_CHAIN_REPORT_KINDS)
 
@@ -93,7 +97,9 @@ HOOK_TYPE_WIDTH = 50
 
 # Types every alert list sits beside, so an alert named one would be read as
 # both.
-_RESERVED = frozenset({"steer", RESTART_RESUME_HOOK, *REPORT_HOOK_TYPES})
+_RESERVED = frozenset(
+    {"steer", RESTART_RESUME_HOOK, MENTION_FALLBACK_HOOK, *REPORT_HOOK_TYPES}
+)
 
 
 def sql_list(values: tuple[str, ...]) -> str:
@@ -160,6 +166,7 @@ class AlertTable:
             COMMAND_REPORT_HOOK: COMMAND_OWED_SQL,
             AGENT_MESSAGE_HOOK: RECEIVER_OWED_SQL,
             AUTOMATION_STOPPED_HOOK: RECEIVER_OWED_SQL,
+            MENTION_HOOK: RECEIVER_OWED_SQL,
         }
         report_types = "hook_type IN " + sql_list((*REPORT_HOOK_TYPES, *types))
         put("types", types)

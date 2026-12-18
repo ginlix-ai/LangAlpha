@@ -50,6 +50,10 @@ LIFECYCLE_TYPES = {
     "notification",
     # A running job's live progress, from its computer's follower.
     "command_progress",
+    # A post in a shared workspace's thread: a member calling a bot, or its answer.
+    "thread_post",
+    # A post's file was put in the shared workspace's folder.
+    "thread_post_file",
 }
 
 

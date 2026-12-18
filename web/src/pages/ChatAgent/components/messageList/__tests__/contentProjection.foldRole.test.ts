@@ -10,11 +10,12 @@ import { projectMessageContent } from '../contentProjection';
 import { INLINE_ARTIFACT_MAP } from '../../charts/InlineArtifactCards';
 import type { MessageRecord } from '../types';
 
-const RETAINED = ['preview_url', 'order_receipt', 'message_delivery', 'artifact_comment'];
+const RETAINED = ['preview_url', 'order_receipt', 'message_delivery', 'thread_post', 'artifact_comment'];
 
 /** What a type's card needs to draw at all: a reply names its comment. */
 const FIELDS: Record<string, Record<string, unknown>> = {
   artifact_comment: { artifact_id: 'art-1', comment_id: 'cmt-1', number: 1 },
+  thread_post: { thread_id: 'th-1', thread_handle: 'nvda-margins-4821' },
 };
 
 /** A settled turn whose only non-text block is one inline artifact card. */

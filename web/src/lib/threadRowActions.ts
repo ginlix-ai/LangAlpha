@@ -113,6 +113,14 @@ export function isArchivedThreadsKey(key: readonly unknown[]): boolean {
   );
 }
 
+/** True for a cache key holding a workspace's group chats
+ *  (`queryKeys.threads.groupChats`), which hold no other thread. */
+export function isGroupChatsKey(key: readonly unknown[]): boolean {
+  return key.some(
+    (part) => typeof part === 'object' && part !== null && (part as Record<string, unknown>).view === 'group-chats',
+  );
+}
+
 /**
  * Apply `mapRows` to every cached thread list under `queryKey`, AND to the nav
  * tree's module-level "Show more" store — its rows render as extras beneath

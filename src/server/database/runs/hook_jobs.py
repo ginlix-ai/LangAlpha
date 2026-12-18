@@ -86,6 +86,34 @@ class IdleCompactPayload(TypedDict):
     workspace_id: Optional[str]
 
 
+#: Run metadata key naming the bot whose conversation a run is on.
+BOT_RUN_META = "bot_id"
+
+#: A completed turn that answers a group chat's call, which posts the turn's
+#: final text there unless the bot answered the call
+#: (``services.thread_posts.fallback``).
+MENTION_FALLBACK_HOOK = "mention_fallback"
+
+#: Run metadata key START stamps on a turn that answers a call:
+#: ``{"post_id"}``, the call, with ``mixed`` once the turn took in anything
+#: owed an answer elsewhere (``report_holds``), whose words its text may carry.
+MENTION_RUN_META = "mention"
+#: The mark, as a SET of a run's row that holds the stamp.
+MIXED_CALL_SET_SQL = (
+    f"metadata = jsonb_set(metadata, '{{{MENTION_RUN_META},mixed}}', 'true'::jsonb)"
+)
+
+
+class MentionFallbackPayload(TypedDict):
+    run_id: str
+    thread_id: str
+    user_id: str
+    #: The call the turn answers.
+    post_id: str
+    #: The turn took in words owed an answer elsewhere too.
+    mixed: bool
+
+
 #: Work a graceful restart stopped on a thread, for the next process to resume
 #: (``services.report_back.restart``).
 RESTART_RESUME_HOOK = "restart_resume"
@@ -239,6 +267,7 @@ def build_finalize_jobs(
     restart_interrupted: bool = False,
     idle_compaction: bool = False,
     shared_org_id: Optional[str] = None,
+    mention: Optional[Mapping[str, Any]] = None,
 ) -> Callable[[str], List[HookJob]]:
     """The one decision table mapping a run's final status to its hook jobs.
 
@@ -342,6 +371,31 @@ def build_finalize_jobs(
                         run_id=run_id,
                         user_id=user_id,
                         workspace_id=workspace_id,
+                    ),
+                )
+            )
+
+        if (
+            user_id
+            and final_status == "completed"
+            and not superseded
+            and isinstance(mention, Mapping)
+            and mention.get("post_id")
+        ):
+            # A turn that never answered its call posts its final text as
+            # the answer, or hands the call on when that text is mixed: read
+            # off the committed checkpoint, so after the commit. A stop or a
+            # failure owes the chat nothing.
+            jobs.append(
+                HookJob(
+                    hook_type=MENTION_FALLBACK_HOOK,
+                    idempotency_key=f"{run_id}:{MENTION_FALLBACK_HOOK}",
+                    payload=MentionFallbackPayload(
+                        run_id=run_id,
+                        thread_id=thread_id,
+                        user_id=user_id,
+                        post_id=str(mention["post_id"]),
+                        mixed=mention.get("mixed") is True,
                     ),
                 )
             )
@@ -468,6 +522,7 @@ def build_finalize_jobs_from_run_row(
         restart_interrupted=not as_ordinary_stop and is_restart_interrupted(run),
         idle_compaction=meta.get(IDLE_COMPACTION_META) is True,
         shared_org_id=meta.get(SHARED_ORG_META),
+        mention=meta.get(MENTION_RUN_META),
     )
 
 

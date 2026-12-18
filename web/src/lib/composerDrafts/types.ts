@@ -20,4 +20,25 @@ export interface DraftContent {
   mentions: MentionedFile[];
   commands: SlashCommand[];
   files: DraftFileMeta[];
+  /** A group chat composer's quote. */
+  quote?: DraftPostQuote | null;
+}
+
+/** A group chat post a draft quotes: enough to draw it in the composer and to
+ *  send it. `whole` sends no words, so the server quotes the whole message. */
+export interface DraftPostQuote {
+  post_id: string;
+  text: string;
+  whole: boolean;
+  author: {
+    kind: 'member' | 'bot';
+    user_id: string;
+    name: string | null;
+    bot_id?: string | null;
+    bot_name?: string | null;
+    bot_handle?: string | null;
+    owner_name?: string | null;
+  };
+  /** The quoted message's files, when the whole of it is quoted. */
+  file_names?: string[];
 }

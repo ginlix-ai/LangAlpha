@@ -1,5 +1,6 @@
 import { parseSentMessage } from '@/components/ui/chat-input.wire';
 import { mapOutsideCode, splitLines } from '../../utils/markdownSegments';
+import { DRAFT_TOKEN_TAG } from '../markdown/draftTokenContext';
 
 /** A sent message as a line of words: what the user said, else what they quoted. */
 export function sentMessageWords(content: string): string {
@@ -39,7 +40,7 @@ const FILE_TOKEN = /(^|\s)(@[\w./#:!-]*[\w/-])/g;
 /** Four spaces or a tab begins a code block, in which no markup is markup. */
 const INDENTED = /^(?: {4}|\t)/;
 
-const mark = (token: string) => `<span class="draft-token">${token}</span>`;
+const mark = (token: string) => `<${DRAFT_TOKEN_TAG}>${token}</${DRAFT_TOKEN_TAG}>`;
 
 /**
  * Tints `/skill` and `@file` as the draft did. A slash counts only where a

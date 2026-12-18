@@ -28,6 +28,7 @@ from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
+from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
 from src.llms.reasoning import ReasoningLevel, TurnEffort
@@ -445,13 +446,52 @@ class AutomationStoppedReport(BaseModel):
     file_name: str
 
 
+class MentionReport(BaseModel):
+    """A member's post in a shared workspace's thread that called this bot,
+    delivered to the bot's own conversation. ``thread_id`` is that thread,
+    ``thread_handle`` the address the bot answers it by, ``post_id`` the
+    post, ``sender_name`` the member who wrote it, and ``text`` what they
+    wrote, which the row shows. ``number`` is the post's in its chat. A call
+    from the comments on a message names that message (``parent_post_id``,
+    ``parent_number``); a call on a place in a file names the message that
+    opened it (``spot_post_id``, ``spot_number``), the call itself or the
+    one it comments on. ``files``
+    are the post's, as a post lists them, for the row to show; the turn
+    reads them from the post itself, never from here. ``place_files`` are
+    the files the call carries that its turn copies onto the bot's
+    computer, as the verdict found them; the turn finds them again from
+    the post and copies only those it still carries."""
+
+    kind: Literal["mention"]
+    thread_id: str
+    thread_handle: Optional[str] = None
+    thread_title: Optional[str] = None
+    workspace_id: str
+    workspace_name: Optional[str] = None
+    post_id: str
+    number: int
+    sender_name: Optional[str] = None
+    text: str
+    parent_post_id: Optional[str] = None
+    parent_number: Optional[int] = None
+    files: List[ThreadPostFile] = Field(default_factory=list)
+    spot_post_id: Optional[str] = None
+    spot_number: Optional[int] = None
+    place_files: List[ThreadPostFile] = Field(default_factory=list)
+
+
 # What a report-back turn announces, kept on its query row for display only.
 # The turn's own message is model-facing and hidden from the user, so history
 # shows a labelled row built from this instead. Only the server's own
 # report-back requests keep it: any other request has it dropped once parsed,
 # so a malformed one is still refused there.
 ReportSource = Annotated[
-    AnalystReport | TaskReport | CommandReport | AgentMessageReport | AutomationStoppedReport,
+    AnalystReport
+    | TaskReport
+    | CommandReport
+    | AgentMessageReport
+    | AutomationStoppedReport
+    | MentionReport,
     Field(discriminator="kind"),
 ]
 

@@ -79,7 +79,7 @@ class WorkspaceGone(Exception):
     """The workspace a write names was deleted after the caller read it."""
 
 
-async def _hold_live_workspace(conn, workspace_id: str) -> None:
+async def hold_live_workspace(conn, workspace_id: str) -> None:
     """Hold ``workspace_id`` against a delete until the caller commits, or
     raise ``WorkspaceGone``: a delete takes the row FOR UPDATE, so this
     waits it out and then reads the tombstone, and a delete that comes after
@@ -115,7 +115,9 @@ async def retire_for_workspace(cur, workspace_id: str) -> None:
     workspace is never restored, so a bot living there could never be
     opened again. Its conversation is one of the workspace's threads, which
     the delete already ends for good, so it is left unmarked rather than
-    archived, like the threads the bot handed work to."""
+    archived, like the threads the bot handed work to. The bots seated on
+    it leave it, as the foreign key would take their seats with the row."""
+    await cur.execute("DELETE FROM bot_seats WHERE workspace_id = %s", (workspace_id,))
     await _delete_bots(cur, "workspace_id = %s AND reach = 'workspace'", (workspace_id,))
     await cur.execute(
         "UPDATE bots SET workspace_id = NULL, updated_at = NOW()"
@@ -231,7 +233,7 @@ async def insert_bot(
     """Raises ``HandleTaken``, ``DescriptionRequired`` or ``WorkspaceGone``,
     which end the caller's transaction."""
     if workspace_id is not None:
-        await _hold_live_workspace(conn, workspace_id)
+        await hold_live_workspace(conn, workspace_id)
     try:
         await conn.execute(
             """
@@ -300,7 +302,7 @@ async def update_bot(
         where += " AND (reach = 'all' OR workspace_id IS NOT DISTINCT FROM %(workspace)s)"
     async with pool.get_db_connection() as conn, conn.transaction():
         if workspace_id is not _UNSET and workspace_id is not None:
-            await _hold_live_workspace(conn, workspace_id)
+            await hold_live_workspace(conn, workspace_id)
         try:
             cur = await conn.execute(
                 f"UPDATE bots SET {', '.join(sets)} WHERE {where}", params

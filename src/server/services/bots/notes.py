@@ -38,8 +38,6 @@ from src.server.database import bots as bots_db
 
 logger = logging.getLogger(__name__)
 
-#: The run metadata key naming the bot whose conversation a run is on.
-BOT_RUN_META = "bot_id"
 
 #: The person's message count at which the first notes are written.
 FIRST_AT = 3

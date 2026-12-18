@@ -65,6 +65,7 @@ import { PreviewCrumbs } from './filePanel/PreviewCrumbs';
 import { SiblingCrumbs } from './filePanel/SiblingCrumbs';
 import { PreviewPanes } from './filePanel/PreviewPanes';
 import { useFileComments } from './filePanel/useFileComments';
+import { CommentStoreContext, type CommentStore } from './viewers/html/comments/commentStore';
 import { commentViewer } from './viewers/comments/commentViewer';
 import { useBrowserView } from './filePanel/useBrowserView';
 import { useBrowserGone, useBrowserHere } from '../hooks/useBrowserHere';
@@ -170,6 +171,9 @@ interface FilePanelProps {
   /** The browser view of the workspace shown, held by the host so it follows the
    *  workspace rather than the mount. None offers no Browser tab. */
   browserView?: BrowserViewSession | null;
+  /** Where comments on the workspace's files are kept; left out, the owner's
+   *  own records. A group chat's turns each into a message (`CommentStore`). */
+  fileCommentStore?: CommentStore | null;
 }
 
 function FilePanel({
@@ -210,6 +214,7 @@ function FilePanel({
   onReturnHome = null,
   returnLabel = null,
   browserView = null,
+  fileCommentStore = null,
 }: FilePanelProps): React.ReactElement {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -911,7 +916,7 @@ function FilePanel({
             <FocusChip state={focus.chip} onJump={focus.jump} onDismiss={() => { focus.dismiss(); tabs.clearLocation(activeTab.id); }} />
           )}
           artifact={fileComments.crumbs}
-          tools={fileComments.tools}
+          tools={fileCommentStore ? <CommentStoreContext value={fileCommentStore}>{fileComments.tools}</CommentStoreContext> : fileComments.tools}
           actions={(
             <FileHeaderActions
               selectedFile={selectedFile}
@@ -1040,6 +1045,7 @@ function FilePanel({
                 browser={browserView}
                 browserComputer={computer?.name ?? null}
                 commentUi={comments ?? null}
+                fileCommentStore={fileCommentStore}
                 active={isActive !== false}
                 tabs={tabs}
                 workspaceId={workspaceId}

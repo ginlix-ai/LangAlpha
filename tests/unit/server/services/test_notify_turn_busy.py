@@ -242,3 +242,29 @@ async def test_a_suspended_accounts_refusal_waits_only_for_a_caller_that_keeps_i
 
     assert await _post(session, suspension_waits=waits) == (outcome, None)
     assert session.posts == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [_NoAnswer, lambda: _Resp(503, {})], ids=["transport", "503"])
+async def test_a_caller_that_rechecks_asks_again_after_a_post_with_no_answer(first):
+    """A call's turn may stop being owed while a POST hangs (the bot answered,
+    or left the chat): a caller whose check asks whether it may be delivered
+    at all asks before every POST, and one no longer due posts no more."""
+    due = AsyncMock(side_effect=[True, False])
+    session = _Session([first(), _Resp(200, {"run_id": "r-1"})])
+
+    assert await _post(session, still_due=due, recheck_unanswered=True) == ("superseded", None)
+    assert session.posts == 1
+    assert due.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_by_default_a_post_with_no_answer_is_retried_without_asking_again():
+    """The POST may already be admitted, and only the retry's request_key
+    dedup can tell: a caller that does not recheck posts again unasked."""
+    due = AsyncMock(side_effect=[True, False])
+    session = _Session([_Resp(503, {}), _Resp(200, {"run_id": "r-1"})])
+
+    assert await _post(session, still_due=due) == ("dispatched", "r-1")
+    assert session.posts == 2
+    assert due.await_count == 1

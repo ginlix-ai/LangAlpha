@@ -1,10 +1,11 @@
 import { useId, useRef, useState, type ClipboardEventHandler, type ReactNode } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import { SelectionField } from './SelectionField';
 
 export function MentionField({
   id, label, placeholder, busy, open, setOpen, value, onChange, options, empty, onPick,
-  onPaste, onEnter, preferTyped, children,
+  onPaste, onEnter, preferTyped, optionClassName, children,
 }: {
   id: string;
   label: string;
@@ -20,6 +21,8 @@ export function MentionField({
   onPaste?: ClipboardEventHandler<HTMLInputElement>;
   onEnter?: () => void;
   preferTyped?: boolean;
+  /** Added to each option's row, as a phone's taller rows. */
+  optionClassName?: string;
   children?: ReactNode;
 }) {
   const listId = useId();
@@ -112,7 +115,7 @@ export function MentionField({
             id={`${listId}-${i}`}
             role="option"
             aria-selected={i === active}
-            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm aria-selected:bg-(--color-bg-hover)"
+            className={cn('flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm aria-selected:bg-(--color-bg-hover)', optionClassName)}
             onMouseDown={(e) => e.preventDefault()}
             onMouseMove={() => setIndex(i)}
             onClick={() => pick(option.id)}

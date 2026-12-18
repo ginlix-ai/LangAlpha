@@ -89,6 +89,12 @@ _WAKEUP_CHECK = (
 #: handled. Every tool call of the turn, a subagent's included, inherits it.
 JOB_ENV_KEY = "job_env"
 
+#: ``configurable`` key marking a call that runs on a computer its turn's
+#: user does not own (a shared workspace's): the job takes nothing the turn
+#: adds (``JOB_ENV_KEY``), and what it publishes is kept for no workspace,
+#: the turn's being its user's own.
+SHARED_COMPUTER_KEY = "job_on_shared_computer"
+
 #: Renders a job that ended, or a call that failed, as the tool returns it.
 Render = Callable[[Ended | Failed], Awaitable[tuple[str, dict[str, Any]]]]
 #: Starts the tool's job with the wait it is given, ended early by the
@@ -118,6 +124,12 @@ class HandOff:
     #: a folder Home's own turns never start in, so a later turn reaching the
     #: stand-in's computer from its root needs the whole path there.
     whole: bool = False
+    #: Whether a command still running at the call's wait moves to the
+    #: thread. False on a computer the thread may lose its way to before the
+    #: command ends (a shared workspace's, reached through a bot's seat):
+    #: nothing would then follow the command for the thread, so the call
+    #: stops it at its wait, and ``run_in_background`` is refused.
+    background: bool = True
 
     def log_path(self, ref: JobRef) -> str:
         if self.computer is None:
@@ -156,6 +168,14 @@ class CommandCall:
         from harness.agent.tools.job_following import ProgressWatch
 
         return ProgressWatch(self)
+
+
+def on_shared_computer(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """``config`` for a call on a shared computer (``SHARED_COMPUTER_KEY``)."""
+    configurable = dict((config or {}).get("configurable") or {})
+    configurable.pop(JOB_ENV_KEY, None)
+    configurable[SHARED_COMPUTER_KEY] = True
+    return {**(config or {}), "configurable": configurable}
 
 
 def turn_job_env(config: Mapping[str, Any] | None) -> Mapping[str, str]:
@@ -227,9 +247,13 @@ def _first_wait(
 ) -> tuple[float, bool]:
     """The launch's wait, and whether a job still running after it is waited
     on to the call's clock (when it is not handed off)."""
-    if hand_off is not None:
+    if hand_off is not None and hand_off.background:
         return (0 if background else main_wait(wait_s, config)), True
     left = wait_left(config)
+    if hand_off is not None:
+        # Nothing is handed off there, so the wait is not cut for a hand-off
+        # to land before the ask: it runs to the timeout, or the tools' stop.
+        return (wait_s if left is None else max(min(wait_s, left), 1.0)), True
     if left is None or left > HANDOFF_WAIT_S:
         return HANDOFF_WAIT_S, True
     return left, False
@@ -299,7 +323,8 @@ async def take_job_outbox(outbox: Outbox, call: CommandCall) -> OutboxPublished:
     """What an ended job's outbox comes to, for the workspace it ran for: each
     kind's lines handed to the installed part that takes them, in turn, and
     their results joined (``AgentPart.job_outbox``)."""
-    workspace = ((call.config or {}).get("configurable") or {}).get("workspace_id")
+    configurable = (call.config or {}).get("configurable") or {}
+    workspace = None if configurable.get(SHARED_COMPUTER_KEY) else configurable.get("workspace_id")
     workspace_id = str(workspace) if workspace else None
     taken, notes = await take_routes(
         outbox, job_outbox_takers(), lambda take, lines: take(lines, workspace_id)
@@ -432,8 +457,10 @@ async def _after_main_wait(
 ) -> tuple[Result, Outbox]:
     """The main agent's command still running when its wait ended: handed to
     the thread. One whose row could not be written is waited on to the call's
-    clock, whatever arrives."""
-    if await held.hand_over(call, hand_off):
+    clock, whatever arrives; one on a computer whose commands stay in the
+    call (``HandOff.background``) is stopped at its wait, as a timeout was
+    before commands could move to the background."""
+    if hand_off.background and await held.hand_over(call, hand_off):
         # The ledger's now, with its watch: its settle ends it.
         log = hand_off.log_path(outcome.ref)
         after = await _after_turn(call.computer_id(), wakeups=hand_off.wakeups)
@@ -448,6 +475,10 @@ async def _after_main_wait(
         # Unrecorded, nothing would report it or stop it after the turn.
         await held.stop()
         return (not_handed_off_result(), {"mcp_trace": []}), Outbox()
+    if not hand_off.background:
+        return await stop_running(
+            backend, outcome, render, hand_off.log_path(outcome.ref), said=stopped_at_wait_result
+        )
     outcome = await _wait_on(backend, call, held, outcome, waits_on=waits_on, until=None)
     if not isinstance(outcome, Running):
         return await _ended(render, outcome)
@@ -966,6 +997,25 @@ def deadline_result(outcome: Running, log: str) -> str:
         f"ERROR: Stopped after {_ran_for(outcome.handle.ran_for())}: your time limit ran "
         f"out before it ended. What it wrote is in {log}."
     )
+
+
+def stopped_at_wait_result(outcome: Running, log: str) -> str:
+    """What a call returns whose command, on a computer where commands stay in
+    the call (``HandOff.background``), was still running at its wait."""
+    return (
+        f"ERROR: Stopped after {_ran_for(outcome.handle.ran_for())}: a command on this "
+        "computer does not move to the background, so one still running at its timeout "
+        f"is stopped. What it wrote is in {log}."
+    )
+
+
+#: What ``run_in_background`` returns on a computer where commands stay in the
+#: call (``HandOff.background``), before anything runs.
+FOREGROUND_ONLY = (
+    "ERROR: A command on this computer cannot run in the background, so it did "
+    "not run. Run it without run_in_background: one still running at its timeout "
+    "is stopped."
+)
 
 
 def not_handed_off_result() -> str:

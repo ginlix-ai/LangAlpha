@@ -88,7 +88,7 @@ function drawn(proc: ToolCallProcessRecord): string {
 
 describe('the chat with no pack', () => {
   it('registers only its own cards and tool gates', () => {
-    expect(Object.keys(INLINE_ARTIFACT_MAP).sort()).toEqual(['artifact_comment', 'automations', 'message_delivery', 'preview_url', 'web_search']);
+    expect(Object.keys(INLINE_ARTIFACT_MAP).sort()).toEqual(['artifact_comment', 'automations', 'message_delivery', 'preview_url', 'thread_post', 'web_search']);
     expect([...INLINE_ARTIFACT_TOOLS].sort()).toEqual(['GetPreviewUrl', 'WebSearch', 'check_automations', 'create_automation']);
     expect(isInlineArtifactReady('get_quote', QUOTE)).toBe(false);
     expect(cardTargetOf(QUOTE)).toBeNull();

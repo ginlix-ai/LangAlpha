@@ -1518,7 +1518,16 @@
     },
     "mention": {
       "noMatching": "No matching files",
-      "noFiles": "No files available"
+      "noFiles": "No files available",
+      "onlyOwner": "Only {{owner}} can call {{name}}",
+      "onePerMessage": "One bot per message",
+      "inThisChat": "In this group chat",
+      "otherBots": "Your other bots",
+      "joinsOnSend": "Joins when you send",
+      "keepTyping_one": "Keep typing to find one of your {{count}} bots",
+      "keepTyping_other": "Keep typing to find one of your {{count}} bots",
+      "joinsNote": "{{name}} joins this group chat when you send.",
+      "noBots": "No bot of yours by that name"
     },
     "widgetContext": {
       "inContext_one": "{{count}} in context",
@@ -2348,7 +2357,12 @@
     "dockRestore": "Message",
     "dockWorking": "Working",
     "dockPillHint": "Click to open, drag to move",
-    "dockWaiting": "Waiting for you"
+    "dockWaiting": "Waiting for you",
+    "groupChat": {
+      "unread": "Unread",
+      "showMore_one": "{{count}} more group chat",
+      "showMore_other": "{{count}} more group chats"
+    }
   },
   "context": {
     "quote": {
@@ -3785,6 +3799,10 @@
       "label": "Members' own context",
       "body": "On each member's own messages, the agent also uses their answer preferences and can read their personal memory. It never changes their memory. In a conversation shared with the workspace, everyone here sees what the agent writes."
     },
+    "memberBots": {
+      "label": "Members can bring their bots",
+      "body": "Each person chooses which of their own bots to add. Turning this off takes every bot out of the group chats here until it is back on."
+    },
     "update": {
       "reloadFailed": "Couldn’t load the updated workspace.",
       "confirm": "Confirm changes",
@@ -3946,6 +3964,33 @@
       "alsoIn": "Also in {{team}}",
       "removeConfirmInTeam": "Remove {{name}} from the people added here? They are also in {{team}}, so they keep this workspace through the team.",
       "everyoneClears": "Anyone in the organization can open it. Turning this on removes all selected teams."
+    },
+    "bots": {
+      "button": "Bots {{count}}",
+      "buttonNone": "Bots",
+      "chatTitle": "Bots in this group chat",
+      "workspaceTitle": "Your bots in this workspace",
+      "addLabel": "Add a bot",
+      "addPlaceholder": "Add one of your bots",
+      "add": "Add",
+      "noMatch": "No other bot of yours by that name.",
+      "allHere": "All your bots are here.",
+      "placeLabel": "Where {{name}} is",
+      "thisChat": "This group chat",
+      "onlyThisChat": "Only this group chat",
+      "everyChat": "Every group chat",
+      "addedHere": "Added to this group chat",
+      "everyChatHeading": "In every group chat in this workspace",
+      "inChats_one": "In {{count}} group chat",
+      "inChats_other": "In {{count}} group chats",
+      "takeOut": "Take out",
+      "takeOutEverywhere": "Take out of every chat",
+      "ownersBot": "{{owner}}'s bot",
+      "emptyChat": "None added yet.",
+      "emptyWorkspace": "None of your bots are in this workspace yet.",
+      "addFailed": "Couldn't add {{name}}. Try again.",
+      "moveFailed": "Couldn't move {{name}}. Try again.",
+      "loadFailed": "Couldn't load the bots here."
     }
   },
   "cliApproval": {

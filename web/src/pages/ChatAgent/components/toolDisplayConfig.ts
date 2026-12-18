@@ -14,7 +14,8 @@ import {
 } from '../utils/agentPaths';
 import { directToolDisplayName, parseDirectToolName, summarizeDirectToolArgs } from '../utils/directTools';
 import { LARGE_TOOL_RESULTS_PREFIX } from './filePanel/fileMeta';
-import { messagingAppName, platformOf } from './messaging/messageDelivery';
+import { messagingAppName, sendTargetName } from './messaging/messageDelivery';
+import { groupHandle } from './threadPosts/botMentionWire';
 import { quietArg, wakeupArgCount, wakeupArgListed } from '../session/wakeupArgs';
 import type { TFn } from '@/lib/elapsed';
 import { appCommandOf, bashFailed, laStepOf, type AppCommand, type LaStep } from '../utils/laCommand';
@@ -449,7 +450,7 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
         ? (tr?.('actionAutomation', { action: args.action }) ?? `${args.action} automation...`)
         : (tr?.('managingAutomation') ?? 'managing automation...');
     case 'send_message': {
-      const app = messagingAppName(platformOf(args?.target));
+      const app = sendTargetName(args?.target);
       return app
         ? (tr?.('sendingTo', { app }) ?? `sending to ${app}...`)
         : (tr?.('sendingMessage') ?? 'sending message...');
@@ -497,9 +498,10 @@ export function getCompletedSummary(toolName: string, toolCall: ToolCall | undef
   if (own) return own(args);
   // Direct MCP tools: the collapsed line masks account ids; the detail view does not.
   if (parseDirectToolName(toolName)) return summarizeDirectToolArgs(args);
-  // The app a send was addressed to. With no target it went to the turn's own
-  // conversation, which the call alone does not name.
-  if (toolName === 'send_message') return messagingAppName(platformOf(args.target));
+  // The app a send was addressed to, or the shared thread a bot answered. With
+  // no target it went to the turn's own conversation, which the call alone
+  // does not name.
+  if (toolName === 'send_message') return sendTargetName(args.target);
   // A turn can call it several times over; each row says what that call did.
   if (toolName === 'schedule_wakeup') return wakeupCallSummary(args, artifactOf(context), t);
   if (args.description) return args.description;

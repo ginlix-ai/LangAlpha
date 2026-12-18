@@ -21,7 +21,7 @@ _THREAD_COLUMN_NAMES = (
     "conversation_thread_id", "workspace_id", "current_status", "msg_type",
     "thread_index", "title", "platform", "metadata", "is_shared", "is_pinned",
     "archived_at", "llm_model", "subagents_allowed", "reasoning_effort",
-    "fast_mode", "bot_id", "bot_role", "created_at", "updated_at",
+    "fast_mode", "bot_id", "bot_role", "group_chat", "created_at", "updated_at",
 )
 _THREAD_COLUMNS = ", ".join(_THREAD_COLUMN_NAMES)
 # For a query that joins another table under the ``t`` alias.
@@ -46,10 +46,24 @@ def conversation_of(bot_id_sql: str, alias: str = "t") -> str:
     return f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
 
 
+def group_chat(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a shared workspace's group chat
+    (migration 179), where only members and their bots write: the one SQL
+    spelling, as ``contracts.group_chat.is_group_chat`` is the one in Python.
+    Spelled as ``idx_threads_group_chats``' predicate, so that index serves
+    it."""
+    return f"{alias}.group_chat"
+
+
 def listed(alias: str = "t") -> str:
-    """Whether thread ``alias`` belongs in a thread list: bots and side
-    chats are reached through their own entry points."""
-    return f"({bot_conversation(alias)}) IS NOT TRUE AND {not_side_chat(alias)}"
+    """Whether thread ``alias`` belongs in a thread list: a bot's own
+    conversation is reached through its bot, a group chat through its
+    workspace's list of them and a side chat through its parent, so no other
+    list shows any of them."""
+    return (
+        f"({bot_conversation(alias)}) IS NOT TRUE AND NOT {group_chat(alias)}"
+        f" AND {not_side_chat(alias)}"
+    )
 
 
 def current_handle_join(alias: str = "h", thread: str = "t") -> str:

@@ -287,6 +287,8 @@ def create_execute_bash_tool(
         config: RunnableConfig,
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
+        if run_in_background and hand_off is not None and not hand_off.background:
+            return command_handoff.FOREGROUND_ONLY, {"mcp_trace": []}
         call = CommandCall("Bash", command, description, config, tool_call_id, session)
         return await _guarded(
             command,

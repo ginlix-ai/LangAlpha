@@ -1,0 +1,65 @@
+/* A quote: one outlined line, the name and then as many of the words as fit.
+   Over a sent message it hugs them, at the bubble's edge, quieter than the
+   bubble and outside it, so the bubble holds only what was written. */
+.post-quote {
+  display: flex;
+  min-width: 0;
+  max-width: min(100%, 26rem);
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--cs-radius-box, 0.75rem);
+  padding: 4px 12px 4px 10px;
+  text-align: start;
+}
+
+/* The arrow before a message replied to. */
+.post-quote-arrow {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--color-icon-muted);
+}
+
+.post-quote--link {
+  cursor: pointer;
+  transition: background-color var(--motion-quick) var(--ease-out);
+}
+
+.post-quote--link:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.post-quote--link:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.post-quote-name {
+  min-width: 0;
+  max-width: 45%;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
+}
+
+.post-quote-name--own-bot {
+  color: var(--color-text-primary);
+}
+
+.post-quote-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-text-tertiary);
+}

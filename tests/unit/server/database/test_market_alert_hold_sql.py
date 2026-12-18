@@ -156,7 +156,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
 def test_the_revive_sweep_revives_a_market_target_where_finance_runs():
     """Its executor runs here, so a dead one still owed is worth a wake;
     where finance does not run nothing could deliver it."""
-    assert alert_table().revived_types_sql == "('market_target', 'wakeup', 'command_report_back', 'agent_message', 'automation_stopped')"
+    assert alert_table().revived_types_sql == "('market_target', 'wakeup', 'command_report_back', 'agent_message', 'automation_stopped', 'bot_mention')"
 
 
 @pytest.mark.asyncio

@@ -6,11 +6,16 @@
  * says it was posted. Before the result lands only a bot's conversation reads
  * an untargeted call as a message, since elsewhere the same call is a send to
  * the chat app the turn came from.
+ *
+ * A message may quote an earlier one of the conversation: the artifact names
+ * it, and `quotedOriginal` finds it among the messages loaded.
  */
-import type { CallDraft } from '@/types/chat';
+import type { CallDraft, ConversationQuote } from '@/types/chat';
+import type { AnchorPart } from '../../utils/scrollDom';
+import { readSentElsewhere } from '../messaging/elsewhere';
 import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
 import type { ToolCallData } from './activityTypes';
-import { isReportRow, isSteeringUserMessage, personOpens } from './messagePredicates';
+import { isReportRow, isSteeringUserMessage, opensTurn, personOpens, type MessageLike } from './messagePredicates';
 import { turnSpans, type ProjectedMessage } from './turnProjection';
 import type { ToolCallProcessRecord } from './types';
 
@@ -38,6 +43,8 @@ export interface ReplyPost {
   key: string;
   text: string;
   state: 'confirmed' | 'provisional' | 'writing';
+  /** What a confirmed message quotes, as the server's answer names it. */
+  quote?: ConversationQuote;
 }
 
 /** What a reply posted in its conversation. */
@@ -50,13 +57,76 @@ export interface ReplyPosts {
 
 const targeted = (target: unknown): boolean => typeof target === 'string' && target.trim() !== '';
 
+/** A conversation message's block key, by its call (or its draft's key). The
+ *  block's element carries it as `data-said`, where a quote's jump lands. */
+export function conversationMessageKey(callKey: string): string {
+  return `said-${callKey}`;
+}
+
+const index = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
+
+/** The quote a `conversation_message` artifact carries, or null for none or
+ *  one that names no author or number. The call's own `quote` argument is an
+ *  address no person reads, so the drawing comes from the artifact alone. */
+export function readConversationQuote(artifact: unknown): ConversationQuote | null {
+  const raw = (artifact as { quote?: unknown } | null | undefined)?.quote;
+  if (!raw || typeof raw !== 'object') return null;
+  const { number, author, text, turn_index: turn, request_key: requestKey } = raw as Record<string, unknown>;
+  const n = index(number);
+  if ((author !== 'user' && author !== 'bot') || n === null) return null;
+  return {
+    number: n,
+    author,
+    text: typeof text === 'string' ? text : '',
+    turn_index: index(turn),
+    request_key: typeof requestKey === 'string' && requestKey ? requestKey : null,
+  };
+}
+
+/** What `quotedOriginal` reads of a message. */
+export interface QuotableMessage extends MessageLike {
+  id?: unknown;
+  turnIndex?: unknown;
+  requestKey?: unknown;
+  toolCallProcesses?: unknown;
+}
+
+/**
+ * Where a quote's original is among `messages`: the message, and for a bot's
+ * the send in it (`part`). A bot's message is the send whose own artifact
+ * has the quote's number; a call id is no identity, since providers reuse
+ * them across turns. A person's is the one with the quote's request key, or
+ * else the one that opens its turn. Null when it is not loaded.
+ */
+export function quotedOriginal(
+  messages: readonly QuotableMessage[],
+  quote: ConversationQuote,
+): { id: string; part?: AnchorPart } | null {
+  for (const m of messages) {
+    if (typeof m.id !== 'string') continue;
+    if (quote.author === 'bot') {
+      if (m.role !== 'assistant') continue;
+      for (const [call, proc] of Object.entries((m.toolCallProcesses ?? {}) as Record<string, ToolCallProcessRecord | undefined>)) {
+        const artifact = proc?.toolName === MESSAGE_TOOL ? proc.toolCallResult?.artifact as { type?: unknown; number?: unknown } | undefined : undefined;
+        if (artifact?.type === CONVERSATION_MESSAGE && artifact.number === quote.number) {
+          return { id: m.id, part: { said: conversationMessageKey(call) } };
+        }
+      }
+    } else if (quote.request_key !== null ? m.role === 'user' && m.requestKey === quote.request_key
+      : quote.turn_index !== null && m.turnIndex === quote.turn_index && opensTurn(m)) {
+      return { id: m.id };
+    }
+  }
+  return null;
+}
+
 function sendOf(key: string, proc: ToolCallProcessRecord | undefined): ReplyPost | null {
   if (!proc || proc.toolName !== MESSAGE_TOOL) return null;
   const args = (proc.toolCall as ToolCallData | undefined)?.args as Record<string, unknown> | undefined;
   const text = typeof args?.text === 'string' ? args.text : '';
   if (!text.trim() || targeted(args?.target)) return null;
   const artifact = proc.toolCallResult?.artifact as { type?: unknown } | undefined;
-  if (artifact?.type === CONVERSATION_MESSAGE) return { key, text, state: 'confirmed' };
+  if (artifact?.type === CONVERSATION_MESSAGE) return { key, text, state: 'confirmed', quote: readConversationQuote(artifact) ?? undefined };
   // Waiting only while the call runs: a turn's end closes its open rows, and a
   // replay never opens one, so a call settled unanswered never posted.
   return !proc.toolCallResult && proc.isInProgress === true ? { key, text, state: 'provisional' } : null;
@@ -75,7 +145,7 @@ export function readPosts(
     if (send) sends.push({ ...send, order: s.order ?? 0 });
   }
   sends.sort((a, b) => a.order - b.order);
-  const all: ReplyPost[] = sends.map(({ key, text, state }) => ({ key, text, state }));
+  const all: ReplyPost[] = sends.map(({ key, text, state, quote }) => ({ key, text, state, quote }));
   // A call being written has no record yet. Once a target opens in it, it
   // goes to a chat app and is no message, though its text may have drawn as
   // one already; landed, it draws as its tool row.
@@ -127,7 +197,9 @@ export interface ConversationVoice {
   silentTurns: ReadonlySet<number>;
   /** The turns that draw nothing: settled ones the server said so of
    *  (`postedNothing`), and a running one the server started that has
-   *  posted nothing so far. The chat leaves them out (`planBotRows`). */
+   *  posted nothing so far. The chat leaves them out (`planBotRows`). One
+   *  that sent a message elsewhere is none of them in a bot's chat, which
+   *  draws that message and the way to its work. */
   unposted: ReadonlySet<number>;
   /** What a reply said: what it posted alone where its prose is work, which
    *  may then be nothing. */
@@ -146,6 +218,15 @@ const NO_VOICE: ConversationVoice = {
  *  answer. One still being written does not count yet. */
 const postsHere = (reply: ReplyRecord): boolean => replyPosts(reply).sends.some((s) => s.state !== 'writing');
 
+/** A reply that said something elsewhere, which a bot's chat draws in full. */
+function sentElsewhere(reply: ReplyRecord): boolean {
+  const procs = reply.toolCallProcesses as Record<string, ToolCallProcessRecord> | undefined;
+  return Object.values(procs ?? {}).some((proc) => proc.toolName === MESSAGE_TOOL && readSentElsewhere(
+    proc.toolCallResult?.artifact as Record<string, unknown> | undefined,
+    (proc.toolCall as ToolCallData | undefined)?.args as Record<string, unknown> | undefined,
+  ) !== null);
+}
+
 /** Any view but a bot's own chat (a share, a bot's former conversation): each
  *  reply speaks in its own words, and the only turns that draw nothing are
  *  the settled ones the server stamped (`postedNothing`), since that verdict
@@ -159,12 +240,14 @@ export function threadVoice(projected: readonly ProjectedMessage[]): Conversatio
   return unposted.size ? { ...NO_VOICE, unposted } : NO_VOICE;
 }
 
-/** The turns holding a message the server confirmed posted. Nothing folds
- *  one away: not a quiet ending, not a silent turn. */
-export function postedTurns(projected: readonly ProjectedMessage[]): ReadonlySet<number> {
+/** The turns holding a message the server confirmed posted, and in a bot's
+ *  chat (`elsewhere`) one sent elsewhere, which it draws as a message too.
+ *  Nothing folds one away: not a quiet ending, not a silent turn. */
+export function postedTurns(projected: readonly ProjectedMessage[], elsewhere = false): ReadonlySet<number> {
   const turns = new Set<number>();
   for (const { message, turnIndex } of projected) {
-    if (turnIndex !== null && message.role === 'assistant' && replyPosts(message).said.length) turns.add(turnIndex);
+    if (turnIndex !== null && message.role === 'assistant'
+      && (replyPosts(message).said.length || (elsewhere && sentElsewhere(message)))) turns.add(turnIndex);
   }
   return turns;
 }
@@ -236,7 +319,7 @@ export function conversationVoice(
     const ownPosts = bubbles.some(postsHere);
     const posted = ownPosts || (sendsMessages && resumes && !!postedBy.get(turn - 1));
     postedBy.set(turn, posted);
-    if (!person && !ownPosts) unposted.add(turn);
+    if (!person && !ownPosts && !bubbles.some(sentElsewhere)) unposted.add(turn);
     if (person && !posted) continue;
     for (const bubble of bubbles) workProse.add(bubble);
     workTurns.set(turn, bubbles);

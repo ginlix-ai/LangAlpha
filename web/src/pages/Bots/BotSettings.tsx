@@ -39,6 +39,7 @@ import { threadDetailQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { BotWorkspaceSelect } from '@/pages/ChatAgent/components/bots/BotWorkspaceSelect';
 import { botChatPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import '@/pages/Settings/Settings.css';
+import { BotSeatsRow } from './BotSeatsRow';
 
 export default function BotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
@@ -136,6 +137,7 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
           {bot.reach === 'all' && (
             <HandsToRow bot={bot} error={errorFor('workspace')} onSave={(workspace_id) => save('workspace', { workspace_id })} />
           )}
+          <BotSeatsRow bot={bot} />
         </SettingsGroup>
 
         <SettingsGroup title={t('bots:settings.runs')}>

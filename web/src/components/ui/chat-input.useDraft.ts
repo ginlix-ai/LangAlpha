@@ -8,14 +8,16 @@ import {
   releaseDraftFiles,
   scheduleDraftSave,
   type DraftFileMeta,
+  type DraftPostQuote,
 } from '@/lib/composerDrafts';
 import { keepDraftFiles, loadDraftFile } from '@/lib/composerDrafts/files';
+import { randomUUID } from '@/lib/randomUUID';
 import { useStorageUser } from '@/lib/userStorage';
 import type { FileAttachment, HeldFile, MentionedFile, SlashCommand } from './chat-input.types';
 
-type Words = { text: string; mentions: MentionedFile[]; commands: SlashCommand[] };
+type Words = { text: string; mentions: MentionedFile[]; commands: SlashCommand[]; quote?: DraftPostQuote | null };
 
-const EMPTY: Words = { text: '', mentions: [], commands: [] };
+const EMPTY: Words = { text: '', mentions: [], commands: [], quote: null };
 
 const metaOf = ({ id, file, type, upload }: FileAttachment): DraftFileMeta => ({
   id,
@@ -51,6 +53,7 @@ export function useComposerDraft({
   mentions,
   commands,
   files,
+  quote,
   fill,
   restoreFiles,
   forgetFiles,
@@ -60,6 +63,9 @@ export function useComposerDraft({
   mentions: MentionedFile[];
   commands: SlashCommand[];
   files: FileAttachment[];
+  /** A group chat composer's quote, kept with its words. A host with none
+   *  (undefined) keeps the saved draft's as it found it. */
+  quote?: DraftPostQuote | null;
   /** Replaces the box's text and pills. */
   fill: (words: Words) => void;
   restoreFiles: (files: HeldFile[]) => void;
@@ -76,6 +82,9 @@ export function useComposerDraft({
   // The read under way; a later one makes its files stale.
   const loadRef = useRef(0);
   const mountedRef = useRef(false);
+  // The saved draft's quote, for a host that holds none: the draft is also
+  // a group chat's, whose quote a save of this box must not drop.
+  const keptQuoteRef = useRef<DraftPostQuote | null>(null);
 
   // In a layout effect, so the box is filled before paint.
   useLayoutEffect(() => {
@@ -98,6 +107,7 @@ export function useComposerDraft({
     }
     setShown({ key: draftKey, user });
     const saved = readDraft(draftKey);
+    keptQuoteRef.current = saved?.quote ?? null;
     if (!saved) return;
     fill(saved);
     if (saved.files.length === 0) return;
@@ -123,8 +133,9 @@ export function useComposerDraft({
     keepDraftFiles(files);
     const metas = files.map(metaOf);
     for (const meta of awaiting) if (!metas.some((f) => f.id === meta.id)) metas.push(meta);
-    scheduleDraftSave(shown.key, { text, mentions, commands, files: metas });
-  }, [shown, draftKey, user, owner, text, mentions, commands, files, awaiting]);
+    const saving = quote === undefined ? keptQuoteRef.current : quote;
+    scheduleDraftSave(shown.key, { text, mentions, commands, files: metas, ...(saving ? { quote: saving } : {}) });
+  }, [shown, draftKey, user, owner, text, mentions, commands, files, awaiting, quote]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,7 +147,28 @@ export function useComposerDraft({
   }, [owner]);
 
   const dropDraft = useCallback(() => {
+    keptQuoteRef.current = null;
     if (shown) scheduleDraftSave(shown.key, { ...EMPTY, files: [] });
   }, [shown]);
   return { dropDraft, restoringFiles: awaiting.length > 0 };
+}
+
+/**
+ * Puts a draft under `key` that no box shows: a send that failed after its
+ * box closed comes back as the draft the box opens next. Its files' bytes are
+ * kept for that box to bring back; one with no `attachmentId` uploads again.
+ */
+export function saveDraftBack(key: string, { text, quote, files }: { text: string; quote?: DraftPostQuote | null; files: readonly HeldFile[] }): void {
+  const tiles = files.map((f) => ({ ...f, id: f.id ?? randomUUID() }));
+  keepDraftFiles(tiles);
+  const metas = tiles.map(({ id, file, type, attachmentId, readyAt }): DraftFileMeta => ({
+    id,
+    name: file.name,
+    type,
+    mime: file.type,
+    size: file.size,
+    lastModified: file.lastModified,
+    ...(attachmentId ? { attachmentId, readyAt: readyAt ?? Date.now() } : {}),
+  }));
+  scheduleDraftSave(key, { text, mentions: [], commands: [], files: metas, ...(quote ? { quote } : {}) });
 }

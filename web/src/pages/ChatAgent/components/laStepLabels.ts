@@ -34,6 +34,9 @@ const EN: Record<LaStepKind, readonly [done: string, active: string]> = {
   listComputers: ['Listed computers', 'listing computers...'],
   listModels: ['Listed models', 'listing models...'],
   listAutomations: ['Listed automations', 'listing automations...'],
+  listGroupChats: ['Listed group chats', 'listing group chats...'],
+  readGroupChat: ['Read group chat', 'reading group chat...'],
+  getGroupChatFiles: ['Downloaded group chat files', 'downloading group chat files...'],
 };
 
 export function laCompletedTitle(step: LaStep, t?: TFn): string {
@@ -46,10 +49,11 @@ export function laActiveLabel(step: LaStep, t?: TFn): string {
 
 /**
  * The step's object for its pill: a name the command gave (a new workspace's,
- * or `-w` by name), Home under the name the app gives it, or the name the
+ * `-w` by name, or a group chat's handle), Home under the name the app gives it, or the name the
  * app holds for the id it gave. Null otherwise, and the title stands alone.
  */
 export function laStepObject(step: LaStep, t?: TFn, names?: LaNames): string | null {
+  if (step.target?.type === 'groupChat') return step.target.handle;
   const ref = step.target?.type === 'workspace' ? step.target.ref : null;
   if (ref && 'home' in ref) return t ? workspaceLabel(t, { is_home: true }) : 'Chief of Staff';
   if (ref && 'name' in ref) return ref.name;

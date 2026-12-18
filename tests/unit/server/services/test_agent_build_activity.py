@@ -110,3 +110,80 @@ async def test_a_home_turn_in_its_stand_in_runs_on_the_cloud_computer_not_homes(
         {"computer_id": "c-mac", "is_home": False},
         {"computer_id": "c-cloud", "is_home": True},
     ]
+
+
+# -- a seated bot's reach of the shared workspaces' computers -------------------
+
+SHARED_ROW = {"computer_id": "c-semis", "name": "Semis desk", "user_id": "shared-h"}
+
+
+def _seated(rows=(SHARED_ROW,)):
+    from src.server.contracts.group_chat import GroupBot
+    from src.server.services import computer_reach
+
+    read = AsyncMock(return_value=list(rows))
+    return (
+        GroupBot("bot-1", "u"),
+        read,
+        patch.object(computer_reach.SeatedComputers, "__call__", read),
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_analyst_bot_reaches_its_shared_computers_and_no_roster_is_read():
+    bot, read, seated_patch = _seated()
+    reader, roster, roster_patch = _reads()
+    with patch("src.tools.secretary.activity.read_activity", reader), roster_patch, seated_patch:
+        blocks, reach = await _read_harness_blocks(
+            "u", SESSION, HOME, "t", None, "analyst", None, bot
+        )
+    assert blocks == {}
+    assert reach is not None and reach.user_computers is False
+    read.assert_awaited_once()
+    roster.assert_not_awaited()
+    reader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_chief_of_staff_bot_with_one_computer_reaches_its_shared_ones():
+    bot, _, seated_patch = _seated()
+    reader, _, roster_patch = _reads(roster=ROSTER[:1])
+    with patch("src.tools.secretary.activity.read_activity", reader), roster_patch, seated_patch:
+        _, reach = await _read_harness_blocks(
+            "u", SESSION, HOME, "t", None, "chief_of_staff", None, bot
+        )
+    assert reach is not None and reach.user_computers is False
+
+
+@pytest.mark.parametrize(
+    "role, kwargs",
+    [
+        # No seat that counts: the turn is as it was.
+        ("analyst", {"rows": ()}),
+        # A bot's turn inside a shared workspace reaches nothing more.
+        ("analyst", {"own_data": False}),
+        # Another person's bot.
+        ("analyst", {"owner": "u-other"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_reach_of_shared_computers_without_a_counting_seat_of_ones_own(role, kwargs):
+    from src.server.contracts.group_chat import GroupBot
+
+    bot, read, seated_patch = _seated(kwargs.get("rows", (SHARED_ROW,)))
+    if "owner" in kwargs:
+        bot = GroupBot("bot-1", kwargs["owner"])
+    with seated_patch:
+        _, reach = await _read_harness_blocks(
+            "u", SESSION, HOME, "t", None, role, None, bot, kwargs.get("own_data", True)
+        )
+    assert reach is None
+
+
+@pytest.mark.asyncio
+async def test_a_seat_read_that_fails_leaves_the_turn_without_the_reach():
+    bot, read, seated_patch = _seated()
+    read.side_effect = RuntimeError("db down")
+    with seated_patch:
+        _, reach = await _read_harness_blocks("u", SESSION, HOME, "t", None, "analyst", None, bot)
+    assert reach is None

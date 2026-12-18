@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any
@@ -37,7 +38,9 @@ from src.server.services.shared_workspaces.member_context import (
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.forks.carry import ForkTurnStart
 from src.server.services.forks.start import ThreadStart
-from src.server.services.bots.notes import BOT_RUN_META
+from src.server.database.runs.hook_jobs import BOT_RUN_META
+from src.server.services.report_back import mention as mention_rb
+from src.server.services.thread_posts import bot_copies
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
@@ -54,6 +57,7 @@ from src.server.services.runs.sse_producer import RunSSEProducer
 from src.server.services.turn_awake import held_awake
 from src.server.models.chat import (
     ChatRequest,
+    MentionReport,
     serialize_hitl_response_map,
 )
 from src.server.services.background_registry_store import BackgroundRegistryStore
@@ -145,7 +149,7 @@ from src.server.services.llm.config import apply_fetch_override, resolve_llm_con
 from src.server.services.llm.subagents import run_effort
 from src.server.services.llm import thread_model
 from .thread_picks import ThreadPicks
-from .steering import open_with_steers_ahead
+from .steering import open_with_steers_ahead, opening_message_ref
 from .run_stream_reader import stream_from_log
 from .computer_acquire import (
     StoppedAwaitingComputer,
@@ -603,6 +607,20 @@ async def astream_agent_workflow(
                         )
                     else:
                         query_metadata[key] = value
+            if not request.hitl_response:
+                # A mention's files, found from its post (the report is the
+                # server's), as uploaded files the turn places alike; its
+                # row shows them from the report, so the query row lists
+                # none of them, and none is an upload to stamp sent.
+                posted = await mention_rb.turn_files(
+                    request.report_source, user_id, prior_thread.bot_id, workspace_id, runs_in
+                )
+                if posted:
+                    await refuse_too_large(posted, user_id, runs_in)
+                    turn_attachments = TurnAttachments(
+                        turn_attachments.files + posted.files,
+                        turn_attachments.missing + posted.missing,
+                    )
 
             # Persist lightweight additional_context + slash command fallback
             # (serialize_context_metadata's slash-command branch already guards
@@ -643,6 +661,14 @@ async def astream_agent_workflow(
             origin_meta = await _resolve_origin_meta(request, thread_id)
             carried = carry.carried_pair(request, prior)
             firing = carry.carried_firing(request, prior)
+            # The group chat call the turn answers: its own, or the one of the
+            # turn it continues.
+            answering = (
+                mention_rb.run_metadata(request.report_source)
+                or carry.carried_mention(request, prior)
+                if prior_thread.bot_id
+                else {}
+            )
             # A resume or a retry names no automation run of its own: it sends for
             # the one the turn it continues sent for.
             if automation_delivery.delivery_of_turn(extra_configurable or {}) is None:
@@ -708,6 +734,8 @@ async def astream_agent_workflow(
                     # The bot whose own conversation this is, for the
                     # after-turn work only such a thread has.
                     **({BOT_RUN_META: prior_thread.bot_id} if prior_thread.bot_id else {}),
+                    # A turn that answers a call owes the group chat an answer.
+                    **answering,
                     **home.run_metadata(),
                     **identity.stamp(run_metadata),
                 },
@@ -872,10 +900,28 @@ async def astream_agent_workflow(
             member_context=member_context,
             fork=prior_thread.fork,
             bot_id=prior_thread.bot_id,
+            answers=mention_rb.answers(answering),
         )
+        from src.server.services.report_back.steer import SteeredReportInbox
+
+        # In its own chat each message has an id the bot may quote it by.
+        own_chat = inputs.own_chat(run_handle.turn_index)
+        if isinstance(inbox := background_registry.report_inbox, SteeredReportInbox):
+            # A call to the bot it is, and a steer's id, which only a bot
+            # that answers in messages takes in mid-turn; told every turn.
+            inbox.bind_turn(run_id, inputs.bot.group_bot if own_chat else None, own_chat)
         project = inputs.project
         # In a bot's own conversation the server states how that chat is drawn.
         turn_context = with_bot_surface(turn_context, request, inputs.bot)
+        if message_ref := await opening_message_ref(
+            request,
+            own_chat,
+            run_id,
+            query_content or "",
+            [file.name for file in turn_attachments.files],
+            again=is_checkpoint_replay or bool(request.retry_of_run_id),
+        ):
+            turn_context = replace(turn_context, message_ref=message_ref)
         # One relay session per directly bound server, held for the run.
         direct_mcp = inputs.direct_mcp
         # A fork's first message: its scratchpad is seeded before the agent
@@ -1010,6 +1056,8 @@ async def astream_agent_workflow(
         messages = await attach_request_files(
             messages, turn_attachments, session, effective_model, config, project=project
         )
+        if prior_thread.bot_id and isinstance(request.report_source, MentionReport):
+            await bot_copies.record_copied(turn_attachments, prior_thread.bot_id, runs_in)
 
         # Build input state or resume command
         if request.hitl_response:
@@ -1134,7 +1182,7 @@ async def astream_agent_workflow(
             # Where a hand-off naming no workspace goes (``delegate_to_analyst``).
             graph_config["configurable"][BOT_HANDS_TO_CONFIG_KEY] = inputs.bot.hands_to
         steer_input_id = await open_with_steers_ahead(
-            thread_id, run_id, request, input_state
+            thread_id, run_id, request, input_state, own_chat
         )
         if steer_input_id:
             graph_config["configurable"]["steer_input_message_id"] = steer_input_id

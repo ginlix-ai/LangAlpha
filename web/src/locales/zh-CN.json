@@ -1505,7 +1505,15 @@
     },
     "mention": {
       "noMatching": "无匹配文件",
-      "noFiles": "暂无可用文件"
+      "noFiles": "暂无可用文件",
+      "onlyOwner": "只有 {{owner}} 能调用 {{name}}",
+      "onePerMessage": "每条消息只能调用一个 Bot",
+      "inThisChat": "此群聊中",
+      "otherBots": "你的其他 Bot",
+      "joinsOnSend": "发送时加入",
+      "keepTyping_other": "继续输入，从你的 {{count}} 个 Bot 中查找",
+      "joinsNote": "发送后，{{name}} 会加入此群聊。",
+      "noBots": "没有这个名字的 Bot"
     },
     "widgetContext": {
       "inContext_one": "{{count}} 项上下文",
@@ -2322,7 +2330,11 @@
     "dockRestore": "发消息",
     "dockWorking": "运行中",
     "dockPillHint": "点击展开，拖动可移动",
-    "dockWaiting": "等你回复"
+    "dockWaiting": "等你回复",
+    "groupChat": {
+      "unread": "未读",
+      "showMore_other": "还有 {{count}} 个群聊"
+    }
   },
   "context": {
     "quote": {
@@ -3756,6 +3768,10 @@
       "label": "成员个人上下文",
       "body": "成员自己发消息时，Agent 还会参考该成员的回答偏好，并可读取其个人记忆，但不会修改。在与工作区共享的对话中，这里的所有人都能看到 Agent 写下的内容。"
     },
+    "memberBots": {
+      "label": "成员可以带入自己的 Bot",
+      "body": "每个人自行选择加入哪些 Bot。关闭后，所有 Bot 都会退出这里的群聊，重新开启后恢复。"
+    },
     "update": {
       "reloadFailed": "无法加载更新后的工作区。",
       "confirm": "确认更改",
@@ -3916,6 +3932,32 @@
       "alsoIn": "也在 {{team}} 中",
       "removeConfirmInTeam": "要把 {{name}} 从单独添加的成员中移除吗？对方也在 {{team}} 中，仍可通过团队使用这个工作区。",
       "everyoneClears": "组织里的任何人都可以打开。开启后会移除所有已选团队。"
+    },
+    "bots": {
+      "button": "Bot {{count}}",
+      "buttonNone": "Bot",
+      "chatTitle": "此群聊中的 Bot",
+      "workspaceTitle": "你在此工作区的 Bot",
+      "addLabel": "添加 Bot",
+      "addPlaceholder": "添加你的 Bot",
+      "add": "添加",
+      "noMatch": "你没有其他叫这个名字的 Bot。",
+      "allHere": "你的 Bot 都在这里了。",
+      "placeLabel": "{{name}} 所在位置",
+      "thisChat": "此群聊",
+      "onlyThisChat": "仅此群聊",
+      "everyChat": "所有群聊",
+      "addedHere": "已加入此群聊",
+      "everyChatHeading": "在此工作区的所有群聊中",
+      "inChats_other": "在 {{count}} 个群聊中",
+      "takeOut": "移出",
+      "takeOutEverywhere": "从所有群聊移出",
+      "ownersBot": "{{owner}} 的 Bot",
+      "emptyChat": "还没有加入 Bot。",
+      "emptyWorkspace": "你的 Bot 还没有加入此工作区。",
+      "addFailed": "没能添加 {{name}}，请重试。",
+      "moveFailed": "没能移动 {{name}}，请重试。",
+      "loadFailed": "没能加载这里的 Bot。"
     }
   },
   "cliApproval": {

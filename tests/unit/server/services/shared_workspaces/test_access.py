@@ -24,6 +24,7 @@ from src.server.services.shared_workspaces import access as access_mod
 from src.server.services.shared_workspaces.access import (
     MANAGER_ONLY,
     thread_access,
+    turn_access,
     workspace_access,
 )
 
@@ -251,6 +252,37 @@ async def test_a_thread_someone_else_keeps_private_answers_as_no_thread():
     ):
         missing = await _refusal(thread_access("t", "m"))
     assert private == missing == (404, "Thread not found")
+
+
+async def test_turn_access_passes_a_regular_thread_as_thread_access_does():
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": False}
+    with _World(roles={"m": "member"}), _reach("m"):
+        assert (await turn_access("t", "m", meta=meta)).owner_id == HOLDER
+    personal = {"user_id": "alice", "workspace_id": WS}
+    assert (await turn_access("t", "alice", meta=personal)).shared is None
+
+
+async def test_turn_access_refuses_a_group_chat_the_caller_reaches():
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    with _World(roles={"m": "member"}), _reach("m"):
+        status, detail = await _refusal(turn_access("t", "m", meta=meta))
+    assert status == 409
+    assert (detail["code"], detail["type"]) == ("group_chat", "group_chat")
+
+
+async def test_turn_access_says_nothing_of_a_group_chat_the_caller_does_not_reach():
+    """Reach is asked first, so a refusal to a stranger is the plain 404."""
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    with _World(roles={"m": "member"}), _reach():
+        assert await _refusal(turn_access("t", "m", meta=meta)) == (404, "Thread not found")
+
+
+async def test_turn_access_reads_the_thread_once_when_given_none():
+    read = AsyncMock(return_value={"user_id": "alice", "workspace_id": WS, "group_chat": True})
+    with patch("src.server.database.conversation.get_thread_auth_meta", read):
+        status, _ = await _refusal(turn_access("t", "alice"))
+    assert status == 409
+    read.assert_awaited_once_with("t")
 
 
 @pytest.mark.parametrize("manage", [False, True])

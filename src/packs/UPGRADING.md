@@ -7,6 +7,11 @@ A variant bringing itself onto a newer base runs `python scripts/variant/contrac
 Each version from 2 on has a `## <version>` section with at least one line in it: what changed in the contract, and what a pack does about it.
 One sentence per line.
 
+## 4
+
+The outbox hook types `bot_mention` and `mention_fallback` are now the base's: the first delivers a member's message in a shared workspace's group chat that calls a bot to that bot's own conversation, and the second posts the bot's answer there when its turn ends without one.
+A pack whose alerts or report kinds used either name renames its own before it runs on this base, which refuses the pack at load otherwise.
+
 ## 3
 
 The outbox hook types `agent_message` and `automation_stopped` are now the base's: one carries a message an agent sent to another conversation, the other tells a thread that an automation saved from it stopped.

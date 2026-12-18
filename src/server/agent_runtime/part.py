@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness.agent.parts import (
     AFTER_PLAN,
@@ -25,6 +25,10 @@ from harness.agent.parts import (
     ToolSet,
     WebTools,
 )
+
+if TYPE_CHECKING:
+    from src.server.contracts.group_chat import GroupBot
+    from src.server.contracts.message_refs import OwnChat
 
 
 def _search(*, provider: str | None, depth: str | None) -> Any:
@@ -64,12 +68,15 @@ def default_engine(config_data: Mapping[str, Any], *, autodetect: bool = True) -
 class RuntimeInputs:
     """This part's entry of a build's ``part_inputs`` (``ToolBuild.inputs``).
 
-    ``speaks_in_messages`` is whether the agent talks to the user in its
-    thread by the messages it posts there rather than by its prose, so it is
-    given the tool that posts them.
+    ``own_chat`` is the bot's own chat, for a bot that talks to the user by
+    the messages it posts there rather than by its prose, so it is given the
+    tool that posts, numbers and quotes them. ``group_bot`` is the bot the agent is, when it has
+    a seat that counts on a shared workspace: when it speaks in messages, it
+    posts as that bot in the group chats it was called in.
     """
 
-    speaks_in_messages: bool = False
+    group_bot: GroupBot | None = None
+    own_chat: OwnChat | None = None
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -111,9 +118,13 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     # attaches files from the computer.
     messaging = None
     inputs = build.inputs if isinstance(build.inputs, RuntimeInputs) else RuntimeInputs()
-    if inputs.speaks_in_messages:
+    if inputs.own_chat is not None:
         messaging, free = build_conversation_tools(
-            build.role, computers=build.computers, apps=build.own_data
+            build.role,
+            inputs.own_chat,
+            computers=build.computers,
+            apps=build.own_data,
+            group_bot=inputs.group_bot,
         )
     elif build.own_data:
         messaging = build_messaging_tools(build.role, computers=build.computers)

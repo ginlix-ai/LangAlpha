@@ -21,11 +21,13 @@ def owner_access(user_id: str = "user-1") -> AsyncMock:
 @contextmanager
 def as_owner(module: str, *, user_id: str = "user-1") -> Iterator[AsyncMock]:
     """The caller owns the thread: ``require_thread_owner`` passes (yielded,
-    for a test that asserts it ran) and ``module.thread_access`` answers
-    the owner's access."""
+    for a test that asserts it ran) and ``module.thread_access`` and
+    ``module.turn_access`` answer the owner's access."""
     with (
         patch("src.server.utils.api.require_thread_owner", new=AsyncMock()) as owner,
         patch(f"{module}.thread_access", new=owner_access(user_id)),
+        # A module on the turn gate (a group chat is refused there) reads it.
+        patch(f"{module}.turn_access", new=owner_access(user_id), create=True),
     ):
         yield owner
 

@@ -174,6 +174,12 @@ def _member_sender(user_id: str, name: Optional[str]) -> MemberSender:
     return MemberSender(user_id, f"{shown} ({short})")
 
 
+def member_label(user_id: str, name: Optional[str]) -> str:
+    """The label the model reads ``user_id`` by in a shared workspace,
+    wherever their words are quoted: their sender tag's name."""
+    return _member_sender(user_id, name).name
+
+
 #: The longest name a sender tag spells out.
 NAME_MAX = 64
 

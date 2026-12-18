@@ -1,9 +1,20 @@
-"""The user's other computers, as Home's agent reaches one for a tool call.
+"""The other computers a turn's tool calls reach.
 
 The Chief of Staff runs on the computer Home is on, and its machine tools take
 a ``computer`` naming another of the user's computers (see
 ``harness.agent.tools.computer_reach``). This resolves the name, wakes the
 computer as a turn on it would, and readies its folders once per session.
+
+A bot's own conversation reaches one more kind (:class:`SeatedComputers`):
+the computer of each shared workspace where the bot has a seat that counts,
+in either role, so its tools work in that workspace's folder while the turn
+stays in the bot's conversation. Those are read again on every call, so a
+seat lost refuses the next one. Such a computer is the workspace holder's:
+it is woken as a member's turn there wakes it, but as the holder, so nothing
+of the bot's owner (their data token) is kept there, and nothing there is
+pruned for them. A command there never moves to the background
+(``ComputerTarget.background``): once the seat is lost nothing may follow it
+for the bot's thread.
 """
 
 from __future__ import annotations
@@ -14,7 +25,7 @@ import logging
 import posixpath
 import shlex
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -22,6 +33,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from harness.agent.tools.computer_reach import (
+    COMPUTER_FIELD,
     Attached,
     ComputerTarget,
     ComputerUnreachable,
@@ -46,8 +58,10 @@ from harness.core.session import Session
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
     get_computer,
+    get_computer_for_workspace,
     get_computer_roster,
 )
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_binding import (
     get_computer_folders,
     get_computers_with_folders,
@@ -82,6 +96,87 @@ _wakes: set[asyncio.Task] = set()
 SENT_DIR = "sent"
 
 _MB = 1024 * 1024
+
+#: The key a shared computer's row (``get_computer_for_workspace``'s) carries
+#: the shared workspace it holds under.
+SHARED_WORKSPACE = "shared_workspace_id"
+
+#: What ``computer`` says on a reach that holds shared workspaces' computers
+#: alone: a bot's in its owner's workspace, or in Home with one computer.
+SHARED_FIELD = (
+    "The name of a shared workspace's computer to run on, as a call from its "
+    "group chat names it. There this call starts at that machine's root, not in "
+    "a workspace folder, whatever the rest of this description says: write paths "
+    "whole. Only the workspace's folder there is backed up, so a file to keep "
+    "goes in it. Leave it out to run on your own computer."
+)
+
+#: The same for a reach that also holds the user's other computers: a bot in
+#: Home whose user has several.
+USERS_AND_SHARED_FIELD = (
+    "The name of another computer to run on: one of the user's, as `<activity>` "
+    "lists it, or a shared workspace's, as a call from its group chat names it. "
+    "There this call starts at that machine's root, not in a workspace folder, "
+    "whatever the rest of this description says: write paths whole. Only its "
+    "workspace folders are backed up, so a file to keep goes in one. Leave it "
+    "out to run on your own computer, in Home."
+)
+
+#: A call naming a shared computer this turn listed, whose seat has since
+#: stopped counting.
+SEAT_LOST = (
+    'Computer "{name}" was not used: you no longer have a seat in its shared '
+    "workspace, so nothing ran there."
+)
+
+#: The computers of the shared workspaces a turn may reach now, each a row as
+#: ``get_computer_for_workspace`` reads it with ``SHARED_WORKSPACE``.
+SharedComputers = Callable[[], Awaitable[Sequence[Mapping[str, Any]]]]
+
+
+@dataclass(frozen=True)
+class SeatedComputers:
+    """The computers of the shared workspaces where a bot has a seat that
+    counts now (``seats.counting_seats_of_bot``), read again on every call:
+    a seat taken away, its owner out of the workspace, or the managers'
+    ``member_bots`` switched off takes the computer out at the next call.
+    An account that cannot be read raises (``AccountUnknown``), which a call
+    is refused on rather than told its seat is gone."""
+
+    owner_id: str
+    bot_id: str
+
+    async def __call__(self) -> list[dict[str, Any]]:
+        from src.server.services.bots.seats import counting_seats_of_bot
+
+        seats = await counting_seats_of_bot(self.owner_id, self.bot_id, unknown_raises=True)
+        rows: list[dict[str, Any]] = []
+        for workspace_id in dict.fromkeys(str(s["workspace_id"]) for s in seats):
+            row = await _shared_computer(workspace_id)
+            if row is not None:
+                rows.append(row)
+        return rows
+
+
+async def _shared_computer(workspace_id: str) -> dict[str, Any] | None:
+    """A shared workspace's computer, named as the workspace is now; None for
+    a workspace on none or on a person's own, which no seat opens. The
+    computer's own name is the workspace's at its creation, and no rename of
+    the workspace moves it, so the workspace's is the one a person knows."""
+    row = await get_computer_for_workspace(workspace_id)
+    if row is None or not is_holder(row.get("user_id")):
+        return None
+    name = row.get("workspace_name") or row.get("name")
+    return {**row, "name": name, SHARED_WORKSPACE: workspace_id}
+
+
+async def shared_folder(workspace_id: str) -> tuple[str, str] | None:
+    """How a seated bot's tools name a shared workspace's computer, and the
+    workspace's folder there, whole; None while it is on none."""
+    row = await _shared_computer(workspace_id)
+    if row is None or not row.get("dir_name"):
+        return None
+    return _label(row), posixpath.join(_root(row), str(row["dir_name"]))
 
 
 @dataclass
@@ -126,14 +221,17 @@ def pick_computer(rows: Sequence[Mapping[str, Any]], wanted: str) -> Mapping[str
     text = typed.strip("\"'`").strip()
     key = text.lower()
     # Every reading at once: its id or a long enough prefix of one, its name
-    # as typed and unquoted, and its name as `<activity>` prints it (on one
-    # line, its angle brackets escaped), folded as the index folds names. A
+    # as typed and unquoted, and its name as `<activity>` or a call's frame
+    # prints it (on one line, escaped), folded as the index folds names. A
     # name may hold quotes, "&lt;" or another computer's id, so a spelling
     # these readings match on two computers asks for the id like a shared name.
     spoken = {
         " ".join(reading.split())
         for spelling in (typed.lower(), key)
-        for reading in (spelling, spelling.replace("&lt;", "<").replace("&gt;", ">"))
+        for reading in (
+            spelling,
+            spelling.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"),
+        )
     }
     named = [
         r
@@ -248,12 +346,13 @@ def _log_failure(computer_id: str, wake: asyncio.Task[Session]) -> None:
 
 
 class TurnComputers:
-    """The user's computers as one Chief of Staff turn reaches them.
+    """The computers one turn's calls reach: the user's (the Chief of
+    Staff's), and a bot's shared workspaces' (``shared``).
 
-    One per build. Each call re-reads the user's computers (a rename or a new
-    one lands mid-turn) and wakes the one it names, which is a row read and a
-    cached handle once the computer is up; its folders are readied once per
-    session it hands back.
+    One per build. Each call re-reads them (a rename, a new one or a seat
+    lost lands mid-turn) and wakes the one it names, which is a row read and
+    a cached handle once the computer is up; its folders are readied once
+    per session it hands back.
     """
 
     def __init__(
@@ -262,6 +361,10 @@ class TurnComputers:
         own_computer_id: str | None,
         own_session: Session,
         touched: set[str] | None = None,
+        *,
+        user_computers: bool = True,
+        shared: SharedComputers | None = None,
+        field: str = COMPUTER_FIELD,
     ) -> None:
         self._user_id = user_id
         self._own = str(own_computer_id) if own_computer_id else None
@@ -271,15 +374,85 @@ class TurnComputers:
         #: it backs up its own: nothing else mirrors what a call wrote there
         #: before that computer stops.
         self.touched = touched if touched is not None else set()
+        #: Whether the user's other computers are reached too, or only the
+        #: turn's own and the shared ones.
+        self.user_computers = user_computers
+        self._shared = shared
+        self.field = field
+        #: The shared computers this turn was given, by id, with their names:
+        #: one that has left the list since is refused as a seat lost.
+        self._seated: dict[str, str] = {}
 
     def _record(self, computer_id: str) -> _Reached:
         return self._reached.setdefault(computer_id, _Reached())
 
+    def seated(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Note shared computers this turn was given (``_seated``)."""
+        for row in rows:
+            self._seated[str(row["computer_id"])] = _label(row)
+
+    async def _rows(
+        self,
+    ) -> tuple[list[Mapping[str, Any]], dict[str, Mapping[str, Any]], HTTPException | None]:
+        """What a call may name now: the user's computers (the turn's own
+        alone, without ``user_computers``) and the shared ones, these also
+        by id, and why the shared ones could not be read, if they could not."""
+        roster = await get_computer_roster(self._user_id)
+        if not self.user_computers:
+            roster = [r for r in roster if str(r["computer_id"]) == self._own]
+        shared: dict[str, Mapping[str, Any]] = {}
+        if self._shared is None:
+            return roster, shared, None
+        try:
+            found = await self._shared()
+        except HTTPException as e:
+            return roster, shared, e
+        owned = {str(r["computer_id"]) for r in roster}
+        for row in found:
+            if str(row["computer_id"]) not in owned:
+                shared[str(row["computer_id"])] = row
+        self.seated(list(shared.values()))
+        return [*roster, *shared.values()], shared, None
+
+    def _pick(
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        computer: str,
+        unread: HTTPException | None,
+    ) -> Mapping[str, Any]:
+        """``pick_computer``, with a shared computer this turn was given and
+        can no longer reach refused as such, and one that could not be
+        checked as that. A name such a computer answers to is refused even
+        where another computer answers to it too: the call was written for
+        the shared one, and must not run somewhere else in its place."""
+        listed = {str(r["computer_id"]) for r in rows}
+        gone = [
+            {"computer_id": cid, "name": name}
+            for cid, name in self._seated.items()
+            if cid not in listed
+        ]
+        try:
+            lost = pick_computer(gone, computer) if gone else None
+        except ComputerUnreachable:
+            lost = None
+        if lost is not None:
+            if unread is not None:
+                raise ComputerUnreachable(_why_not(_label(lost), unread)) from unread
+            raise ComputerUnreachable(SEAT_LOST.format(name=_label(lost)))
+        try:
+            return pick_computer(rows, computer)
+        except ComputerUnreachable:
+            if unread is not None and self._seated:
+                raise ComputerUnreachable(_why_not(computer.strip(), unread)) from unread
+            raise
+
     async def reach(self, computer: str) -> ComputerTarget | None:
-        row = pick_computer(await get_computer_roster(self._user_id), computer)
-        if str(row["computer_id"]) == self._own:
+        rows, shared, unread = await self._rows()
+        row = self._pick(rows, computer, unread)
+        computer_id = str(row["computer_id"])
+        if computer_id == self._own:
             return None
-        target, _ = await self._at(row)
+        target, _ = await self._at(row, shared=computer_id in shared)
         return target
 
     async def target(self, computer: str | None) -> ComputerTarget:
@@ -301,12 +474,21 @@ class TurnComputers:
             root=sandbox.layout.root,
         )
 
-    async def _at(self, row: Mapping[str, Any]) -> tuple[ComputerTarget, dict[str, str]]:
+    async def _at(
+        self, row: Mapping[str, Any], *, shared: bool = False
+    ) -> tuple[ComputerTarget, dict[str, str]]:
         """``row``'s computer, awake, as a call from Home reaches it, and the
-        workspaces on it by folder."""
+        workspaces on it by folder. A ``shared`` one, a shared workspace's,
+        is judged and woken as its member's turn there is."""
         computer_id = str(row["computer_id"])
         own = computer_id == self._own
-        session = self._own_session if own else await self._wake(computer_id, _label(row))
+        if shared:
+            await self._admit(computer_id, row)
+            session = await self._wake(
+                computer_id, _label(row), shared_workspace=str(row[SHARED_WORKSPACE])
+            )
+        else:
+            session = self._own_session if own else await self._wake(computer_id, _label(row))
         if not own and session.sandbox is not None:
             # Every call, not only the one that woke it: a turn on that
             # computer can start a sync between two of this turn's calls
@@ -327,6 +509,8 @@ class TurnComputers:
                 machine=await self._paths(computer_id, session),
             ),
             root=_root(row),
+            # Nothing may follow a command there once the seat is lost.
+            background=not shared,
         )
         if not own:
             self.touched.add(computer_id)
@@ -448,6 +632,8 @@ class TurnComputers:
         return attached
 
     async def elsewhere(self) -> tuple[tuple[str, str], ...]:
+        if not self.user_computers:
+            return ()
         rows = [
             row
             for row in await get_computer_roster(self._user_id)
@@ -456,7 +642,27 @@ class TurnComputers:
         held = await get_computers_with_folders([str(row["computer_id"]) for row in rows])
         return tuple((_label(row), _root(row)) for row in rows if str(row["computer_id"]) in held)
 
-    async def _wake(self, computer_id: str, name: str) -> Session:
+    async def _admit(self, computer_id: str, row: Mapping[str, Any]) -> None:
+        """Refuse a call on a shared workspace's computer as a member's turn
+        there is refused (``turn_runtime.requested_workspace``): its kind,
+        judged for the user. Its seat, which says they reach the workspace,
+        was read just before. The wake asks the same of the holder."""
+        from src.server.services.account import refuse_machine_use
+
+        try:
+            await refuse_machine_use(row.get("kind"), self._user_id)
+        except HTTPException as e:
+            self._record_refusal(e, computer_id)
+            raise ComputerUnreachable(_why_not(_label(row), e)) from e
+
+    async def _wake(
+        self, computer_id: str, name: str, *, shared_workspace: str | None = None
+    ) -> Session:
+        """The computer's session, started if it is down. One of the user's
+        is reached from its root (``reach_computer``); a shared workspace's
+        (``shared_workspace``) is acquired as a member's turn there acquires
+        it, as its holder, so the user's data token is not kept there and
+        nothing there is pruned for them."""
         from src.server.services.workspace_manager import WorkspaceManager
 
         manager = WorkspaceManager.get_instance()
@@ -486,9 +692,16 @@ class TurnComputers:
             # Out of the turn's project: a start lays out the bound project's
             # folder, and Home's has no place on this computer.
             with computer_cause("reach"):
+                start = (
+                    manager.get_session_for_workspace(
+                        shared_workspace,
+                        user_id=str(row["user_id"]) if row is not None else None,
+                    )
+                    if shared_workspace is not None
+                    else manager.reach_computer(computer_id, user_id=self._user_id)
+                )
                 wake = record.wake = asyncio.get_running_loop().create_task(
-                    manager.reach_computer(computer_id, user_id=self._user_id),
-                    context=context_without_project(),
+                    start, context=context_without_project()
                 )
             _wakes.add(wake)
             wake.add_done_callback(_wakes.discard)
@@ -532,6 +745,10 @@ class TurnComputers:
         Only a refusal meant for the agent crosses; any other failure is this
         route's, and the server carries the copy instead."""
         if transfer_mode(source.sandbox) != "direct" or transfer_mode(destination.sandbox) != "direct":
+            return None
+        if source.computer_id in self._seated or destination.computer_id in self._seated:
+            # The store is the user's: a shared workspace's files go through
+            # the server, which keeps nothing.
             return None
         row = await get_computer(source.computer_id)
         if row is None or row.get("files_backup") is False:
@@ -587,11 +804,34 @@ def turn_computers(
     own_session: Session,
     roster: Sequence[Mapping[str, Any]],
     touched: set[str] | None = None,
+    *,
+    user_computers: bool = True,
+    seated: SharedComputers | None = None,
+    shared: Sequence[Mapping[str, Any]] = (),
 ) -> TurnComputers | None:
-    """The reach for a Chief of Staff build, or None when ``roster``, the
-    user's computers as the build read them for ``<activity>`` too, holds
-    only the turn's own: then no tool is given the argument. ``touched``
-    collects the other computers its calls run on (``TurnComputers.touched``)."""
-    if len(roster) < 2:
+    """The reach for a build, or None when it reaches no other computer: then
+    no tool is given the argument. ``roster`` is the user's computers as the
+    build read them for ``<activity>`` too, which the reach holds when there
+    are others and ``user_computers`` (the Chief of Staff's); ``seated`` the
+    shared workspaces' computers a bot may reach, read again on every call,
+    and ``shared`` what it answered for the build, which the reach holds when
+    there are any. ``touched`` collects the other computers its calls run on
+    (``TurnComputers.touched``)."""
+    users = user_computers and len(roster) >= 2
+    shared = shared if seated is not None else ()
+    if not (users or shared):
         return None
-    return TurnComputers(user_id, own_computer_id, own_session, touched)
+    field = COMPUTER_FIELD
+    if shared:
+        field = USERS_AND_SHARED_FIELD if users else SHARED_FIELD
+    turn = TurnComputers(
+        user_id,
+        own_computer_id,
+        own_session,
+        touched,
+        user_computers=users,
+        shared=seated if shared else None,
+        field=field,
+    )
+    turn.seated(shared)
+    return turn

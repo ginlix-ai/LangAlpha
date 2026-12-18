@@ -218,18 +218,21 @@ def inject_multimodal_context(
         if att.route != "native":
             continue
         path_note = f" (saved to {att.path})" if att.path else ""
+        by = f", from {att.attached_by}" if att.attached_by else ""
+        name = _told_name(att)
         if att.kind == "pdf":
             if att.path:
                 pages = att.pages
                 size = f", {pages} page{'' if pages == 1 else 's'}" if pages else ""
-                blocks.append({"type": "text", "text": f"[Attached PDF: {att.name}{size}{path_note}]"})
+                blocks.append({"type": "text", "text": f"[Attached PDF: {name}{size}{by}{path_note}]"})
                 continue
-            blocks.append({"type": "text", "text": f"[Attached PDF: {att.name}]"})
+            blocks.append({"type": "text", "text": f"[Attached PDF: {name}{by}]"})
             file_block: Dict[str, Any] = {
                 "type": "file",
                 "base64": base64.b64encode(att.in_hand()).decode(),
                 "mime_type": "application/pdf",
-                "filename": att.name,
+                # Read back into text when the block is dropped.
+                "filename": name,
             }
             if att.pages:
                 file_block["pages"] = att.pages
@@ -239,7 +242,7 @@ def inject_multimodal_context(
             blocks.append(file_block)
         else:
             data_url = f"data:{att.mime_type};base64,{base64.b64encode(att.in_hand()).decode()}"
-            blocks.append({"type": "text", "text": f"[Attached image: {att.name}{path_note}]"})
+            blocks.append({"type": "text", "text": f"[Attached image: {name}{by}{path_note}]"})
             blocks.append({"type": "image_url", "image_url": {"url": data_url}})
 
     if not blocks:
@@ -260,20 +263,39 @@ def inject_multimodal_context(
     return messages
 
 
+def _told_name(att: TurnAttachment | MissingAttachment) -> str:
+    """The file's name as the model is told it. One another person attached
+    (``attached_by``) is theirs to choose, so it goes in as a quoted name
+    does: one line, escaped, unable to close the reminder it sits in or pose
+    as the user's words. The user's own is told as they named it."""
+    if not att.attached_by:
+        return att.name
+    from src.server.services.report_back.agent_message import quote_name
+
+    return quote_name(att.name)
+
+
 def file_note(att: TurnAttachment) -> str:
     """A file the agent reaches by path, or is only told of when it could not
     be saved."""
     mime = att.mime_type or "unknown"
+    who = att.attached_by or "The user"
+    name = _told_name(att)
+    if att.attached_by:
+        # Its type is the uploader's word too.
+        from src.server.services.report_back.agent_message import quote_name
+
+        mime = quote_name(mime)
     if att.path:
         return (
-            f"The user attached a file ({att.name}, {mime}). "
+            f"{who} attached a file ({name}, {mime}). "
             f"It has been saved to {att.path}. "
             f"Use Python to process it."
         )
     # Not just "attached": told only that, the agent looks for the file, or
     # answers as if it had read it.
     return (
-        f"The user attached a file ({att.name}, {mime}), but it could not be "
+        f"{who} attached a file ({name}, {mime}), but it could not be "
         "saved where you can open it. If it is needed, ask the user to attach it again."
     )
 
@@ -282,7 +304,7 @@ def missing_note(missing: MissingAttachment) -> str:
     """Said, so the agent can ask for the file again rather than answer as if
     it saw it."""
     return (
-        f"The user attached a file ({missing.name}), but {missing.why}. "
+        f"{missing.attached_by or 'The user'} attached a file ({_told_name(missing)}), but {missing.why}. "
         "If it is needed, ask the user to attach it again."
     )
 
@@ -353,17 +375,23 @@ _MIME_EXTENSIONS = {
 
 
 def _ext_from_desc(desc: str) -> str:
-    """Extract file extension from description/filename, or empty string."""
+    """The file extension of a description or file name, or an empty string.
+    Letters and digits only: it ends a path that is written on a computer
+    and told to the model."""
     if "." in desc:
-        return "." + desc.rsplit(".", 1)[1].lower()[:10]
+        ext = "".join(c for c in desc.rsplit(".", 1)[1].lower()[:10] if c.isascii() and c.isalnum())
+        return f".{ext}" if ext else ""
     return ""
 
 
-def upload_rel_path(desc: str, mime_type: str, upload_dir: str = "uploads") -> str:
+def upload_rel_path(
+    desc: str, mime_type: str, upload_dir: str = "uploads", *, unique_id: str | None = None
+) -> str:
     """Where an attachment is saved, relative to the workspace folder: its name
-    made safe, a short unique id, and an extension from its type or its name."""
+    made safe, a short unique id (``unique_id`` when the place must be the
+    same each time), and an extension from its type or its name."""
     ext = _MIME_EXTENSIONS.get(mime_type, _ext_from_desc(desc))
-    unique_id = uuid.uuid4().hex[:8]
+    unique_id = unique_id or uuid.uuid4().hex[:8]
     stem = desc
     if ext and _ext_from_desc(desc) in {ext, ".jpeg" if ext == ".jpg" else ext}:
         stem = desc.rsplit(".", 1)[0]

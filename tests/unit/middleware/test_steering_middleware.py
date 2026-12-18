@@ -626,3 +626,30 @@ def test_a_resumed_task_reads_who_sent_each_message():
     assert "The parent agent sent a new message while you were working:\nskip Q3" in prompt
     held = call.additional_kwargs["steer_resumes"][call.tool_calls[0]["id"]]
     assert held["delivered"]["content"] == "narrow it\nskip Q3"
+
+
+def test_a_steers_id_opens_its_words_for_the_model_and_the_record_keeps_their_own():
+    """In a bot's own chat a steer carries the id it may be quoted by
+    (``services/bots/own_chat.py``): the model reads it ahead of the words,
+    while ``steering_delivered``, which every later reader takes the words
+    back from, holds only what the user wrote."""
+    from harness.agent.transcript.steer_text import sent_steers
+
+    ahead = steers_ahead_message(
+        [_steer("s-1", "also check Samsung", ref="ada-bots-1234#5"), _steer("s-2", "and Intel")],
+        "run-A",
+    )
+
+    assert ahead.content == (
+        "The user sent new messages while you were working:\n"
+        "1. [ada-bots-1234#5] also check Samsung\n2. and Intel"
+        "\n\nAddress the messages above as you continue this turn."
+    )
+    delivered = ahead.additional_kwargs["steering_delivered"]["messages"]
+    assert [m["content"] for m in delivered] == ["also check Samsung", "and Intel"]
+    assert [s.text for s in sent_steers(ahead)] == ["also check Samsung", "and Intel"]
+
+
+def test_a_steer_with_no_id_reads_as_its_words():
+    assert _steer("s-1", "hi").read_as == "hi"
+    assert _steer("s-1", "hi", ref="#2").read_as == "[#2] hi"

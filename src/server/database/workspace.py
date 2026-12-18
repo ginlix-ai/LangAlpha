@@ -1681,11 +1681,17 @@ async def workspace_has_active_work(workspace_id: str) -> bool:
 
 
 async def lock_run_workspace(conn, thread_id: str) -> None:
-    """Serialize admission with deletion and moves across workers until START commits."""
+    """Serialize admission with deletion and moves across workers until START
+    commits. A group chat is refused here, whatever the route checked: no
+    path may leave it a run, and a thread never becomes one once made."""
+    from src.server.contracts.group_chat import turn_refusal
+    from src.server.database.conversation._sql import group_chat
+
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""
-            SELECT w.workspace_id, w.status, {ATTACHED_PARENT_SQL} AS side_parent
+            SELECT w.workspace_id, w.status, {group_chat('t')} AS group_chat,
+                   {ATTACHED_PARENT_SQL} AS side_parent
             FROM workspaces w
             JOIN conversation_threads t ON t.workspace_id = w.workspace_id
             WHERE t.conversation_thread_id = %s
@@ -1698,6 +1704,8 @@ async def lock_run_workspace(conn, thread_id: str) -> None:
             return
         if workspace["status"] == "deleted":
             raise ValueError("Cannot start work in a deleted workspace")
+        if workspace["group_chat"]:
+            raise turn_refusal()
         if parent := workspace["side_parent"]:
             await lock_side_chat_parent(cur, thread_id, parent)
     # Its own statement: one that waited on a move's claim for the row lock

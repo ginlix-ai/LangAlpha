@@ -97,6 +97,7 @@ async def create_thread(
     shared_with_workspace: bool = False,
     llm_model: Optional[str] = None,
     bot: BotConversation | HandedOff | None = None,
+    group_chat: bool = False,
     conn=None,
 ) -> Dict[str, Any]:
     """
@@ -127,6 +128,8 @@ async def create_thread(
     ``HandedOff``, the thread an agent sent this one its first message from,
     marks it as work that thread's bot handed off, decided in the insert:
     only where that thread, its bot and this workspace are all the sender's.
+    `group_chat`, with `created_by`, makes a shared workspace's group chat,
+    shared with it from the start (``ck_threads_group_chat``).
 
     A concurrent create that loses the `(platform, external_id)` dedup index
     raises ``errors.ExternalIdConflictError`` (routes map it to a 409 / an in-stream
@@ -180,9 +183,12 @@ async def create_thread(
         # Only in a shared workspace: who started the thread.
         columns.append("created_by")
         params.append(created_by)
-        if shared_with_workspace:
+        if shared_with_workspace or group_chat:
             columns.extend(("workspace_shared_at", "workspace_shared_by"))
             params.extend((datetime.now(timezone.utc), created_by))
+        if group_chat:
+            columns.append("group_chat")
+            params.append(True)
     if isinstance(bot, BotConversation):
         columns.extend(("bot_id", "bot_role"))
         params.extend((bot.bot_id, _sql.BOT_CONVERSATION))
@@ -483,7 +489,8 @@ async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
 
 async def delete_unused_thread(conversation_thread_id: str, *, request_key: str) -> bool:
     """Delete a thread no turn ever started in: the one a refused send made
-    before admission. Whether it was deleted.
+    before admission. Whether it was deleted. A group chat never has a turn,
+    so it is never one, posts or none.
 
     The row lock comes first and the checks after it, in statements of their
     own: a START that wrote its turn rows has committed by then, and one
@@ -513,9 +520,10 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
                 ):
                     return False
                 await cur.execute(
-                    """
+                    f"""
                     DELETE FROM conversation_threads t
                      WHERE t.conversation_thread_id = %s
+                       AND NOT {_sql.group_chat("t")}
                        AND NOT EXISTS (
                            SELECT 1 FROM conversation_queries q
                             WHERE q.conversation_thread_id = t.conversation_thread_id

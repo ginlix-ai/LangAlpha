@@ -13,7 +13,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { refreshArtifactThreads } from '@/lib/artifactCache';
 import { registerAuthReset } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
-import { isArchivedThreadsKey, mapThreadCacheEntry, patchThreadRows } from '@/lib/threadRowActions';
+import { isArchivedThreadsKey, isGroupChatsKey, mapThreadCacheEntry, patchThreadRows } from '@/lib/threadRowActions';
 import type { SearchThreadHit } from '@/api/search';
 import { pruneThread } from '@/lib/threadLifecycle/store';
 import type { Thread } from '@/types/api';
@@ -32,8 +32,9 @@ export function insertOptimisticThread(queryClient: QueryClient, thread: Thread)
       // Page 0 only — an infinite list's later pages are older slices.
       headOnly: true,
       // A just-created thread is never archived, so the gallery's archived
-      // view (same prefix) must not receive it.
-      skipKey: isArchivedThreadsKey,
+      // view (same prefix) must not receive it. A group chat goes only to the
+      // group chat lists, and any other thread only to the others.
+      skipKey: (key) => isArchivedThreadsKey(key) || isGroupChatsKey(key) !== !!thread.group_chat,
     },
   );
 }

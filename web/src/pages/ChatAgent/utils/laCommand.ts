@@ -15,12 +15,14 @@ export type LaStepKind =
   | 'listWorkspaces' | 'createWorkspace' | 'archiveComputer' | 'deleteWorkspace'
   | 'listThreads' | 'showThread' | 'readThread' | 'startThread' | 'sendToThread'
   | 'followThread' | 'retryThread' | 'cancelThread' | 'archiveThread' | 'deleteThread'
-  | 'listComputers' | 'listModels' | 'listAutomations';
+  | 'listComputers' | 'listModels' | 'listAutomations'
+  | 'listGroupChats' | 'readGroupChat' | 'getGroupChatFiles';
 
 /** What the step acted on, as far as the command itself says. */
 export type LaTarget =
   | { type: 'workspace'; ref: WorkspaceRef }
-  | { type: 'thread'; id: string };
+  | { type: 'thread'; id: string }
+  | { type: 'groupChat'; handle: string };
 
 export interface LaStep {
   kind: LaStepKind;
@@ -32,7 +34,7 @@ export interface LaStep {
 export interface LaStepLabel {
   kind: LaStepKind;
   /** Which operand or flag names the step's object. */
-  target?: { type: 'workspace' | 'thread' | 'workspaceName'; from: string };
+  target?: { type: 'workspace' | 'thread' | 'workspaceName' | 'groupChat'; from: string };
 }
 
 /** The commands an agent runs to manage its workspaces and threads, by their
@@ -56,6 +58,9 @@ export const LA_STEP_LABELS: Readonly<Record<string, LaStepLabel>> = {
   'computers list': { kind: 'listComputers' },
   'models list': { kind: 'listModels' },
   'automations list': { kind: 'listAutomations' },
+  'groups list': { kind: 'listGroupChats' },
+  'groups read': { kind: 'readGroupChat', target: { type: 'groupChat', from: 'chat' } },
+  'groups get': { kind: 'getGroupChatFiles', target: { type: 'groupChat', from: 'message' } },
 };
 
 /** The binary by name, or by a plain path to it. */
@@ -159,6 +164,11 @@ function targetOf(label: LaStepLabel, operands: Map<string, string>, values: Par
   const raw = operands.get(label.target.from) ?? values.get(label.target.from);
   if (typeof raw !== 'string' || raw === '') return null;
   if (label.target.type === 'thread') return { type: 'thread', id: raw };
+  if (label.target.type === 'groupChat') {
+    // A message is `<handle>#<n>`.
+    const handle = raw.trim().replace(/^group:/i, '').replace(/#\d+$/, '').trim();
+    return handle ? { type: 'groupChat', handle } : null;
+  }
   // A new workspace's name is only ever a name, whatever it looks like.
   if (label.target.type === 'workspaceName') return { type: 'workspace', ref: { name: raw } };
   return { type: 'workspace', ref: workspaceRef(raw) };
@@ -295,5 +305,6 @@ export function laLookupId(step: LaStep | null): LaLookup | null {
   const target = step?.target;
   if (!target) return null;
   if (target.type === 'thread') return { type: 'thread', id: target.id };
+  if (target.type === 'groupChat') return null;
   return 'id' in target.ref ? { type: 'workspace', id: target.ref.id } : null;
 }

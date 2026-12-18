@@ -552,7 +552,7 @@ async def test_making_private_takes_its_link_and_knowledge_base_entry_down_for_g
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
     monkeypatch.setattr(
-        thread_visibility, "thread_access",
+        thread_visibility, "turn_access",
         AsyncMock(return_value=SimpleNamespace(
             is_shared=True, org_id="org", shared=SimpleNamespace(workspace_id=s["ws"]),
         )),
@@ -651,7 +651,7 @@ async def _source_change(change: str, s: dict[str, str], monkeypatch) -> None:
 
     if change == "private":
         monkeypatch.setattr(
-            thread_visibility, "thread_access",
+            thread_visibility, "turn_access",
             AsyncMock(return_value=SimpleNamespace(
                 is_shared=True, org_id="org", shared=SimpleNamespace(workspace_id=s["ws"]),
             )),

@@ -28,12 +28,13 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
-from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
 from src.server.database.shared_workspaces import is_holder
@@ -582,6 +583,9 @@ async def _handle_send_message(
         if owner_id is not None and owner_id != user_id:
             # A shared workspace's member sends into any of its threads.
             await thread_access(thread_id, user_id, meta=thread_meta)
+        # No turn of any kind (a message, a steer, an edit, an answer, a
+        # retry) runs in a group chat: refused before the send touches it.
+        refuse_group_chat_turn(thread_meta)
 
         if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
             raise HTTPException(status_code=404, detail="Side chat no longer available.")
@@ -1540,7 +1544,7 @@ async def send_steer_now(
     """Send a queued message now: a command the agent waits on moves to the
     background, however busy it is, and nothing is stopped. ``sent_now`` is
     false once the message was read or settled, which leaves nothing to do."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
@@ -1558,7 +1562,7 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -1567,7 +1571,7 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)
@@ -1649,7 +1653,7 @@ async def retry_thread(
     scope = RunScope(user_id=auth.user_id, burst_slot_id=auth.burst_slot_id)
 
     try:
-        access = await thread_access(thread_id, auth.user_id)
+        access = await turn_access(thread_id, auth.user_id)
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()

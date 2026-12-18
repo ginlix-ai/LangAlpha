@@ -52,7 +52,7 @@ def escape_body(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;")
 
 
-def _name(text: str | None) -> str:
+def quote_name(text: str | None) -> str:
     """A name the frame quotes (a workspace's, an automation's, a file's),
     which an agent can set: on one line, capped, and escaped as the body is,
     so it can neither close the frame nor end its quotes."""
@@ -63,12 +63,12 @@ def _name(text: str | None) -> str:
 def sender_words(report: AgentMessageReport) -> str:
     """Who sent the message, as the reader is told."""
     where = (
-        f'the "{_name(report.workspace_name)}" workspace'
+        f'the "{quote_name(report.workspace_name)}" workspace'
         if report.workspace_name
         else "the user's Home"
     )
     if report.sender_kind == "automation":
-        return f'the automation "{_name(report.sender_name)}" in {where}'
+        return f'the automation "{quote_name(report.sender_name)}" in {where}'
     if report.sender_kind == "home":
         return "the user's Home"
     return where
@@ -100,9 +100,9 @@ def stop_reason_words(report: AutomationStoppedReport) -> str:
 def automation_stopped_text(report: AutomationStoppedReport) -> str:
     return (
         "<system>\n"
-        f'The automation "{_name(report.name)}", saved from this conversation, has stopped '
+        f'The automation "{quote_name(report.name)}", saved from this conversation, has stopped '
         f"running: {stop_reason_words(report)}. Its file is "
-        f"`{_AUTOMATIONS_DIR}/{_name(report.file_name)}`.\n"
+        f"`{_AUTOMATIONS_DIR}/{quote_name(report.file_name)}`.\n"
         "</system>"
     )
 
@@ -130,7 +130,7 @@ class OwedNotice:
         return automation_stopped_text(self.report)
 
 
-async def _receiver(job: Mapping[str, Any]) -> dict | NotOwed:
+async def receiving_thread(job: Mapping[str, Any]) -> dict | NotOwed:
     """The receiving thread, while it can take a turn."""
     from src.server.database.shared_workspaces import is_holder
 
@@ -162,7 +162,7 @@ async def agent_message_verdict(job: Mapping[str, Any]) -> OwedNotice | NotOwed:
         )
     except (KeyError, ValueError):
         return NotOwed("its job is malformed", wake=False)
-    thread = await _receiver(job)
+    thread = await receiving_thread(job)
     if isinstance(thread, NotOwed):
         return thread
     return OwedNotice(
@@ -188,7 +188,7 @@ async def automation_stopped_verdict(job: Mapping[str, Any]) -> OwedNotice | Not
         )
     except (KeyError, ValueError):
         return NotOwed("its job is malformed", wake=False)
-    thread = await _receiver(job)
+    thread = await receiving_thread(job)
     if isinstance(thread, NotOwed):
         return thread
     if not await automation_still_stopped(report.automation_id):
