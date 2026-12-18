@@ -4501,7 +4501,8 @@ async def test_tunnel_inventory_route(client, computer, mode):
     if mode == "tampered":
         answer["report"] += " "
     manager = AsyncMock()
-    manager.ssh_system_dependencies.return_value = json.dumps(inventory).encode()
+    via_ssh = {**inventory, "helper_version": "ssh-only"}
+    manager.ssh_system_dependencies.return_value = json.dumps(via_ssh).encode()
     with (
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
         patch("src.server.app.computers._computer_manager", return_value=manager),
@@ -4525,13 +4526,14 @@ async def test_tunnel_inventory_route(client, computer, mode):
         request.assert_not_awaited()
     else:
         request.assert_awaited_once_with("test-tunnel", COMPUTER_ID, USER)
-        if mode in {"failed", "expired", "wrong-pin", "replay", "tampered"}:
-            assert response.status_code == (504 if mode == "expired" else 502)
+        if mode == "expired":
+            assert response.status_code == 504
         else:
             assert response.status_code == 200
-            assert response.json() == inventory
+            assert response.json() == (inventory if mode == "control" else via_ssh)
     if mode == "old":
         result.assert_not_awaited()
-        manager.ssh_system_dependencies.assert_awaited_once()
-    else:
+    if mode in {"control", "expired", "forbidden"}:
         manager.ssh_system_dependencies.assert_not_awaited()
+    else:
+        manager.ssh_system_dependencies.assert_awaited_once_with(row)

@@ -23,10 +23,6 @@ class BindingChanged(RuntimeError):
     """The computer no longer belongs to this owner on this tunnel."""
 
 
-class ControlWithdrawn(RuntimeError):
-    """The forward is live but no longer advertises inventory."""
-
-
 # Computers sharing a tunnel can have different owners after a transfer.
 _RUNNING = """
     c.provider_config->>'tunnel' = t.tunnel_id::text
@@ -114,12 +110,12 @@ async def complete(
 async def result(
     tunnel: str, computer: str, owner: str, generation: int, *, host_key: str | None = None
 ) -> dict | None:
-    """None while waiting, an empty dict for a failed probe. Expiry is a timeout."""
+    """None while waiting, an empty dict to retry over authenticated SSH."""
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""SELECT CASE WHEN inventory_completed >= %s THEN inventory_report END AS report,
                        ({_PENDING}) AS pending,
-                       ({_CONNECTED} AND NOT {_CAPABLE}) AS ssh_only
+                       {_CONNECTED} AS connected, {_CAPABLE} AS capable
                 FROM ssh_tunnels t WHERE tunnel_id = %s::uuid
                   AND EXISTS (SELECT 1 FROM computers c WHERE {_READER}
                               AND c.provider_config->>'host_key' IS NOT DISTINCT FROM %s::text)""",
@@ -129,8 +125,10 @@ async def result(
         if not row:
             raise BindingChanged
         if row["report"] is None:
-            if row["ssh_only"]:
-                raise ControlWithdrawn
+            # The forward can outlive control. Its withdrawal write may
+            # still be queued when the database deadline passes.
+            if row["connected"] and (not row["capable"] or not row["pending"]):
+                return {}
             if not row["pending"]:
                 raise TimeoutError
         return row["report"]

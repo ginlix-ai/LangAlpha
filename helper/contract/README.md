@@ -88,17 +88,20 @@ share one in-flight probe per tunnel. The gateway rechecks pending work on
 reconnect. It matches the reply to the challenge and checks the selected
 login under the tunnel row lock before committing. A later login change
 does not revoke an accepted snapshot. Each reader verifies the signature
-against its own computer's pinned host key. A bad signature fails the
-check. A probe has 12 seconds to answer.
+against its own computer's pinned host key. A probe has 12 seconds to answer.
 A new delivery supersedes an expired probe. Each new check after completion
 starts a fresh probe. The tunnel retains the last completed result while
 the next probe runs, so a delayed reader can get that result or a newer one.
 Each reader must still own a running Linux helper computer on that tunnel.
-A change of owner, tunnel or host key invalidates that reader alone. Without the
-advertised capability the backend uses the existing SSH subsystem. If the
-control channel closes while forwarding stays up, the gateway withdraws
-the capability. Waiting and subsequent checks then use SSH. A failed probe
-returns an error so the user can check the connection and retry.
+A change of owner, tunnel or host key invalidates that reader alone.
+
+Without the advertised capability the backend uses the existing SSH
+subsystem. If the control channel closes while forwarding stays up, the
+gateway withdraws the capability. Waiting checks switch to SSH as soon as
+they see the withdrawal or the probe expires on a connected tunnel.
+A reader that receives a failed probe or cannot verify the shared reply
+discards it and tries the subsystem over its own host-key-pinned SSH
+connection. Readers with a valid signature need no extra request.
 
 An authenticated SSH session can request the `langalpha-inventory-v1`
 subsystem without arguments. Success returns one UTF-8 JSON document on

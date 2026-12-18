@@ -51,14 +51,14 @@ async def _probe(
                 )
                 if report is not None:
                     if not report:
-                        raise HTTPException(
-                            status_code=502,
-                            detail="Inventory unavailable. Check again.",
-                        )
-                    return _verified_report(report, host_key)
+                        return None
+                    try:
+                        return _verified_report(report, host_key)
+                    except ValueError:
+                        # A shared reply cannot speak for a different pin.
+                        # Ask this reader's authenticated SSH endpoint directly.
+                        return None
                 delay = min(1, delay * 2)
-    except helper_inventory.ControlWithdrawn:
-        return None
     except TimeoutError:
         raise HTTPException(
             status_code=504, detail="Check the computer connection and retry."

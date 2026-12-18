@@ -343,8 +343,7 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     assert await jobs.result(tunnel, b, USER, retry) is None
     await expire()
     await complete(str(retry), {"late": True})
-    with pytest.raises(TimeoutError):
-        await jobs.result(tunnel, b, USER, retry)
+    assert await jobs.result(tunnel, b, USER, retry) == {}
     assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
     last = await jobs.request(tunnel, b, USER)
     assert last > retry
@@ -423,14 +422,21 @@ async def test_inventory_handoff_during_blocked_completion(
     assert await jobs.result(tunnel, cid, USER, generation) == {"from": "current"}
 
 
-async def test_inventory_falls_back_when_control_withdraws(tunnel, inventory_computer, kicks):
+@pytest.mark.parametrize(
+    "withdrawal", ["recorded", "stalled", "disconnected", "rebound"]
+)
+async def test_inventory_falls_back_when_control_withdraws(
+    tunnel, inventory_computer, kicks, test_db_pool, withdrawal
+):
     import asyncio
     from pathlib import Path
     from unittest.mock import AsyncMock
 
+    from fastapi import HTTPException
+
     from src.server.services.system_dependencies import system_dependencies
 
-    cid = await inventory_computer("Control lost", host_key="test-pin")
+    cid = await inventory_computer(f"Control lost {withdrawal}", host_key="test-pin")
     computer = {
         "computer_id": cid,
         "kind": "ssh",
@@ -443,7 +449,28 @@ async def test_inventory_falls_back_when_control_withdraws(tunnel, inventory_com
     await health_db.record_control(tunnel, [{**hello, "inventory_v1": True}])
     check = asyncio.create_task(system_dependencies(computer, USER, manager))
     assert await kicks() == [{"tunnel_id": tunnel, "send": "inventory_v1"}]
-    await health_db.record_control(tunnel, [hello], continues=True)
+    if withdrawal == "recorded":
+        await health_db.record_control(tunnel, [hello], continues=True)
+    else:
+        # The gateway hasn't published withdrawal by the probe deadline.
+        if withdrawal == "disconnected":
+            await db.mark_disconnected(tunnel)
+        async with test_db_pool.connection() as conn:
+            if withdrawal == "rebound":
+                await conn.execute(
+                    "UPDATE computers SET provider_config = '{}' WHERE computer_id = %s",
+                    (cid,),
+                )
+            await conn.execute(
+                "UPDATE ssh_tunnels SET inventory_expires = NOW() WHERE tunnel_id = %s",
+                (tunnel,),
+            )
+    if withdrawal in {"disconnected", "rebound"}:
+        with pytest.raises(HTTPException) as error:
+            await asyncio.wait_for(check, timeout=3)
+        assert error.value.status_code == (409 if withdrawal == "rebound" else 504)
+        manager.ssh_system_dependencies.assert_not_awaited()
+        return
     result = await asyncio.wait_for(check, timeout=3)
     assert result.model_dump() == json.loads(inventory)
     manager.ssh_system_dependencies.assert_awaited_once_with(computer)
@@ -457,7 +484,6 @@ async def test_shared_inventory_verifies_each_computers_pin(
     from unittest.mock import AsyncMock
 
     import asyncssh
-    from fastapi import HTTPException
 
     from src.server.database import helper_inventory as jobs
     from src.server.services.system_dependencies import system_dependencies
@@ -470,6 +496,8 @@ async def test_shared_inventory_verifies_each_computers_pin(
     other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode()
     await health_db.record_control(tunnel, [{**HELLO, "os": "linux", "inventory_v1": True}])
     manager = AsyncMock()
+    alternate = {**json.loads(answer["report"]), "helper_version": "other-host"}
+    manager.ssh_system_dependencies.return_value = json.dumps(alternate).encode()
 
     async def check(name, key):
         cid = await inventory_computer(name, host_key=key)
@@ -493,10 +521,11 @@ async def test_shared_inventory_verifies_each_computers_pin(
                 await asyncio.sleep(0.01)
         await jobs.complete(tunnel, str(row["inventory_generation"]), answer, is_current=lambda: True)
 
-    accepted, refused, sent = await asyncio.gather(
-        check("Pinned", pin), check("Other host", other), respond(), return_exceptions=True
+    accepted, fallback, _ = await asyncio.gather(
+        check("Pinned", pin), check("Other host", other), respond()
     )
-    assert sent is None
     assert accepted.model_dump() == json.loads(answer["report"])
-    assert isinstance(refused, HTTPException) and refused.status_code == 502
-    manager.ssh_system_dependencies.assert_not_awaited()
+    assert fallback.model_dump() == alternate
+    manager.ssh_system_dependencies.assert_awaited_once()
+    retried = manager.ssh_system_dependencies.await_args.args[0]
+    assert retried["provider_config"]["host_key"] == other
