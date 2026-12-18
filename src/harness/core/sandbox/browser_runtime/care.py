@@ -422,13 +422,16 @@ class Look:
             and os.path.realpath(p.argv[2]) == package
         ]
 
-    def retire_legacy_bridge(self) -> None:
+    def legacy_bridges(self) -> list[Process]:
+        return [p for p in self.services() if p.argv[3:] in (["serve"], ["serve", ""])]
+
+    def retire_legacy_bridge(self) -> bool:
         """Before a new screen can start, replace a bridge that reads only
         the first cookie and cannot reap per-server Xvfb processes. Leave
         the engine, viewer hold and launch in place across the reconnect."""
-        old = [p for p in self.services() if p.argv[3:] in (["serve"], ["serve", ""])]
+        old = self.legacy_bridges()
         if not old:
-            return
+            return False
         for p in old:
             with suppress(ProcessLookupError):
                 os.kill(p.pid, signal.SIGTERM)
@@ -437,6 +440,7 @@ class Look:
             if time.monotonic() >= deadline:
                 raise OSError("old browser bridge is still running")
             time.sleep(0.05)
+        return True
 
     def busy(self) -> bool:
         """Whether a browser command other than the caller's runs, ours or the

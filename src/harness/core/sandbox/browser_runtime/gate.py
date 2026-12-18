@@ -81,8 +81,15 @@ def check(
         quiet_s = care.quiet_for()
         care.note_use()
         seen = admission.look()
-        if sys.platform.startswith("linux"):
-            seen.retire_legacy_bridge()
+        if sys.platform.startswith("linux") and seen.legacy_bridges():
+            with hold.moving():
+                # Let a viewer finish their drag on the existing bridge.
+                if not (hold.held() and seen.live()):
+                    try:
+                        relay.replace_legacy()
+                    except OSError as exc:
+                        # Falling back to an ungated launch would bypass the hold.
+                        raise Refused("browser: bridge upgrade incomplete, retry the command") from exc
         record = _pin_running_engine(seen, launch.current())
         seen, moved = _move_browser(seen, record, use, quiet_s)
         # The browser the move closed starts on the new launch with this

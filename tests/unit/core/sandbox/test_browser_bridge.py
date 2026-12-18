@@ -1736,6 +1736,41 @@ def test_an_open_with_memory_short_tries_nothing_and_says_so(state, monkeypatch)
     assert spawned == []
 
 
+def test_a_legacy_bridge_stays_until_the_viewer_lets_go(state, monkeypatch):
+    replacements = []
+    monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="linux", stderr=sys.stderr))
+    monkeypatch.setattr(care.Look, "legacy_bridges", lambda self: [object()])
+    monkeypatch.setattr(care.Look, "live", lambda self: True)
+    monkeypatch.setattr(relay, "replace_legacy", lambda: replacements.append(True))
+    assert hold.control("a", "take")
+    _check("look")
+    assert replacements == []
+    assert hold.control("a", "release") is False
+    _check("look")
+    assert replacements == [True]
+
+
+def test_a_failed_handoff_cannot_admit_an_ungated_command(state, monkeypatch):
+    def unavailable():
+        raise OSError("unable to spawn")
+
+    monkeypatch.setattr(gate, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(care.Look, "legacy_bridges", lambda self: [object()])
+    monkeypatch.setattr(relay, "replace_legacy", unavailable)
+    with pytest.raises(gate.Refused, match="retry"):
+        _check("act")
+
+
+def test_the_detached_successor_releases_stale_buttons_before_serving(state, monkeypatch):
+    events = []
+    launch.write(Launch("", "standard", screen=True, display=":7"))
+    monkeypatch.setattr(care.Look, "retire_legacy_bridge", lambda self: events.append("retire") or True)
+    monkeypatch.setattr(machine, "_release_on_screen", lambda display, buttons: events.append((display, buttons)))
+    monkeypatch.setattr(relay, "serve", lambda replacing: events.append(("serve", replacing)) or 0)
+    assert machine.main(["serve", "--per-screen-auth", "--replace-legacy"]) == 0
+    assert events == ["retire", (":7", tuple(machine.xinput.BUTTONS)), ("serve", True)]
+
+
 def test_only_a_legacy_bridge_of_this_runtime_is_retired(monkeypatch):
     package = str(Path(care.__file__).resolve().parent)
 
@@ -1963,10 +1998,13 @@ def test_only_the_token_the_bridge_recorded_is_served_video(state):
     assert TOKEN not in (state / relay._VIDEO_FILE).read_text()
 
 
-def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
+@pytest.mark.parametrize("replacing", [False, True])
+def test_a_bridge_records_its_video_before_its_token(state, monkeypatch, replacing):
     """A status that reads the token must find the video record beside it, or
     it would say no video for a bridge that serves it."""
-    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+    # A predecessor can still own the port for the first bind.
+    listeners = iter([None, object()] if replacing else [object()])
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: next(listeners))
     written: list[str] = []
     real_write = relay.write_state
 
@@ -1984,7 +2022,7 @@ def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
     monkeypatch.setattr(relay.tabs, "start", listening)
     monkeypatch.setattr(video, "encoder_installed", lambda: True)
     with pytest.raises(_Listening):
-        relay.serve()
+        relay.serve(replacing=replacing)
     assert written == [relay._VIDEO_FILE, protocol.TOKEN_FILE]
     assert relay.serves_video((state / protocol.TOKEN_FILE).read_text())
 
@@ -2101,6 +2139,9 @@ def test_a_hand_back_lets_go_of_the_screen_s_button_before_the_hold_ends(engine_
         def button(self, name: str, down: bool) -> None:
             pressed.append((self.at, name, down, hold.holds("a")))
             assert engine_runs == []
+
+        def sync(self) -> None:
+            assert pressed and hold.holds("a")
 
         def close(self) -> None:
             pass

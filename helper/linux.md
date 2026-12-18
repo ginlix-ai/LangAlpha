@@ -187,8 +187,12 @@ tarball and any needed dependencies locally, or use a trusted package index.
 Before restoring a runtime that uses one shared X11 cookie, pause browser
 commands on each affected computer and close the browser from the Browser
 tab. Keep the newer runtime in place while its bridge exits (usually about
-a minute). Check that `_internal/.browser/screen` and the `xauth*` files
-beside it are gone. The older runtime cannot clean up the newer displays.
+a minute). The older runtime cannot clean up the newer displays.
+
+In **Settings → Computers**, select each computer and open **System details**.
+Use the **Folder** shown there as that computer’s root. From that directory,
+confirm that `_internal/.browser` exists and that `screen` and `xauth*` are
+gone from it. Checking from the SSH login’s home can miss the files.
 
 If the files remain, reopen and close the browser with the newer runtime
 and check again. Keep the screen record until cleanup succeeds. Rolling

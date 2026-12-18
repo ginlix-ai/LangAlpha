@@ -24,6 +24,7 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import time
 from dataclasses import dataclass
 
 from . import care, daemon, host, install, pacing, proxy_wire, screen, tabs, video
@@ -61,6 +62,28 @@ _STREAM_SETTINGS = frozenset({b"pacing", b"maxFps"})
 def ensure(wait_s: float = 0.0) -> bool:
     """Whether the bridge is up, starting it when it is not."""
     return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s, "--per-screen-auth")
+
+
+def replace_legacy() -> None:
+    """The successor retires its predecessor so a gate that dies mid-swap
+    cannot strand the screens without a bridge to clean them up."""
+    path = state_file(TOKEN_FILE)
+
+    def token() -> str:
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return ""
+
+    previous = token()
+    daemon.detach("serve", "--per-screen-auth", "--replace-legacy", log=_LOG)
+    # The winner publishes its token only after binding the bridge port.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if (current := token()) and current != previous:
+            return
+        time.sleep(0.05)
+    raise OSError("replacement browser bridge did not start")
 
 
 def serves_video(token: str) -> bool:
@@ -147,9 +170,15 @@ def read_upgrade(head: bytes, token: str) -> tuple[Upgrade | None, bytes]:
     return Upgrade(video, query, parts[2], kept, key), b""
 
 
-def serve() -> int:
+def serve(*, replacing: bool = False) -> int:
     h = host.current()
+    deadline = time.monotonic() + 1 if replacing else 0
     listener = daemon.bind(h.bridge_address, h.bridge_port, 64)
+    # The old bridge can disappear from /proc before its last thread
+    # releases the port. Ordinary racing starts still give way at once.
+    while listener is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+        listener = daemon.bind(h.bridge_address, h.bridge_port, 64)
     if listener is None:
         # One is already up, whose token this must not overwrite.
         return 0
