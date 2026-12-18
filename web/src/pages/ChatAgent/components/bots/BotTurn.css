@@ -34,6 +34,9 @@ button.bot-live-head {
 }
 .bot-live-meta {
   flex: none;
+  /* At the head's end once the bubble is wider than its words (open, or
+     on its way there or back); shut, the bubble hugs them and this is 0. */
+  margin-left: auto;
   font-family: 'JetBrains Mono', 'Menlo', monospace;
   font-size: 0.65625rem;
   font-variant-numeric: tabular-nums;
@@ -74,4 +77,183 @@ button.bot-live-head {
   font-size: 0.75rem;
   line-height: 1rem;
   color: var(--color-text-tertiary);
+}
+
+/* The live bubble's step with no plan: the cell takes the width of the
+   longest phrase it can say (its unseen sizers), so the outline and the clock
+   hold still while the words change. The step itself sits over the cell and
+   is cut where a long site would overrun it; at a narrow width the cell gives
+   way first, the clock last. */
+.bot-live-label {
+  position: relative;
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.bot-live-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: nowrap;
+}
+.bot-live-step {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+}
+
+/* Open, the bubble takes the width of the bot's bubbles and lists the turn's
+   steps (BotLiveWork): a row each, newest last, the clock and chevron pushed
+   to the head's end. */
+.bot-live-open {
+  width: min(100%, var(--bot-cap));
+}
+.bot-live-chevron {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  color: var(--color-text-quaternary);
+  transition: transform var(--motion-enter) var(--ease-out);
+}
+.bot-live-chevron[data-open] {
+  transform: rotate(180deg);
+}
+.bot-live-head:not(:has(.bot-live-meta)) .bot-live-chevron {
+  margin-left: auto;
+}
+
+.bot-work-now,
+.bot-work-earlier,
+.bot-work-none {
+  display: block;
+  font: inherit;
+  font-size: 0.71875rem;
+  line-height: 1.375rem;
+  color: var(--color-text-quaternary);
+}
+.bot-work-now {
+  margin-top: 0.375rem;
+  border-top: 1px solid var(--color-border-muted);
+  padding-top: 0.25rem;
+}
+.bot-work-earlier {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.bot-work-earlier:hover {
+  color: var(--color-text-tertiary);
+}
+.bot-work-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-work-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.5rem;
+  padding: 0;
+  font: inherit;
+  color: var(--color-text-tertiary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.bot-work-head:disabled {
+  cursor: default;
+}
+.bot-work-head:not(:disabled):hover {
+  color: var(--color-text-secondary);
+}
+.bot-work-chevron {
+  flex: none;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  color: var(--color-text-quaternary);
+  transition: transform var(--motion-quick) var(--ease-out);
+}
+.bot-work-chevron[data-open] {
+  transform: rotate(90deg);
+}
+.bot-work-subject {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-text-quaternary);
+}
+.bot-work-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0.5rem;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 0.65625rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-quaternary);
+}
+/* A call that ended in an error says so in the loss ink. */
+.bot-work-row[data-failed] .bot-work-verb,
+.bot-work-row[data-failed] .bot-work-meta {
+  color: var(--color-loss);
+}
+
+/* A row's details: about six lines, scrolling inside, then the way to the
+   side panel for the whole of it. */
+.bot-work-detail {
+  margin: 0 0 0.375rem 1.0625rem;
+  padding-left: 0.625rem;
+  border-left: 1px solid var(--color-border-muted);
+}
+.bot-work-scroll {
+  max-height: 8.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--color-text-secondary);
+  font-size: 0.71875rem;
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+.bot-work-thought {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--color-text-tertiary);
+}
+.bot-work-q {
+  color: var(--color-text-tertiary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-work-hits {
+  margin: 0.125rem 0 0;
+  padding-left: 1.125rem;
+}
+.bot-work-domain {
+  margin-left: 0.375rem;
+  color: var(--color-text-quaternary);
+}
+.bot-work-out {
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 0.65625rem;
+  white-space: pre-wrap;
+}
+.bot-work-more {
+  display: flex;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  font-size: 0.71875rem;
+  color: var(--color-text-quaternary);
+}
+.bot-work-foot {
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--color-border-muted);
+  font-size: 0.71875rem;
 }

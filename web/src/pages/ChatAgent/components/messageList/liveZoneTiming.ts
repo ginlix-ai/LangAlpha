@@ -35,3 +35,35 @@ export const SUBAGENT_STEP_LINGER_MS = 1800;
  *  ("Thinking"): a burst of calls with quick turns between reads as steps,
  *  and only a turn that lasts is named. */
 export const SUBAGENT_BETWEEN_GRACE_MS = 1000;
+
+/** A bot chat's live bubble steadies its step as a subagent row does, but
+ *  calmer: it is often the only thing moving on the page, so a step changing
+ *  every second reads as busy. A call must run 250ms to be named, a named
+ *  step stays at least 1.5s, a thought between calls waits 1s, and a step
+ *  with nothing after it stays 1.8s before the bubble says "Working". */
+export const BOT_LIVE_STEP_HOLD_MS = 250;
+export const BOT_LIVE_STEP_DWELL_MS = 1500;
+export const BOT_LIVE_BETWEEN_GRACE_MS = 1000;
+export const BOT_LIVE_STEP_LINGER_MS = 1800;
+
+/** How long a bot's live bubble stays away after one of the bot's messages
+ *  finishes typing. A turn that has just sent its answer usually ends about a
+ *  second later; back sooner, the bubble flashed in and out between the
+ *  message and the turn's end. A turn that keeps working is named again once
+ *  this passes, while the reader is still on the message. */
+export const BOT_LIVE_RETURN_MS = 2000;
+
+/** A bot's message opens its room before its words show: the height unfolds
+ *  on the fold spring and the words start fading in this long after the
+ *  message mounts, so the first ones are not clipped by the opening box. */
+export const BOT_SAY_ROOM_MS = 180;
+/** How fast a bot's message fades in, word after word, once its room is open:
+ *  the base rate in characters a second, and the deadline by which everything
+ *  that arrived is shown. Faster than a reply's typing, since the bubble is
+ *  already its final size and nothing moves while the words appear. */
+export const BOT_SAY_CPS = 260;
+export const BOT_SAY_DRAIN_SECONDS = 1.2;
+/** Past this length, or with a table in it, a bot's message fades in whole
+ *  rather than word by word: a long reveal keeps the reader waiting on words
+ *  already sent, and a table's cells read best all at once. */
+export const BOT_SAY_WHOLE_CHARS = 1500;

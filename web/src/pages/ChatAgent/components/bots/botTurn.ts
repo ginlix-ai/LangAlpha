@@ -12,6 +12,10 @@ export interface BotTurnInfo {
   planSteps: number;
   /** The plan of the request the running turn works on, for its live bubble. */
   liveSteps?: readonly PlanStep[];
+  /** What the running turn is doing now, for its live bubble
+   *  (`liveActivityKey`); a plain value, so the info stays the same while it
+   *  does. */
+  liveActivity?: string;
   /** The turn has work to open under "See the work", and whether it is open. */
   hasWork: boolean;
   workOpen: boolean;

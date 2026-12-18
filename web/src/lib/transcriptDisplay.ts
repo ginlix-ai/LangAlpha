@@ -46,6 +46,8 @@ export function toolCallLayoutPatch(next: ToolCallLayout): Partial<UserPreferenc
  *  then a small line under the turn that opens its work. Read off the
  *  thread, not a preference. */
 export interface BotChatDisplay {
+  /** The bot's id, for what the chat remembers per bot in this browser. */
+  id?: string;
   /** The bot talks in the messages it sends (`send_message`), so one is
    *  drawn from its first word. */
   sendsMessages: boolean;
@@ -72,9 +74,10 @@ export function useTranscriptDisplay(): TranscriptDisplay {
   return useContext(TranscriptDisplayContext);
 }
 
-/** Whether this transcript is a bot's chat (`bot`), and one whose bot talks
- *  in the messages it sends (`conversation`). Both false for any other. */
-export function useBotChatMode(): { bot: boolean; conversation: boolean } {
+/** Whether this transcript is a bot's chat (`bot`), one whose bot talks in
+ *  the messages it sends (`conversation`), and which bot. False and null for
+ *  any other. */
+export function useBotChatMode(): { bot: boolean; conversation: boolean; botId: string | null } {
   const { bot } = useContext(TranscriptDisplayContext);
-  return { bot: !!bot, conversation: !!bot?.sendsMessages };
+  return { bot: !!bot, conversation: !!bot?.sendsMessages, botId: bot?.id ?? null };
 }

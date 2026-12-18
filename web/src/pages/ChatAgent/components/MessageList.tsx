@@ -21,6 +21,8 @@ import { BotTurnCache, foldsReport, planBotRows, planTurns, planUnder, type Turn
 import { isTurnModel } from '../utils/runModel';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { BotTimeDivider } from './bots/BotTimeDivider';
+import { liveActivityKey, turnSteps } from './bots/botSteps';
+import { BotLiveTurnContext, NO_LIVE_REPLIES } from './bots/BotLiveTurnContext';
 import { contextHead, holdsAnswerText, isBareAssistantMessage, projectMessageContent, visibleProjection } from './messageList/contentProjection';
 import { renderNotification } from './messageList/notices';
 import type { NotificationRenderBlock } from './messageList/buildRenderBlocks';
@@ -326,6 +328,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     [turned, newestTurn, isLoading, project],
   );
 
+
   // The running turn while the thread holds it ahead of any work: a
   // compaction before its first call, or a send waiting behind one. Its
   // message has not reached the model yet, so it draws as a steer not yet
@@ -339,6 +342,28 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
 
   const [typing] = React.useState(() => new ProseTyping());
   const { running, ranHere } = useTurnPresentation(live, turned, typing, rememberedRanHere);
+
+  // The replies of each turn a bot's live bubble stands under, which the
+  // bubble lists once opened (`BotLiveTurnContext`): every turn drawn running
+  // (one whose stream has ended stays so while its last words type out), and
+  // the newest while it waits on the reader, its work so far still listed.
+  const liveReplies = React.useMemo(() => {
+    if (!bot) return NO_LIVE_REPLIES;
+    const byTurn = new Map<number, Record<string, unknown>[]>();
+    for (const { message, turnIndex } of turned) {
+      if (message.role !== 'assistant' || !(running.has(turnIndex) || (waitingOnReader && turnIndex === newestTurn))) continue;
+      const replies = byTurn.get(turnIndex);
+      if (replies) replies.push(message as Record<string, unknown>);
+      else byTurn.set(turnIndex, [message as Record<string, unknown>]);
+    }
+    return byTurn;
+  }, [bot, turned, running, waitingOnReader, newestTurn]);
+  // What the running turn is doing, named on its bubble: a string, so the
+  // turn's foot draws again only when it changes, not on every streamed frame.
+  const currentActivity = React.useMemo(
+    () => (live.has(newestTurn) ? liveActivityKey(turnSteps(liveReplies.get(newestTurn) ?? [], rootDir)) : null),
+    [live, newestTurn, liveReplies, rootDir],
+  );
   const [collapseClock] = React.useState(() => new CollapseClock());
 
   // How each settled turn ended quietly. A subagent's transcript has no wake
@@ -485,8 +510,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   const waiting = bot && waitingOnReader;
   const turnPlan = React.useMemo(() => planTurns({
     bot, visible, spans, folds: turnFolds, expanded: expandedTurns, running, heads, plans,
-    unposted: voice.unposted, silentTurns: voice.silentTurns, newestTurn, currentSteps: liveSteps, waitingOnReader: waiting, onToggleWork: toggleTurn,
-  }, botTurns), [bot, visible, spans, turnFolds, expandedTurns, running, heads, plans, voice, newestTurn, liveSteps, waiting, toggleTurn, botTurns]);
+    unposted: voice.unposted, silentTurns: voice.silentTurns, newestTurn, currentSteps: liveSteps, currentActivity, waitingOnReader: waiting, onToggleWork: toggleTurn,
+  }, botTurns), [bot, visible, spans, turnFolds, expandedTurns, running, heads, plans, voice, newestTurn, liveSteps, currentActivity, waiting, toggleTurn, botTurns]);
 
   // A bubble its folded turn leaves empty, which the rows read past.
   const foldedAway = React.useCallback((at: number) => isFoldedAway({
@@ -743,7 +768,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   );
   return (
     <RunModelCatalog>
-      <HandoffPlacesContext value={places}>{list}</HandoffPlacesContext>
+      <HandoffPlacesContext value={places}>
+        <BotLiveTurnContext value={liveReplies}>{list}</BotLiveTurnContext>
+      </HandoffPlacesContext>
     </RunModelCatalog>
   );
 }

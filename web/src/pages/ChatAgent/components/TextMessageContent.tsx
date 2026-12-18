@@ -35,6 +35,9 @@ interface TextMessageContentProps {
   /** Set where these are the agent's own words: a handle in them may open
    *  its thread. The person's own words never set it. */
   linkHandles?: boolean;
+  /** False draws what has arrived as it arrives, still streaming but with no
+   *  typewriter: for words the caller reveals its own way. */
+  animate?: boolean;
 }
 
 // The pass an agent's settled words take when they hold a handle-shaped
@@ -49,7 +52,7 @@ const THREAD_HANDLES: RehypePlugins = [rehypeThreadHandles];
  * A failed turn's text renders here as text too: its failure is not part of
  * the content, and the bubble shows it once as a `TurnErrorCard`.
  */
-function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed, linkHandles }: TextMessageContentProps): React.ReactElement | null {
+function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed, linkHandles, animate = true }: TextMessageContentProps): React.ReactElement | null {
   const { streamingMode } = useTranscriptDisplay();
   // Paragraph mode holds the sentence being written, so the typewriter has
   // nothing left to animate: a paragraph lands whole or not at all.
@@ -66,7 +69,7 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed, link
   const visibleLen = Math.max(target.length, isStreaming ? Math.min(shownLen, text.length) : 0);
   if (visibleLen !== shownLen) setShownLen(visibleLen);
   const visible = text.slice(0, visibleLen);
-  const displayText = useAnimatedText(visible, { enabled: isStreaming && !gated });
+  const displayText = useAnimatedText(visible, { enabled: isStreaming && !gated && animate });
   // Measured against everything that has ARRIVED, not against what the gate
   // chose to release. What follows this block waits on this flag, so comparing
   // against the released prefix called a held-back paragraph "shown" and let an

@@ -159,8 +159,96 @@
   "live": {
     "working": "Working",
     "waiting": "Waiting for your OK",
-    "plan": "Plan",
-    "planToggle": "Plan, step {{current}} of {{total}}: {{step}}"
+    "planToggle": "Plan, step {{current}} of {{total}}: {{step}}",
+    "activity": {
+      "think": "Thinking",
+      "search": "Searching the web",
+      "fetch": "Reading a page",
+      "fetchSite": "Reading {{site}}",
+      "files": "Looking through files",
+      "read": "Reading a file",
+      "edit": "Updating a file",
+      "code": "Running code",
+      "compose": "Writing code",
+      "memory": "Checking memory",
+      "remember": "Saving to memory",
+      "skill": "Reading a skill",
+      "wait": "Waiting for results",
+      "message": "Writing a message",
+      "generic": "Working"
+    },
+    "steps": {
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thoughtFor": "Thought for {{seconds}}s",
+      "results_one": "{{count}} result",
+      "results_other": "{{count}} results",
+      "seconds": "{{seconds}}s",
+      "earlier_one": "{{count}} earlier step",
+      "earlier_other": "{{count}} earlier steps",
+      "now": "Now",
+      "openInPanel": "Open in panel",
+      "more_one": "{{count}} more",
+      "more_other": "{{count}} more",
+      "toggle": "{{label}}, show steps",
+      "none": "Nothing yet",
+      "failed": "Failed",
+      "search": {
+        "running": "Searching the web",
+        "done": "Searched the web",
+        "failed": "Couldn't search the web"
+      },
+      "fetch": {
+        "running": "Reading",
+        "done": "Read",
+        "failed": "Couldn't read"
+      },
+      "files": {
+        "running": "Looking through files",
+        "done": "Looked through files",
+        "failed": "Couldn't look through files"
+      },
+      "read": {
+        "running": "Reading",
+        "done": "Read",
+        "failed": "Couldn't read"
+      },
+      "edit": {
+        "running": "Updating",
+        "done": "Updated",
+        "failed": "Couldn't update"
+      },
+      "code": {
+        "running": "Running code",
+        "done": "Ran code",
+        "failed": "Code failed"
+      },
+      "compose": {
+        "running": "Writing code",
+        "done": "Wrote code",
+        "failed": "Couldn't write code"
+      },
+      "memory": {
+        "running": "Checking memory",
+        "done": "Checked memory",
+        "failed": "Couldn't check memory"
+      },
+      "remember": {
+        "running": "Saving to memory",
+        "done": "Saved to memory",
+        "failed": "Couldn't save to memory"
+      },
+      "skill": {
+        "running": "Reading a skill",
+        "done": "Read a skill",
+        "failed": "Couldn't read a skill"
+      },
+      "wait": {
+        "running": "Waiting for results",
+        "done": "Got results",
+        "failed": "Couldn't get results"
+      }
+    }
   },
   "turn": {
     "steps_one": "{{count}} step",

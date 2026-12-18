@@ -634,7 +634,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       turnDisplay: readTurnDisplay(preferences),
       streamingMode: readStreamingMode(preferences),
       toolCallLayout: readToolCallLayout(preferences),
-      bot: botChat ? { sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
+      bot: botChat ? { id: botChat.botId, sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
     }),
     [preferences, botChat],
   );

@@ -158,8 +158,96 @@
   "live": {
     "working": "处理中",
     "waiting": "等你确认",
-    "plan": "计划",
-    "planToggle": "计划，第 {{current}}/{{total}} 步：{{step}}"
+    "planToggle": "计划，第 {{current}}/{{total}} 步：{{step}}",
+    "activity": {
+      "think": "正在思考",
+      "search": "正在搜索",
+      "fetch": "正在读取网页",
+      "fetchSite": "正在读取 {{site}}",
+      "files": "正在查找文件",
+      "read": "正在读取文件",
+      "edit": "正在更新文件",
+      "code": "正在运行代码",
+      "compose": "正在编写代码",
+      "memory": "正在查看记忆",
+      "remember": "正在保存记忆",
+      "skill": "正在读取技能",
+      "wait": "正在等待结果",
+      "message": "正在写消息",
+      "generic": "处理中"
+    },
+    "steps": {
+      "thinking": "正在思考",
+      "thought": "已思考",
+      "thoughtFor": "思考了 {{seconds}} 秒",
+      "results_one": "{{count}} 条结果",
+      "results_other": "{{count}} 条结果",
+      "seconds": "{{seconds}} 秒",
+      "earlier_one": "前面 {{count}} 步",
+      "earlier_other": "前面 {{count}} 步",
+      "now": "当前",
+      "openInPanel": "在面板中打开",
+      "more_one": "还有 {{count}} 条",
+      "more_other": "还有 {{count}} 条",
+      "toggle": "{{label}}，查看步骤",
+      "none": "暂无步骤",
+      "failed": "失败",
+      "search": {
+        "running": "正在搜索",
+        "done": "已搜索",
+        "failed": "网页搜索失败"
+      },
+      "fetch": {
+        "running": "正在读取",
+        "done": "已读取",
+        "failed": "读取失败"
+      },
+      "files": {
+        "running": "正在查找文件",
+        "done": "已查找文件",
+        "failed": "查找文件失败"
+      },
+      "read": {
+        "running": "正在读取",
+        "done": "已读取",
+        "failed": "读取失败"
+      },
+      "edit": {
+        "running": "正在更新",
+        "done": "已更新",
+        "failed": "更新失败"
+      },
+      "code": {
+        "running": "正在运行代码",
+        "done": "已运行代码",
+        "failed": "代码运行失败"
+      },
+      "compose": {
+        "running": "正在编写代码",
+        "done": "已编写代码",
+        "failed": "编写代码失败"
+      },
+      "memory": {
+        "running": "正在查看记忆",
+        "done": "已查看记忆",
+        "failed": "查看记忆失败"
+      },
+      "remember": {
+        "running": "正在保存记忆",
+        "done": "已保存记忆",
+        "failed": "保存到记忆失败"
+      },
+      "skill": {
+        "running": "正在读取技能",
+        "done": "已读取技能",
+        "failed": "读取技能失败"
+      },
+      "wait": {
+        "running": "正在等待结果",
+        "done": "已获得结果",
+        "failed": "获取结果失败"
+      }
+    }
   },
   "turn": {
     "steps_one": "{{count}} 步",
