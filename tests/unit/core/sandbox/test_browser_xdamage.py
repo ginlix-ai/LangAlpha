@@ -120,7 +120,7 @@ def serve(monkeypatch):
         monkeypatch.setattr(xclient, "_dial", lambda display: server.client)
         return server
 
-    monkeypatch.setattr(xclient.screen, "cookie", lambda: b"\x01" * 16)
+    monkeypatch.setattr(xclient.screen, "cookie", lambda display, sock: b"\x01" * 16)
     yield make
     for server in servers:
         server.client.close()

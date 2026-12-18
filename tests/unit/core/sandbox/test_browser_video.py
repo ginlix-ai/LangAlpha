@@ -273,10 +273,14 @@ def test_the_pointer_sends_xtest_fake_input_holding_the_modifiers(state):
     server.close()
 
 
-def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state):
-    screen._write_cookie()
-    record = (state / "xauth").read_bytes()
-    assert screen.cookie() == record[-16:]
+def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state, monkeypatch):
+    protocol.write_record(screen._RECORD, screen.Screen(":8", 988, 320, 240, retired="987"))
+    monkeypatch.setattr(screen, "_peer_pid", lambda sock: sock.pid)
+    monkeypatch.setattr(screen, "_alive", lambda pid: True)
+    screen._publish(7, b"a" * 16, "")
+    screen._publish(8, b"b" * 16, "987")
+    assert screen.cookie(":7", Mock(pid=987)) == b"a" * 16
+    assert screen.cookie(":8", Mock(pid=988)) == b"b" * 16
 
 
 # -- the codec a decoder is configured with ---------------------------------------
@@ -1402,7 +1406,7 @@ def test_the_pointer_s_connection_blocks_up_to_a_timeout(monkeypatch):
     monkeypatch.setattr(xclient.socket, "socket", _Socket)
     monkeypatch.setattr(xinput.Pointer, "_setup", lambda self, cookie: 0x1234)
     monkeypatch.setattr(xinput.Pointer, "_extension", lambda self, name: (140, 0))
-    monkeypatch.setattr(xclient.screen, "cookie", lambda: b"\0" * 16)
+    monkeypatch.setattr(xclient.screen, "cookie", lambda display, sock: b"\0" * 16)
     xinput.Pointer(":7")
     assert [sock.timeout for sock in made] == [2.0]
 

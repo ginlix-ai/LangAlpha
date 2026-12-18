@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from harness.core.sandbox.browser_runtime import protocol, screen
+from harness.core.sandbox.browser_runtime import protocol, screen, xclient
 
 
 @pytest.fixture
@@ -132,7 +132,9 @@ def test_a_screen_starts_where_its_server_names_its_display_and_takes_only_its_c
     argv = spawned["argv"]
     assert argv[0] == protocol.VIRTUAL_SCREEN
     assert argv[argv.index("-screen") + 2] == "1600x1200x24"
-    assert argv[argv.index("-auth") + 1] == screen.auth_file()
+    server_file = argv[argv.index("-auth") + 1]
+    assert server_file != screen.auth_file()
+    assert stat.S_IMODE(os.stat(server_file).st_mode) == 0o600
     assert argv[argv.index("-nolisten") + 1] == "tcp"
     assert "-noreset" in argv
     assert protocol.read_record(screen._RECORD, screen.Screen) == screen.Screen(
@@ -140,7 +142,7 @@ def test_a_screen_starts_where_its_server_names_its_display_and_takes_only_its_c
     )
     cookie = state / screen._AUTH
     assert stat.S_IMODE(cookie.stat().st_mode) == 0o600
-    # One MIT-MAGIC-COOKIE-1 record for any display.
+    # Native clients select the key by display number.
     record = cookie.read_bytes()
     assert record[:2] == b"\xff\xff" and b"MIT-MAGIC-COOKIE-1" in record
 
@@ -192,27 +194,65 @@ def test_read_only_x11_directory_never_accepts_another_servers_socket(
     assert len({call.args[2] for call in peer.call_args_list}) == 1
 
 
-def test_every_screen_takes_the_one_cookie_until_the_screen_ends(state, monkeypatch):
-    """Clients of a smaller screen still running read the auth file whenever
-    they connect, so a larger screen, started or not, must not change it."""
+def test_a_replaced_screen_keeps_its_own_key_but_cannot_access_the_new_screen(
+    state, monkeypatch
+):
     _spawning(monkeypatch, b"42\n")
     assert screen._start(1280, 1008, "") == ":42"
-    first = screen.cookie()
-    # A larger one that does not come up leaves the running one its cookie.
+    first = screen._cookies()[b"42"]
     _spawning(monkeypatch, b"")
-    monkeypatch.setattr(screen, "_START_S", 0.05)
     assert screen._start(1600, 1200, "4321") is None
-    assert screen.cookie() == first
-    # One that does takes the same.
+    assert screen._cookies() == {b"42": first}
+    assert len(list(state.glob("xauth.server.*"))) == 1
+
     _spawning(monkeypatch, b"43\n")
     assert screen._start(1600, 1200, "4321") == ":43"
-    assert screen.cookie() == first
-    # The next screen after the last ends gets a cookie of its own.
+    second = screen._cookies()[b"43"]
+    assert first != second
+    assert screen._cookies() == {b"42": first, b"43": second}
+    assert {p.read_bytes() for p in state.glob("xauth.server.*")} == {
+        screen._entry(b"", first),
+        screen._entry(b"", second),
+    }
+
     monkeypatch.setattr(screen, "_alive", lambda pid: False)
     screen.end()
-    _spawning(monkeypatch, b"44\n")
-    assert screen._start(1280, 1008, "") == ":44"
-    assert screen.cookie() != first
+    assert not list(state.glob("xauth*"))
+
+
+def test_reusing_a_display_number_replaces_the_previous_key(state, monkeypatch):
+    _spawning(monkeypatch, b"42\n")
+    assert screen._start(640, 480, "") == ":42"
+    previous = screen._cookies()
+    assert screen._start(640, 480, "") == ":42"
+    assert set(screen._cookies()) == {b"42"}
+    assert screen._cookies() != previous
+
+
+def test_a_legacy_screen_keeps_its_key_only_for_its_display(state):
+    protocol.write_record(screen._RECORD, screen.Screen(":4", 42, 640, 480))
+    key = os.urandom(16)
+    screen._write_auth(state / screen._AUTH, screen._entry(b"", key))
+    other = os.urandom(16)
+    screen._publish(5, other, "42")
+    assert screen._cookies() == {b"4": key, b"5": other}
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Linux peer credentials"
+)
+def test_a_replacement_socket_gets_no_handshake(state, monkeypatch):
+    protocol.write_record(
+        screen._RECORD, screen.Screen(":42", os.getpid() + 1, 640, 480)
+    )
+    screen._publish(42, os.urandom(16), "")
+    monkeypatch.setattr(screen, "_alive", lambda pid: True)
+    client, server = socket.socketpair()
+    with client, server:
+        monkeypatch.setattr(xclient, "_dial", lambda display: client)
+        with pytest.raises(xclient.XError, match="no longer belongs"):
+            xclient.XClient(":42", b"DAMAGE")
+        assert server.recv(1) == b""
 
 
 def test_the_auth_file_is_never_left_empty_or_half_written(state, monkeypatch):

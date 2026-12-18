@@ -25,12 +25,14 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from shutil import which
 
 from .protocol import VIRTUAL_SCREEN, read_record, state_file, write_record
 
 _RECORD = "screen"
 _AUTH = "xauth"
+_SERVER_AUTH = "xauth.server."
 COOKIE_NAME = b"MIT-MAGIC-COOKIE-1"
 # Above the page: Chrome's own toolbar, drawn or not (``launch._TOOLBAR_PX``),
 # with room left for a bar it shows over the page.
@@ -124,14 +126,12 @@ def end() -> None:
                     pass
     state_file(_RECORD).unlink(missing_ok=True)
     state_file(_AUTH).unlink(missing_ok=True)
+    for path in state_file(_AUTH).parent.glob(_SERVER_AUTH + "*"):
+        path.unlink(missing_ok=True)
 
 
 def _start(width: int, height: int, retired: str) -> str | None:
     if which(VIRTUAL_SCREEN) is None:
-        return None
-    try:
-        _keep_cookie()
-    except OSError:
         return None
     # WSLg can mount the socket directory read-only. Automatic selection
     # then scans unusable paths, but an explicit display can listen on the
@@ -154,42 +154,36 @@ def _start(width: int, height: int, retired: str) -> str | None:
 
 
 def _owns_socket(number: int, pid: int, deadline: float) -> bool:
-    # Never send the cookie to another server that won the display number.
+    # Check admission here. Our X clients check their actual socket again.
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(max(0, deadline - time.monotonic()))
             sock.connect(f"\0/tmp/.X11-unix/X{number}")
-            peer = sock.getsockopt(
-                socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
-            )
-            return struct.unpack("iII", peer)[0] == pid
+            return _peer_pid(sock) == pid
     except OSError:
         return False
+
+
+def _peer_pid(sock: socket.socket) -> int:
+    peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+    pid, uid, _ = struct.unpack("iII", peer)
+    if pid <= 0 or uid != os.geteuid():
+        raise OSError("unexpected X server owner")
+    return pid
 
 
 def _launch(
     width: int, height: int, retired: str, requested: int | None, deadline: float
 ) -> str | None:
-    # Use stdout for Xvfb's readiness pipe, just as the helper probe does.
-    server = subprocess.Popen(
-        [
-            VIRTUAL_SCREEN,
-            *([f":{requested}", "-nolisten", "unix"] if requested is not None else []),
-            "-displayfd", "1",
-            "-screen", "0", f"{width}x{height}x24",
-            # Keep the screen between clients so a reset cannot drop the next one.
-            "-noreset",
-            "-nolisten", "tcp",
-            "-auth", auth_file(),
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        cwd="/",
-    )
+    # Xvfb accepts every cookie in its -auth file, regardless of the
+    # display number. Never give a server the clients' multi-display file.
+    key = os.urandom(16)
+    auth = state_file(_SERVER_AUTH + secrets.token_hex(12))
+    _write_auth(auth, _entry(b"", key))
     kept = False
+    server = None
     try:
+        server = _spawn(width, height, requested, auth)
         assert server.stdout is not None
         with server.stdout as pipe:
             number = _read_display(pipe.fileno(), deadline)
@@ -200,18 +194,41 @@ def _launch(
         ):
             return None
         display = f":{number}"
+        _publish(number, key, retired)
         write_record(_RECORD, Screen(display, server.pid, width, height, retired))
         kept = True
         return display
     finally:
-        # A failed attempt must never leave an untracked server.
         if not kept:
-            server.terminate()
-            try:
-                server.wait(timeout=max(0, min(1, deadline - time.monotonic())))
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
+            if server is not None:
+                server.terminate()
+                try:
+                    server.wait(timeout=max(0, min(1, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+            auth.unlink(missing_ok=True)
+
+
+def _spawn(width: int, height: int, requested: int | None, auth: Path) -> subprocess.Popen:
+    # Use stdout for Xvfb's readiness pipe, just as the helper probe does.
+    return subprocess.Popen(
+        [
+            VIRTUAL_SCREEN,
+            *([f":{requested}", "-nolisten", "unix"] if requested is not None else []),
+            "-displayfd", "1",
+            "-screen", "0", f"{width}x{height}x24",
+            # Keep the screen between clients so a reset cannot drop the next one.
+            "-noreset",
+            "-nolisten", "tcp",
+            "-auth", str(auth),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        cwd="/",
+    )
 
 
 def readable(fd: int, timeout_s: float) -> bool:
@@ -236,10 +253,29 @@ def _read_display(fd: int, deadline: float) -> int | None:
     return None
 
 
-def cookie() -> bytes:
-    """The screen's cookie, as ``_keep_cookie`` left it, for a client that
-    speaks X itself (``xinput``) rather than through libX11, which reads it."""
-    data = state_file(_AUTH).read_bytes()
+def cookie(display: str, sock: socket.socket) -> bytes:
+    """Authenticate the connected socket before sending any X11 credentials."""
+    number = display.lstrip(":").split(".", 1)[0]
+    if sys.platform.startswith("linux"):
+        pid = _peer_pid(sock)
+        found = read_record(_RECORD, Screen)
+        if found is None or not _alive(pid) or not (
+            (pid == found.pid and found.display == f":{number}") or str(pid) in found.retired.split()
+        ):
+            raise OSError("display no longer belongs to the runtime")
+    keys = _cookies()
+    key = keys.get(number.encode()) or keys.get(b"")  # Previously a single wildcard.
+    if not key:
+        raise ValueError("no cookie for the screen")
+    return key
+
+
+def _cookies() -> dict[bytes, bytes]:
+    try:
+        data = state_file(_AUTH).read_bytes()
+    except FileNotFoundError:
+        return {}
+    keys = {}
     at = 0
     try:
         while at < len(data):
@@ -247,39 +283,38 @@ def cookie() -> bytes:
             fields = []
             for _ in range(4):
                 (length,) = struct.unpack_from("!H", data, at)
-                fields.append(data[at + 2 : at + 2 + length])
-                at += 2 + length
-            if fields[2] == COOKIE_NAME and fields[3]:
-                return fields[3]
+                at += 2
+                fields.append(data[at : at + length])
+                at += length
+            if fields[2] == COOKIE_NAME and len(fields[3]) == 16:
+                keys[fields[1]] = fields[3]
     except struct.error:
         pass
-    raise ValueError("no cookie for the screen")
+    return keys
 
 
-def _keep_cookie() -> None:
-    """Keep the cookie the auth file holds, minting one only where it holds
-    none. Every screen of this runtime takes the one cookie: a screen reads
-    the file at its start, and its clients read it whenever they connect, so a
-    new cookie would lock them out of a smaller screen still running, retired
-    or left by a larger one that failed to start."""
-    try:
-        cookie()
-    except (OSError, ValueError):
-        _write_cookie()
-
-
-def _write_cookie() -> None:
-    """One MIT-MAGIC-COOKIE-1 record for any display (FamilyWild), as the
-    engine writes for its own: the display is known only once the server runs.
-    Written whole beside the auth file and moved over it, since an X server
-    that reads an empty authority file takes any local client."""
-    name, cookie = COOKIE_NAME, os.urandom(16)
-    record = (
-        struct.pack("!HHH", 0xFFFF, 0, 0)
-        + struct.pack("!H", len(name)) + name
-        + struct.pack("!H", len(cookie)) + cookie
+def _entry(number: bytes, key: bytes) -> bytes:
+    # FamilyWild matches the local host. The display number selects the key.
+    return struct.pack("!HH", 0xFFFF, 0) + b"".join(
+        struct.pack("!H", len(field)) + field for field in (number, COOKIE_NAME, key)
     )
-    path = state_file(_AUTH)
+
+
+def _publish(number: int, key: bytes, retired: str) -> None:
+    # Native clients (Chrome and PyAV) look up the number on each connection.
+    # A cookie sent after a server exits must be useless on any other screen.
+    keys = _cookies() if retired else {}
+    legacy = keys.pop(b"", None)
+    if legacy:
+        old = read_record(_RECORD, Screen)
+        if old is not None and str(old.pid) in retired.split():
+            keys[old.display.lstrip(":").encode()] = legacy
+    keys[str(number).encode()] = key
+    _write_auth(state_file(_AUTH), b"".join(_entry(n, k) for n, k in keys.items()))
+
+
+def _write_auth(path: Path, record: bytes) -> None:
+    """Never expose a partial file. An X server without a key accepts any local client."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # Readable by this user alone, as the auth file is.
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{_AUTH}.")
@@ -299,4 +334,13 @@ def _alive(pid: int) -> bool:
             argv = f.read().split(b"\0")
     except OSError:
         return False
-    return bool(argv) and os.path.basename(argv[0]) == VIRTUAL_SCREEN.encode() and auth_file().encode() in argv
+    if not argv or os.path.basename(argv[0]) != VIRTUAL_SCREEN.encode():
+        return False
+    prefix = os.fsencode(state_file(_SERVER_AUTH))
+    for option, path in zip(argv, argv[1:]):
+        if option == b"-auth":
+            if path == os.fsencode(auth_file()):  # A screen started before per-server keys.
+                return True
+            suffix = path.removeprefix(prefix)
+            return path.startswith(prefix) and len(suffix) == 24 and all(c in b"0123456789abcdef" for c in suffix)
+    return False
