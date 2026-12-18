@@ -66,7 +66,7 @@ export function BotTurnFoot<A extends Offered>({
   const { t } = useTranslation();
   const modelName = useModelName();
   const stopWords = useStopWords();
-  const { workStartedAt: startedAt, planSteps, liveSteps = NO_STEPS, hasWork, workOpen, latestTurn, waitingOnReader: waiting } = turn;
+  const { workStartedAt: startedAt, planSteps, liveSteps = NO_STEPS, liveActivity, hasWork, workOpen, latestTurn, waitingOnReader: waiting } = turn;
   const onToggleWork = turn.onToggleWork && turnIndex !== null ? turn.onToggleWork.bind(null, turnIndex) : undefined;
   const live = running || waiting;
   const ended = failure ? { kind: 'failed', reason: turnFailureHeadline(failure, t, modelName) }
@@ -102,7 +102,16 @@ export function BotTurnFoot<A extends Offered>({
   return (
     <SwapCell swapKey={state} as="div" className="mt-1.5">
       {state === 'live' ? (
-        <BotLiveBubble steps={liveSteps} since={startedAt} waiting={waiting} busy={busy} />
+        <BotLiveBubble
+          turn={turnIndex}
+          steps={liveSteps}
+          since={startedAt}
+          waiting={waiting}
+          busy={busy}
+          activity={liveActivity}
+          workOpen={workOpen}
+          onToggleWork={onToggleWork}
+        />
       ) : state === 'failure' && ended ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <div className="bot-live" data-bot-failure={ended.kind}>

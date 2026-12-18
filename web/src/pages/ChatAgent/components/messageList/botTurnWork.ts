@@ -32,9 +32,10 @@ type TurnFoldFacts = Pick<TurnFoldInfo, 'isLive' | 'foldable' | 'noAnswer'>;
 
 /** How a turn of a bot's chat draws: shut while it runs and after, open on
  *  request. Every turn, with a fold row or without, since a bot's chat draws
- *  none and opens the work from the turn's line instead. */
+ *  none and opens the work from the turn's line instead, or while it runs
+ *  from its live bubble, where it then draws as a running thread's turn. */
 export function botFoldOf(info: TurnFoldFacts | undefined, running: boolean, expanded: boolean): FoldState {
-  if (info ? info.isLive : running) return 'quiet';
+  if (info ? info.isLive : running) return expanded ? 'live' : 'quiet';
   if (info && !info.foldable) return 'unfolded';
   return expanded ? 'expanded' : 'collapsed';
 }
@@ -113,6 +114,8 @@ export interface TurnPlanInput {
   newestTurn: number;
   /** The plan of the request the running turn works on. */
   currentSteps?: readonly PlanStep[];
+  /** What the running turn is doing now (`liveActivityKey`). */
+  currentActivity?: string | null;
   waitingOnReader: boolean;
   onToggleWork?: (turnIndex: number) => void;
 }
@@ -156,7 +159,7 @@ export class BotTurnCache {
  * the turns it draws.
  */
 export function planTurns(input: TurnPlanInput, kept?: BotTurnCache): TurnPlan {
-  const { bot, visible, spans, folds, expanded, running, heads, plans, unposted, silentTurns, newestTurn, currentSteps, waitingOnReader, onToggleWork } = input;
+  const { bot, visible, spans, folds, expanded, running, heads, plans, unposted, silentTurns, newestTurn, currentSteps, currentActivity, waitingOnReader, onToggleWork } = input;
   const views = new Map<number, TurnView>();
   const leftOut = new Set([...unposted].filter((turn) => !running.has(turn)));
   if (!bot) {
@@ -204,6 +207,7 @@ export function planTurns(input: TurnPlanInput, kept?: BotTurnCache): TurnPlan {
           workStartedAt: info?.startedAt,
           planSteps: (openerId === undefined ? undefined : plans?.get(openerId))?.steps.length ?? 0,
           liveSteps: newest ? currentSteps : undefined,
+          liveActivity: newest ? currentActivity ?? undefined : undefined,
           hasWork: !leftOut.has(turn) && (!info || info.foldable || shutWork.has(turn)),
           workOpen: open,
           onToggleWork,
