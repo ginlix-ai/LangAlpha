@@ -182,6 +182,18 @@ or optional Chromium downloads. The baseline uses the machine's browser when
 available. For an additional public dependency, copy a compatible wheel or
 tarball and any needed dependencies locally, or use a trusted package index.
 
+### Rolling back the browser runtime
+
+Before restoring a runtime that uses one shared X11 cookie, pause browser
+commands on each affected computer and close the browser from the Browser
+tab. Keep the newer runtime in place while its bridge exits (usually about
+a minute). Check that `_internal/.browser/screen` and the `xauth*` files
+beside it are gone. The older runtime cannot clean up the newer displays.
+
+If the files remain, reopen and close the browser with the newer runtime
+and check again. Keep the screen record until cleanup succeeds. Rolling
+back just the Debian helper package does not change the browser runtime.
+
 ## Maintenance
 
 In **Settings → Computers**, choose the Linux or WSL computer and select

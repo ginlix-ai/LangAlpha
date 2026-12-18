@@ -31,7 +31,8 @@ from shutil import which
 from .protocol import VIRTUAL_SCREEN, read_record, state_file, write_record
 
 _RECORD = "screen"
-_AUTH = "xauth"
+_LEGACY_AUTH = "xauth"
+_AUTH = "xauth.clients"
 _SERVER_AUTH = "xauth.server."
 COOKIE_NAME = b"MIT-MAGIC-COOKIE-1"
 # Above the page: Chrome's own toolbar, drawn or not (``launch._TOOLBAR_PX``),
@@ -59,8 +60,19 @@ def size_for(page: tuple[int, int], scale: int) -> tuple[int, int]:
     return -(-width // 16) * 16, -(-height // 16) * 16
 
 
-def auth_file() -> str:
+def auth_file(display: str = "") -> str:
+    # Older servers reload the wildcard on reset. Keep their file intact
+    # and separate from the numbered keys, even across multiple resizes.
+    legacy = state_file(_LEGACY_AUTH)
+    if display and legacy.exists() and _number(display) not in _cookies():
+        pid = _display_pid(int(_number(display)), time.monotonic() + 0.3)
+        if pid and _server_auth(pid) == _LEGACY_AUTH:
+            return str(legacy)
     return str(state_file(_AUTH))
+
+
+def _number(display: str) -> bytes:
+    return display.lstrip(":").split(".", 1)[0].encode()
 
 
 def current() -> Screen | None:
@@ -126,6 +138,7 @@ def end() -> None:
                     pass
     state_file(_RECORD).unlink(missing_ok=True)
     state_file(_AUTH).unlink(missing_ok=True)
+    state_file(_LEGACY_AUTH).unlink(missing_ok=True)
     for path in state_file(_AUTH).parent.glob(_SERVER_AUTH + "*"):
         path.unlink(missing_ok=True)
 
@@ -155,13 +168,17 @@ def _start(width: int, height: int, retired: str) -> str | None:
 
 def _owns_socket(number: int, pid: int, deadline: float) -> bool:
     # Check admission here. Our X clients check their actual socket again.
+    return _display_pid(number, deadline) == pid
+
+
+def _display_pid(number: int, deadline: float) -> int | None:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(max(0, deadline - time.monotonic()))
             sock.connect(f"\0/tmp/.X11-unix/X{number}")
-            return _peer_pid(sock) == pid
+            return _peer_pid(sock)
     except OSError:
-        return False
+        return None
 
 
 def _peer_pid(sock: socket.socket) -> int:
@@ -255,24 +272,28 @@ def _read_display(fd: int, deadline: float) -> int | None:
 
 def cookie(display: str, sock: socket.socket) -> bytes:
     """Authenticate the connected socket before sending any X11 credentials."""
-    number = display.lstrip(":").split(".", 1)[0]
+    number = _number(display)
     if sys.platform.startswith("linux"):
         pid = _peer_pid(sock)
         found = read_record(_RECORD, Screen)
-        if found is None or not _alive(pid) or not (
-            (pid == found.pid and found.display == f":{number}") or str(pid) in found.retired.split()
+        auth = _server_auth(pid)
+        if found is None or not auth or not (
+            (pid == found.pid and _number(found.display) == number) or str(pid) in found.retired.split()
         ):
             raise OSError("display no longer belongs to the runtime")
-    keys = _cookies()
-    key = keys.get(number.encode()) or keys.get(b"")  # Previously a single wildcard.
+        # The connected server identifies its own key, even for retired
+        # legacy servers whose -displayfd left only a PID in the record.
+        key = _cookies(auth).get(b"")
+    else:
+        key = _cookies().get(number)
     if not key:
         raise ValueError("no cookie for the screen")
     return key
 
 
-def _cookies() -> dict[bytes, bytes]:
+def _cookies(name: str = _AUTH) -> dict[bytes, bytes]:
     try:
-        data = state_file(_AUTH).read_bytes()
+        data = state_file(name).read_bytes()
     except FileNotFoundError:
         return {}
     keys = {}
@@ -304,11 +325,6 @@ def _publish(number: int, key: bytes, retired: str) -> None:
     # Native clients (Chrome and PyAV) look up the number on each connection.
     # A cookie sent after a server exits must be useless on any other screen.
     keys = _cookies() if retired else {}
-    legacy = keys.pop(b"", None)
-    if legacy:
-        old = read_record(_RECORD, Screen)
-        if old is not None and str(old.pid) in retired.split():
-            keys[old.display.lstrip(":").encode()] = legacy
     keys[str(number).encode()] = key
     _write_auth(state_file(_AUTH), b"".join(_entry(n, k) for n, k in keys.items()))
 
@@ -329,18 +345,23 @@ def _write_auth(path: Path, record: bytes) -> None:
 
 def _alive(pid: int) -> bool:
     """Whether *pid* is still one of this runtime's screens, not a pid reused."""
+    return _server_auth(pid) is not None
+
+
+def _server_auth(pid: int) -> str | None:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             argv = f.read().split(b"\0")
     except OSError:
-        return False
+        return None
     if not argv or os.path.basename(argv[0]) != VIRTUAL_SCREEN.encode():
-        return False
+        return None
     prefix = os.fsencode(state_file(_SERVER_AUTH))
     for option, path in zip(argv, argv[1:]):
         if option == b"-auth":
-            if path == os.fsencode(auth_file()):  # A screen started before per-server keys.
-                return True
+            if path == os.fsencode(state_file(_LEGACY_AUTH)):  # A screen started before per-server keys.
+                return _LEGACY_AUTH
             suffix = path.removeprefix(prefix)
-            return path.startswith(prefix) and len(suffix) == 24 and all(c in b"0123456789abcdef" for c in suffix)
-    return False
+            if path.startswith(prefix) and len(suffix) == 24 and all(c in b"0123456789abcdef" for c in suffix):
+                return _SERVER_AUTH + suffix.decode()
+    return None

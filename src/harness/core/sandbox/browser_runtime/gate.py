@@ -81,6 +81,8 @@ def check(
         quiet_s = care.quiet_for()
         care.note_use()
         seen = admission.look()
+        if sys.platform.startswith("linux"):
+            seen.retire_legacy_bridge()
         record = _pin_running_engine(seen, launch.current())
         seen, moved = _move_browser(seen, record, use, quiet_s)
         # The browser the move closed starts on the new launch with this

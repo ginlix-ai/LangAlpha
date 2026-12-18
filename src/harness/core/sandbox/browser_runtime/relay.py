@@ -60,7 +60,7 @@ _STREAM_SETTINGS = frozenset({b"pacing", b"maxFps"})
 
 def ensure(wait_s: float = 0.0) -> bool:
     """Whether the bridge is up, starting it when it is not."""
-    return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s)
+    return daemon.ensure("serve", host.current().bridge_port, _LOG, wait_s, "--per-screen-auth")
 
 
 def serves_video(token: str) -> bool:

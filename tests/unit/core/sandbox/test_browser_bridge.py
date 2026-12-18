@@ -1736,6 +1736,27 @@ def test_an_open_with_memory_short_tries_nothing_and_says_so(state, monkeypatch)
     assert spawned == []
 
 
+def test_only_a_legacy_bridge_of_this_runtime_is_retired(monkeypatch):
+    package = str(Path(care.__file__).resolve().parent)
+
+    def service(pid, *args, root=package):
+        # Linux cmdline has a trailing NUL.
+        return system.Process(pid, 1, os.getuid(), ["python", "-I", root, *args, ""])
+
+    seen = care.Look(Host(), (
+        service(1, "serve"),
+        service(2, "serve", "--per-screen-auth"),
+        service(3, "proxy"),
+        service(4, "serve", root="/another/browser_runtime"),
+    ), frozenset())
+    stopped = []
+    monkeypatch.setattr(care.os, "kill", lambda pid, sig: stopped.append(pid))
+    monkeypatch.setattr(care, "_any_left", lambda processes: False)
+    monkeypatch.setattr(care, "forget_browser", lambda: pytest.fail("forgot live browser"))
+    seen.retire_legacy_bridge()
+    assert stopped == [1]
+
+
 def test_asking_for_the_status_starts_the_bridge_once_and_waits_for_it(tmp_path, monkeypatch):
     """Each start truncates the bridge's log, so a wait spawns once and then watches."""
     monkeypatch.setattr(protocol, "_STATE_ROOT", tmp_path)
@@ -1750,7 +1771,7 @@ def test_asking_for_the_status_starts_the_bridge_once_and_waits_for_it(tmp_path,
     spawned = []
     monkeypatch.setattr(daemon.subprocess, "Popen", lambda argv, **k: spawned.append(argv[3:]))
     assert machine.status(0).running is False
-    assert spawned == [["serve"]]
+    assert spawned == [["serve", "--per-screen-auth"]]
     assert looks == [
         (protocol.STREAM_PORT, 0),
         (protocol.BRIDGE_PORT, 0.0),

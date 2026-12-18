@@ -229,13 +229,31 @@ def test_reusing_a_display_number_replaces_the_previous_key(state, monkeypatch):
     assert screen._cookies() != previous
 
 
-def test_a_legacy_screen_keeps_its_key_only_for_its_display(state):
-    protocol.write_record(screen._RECORD, screen.Screen(":4", 42, 640, 480))
+def test_retired_legacy_displays_keep_their_own_authority(state, monkeypatch):
+    # Only the newest legacy server has a display number in the old record.
+    protocol.write_record(screen._RECORD, screen.Screen(":4", 42, 640, 480, "41"))
+    legacy = state / screen._LEGACY_AUTH
     key = os.urandom(16)
-    screen._write_auth(state / screen._AUTH, screen._entry(b"", key))
-    other = os.urandom(16)
-    screen._publish(5, other, "42")
-    assert screen._cookies() == {b"4": key, b"5": other}
+    screen._write_auth(legacy, screen._entry(b"", key))
+    _spawning(monkeypatch, b"5\n")
+    monkeypatch.setattr(screen, "_alive", lambda pid: True)
+    assert screen.ensure(800, 600) == ":5"
+    assert screen.current().retired == "41 42"
+    assert set(screen._cookies()) == {b"5"}
+    assert legacy.read_bytes() == screen._entry(b"", key)
+
+    monkeypatch.setattr(screen, "sys", Mock(platform="linux"))
+    monkeypatch.setattr(screen, "_peer_pid", lambda sock: sock)
+    monkeypatch.setattr(screen, "_display_pid", lambda n, deadline: n + 38)
+    monkeypatch.setattr(
+        screen, "_server_auth", lambda pid: screen._LEGACY_AUTH if pid in (41, 42) else None
+    )
+    for display, pid in ((":3", 41), (":4.0", 42)):
+        assert screen.auth_file(display) == str(legacy)
+        assert screen.cookie(display, pid) == key
+    assert screen.auth_file(":5") == screen.auth_file(":6") == str(state / screen._AUTH)
+    with pytest.raises(OSError, match="no longer belongs"):
+        screen.cookie(":6", 44)
 
 
 @pytest.mark.skipif(
@@ -246,7 +264,7 @@ def test_a_replacement_socket_gets_no_handshake(state, monkeypatch):
         screen._RECORD, screen.Screen(":42", os.getpid() + 1, 640, 480)
     )
     screen._publish(42, os.urandom(16), "")
-    monkeypatch.setattr(screen, "_alive", lambda pid: True)
+    monkeypatch.setattr(screen, "_server_auth", lambda pid: screen._LEGACY_AUTH)
     client, server = socket.socketpair()
     with client, server:
         monkeypatch.setattr(xclient, "_dial", lambda display: client)
@@ -368,7 +386,7 @@ def test_a_screen_whose_server_is_gone_is_not_current_and_not_killed(
     ],
 )
 def test_only_the_runtime_s_own_server_is_its_screen(state, monkeypatch, argv, alive):
-    cmdline = b"\0".join(argv(screen.auth_file().encode())) + b"\0"
+    cmdline = b"\0".join(argv(os.fsencode(state / screen._LEGACY_AUTH))) + b"\0"
 
     def opened(path, mode="r"):
         assert path == "/proc/4321/cmdline"

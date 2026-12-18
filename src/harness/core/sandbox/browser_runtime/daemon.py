@@ -69,13 +69,13 @@ def _spawn(command: list[str], out: object, env: Mapping[str, str]) -> None:
     )
 
 
-def ensure(command: str, port: int, log: str, wait_s: float = 0.0) -> bool:
+def ensure(command: str, port: int, log: str, wait_s: float = 0.0, *args: str) -> bool:
     """Whether this package's *command* listens on *port*: started once when it
     does not, then waited for up to *wait_s*. Two racing starts are fine: only
     one can listen, and the other exits having written nothing."""
     if listening(port):
         return True
-    detach(command, log=log)
+    detach(command, *args, log=log)
     return wait_s > 0 and listening(port, wait_s)
 
 

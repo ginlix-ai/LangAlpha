@@ -94,7 +94,7 @@ class Encoder:
         # The screen takes only clients holding its cookie (``screen``). Set
         # here, on the loop's thread, since a thread writing the environment
         # races every other reading it.
-        os.environ["XAUTHORITY"] = screen.auth_file()
+        os.environ["XAUTHORITY"] = screen.auth_file(self._display)
         self._thread.start()
 
     def stop(self) -> None:
