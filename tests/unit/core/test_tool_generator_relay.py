@@ -139,8 +139,10 @@ class TestRelayBoundEmission:
             assert symbol in code, symbol
         # 401 recovery + typed reconnect errors read the machine-readable header.
         assert "x-relay-error" in code
-        # Each tools/call send is budgeted above the relay's 55s wall.
-        assert "_HTTP_CALL_BUDGET = 65.0" in code
+        # A relayed send is budgeted above the relay's 55s wall and the 20 s it
+        # may queue before sending; a direct one above the wall alone.
+        assert "_RELAY_WALL_CLOCK_S + _RELAY_QUEUE_S + _RELAY_SETTLE_S + _RELAY_BUDGET_MARGIN" in code
+        assert "_HTTP_CALL_BUDGET = _RELAY_WALL_CLOCK_S + _RELAY_BUDGET_MARGIN" in code
         assert "httpx.Client(timeout=_HTTP_CALL_BUDGET)" in code
 
     def test_client_config_has_no_url_or_headers_for_relay_builtin(self):
@@ -226,8 +228,13 @@ class TestRelayResolution:
             ns["_resolve_relay"](ns["_SERVER_CONFIGS"]["rh_srv"])
         except Exception as e:
             assert "rh_srv" in str(e)
+            # Refused before any request, so it reads as not run rather than
+            # "may have run" for a call that could not have been charged.
+            assert getattr(e, "reason", None) == "not_sent"
         else:  # pragma: no cover
             raise AssertionError("expected a binding error")
+        with pytest.raises(RuntimeError, match=r"^rh_srv\.get_quote was not run: "):
+            ns["_http_tools_call"]("rh_srv", "get_quote", {})
 
     def test_grant_absent_from_the_map_raises_rather_than_guessing(self, tmp_path):
         # The credential file is the ONLY grant channel: credentials present but
@@ -332,8 +339,8 @@ class TestBuiltinRemoteHash:
 
 class TestRelayTimeLimit:
     """A relayed built-in's own limit rides its entry, and a call to it waits
-    that limit plus the margin the fixed budget keeps over the relay's fixed
-    wall clock; every other entry and budget is what it was."""
+    that limit plus the relay's queueing allowance and the fixed margin; every
+    other entry and budget is what it was."""
 
     @staticmethod
     def _relayed(**overrides) -> MCPServerConfig:
@@ -378,9 +385,12 @@ class TestRelayTimeLimit:
         )
         configs = ns["_SERVER_CONFIGS"]
 
-        assert configs["warehouse"].call_budget == 190.0
-        # The margin is the fixed one: 65 s over the relay's 55 s.
-        assert configs["rh_srv"].call_budget == ns["_HTTP_CALL_BUDGET"] == 65.0
+        # The limit, the relay's queueing and recording allowances and the margin.
+        assert configs["warehouse"].call_budget == 230.0
+        # The relay's 55 s, its allowance and the margin.
+        assert configs["rh_srv"].call_budget == ns["_RELAY_CALL_BUDGET"] == 105.0
+        assert ns["_HTTP_CALL_BUDGET"] == 65.0
+        assert ns["_RELAY_QUEUE_S"] == 20.0
         assert ns["_RELAY_BUDGET_MARGIN"] == 10.0
 
     @pytest.mark.parametrize("written", [None, True, 0, -1, "180", float("nan")])
@@ -390,12 +400,12 @@ class TestRelayTimeLimit:
         if written is not None:
             entry["relay_timeout"] = written
 
-        assert ns["_normalize"]("warehouse", entry).call_budget == 65.0
+        assert ns["_normalize"]("warehouse", entry).call_budget == 105.0
 
     def test_a_call_waits_its_servers_budget(self):
         # The client's timeout and the deadline the send and the reply read
         # run under: a reply read on the fixed deadline would cut a 180 s
-        # answer at 65 s on the computer.
+        # answer at 85 s on the computer.
         import contextlib
         import time
 
@@ -441,6 +451,80 @@ class TestRelayTimeLimit:
 
         ns["_http_tools_call"]("warehouse", "query", {})
 
-        assert seen["client"] == 190.0
-        assert 185.0 < seen["send"] <= 190.0
-        assert 185.0 < seen["read"] <= 190.0
+        assert seen["client"] == 230.0
+        assert 225.0 < seen["send"] <= 230.0
+        assert 225.0 < seen["read"] <= 230.0
+
+
+class TestNotRun:
+    """A call the relay refused, or whose session never opened, reads the same
+    in process as through the supervisor: ``<server>.<tool> was not run: ...``."""
+
+    @staticmethod
+    def _ns(relay_code: str | None = None, handshake_error: str | None = None):
+        import contextlib
+
+        import httpx
+
+        ns = _exec_client(
+            ToolFunctionGenerator().generate_mcp_client_code(
+                [TestRelayTimeLimit._relayed()], working_dir="/work"
+            )
+        )
+
+        def _ensure_http_server(name, discovery=False):
+            if handshake_error:
+                raise ns["_NotSent"](handshake_error)
+            return {"mode": "legacy", "version": "2025-11-25"}
+
+        @contextlib.contextmanager
+        def _client_for(cfg, timeout):
+            yield object()
+
+        @contextlib.contextmanager
+        def _post(client, cfg, url, body, headers, *, deadline):
+            yield httpx.Response(402, headers={"x-relay-error": relay_code or ""})
+
+        ns["_ensure_http_server"] = _ensure_http_server
+        ns["_resolve_http"] = lambda cfg, discovery=False: (
+            "https://relay.example.com/v1/egress/grant-1",
+            {},
+        )
+        ns["_client_for"] = _client_for
+        ns["_post"] = _post
+        return ns
+
+    def test_a_relay_refusal_names_the_call(self, capsys):
+        ns = self._ns(relay_code="credits_exhausted")
+
+        with pytest.raises(ns["_NotSent"]) as error:
+            ns["_call_mcp_tool_http"]("warehouse", "query", {})
+
+        hint = ns["_RELAY_ERROR_HINTS"]["credits_exhausted"]
+        assert str(error.value) == (
+            "warehouse.query was not run: MCP server warehouse: relay rejected "
+            f"the call [credits_exhausted]: {hint}"
+        )
+        assert error.value.reason == "not_sent"
+        # Nothing ran, so there is no failed call to dump.
+        assert "Error Type" not in capsys.readouterr().err
+
+    def test_a_session_that_never_opened_names_the_call(self):
+        ns = self._ns(handshake_error="Failed to initialize remote MCP server warehouse: x")
+
+        with pytest.raises(ns["_NotSent"]) as error:
+            ns["_call_mcp_tool_http"]("warehouse", "query", {})
+
+        assert str(error.value) == (
+            "warehouse.query was not run: Failed to initialize remote MCP server "
+            "warehouse: x"
+        )
+
+    def test_a_refusal_after_the_send_may_have_run(self):
+        ns = self._ns(relay_code="wall_clock")
+
+        with pytest.raises(RuntimeError) as error:
+            ns["_call_mcp_tool_http"]("warehouse", "query", {})
+
+        assert not isinstance(error.value, ns["_NotSent"])
+        assert "was not run" not in str(error.value)
