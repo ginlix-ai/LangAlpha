@@ -149,7 +149,7 @@ describe('useLiveBars', () => {
     expect(dataRef.current.map(b => b.volume)).toEqual([12, 27]);
   });
 
-  it('protects socket bars after rollover but accepts cached gap fills and fresh corrections', async () => {
+  it('protects a socket candle until the server advances and accepts finalized cached corrections', async () => {
     const { dataRef, result } = setup();
     const feed = result.current;
     feed.beginLoad();
@@ -163,12 +163,18 @@ describe('useLiveBars', () => {
     await act(async () => finish(delta([bar(400, { volume: 11 })], { cached: true })));
     const volumes = () => dataRef.current.map(b => b.volume);
     expect(volumes()).toEqual([10, 20, 10]);
-    mockFetch.mockResolvedValueOnce(delta([bar(400), bar(700), bar(1000)], { cached: true }));
+    // The cache refreshed in the background. Its next bucket proves that
+    // 400 closed, while 700 is still forming and has a newer socket print.
+    const final = bar(400, { high: 4, close: 3, volume: 27 });
+    mockFetch.mockResolvedValueOnce(delta([final, bar(700, { volume: 1 })], { cached: true, watermark: 700000 }));
     await tick(60000);
-    expect(volumes()).toEqual([10, 20, 10, 10]);
-    mockFetch.mockResolvedValueOnce(delta([bar(400, { volume: 27 }), bar(1000)]));
+    expect(dataRef.current[1]).toEqual(final);
+    expect(volumes()).toEqual([10, 27, 10]);
+    // The finalized volume can also be lower than the local estimate.
+    mockFetch.mockResolvedValueOnce(delta([bar(700, { volume: 8 }), bar(1000)], { cached: true }));
     await tick(60000);
-    expect(volumes()).toEqual([10, 27, 10, 10]);
+    expect(mockFetch.mock.calls.at(-1)?.[2]).toBe(700000);
+    expect(volumes()).toEqual([10, 27, 8, 10]);
   });
 
   it('retries a failed minute load once per failure and stops on a genuine empty response', async () => {

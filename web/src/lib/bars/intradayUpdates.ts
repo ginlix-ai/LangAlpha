@@ -10,8 +10,7 @@ export function sameBar(a: ChartBar | undefined, b: ChartBar) {
  * A changed REST head supersedes ticks up to request start. Replay ticks
  * observed during the request. A repeated cached head supersedes nothing. */
 export class IntradayUpdates {
-  // A socket-updated candle stays protected after rollover. A fresh
-  // correction replaces the object, so it no longer needs protection.
+  // A local rollover can precede the server's by a poll or more.
   private readonly socketBars = new WeakSet<ChartBar>();
   private served?: ChartBar;
   private pending?: ChartBar[];
@@ -63,8 +62,10 @@ export class IntradayUpdates {
       if (bar.time < current[0].time) break;
       if (bar === head && keepHead) continue;
       while (i >= 0 && current[i].time > bar.time) i--;
-      if (cached && current[i]?.time === bar.time && this.socketBars.has(current[i])) continue;
       if (bar === head) {
+        // The cache refreshes in the background. A later server bucket
+        // confirms earlier bars are closed, even when the response is cached.
+        if (cached && current[i]?.time === bar.time && this.socketBars.has(current[i])) continue;
         this.served = head;
         for (const tick of this.pending ?? []) {
           if (tick.time >= bar.time && tick.time < bar.time + this.seconds) {
