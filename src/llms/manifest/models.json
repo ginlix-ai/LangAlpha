@@ -67,7 +67,8 @@
         "max"
       ],
       "default": "medium",
-      "write": "parameters.reasoning.effort"
+      "write": "parameters.reasoning.effort",
+      "persistent": "hosted"
     }
   },
   "gpt-6.2-sol": {
@@ -999,7 +1000,8 @@
         "max"
       ],
       "default": "medium",
-      "write": "parameters.reasoning.effort"
+      "write": "parameters.reasoning.effort",
+      "persistent": "client"
     }
   },
   "gpt-6.2-sol-oauth": {

@@ -269,6 +269,11 @@ class ForkLineage(BaseModel):
     carried_at: Optional[datetime] = None
     #: A snapshot fork's standing on its sources; None for a copied fork.
     borrow: Optional[Borrowing] = None
+    #: What each turn the fork inherited ran, as (model, reasoning level),
+    #: read when it was made: a model that runs a mode only on a thread that
+    #: ran nothing else asks it of these, which later edits to the source
+    #: must not change. None for a fork made before it was kept.
+    inherited_runs: Optional[tuple[tuple[Optional[str], Optional[str]], ...]] = None
 
     @classmethod
     def of(cls, metadata: Optional[Mapping[str, Any]]) -> Optional[ForkLineage]:

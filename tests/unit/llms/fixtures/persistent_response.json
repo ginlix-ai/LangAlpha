@@ -1,0 +1,157 @@
+{
+ "access_programs": {
+  "cyber": "standard"
+ },
+ "background": false,
+ "billing": {
+  "payer": "openai"
+ },
+ "completed_at": 1797528799,
+ "created_at": 1797528796,
+ "error": null,
+ "frequency_penalty": 0.0,
+ "id": "resp_093115b450725cee016b241cdc164087d290088d27ee9f5cca",
+ "image": {
+  "context_compression": "disabled"
+ },
+ "incomplete_details": null,
+ "input_transformations": [],
+ "instructions": null,
+ "max_output_tokens": 4000,
+ "max_tool_calls": null,
+ "model": "gpt-6.3-astra",
+ "moderation": null,
+ "object": "response",
+ "output": [
+  {
+   "deadline": "2026-12-18T17:33:16.087099973Z",
+   "id": "rd_093115b450725cee016b241cdc77d887d2a57e50fbe2883477",
+   "reason": "activated",
+   "type": "reasoning_deadline"
+  },
+  {
+   "current_time": "2026-12-17T17:33:16.468617366Z",
+   "id": "ctr_093115b450725cee016b241cdce9e887d2bf5f9504c90b269d",
+   "type": "current_time_reminder"
+  },
+  {
+   "call_id": "call_dfa8d7453c9645e58905540295c7b897",
+   "id": "cc_093115b450725cee016b241cdde17487d296a25a46e3af09ad",
+   "type": "clock_call"
+  },
+  {
+   "call_id": "call_dfa8d7453c9645e58905540295c7b897",
+   "id": "cco_093115b450725cee016b241cde16d487d2b831f743b28c43a6",
+   "output": "2026-12-17T17:33:18.089181211Z",
+   "type": "clock_call_output"
+  },
+  {
+   "current_time": "2026-12-17T17:33:18.14724089Z",
+   "id": "ctr_093115b450725cee016b241cde2c2087d2aa09082de985bcc5",
+   "type": "current_time_reminder"
+  },
+  {
+   "arguments": "{\"a\":2,\"b\":3}",
+   "call_id": "call_bd7888c0ca2549baae60c7edd2d9348c",
+   "id": "fc_093115b450725cee016b241cdef66487d2994a91081a9fc4b4",
+   "name": "add",
+   "status": "completed",
+   "type": "function_call"
+  }
+ ],
+ "parallel_tool_calls": true,
+ "presence_penalty": 0.0,
+ "previous_response_id": null,
+ "prompt_cache_key": null,
+ "prompt_cache_retention": "24h",
+ "reasoning": {
+  "context": "all_turns",
+  "effort": null,
+  "experimental": {
+   "persistent": {
+    "deadline": "24h"
+   }
+  },
+  "mode": "standard",
+  "summary": "detailed"
+ },
+ "safety_identifier": null,
+ "service_tier": "default",
+ "status": "completed",
+ "store": false,
+ "temperature": 1.0,
+ "text": {
+  "format": {
+   "type": "text"
+  },
+  "verbosity": "medium"
+ },
+ "tool_choice": "auto",
+ "tool_usage": {
+  "image_gen": {
+   "input_tokens": 0,
+   "input_tokens_details": {
+    "image_tokens": 0,
+    "text_tokens": 0
+   },
+   "output_tokens": 0,
+   "output_tokens_details": {
+    "image_tokens": 0,
+    "text_tokens": 0
+   },
+   "total_tokens": 0
+  },
+  "web_search": {
+   "num_requests": 0
+  }
+ },
+ "tools": [
+  {
+   "description": "Add two integers.",
+   "name": "add",
+   "output_schema": null,
+   "parameters": {
+    "additionalProperties": false,
+    "properties": {
+     "a": {
+      "type": "integer"
+     },
+     "b": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "a",
+     "b"
+    ],
+    "type": "object"
+   },
+   "strict": true,
+   "type": "function"
+  },
+  {
+   "type": "clock"
+  }
+ ],
+ "top_logprobs": 0,
+ "top_p": 1.0,
+ "truncation": "disabled",
+ "usage": {
+  "input_tokens": 726,
+  "input_tokens_details": {
+   "cache_write_tokens": 0,
+   "cache_write_tokens_details": {
+    "ttl_12h_tokens": 0,
+    "ttl_30m_tokens": 0
+   },
+   "cached_tokens": 0
+  },
+  "output_tokens": 35,
+  "output_tokens_details": {
+   "reasoning_tokens": 0
+  },
+  "total_tokens": 761
+ },
+ "user": null,
+ "metadata": {}
+}

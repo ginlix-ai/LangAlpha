@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage
 
+from src.llms.persistent_items import is_persistent_item
 from src.llms.provider_compaction import without_blocks
 
 # Content-block types carrying provider-bound reasoning. ``reasoning`` covers
@@ -90,7 +91,11 @@ def strip_reasoning(msg: AIMessage) -> AIMessage | None:
 
     content = msg.content
     if isinstance(content, list):
-        kept = [b for b in content if not is_reasoning_block(b)]
+        # Persistent mode's own items are bound to the server that issued them
+        # just as reasoning is (``persistent_items``).
+        kept = [
+            b for b in content if not is_reasoning_block(b) and not is_persistent_item(b)
+        ]
         if len(kept) != len(content):
             update["content"] = kept
 

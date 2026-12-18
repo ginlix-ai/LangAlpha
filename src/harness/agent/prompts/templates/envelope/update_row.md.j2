@@ -108,6 +108,10 @@
    anchor, already prose with its own stamp, so a header would only label the
    clock with a second copy of the time.
 
+   A `persistent_time` row (`persistent.PERSISTENT_TIME_ROW_KIND`) renders bare
+   too: its text is the time, stated on a persistent turn whose model has no
+   clock of its own once the time has moved on since the last one.
+
    A `market_watch` row (`turn.MARKET_WATCH_ROW_KIND`) renders bare too: its
    text is the whole live-price block, framing included, rendered once through
    `envelope/updates.md.j2` when the stamp was written.
@@ -140,7 +144,7 @@
    State only, so it renders the same at both guidance levels. The standing
    rules for reading a row are static prose in the system prefix. #}
 {% if update %}
-{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch", "comment_guidance") %}
+{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch", "comment_guidance", "persistent_time") %}
 {{ update.text }}
 {% elif update.kind == "subagents_switched" %}
 {% if update.provenance.get("allowed") is false %}

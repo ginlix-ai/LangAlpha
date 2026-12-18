@@ -9,7 +9,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.llms.reasoning import ReasoningLevel
+from src.llms.reasoning import TurnEffort
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chat import RequestKey
@@ -484,7 +484,7 @@ class RetryRequest(BaseModel):
         "selection). Omitted, the thread's llm_model, else the account default; "
         "a named model is stored on the thread as a send's is.",
     )
-    reasoning_effort: Optional[ReasoningLevel] = Field(None)
+    reasoning_effort: Optional[TurnEffort] = Field(None)
     fast_mode: Optional[bool] = Field(None)
     keep_full_context: bool = Field(
         default=False,

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Optional, List, Dict, Any, Tuple
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 from harness.core.paths import ARCHIVE_SCOPED_THREAD_DIRS
 from src.server.contracts.status import (
@@ -779,7 +779,7 @@ async def get_thread_metadata(thread_id: str) -> Optional[Dict[str, Any]]:
     if thread_id is None:
         return None
     async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 "SELECT metadata FROM conversation_threads "
                 "WHERE conversation_thread_id = %s",

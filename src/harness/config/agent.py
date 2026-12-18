@@ -606,6 +606,12 @@ class AgentConfig(BaseModel):
     # Who that credential bills, as a failed turn names it; set beside it.
     credential_payer: CredentialPayer | None = Field(default=None, exclude=True)
     subsidiary_llm_clients: dict[str, Any] = Field(default_factory=dict, exclude=True)
+    # The main model at its own default level, set only when the main client
+    # runs persistent reasoning. A persistent turn is the person's own: every
+    # role that would otherwise run a copy of the main client (a subagent with
+    # no model of its own, a summary, fetch) runs this instead, so one turn's
+    # day-long mode is never multiplied across its helpers.
+    steady_llm_client: Any | None = Field(default=None, exclude=True)
     # Scaffolding level per role key, for the model that role actually runs.
     # Written alongside the clients above, because a role without a client of
     # its own still runs a model: by name, or by inheriting the main one.
@@ -933,8 +939,13 @@ class AgentConfig(BaseModel):
             return c.model_copy()
         if not fallback_to_main:
             return None
-        main = self.llm_client
+        main = self.role_base_client()
         return main.model_copy() if main is not None else None
+
+    def role_base_client(self) -> Any | None:
+        """The client a role runs a copy of when it has none of its own: the
+        main client, or its steady twin on a persistent turn."""
+        return self.steady_llm_client if self.steady_llm_client is not None else self.llm_client
 
     def prompt_guidance_for_role(self, role: str) -> str | None:
         """Scaffolding level for the model this role actually runs.

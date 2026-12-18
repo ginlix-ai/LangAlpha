@@ -57,6 +57,10 @@ ENVELOPE_CASES: dict[str, dict] = {
         "handoff": False,
         "reset": False,
     },
+    "envelope/persistent.md.j2": {
+        "mode": "client",
+        "deadline": "3:02 PM EDT, Tuesday, September 9, 2026",
+    },
     "envelope/updates.md.j2": {"stamp": "AAPL 232.10 (+1.2%) as of 15:01 ET"},
     "envelope/update_row.md.j2": {
         "update": {
@@ -187,6 +191,7 @@ def test_state_only_fragments_are_level_agnostic():
         *BASELINE_TEMPLATES,
         "envelope/turn.md.j2",
         "envelope/surface_rules.md.j2",
+        "envelope/persistent.md.j2",
         "envelope/header.md.j2",
         "envelope/update_row.md.j2",
     ]:

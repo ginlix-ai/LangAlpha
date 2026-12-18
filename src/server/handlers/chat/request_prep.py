@@ -22,7 +22,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional, get_args
 
 from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
 from harness.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
-from harness.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
+from harness.agent.middleware.runtime_context import (
+    HomeAway,
+    PersistentTurn,
+    TurnContext,
+    parse_surface,
+)
 from harness.agent.tools.command_handoff import JOB_ENV_KEY
 from src.config.settings import (
     get_langsmith_metadata,
@@ -693,6 +698,11 @@ def build_turn_context(
         tool_timezone=zone
         or get_locale_config(request.locale or "en-US", "en").get("timezone", "UTC"),
     )
+
+
+def with_persistent(turn: TurnContext, mode: str, deadline: datetime) -> TurnContext:
+    """``turn`` running persistent reasoning in ``mode`` until ``deadline``."""
+    return replace(turn, persistent=PersistentTurn(mode=mode, deadline=deadline))
 
 
 def with_bot_surface(

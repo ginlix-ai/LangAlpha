@@ -493,6 +493,7 @@ async def begin_run(
     extra_run_metadata: Optional[dict] = None,
     in_start: Optional[Callable[[Any], Awaitable[None]]] = None,
     runs_in: Optional[str] = None,
+    run_horizon: Optional[int] = None,
 ):
     """The one START-txn entrypoint: maps a ChatRequest onto the durable
     attempt chain — retries chain onto the failed run's turn, forked
@@ -582,7 +583,9 @@ async def begin_run(
                 )
             ),
             fork=fork,
-            run_horizon=request.resume_run_horizon if request.hitl_response else None,
+            # A HITL answer resumes the pause it read; a hosted persistent
+            # turn starts on the history it was judged on.
+            run_horizon=request.resume_run_horizon if request.hitl_response else run_horizon,
             turn_index=(
                 retry_of["turn_index"]
                 if retry_of is not None

@@ -66,8 +66,13 @@ from harness.agent.middleware.runtime_context.surface import (
     names_chat_app,
     parse_surface,
 )
+from harness.agent.middleware.runtime_context.persistent import (
+    PERSISTENT_TIME_ROW_KIND,
+    persistent_paragraph,
+    persistent_time_row,
+)
 from harness.agent.middleware.runtime_context.templates import render_template
-from harness.agent.middleware.runtime_context.turn_context import ForkNotice, HomeAway
+from harness.agent.middleware.runtime_context.turn_context import ForkNotice, HomeAway, PersistentTurn
 from harness.agent.middleware.runtime_context.run_line import reports_back, started_by
 from harness.agent.wire import Device, TurnOrigin
 
@@ -174,6 +179,7 @@ NON_CHANGE_ROW_KINDS = frozenset(
         REBUILD_NOTES_ROW_KIND,
         TIME_UP_ROW_KIND,
         TIME_UP_WITHDRAWN_ROW_KIND,
+        PERSISTENT_TIME_ROW_KIND,
         MARKET_WATCH_ROW_KIND,
         COMMENT_GUIDANCE_ROW_KIND,
     }
@@ -343,6 +349,7 @@ class TurnContextMiddleware(AgentMiddleware):
         home_away: HomeAway | None = None,
         home_back: dict[str, Any] | None = None,
         forked: ForkNotice | None = None,
+        persistent: PersistentTurn | None = None,
         is_subagent: bool = False,
     ) -> None:
         super().__init__()
@@ -362,6 +369,7 @@ class TurnContextMiddleware(AgentMiddleware):
         self._home_back = home_back
         self._forked = None if is_subagent else forked
         self._is_subagent = is_subagent
+        self._persistent = None if is_subagent else persistent
         # Set once the turn-open hook has run on this instance; see
         # ``abefore_model``.
         self._opened = False
@@ -462,6 +470,10 @@ class TurnContextMiddleware(AgentMiddleware):
             # the model was told.
             if key is not None:
                 provenance["rules_key"] = key
+            # The deadline the row's persistent paragraph states, so a later
+            # call can tell whether a compaction took the brief from view.
+            if self._persistent is not None:
+                provenance["persistent"] = self._persistent.deadline.isoformat()
             # The low-disk line is a present-tense instruction in a row nothing
             # rewrites, so the first turn a reading shows it no longer holds
             # takes it back. A turn without a reading records nothing, leaving
@@ -535,16 +547,31 @@ class TurnContextMiddleware(AgentMiddleware):
         # time-up rows against it as every later call does, rather than acting
         # on an ask that ran out with the interrupted run.
         if self._opened:
-            return self._time_up(state)
+            return _joined(
+                self._time_up(state),
+                persistent_time_row(
+                    self._persistent, state, now=datetime.now(tz=UTC), opened=self._now,
+                    zone=self._zone(state), schema_version=TURN_SCHEMA_VERSION,
+                    briefed=last_stated(state, TURN_ROW_KIND, "persistent"),
+                ),
+            )
         opened = await self.abefore_agent(state, runtime, resumed=True)
-        ending = self._time_up(state)
-        if opened is None or ending is None:
-            return opened or ending
-        return {"messages": [*opened["messages"], *ending["messages"]]}
+        return _joined(opened, self._time_up(state))
 
     def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
         # Sync fallback: the async agent won't call this but the protocol requires it.
         return None
+
+    def restated_after_summary(self, state: Any) -> list[Any]:
+        """The persistent brief, when the summary just written took it from
+        view: the call answering from the summary is sent it, since an answer
+        there would end the turn before the next call restates it."""
+        row = persistent_time_row(
+            self._persistent, state, now=datetime.now(tz=UTC), opened=self._now,
+            zone=self._zone(state), schema_version=TURN_SCHEMA_VERSION,
+            briefed=last_stated(state, TURN_ROW_KIND, "persistent"), brief_only=True,
+        )
+        return list(row["messages"]) if row else []
 
     # -- the turn's end -------------------------------------------------------
 
@@ -660,6 +687,9 @@ class TurnContextMiddleware(AgentMiddleware):
             "home_away": None if self._is_subagent else self._home_away,
             "home_back": home_back,
             "forked": forked,
+            "persistent": (
+                persistent_paragraph(self._persistent, zone) if self._persistent else None
+            ),
         }
         return render_template("envelope/turn.md.j2", **fields)
 
@@ -956,3 +986,9 @@ def _last_disk_low(state: Any) -> bool:
     can no longer read needs no taking back.
     """
     return last_stated(state, TURN_ROW_KIND, "disk_low", False) is True
+
+
+def _joined(*updates: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The rows of several hook results, in order, as one; None for none."""
+    messages = [m for u in updates if u for m in u["messages"]]
+    return {"messages": messages} if messages else None

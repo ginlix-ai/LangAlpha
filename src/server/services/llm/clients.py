@@ -8,6 +8,7 @@ model for a turn and building a client for a model are different questions.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,7 @@ from src.llms.model_spec import (
     summary_reasoning_effort,
 )
 from src.llms.preferences import resolve_tuning, resolve_turn_tuning
+from src.llms.reasoning import PERSISTENT, PERSISTENT_TURN_S
 from src.server.services.policy import OWN_SUBSCRIPTIONS, Policy, raise_model_denied
 from src.server.services.account import require_policy
 
@@ -439,7 +441,17 @@ async def resolve_oauth_llm_client(
     provider = model_info["provider"]
 
     try:
-        token = await valid_token(user_id, provider)
+        # The client keeps this token for the whole turn, and a persistent
+        # turn, on a built-in model that runs one, may last a day.
+        runs_persistent = (
+            reasoning_effort == PERSISTENT
+            and custom_entry is None
+            and mc.get_persistent_mode(model_name) is not None
+        )
+        token = await valid_token(
+            user_id, provider,
+            lasts=timedelta(seconds=PERSISTENT_TURN_S) if runs_persistent else None,
+        )
     except OAuthReauthRequired as e:
         raise_oauth_reauth_required(subscription, model_name, e.code)
     except OAuthPlanNoApiAccess:
@@ -931,7 +943,9 @@ async def _resolve_role_clients(
                     else None
                 )
                 config.subsidiary_llm_clients[role.key] = (
-                    summary_client or config.llm_client.model_copy()
+                    summary_client
+                    # Never the persistent client itself (``steady_llm_client``).
+                    or config.role_base_client().model_copy()
                 )
                 # The copy runs the MAIN model, so the level resolved for the
                 # role's own name stops being the answer for it.
@@ -972,6 +986,11 @@ async def _resolve_fallback_clients(
         return
 
     platform_ok = not is_own_key_turn(config)
+    # Persistent is the main model's mode on this thread, never a fallback's:
+    # a fallback serves subagents too, and a hosted thread runs it only from
+    # its first turn.
+    if reasoning_effort == PERSISTENT:
+        reasoning_effort = None
 
     async def _resolve_one(model_name: str):
         try:
@@ -1096,6 +1115,13 @@ async def resolve_clients(
     the role list is built here because both things that read it, the BYOK
     prefetch and the role resolver, are below this line.
     """
+    if reasoning_effort == PERSISTENT:
+        from src.llms.llm import LLM as LLMFactory
+
+        if LLMFactory.get_model_config().get_persistent_mode(effective_model) is None:
+            # A thread kept on persistent across a switch to a model without
+            # it runs that model's own level, as the composer shows.
+            reasoning_effort = None
     main_tuning = resolve_turn_tuning(
         model_pref, effective_model,
         reasoning_effort=reasoning_effort, fast_mode=fast_mode,
@@ -1133,6 +1159,26 @@ async def resolve_clients(
     if main.client is not None:
         _stamp(config, main.client, config.prompt_guidance)
         config.llm_client = main.client
+        if (main.client.metadata or {}).get("reasoning_effort") == PERSISTENT:
+            # The same model on the same key and speed at the level the
+            # person's Settings give it, for every role that would otherwise
+            # copy the persistent client.
+            steady = await resolve_model_client(
+                user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
+                reasoning_effort=resolve_tuning(model_pref, effective_model).reasoning_effort,
+                service_tier=_tier_for(main_tuning.fast_mode),
+                allow_platform_fallback=True, policy=policy,
+                _pref_cache=model_pref, _byok_cache=byok_cache,
+            )
+            if steady.client is not None:
+                _stamp(config, steady.client, config.prompt_guidance)
+                if config.credential_payer and config.credential_payer.payer == "credits":
+                    # Persistent runs on the person's own key or sign-in (or
+                    # a self-hosted server's own key), never on credits: there
+                    # the turn runs at the Settings level, as the composer shows.
+                    config.llm_client = steady.client
+                else:
+                    config.steady_llm_client = steady.client
     elif user_defined:
         # Custom model selected but no usable key — fail loud with a CTA.
         raise_byok_key_required(effective_model)

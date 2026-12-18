@@ -14,7 +14,7 @@ from harness.agent.middleware.model_resilience import (
     build_fallback_pairs,
 )
 from harness.config import AgentConfig
-from src.llms.model_identity import client_label
+from src.llms.model_identity import client_effort, client_label
 
 
 @dataclass(frozen=True)
@@ -25,11 +25,20 @@ class TurnModel:
     client: Any
     name: str
     guidance: str
+    #: What a subagent with no model of its own runs: ``client``, or on a
+    #: persistent turn the same model at its default level
+    #: (``AgentConfig.steady_llm_client``).
+    role_client: Any = None
 
     @property
     def label(self) -> str:
         """The model as the agent is told it runs on."""
         return client_label(self.client, self.name)
+
+    @property
+    def role_label(self) -> str:
+        """The model as a subagent with no model of its own is told it runs on."""
+        return client_label(self.role_client or self.client, self.name)
 
 
 def turn_model(
@@ -55,12 +64,18 @@ def turn_model(
         name = (config.llm.background_name if background else config.llm.name) or ""
 
     guidance = turn_guidance(config, name)
-    stamp_call_metadata(
-        client,
-        prompt_guidance=guidance,
-        compaction_profile=config.compaction.profile,
+    steady = None if background or llm_override is not None else config.steady_llm_client
+    for each in (client, steady):
+        if each is not None:
+            stamp_call_metadata(
+                each,
+                prompt_guidance=guidance,
+                compaction_profile=config.compaction.profile,
+            )
+    return TurnModel(
+        client=client, name=name, guidance=guidance,
+        role_client=steady if steady is not None else client,
     )
-    return TurnModel(client=client, name=name, guidance=guidance)
 
 
 def turn_guidance(config: AgentConfig, model_name: str) -> str:
@@ -77,10 +92,30 @@ def turn_guidance(config: AgentConfig, model_name: str) -> str:
     return resolve_prompt_guidance(model_name)
 
 
+def _hosted_persistent(client: Any) -> bool:
+    """Whether ``client`` runs a persistent turn its provider keeps."""
+    from src.llms.llm import LLM
+    from src.llms.model_identity import catalog_model
+    from src.llms.reasoning import PERSISTENT
+
+    name = catalog_model(client)
+    return (
+        client_effort(client) == PERSISTENT
+        and name is not None
+        and LLM.get_model_config().get_persistent_mode(name) == "hosted"
+    )
+
+
 def build_model_resilience_middleware(
     config: AgentConfig, turn: TurnModel
 ) -> ModelResilienceMiddleware:
-    """Retry + fallback + client-visible progress in a single middleware."""
+    """Retry + fallback + client-visible progress in a single middleware.
+
+    A call on a model whose provider runs persistent mode takes no fallback:
+    a fallback's answer in its history would close the mode on the thread for
+    good, which a failed turn the person can send again does not. Judged per
+    call, so subagents on other models keep theirs.
+    """
     return ModelResilienceMiddleware(
         primary_name=turn.name,
         primary_client=turn.client,
@@ -93,4 +128,5 @@ def build_model_resilience_middleware(
         # Every stack built from this config mounts compaction outside
         # resilience exactly when it is on.
         compacts_overflow=config.compaction.enabled,
+        stands_alone=_hosted_persistent,
     )

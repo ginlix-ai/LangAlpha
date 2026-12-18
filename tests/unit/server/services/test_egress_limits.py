@@ -57,8 +57,11 @@ class _FakeRedis:
         self.values[key] = self.values.get(key, 0) + 1
         return self.values[key]
 
-    async def expire(self, key: str, ttl: int) -> bool:
+    async def expire(self, key: str, ttl: int, nx: bool = False, gt: bool = False) -> bool:
         self._guard("expire", key)
+        held = self.ttls.get(key)
+        if (nx and held is not None) or (gt and (held is None or ttl <= held)):
+            return False
         self.ttls[key] = ttl
         return True
 

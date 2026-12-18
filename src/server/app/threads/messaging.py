@@ -678,6 +678,10 @@ async def _handle_send_message(
             resolve=resolve,
         )
 
+        await thread_model.refuse_late_hosted_persistent(
+            thread_id, config, fall_back=from_service
+        )
+
         # is_byok is True only when the stamped credential_source confirms the user
         # supplied their own key (OAUTH or BYOK), not merely that a client object exists.
         is_byok = config.credential_source in (CredentialSource.OAUTH, CredentialSource.BYOK)

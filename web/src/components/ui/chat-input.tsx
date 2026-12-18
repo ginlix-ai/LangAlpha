@@ -21,9 +21,11 @@ import { focusWithoutRing } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
+import type { TurnModel } from '@/types/chat';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
-import { isCodexModel, resolveEffort } from '@/lib/modelTuning';
+import { isCodexModel, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
+import { PERSISTENT } from '@/lib/effortLabels';
 import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
 import {
   ComposerAttachments, ComposerChips, DraftTokenLayer, DropOverlay, FilesHoldHint, SendStopButton, ToolbarOverflowMenu, VoiceButton, VoiceOverlay,
@@ -178,6 +180,8 @@ export interface ChatInputProps {
   onPickReasoningEffort?: ((effort: string | null) => void) | null;
   onPickFastMode?: ((fast: boolean | null) => void) | null;
   threadModels?: string[];
+  /** The model and level each turn on screen ran, where the server named it. */
+  threadTurnModels?: TurnModel[];
   dropdownDirection?: 'up' | 'down';
   minRows?: number;
   /**
@@ -223,6 +227,8 @@ function settleAfterSend(field: HTMLTextAreaElement | null): void {
   // The answer lands where the on-screen keyboard is.
   if (onScreenKeyboardUp()) field.blur();
 }
+
+const NO_TURN_MODELS: TurnModel[] = [];
 
 function ChatInput({
   onSend,
@@ -271,6 +277,7 @@ function ChatInput({
   onPickFastMode = null,
   // All models used in this thread (listed under the favorites)
   threadModels: threadModelsProp = [],
+  threadTurnModels = NO_TURN_MODELS,
   // Dropdown direction: 'up' (default, for bottom-positioned inputs) or 'down' (for mid-page inputs like ThreadGallery)
   dropdownDirection = 'up',
   // Minimum visible rows for the textarea (default 1 = compact; pass 2 for roomier non-ChatView callsites)
@@ -322,7 +329,7 @@ function ChatInput({
     workspaceId: selectedWorkspaceId,
     claudeCodeAllowed: capabilities.claudeCode,
   });
-  const { metadata: modelMetadata } = list;
+  const { metadata: modelMetadata, payers: modelPayers } = list;
   const [ownModel, setOwnModel] = useSeededModel(defaultModel);
   const pillModel = hostModel === undefined ? ownModel : hostModel;
   const sentModel = hostSendModel === undefined ? pillModel : hostSendModel;
@@ -366,7 +373,11 @@ function ChatInput({
     ? null
     : tuning.reasoningEffort === null
       ? settingsEffort
-      : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
+      // Persistent sits beside the ladder, so it shows only where the model
+      // offers it; elsewhere the pill shows the Settings level the server runs.
+      : tuning.reasoningEffort === PERSISTENT
+        ? (pillModel && offersPersistent(modelMetadata[pillModel], modelPayers[pillModel]) ? PERSISTENT : settingsEffort)
+        : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
   const resolvedFastMode = tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
   // A composer with no thread behind it hands its picks to the thread its
   // send starts, which keeps them as its own.
@@ -930,13 +941,21 @@ function ChatInput({
   });
   // The model pill names the level and the picker sets it; the level is the
   // first of the pill to go when the toolbar is short of room.
+  // The API runs a thread in persistent mode only while every turn on it did,
+  // so once one ran any other way the row stays, greyed, saying why. The
+  // server holds the same rule over the whole thread, not only what is loaded.
+  const persistentBlocked = pillModel && persistentClosed(pillModel, modelMetadata[pillModel], threadTurnModels)
+    ? t('chat.modelSelector.persistentNewThread')
+    : undefined;
+  const persistent = useMemo(() => ({ blocked: persistentBlocked }), [persistentBlocked]);
   const modelTuning = useMemo<ModelTuning>(() => ({
     reasoningEffort: resolvedEffort,
     defaultEffort: settingsEffort,
     onReasoningEffortChange: handleReasoningEffortChange,
     fastMode: resolvedFastMode,
     onFastModeChange: handleFastModeChange,
-  }), [resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange]);
+    persistent,
+  }), [resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange, persistent]);
 
   // A compaction just landed counts too: the ring stays, empty, until the
   // next call reports the window it left.

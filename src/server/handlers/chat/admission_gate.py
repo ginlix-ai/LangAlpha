@@ -58,6 +58,9 @@ ADMISSION_CONFLICT_CODES = {
     "comments_unavailable",
     # A shared workspace's thread whose running turn another member sent.
     "another_member",
+    # Hosted persistent on a thread whose history ran another way, found at
+    # admission after a turn settled since the route's own check.
+    "persistent_needs_new_thread",
 }
 
 

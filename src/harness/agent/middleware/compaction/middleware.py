@@ -329,6 +329,8 @@ class CompactionMiddleware(AgentMiddleware):
         self._rebuilds: StalePinRebuilds = StalePinRebuilds()
         # The baseline sections a call is sent; see with_baseline.
         self._sections: Callable[[Any], Mapping[str, str]] | None = None
+        # Rows the call after a summary needs again; see with_restated.
+        self._restated: Callable[[Any], list[AnyMessage]] | None = None
 
     @classmethod
     def for_agent(
@@ -479,6 +481,14 @@ class CompactionMiddleware(AgentMiddleware):
             else None
         )
         rows = [row for row in (compaction.note_row(), carried) if row is not None]
+        if self._restated is not None:
+            # The view after the summary, read as it stands: the earlier
+            # summary's cut no longer applies to it.
+            rows += self._restated({
+                **request.state,
+                "messages": [*compaction.messages, *rows],
+                "_summarization_event": None,
+            })
         # A refusal of the view says nothing of what the summary made room
         # for, so its messages are fitted by estimate like any others. The
         # note and the carried step go into history ahead of the answer
@@ -1117,6 +1127,17 @@ class CompactionMiddleware(AgentMiddleware):
         """
         main = copy.copy(self)
         main._sections = sections
+        return main
+
+    def with_restated(self, restated: Callable[[Any], list[AnyMessage]]) -> CompactionMiddleware:
+        """This middleware, adding ``restated`` of the state a summary leaves
+        to the call that answers from it. A row the summary took from view
+        that the turn cannot go a call without (a persistent turn's brief)
+        comes back in that call, rather than in the next one, which an answer
+        may never reach. For the main agent's stack only.
+        """
+        main = copy.copy(self)
+        main._restated = restated
         return main
 
     def with_scratchpad_notes(self, notes_dir: str) -> CompactionMiddleware:
