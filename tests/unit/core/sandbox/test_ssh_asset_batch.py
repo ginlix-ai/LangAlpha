@@ -1209,6 +1209,82 @@ async def test_revoked_first_install_cannot_recreate_workspace(machine, monkeypa
     assert not list(Path(machine.layout.internal).glob(".assets-*"))
 
 
+async def test_retirement_keeps_a_siblings_launcher_and_shared_runtime(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[
+        MCPServerConfig(name="demo", command="uv", args=["run", "python", "demo.py"])
+    ]))
+    tool = MCPToolInfo("lookup", "Read.", {"type": "object"}, "demo")
+    await tool_overlay.install_tool_modules(
+        machine,
+        project=ProjectContext("alpha", "alpha"),
+        mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": [tool]}),
+        server_files={"demo.py": b"import _bootstrap", "_bootstrap.py": b"shared"},
+    )
+    machine.config.mcp.servers = []
+    await tool_overlay.install_tool_modules(
+        machine,
+        project=ProjectContext("beta", "beta"),
+        mcp_registry=SimpleNamespace(get_all_tools=lambda: {}),
+        server_files={},
+    )
+    folder = Path(machine.layout.mcp_servers)
+    assert (folder / "demo.py").read_bytes() == b"import _bootstrap"
+    assert (folder / "_bootstrap.py").read_bytes() == b"shared"
+
+
+async def test_superseded_sync_cannot_replace_or_prune_server_files(machine, tmp_path):
+    from tests.unit.core.sandbox.test_sync_partial_failure import _make_sandbox
+
+    sandbox = _make_sandbox([])
+    sandbox._work_dir = machine._work_dir
+    sandbox._upload_call = machine._upload_call
+    sandbox._exec_call = machine._exec_call
+    sandbox.adownload_file_bytes = machine.adownload_file_bytes
+    sandbox._install_tool_modules = Sandbox._install_tool_modules.__get__(sandbox)
+    sandbox.tool_generator = ToolFunctionGenerator()
+    source = tmp_path / "demo.py"
+    sandbox.config.mcp.servers = [
+        MCPServerConfig(name="demo", command="uv", args=["run", "python", str(source)])
+    ]
+    target = Path(machine.layout.mcp_servers, "demo.py")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    registry = sandbox.mcp_registry
+    project = ProjectContext("alpha", "alpha")
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(version):
+        source.write_text(version)
+        registry.get_all_tools.return_value = {
+            "demo": [MCPToolInfo("lookup", version, {"type": "object"}, "demo")]
+        }
+        await assets.sync_sandbox_assets(
+            sandbox, project=project, known_layout_version=assets.CURRENT_LAYOUT_VERSION
+        )
+
+    await sync("initial")
+    snapshot = ledger.read_bytes()
+    await sync("winning")
+    committed = ledger.read_bytes()
+    extra = target.with_name("retired.py")
+    extra.write_bytes(b"keep until accepted")
+    sandbox.adownload_file_bytes = AsyncMock(return_value=snapshot)
+    with pytest.raises(tool_overlay.ToolOverlayError, match="superseded"):
+        await sync("stale")
+    assert ledger.read_bytes() == committed
+    assert target.read_text() == "winning"
+    assert extra.exists()
+    assert "winning" in Path(machine.layout.tools, "demo.py").read_text()
+
+    sandbox.adownload_file_bytes = machine.adownload_file_bytes
+    await sync("current")
+    assert target.read_text() == "current"
+    assert not extra.exists()
+    assert "mcp_servers/demo.py" in machine.members()
+    sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+
+
 async def test_delayed_tool_archive_cannot_restore_a_withdrawn_server(machine, monkeypatch):
     machine.tool_generator = ToolFunctionGenerator()
     server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")

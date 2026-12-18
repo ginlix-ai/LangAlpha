@@ -804,7 +804,6 @@ class TestWorkspaceOverlayGate:
         sandbox._write_unified_manifest = AsyncMock()
         sandbox._cleanup_legacy_manifests = AsyncMock()
         sandbox._upload_mcp_server_files_impl = AsyncMock(return_value=set())
-        sandbox._prune_mcp_server_files = AsyncMock()
         sandbox._upload_internal_packages = AsyncMock(
             return_value=kwargs.pop("packages_replaced", False)
         )
@@ -946,6 +945,7 @@ class TestWorkspaceOverlayGate:
             project=ProjectContext(self.WORKSPACE, self.DIR),
             tool_version=version,
             union_ledger=ledger,
+            server_files=None,
             mcp_registry=sandbox.mcp_registry,
         )
 
@@ -989,7 +989,6 @@ class TestWorkspaceOverlayGate:
         assert "tool_modules" not in result.refreshed_modules
         assert "mcp_servers" not in result.refreshed_modules
         sandbox._upload_mcp_server_files_impl.assert_not_awaited()
-        sandbox._prune_mcp_server_files.assert_not_awaited()
         sandbox._install_tool_modules.assert_not_awaited()
         sandbox._prune_disabled_tool_modules.assert_not_awaited()
         if force:

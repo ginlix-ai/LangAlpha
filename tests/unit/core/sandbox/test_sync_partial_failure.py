@@ -1,10 +1,4 @@
-"""One upload failing must not leave the MCP config running files that are gone.
-
-The server files, the shared packages and the skills upload in parallel, and
-the MCP config is installed after them. A skill failure used to skip that
-install after the server files had already been pruned, so servers moved off
-stdio kept launching deleted files on every acquire.
-"""
+"""Skills and tool publication can fail independently during a workspace sync."""
 
 from __future__ import annotations
 
@@ -23,7 +17,6 @@ from harness.config.core import (
     SecurityConfig,
 )
 from harness.core.project_context import ProjectContext
-from harness.core.sandbox import assets
 from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 from harness.core.sandbox.runtime import ExecResult, SandboxRuntime, SandboxTransientError
 from tests.unit.core.sandbox.fake_provider import fake_provider
@@ -31,7 +24,6 @@ from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
 PROJECT = ProjectContext("ws-1", "acme-ab12")
-EXPECTED = {"price_data_mcp_server.py", "_bootstrap.py"}
 
 
 def _make_sandbox(order: list[str]):
@@ -67,10 +59,7 @@ def _make_sandbox(order: list[str]):
     sandbox._start_internal_mcp_servers = AsyncMock()
     sandbox._write_unified_manifest = AsyncMock()
     sandbox._cleanup_legacy_manifests = AsyncMock()
-    sandbox._upload_mcp_server_files_impl = AsyncMock(return_value=EXPECTED)
-    sandbox._prune_mcp_server_files = AsyncMock(
-        side_effect=lambda expected: order.append("prune")
-    )
+    sandbox._upload_mcp_server_files_impl = AsyncMock()
     sandbox._upload_internal_packages = AsyncMock()
     sandbox._download_skills_lock = AsyncMock(return_value=None)
     sandbox._prune_remote_skills = AsyncMock()
@@ -166,7 +155,8 @@ async def test_inconclusive_receiver_read_cannot_start_a_publication(tmp_path, r
 @pytest.mark.asyncio
 async def test_download_outage_uses_receiver_ledger_for_publication(tmp_path):
     sandbox = _make_sandbox([])
-    sandbox.adownload_file_bytes.side_effect = SandboxTransientError("cannot download")
+    sandbox.adownload_file_bytes.side_effect = RuntimeError("provider transport failure")
+    sandbox.provider.is_transient_error.return_value = True
     sandbox._exec_call = AsyncMock(
         return_value=ExecResult('{"publications":{"acme-ab12":"original"}}', "", 0)
     )
@@ -186,7 +176,7 @@ class TestASkillFailure:
         with pytest.raises(OSError, match="cross-device"):
             await _sync(sandbox, tmp_path)
 
-        assert order == ["install", "prune"]
+        assert order == ["install"]
         # Unwritten, so the next acquire retries the skills.
         sandbox._write_unified_manifest.assert_not_awaited()
 
@@ -206,9 +196,9 @@ class TestASkillFailure:
 class TestAnMcpInputFailure:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "upload", ["_upload_mcp_server_files_impl", "_upload_internal_packages"]
+        "upload", ["_install_tool_modules", "_upload_internal_packages"]
     )
-    async def test_stops_before_the_install_and_keeps_the_old_files(
+    async def test_does_not_stamp_a_failed_install(
         self, tmp_path, upload
     ):
         order: list[str] = []
@@ -218,14 +208,13 @@ class TestAnMcpInputFailure:
         with pytest.raises(RuntimeError, match="upload failed"):
             await _sync(sandbox, tmp_path)
 
-        # No prune: the config still installed may launch any of those files.
         assert order == []
         sandbox._write_unified_manifest.assert_not_awaited()
 
 
 class TestASuccessfulSync:
     @pytest.mark.asyncio
-    async def test_prunes_after_the_install_with_what_the_upload_shipped(
+    async def test_sends_an_empty_server_set_to_retire_the_last_launcher(
         self, tmp_path
     ):
         order: list[str] = []
@@ -233,8 +222,9 @@ class TestASuccessfulSync:
 
         result = await _sync(sandbox, tmp_path)
 
-        assert order == ["install", "prune"]
-        sandbox._prune_mcp_server_files.assert_awaited_once_with(EXPECTED)
+        assert order == ["install"]
+        sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+        assert sandbox._install_tool_modules.await_args.kwargs["server_files"] == {}
         assert set(result.refreshed_modules) == {
             "mcp_servers",
             "internal_packages",
@@ -244,20 +234,13 @@ class TestASuccessfulSync:
         sandbox._write_unified_manifest.assert_awaited_once()
 
 
-class TestTheUploadPrunesNothing:
-    @pytest.mark.asyncio
-    async def test_only_the_prune_removes_a_file_no_longer_shipped(self):
-        sandbox = _make_sandbox([])
-        stale = f"{WORK_DIR}/mcp_servers/price_data_mcp_server.py"
-        sandbox.als_directory = AsyncMock(
-            return_value=[
-                {"name": "price_data_mcp_server.py", "path": stale, "is_dir": False}
-            ]
-        )
-
-        expected = await assets._upload_mcp_server_files_impl(sandbox)
-        commands = [c.args[0] for c in sandbox.runtime.exec.await_args_list]
-        assert not any(c.startswith("rm") for c in commands)
-
-        await assets._prune_mcp_server_files(sandbox, expected)
-        assert sandbox.runtime.exec.await_args.args[0] == f"rm -f {stale}"
+@pytest.mark.asyncio
+async def test_changed_source_cannot_be_stamped_as_the_previous_version(tmp_path):
+    sandbox = _make_sandbox([])
+    manifest = await sandbox._compute_sandbox_manifest()
+    manifest["modules"]["mcp_servers"]["files"]["missing.py"] = "previous"
+    with patch.object(sandbox, "_compute_sandbox_manifest", AsyncMock(return_value=manifest)):
+        with pytest.raises(RuntimeError, match="server files changed"):
+            await _sync(sandbox, tmp_path)
+    sandbox._install_tool_modules.assert_not_awaited()
+    sandbox._write_unified_manifest.assert_not_awaited()

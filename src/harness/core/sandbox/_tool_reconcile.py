@@ -22,6 +22,7 @@ class OverlayArgs(TypedDict):
     root: str
     dirName: str
     servers: dict
+    serverFiles: Optional[list[str]]
     held: list[str]
     unionTools: str
     unionDocs: str
@@ -225,6 +226,31 @@ def listdir(path):
         return []
     except OSError as exc:
         fail("cannot list %s: %s" % (path, exc))
+
+
+def prune_server_files(args, ledger):
+    """Retire old launchers under the same lock as the replacement config."""
+    names = args.get("serverFiles")
+    if names is None:
+        return
+    folder = Path(args["root"], "mcp_servers")
+    if folder.is_symlink():
+        raise ValueError("Invalid MCP server directory")
+    keep = set(names) | {".mcp_manifest.json", ".sandbox_manifest.json"}
+    # An older entry point still claimed by a sibling may import shared
+    # runtime modules even when this workspace no longer ships any.
+    retained = {
+        Path(arg).name
+        for entry in ledger["servers"].values()
+        for arg in entry.get("args") or ()
+        if isinstance(arg, str) and Path(arg).parent == folder
+    } - keep
+    for name in listdir(folder):
+        if retained and (name in retained or name.startswith("_")):
+            continue
+        path = folder / name
+        if name not in keep and (path.is_symlink() or path.is_file()):
+            path.unlink(missing_ok=True)
 
 
 def prune_union(orphaned, *, union_tools, union_docs, expected, legacy_client):
@@ -655,6 +681,7 @@ def reconcile(
         config["servers"] = {**held_view(path, held), **(config.get("servers") or {})}
         config["computer_config_version"] = ledger["config_version"]
         write_json(path, config)
+        prune_server_files(args, ledger)
         pruned = prune_union(
             orphaned,
             union_tools=args["unionTools"],

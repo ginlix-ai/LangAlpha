@@ -156,6 +156,7 @@ async def install_tool_modules(
     mcp_registry: Any,
     tool_version: str | None = None,
     union_ledger: dict | None = None,
+    server_files: dict[str, bytes] | None = None,
 ) -> None:
     """Publish this workspace's wrappers and reconcile the computer's union.
 
@@ -192,7 +193,9 @@ async def install_tool_modules(
         }
     server_names = sorted(tools_by_server)
 
-    uploads: list[tuple[bytes, str]] = []
+    uploads = [
+        (data, f"{layout.mcp_servers}/{name}") for name, data in (server_files or {}).items()
+    ]
 
     # The client ships with this workspace's own server entries as a floor and
     # folds in the union at import, reading the ledger the reconcile writes.
@@ -285,6 +288,7 @@ async def install_tool_modules(
         "root": layout.root,
         "dirName": project.dir_name or "",
         "servers": my_entries,
+        "serverFiles": sorted(server_files) if server_files is not None else None,
         "held": held,
         "unionTools": layout.tools,
         "unionDocs": layout.tools_docs,
