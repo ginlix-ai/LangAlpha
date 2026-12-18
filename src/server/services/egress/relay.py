@@ -656,7 +656,9 @@ def _upstream_reason(e: httpx.HTTPError) -> str:
 
 
 def _vendor_headers(
-    prepared: PreparedRelay, incoming: dict[str, str]
+    prepared: PreparedRelay,
+    incoming: dict[str, str],
+    admitted: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     # Keys normalized to lowercase: a case-preserving copy plus a title-case
     # setdefault would put the same header on the wire twice.
@@ -679,6 +681,12 @@ def _vendor_headers(
     headers.pop("mcp-method", None)
     headers.pop("mcp-name", None)
     headers.update(_routing_headers(prepared.canonical))
+    # What admission decided about this call for the vendor's server to
+    # enforce (a paid call's ceiling, ``MeteredCall.ceiling_headers``). After
+    # the filter, so a name the caller sent is overwritten, and none of these
+    # names is in the allowlist, so a caller cannot send one on a call that
+    # sets none.
+    headers.update(admitted or {})
     # Last, and never merged with what came in: the credential is the one part
     # of this request the caller has no say in. A built-in's carries the
     # client and the caller's identity over everything else
@@ -749,15 +757,17 @@ async def open_upstream(
     prepared: PreparedRelay,
     incoming_headers: dict[str, str],
     dispatch: Dispatch | None = None,
+    admitted: Mapping[str, str] | None = None,
 ) -> httpx.Response:
     """Send the canonical body to the pinned destination; one 401 retry when
     the stored bundle has visibly rotated since we read it. A vendor redirect
     is refused rather than followed or relayed on. The destination is the one
     ``prepare_relay`` pinned. ``dispatch`` records how far the request got,
-    which a paid call's charge depends on when this raises."""
+    which a paid call's charge depends on when this raises; ``admitted`` is
+    the headers admission set for the vendor's server (``_vendor_headers``)."""
     client = get_relay_client()
     url, headers, extensions = prepared.target.pinned_kwargs(
-        _vendor_headers(prepared, incoming_headers)
+        _vendor_headers(prepared, incoming_headers, admitted)
     )
     # A server allowed longer than the fixed clock may stay silent that long
     # (a slow query answers only at the end), so the read waits out its limit

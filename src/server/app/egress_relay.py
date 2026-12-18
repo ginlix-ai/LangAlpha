@@ -40,8 +40,14 @@ from src.server.services.egress.jsonrpc import (
     JsonRpcRejected,
     canonicalize_request,
 )
-from src.server.services.egress.limits import HeldSlot, acquire_slot
-from src.server.services.egress.metering import MeteredCall, admit
+from src.server.services.egress.limits import (
+    SLOT_WAIT_S,
+    HeldSlot,
+    SharedSlot,
+    acquire_slot,
+    shared_key_slot,
+)
+from src.server.services.egress.metering import MeteredCall, admit, paid_meter
 from src.server.services.egress.refusal_watch import watch_for
 from src.server.services.egress.relay import (
     MAX_RESPONSE_BYTES,
@@ -128,6 +134,21 @@ def _answers_a_request(raw_body: bytes) -> bool:
         return False
 
 
+async def _abandon(
+    resources: AsyncExitStack, metered: MeteredCall | None, shared: SharedSlot
+) -> None:
+    """Release what a call that ended before relaying a reply holds.
+    Shielded: a cancellation here (client gone during setup) would otherwise
+    skip aclose and leak the slot + connection."""
+    with anyio.CancelScope(shield=True):
+        await resources.aclose()
+        if metered is not None:
+            await metered.finish(None, complete=False)
+        # The vendor counts only a call it was sent, so the minute does too.
+        if metered is None or not metered.dispatch.sent:
+            await shared.unspend()
+
+
 @router.post("/v1/egress/{grant_id}")
 async def relay(grant_id: str, request: Request) -> Response:
     # One wall-clock budget covers authenticate-to-last-byte, and the
@@ -136,12 +157,37 @@ async def relay(grant_id: str, request: Request) -> Response:
     # unbounded key derivations and DB connections past the limiter.
     loop = asyncio.get_running_loop()
     started = loop.time()
+    # Time spent waiting for slots, which the clock does not count: a call
+    # that queued still has its whole clock for the rest. Every wait together
+    # is at most ``SLOT_WAIT_S`` from the start.
+    queued = 0.0
     deadline = started + WALL_CLOCK_S
-
     resources = AsyncExitStack()
+
+    async def _queue_for(gate, clock):
+        """Enter the slot ``gate(budget_s)`` opens, waiting at most what is
+        left of ``SLOT_WAIT_S``; the clock is held off while it waits and
+        then moved on by the wait."""
+        nonlocal queued, deadline
+        budget = max(0.0, started + SLOT_WAIT_S - loop.time())
+        clock.reschedule(deadline + budget)
+        entered = loop.time()
+        held = await resources.enter_async_context(gate(budget))
+        # Capped: a gate's last Redis try may end a round trip past its
+        # cutoff, and that overrun comes out of the call's clock instead.
+        queued = min(SLOT_WAIT_S, queued + loop.time() - entered)
+        deadline = started + queued + WALL_CLOCK_S
+        clock.reschedule(deadline)
+        return held
+
+    def _grant_slot(budget: float):
+        return acquire_slot(grant_id, budget_s=budget)
+
     # A paid call's hold, owned from admission: released if the call provably
-    # never left, else settled from whatever came back.
+    # never left, else settled from whatever came back. Its place in a shared
+    # key's minute is given back on the same terms.
     metered: MeteredCall | None = None
+    shared = SharedSlot()
     try:
         # A malformed grant id answers the same uniform 404 as an unknown one
         # (the column is a uuid) — never a 500 with a stack trace. Canonicalize,
@@ -164,37 +210,50 @@ async def relay(grant_id: str, request: Request) -> Response:
                     slot = (
                         HeldSlot()
                         if _answers_a_request(raw_body)
-                        else await resources.enter_async_context(acquire_slot(grant_id))
+                        else await _queue_for(_grant_slot, clock)
                     )
                 else:
-                    slot = await resources.enter_async_context(acquire_slot(grant_id))
+                    slot = await _queue_for(_grant_slot, clock)
                     raw_body = await _read_capped_body(request)
                 incoming = dict(request.headers)
                 prepared = await prepare_relay(
                     grant_id, claims=claims, raw_body=raw_body, headers=incoming
                 )
+                # A paid call on a key every user shares waits here for its
+                # user's slot and the deployment's minute, before its hold, so
+                # a waiting call holds no credits.
+                meter = paid_meter(prepared)
+                limits = prepared.platform.account.shared_limits if meter is not None else None
+                if limits is not None:
+                    user_id = prepared.grant["user_id"]
+                    shared = await _queue_for(
+                        lambda budget: shared_key_slot(limits, user_id, budget_s=budget), clock
+                    )
                 # Last before sending, after every check of the call itself.
                 # From here a failure (the pin, the connect, the wall clock, the
-                # caller going away) ends in ``finish(None)`` below, which frees
+                # caller going away) ends in ``_abandon`` below, which frees
                 # the hold only if the request never started out, since the
                 # vendor bills a call it received whether or not it answered.
-                metered = await admit(prepared, incoming)
+                metered = await admit(prepared, incoming, meter)
                 # A built-in's own limit, for the exchange with the vendor
                 # alone: everything before it (the grant, the credential, the
                 # meter's reads and hold) stays under the fixed clock. The
-                # same clock from the same start, only longer or shorter; a
-                # limit already spent ends the call here, since the send
-                # need not yield to the loop before its bytes go out. The
-                # stream below reads ``deadline`` too.
+                # same clock from the same start, the slot waits not counted,
+                # only longer or shorter; a limit already spent ends the call
+                # here, since the send need not yield to the loop before its
+                # bytes go out. The stream below reads ``deadline`` too.
                 limit = call_limit(prepared)
                 if limit is not None:
-                    deadline = started + limit
+                    deadline = started + queued + limit
                     if loop.time() >= deadline:
                         raise TimeoutError
                     clock.reschedule(deadline)
                     await slot.outlast(limit - WALL_CLOCK_S)
                 upstream = await open_upstream(
-                    prepared, incoming, metered.dispatch if metered else None
+                    prepared,
+                    incoming,
+                    metered.dispatch if metered else None,
+                    metered.ceiling_headers() if metered else None,
                 )
                 # After the vendor answered, so the one line a governed call writes
                 # carries the status rather than only the intent.
@@ -205,18 +264,10 @@ async def relay(grant_id: str, request: Request) -> Response:
                 504, RelayError.WALL_CLOCK, "relay wall clock exceeded"
             )
     except RelayRejection as e:
-        with anyio.CancelScope(shield=True):
-            await resources.aclose()
-            if metered is not None:
-                await metered.finish(None, complete=False)
+        await _abandon(resources, metered, shared)
         return _reject(e)
     except BaseException:
-        # Shield the release: a cancellation here (client gone during setup)
-        # would otherwise skip aclose and leak the slot + connection.
-        with anyio.CancelScope(shield=True):
-            await resources.aclose()
-            if metered is not None:
-                await metered.finish(None, complete=False)
+        await _abandon(resources, metered, shared)
         raise
 
     complete = False

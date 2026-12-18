@@ -94,6 +94,10 @@ PACK = Pack(
             # Has a model describe MCP servers; a claim on each job's row under its
             # scope's advisory lock dedups it across workers.
             singleton("McpDescriptionWorker", "src.server.services.mcp_descriptions.worker"),
+            # Charges paid relay calls no settle charged (stale holds, calls with
+            # no thread) without waiting for the user's next turn; its take skips
+            # rows another worker holds.
+            singleton("PaidCallSweeper", "src.server.services.paid_call_sweep"),
         ),
     ),
 )

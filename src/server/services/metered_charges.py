@@ -5,9 +5,12 @@ The relay records paid vendor calls in ``metered_vendor_calls``
 row of its own on the thread the call's command ran for, in the transaction
 that settles it. A call with no thread known, and a hold no settle ever
 reached, is charged when one of the user's turns next starts, to a live
-thread of the workspace the call ran in, else to that turn's thread. The
-vendor's credits are the count, priced per unit in the web manifest's
-``auxiliary_tools``.
+thread of the workspace the call ran in, else to that turn's thread; the
+periodic sweep (``services/paid_call_sweep.py``) charges what no turn comes
+for, on the user's most recently active thread. Each row stores its price in
+our credits: its units at the per-unit price in the web manifest's
+``auxiliary_tools``, times the rate the platform returned when the call was
+admitted, and a usage row carries exactly the sum of its rows' prices.
 
 These rows are billed the way between-turn work is: a turn's credit gate does
 not count them, and the agent sees them only on the command's result, or on
@@ -21,6 +24,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -54,65 +58,109 @@ def _meter(vendor: str) -> Meter | None:
 
 
 def user_credits(meter: Meter, vendor_credits: float) -> float:
-    """What ``vendor_credits`` of ``meter``'s vendor costs the user in our credits."""
+    """What ``vendor_credits`` of ``meter``'s vendor costs the user in our
+    credits, before the rate the platform returns."""
     return math.ceil(vendor_credits) * _per_unit(meter.tracking)
 
 
-def _units(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
-    """Tracking name -> whole vendor credits, each call rounded up as it was
-    charged."""
-    units: dict[str, int] = {}
+def unit_prices() -> dict[str, float]:
+    """Each metered vendor's unit in our credits, by the ``vendor`` its rows
+    carry, leaving out a vendor with no price above 0: what prices a row
+    stored before rows carried their credits, so a row of a vendor with no
+    price stays unpriced, and owed, rather than charged nothing."""
+    from src.server.services.egress.platform_accounts import meters
+
+    prices = {m.vendor: _per_unit(m.tracking) for m in meters()}
+    return {vendor: price for vendor, price in prices.items() if price > 0}
+
+
+def _credits(value: Any) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(str(value))
+
+
+def _by_service(rows: Iterable[dict[str, Any]]) -> dict[str, tuple[int, Decimal]]:
+    """Tracking name -> (whole vendor units, credits) of ``rows``, each call
+    rounded up as it was charged and priced at the credits its row stores.
+
+    Raises for a row no meter claims or no price reached, which a take
+    leaves owed and a settle always prices: skipped, it would be stamped
+    collected with no usage row, lost for good, while raising rolls the
+    charge back and leaves it owed."""
+    out: dict[str, tuple[int, Decimal]] = {}
     for row in rows:
-        if (meter := _meter(row["vendor"])) is not None:
-            units[meter.tracking] = units.get(meter.tracking, 0) + math.ceil(
-                row["vendor_credits"]
+        meter = _meter(row["vendor"])
+        if meter is None:
+            raise RuntimeError(f"no meter prices vendor {row['vendor']!r}; its calls stay owed")
+        if row.get("credits") is None:
+            raise RuntimeError(
+                f"a {row['vendor']} call (row {row.get('id')}) has no price; it stays owed"
             )
-    return units
+        units, credits = out.get(meter.tracking, (0, Decimal(0)))
+        out[meter.tracking] = (
+            units + math.ceil(row["vendor_credits"]),
+            credits + _credits(row["credits"]),
+        )
+    return out
 
 
 async def _charge(conn: Any, user_id: str, thread_id: str, workspace_id: str, rows: list) -> None:
     """Write the usage rows charging ``rows`` to a thread, on ``conn``: one
     per vendor, so a row's credits are one service's and a reader sums them
-    by service without splitting a row."""
+    by service without splitting a row. Its credits are exactly the sum of
+    its calls' stored credits; the unit count rides along for display."""
     from src.server.services.persistence.usage import persist_between_turns
 
-    for name, n in _units(rows).items():
-        if n > 0:
+    for name, (units, credits) in _by_service(rows).items():
+        if units > 0:
             await persist_between_turns(
                 thread_id=thread_id,
                 workspace_id=workspace_id,
                 user_id=user_id,
                 verb=PAID_DATA_CALLS,
-                tool_usage={name: n},
+                tool_usage={name: units},
+                infrastructure_credits=credits,
                 conn=conn,
             )
 
 
 async def settle_call(
-    user_id: str, hold_id: int, *, credits: float | None, job_ref: str | None
+    user_id: str,
+    hold_id: int,
+    *,
+    credits: float | None,
+    job_ref: str | None,
+    price: float | None,
 ) -> None:
-    """Settle a paid call and charge it to its thread in one transaction.
-    Raises on failure, which leaves the hold to be taken as stale."""
+    """Settle a paid call and charge it to its thread in one transaction, at
+    ``price`` per vendor unit times the rate its hold stored. Raises on
+    failure, which leaves the hold to be taken as stale."""
     from src.server.database.metered_vendor_calls import settle, stamp_collected
     from src.server.database.pool import get_db_connection
 
     async with get_db_connection() as conn, conn.transaction():
-        row = await settle(conn, hold_id, credits=credits, job_ref=job_ref)
+        row = await settle(conn, hold_id, credits=credits, job_ref=job_ref, price=price)
         if row is not None and row["thread_workspace_id"]:
             await _charge(conn, user_id, row["thread_id"], row["thread_workspace_id"], [row])
             await stamp_collected(conn, [row["id"]])
 
 
-async def charge_owed(user_id: str, thread_id: str, workspace_id: str) -> None:
-    """Charge, as a turn starts, what ``user_id`` spent that no settle
-    charged, in one transaction: a stale hold on its own thread, and a call
-    whose thread is unknown or gone on the most recently active thread of the
-    workspace it ran in, else on the starting one. The agent is not told: the
-    turn did not make these calls.
+async def charge_owed(
+    user_id: str, thread_id: str, workspace_id: str, *, skip_locked: bool = False
+) -> int:
+    """Charge what ``user_id`` spent that no settle charged, in one
+    transaction: a stale hold on its own thread, and a call whose thread is
+    unknown or gone on the most recently active thread of the workspace it
+    ran in, else on ``thread_id``. Run as a turn starts (the starting
+    thread), and by the periodic sweep (the user's most recently active
+    thread, ``skip_locked`` so it never waits on live work). The agent is not
+    told: the turn did not make these calls.
 
     Run whenever anything is owed, not only while a server is metered, so
     calls made before an operator removed the server are still charged; a
-    turn with nothing owed pays one indexed probe.
+    call with nothing owed pays one indexed probe. Returns how many calls it
+    charged; a failure is logged and rolled back, the rows left owed. A call
+    no meter claims or with no price is left owed and logged
+    (``take_owed``), and never stops the rest being charged.
     """
     from src.server.database.metered_vendor_calls import (
         has_owed,
@@ -121,12 +169,20 @@ async def charge_owed(user_id: str, thread_id: str, workspace_id: str) -> None:
     )
     from src.server.database.pool import get_db_connection
     from src.server.services.egress.metering import STALE_HOLD_S
+    from src.server.services.egress.platform_accounts import meters
 
     try:
         if not await has_owed(user_id, stale_after_s=STALE_HOLD_S):
-            return
+            return 0
         async with get_db_connection() as conn, conn.transaction():
-            rows = await take_owed(conn, user_id, stale_after_s=STALE_HOLD_S)
+            rows = await take_owed(
+                conn,
+                user_id,
+                stale_after_s=STALE_HOLD_S,
+                vendors={m.vendor for m in meters()},
+                legacy_prices=unit_prices(),
+                skip_locked=skip_locked,
+            )
             by_thread: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for row in rows:
                 if row["thread_workspace_id"]:
@@ -141,14 +197,15 @@ async def charge_owed(user_id: str, thread_id: str, workspace_id: str) -> None:
             await stamp_collected(conn, [row["id"] for row in rows])
     except Exception:  # noqa: BLE001 - rolled back, the rows stay owed
         logger.exception("[metered_charges] could not charge what %s owes", user_id)
-        return
+        return 0
     if rows:
         logger.info(
             "[metered_charges] charged %d owed call(s) user_id=%s: %s",
             len(rows),
             user_id,
-            _units(rows),
+            {name: units for name, (units, _) in _by_service(rows).items()},
         )
+    return len(rows)
 
 
 async def command_charges(user_id: str, call_id: str) -> str:
@@ -180,8 +237,19 @@ async def command_charges(user_id: str, call_id: str) -> str:
         units = sum(math.ceil(r["vendor_credits"]) for r in taken)
         if meter is None or units <= 0:
             continue
-        charged += units * _per_unit(meter.tracking)
-        parts.append(f"{tool} x{len(taken)} = {units:g} {meter.label} credits")
+        # What each row stores, which carries its rate. A row from before
+        # rows stored it (a command that ran across the deploy) was charged
+        # at its units' price.
+        charged += sum(
+            float(r["credits"])
+            if r.get("credits") is not None
+            else math.ceil(r["vendor_credits"]) * _per_unit(meter.tracking)
+            for r in taken
+        )
+        parts.append(f"{tool} x{len(taken)} = {units:g} {meter.unit}")
     if not parts:
         return ""
-    return f"Paid data calls in this run: {'; '.join(parts)} ({charged:g} credits charged)."
+    return (
+        f"Paid data calls in this run: {'; '.join(parts)} "
+        f"({round(charged, 6):g} credits charged)."
+    )

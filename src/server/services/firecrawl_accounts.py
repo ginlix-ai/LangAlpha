@@ -241,20 +241,21 @@ async def _remember_refusal(user_id: str, e: AccountUnavailable) -> None:
 async def _require_credits(user_id: str) -> None:
     """Refuse to create an account for a user the auth service would not let
     spend: denied, or with less left than the cheapest paid call is held at,
-    which admission would refuse straight after. With no auth service (a
-    standalone install) every user passes."""
+    at the rate the platform returned, which admission would refuse straight
+    after. With no auth service (a standalone install) every user passes."""
     from src.server.services.egress.firecrawl_meter import MIN_ESTIMATE, FirecrawlMeter
-    from src.server.services.egress.metering import spendable_for_paid_calls
+    from src.server.services.egress.paid_balance import read_balance
     from src.server.services.metered_charges import user_credits
 
-    spendable = await spendable_for_paid_calls(user_id)
+    balance = await read_balance(user_id)
+    spendable = balance.spendable
     if spendable is None:
         return
     if spendable <= 0:
         raise RelayRejection(
             402, RelayError.CREDITS_EXHAUSTED, "the user has no credits left for paid calls"
         )
-    cheapest = user_credits(FirecrawlMeter(), MIN_ESTIMATE)
+    cheapest = round(user_credits(FirecrawlMeter(), MIN_ESTIMATE) * balance.rate, 6)
     if spendable < cheapest:
         raise RelayRejection(
             402,

@@ -562,13 +562,17 @@ class FirecrawlMeter:
     vendor = "firecrawl"
     tracking = "FirecrawlCredits"
     label = "Firecrawl"
+    unit = "Firecrawl credits"
     # Spend not yet on any usage row (calls in flight, and calls with no
     # thread known, which wait for the user's next turn), in Firecrawl
     # credits. With no balance to check, it bounds that spend with the call
     # being admitted counted, so it is the most the deployment can be out if
-    # that turn never comes. With a balance, the balance bounds each call and
-    # this only pauses paid calls once that spend reaches it.
+    # that turn never comes. With a balance, the balance alone bounds each
+    # call.
     owed_cap = 1000
+    # Firecrawl takes no ceiling per call, so a call is held at its whole
+    # estimate or refused.
+    ceiling_header = None
 
     @staticmethod
     def _call(tool: str, arguments: Mapping[str, Any]) -> _Call:
