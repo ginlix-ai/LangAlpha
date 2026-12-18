@@ -17,7 +17,7 @@ import { onUSTradeCalendar, onUTCTradeCalendar, symbolTradeDate, symbolTradeDate
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import {
   BARS_PER_DAY, INTERVAL_SECONDS,
-  INITIAL_LOAD_DAYS,
+  INITIAL_LOAD_DAYS, SCROLL_CHUNK_DAYS,
   STAGE1_LOAD_DAYS,
   WS_RECONCILE_POLL_MS,
   WS_STALE_WINDOW_MS,
@@ -240,33 +240,39 @@ export class HistoryBasisChanged extends Error {
   }
 }
 
+// Look across multi-year trading gaps without an extra request for a new listing.
+// A dated page only establishes what was loaded within its bounds.
+export function historyPageDays(interval: string) {
+  return interval === '1day' ? 5 * 366 : SCROLL_CHUNK_DAYS[interval];
+}
+
 interface EarlierBarsOptions {
   signal?: AbortSignal;
   chartTz?: string;
-  overlap?: boolean;
   priceTreatment?: string;
 }
 
-export async function fetchEarlierBars(symbol: string, interval: string, before: number, days: number,
-  { signal, chartTz, overlap = false, priceTreatment }: EarlierBarsOptions = {}) {
-  const read = async (from: string, to: string) => {
+export async function fetchEarlierBars(symbol: string, interval: string, before: number, range: number | { since: number },
+  { signal, chartTz, priceTreatment }: EarlierBarsOptions = {}) {
+  const read = async (from: string, to: string, since = -Infinity) => {
     const result = await fetchStockData(symbol, interval, from, to, { signal, chartTz });
     // Dated keys have independent revisions. Only their price basis must match.
     if (result.error) return { data: [], error: result.error };
     if (isRebuilt({ priceTreatment }, result.meta ?? {})) throw new HistoryBasisChanged(symbol);
-    const data = result.data.filter(bar => bar.time < before);
-    // Even a genuine empty dated window has complete=false.
+    const data = result.data.filter(bar => bar.time >= since && bar.time < before);
     if (!data.length && result.meta?.truncated) return { data, error: 'History truncated' };
     return { data };
   };
   const date = barRequestDate(symbol, before, chartTz);
-  const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, days, 'UTC');
-  // A shared axis may start partway through another instrument's session.
-  const page = await read(fromStr, overlap ? date : toStr);
+  // A linked axis supplies an exact window. Its endpoints can fall inside
+  // different trading days across venues. Only the group may probe further.
+  if (typeof range !== 'number') return read(barRequestDate(symbol, range.since, chartTz), date, range.since);
+  const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, range, 'UTC');
+  const page = await read(fromStr, toStr);
   // An intraday page can fall entirely inside a holiday or trading halt.
   // Look one window further, without repeatedly paging a delisted symbol.
   if (interval === '1day' || page.data.length || page.error || signal?.aborted) return page;
-  const earlier = rangeBeforeOldest(Date.parse(fromStr) / 1000, Math.max(days, 7), 'UTC');
+  const earlier = rangeBeforeOldest(Date.parse(fromStr) / 1000, Math.max(range, 7), 'UTC');
   return read(earlier.fromStr, earlier.toStr);
 }
 

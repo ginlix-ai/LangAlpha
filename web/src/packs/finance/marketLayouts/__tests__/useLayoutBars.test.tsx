@@ -60,6 +60,40 @@ it('a refresh revises the last bar and appends a session without losing backfill
   }
 });
 
+it.each([true, false])('crosses a gap only when every linked symbol has no earlier bars (first window populated: %s)', async populated => {
+  const client = new QueryClient();
+  const grid: Layout = { ...layout, timeframe: '1min', panes: [...layout.panes, { study: 'price', symbol: 'SPY' }] };
+  const fetch = vi.mocked(fetchStockData).mockReset();
+  const day = (n: number) => ({ ...bar(n, n), time: Date.UTC(2026, 0, n, 16) / 1000 });
+  const dates = { AAPL: populated ? [10, 15, 20] : [10, 20], SPY: [8, 20] };
+  fetch.mockResolvedValueOnce({ data: [day(20)] }).mockResolvedValueOnce({ data: [day(20)] })
+    .mockImplementation(async (symbol, _, from, to) => ({
+      data: dates[symbol as keyof typeof dates].map(day).filter(b => {
+        const date = new Date(b.time * 1000).toISOString().slice(0, 10);
+        return date >= from! && date <= to!;
+      }),
+    }));
+  const { result, unmount } = renderHook(() => useLayoutBars(grid, 'AAPL'), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(result.current.history?.dates).toEqual([day(20).time]));
+    await act(async () => { await result.current.loadOlder(); });
+    if (populated) {
+      await waitFor(() => expect(result.current.history?.dates).toEqual([15, 20].map(n => day(n).time)));
+      expect(fetch).toHaveBeenCalledTimes(4);
+      await act(async () => { await result.current.loadOlder(); });
+      await act(async () => { await result.current.loadOlder(); });
+    }
+    await waitFor(() => expect(result.current.history?.data.AAPL).toEqual(dates.AAPL.map(day)));
+    expect(result.current.history?.data.SPY).toEqual(dates.SPY.map(day));
+    expect(fetch).toHaveBeenCalledTimes(populated ? 8 : 6);
+  } finally {
+    unmount();
+    client.clear();
+  }
+});
+
 it('preserves native sessions and warmups and joins only the two legs of a comparison', () => {
   const prices = [10, 20, 30, 40, 50].map((c, i) => bar(i + 1, c));
   const peer = prices.filter(b => b.close !== 40);

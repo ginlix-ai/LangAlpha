@@ -12,7 +12,7 @@ export function HistoryStart({ time, position }: { time: number; position: Value
   const x = useSyncExternalStore(position.subscribe, position.get);
   if (x == null) return null;
   const date = barDate(time * 1000, locale);
-  const label = t('marketView:chart.historyStarts');
+  const label = t('marketView:chart.loadedFrom');
 
   if (x < 110) {
     return (

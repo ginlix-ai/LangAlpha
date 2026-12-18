@@ -117,7 +117,7 @@ test('five daily bars stay near 80% and show the first date only after an empty 
   await page.setViewportSize({ width: 1550, height: 920 });
   await page.goto('/market?symbol=AAPL&tf=1day');
   const chart = page.locator('.chart-wrapper');
-  const marker = chart.getByText('History starts');
+  const marker = chart.getByText('Loaded from');
   try {
     await expect(chart.locator('.shimmer-sweep')).toHaveText('Loading earlier prices…', { timeout: 15000 });
     await expect(marker).toHaveCount(0);
@@ -148,7 +148,7 @@ test('five daily bars stay near 80% and show the first date only after an empty 
   expect(pages).toBe(1);
 });
 
-test('an unavailable or truncated page stays retryable until history is confirmed', async ({ page }) => {
+test('an unavailable or truncated page stays retryable until the requested window loads', async ({ page }) => {
   let pages = 0;
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': route => {
@@ -163,7 +163,7 @@ test('an unavailable or truncated page stays retryable until history is confirme
   });
   await page.goto('/market?symbol=AAPL&tf=1day');
   const retry = page.getByRole('button', { name: 'Retry older data' });
-  const marker = page.getByText('History starts');
+  const marker = page.getByText('Loaded from');
   // The lazy chart can take longer to mount than a retry takes to complete.
   await expect.poll(() => pages, { timeout: 15000 }).toBe(1);
   for (const attempt of [1, 2]) {
@@ -198,15 +198,18 @@ test('retry refreshes the daily series when older prices use a different basis',
   await expect(reload).toBeVisible();
   expect(loads).toBe(2);
   await reload.click();
-  await expect(page.getByText('History starts')).toContainText('Jul 1, 2026');
+  await expect(page.getByText('Loaded from')).toContainText('Jul 1, 2026');
   expect(loads).toBe(3);
   await expect(retry).toBeHidden();
 });
 
-test('short linked daily panes share the same history boundary', async ({ page }) => {
+test('short linked daily panes find older sessions across a multi-year gap', async ({ page }) => {
   const daily = route => {
-    const before = new URL(route.request().url()).searchParams.get('to') === '2026-07-01';
-    return route.fulfill({ json: { data: before ? [] : bars.slice(0, 5) } });
+    const { from, to } = Object.fromEntries(new URL(route.request().url()).searchParams);
+    const older = { ...bars[0], time: Date.UTC(2023, 6, 3, 16) };
+    const data = to > '2026-07-01' ? bars.slice(0, 4)
+      : from <= '2023-07-03' && to >= '2023-07-03' ? [older] : [];
+    return route.fulfill({ json: { data } });
   };
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': daily,
@@ -215,7 +218,7 @@ test('short linked daily panes share the same history boundary', async ({ page }
   await page.setViewportSize({ width: 1800, height: 900 });
   await page.goto('/market?symbol=AAPL&layout=trend-vs-market');
   const plots = page.locator('.layout-plot');
-  await expect(plots.first().getByText('History starts')).toContainText('Jul 1, 2026', { timeout: 15000 });
+  await expect(plots.first().getByText('Loaded from')).toContainText('Jul 3, 2023', { timeout: 15000 });
   await expect.poll(() => plots.evaluateAll(nodes => nodes.map(node => Math.round(Number(node.dataset.spacing))))).toEqual([30, 30, 30, 30]);
 });
 
@@ -262,7 +265,7 @@ test('a 151-session daily chart shows its start inside the plot until the first 
   await page.setViewportSize({ width: 3400, height: 1100 });
   await page.goto('/market?symbol=CBRS&tf=1day');
   const plot = page.locator('.chart-wrapper');
-  const marker = plot.getByText('History starts');
+  const marker = plot.getByText('Loaded from');
   const checkStart = async () => {
     await expect(marker).toContainText('May 14, 2026', { timeout: 15000 });
     // An element can pass toBeVisible even when its chart clips it completely.
@@ -289,7 +292,7 @@ test('the crosshair reads the hovered volume even when the histogram is hidden',
   await page.setViewportSize({ width: 2100, height: 900 });
   await page.goto('/market?symbol=CBRS&tf=1day');
   const plot = page.locator('.chart-wrapper');
-  await expect(plot.getByText('History starts')).toBeInViewport({ timeout: 15000 });
+  await expect(plot.getByText('Loaded from')).toBeInViewport({ timeout: 15000 });
   const volume = plot.locator('.crosshair-tooltip-row').first().locator('span').last();
   await plot.hover({ position: { x: 3, y: 80 } });
   await expect(volume).toHaveText('3.7M');
@@ -317,7 +320,7 @@ test('daily FX uses the UTC trading date and keeps pip precision across the head
   await page.setViewportSize({ width: 2100, height: 900 });
   await page.goto('/market?symbol=EURUSD&tf=1day');
   const plot = page.locator('.chart-wrapper');
-  await expect(plot.getByText('History starts')).toBeInViewport({ timeout: 15000 });
+  await expect(plot.getByText('Loaded from')).toBeInViewport({ timeout: 15000 });
   await expect(page.locator('.legend-lead-price')).toHaveText('1.0733');
   await expect(page.locator('.legend-lead-change')).toHaveText('—');
   await expect(page.locator('.chart-indicators')).toContainText('MA20: 1.0733');

@@ -4,14 +4,14 @@ import {
   INTERVAL_LABEL, BARS_PER_DAY, dedupeMergeByTime, DELTA_POLL_CADENCE_MS, fetchBarsDelta,
   INITIAL_LOAD_DAYS, INTERVAL_SECONDS, symbolTradeDate,
   fetchStockData, isIndexFamilySpelling, onUTCTradeCalendar,
-  rangeBeforeOldest, resolveDisplayCurrency, SCROLL_CHUNK_DAYS, timezoneForSymbol, type DisplayCurrency,
+  rangeBeforeOldest, resolveDisplayCurrency, timezoneForSymbol, type DisplayCurrency,
 } from '@/lib/bars';
 import type { BarFeed } from '@/pages/MarketView/hooks/useQuoteSourceLines';
 import type { Freshness } from '@/types/market';
 import type { ChartBar } from '@/lib/bars/marketProtocol';
 import { basisOf, fillBasis, type SeriesBasis } from '@/lib/bars/seriesBasis';
 import { projectIntraday, type LiveProjection } from '@/lib/bars/formingBar';
-import { barRequestDate, fetchEarlierBars, fetchInitialBars, HistoryBasisChanged, nextBarsCursor } from '@/lib/bars/chartDataLoaders';
+import { barRequestDate, fetchEarlierBars, fetchInitialBars, HistoryBasisChanged, historyPageDays, nextBarsCursor } from '@/lib/bars/chartDataLoaders';
 import { dateStrInTz } from '@/lib/utils';
 import { quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
 import { dailyCandle, dailySource, type DailySource, type PreviousCandle } from '@/lib/bars/dailyCandle';
@@ -91,13 +91,22 @@ export function timeline(data: Record<string, ChartBar[]>, display: Record<strin
 }
 
 async function fetchOlder(symbols: string[], bases: SeriesBasis[], before: number, signal: AbortSignal, interval: string, chartTz?: string) {
-  const rows = await Promise.all(symbols.map(async (symbol, i) => {
-    const result = await fetchEarlierBars(symbol, interval, before, SCROLL_CHUNK_DAYS[interval],
-      { signal, chartTz, overlap: true, priceTreatment: bases[i].priceTreatment });
-    if (result.error) throw new Error(symbol);
-    return [symbol, result.data] as const;
-  }));
-  return timeline(Object.fromEntries(rows));
+  const read = async (since: number, end: number) => {
+    const rows = await Promise.all(symbols.map(async (symbol, i) => {
+      const result = await fetchEarlierBars(symbol, interval, end, { since },
+        { signal, chartTz, priceTreatment: bases[i].priceTreatment });
+      if (result.error) throw new Error(symbol);
+      return [symbol, result.data] as const;
+    }));
+    return timeline(Object.fromEntries(rows));
+  };
+  // Only the whole axis can cross a gap. An individual probe could advance
+  // the shared cursor past bars that another symbol has never requested.
+  const days = historyPageDays(interval);
+  const since = before - (days + 1) * 86400;
+  const page = await read(since, before);
+  if (page.dates.length || interval === '1day' || signal.aborted) return page;
+  return read(since - (Math.max(days, 7) + 1) * 86400, since);
 }
 
 export type FeedListener = (feeds?: BarFeed[]) => void;

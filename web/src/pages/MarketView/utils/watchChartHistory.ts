@@ -1,13 +1,13 @@
 import type { IChartApi, LogicalRange } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
-import { fetchEarlierBars, HistoryBasisChanged } from '@/lib/bars/chartDataLoaders';
+import { fetchEarlierBars, HistoryBasisChanged, historyPageDays } from '@/lib/bars/chartDataLoaders';
 import type { ValueStore } from '@/lib/valueStore';
 import {
-  BARS_PER_DAY, RANGE_CHANGE_DEBOUNCE_MS, SCROLL_CHUNK_DAYS, SCROLL_LOAD_THRESHOLD, STAGE2_BACKFILL_DAYS,
+  BARS_PER_DAY, RANGE_CHANGE_DEBOUNCE_MS, SCROLL_LOAD_THRESHOLD, STAGE2_BACKFILL_DAYS,
 } from './chartConstants';
 import { constrainHistory, setHistoryPadding } from '@/packs/finance/marketLayouts/shortHistory';
 
-export type HistoryStatus = 'idle' | 'loading' | 'start' | 'failed' | 'rebuild';
+export type HistoryStatus = 'idle' | 'loading' | 'settled' | 'failed' | 'rebuild';
 
 /** One loaded series owns the range listener, queued work and in-flight page.
  * A scroll, a longer MA and staged intraday backfill all extend the same prefix. */
@@ -39,7 +39,7 @@ export function watchChartHistory({
     const before = bars()[0]?.time;
     if (signal.aborted || !before || days <= 0 || status === 'loading') return;
     clearTimeout(timer);
-    const atStart = status === 'start';
+    const settled = status === 'settled';
     report('loading');
     try {
       const page = await fetchEarlierBars(symbol, interval, before, days, { signal, chartTz, priceTreatment });
@@ -47,7 +47,7 @@ export function watchChartHistory({
       if (page.error) {
         report('failed');
       } else if (!page.data.length) {
-        report(fullPage || atStart ? 'start' : 'idle');
+        report(fullPage || settled ? 'settled' : 'idle');
       } else {
         const range = scale.getVisibleLogicalRange();
         prepend([...page.data, ...bars()]);
@@ -86,7 +86,7 @@ export function watchChartHistory({
     clearTimeout(timer);
     if (range && range.from <= SCROLL_LOAD_THRESHOLD) {
       timer = setTimeout(() => {
-        if (status === 'idle') void load(SCROLL_CHUNK_DAYS[interval], true);
+        if (status === 'idle') void load(historyPageDays(interval), true);
       }, RANGE_CHANGE_DEBOUNCE_MS);
     }
   }
@@ -99,12 +99,12 @@ export function watchChartHistory({
     rangeChanged(initial);
     const staged = STAGE2_BACKFILL_DAYS[interval];
     if (staged) void load(staged + daysFor(maxPeriod()), true);
-    else if (initial && initial.from <= SCROLL_LOAD_THRESHOLD) void load(SCROLL_CHUNK_DAYS[interval], true);
+    else if (initial && initial.from <= SCROLL_LOAD_THRESHOLD) void load(historyPageDays(interval), true);
     else checkMa();
   });
   return {
     checkMa,
-    retry: () => void load(Math.max(SCROLL_CHUNK_DAYS[interval], daysFor(maxPeriod() - bars().length)), true),
+    retry: () => void load(Math.max(historyPageDays(interval), daysFor(maxPeriod() - bars().length)), true),
     dispose() {
       cancelAnimationFrame(frame);
       clearTimeout(timer);

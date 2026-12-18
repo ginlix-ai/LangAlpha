@@ -369,7 +369,7 @@
     "chartTools": "Chart tools",
     "chartSettings": "Chart settings",
     "chartAria": "K-line chart",
-    "historyStarts": "History starts",
+    "loadedFrom": "Loaded from",
     "loadingHistory": "Loading earlier prices…",
     "loadingData": "Fetching real-time market data…",
     "errorTitle": "Data loading failed",

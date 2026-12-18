@@ -1828,7 +1828,7 @@ const MarketChart = React.memo(function MarketChart({
                 drawing: layerDrawing,
                 interval,
               })}
-              {historyStatus === 'start' && interval === '1day' && chartDataForHooks[0] &&
+              {historyStatus === 'settled' && interval === '1day' && chartDataForHooks[0] &&
                 <HistoryStart position={historyPosition} time={chartDataForHooks[0].tradeDay ?? chartDataForHooks[0].time} />}
               {historyStatus === 'loading' && <HistoryLoading className={profile || priceStyle.candle === 'heikin-ashi' ? 'bottom-8' : undefined} />}
               {(historyStatus === 'failed' || historyStatus === 'rebuild') && (
