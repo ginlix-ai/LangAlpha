@@ -86,19 +86,23 @@ verifies the [example reply](control-from-helper).
 The backend checks the owner's machine policy first. Concurrent requests
 share one in-flight probe per tunnel. The gateway rechecks pending work on
 reconnect. It matches the reply to the challenge and checks the selected
-login under the tunnel row lock before committing. A later login change
-does not revoke an accepted snapshot. Each reader verifies the signature
-against its own computer's pinned host key. A probe has 12 seconds to answer.
+login under the tunnel row lock. That check is the acceptance point.
+A login change while the commit is in flight does not revoke the snapshot.
+Each reader verifies the signature against its own computer's pinned host
+key. A probe has 12 seconds to answer.
 A new delivery supersedes an expired probe. Each new check after completion
 starts a fresh probe. The tunnel retains the last completed result while
 the next probe runs, so a delayed reader can get that result or a newer one.
 Each reader must still own a running Linux helper computer on that tunnel.
 A change of owner, tunnel or host key invalidates that reader alone.
 
-Without the advertised capability the backend uses the existing SSH
-subsystem. If the control channel closes while forwarding stays up, the
-gateway withdraws the capability. Waiting checks switch to SSH as soon as
-they see the withdrawal or the probe expires on a connected tunnel.
+The backend uses the SSH subsystem if the helper lacks the capability
+or the tunnel row stays locked for half a second. It confirms the reader's
+ownership, tunnel and host key before falling back. On a live forward,
+waiting checks switch to SSH if control disappears, the forward reconnects
+without a new hello, or their own probe expires. A later probe cannot
+extend an earlier reader's deadline.
+
 A reader that receives a failed probe or cannot verify the shared reply
 discards it and tries the subsystem over its own host-key-pinned SSH
 connection. Readers with a valid signature need no extra request.

@@ -347,6 +347,9 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     assert await jobs.result(tunnel, b, USER, first) == {"ok": True}
     last = await jobs.request(tunnel, b, USER)
     assert last > retry
+    # A new ask cannot silently extend the old reader's deadline.
+    assert await jobs.result(tunnel, b, USER, retry) == {}
+    assert await jobs.result(tunnel, b, USER, last) is None
     await detach(b)
     assert await jobs.pending(tunnel) is None
     await complete(str(last), {"wrong": True})
@@ -362,19 +365,31 @@ async def test_inventory_is_single_flight_bound_to_the_owner_and_expires(
     await complete(str(fresh), {})
     assert await jobs.result(tunnel, c, USER, fresh) == {}
 
-    # A stalled writer must not exhaust the worker pool before polling begins.
-    from fastapi import HTTPException
+
+@pytest.mark.parametrize("capable", [True, False])
+async def test_inventory_lock_contention_preserves_pinned_ssh(
+    tunnel, test_db_pool, inventory_computer, capable
+):
+    import asyncio
+
+    from src.server.database import helper_inventory as jobs
     from src.server.services.system_dependencies import _probe
 
+    cid = await inventory_computer(f"Busy {capable}", host_key="test-pin")
+    await health_db.record_control(
+        tunnel, [{**HELLO, "os": "linux", "inventory_v1": capable}]
+    )
     async with test_db_pool.connection() as conn, conn.transaction():
         await conn.execute(
             "SELECT 1 FROM ssh_tunnels WHERE tunnel_id = %s FOR UPDATE", (tunnel,)
         )
-        async with asyncio.timeout(4):
-            with pytest.raises(HTTPException) as blocked:
-                await _probe(tunnel, c, USER, "test-pin")
-            assert blocked.value.status_code == 504
-    assert await jobs.request(tunnel, c, USER) > fresh
+        async with asyncio.timeout(2):
+            assert await _probe(tunnel, cid, USER, "test-pin") is None
+            with pytest.raises(jobs.BindingChanged):
+                await _probe(tunnel, cid, USER, "stale-pin")
+    assert await jobs.pending(tunnel) is None
+    if capable:
+        assert await jobs.request(tunnel, cid, USER, host_key="test-pin") == 1
 
 
 async def test_inventory_handoff_during_blocked_completion(
@@ -423,7 +438,7 @@ async def test_inventory_handoff_during_blocked_completion(
 
 
 @pytest.mark.parametrize(
-    "withdrawal", ["recorded", "stalled", "disconnected", "rebound"]
+    "withdrawal", ["recorded", "stalled", "reconnected", "disconnected", "rebound"]
 )
 async def test_inventory_falls_back_when_control_withdraws(
     tunnel, inventory_computer, kicks, test_db_pool, withdrawal
@@ -451,6 +466,9 @@ async def test_inventory_falls_back_when_control_withdraws(
     assert await kicks() == [{"tunnel_id": tunnel, "send": "inventory_v1"}]
     if withdrawal == "recorded":
         await health_db.record_control(tunnel, [hello], continues=True)
+    elif withdrawal == "reconnected":
+        # The replacement forward is ready but has not sent a control hello.
+        assert await db.mark_connected(tunnel)
     else:
         # The gateway hasn't published withdrawal by the probe deadline.
         if withdrawal == "disconnected":

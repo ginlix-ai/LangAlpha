@@ -39,7 +39,9 @@ async def _probe(
         # Bound pool checkout and the tunnel row lock separately from the
         # helper's deadline, which starts only once the request is recorded.
         async with asyncio.timeout(2):
-            generation = await helper_inventory.request(tunnel, computer, owner)
+            generation = await helper_inventory.request(
+                tunnel, computer, owner, host_key=host_key
+            )
         if generation is None:
             return None
         delay = 0.1

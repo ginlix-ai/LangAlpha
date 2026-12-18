@@ -4525,7 +4525,9 @@ async def test_tunnel_inventory_route(client, computer, mode):
         assert response.status_code == 403
         request.assert_not_awaited()
     else:
-        request.assert_awaited_once_with("test-tunnel", COMPUTER_ID, USER)
+        request.assert_awaited_once_with(
+            "test-tunnel", COMPUTER_ID, USER, host_key=row["provider_config"]["host_key"]
+        )
         if mode == "expired":
             assert response.status_code == 504
         else:
