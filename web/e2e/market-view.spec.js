@@ -164,6 +164,8 @@ test('an unavailable or truncated page stays retryable until history is confirme
   await page.goto('/market?symbol=AAPL&tf=1day');
   const retry = page.getByRole('button', { name: 'Retry older data' });
   const marker = page.getByText('History starts');
+  // The lazy chart can take longer to mount than a retry takes to complete.
+  await expect.poll(() => pages, { timeout: 15000 }).toBe(1);
   for (const attempt of [1, 2]) {
     await expect(retry).toBeVisible();
     await expect(marker).toHaveCount(0);
@@ -180,7 +182,7 @@ test('retry refreshes the daily series when older prices use a different basis',
   await mockAPI(page, {
     'GET /market-data/daily/stocks/AAPL': route => {
       const older = new URL(route.request().url()).searchParams.has('to');
-      if (!older) loads++;
+      if (!older && ++loads === 2) return route.fulfill({ status: 503, json: { detail: 'Unavailable' } });
       return route.fulfill({ json: {
         data: older ? [] : bars.slice(0, 5),
         price_treatment: older || loads > 1 ? 'split_adjusted' : 'raw',
@@ -189,11 +191,15 @@ test('retry refreshes the daily series when older prices use a different basis',
   });
   await page.goto('/market?symbol=AAPL&tf=1day');
   const retry = page.getByRole('button', { name: 'Retry older data' });
-  await expect(retry).toBeVisible();
+  await expect(retry).toBeVisible({ timeout: 15000 });
   expect(loads).toBe(1);
   await retry.click();
-  await expect(page.getByText('History starts')).toContainText('Jul 1, 2026');
+  const reload = page.locator('.chart-error').getByRole('button', { name: 'Retry' });
+  await expect(reload).toBeVisible();
   expect(loads).toBe(2);
+  await reload.click();
+  await expect(page.getByText('History starts')).toContainText('Jul 1, 2026');
+  expect(loads).toBe(3);
   await expect(retry).toBeHidden();
 });
 
@@ -298,7 +304,7 @@ test('the crosshair reads the hovered volume even when the histogram is hidden',
 
 test('daily FX uses the UTC trading date and keeps pip precision across the header and chart', async ({ page }) => {
   const data = bars.map((_, i) => ({
-    time: Date.UTC(2026, 6, i + 1), open: 1.0732, high: 1.0741, low: 1.073, close: 1.0733, volume: null,
+    time: Date.UTC(2026, 6, i + 1), open: 1.0732, high: 1.0741, low: 1.073, close: 1.0733, volume: 0, volume_missing: true,
   }));
   await mockAPI(page, {
     'GET /market-data/daily/stocks/EURUSD': route => route.fulfill({
@@ -310,11 +316,11 @@ test('daily FX uses the UTC trading date and keeps pip precision across the head
   });
   await page.setViewportSize({ width: 2100, height: 900 });
   await page.goto('/market?symbol=EURUSD&tf=1day');
+  const plot = page.locator('.chart-wrapper');
+  await expect(plot.getByText('History starts')).toBeInViewport({ timeout: 15000 });
   await expect(page.locator('.legend-lead-price')).toHaveText('1.0733');
   await expect(page.locator('.legend-lead-change')).toHaveText('—');
   await expect(page.locator('.chart-indicators')).toContainText('MA20: 1.0733');
-  const plot = page.locator('.chart-wrapper');
-  await expect(plot.getByText('History starts')).toBeInViewport({ timeout: 15000 });
   await plot.hover({ position: { x: 3, y: 80 } });
   await expect(plot.locator('.crosshair-tooltip-date')).toHaveText('Jul 1, 2026');
   await expect(plot.locator('.crosshair-tooltip-row').first().locator('span').last()).toHaveText('—');
@@ -328,11 +334,30 @@ test('an unavailable interval clears the previous moving averages', async ({ pag
   await page.setViewportSize({ width: 2100, height: 900 });
   await page.goto('/market?symbol=CBRS&tf=1day');
   const values = page.locator('.chart-indicators');
-  await expect(values).toContainText('MA20: 170.50');
+  await expect(values).toContainText('MA20: 170.50', { timeout: 15000 });
   await page.locator('.interval-btn').filter({ hasText: /^1m$/ }).click();
   await expect(page.locator('.chart-error')).toBeVisible();
   await expect(values).toContainText('MA20: —');
   await expect(values).toContainText('MA50: —');
+});
+
+test('the next poll recovers a failed minute chart and resumes older history', async ({ page }) => {
+  let reads = 0;
+  const data = bars.slice(0, 30).map((bar, i) => ({ ...bar, time: Date.UTC(2026, 11, 17, 15, i) }));
+  await mockAPI(page, {
+    'GET /market-data/intraday/stocks/CBRS': route => {
+      reads++;
+      if (reads === 1) return route.fulfill({ status: 503, json: { detail: 'Unavailable' } });
+      return route.fulfill({ json: { data: reads === 2 ? data : [] } });
+    },
+  });
+  await page.setViewportSize({ width: 2100, height: 900 });
+  await page.goto('/market?symbol=CBRS&tf=1min');
+  await expect(page.locator('.chart-error')).toBeVisible({ timeout: 15000 });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.chart-indicators')).toContainText('MA20: 120.50');
+  await expect(page.locator('.chart-error')).toBeHidden();
+  await expect.poll(() => reads).toBeGreaterThan(2);
 });
 
 test('a live second extends the loaded minute and its indicators match a full recalculation', async ({ page }) => {
@@ -352,13 +377,13 @@ test('a live second extends the loaded minute and its indicators match a full re
     'GET /market-data/intraday/stocks/CBRS': { data, cache: { market_phase: 'open' } },
     'GET /market-data/bars/CBRS': async route => {
       await pending;
-      return route.fulfill({ json: { series: { header: {}, records: [{ ...data.at(-1), volume: 905, low: 169.5, close: 170 }] } } });
+      return route.fulfill({ json: { series: { header: {}, records: [{ ...data.at(-1), volume: 905, low: 168, close: 170 }] } } });
     },
   });
   await page.setViewportSize({ width: 2100, height: 900 });
   await page.goto('/market?symbol=CBRS&tf=1min');
   const values = page.locator('.chart-indicators');
-  await expect(values).toContainText('MA20: 170.50');
+  await expect(values).toContainText('MA20: 170.50', { timeout: 15000 });
   await expect.poll(() => !!socket).toBe(true);
   await page.locator('.range-btn').filter({ hasText: /^1D$/ }).click();
   const send = time => socket.send(JSON.stringify({ type: 'aggregate',
@@ -392,6 +417,8 @@ test('a live second extends the loaded minute and its indicators match a full re
   await values.getByTitle('Hide MA50').click();
   await verify();
   await plot.hover({ position: { x, y: 100 } });
+  // Only REST supplied this low. The two ticks alone would also total 910.
+  await expect(tip.locator('.crosshair-tooltip-grid')).toContainText('L$168.00');
   await expect(tip.locator('.crosshair-tooltip-row').first()).toContainText('910');
   send(now + 30000);
   // Both of the final two candles closed at 170, including the live
