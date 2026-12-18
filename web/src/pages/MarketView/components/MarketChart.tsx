@@ -1120,7 +1120,7 @@ const MarketChart = React.memo(function MarketChart({
             });
           }
         } else {
-          loadFailed();
+          loadFailed(result?.error ? 'error' : 'empty');
           if (downgradeInterval()) return;
           clearChartSeries();
           setError(result?.error ? 'load' : interval !== '1day' ? 'intraday' : 'notFound');
@@ -1128,7 +1128,7 @@ const MarketChart = React.memo(function MarketChart({
         }
       } catch (err: unknown) {
         if (abortController.signal.aborted) return;
-        loadFailed();
+        loadFailed('error');
         if (downgradeInterval()) return;
         console.error('Failed to load stock data:', err);
         clearChartSeries();
@@ -1854,6 +1854,10 @@ const MarketChart = React.memo(function MarketChart({
             <div className="chart-error">
               <div className="chart-error-title">{t('marketView:chart.errorTitle')}</div>
               <div>{t(CHART_ERROR_COPY[error])}</div>
+              <button type="button" className="tap-target mt-3 text-sm font-medium text-(--color-accent-primary) hover:underline"
+                onClick={() => setHistoryEpoch(n => n + 1)}>
+                {t('common.retry')}
+              </button>
             </div>
           )}
 

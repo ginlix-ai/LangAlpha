@@ -87,14 +87,9 @@ export interface LiveBarsController {
    * then publish any metadata and seed the cursor.
    */
   seedMeta: (meta: LoaderMeta | LiveBarsMeta | null | undefined) => void;
-  /**
-   * The initial loader came back without bars, from an error or an empty
-   * answer alike: a provider miss mid-rebuild can be either. The reload a
-   * rebuild asked for cleared the chart, so the polls would hold for good on
-   * a blank one; instead the next tick asks for it again. A no-op when no
-   * rebuild is pending.
-   */
-  loadFailed: () => void;
+  /** A rebuild always needs another load. Also retry a failed minute
+   * request on the next poll, but leave a genuine empty session alone. */
+  loadFailed: (reason?: 'error' | 'empty') => void;
 }
 
 /**
@@ -174,6 +169,7 @@ export function useLiveBars(
   const beginLoad = useCallback((lastTick?: number) => {
     // A history retry can replace even a daily series during a poll.
     loadId.current++;
+    reloadFailedRef.current = false;
     watermarkRef.current = null;
     intraday.current = interval === '1day' ? null : new IntradayUpdates(INTERVAL_SECONDS[interval], lastTick);
     intraday.current?.begin();
@@ -219,10 +215,10 @@ export function useLiveBars(
     }
   }, [dataRef, lastWsTickRef]);
 
-  const loadFailed = useCallback(() => {
+  const loadFailed = useCallback((reason: 'error' | 'empty' = 'empty') => {
     intraday.current = null;
-    if (rebuiltToRef.current) reloadFailedRef.current = true;
-  }, []);
+    reloadFailedRef.current = !!rebuiltToRef.current || (interval === '1min' && reason === 'error');
+  }, [interval]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -231,17 +227,14 @@ export function useLiveBars(
     let pending = false;
     const poll = async () => {
       if (aborted || pending) return;
-      // The reload after a rebuild owns the next render, so the poll holds
-      // while it is out. One that failed left the chart blank, and nothing
-      // else would send it again: send it on this tick, ahead of the WS skip,
-      // since a feed folding into no bars covers nothing.
-      if (rebuiltToRef.current) {
-        if (reloadFailedRef.current) {
-          reloadFailedRef.current = false;
-          emitRebuilt();
-        }
+      // A socket tick cannot repair an empty chart. Run the initial loader
+      // again so it also seeds indicators, the cursor and history paging.
+      if (reloadFailedRef.current) {
+        reloadFailedRef.current = false;
+        emitRebuilt();
         return;
       }
+      if (rebuiltToRef.current) return;
       const now = Date.now();
       // Skip while WS drives the forming bar — except the periodic reconcile
       // (WS_RECONCILE_POLL_MS), which always gets through as the authoritative

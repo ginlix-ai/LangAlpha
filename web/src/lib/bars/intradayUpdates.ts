@@ -10,6 +10,9 @@ export function sameBar(a: ChartBar | undefined, b: ChartBar) {
  * A changed REST head supersedes ticks up to request start. Replay ticks
  * observed during the request. A repeated cached head supersedes nothing. */
 export class IntradayUpdates {
+  // A socket-updated candle stays protected after rollover. A fresh
+  // correction replaces the object, so it no longer needs protection.
+  private readonly socketBars = new WeakSet<ChartBar>();
   private served?: ChartBar;
   private pending?: ChartBar[];
   private latest: number;
@@ -23,17 +26,23 @@ export class IntradayUpdates {
   begin() { this.pending = []; }
   end() { this.pending = undefined; }
 
+  private fold(bars: ChartBar[], tick: ChartBar) {
+    const next = foldMinuteBar(bars, tick, this.seconds);
+    if (next !== bars) this.socketBars.add(next.at(-1)!);
+    return next;
+  }
+
   accept(bars: ChartBar[], tick: ChartBar) {
     if (!(tick.close > 0) || !(tick.time > this.latest)) return bars;
     this.latest = tick.time;
     this.pending?.push(tick);
-    return foldMinuteBar(bars, tick, this.seconds);
+    return this.fold(bars, tick);
   }
 
   seed(bars: ChartBar[]) {
     this.served = bars.at(-1);
     let result = bars;
-    for (const tick of this.pending ?? []) result = foldMinuteBar(result, tick, this.seconds);
+    for (const tick of this.pending ?? []) result = this.fold(result, tick);
     this.end();
     return result;
   }
@@ -44,9 +53,7 @@ export class IntradayUpdates {
     // A protocol poll can read an older cache entry than the initial
     // history route. A cache hit alone is normal for REST-only symbols.
     const older = this.served && head.time < this.served.time;
-    const live = current.at(-1)!.time === head.time && this.latest >= head.time;
-    const keepHead = older || sameBar(this.served, head) || (cached && live);
-    if (!keepHead) this.served = head;
+    const keepHead = older || sameBar(this.served, head);
     // Both arrays are ordered. Walk just the overlapping tail, including
     // buckets that closed or were skipped while the socket advanced.
     const changes: ChartBar[] = [];
@@ -56,10 +63,12 @@ export class IntradayUpdates {
       if (bar.time < current[0].time) break;
       if (bar === head && keepHead) continue;
       while (i >= 0 && current[i].time > bar.time) i--;
+      if (cached && current[i]?.time === bar.time && this.socketBars.has(current[i])) continue;
       if (bar === head) {
+        this.served = head;
         for (const tick of this.pending ?? []) {
           if (tick.time >= bar.time && tick.time < bar.time + this.seconds) {
-            bar = foldMinuteBar([bar], tick, this.seconds)[0];
+            bar = this.fold([bar], tick)[0];
           }
         }
       }

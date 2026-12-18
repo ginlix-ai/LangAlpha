@@ -149,6 +149,41 @@ describe('useLiveBars', () => {
     expect(dataRef.current.map(b => b.volume)).toEqual([12, 27]);
   });
 
+  it('protects socket bars after rollover but accepts cached gap fills and fresh corrections', async () => {
+    const { dataRef, result } = setup();
+    const feed = result.current;
+    feed.beginLoad();
+    dataRef.current = [bar(100), bar(400)];
+    act(() => feed.seedMeta(undefined));
+    feed.applyTick(bar(415));
+    let finish!: (value: BarsDeltaResult) => void;
+    mockFetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await tick(60000);
+    feed.applyTick(bar(701));
+    await act(async () => finish(delta([bar(400, { volume: 11 })], { cached: true })));
+    const volumes = () => dataRef.current.map(b => b.volume);
+    expect(volumes()).toEqual([10, 20, 10]);
+    mockFetch.mockResolvedValueOnce(delta([bar(400), bar(700), bar(1000)], { cached: true }));
+    await tick(60000);
+    expect(volumes()).toEqual([10, 20, 10, 10]);
+    mockFetch.mockResolvedValueOnce(delta([bar(400, { volume: 27 }), bar(1000)]));
+    await tick(60000);
+    expect(volumes()).toEqual([10, 27, 10, 10]);
+  });
+
+  it('retries a failed minute load once per failure and stops on a genuine empty response', async () => {
+    const { result, onRebuilt } = setup({ interval: '1min' });
+    result.current.beginLoad();
+    result.current.loadFailed('error');
+    await tick(30000);
+    expect(onRebuilt).toHaveBeenCalledTimes(1);
+    result.current.beginLoad();
+    result.current.loadFailed('empty');
+    await tick(15000);
+    expect(onRebuilt).toHaveBeenCalledTimes(1);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('a discarded request cannot clear the next poll’s buffer after a chart mode change', async () => {
     const { dataRef, result, rerender } = setup();
     const props = { symbol: 'AAPL', interval: '5min', enabled: true };
