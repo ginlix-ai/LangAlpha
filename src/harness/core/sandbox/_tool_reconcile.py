@@ -502,39 +502,50 @@ def commit_tools(args, ledger, journal, recovery, remaining):
         print(f"Could not update tool recovery journal: {exc}", file=sys.stderr)
 
 
+def owner_hints(previous, name, owners, claim, updates):
+    """A claim made before hints were recorded endorses no examples."""
+    prior = previous.get("read_only_hints", {}).get(name, {})
+    current = {owner: prior.get(owner, []) for owner in owners}
+    if name in updates:
+        current[claim] = updates[name]
+    return current
+
+
 def shared_hints(by_owner):
     """Only publish examples endorsed by every snapshot sharing the files."""
     return set.intersection(*(set(names) for names in by_owner.values())) if by_owner else set()
 
 
 def record_guidance(args, previous, ledger):
+    """Validate staged examples under the union lock before replacing any file."""
     claim = args["claim"]
     versions = ledger["tool_versions"]
     digests = dict(previous.get("server_digests", {}))
     hints = {}
+    published = {}
     for name, owners in ledger["claims"].items():
-        prior = previous.get("read_only_hints", {}).get(name, {})
-        current = {owner: prior[owner] for owner in owners if owner in prior}
-        if name in args.get("readOnlyHints", {}):
-            current[claim] = args["readOnlyHints"][name]
-        if current:
-            hints[name] = current
-
-        # A sibling can leave or refresh after the host renders the files.
-        # Don't stamp even the writer if the next sync needs to render again.
+        current = owner_hints(previous, name, owners, claim, args.get("readOnlyHints", {}))
+        hints[name] = current
+        allowed = shared_hints(current)
         if name in args.get("serverDigests", {}):
+            rendered = set(args["renderedHints"][name])
+            if not rendered <= allowed:
+                fail("Shared read-only hints changed. Regenerate the tool files.")
             digest = args["serverDigests"][name]
             if digest != digests.get(name):
                 for owner in owners:
                     if owner != claim:
                         versions.pop(owner, None)
             digests[name] = digest
-            rendered = set(args["renderedHints"][name])
-        else:
-            rendered = shared_hints(prior)
-        if rendered != shared_hints(current):
+            published[name] = sorted(rendered)
+        elif name in previous.get("rendered_hints", {}):
+            # Holding a server preserves its last actual render. A departing
+            # owner may have changed which examples the next render needs.
+            published[name] = previous["rendered_hints"][name]
+        if published.get(name) != sorted(allowed):
             for owner in owners:
                 versions.pop(owner, None)
+    ledger["rendered_hints"] = published
     ledger["read_only_hints"] = hints
     ledger["server_digests"] = {
         name: digests[name] for name in ledger["claims"] if name in digests
@@ -585,6 +596,11 @@ def reconcile(
             servers=args["servers"],
             held=held,
         )
+        if args.get("toolVersion") and not unavailable:
+            ledger["tool_versions"][claim] = args["toolVersion"]
+        else:
+            ledger["tool_versions"].pop(claim, None)
+        record_guidance(args, previous, ledger)
         if publish is not None:
             # An interrupted first install may have linked a server just
             # before committing its claim. Keep a held view only if this
@@ -642,11 +658,6 @@ def reconcile(
             recovery["relinking"] = claim
             write_json(journal, recovery)
         linked = link_overlay(args["wsDocs"], args["links"])
-        if args.get("toolVersion") and not unavailable:
-            ledger["tool_versions"][claim] = args["toolVersion"]
-        else:
-            ledger["tool_versions"].pop(claim, None)
-        record_guidance(args, previous, ledger)
         if publish is None:
             write_json(args["ledger"], ledger)
         else:
@@ -662,10 +673,3 @@ def reconcile(
         "swept": swept,
         "linked": linked,
     }
-
-
-def install_uploaded(path):
-    with open(path, encoding="utf-8") as fh:
-        args = json.load(fh)
-    os.unlink(path)
-    print(json.dumps(reconcile(args)))

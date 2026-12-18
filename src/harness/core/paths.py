@@ -225,7 +225,7 @@ class SandboxLayout:
         return self.join(self.TOOLS_DOCS_DIR)
 
     def tool_archive_prefix(self, claim: str, folder: str) -> str:
-        """Let a folder move revoke just its own SSH uploads before publication."""
+        """Let a folder move revoke just its own tool uploads before publication."""
         # A workspace can return to this computer before its old folder is cleared.
         owner = hashlib.sha256(f"{claim}\0{folder}".encode()).hexdigest()
         return f"{self.internal}/.assets-tools-{owner}-"

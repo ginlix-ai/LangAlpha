@@ -2271,7 +2271,11 @@ async def test_colliding_docs_match_the_retained_wrapper(machine, source, invali
     assert winner in wrapper and skipped not in wrapper
 
 
-async def test_shared_examples_converge_across_different_cached_hints(machine):
+@pytest.mark.parametrize("provider", ["ssh", "daytona"])
+async def test_shared_examples_converge_across_different_cached_hints(machine, provider):
+    from tests.unit.core.sandbox.fake_provider import fake_provider
+
+    machine.provider = fake_provider(provider)
     machine.tool_generator = ToolFunctionGenerator()
 
     async def sync(folder, server, *, read_only=False, ledger=None):
@@ -2315,11 +2319,14 @@ async def test_shared_examples_converge_across_different_cached_hints(machine):
     current = await sync("beta", "shared", read_only=True)
     assert current["tool_versions"] == {"alpha": "new", "beta": "new", "other": "old"}
 
-    # A sibling changed after beta read the ledger. Neither receipt may
-    # certify beta's stale rendering, and the ordinary retry must converge.
-    await sync("alpha", "shared")
-    raced = await sync("beta", "shared", read_only=True, ledger=current)
-    assert raced["tool_versions"] == {"other": "old"}
+    # Beta rendered before alpha withdrew its hint. Reject the batch
+    # without publishing even briefly or changing the committed ledger.
+    before_race = await sync("alpha", "shared")
+    committed = [path.read_bytes() for path in (page, wrapper)]
+    with pytest.raises(tool_overlay.ToolOverlayError, match="Shared read-only hints changed"):
+        await sync("beta", "shared", read_only=True, ledger=current)
+    assert [path.read_bytes() for path in (page, wrapper)] == committed
+    assert json.loads(Path(machine.layout.union_ledger).read_bytes()) == before_race
     await sync("beta", "shared", read_only=True)
     await sync("alpha", "shared")
     assert "## Import" in page.read_text()
@@ -2331,6 +2338,48 @@ async def test_shared_examples_converge_across_different_cached_hints(machine):
     await sync("beta", "shared", read_only=True)
     beta = Path(machine.layout.for_workspace("beta").tools_docs, "shared/quote.md")
     assert "result = quote()" in beta.read_text()
+
+
+async def test_legacy_owner_and_held_server_cannot_endorse_new_examples(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+    page = Path(machine.layout.tools_docs, "demo/quote.md")
+
+    async def sync(folder, *, enabled=True, held=False, hint=True):
+        machine.config.mcp.servers = [server] if enabled else []
+        tool = MCPToolInfo("quote", "Get.", {"type": "object"}, "demo", read_only_hint=hint)
+        registry = SimpleNamespace(
+            get_all_tools=lambda: {"demo": [tool]} if enabled and not held else {},
+            failed_builtin_remote={"demo": "offline"} if held else {},
+        )
+        await tool_overlay.install_tool_modules(
+            machine, project=ProjectContext(folder, folder), mcp_registry=registry, tool_version="v"
+        )
+        return json.loads(ledger.read_bytes())
+
+    await sync("alpha")
+    legacy = await sync("beta")
+    legacy.pop("read_only_hints")
+    legacy.pop("rendered_hints")
+    ledger.write_text(json.dumps(legacy))
+    first = await sync("alpha")
+    assert first["read_only_hints"]["demo"]["beta"] == []
+    assert "## Import" in page.read_text()
+    await sync("beta")
+    assert "result = quote()" in page.read_text()
+
+    await sync("alpha", hint=False)
+    await sync("beta")
+    await sync("alpha", enabled=False)
+    for _ in range(2):
+        held = await sync("beta", held=True)
+        assert "beta" not in held["tool_versions"]
+        assert "## Import" in page.read_text()
+    repaired = await sync("beta")
+    assert repaired["tool_versions"]["beta"] == "v"
+    assert "result = quote()" in page.read_text()
 
 
 @pytest.mark.parametrize("source", ["builtin", "user"])

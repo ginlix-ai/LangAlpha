@@ -222,7 +222,7 @@ _PASS = textwrap.dedent(r"""
                 sys.exit(0)
             time.sleep(0.2)
 
-    # A disconnected SSH receiver can outlive the host's folder hold. It
+    # A disconnected tool receiver can outlive the host's folder hold. It
     # must consume its archive under this flock before publishing, even on
     # a first install with no ledger entry.
     def matching_archives(prefixes):
@@ -866,7 +866,7 @@ async def _run_folder_script(
         "marker": SYNC_MARKER_NAME,
         "prune": prune,
     }
-    if getattr(runtime, "provider", None) == "ssh":
+    if moves or tombstones:
         args["internal"] = layout.internal
         # Cross-computer moves carry a separate workspace claim. Kept
         # deletions also copy, but must revoke every former landing up front.

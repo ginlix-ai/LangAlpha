@@ -34,7 +34,8 @@ from ..mcp_sanitize import (
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
 from ._shared import _hash_dict
-from ._tool_reconcile import shared_hints
+from ._tool_reconcile import owner_hints, shared_hints
+from .asset_batch import install_tool_batch
 
 if TYPE_CHECKING:
     from ._tool_reconcile import OverlayArgs
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "6"
+OVERLAY_SELECTION_VERSION = "7"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -250,7 +251,7 @@ async def install_tool_modules(
     server_digests: dict[str, str] = {}
     read_only_hints: dict[str, list[str]] = {}
     rendered_hints: dict[str, list[str]] = {}
-    prior_hints = union_ledger.get("read_only_hints", {})
+    claims = union_ledger.get("claims", {})
     for server_name, tools in tools_by_server.items():
         start = len(uploads)
         # Fail closed: a server present in the registry but missing from the
@@ -260,9 +261,10 @@ async def install_tool_modules(
         selected = selected_tools(tools, untrusted=untrusted)
         names_with_hint = sorted(t.name for t in selected if t.read_only_hint is True)
         read_only_hints[server_name] = names_with_hint
-        shared = shared_hints(
-            {**prior_hints.get(server_name, {}), project.claim: names_with_hint}
+        by_owner = owner_hints(
+            union_ledger, server_name, claims.get(server_name, ()), project.claim, read_only_hints
         )
+        shared = shared_hints(by_owner)
         rendered_hints[server_name] = sorted(shared)
         if len(shared) != len(names_with_hint):
             # Never change the source registry. The next sync needs the
@@ -340,7 +342,7 @@ async def install_tool_modules(
         ],
         "legacyClient": f"{layout.tools}/mcp_client.py",
     }
-    result = await sandbox.asset_installer.install_tools(sandbox, uploads, args)
+    result = await install_tool_batch(sandbox, uploads, args)
     stdout = (getattr(result, "stdout", "") or "").strip()
     try:
         payload = json.loads(stdout.splitlines()[-1]) if stdout else {}

@@ -1229,14 +1229,17 @@ class _SubprocessRuntime:
 @pytest.mark.parametrize(
     "operation", ["delete", "kept", "rename", "move", "rollback", "partial_delete", "no_room", "copy"]
 )
-async def test_folder_change_revokes_only_its_pending_ssh_tool_archives(root, operation, monkeypatch):
+@pytest.mark.parametrize("provider", ["ssh", "daytona"])
+async def test_folder_change_revokes_only_its_pending_tool_archives(
+    root, operation, monkeypatch, provider
+):
     from src.server.services.computer_manager import _folders
     from src.server.services.computer_manager._move import _NO_ROOM, _clear_move_folder
     from harness.core.paths import SandboxLayout
     from src.server.services.computer_manager._folders import _run_folder_script
 
     runtime = _SubprocessRuntime()
-    runtime.provider = "ssh"
+    runtime.provider = provider
     layout = SandboxLayout.for_root(str(root))
     Path(layout.internal).mkdir(parents=True)
     _folder(root, "Research", "A")

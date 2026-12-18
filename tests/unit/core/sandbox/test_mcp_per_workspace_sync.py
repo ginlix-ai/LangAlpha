@@ -10,9 +10,11 @@ errors + parses file-IPC output.
 import asyncio
 import errno
 import hashlib
+import io
 import json
 import os
 import shutil
+import tarfile
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1362,9 +1364,13 @@ class TestStaleDocSweep:
             mcp_registry=sandbox.mcp_registry,
             union_ledger={},
         )
-        uploads = sandbox._runtime_call.await_args_list[0].args[1]
-        blob = next(body for body, path in uploads if ".union_args." in path)
-        return json.loads(blob)
+        return self._uploaded_args(sandbox)
+
+    @staticmethod
+    def _uploaded_args(sandbox):
+        archive = sandbox._runtime_call.await_args_list[0].args[1]
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as batch:
+            return json.load(batch.extractfile("index.json"))["args"]
 
     async def _sweep(self, tmp_path, tools, on_disk):
         """One server's docs after the real pass over a real directory."""
@@ -1401,8 +1407,7 @@ class TestStaleDocSweep:
             union_ledger={},
         )
 
-        uploads = sandbox._runtime_call.await_args_list[0].args[1]
-        args = json.loads(next(body for body, path in uploads if ".union_args." in path))
+        args = self._uploaded_args(sandbox)
         assert args["held"] == ["market"]
         assert set(args["servers"]) == {"broker"}
 
