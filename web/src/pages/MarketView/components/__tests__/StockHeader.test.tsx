@@ -495,10 +495,10 @@ describe('StockHeader volume cell', () => {
     expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M']);
   });
 
-  it('says it is the 3-month average when that is what it falls back to', () => {
+  it('shows the average once and marks a missing session volume as unavailable', () => {
     render(<Header inputs={{ quoteData: { avgVolume: 2_500_000 } }} />);
-    expect(screen.queryByText('Volume')).not.toBeInTheDocument();
-    expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M', '2.50M']);
+    expect(cellValue('Volume')).toEqual(['—']);
+    expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M']);
   });
 
   it('colours Change % by the percent it prints, even with no absolute change', () => {

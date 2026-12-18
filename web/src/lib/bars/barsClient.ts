@@ -96,6 +96,8 @@ export interface RawBarRow {
   low?: number | string | null;
   close?: number | string | null;
   volume?: number | string | null;
+  /** Legacy routes keep a numeric volume for older clients. */
+  volume_missing?: boolean;
   [key: string]: unknown;
 }
 
@@ -113,7 +115,7 @@ export function coerceWatermark(raw: unknown): number | null {
 /**
  * Map raw OHLCV rows → the chart's native bar shape: epoch-ms → market-local
  * chart seconds (venue wall clock encoded as fake UTC), coerce numerics
- * (missing → 0), drop zero-time rows, sort + dedupe by time. Shared by the
+ * (missing OHLC → 0, absent volume → null), drop zero-time rows, sort + dedupe by time. Shared by the
  * protocol loader ({@link toChartBars}) and the legacy REST loader so both
  * pipelines normalize identically. OHLC are `Number(x) || 0` so they are never
  * NaN — only the `time > 0` guard filters.
@@ -139,6 +141,7 @@ export function rowsToChartBars(
     .map((r) => {
       const stamp = r.time ?? r.ts_event;
       const time = utcMsToChartSec(stamp, tz);
+      const volume = typeof r.volume === 'string' ? Number(r.volume.trim() || NaN) : r.volume;
       return {
         time: usTradeDate && time > 0 ? tradeDayChartSec(time, tz) : time,
         ...(utcTradeDate && stamp != null && { tradeDay: Math.floor(stamp / 86400000) * 86400 }),
@@ -146,7 +149,7 @@ export function rowsToChartBars(
         high: Number(r.high) || 0,
         low: Number(r.low) || 0,
         close: Number(r.close) || 0,
-        volume: Number(r.volume) || 0,
+        volume: !r.volume_missing && volume != null && Number.isFinite(volume) ? volume : null,
       };
     })
     .filter((b) => b.time > 0)

@@ -45,3 +45,27 @@ describe('mapSnapshotToStockQuote on a row rolled to the coming trade date', () 
     expect(snapshot).toBeNull();
   });
 });
+
+describe('incomplete market snapshots', () => {
+  it('leaves the headline and range absent when the symbol is missing from a batch', () => {
+    expect(mapSnapshotToStockQuote('CBRS', null).stockInfo).toMatchObject({
+      Price: null, Open: null, High: null, Low: null,
+    });
+  });
+
+  it.each([null, 0])('does not derive a move from previous close %s', previous_close => {
+    const { realTimePrice, stockInfo } = mapSnapshotToStockQuote('CBRS', {
+      symbol: 'CBRS', price: 141.5, volume: null, previous_close,
+    });
+    expect(realTimePrice).toMatchObject({ price: 141.5, change: null, changePercent: null, volume: null });
+    expect(stockInfo.Volume).toBeNull();
+  });
+
+  it('preserves a reported flat move and zero volume even without a previous close', () => {
+    const { realTimePrice, stockInfo } = mapSnapshotToStockQuote('CBRS', {
+      symbol: 'CBRS', price: 141.5, change: 0, change_percent: 0, volume: 0,
+    });
+    expect(realTimePrice).toMatchObject({ change: 0, changePercent: 0, volume: 0 });
+    expect(stockInfo.Volume).toBe(0);
+  });
+});

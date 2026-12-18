@@ -118,7 +118,8 @@ def _convert_data_points(raw_data: list) -> list[IntradayDataPoint]:
             high=point.get("high", 0.0),
             low=point.get("low", 0.0),
             close=point.get("close", 0.0),
-            volume=point.get("volume", 0),
+            volume=point.get("volume"),
+            volume_missing=point.get("volume") is None,
         )
         for point in raw_data
     ]

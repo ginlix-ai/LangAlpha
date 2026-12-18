@@ -330,6 +330,15 @@ describe('MarketChatPanel', () => {
   });
   afterEach(() => vi.clearAllMocks());
 
+  it('holds a preview received while hidden until chat reopens', async () => {
+    const { rerender } = renderPanel({ hidden: true });
+    const onPreview = vi.mocked(useChatMessages).mock.lastCall![2]?.onPreviewUrl;
+    act(() => onPreview?.({ port: 8080, title: 'Chart preview', url: 'https://example.com/' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender({ hidden: false });
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Chart preview');
+  });
+
   describe('transcript scrolling', () => {
     const originalScrollTo = HTMLElement.prototype.scrollTo;
     beforeEach(() => {

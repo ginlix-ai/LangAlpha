@@ -33,6 +33,15 @@ describe('foldMinuteBar', () => {
     expect(head.volume).toBe(80); // 50 + 30 accumulated
   });
 
+  it('keeps unknown minute volume distinct from a measured zero across ticks', () => {
+    const tick = bar({ time: 1020, close: 11, volume: 5 });
+    const fold = (volume: number | null) =>
+      foldMinuteBar([bar({ time: 1000, close: 10, volume })], tick, 60)[0];
+    expect(fold(null).volume).toBeNull();
+    expect(fold(0).volume).toBe(5);
+    expect(fold(1000).volume).toBe(1005);
+  });
+
   it('accumulates volume across multiple minute folds', () => {
     let series = base();
     series = foldMinuteBar(series, bar({ time: 1060, close: 11, high: 11, low: 11, volume: 10 }), INTERVAL);

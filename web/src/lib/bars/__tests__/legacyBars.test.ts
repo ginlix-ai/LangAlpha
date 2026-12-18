@@ -6,6 +6,7 @@ const apiMock = vi.hoisted(() => ({ get: vi.fn(), defaults: { baseURL: '' } }));
 vi.mock('@/api/client', () => ({ api: apiMock }));
 vi.mock('@/lib/supabase', () => ({ supabase: null }));
 
+import { fetchEarlierBars, HistoryBasisChanged } from '../chartDataLoaders';
 import { fetchStockData } from '../legacyBars';
 
 const bar = { time: Date.UTC(2025, 0, 2, 15, 30), open: 1, high: 2, low: 0.5, close: 1.5, volume: 100 };
@@ -143,8 +144,41 @@ it('keeps the crypto trading day separately from the New York display time', asy
   expect(result.data[0]).toMatchObject({ time: Date.UTC(2026, 11, 8, 19) / 1000, tradeDay: time / 1000 });
 });
 
+it('distinguishes a legacy zero placeholder from an observed zero', async () => {
+  apiMock.get.mockResolvedValueOnce({ data: { data: [
+    { ...bar, volume: 0, volume_missing: true },
+    { ...bar, time: bar.time + 86400000, volume: 0 },
+  ] } });
+  const result = await fetchStockData('AAPL', '1day', undefined, undefined);
+  expect(result.data.map(row => row.volume)).toEqual([null, 0]);
+});
+
 it('retains the replacement revision and basis on an empty delta', async () => {
   apiMock.get.mockResolvedValueOnce({ data: { data: [], cache: { revision: 3, watermark: 0 }, price_treatment: 'raw' } });
   const result = await fetchStockData('AAPL', '1day', undefined, undefined);
   expect(result).toMatchObject({ data: [], meta: { revision: 3, priceTreatment: 'raw', watermark: null } });
+});
+
+it('looks past a week-long exchange closure without extending into a different price basis', async () => {
+  const before = Date.UTC(2025, 0, 12, 15, 30) / 1000;
+  apiMock.get.mockResolvedValueOnce({ data: { data: [], cache: { complete: false } } })
+    .mockResolvedValueOnce({ data: { data: [bar] } });
+  const page = await fetchEarlierBars('AAPL', '1min', before, 5);
+  expect(page.data).toHaveLength(1);
+  expect(apiMock.get.mock.calls[1][1].params.to).toBe('2025-01-05');
+  apiMock.get.mockResolvedValueOnce({ data: { data: [bar], price_treatment: 'raw' } });
+  await expect(fetchEarlierBars('AAPL', '1min', before, 5, { priceTreatment: 'split_adjusted' }))
+    .rejects.toBeInstanceOf(HistoryBasisChanged);
+});
+
+it('looks past one empty 5min window and stops after two empty windows', async () => {
+  const before = Date.UTC(2025, 0, 30, 15, 30) / 1000;
+  const empty = { data: { data: [] } };
+  apiMock.get.mockResolvedValueOnce(empty).mockResolvedValueOnce({ data: { data: [bar] } })
+    .mockResolvedValue(empty);
+  expect((await fetchEarlierBars('AAPL', '5min', before, 20)).data).toHaveLength(1);
+  const [first, second] = apiMock.get.mock.calls;
+  expect(Date.parse(first[1].params.from) - Date.parse(second[1].params.to)).toBe(86400000);
+  expect((await fetchEarlierBars('AAPL', '5min', before, 20)).data).toHaveLength(0);
+  expect(apiMock.get).toHaveBeenCalledTimes(4);
 });

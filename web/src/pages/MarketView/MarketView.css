@@ -54,8 +54,22 @@
   padding-top: 2px;
 }
 
+/* Keep the chat toggle reachable even with a wide saved panel on a
+   smaller display. The chart tools can wrap below the quote. */
+.market-left-panel .chart-tools-right,
+.market-left-panel .chart-toolbar-trail {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.market-right-panel[hidden] {
+  display: none;
+}
+
 .market-right-panel {
   flex-shrink: 0;
+  max-width: max(300px, 100% - 350px);
   display: flex;
   flex-direction: column;
   background-color: var(--color-bg-page);

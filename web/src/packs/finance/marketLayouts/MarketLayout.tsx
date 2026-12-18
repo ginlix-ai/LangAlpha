@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Link2, Unlink2, LoaderCircle } from 'lucide-react';
+import { ChevronDown, Link2, Unlink2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { normalizeTimeframe, type Timeframe } from '@/lib/bars/chartId';
 import { timezoneForSymbol, INTERVALS, INTERVAL_LABEL, RANGE_CHANGE_DEBOUNCE_MS, SCROLL_LOAD_THRESHOLD } from '@/lib/bars';
@@ -213,7 +213,8 @@ function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenc
   const nearStart = framed.filter(axis => axes.some((a, i) => {
     if (a !== axis) return false;
     const w = manualWindows[i];
-    return (views[i].manual && views[i].from <= SCROLL_LOAD_THRESHOLD)
+    const atDailyStart = axis.hasCandles && !axis.intraday && !axis.historical && views[i].from <= 0;
+    return atDailyStart || (views[i].manual && views[i].from <= SCROLL_LOAD_THRESHOLD)
       || (w?.timeframe === a.timeframe && a.dates && w.first < a.dates[0]);
   }));
   const failed = nearStart.filter(a => a.olderFailed);
@@ -296,6 +297,8 @@ function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenc
               heading={heading} onActivate={setActive} active={groups.length > 1 && index === active}
               follower={!!readings[index]?.inspecting && cursor?.index !== index}
               inspecting={!!readings[index]?.inspecting}
+              historySettled={!snapshot && !axes[index].hasOlder && !axes[index].olderFailed && !axes[index].stale}
+              loadingHistory={!snapshot && index === active && currentAxis.loadingOlder && nearStart.includes(currentAxis)}
               index={index} view={views[index]} driverRef={driverRef} onNavigate={navigate}
               focus={historical ? period?.focus : undefined} rule={rule}
               end={views[index].end} onLatest={historical && index === anchor ? latest : undefined} history={history} cursor={readings[index]?.time ?? null} onHover={hover} />;
@@ -326,7 +329,6 @@ function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenc
         {ready && checked > 0 && <small className={stale ? 'layout-stale' : 'layout-checked'}>
           {stale ? t('marketView:layouts.stale') : t('marketView:layouts.updated', { time: mediumTime(checked, locale) })}
         </small>}
-        {nearStart.some(a => a.loadingOlder) && <LoaderCircle className="animate-spin" size={13} aria-label={t('marketView:layouts.loading')} />}
         {failed.length > 0 && <button className="history-return tap-target" type="button" onClick={() => failed.forEach(a => void a.loadOlder())}>
           {t('marketView:layouts.retryOlder')}
         </button>}

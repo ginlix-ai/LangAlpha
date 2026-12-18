@@ -45,7 +45,7 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
   const locale = useLocale();
   const {
     headline, status, tickAt, changePercent,
-    previousClose, open, high, low, fiftyTwoWeekHigh, fiftyTwoWeekLow, averageVolume, shownVolume, volumeIsAverage,
+    previousClose, open, high, low, fiftyTwoWeekHigh, fiftyTwoWeekLow, averageVolume, volume,
     displayName, displaySecondaryName, displayExchange, ext, currency, places,
   } = q;
   const fmt = (n: number | null | undefined): string => priceOrDash(n, places, locale);
@@ -177,9 +177,9 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
             </span>
           </div>
           <div className="metric-item">
-            <span className="metric-label">{volumeIsAverage ? t('marketView:header.avgVolume3m') : t('marketView:header.volume')}</span>
+            <span className="metric-label">{t('marketView:header.volume')}</span>
             <span className="metric-value">
-              {shownVolume != null ? compactNumberFixed2(shownVolume, locale) : DASH}
+              {volume != null ? compactNumberFixed2(volume, locale) : DASH}
             </span>
           </div>
           <div className="metric-item">

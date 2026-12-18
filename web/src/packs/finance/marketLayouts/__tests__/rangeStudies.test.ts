@@ -106,3 +106,14 @@ it('publishes prior levels only after a complete regular session, including an e
   expect(result.events[1].complete).toBe(true);
   expect(result.points.get(bars[7].time)?.previous).toEqual({ high: 107, low: 99, close: 106 });
 });
+
+it('distinguishes an unknown opening volume from a zero-volume bar in VWAP and relative volume', () => {
+  const t = Date.parse('2026-03-09T13:30Z') / 1000;
+  const days = [t, t + 86400].flatMap(time => [bar(time), bar(time + 300)]);
+  const study = (volume: number | null) => openingStudy(
+    days.map((b, i) => i === 2 ? { ...b, volume } : b), 'NVDA', zone, 5);
+  expect(study(null).events[0]).toMatchObject({ volume: null, relativeVolume: null });
+  expect(study(null).points.get(days[3].time)?.vwap).toBeUndefined();
+  expect(study(0).events[0]).toMatchObject({ volume: 0, relativeVolume: 0 });
+  expect(study(0).points.get(days[3].time)?.vwap).toBe(100);
+});

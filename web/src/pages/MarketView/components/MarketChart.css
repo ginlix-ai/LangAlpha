@@ -414,15 +414,6 @@
   font-size: 0.8125rem;
 }
 
-.chart-scroll-loading {
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 5;
-  pointer-events: none;
-}
-
 .chart-error {
   color: var(--color-loss);
   max-width: 80%;

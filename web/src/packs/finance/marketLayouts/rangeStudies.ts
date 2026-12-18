@@ -70,21 +70,25 @@ export function openingStudy(bars: ChartBar[], symbol: string, timezone: string,
   let previous;
   for (const { start, end, offset, indices, minutes: sessionMinutes } of sessions(bars, symbol, timezone)) {
     const first = bars[start];
-    let high = -Infinity, low = Infinity, volume = 0, total = 0;
+    let high = -Infinity, low = Infinity, total = 0;
+    let volume: number | null = 0;
     let range;
     for (const i of indices) {
       const bar = bars[i];
       high = Math.max(high, bar.high);
       low = Math.min(low, bar.low);
-      volume += bar.volume;
-      total += (bar.high + bar.low + bar.close) / 3 * bar.volume;
+      if (bar.volume == null) volume = null;
+      else if (volume != null) {
+        volume += bar.volume;
+        total += (bar.high + bar.low + bar.close) / 3 * bar.volume;
+      }
       // A later bar confirms the opening window closed. Never fill missing slots.
       if (!offset && i === indices[windowBars - 1] && i + 1 < bars.length &&
           bar.time - first.time === minutes * 60 - step) {
         range = { high, low, volume };
       }
       points.set(bar.time, { start, high: range?.high, low: range?.low, previous,
-        vwap: !offset && volume > 0 ? total / volume : undefined });
+        vwap: !offset && volume != null && volume > 0 ? total / volume : undefined });
     }
     const close = bars[end].close;
     // An opening window can be valid even if the rest of that session is missing.
@@ -92,9 +96,9 @@ export function openingStudy(bars: ChartBar[], symbol: string, timezone: string,
     previous = complete ? { high, low, close } : undefined;
     if (!range) continue;
     const sum = volumes.reduce((a, b) => a + b, 0);
-    events.push({ start, end, ...range, complete, priorSessions: volumes.length, relativeVolume: sum > 0 ? range.volume * volumes.length / sum : null,
+    events.push({ start, end, ...range, complete, priorSessions: volumes.length, relativeVolume: range.volume != null && sum > 0 ? range.volume * volumes.length / sum : null,
       value: first.open > 0 ? 100 * (close / first.open - 1) : null });
-    volumes.push(range.volume);
+    if (range.volume != null) volumes.push(range.volume);
     if (volumes.length > 20) volumes.shift();
   }
   return { kind: 'opening-range' as const, points, events: panelEvents(events, panelOffset) };

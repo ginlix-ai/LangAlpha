@@ -182,7 +182,9 @@ async function fetchSeries({ series, interval, from, to }: BarsArgs): Promise<Ca
   // range the app asked for is cut here. Bar times are wall clock read as UTC.
   const lo = from ? Date.parse(from) / 1000 : -Infinity;
   const hi = to ? Date.parse(to) / 1000 + 86_400 : Infinity;
-  return { bars: res.data.filter((b) => b.time >= lo && b.time < hi), freshness: res.meta?.freshness ?? null };
+  // The existing app bridge contract requires a numeric volume.
+  const bars = res.data.filter(b => b.time >= lo && b.time < hi).map(b => ({ ...b, volume: b.volume ?? 0 }));
+  return { bars, freshness: res.meta?.freshness ?? null };
 }
 
 /** One series through the cache `bars.get` and `bars.batch` share. */

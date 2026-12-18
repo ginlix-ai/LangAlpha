@@ -245,6 +245,8 @@
     "profileWindow": "Volume profile range"
   },
   "pageHeading": "{{symbol}} market view",
+  "showChat": "Show chat",
+  "hideChat": "Hide chat",
   "companyOverview": "Company Overview",
   "quote": {
     "live": "Live",
@@ -367,7 +369,8 @@
     "chartTools": "Chart tools",
     "chartSettings": "Chart settings",
     "chartAria": "K-line chart",
-    "loadingHistory": "Loading history",
+    "loadedFrom": "Loaded from",
+    "loadingHistory": "Loading earlier prices…",
     "loadingData": "Fetching real-time market data…",
     "errorTitle": "Data loading failed",
     "errorIntraday": "Intraday data is not available. The market may be closed. Try the 1D interval.",

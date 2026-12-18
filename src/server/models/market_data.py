@@ -27,6 +27,10 @@ class IntradayDataPoint(BaseModel):
     low: float = Field(..., description="Low price")
     close: float = Field(..., description="Closing price")
     volume: int = Field(..., description="Trading volume")
+    volume_missing: bool = Field(
+        default=False, exclude_if=lambda missing: not missing,
+        description="True when volume is a legacy zero placeholder for unavailable data",
+    )
 
     @field_validator("volume", mode="before")
     @classmethod

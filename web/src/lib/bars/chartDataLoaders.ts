@@ -17,7 +17,7 @@ import { onUSTradeCalendar, onUTCTradeCalendar, symbolTradeDate, symbolTradeDate
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import {
   BARS_PER_DAY, INTERVAL_SECONDS,
-  INITIAL_LOAD_DAYS,
+  INITIAL_LOAD_DAYS, SCROLL_CHUNK_DAYS,
   STAGE1_LOAD_DAYS,
   WS_RECONCILE_POLL_MS,
   WS_STALE_WINDOW_MS,
@@ -233,12 +233,47 @@ export function barRequestDate(symbol: string, seconds: number, chartTz?: string
   return chartSecToDateStr(seconds >= utcMsToChartSec(midnight * 1000, timezoneForSymbol(symbol)) ? midnight : seconds);
 }
 
-export function fetchEarlierBars(symbol: string, interval: string, before: number, days: number,
-  { signal, chartTz, overlap = false }: { signal?: AbortSignal; chartTz?: string; overlap?: boolean } = {}) {
+/** Dated history and the loaded series disagree. A retry must refresh the seed. */
+export class HistoryBasisChanged extends Error {
+  constructor(readonly symbol: string) {
+    super('History price basis changed');
+  }
+}
+
+// Look across multi-year trading gaps without an extra request for a new listing.
+// A dated page only establishes what was loaded within its bounds.
+export function historyPageDays(interval: string) {
+  return interval === '1day' ? 5 * 366 : SCROLL_CHUNK_DAYS[interval];
+}
+
+interface EarlierBarsOptions {
+  signal?: AbortSignal;
+  chartTz?: string;
+  priceTreatment?: string;
+}
+
+export async function fetchEarlierBars(symbol: string, interval: string, before: number, range: number | { since: number },
+  { signal, chartTz, priceTreatment }: EarlierBarsOptions = {}) {
+  const read = async (from: string, to: string, since = -Infinity) => {
+    const result = await fetchStockData(symbol, interval, from, to, { signal, chartTz });
+    // Dated keys have independent revisions. Only their price basis must match.
+    if (result.error) return { data: [], error: result.error };
+    if (isRebuilt({ priceTreatment }, result.meta ?? {})) throw new HistoryBasisChanged(symbol);
+    const data = result.data.filter(bar => bar.time >= since && bar.time < before);
+    if (!data.length && result.meta?.truncated) return { data, error: 'History truncated' };
+    return { data };
+  };
   const date = barRequestDate(symbol, before, chartTz);
-  const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, days, 'UTC');
-  // A shared axis may start partway through another instrument's session.
-  return fetchStockData(symbol, interval, fromStr, overlap ? date : toStr, { signal, chartTz });
+  // A linked axis supplies an exact window. Its endpoints can fall inside
+  // different trading days across venues. Only the group may probe further.
+  if (typeof range !== 'number') return read(barRequestDate(symbol, range.since, chartTz), date, range.since);
+  const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, range, 'UTC');
+  const page = await read(fromStr, toStr);
+  // An intraday page can fall entirely inside a holiday or trading halt.
+  // Look one window further, without repeatedly paging a delisted symbol.
+  if (interval === '1day' || page.data.length || page.error || signal?.aborted) return page;
+  const earlier = rangeBeforeOldest(Date.parse(fromStr) / 1000, Math.max(range, 7), 'UTC');
+  return read(earlier.fromStr, earlier.toStr);
 }
 
 /**
@@ -353,7 +388,7 @@ export async function fetchBarsDelta(
       fromStr = dateStrInTz(d, calendarTz);
     }
     const result = await fetchStockData(instrument, interval, fromStr, toStr, { signal, chartTz });
-    if (result.error) throw new Error(result.error);
+    if (result.error) throw new Error(result.error, { cause: err });
     return { bars: result.data ?? [], meta: result.meta ?? EMPTY_META, source: 'legacy' };
   }
 }

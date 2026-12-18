@@ -84,6 +84,22 @@ async def test_a_valid_window_reaches_the_cache_unchanged(client):
     assert (kwargs["from_date"], kwargs["to_date"]) == ("2025-01-02", "2025-01-03")
 
 
+@pytest.mark.parametrize("period", ["daily", "intraday"])
+async def test_history_marks_missing_volume_without_changing_numeric_zero(client, period):
+    bar = dict(time=1735830000000, open=1, high=2, low=1, close=2)
+    service = _intraday_service(data=[
+        bar, dict(bar, time=1735916400000, volume=None), dict(bar, time=1736002800000, volume=0),
+    ])
+    service.get_stock_daily = service.get_stock_intraday
+    target = "DailyCacheService" if period == "daily" else "IntradayCacheService"
+    with patch(f"src.server.app.market_data.{target}.get_instance", return_value=service):
+        response = await client.get(f"/api/v1/market-data/{period}/stocks/AAPL")
+    assert response.status_code == 200
+    rows = response.json()["data"]
+    assert [row["volume"] for row in rows] == [0, 0, 0]
+    assert [row.get("volume_missing") for row in rows] == [True, True, None]
+
+
 async def test_batch_window_is_validated(client):
     service = _intraday_service()
     with patch(

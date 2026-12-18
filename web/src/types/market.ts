@@ -182,11 +182,11 @@ export interface StockInfo {
   NameLocal?: string | null;
   NameEn?: string | null;
   Exchange: string;
-  Price: number;
+  Price: number | null;
   Open: number | null;
   High: number | null;
   Low: number | null;
-  Volume?: number;
+  Volume?: number | null;
   '52WeekHigh': number | null;
   '52WeekLow': number | null;
   AverageVolume: number | null;
@@ -205,8 +205,8 @@ export interface RealTimePrice {
   /** Null for a row that holds its last close and states no move. */
   change: number | null;
   changePercent: number | null;
-  volume: number;
-  previousClose: number;
+  volume: number | null;
+  previousClose: number | null;
 }
 
 export interface StockQuoteResult {

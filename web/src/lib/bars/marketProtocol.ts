@@ -144,7 +144,7 @@ export interface ChartBar {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
 }
 
 /**
