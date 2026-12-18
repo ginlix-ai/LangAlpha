@@ -2271,6 +2271,40 @@ async def test_colliding_docs_match_the_retained_wrapper(machine, source, invali
     assert winner in wrapper and skipped not in wrapper
 
 
+async def test_shared_guidance_change_invalidates_only_affected_receipts(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+
+    async def sync(folder, server, *, read_only=False):
+        config = MCPServerConfig(
+            name=server, transport="http", url="https://example.invalid", source="user"
+        )
+        machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[config]))
+        tool = MCPToolInfo("quote", "Get.", {"type": "object"}, server, read_only_hint=read_only)
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: [tool]}),
+            tool_version="new" if read_only else "old",
+        )
+        return json.loads(Path(machine.layout.union_ledger).read_bytes())
+
+    await sync("alpha", "shared")
+    await sync("other", "separate")
+    before = await sync("beta", "shared")
+    assert before["tool_versions"] == {"alpha": "old", "beta": "old", "other": "old"}
+    page = Path(machine.layout.for_workspace("alpha").tools_docs, "shared/quote.md")
+    assert "## Import" in page.read_text()
+
+    after = await sync("beta", "shared", read_only=True)
+    assert "result = quote()" in page.read_text()
+    assert after["config_version"] == before["config_version"]
+    assert after["tool_versions"] == {"beta": "new", "other": "old"}
+    assert machine.asset_installer.overlay_due(ProjectContext("alpha", "alpha"), after, "old")
+
+    current = await sync("alpha", "shared", read_only=True)
+    assert current["tool_versions"] == {"alpha": "new", "beta": "new", "other": "old"}
+
+
 @pytest.mark.parametrize("source", ["builtin", "user"])
 async def test_fingerprint_follows_wrapper_winner_only_on_collision(machine, source):
     server = MCPServerConfig(

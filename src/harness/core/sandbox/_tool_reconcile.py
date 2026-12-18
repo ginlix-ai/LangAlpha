@@ -32,6 +32,7 @@ class OverlayArgs(TypedDict):
     wsConfigPath: str
     wsConfig: dict
     expectedDocs: dict[str, list[str]]
+    serverDigests: dict[str, str]
     links: list[list[str]]
     legacyClient: str
 
@@ -600,6 +601,18 @@ def reconcile(
             recovery["relinking"] = claim
             write_json(journal, recovery)
         linked = link_overlay(args["wsDocs"], args["links"])
+        # All claimants link to the same files. Only a workspace that
+        # installed the current contents may keep its sync receipt. Compare
+        # under the union lock, preserving digests for untouched servers.
+        digests = dict(previous.get("server_digests", {}))
+        for name, digest in args.get("serverDigests", {}).items():
+            if digests.get(name) != digest:
+                for owner in ledger["claims"].get(name, ()):
+                    ledger["tool_versions"].pop(owner, None)
+            digests[name] = digest
+        ledger["server_digests"] = {
+            name: digests[name] for name in ledger["claims"] if name in digests
+        }
         if args.get("toolVersion") and not unavailable:
             ledger["tool_versions"][claim] = args["toolVersion"]
         else:

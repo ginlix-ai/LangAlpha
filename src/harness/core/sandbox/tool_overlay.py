@@ -17,6 +17,7 @@ claims or leave a removed server active.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ from ..mcp_sanitize import (
 )
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
+from ._shared import _hash_dict
 
 if TYPE_CHECKING:
     from ._tool_reconcile import OverlayArgs
@@ -39,7 +41,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "4"
+OVERLAY_SELECTION_VERSION = "5"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -241,7 +243,9 @@ async def install_tool_modules(
     )
 
     expected_docs: dict[str, list[str]] = {}
+    server_digests: dict[str, str] = {}
     for server_name, tools in tools_by_server.items():
+        start = len(uploads)
         # Fail closed: a server present in the registry but missing from the
         # trust map (config drift mid-sync) is treated as untrusted -- a wrong
         # guess here costs sanitization, not a docstring breakout.
@@ -269,6 +273,10 @@ async def install_tool_modules(
                 )
             )
         expected_docs[server_name] = names
+        # Hash the shared wrapper and docs, excluding workspace-specific files.
+        server_digests[server_name] = _hash_dict(
+            {path: hashlib.sha256(data).hexdigest() for data, path in uploads[start:]}
+        )
 
     # ``__init__.py`` for the union directory. Nothing imports it by that name
     # any more (the wrappers reach the client as a top-level ``mcp_client``),
@@ -303,6 +311,7 @@ async def install_tool_modules(
             project.workspace_id, project.dir_name or "", server_names
         ),
         "expectedDocs": expected_docs,
+        "serverDigests": server_digests,
         "links": [
             list(pair) for pair in overlay_link_plan(layout, workspace, server_names)
         ],
