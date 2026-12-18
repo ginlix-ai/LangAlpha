@@ -136,6 +136,12 @@ class Encoder:
         except (AttributeError, OSError):
             pass
         region = self._region
+        # x11grab opens its own persistent connection by display number.
+        # Require the same Xvfb to own that address across the open, even
+        # without DAMAGE. No buffered frame may reach the viewer first.
+        owner = screen.capture_owner(self._display)
+        if owner is None:
+            raise xdamage.Gone
         source = av.open(
             f"{self._display}+{region.x},{region.y}",
             format="x11grab",
@@ -152,6 +158,8 @@ class Encoder:
         )
         damage: xdamage.Damage | None = None
         try:
+            if screen.capture_owner(self._display) != owner:
+                raise xdamage.Gone
             encoder = av.CodecContext.create("libx264", "w")
             encoder.width, encoder.height = region.width, region.height
             encoder.pix_fmt = "yuv420p"

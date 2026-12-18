@@ -166,6 +166,16 @@ def _start(width: int, height: int, retired: str) -> str | None:
     return None
 
 
+def capture_owner(display: str) -> int | None:
+    """The recorded Xvfb while it owns the display's Linux socket."""
+    found = current()
+    if found is None or found.display != display:
+        return None
+    if not _owns_socket(int(_number(display)), found.pid, time.monotonic() + 0.3):
+        return None
+    return found.pid
+
+
 def _owns_socket(number: int, pid: int, deadline: float) -> bool:
     # Check admission here. Our X clients check their actual socket again.
     return _display_pid(number, deadline) == pid

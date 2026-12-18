@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import json
 import struct
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -434,6 +435,20 @@ def test_a_unit_goes_out_as_its_source_made_it():
     hub._unit(True, key)
     hub._unit(False, delta)
     assert [_message(data) for data in viewer.writer.written] == [(BINARY, key), (BINARY, delta)]
+
+
+def test_capture_drops_even_the_probe_frame_if_the_display_changes_during_open(monkeypatch):
+    av = Mock()
+    monkeypatch.setitem(sys.modules, "av", av)
+    monkeypatch.setitem(sys.modules, "av.video.frame", SimpleNamespace(PictureType=object()))
+    monkeypatch.setattr(encoder.os, "setpriority", Mock(), raising=False)
+    monkeypatch.setattr(screen, "capture_owner", Mock(side_effect=[123, 456]))
+    region = encoder.Region(0, 0, 320, 240, (320, 240))
+    made = encoder.Encoder(":7", region, 30, 1000, Mock(), Mock(), Mock())
+    with pytest.raises(encoder.xdamage.Gone):
+        made._encode()
+    av.open.return_value.close.assert_called_once()
+    av.CodecContext.create.assert_not_called()
 
 
 def test_an_encoding_is_announced_and_viewers_start_again_from_its_keyframe():
