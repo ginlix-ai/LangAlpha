@@ -877,7 +877,11 @@ async def sync_sandbox_assets(
         # overlay would be built for the computer root instead.
         # A bare machine start has no workspace claim. An explicit root
         # project can have an empty id and folder and still owns its overlay.
-        defer_tools = project is None and sandbox.asset_installer.requires_tool_project
+        bare_start = project is None and sandbox.asset_installer.requires_tool_project
+        # Only a registry can build the matching wrappers. A skills-only
+        # sync can proceed without reading or advancing the tool ledger.
+        registry = sync_registry(sandbox)
+        defer_tools = bare_start or registry is None
         project = project or ProjectContext("", "")
         if project.dir_name is None:
             # Downstream joins a folder name onto the root; the root owner is
@@ -900,7 +904,7 @@ async def sync_sandbox_assets(
         # a concurrent prune can still remove this workspace's files.
         snapshot = await asyncio.gather(
             sandbox._prune_disabled_tool_modules(project=project)
-            if not defer_tools
+            if not bare_start
             else asyncio.sleep(0),
             sandbox._compute_sandbox_manifest(
                 skill_roots=skill_roots,
@@ -931,7 +935,7 @@ async def sync_sandbox_assets(
         tool_version = local_manifest["modules"]["tool_modules"]["version"]
         # The shared manifest may describe a sibling that discovered identical
         # tools first. Only this project's completed install satisfies its sync.
-        overlay_due = not defer_tools and sync_registry(sandbox) is not None and (
+        overlay_due = not defer_tools and (
             rebuild_overlay
             or sandbox.asset_installer.overlay_due(project, union_ledger, tool_version)
         )
@@ -1146,7 +1150,7 @@ async def sync_sandbox_assets(
                 project=project,
                 tool_version=tool_version,
                 union_ledger=union_ledger,
-                mcp_registry=sync_registry(sandbox),
+                mcp_registry=registry,
             )
             refreshed.append("tool_modules")
             _mark_sync("tool_modules")
@@ -1235,8 +1239,8 @@ async def sync_sandbox_assets(
                 _ms,
                 {"phase": _phase, "sandbox": _reuse_label},
             )
-        # A bare SSH sync leaves the generated client and tool overlay to
-        # the next workspace sync. Keep forcing refresh until that happens.
+        # Keep forcing refresh until a workspace with a registry can
+        # install the generated client and tool overlay.
         if repair_request and not defer_tools:
             try:
                 await sandbox.asset_installer.finish_repair(sandbox, repair_request)

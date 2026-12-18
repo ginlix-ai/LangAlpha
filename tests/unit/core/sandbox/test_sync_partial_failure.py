@@ -95,6 +95,30 @@ async def _sync(sandbox, tmp_path):
         )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("server_update", [False, True])
+async def test_skills_without_a_registry_do_not_need_the_tool_ledger(tmp_path, server_update):
+    sandbox = _make_sandbox([])
+    sandbox.mcp_registry = None
+    manifest = await sandbox._compute_sandbox_manifest()
+    if server_update:
+        manifest["modules"]["mcp_servers"]["version"] = "older"
+        manifest["modules"]["tool_modules"]["version"] = "older"
+    sandbox._read_unified_manifest.return_value = manifest
+    sandbox.adownload_file_bytes.side_effect = TimeoutError("ledger unavailable")
+
+    result = await _sync(sandbox, tmp_path)
+
+    assert result.refreshed_modules == ["skills"]
+    sandbox._upload_skills.assert_awaited_once()
+    sandbox.adownload_file_bytes.assert_not_awaited()
+    sandbox._upload_mcp_server_files_impl.assert_not_awaited()
+    sandbox._install_tool_modules.assert_not_awaited()
+    written = sandbox._write_unified_manifest.await_args.args[0]
+    for name in ("mcp_servers", "tool_modules"):
+        assert written["modules"][name] == manifest["modules"][name]
+
+
 class TestASkillFailure:
     @pytest.mark.asyncio
     async def test_still_installs_the_config_and_then_fails_the_sync(self, tmp_path):
