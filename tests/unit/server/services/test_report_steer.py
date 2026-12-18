@@ -662,3 +662,202 @@ async def test_a_task_steer_to_resume_counts_before_any_report_read():
         assert await steer.SteeredReportInbox().arrived("t-1", "run-A", kinds=("resume",))
     assert arrived.await_args.kwargs["resumes"] is True
     assert arrived.await_args.kwargs["reports_since"] is None
+
+
+# -- a bot's own chat: each steer the user sends gets its id ---------------------
+
+
+def _steer_job(n: int, **payload) -> dict:
+    return {
+        "hook_outbox_id": f"s-{n}",
+        "hook_type": "steer",
+        "payload": {"content": f"steer {n}", "request_key": f"rk-{n}", **payload},
+        "before_run": True,
+    }
+
+
+def _numbering(start: int):
+    """``number_messages`` handing out numbers from ``start``, one per message."""
+    numbers = iter(range(start, start + 100))
+
+    async def number(thread_id, messages, turn_index):
+        return [next(numbers) for _ in messages]
+
+    return AsyncMock(side_effect=number)
+
+
+async def _take_steers(inbox, run_id: str, jobs: list[dict], numbered):
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=jobs)),
+        patch(
+            f"{_STEERS}.hold_jobs",
+            new=AsyncMock(return_value=[j["hook_outbox_id"] for j in jobs]),
+        ),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        return await inbox.take("t-1", run_id, kinds=("steer",))
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_a_bots_own_chat_numbers_each_steer_the_user_sent():
+    """One batch, in reading order, keyed by each send; a steer an automation
+    sent is nobody's message and has no id."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(5)
+    taken = await _take_steers(
+        inbox,
+        "run-A",
+        [_steer_job(1), _steer_job(2, origin={"type": "automation"}), _steer_job(3)],
+        numbered,
+    )
+    assert [(s.content, s.ref) for s in taken] == [
+        ("steer 1", "ada-bots-1234#5"), ("steer 2", None), ("steer 3", "ada-bots-1234#6"),
+    ]
+    (thread_id, messages, turn_index), _ = numbered.await_args
+    assert (thread_id, turn_index) == ("t-1", 2)
+    assert messages == [
+        Message("steer:s-1", "steer", "steer 1", "rk-1"),
+        Message("steer:s-3", "steer", "steer 3", "rk-3"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_steer_sent_with_no_key_is_keyed_by_its_job_and_held_by_no_key():
+    """Keyed by its outbox row, which the turn it may open names alike; the
+    app holds it by no key."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import steer_key
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(1)
+    await _take_steers(inbox, "run-A", [_steer_job(1, request_key=None)], numbered)
+    (message,) = numbered.await_args.args[1]
+    assert (message.source_key, message.kind, message.request_key) == (
+        steer_key("s-1"), "steer", None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_steer_with_file_comments_is_quoted_by_its_note():
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(1)
+    shown = {"note": "", "reading": "chat", "comments": [{"text": "this margin?"}]}
+    job = _steer_job(
+        1, content="<file-comments>...</file-comments>", artifact_comments=shown
+    )
+    await _take_steers(inbox, "run-A", [job], numbered)
+    (message,) = numbered.await_args.args[1]
+    assert message.text == "this margin?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("told", [None, "run-other"])
+async def test_a_turn_not_told_of_an_own_chat_leaves_its_steers_unnumbered(told):
+    """Only the run the turn runner told numbers, as any other run reads none."""
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    if told:
+        inbox.bind_turn(told, None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(5)
+    taken = await _take_steers(inbox, "run-A", [_steer_job(1)], numbered)
+    assert [s.ref for s in taken] == [None]
+    numbered.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_turn_told_of_no_own_chat_leaves_its_steers_unnumbered():
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, None)
+    numbered = _numbering(5)
+    taken = await _take_steers(inbox, "run-A", [_steer_job(1)], numbered)
+    assert [s.ref for s in taken] == [None]
+    numbered.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_numbering_leaves_the_steers_without_ids():
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    taken = await _take_steers(
+        inbox, "run-A", [_steer_job(1)], AsyncMock(side_effect=RuntimeError("db down"))
+    )
+    assert [(s.content, s.ref) for s in taken] == [("steer 1", None)]
+
+
+@pytest.mark.asyncio
+async def test_the_steers_a_turn_opens_with_are_numbered_in_its_own_chat():
+    from src.server.contracts.message_refs import OwnChat
+
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[_steer_job(1)])),
+        patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["s-1"])),
+        patch("src.server.database.bot_chat_messages.number_messages", new=_numbering(3)),
+    ):
+        own = await steer.take_steers_ahead("t-1", "run-A", OwnChat("t-1", "ada-bots-1234", 2))
+        elsewhere = await steer.take_steers_ahead("t-1", "run-A")
+    assert [s.ref for s in own] == ["ada-bots-1234#3"]
+    assert [s.ref for s in elsewhere] == [None]
+
+
+@pytest.mark.asyncio
+async def test_the_steers_a_turn_opens_with_are_numbered_as_read_ahead_of_it():
+    from src.server.contracts.message_refs import OwnChat
+
+    numbered = _numbering(3)
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[_steer_job(1)])),
+        patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["s-1"])),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        await steer.take_steers_ahead("t-1", "run-A", OwnChat("t-1", "ada-bots-1234", 2))
+    assert [(m.source_key, m.kind) for m in numbered.await_args.args[1]] == [("steer:s-1", "ahead")]
+
+
+@pytest.mark.asyncio
+async def test_a_turns_opener_is_numbered_after_the_steers_waiting_ahead_of_it():
+    """The turn reads the steers sent before its input first, so they are
+    numbered first, in one batch with the opener; one sent after the input
+    is not ahead of it."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    jobs = [_steer_job(1), {**_steer_job(2), "before_run": False}, _steer_job(3)]
+    numbered = _numbering(7)
+    opener = Message("send:rk-9", "opener", "how did TSMC guide?")
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=jobs)) as listed,
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        ref = await steer.number_opening(OwnChat("t-1", "ada-1", 4), "run-A", opener)
+    assert ref == "ada-1#9"
+    assert listed.await_args.kwargs == {"run_id": "run-A", "limit": None}
+    assert [(m.source_key, m.kind) for m in numbered.await_args.args[1]] == [
+        ("steer:s-1", "ahead"), ("steer:s-3", "ahead"), ("send:rk-9", "opener"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_opener_whose_steers_cannot_be_read_is_numbered_alone():
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    numbered = _numbering(2)
+    opener = Message("send:rk-9", "opener", "hi")
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(side_effect=RuntimeError("db"))),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        ref = await steer.number_opening(OwnChat("t-1", "ada-1", 4), "run-A", opener)
+    assert ref == "ada-1#2"
+    assert numbered.await_args.args[1] == [opener]

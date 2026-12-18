@@ -532,7 +532,7 @@ async def test_status_slice_lists_recent_notification_runs():
     # the same chain, so they are recent the same way.
     assert recents.await_args.args == (
         "t1",
-        ("task_report_back", "command_report_back", "agent_message", "automation_stopped"),
+        ("task_report_back", "command_report_back", "agent_message", "automation_stopped", "bot_mention"),
     )
 
 

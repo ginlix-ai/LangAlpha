@@ -57,7 +57,7 @@ def _access(shared: bool = True):
 
 async def _set(outcome: str, *, shared_ws: bool = True, to: bool = False):
     publish = AsyncMock()
-    with patch.object(thread_visibility, "thread_access", AsyncMock(return_value=_access(shared_ws))), \
+    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access(shared_ws))), \
          patch.object(thread_reach, "set_shared", AsyncMock(return_value=(outcome, None, None))), \
          patch.object(thread_visibility, "publish_user_event", publish):
         try:
@@ -94,7 +94,7 @@ async def test_only_a_shared_workspaces_thread_can_be_shared():
 async def test_a_thread_the_caller_does_not_reach_is_refused_before_anything_is_read():
     flip = AsyncMock()
     with patch.object(
-        thread_visibility, "thread_access",
+        thread_visibility, "turn_access",
         AsyncMock(side_effect=HTTPException(status_code=404, detail="Thread not found")),
     ), patch.object(thread_reach, "set_shared", flip):
         with pytest.raises(HTTPException) as e:
@@ -181,7 +181,7 @@ async def test_making_private_turns_the_link_off_in_the_flip(link_on):
 async def test_a_link_turned_off_is_recorded_and_answered():
     record = patch.object(thread_visibility.activity, "record")
     link_off = {"allow_files": True, "audience": "organization"}
-    with patch.object(thread_visibility, "thread_access", AsyncMock(return_value=_access())), \
+    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access())), \
          patch.object(thread_reach, "set_shared", AsyncMock(return_value=("done", None, link_off))), \
          patch.object(thread_visibility, "publish_user_event", AsyncMock()), record as recorded:
         assert await thread_visibility.set_shared(T, MAYA, False) is True

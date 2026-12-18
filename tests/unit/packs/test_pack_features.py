@@ -55,6 +55,7 @@ WITH_FINANCE = (
     "org_library",
     "shared_workspaces",
     "shared_workspaces_member_context",
+    "bots_in_shared_workspaces",
 )
 
 

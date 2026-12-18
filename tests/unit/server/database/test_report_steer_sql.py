@@ -13,6 +13,7 @@ from src.server.database.runs import notification_parking
 from src.server.database.runs import report_holds
 from src.server.database.runs._outbox_sql import due_payload_sql, due_retry_sql, parked_sql
 from src.server.database.runs.alerts import table as alert_table
+from src.server.database.runs.hook_jobs import MIXED_CALL_SET_SQL
 
 _RUN = "00000000-0000-0000-0000-00000000000a"
 _JOB = "00000000-0000-0000-0000-00000000000b"
@@ -31,10 +32,11 @@ async def test_the_hold_takes_effect_only_while_its_run_is_in_progress(
     mock_db_connection, mock_cursor
 ):
     """Its run's finalize commits the terminal UPDATE and the release of
-    parked reports in one transaction. Locking the run row FOR SHARE in the
-    hold's own statement orders the two: a hold that commits first is
-    released by that finalize, and one that waits behind it re-reads a
-    terminal row and takes nothing."""
+    parked reports in one transaction. Locking the run row in the hold's
+    own statement orders the two: a hold that commits first is released by
+    that finalize, and one that waits behind it re-reads a terminal row and
+    takes nothing. The lock is the one the statement's own write to the
+    row needs, so two holds never both wait to upgrade it."""
     mock_cursor.fetchall.return_value = []
 
     assert await report_holds.hold_steered_report_jobs([_JOB], run_id=_RUN) == []
@@ -43,10 +45,37 @@ async def test_the_hold_takes_effect_only_while_its_run_is_in_progress(
     assert (
         "WITH owner AS ( SELECT 1 FROM conversation_responses "
         "WHERE conversation_response_id = %s::uuid AND status = 'in_progress' "
-        "FOR SHARE )"
+        "FOR NO KEY UPDATE )"
     ) in sql
     assert "AND EXISTS (SELECT 1 FROM owner)" in sql
-    assert _params(mock_cursor) == (_RUN, _RUN, [_JOB])
+    assert _params(mock_cursor) == (_RUN, _RUN, [_JOB], _RUN, _RUN)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_takes_in_words_owed_elsewhere_marks_its_call(
+    mock_db_connection, mock_cursor
+):
+    """Its closing text may answer those words, which are no group chat's to
+    read, or speak to a report of work the run did not begin, which is its
+    owner's own business: the call's stamp is marked in the statement that
+    holds them, so the turn either takes them and posts no closing text, or
+    takes nothing. A report of the run's own work leaves the stamp alone."""
+    mock_cursor.fetchall.return_value = [(_JOB,)]
+
+    assert await report_holds.hold_steered_report_jobs([_JOB], run_id=_RUN) == [_JOB]
+
+    sql = _sql(mock_cursor)
+    assert mock_cursor.execute.await_count == 1
+    assert "RETURNING hook_outbox_id, hook_type, run_id" in sql
+    assert (
+        f"UPDATE conversation_responses SET {MIXED_CALL_SET_SQL} "
+        "WHERE conversation_response_id = %s::uuid AND metadata ? 'mention' "
+        "AND EXISTS (SELECT 1 FROM held WHERE (hook_type IN ('bot_mention', 'agent_message')"
+        " OR run_id IS DISTINCT FROM %s::uuid))"
+    ) in sql
+    # The last parameter is the holding run, the one whose own work is not mixed.
+    assert _params(mock_cursor)[-1] == _RUN
+    assert sql.rstrip().endswith("SELECT hook_outbox_id FROM held")
 
 
 @pytest.mark.asyncio
@@ -125,7 +154,7 @@ async def test_a_live_turn_lists_command_notices_on_both_their_keys(
     sql = _sql(mock_cursor)
     assert (
         "hook_type IN ('task_report_back', 'report_back', 'command_report_back', "
-        "'agent_message', 'automation_stopped')"
+        "'agent_message', 'automation_stopped', 'bot_mention')"
     ) in sql
     assert "'command_notice'" in sql
     thread, keys, _ = _params(mock_cursor)
@@ -302,3 +331,46 @@ async def test_a_message_counts_as_delivered_only_once_a_run_read_it(mock_db_con
         "r.conversation_response_id = (payload->>'dispatched_run_id')::uuid "
         "AND r.status = 'completed'"
     ) in sql
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_takes_in_a_steer_marks_its_call(mock_db_connection, mock_cursor):
+    """The owner's own message, or a hand-off, held by a run: the stamp is
+    marked in the hold's transaction. Held by a task, the run that began the
+    task is marked, as its closing text reads the task's result; the task's
+    own row is only read."""
+    from src.server.database.runs import steers
+
+    mock_cursor.fetchone.return_value = {"home": None}
+    mock_cursor.fetchall.return_value = [{"hook_outbox_id": _JOB, "gen": None}]
+
+    assert await steers.hold_jobs([_JOB], owner=("run", _RUN)) == [_JOB]
+    marked = [
+        c.args for c in mock_cursor.execute.await_args_list
+        if MIXED_CALL_SET_SQL in c.args[0]
+    ]
+    # One statement takes the steer and marks the call, the run's row
+    # locked for that update.
+    assert len(marked) == 1
+    sql = " ".join(marked[0][0].split())
+    assert "UPDATE hook_outbox o" in sql and "FOR NO KEY UPDATE" in sql
+    assert "FOR SHARE" not in sql
+    assert "EXISTS (SELECT 1 FROM taken)" in sql
+    assert marked[0][1]["owner"] == _RUN
+
+    assert "WHERE conversation_response_id = %(owner)s::uuid AND metadata ? 'mention'" in sql
+
+    mock_cursor.execute.reset_mock()
+    assert await steers.hold_jobs([_JOB], owner=("task", _RUN)) == [_JOB]
+    marked = [
+        c.args for c in mock_cursor.execute.await_args_list
+        if MIXED_CALL_SET_SQL in c.args[0]
+    ]
+    assert len(marked) == 1
+    sql = " ".join(marked[0][0].split())
+    assert (
+        "WHERE conversation_response_id = (SELECT parent_run_id FROM subagent_runs"
+        " WHERE task_run_id = %(owner)s::uuid) AND metadata ? 'mention'"
+    ) in sql
+    assert "FOR SHARE" in sql and "FOR NO KEY UPDATE" not in sql
+    assert marked[0][1]["owner"] == _RUN

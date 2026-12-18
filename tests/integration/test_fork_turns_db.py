@@ -142,6 +142,36 @@ async def test_regenerating_the_latest_turn_keeps_its_question(thread, db_conn):
     assert await _slices(db_conn, thread.id) == [2]
 
 
+@pytest.mark.parametrize("regenerate", [False, True])
+async def test_a_fork_takes_what_it_rewinds_out_of_a_bots_own_chat(thread, db_conn, regenerate):
+    """In the transaction that cuts the turns: an edit takes the whole turn
+    out, a regenerate keeps the message it opened on."""
+    # Written as the chat numbers them (``number_messages``, ``post``), whose
+    # positional reads this file's dict rows would not serve; read back alike.
+    await db_conn.execute(
+        "INSERT INTO bot_chat_messages (thread_id, number, kind, source_key, text, turn_index)"
+        " VALUES (%(t)s, 1, 'opener', 'send:q2', 'q2', 2), (%(t)s, 2, 'opener', 'send:q3', 'q3', 3),"
+        " (%(t)s, 3, 'post', 'call:p3', 'reply', 3)",
+        {"t": thread.id},
+    )
+    latest = (await _turns(thread.id))[-1]
+    checkpoint = (
+        latest.regenerate_checkpoint_id if regenerate else latest.edit_checkpoint_id
+    )
+    fork = await _fork(thread.id, checkpoint, latest.turn_index, regenerate=regenerate)
+    await _start(
+        thread.id, "" if regenerate else "q3 edited", fork=fork,
+        turn_index=fork.from_turn if regenerate else None, query=not regenerate,
+    )
+
+    cur = await db_conn.execute(
+        "SELECT number, gone FROM bot_chat_messages WHERE thread_id = %s ORDER BY number",
+        (thread.id,),
+    )
+    gone = {r["number"]: r["gone"] for r in await cur.fetchall()}
+    assert gone == {1: False, 2: not regenerate, 3: True}
+
+
 async def test_a_client_count_cannot_move_the_fork(thread, db_conn):
     """A client that counted boundaries names the turn before the one its
     checkpoint replaces; the checkpoint decides."""

@@ -87,3 +87,15 @@ def test_a_notification_turn_reaches_the_turn_row_as_inheriting_its_rules():
     )
     assert stack.turn._inherits_rules is True
     assert _stack(timezone=None).turn._inherits_rules is False
+
+
+def test_the_id_of_the_turns_message_reaches_the_turn_row():
+    """Set by the request prep in a bot's own chat; the row states it."""
+    stack = build_context_middleware(
+        now=datetime(2026, 9, 13, 6, 0, tzinfo=UTC),
+        guidance=None,
+        model_name=None,
+        turn_context=TurnContext(message_ref="ada-bots-1234#4"),
+    )
+    assert stack.turn._message_ref == "ada-bots-1234#4"
+    assert _stack(timezone=None).turn._message_ref is None

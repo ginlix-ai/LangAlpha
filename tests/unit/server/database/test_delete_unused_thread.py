@@ -55,6 +55,9 @@ async def test_the_lock_comes_before_the_checks(mock_db_connection, mock_cursor)
     assert "DELETE FROM conversation_threads" in delete
     assert "NOT EXISTS" in delete and "conversation_queries" in delete
     assert "conversation_responses" in delete
+    # A group chat has no turns, so "no turn ever started" never makes it one
+    # to delete here.
+    assert "NOT t.group_chat" in delete
 
 
 @pytest.mark.asyncio

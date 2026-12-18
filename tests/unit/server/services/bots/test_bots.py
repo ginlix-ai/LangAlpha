@@ -303,7 +303,7 @@ async def test_a_rename_retitles_the_conversation_thread_in_the_same_transaction
 
 
 def _workspace_read(live: bool) -> MagicMock:
-    """What ``_hold_live_workspace``'s read finds: the row, or nothing."""
+    """What ``hold_live_workspace``'s read finds: the row, or nothing."""
     return MagicMock(rowcount=0, fetchone=AsyncMock(return_value=(1,) if live else None))
 
 

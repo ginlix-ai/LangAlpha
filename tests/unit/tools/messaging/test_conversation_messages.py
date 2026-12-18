@@ -2,11 +2,14 @@
 messages: the message is the call, so posting one needs no gateway, and with
 a gateway the same tool still reaches a chat app when given a target."""
 
+from unittest.mock import AsyncMock, patch
+
 import httpx
 import pytest
 from langchain_core.messages import ToolMessage
 
 from src.config import env
+from src.server.contracts.message_refs import OwnChat
 from src.tools.messaging import build_conversation_tools, build_messaging_tools
 from src.tools.messaging import tools as messaging
 from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE
@@ -24,6 +27,18 @@ CONFIGURABLE = {
     "workspace_id": "ws-1",
     "platform": "web",
 }
+
+
+CHAT = OwnChat("thread-1", "ada-bots-1234", 3)
+
+
+@pytest.fixture(autouse=True)
+def numbered():
+    """The chat's table numbers each post 2."""
+    with patch(
+        "src.server.database.bot_chat_messages.post", AsyncMock(return_value=(2, None))
+    ) as post:
+        yield post
 
 
 @pytest.fixture
@@ -50,7 +65,7 @@ def gateway(monkeypatch):
 
 
 def _tools(role="analyst", apps=True):
-    tools, _ = build_conversation_tools(role, apps=apps)
+    tools, _ = build_conversation_tools(role, CHAT, apps=apps)
     return {t.name: t for t in tools}
 
 
@@ -65,18 +80,20 @@ async def _invoke(tool, args: dict) -> ToolMessage:
 
 class TestWhichToolsATurnGets:
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
-    def test_with_no_gateway_it_posts_here_and_takes_only_text(self, no_gateway, role):
+    def test_with_no_gateway_it_posts_here_and_takes_text_and_a_quote(self, no_gateway, role):
         tools = _tools(role)
         assert list(tools) == ["send_message"]
         send = tools["send_message"]
         assert send.description == CONVERSATION_DESCRIPTION
-        assert set(send.tool_call_schema.model_json_schema()["properties"]) == {"text"}
+        props = send.tool_call_schema.model_json_schema()["properties"]
+        assert set(props) == {"text", "quote"}
+        assert props["quote"]["description"]
 
     @pytest.mark.parametrize(
         ("role", "props"),
         [
-            ("analyst", {"text", "files", "target", "new_thread"}),
-            ("chief_of_staff", {"text", "files", "workspace_id", "target", "new_thread"}),
+            ("analyst", {"text", "files", "target", "quote", "new_thread"}),
+            ("chief_of_staff", {"text", "files", "workspace_id", "target", "quote", "new_thread"}),
         ],
     )
     def test_with_a_gateway_a_target_sends_to_an_app(self, gateway, role, props):
@@ -105,7 +122,7 @@ class TestWhichToolsATurnGets:
     ):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", GATEWAY if gw else "")
         monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "svc-token")
-        assert build_conversation_tools("analyst", apps=apps)[1] == free
+        assert build_conversation_tools("analyst", CHAT, apps=apps)[1] == free
 
     def test_outside_a_bots_conversation_nothing_changes(self, no_gateway):
         assert build_messaging_tools("analyst") == []
@@ -113,17 +130,19 @@ class TestWhichToolsATurnGets:
 
 class TestPostingHere:
     @pytest.mark.asyncio
-    async def test_a_message_is_sent_and_marked_with_no_request(self, gateway):
+    async def test_a_message_is_sent_and_marked_with_no_request(self, gateway, numbered):
         result = await _invoke(_tools()["send_message"], {"text": "On it."})
 
-        assert result.content == "status: sent\nto: this conversation"
-        assert result.artifact == {"type": CONVERSATION_MESSAGE}
+        assert result.content == "status: sent\nto: this conversation, as ada-bots-1234#2"
+        assert result.artifact == {"type": CONVERSATION_MESSAGE, "number": 2}
         assert gateway == []
+        (thread_id, message, turn_index), _ = numbered.await_args
+        assert (thread_id, message.kind, message.text, turn_index) == ("thread-1", "post", "On it.", 3)
 
     @pytest.mark.asyncio
     async def test_with_no_gateway_too(self, no_gateway):
         result = await _invoke(_tools()["send_message"], {"text": "Done: see margins.md."})
-        assert result.artifact == {"type": CONVERSATION_MESSAGE}
+        assert result.artifact == {"type": CONVERSATION_MESSAGE, "number": 2}
 
     @pytest.mark.parametrize(
         ("text", "files", "says"),
@@ -134,14 +153,16 @@ class TestPostingHere:
             ("See attached.", ["report.md"], "carries text only, so nothing was sent"),
         ],
     )
-    def test_a_refused_message_is_not_marked_posted(self, text, files, says):
-        content, artifact = post_here(text, files)
+    @pytest.mark.asyncio
+    async def test_a_refused_message_is_not_marked_posted(self, text, files, says, numbered):
+        content, artifact = await post_here(CHAT, text, files, key="k-1", quote="#1")
         assert content.startswith("status: failed")
         assert says in content
         assert artifact is None
+        numbered.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_target_goes_to_the_gateway(self, gateway):
+    async def test_a_target_goes_to_the_gateway(self, gateway, numbered):
         result = await _invoke(
             _tools()["send_message"], {"text": "Hi there", "target": "discord"}
         )
@@ -149,6 +170,8 @@ class TestPostingHere:
         (request,) = gateway
         assert request.url.path == "/api/prefix/agent/send"
         assert result.artifact is None or result.artifact.get("type") != CONVERSATION_MESSAGE
+        # A send to an app is no message of this chat.
+        numbered.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_the_listing_says_how_to_post_here(self, gateway):

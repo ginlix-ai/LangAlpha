@@ -386,6 +386,153 @@ async def test_take_hold_confirm_delivers_the_row_once(thread, db_conn):
     assert [d["content"] for d in delivered] == ["look at margins"]
 
 
+async def _metadata(db_conn, run_id: str) -> dict:
+    cur = await db_conn.execute(
+        "SELECT metadata FROM conversation_responses WHERE conversation_response_id = %s",
+        (run_id,),
+    )
+    return (await cur.fetchone())["metadata"]
+
+
+async def test_a_turn_that_takes_a_steer_in_hands_its_call_on(thread, db_conn):
+    """Its closing text may answer the owner's words, which are no group
+    chat's: the hold marks the call's stamp with it, and the finalize, which
+    reads the stamp off the row, writes a fallback that posts none of them."""
+    from src.server.database.runs import steers
+    from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK, MENTION_RUN_META
+
+    call = {MENTION_RUN_META: {"post_id": str(uuid.uuid4())}}
+    kept = await _run(thread, metadata=call)
+    await _end(thread, kept)
+    cur = await db_conn.execute(
+        "SELECT payload FROM hook_outbox WHERE run_id = %s AND hook_type = %s",
+        (kept, MENTION_FALLBACK_HOOK),
+    )
+    assert (await cur.fetchone())["payload"]["mixed"] is False
+
+    run_id = await _run(thread, metadata=call)
+    job_id = await _accepted(thread, run_id, "between us: is the deal off?")
+    assert await steers.hold_jobs([job_id], owner=("run", run_id)) == [job_id]
+    assert (await _metadata(db_conn, run_id))[MENTION_RUN_META] == {
+        **call[MENTION_RUN_META], "mixed": True,
+    }
+
+    await _end(thread, run_id)
+    cur = await db_conn.execute(
+        "SELECT payload FROM hook_outbox WHERE run_id = %s AND hook_type = %s",
+        (run_id, MENTION_FALLBACK_HOOK),
+    )
+    assert (await cur.fetchone())["payload"]["mixed"] is True
+
+
+async def test_a_turn_that_takes_nothing_keeps_its_call(thread, db_conn):
+    from src.server.database.runs import report_holds
+    from src.server.database.runs.hook_jobs import MENTION_RUN_META
+
+    run_id = await _run(thread, metadata={MENTION_RUN_META: {"post_id": str(uuid.uuid4())}})
+    assert await report_holds.hold_steered_report_jobs([str(uuid.uuid4())], run_id=run_id) == []
+    assert MENTION_RUN_META in await _metadata(db_conn, run_id)
+
+
+async def _report_of(
+    db_conn, thread, run_id: str | None, hook_type: str = "task_report_back"
+) -> str:
+    """A pending report-back of the work ``run_id`` began (None: of no run)."""
+    from src.server.database.runs import notification_parking
+
+    key = f"{hook_type}:{uuid.uuid4()}"
+    await notification_parking.enqueue_compensation_job(
+        run_id=run_id,
+        thread_id=thread.id,
+        hook_type=hook_type,
+        payload={"task_id": uuid.uuid4().hex[:6]},
+        ordering_key=f"{thread.id}:rb-{uuid.uuid4().hex[:6]}",
+        idempotency_key=key,
+    )
+    cur = await db_conn.execute(
+        "SELECT hook_outbox_id::text AS id FROM hook_outbox WHERE idempotency_key = %s", (key,)
+    )
+    return (await cur.fetchone())["id"]
+
+
+async def test_a_called_turn_that_takes_in_the_report_of_its_own_work_keeps_its_call(
+    thread, db_conn
+):
+    """A subagent the call's turn began reports to it as part of answering
+    the call: its closing text is still the chat's answer."""
+    from src.server.database.runs import report_holds
+    from src.server.database.runs.hook_jobs import MENTION_RUN_META
+
+    call = {MENTION_RUN_META: {"post_id": str(uuid.uuid4())}}
+    run_id = await _run(thread, metadata=call)
+    job_id = await _report_of(db_conn, thread, run_id)
+
+    assert await report_holds.hold_steered_report_jobs([job_id], run_id=run_id) == [job_id]
+    assert (await _metadata(db_conn, run_id))[MENTION_RUN_META] == call[MENTION_RUN_META]
+
+
+@pytest.mark.parametrize("hook_type", ["task_report_back", "report_back"])
+@pytest.mark.parametrize("of", ["another_run", "no_run"])
+async def test_a_called_turn_that_takes_in_a_report_of_work_it_did_not_begin_hands_its_call_on(
+    thread, db_conn, hook_type, of
+):
+    """A task of an earlier turn, a hand-off's report or an alert is the
+    owner's own business: a closing text that may speak to it is no group
+    chat's answer, so the hold marks the call's stamp mixed."""
+    from src.server.database.runs import report_holds
+    from src.server.database.runs.hook_jobs import MENTION_RUN_META
+
+    earlier = await _run(thread)
+    await _end(thread, earlier)
+    call = {MENTION_RUN_META: {"post_id": str(uuid.uuid4())}}
+    run_id = await _run(thread, metadata=call)
+    job_id = await _report_of(db_conn, thread, earlier if of == "another_run" else None, hook_type)
+
+    assert await report_holds.hold_steered_report_jobs([job_id], run_id=run_id) == [job_id]
+    assert (await _metadata(db_conn, run_id))[MENTION_RUN_META] == {
+        **call[MENTION_RUN_META], "mixed": True,
+    }
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["own_work", "other_work"])
+async def test_a_turn_no_call_opened_is_stamped_nothing_by_a_report_it_takes_in(
+    thread, db_conn, own
+):
+    from src.server.database.runs import report_holds
+    from src.server.database.runs.hook_jobs import MENTION_RUN_META
+
+    earlier = await _run(thread)
+    await _end(thread, earlier)
+    run_id = await _run(thread)
+    job_id = await _report_of(db_conn, thread, run_id if own else earlier)
+
+    assert await report_holds.hold_steered_report_jobs([job_id], run_id=run_id) == [job_id]
+    assert MENTION_RUN_META not in await _metadata(db_conn, run_id)
+
+
+@pytest.mark.parametrize("stamped", [True, False], ids=["called", "uncalled"])
+async def test_a_task_that_takes_a_steer_hands_on_the_call_of_the_run_that_began_it(
+    thread, db_conn, stamped
+):
+    """The run that began the task reads its result, which may answer the
+    owner's words: holding a steer, the task marks that run's call mixed. A
+    parent no call opened is left as it was."""
+    from src.server.database.runs import steers
+    from src.server.database.runs.hook_jobs import MENTION_RUN_META
+
+    call = {MENTION_RUN_META: {"post_id": str(uuid.uuid4())}}
+    parent = await _run(thread, metadata=call if stamped else None)
+    task_run_id = await _task_run(thread, parent)
+    job_id = (await _task_steer(thread, task_run_id, "between us: drop it"))["job_id"]
+
+    assert await steers.hold_jobs([job_id], owner=("task", task_run_id)) == [job_id]
+    meta = await _metadata(db_conn, parent)
+    if stamped:
+        assert meta[MENTION_RUN_META] == {**call[MENTION_RUN_META], "mixed": True}
+    else:
+        assert MENTION_RUN_META not in meta
+
+
 async def test_a_released_hold_is_takeable_again(thread):
     from src.server.database.runs import steers
 
@@ -852,6 +999,72 @@ async def test_cancel_run_steers_by_an_agent_returns_nothing(thread, db_conn):
     assert "outcome" not in (await _row(db_conn, jobs.user))["payload"]
     assert "outcome" not in (await _row(db_conn, jobs.chat))["payload"]
     assert (await _row(db_conn, jobs.cos))["payload"]["outcome"] == "dropped"
+
+
+@pytest.mark.parametrize("by_user", [True, False])
+async def test_a_steer_ended_unread_leaves_its_bots_own_chat(thread, db_conn, by_user):
+    """A steer a turn of a bot's own chat numbered, then given back or
+    dropped unread at a stop, is no message of the chat: its row is gone,
+    so a post's quote no longer sees it. The same key in another chat, and
+    a steer still queued, keep theirs."""
+    from src.server.database import bot_chat_messages as chat
+    from src.server.database.bot_chat_messages import Message
+    from src.server.database.conversation import create_thread
+    from src.server.database.pool import get_db_connection
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    users = await _accepted(thread, run_id, "and Intel")
+    cos = await _accepted(thread, run_id, "from the CoS", sender="chief_of_staff")
+    ended = users if by_user else cos
+    other = str(uuid.uuid4())
+    cur = await db_conn.execute(
+        "SELECT workspace_id FROM conversation_threads WHERE conversation_thread_id = %s",
+        (thread.id,),
+    )
+    await create_thread(
+        conversation_thread_id=other,
+        workspace_id=str((await cur.fetchone())["workspace_id"]),
+        current_status="completed",
+        msg_type="agent",
+    )
+    await chat.number_messages(
+        thread.id,
+        [Message("send:q1", "opener", "q1"), Message(chat.steer_key(ended), "steer", "s")],
+        1,
+    )
+    await chat.number_messages(other, [Message(chat.steer_key(ended), "steer", "s")], 1)
+
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            await steers.cancel_run_steers(
+                conn, thread_id=thread.id, run_id=run_id, by_user=by_user
+            )
+
+    assert (await _row(db_conn, ended))["payload"]["outcome"] in ("returned", "dropped")
+    cur = await db_conn.execute(
+        "SELECT thread_id::text AS thread_id, number, gone FROM bot_chat_messages"
+        " WHERE thread_id IN (%s, %s) ORDER BY thread_id, number",
+        (thread.id, other),
+    )
+    gone = {(r["thread_id"], r["number"]): r["gone"] for r in await cur.fetchall()}
+    assert gone == {(thread.id, 1): False, (thread.id, 2): True, (other, 1): False}
+    # Nothing stands between the opener and a post now, and #2 names nothing.
+    assert await chat.post(thread.id, Message("call:p0", "post", "p"), 1, quote=2) == (None, None)
+    assert await chat.post(thread.id, Message("call:p1", "post", "p"), 1, quote=1) == (3, None)
+
+
+async def test_a_thread_with_no_bot_chat_still_ends_its_steers(thread, db_conn):
+    from src.server.database.pool import get_db_connection
+    from src.server.database.runs import steers
+
+    run_id = await _run(thread)
+    users = await _accepted(thread, run_id, "and Intel")
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            returned = await steers.cancel_run_steers(conn, thread_id=thread.id, run_id=run_id)
+    assert [r["content"] for r in returned] == ["and Intel"]
+    assert (await _row(db_conn, users))["payload"]["outcome"] == "returned"
 
 
 async def test_list_pending_steers_shows_the_users_web_steers_only(thread):

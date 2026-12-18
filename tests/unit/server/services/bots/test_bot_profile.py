@@ -18,6 +18,7 @@ from harness.agent.middleware.runtime_context.profile import (
     render_user_profile,
     turn_keys,
 )
+from src.server.contracts.group_chat import GroupBot
 from src.server.handlers.chat import request_prep
 from src.server.services.bots import profile as bot_profile
 from src.server.services.bots.profile import (
@@ -83,7 +84,10 @@ async def test_a_bot_deleted_since_the_thread_was_read_reads_as_no_bot():
 
 @pytest.mark.asyncio
 async def test_the_work_style_rides_only_a_chief_of_staffs_turn():
-    with patch("src.server.database.bots.get_turn_bot", AsyncMock(return_value=ROW)):
+    with (
+        patch("src.server.database.bots.get_turn_bot", AsyncMock(return_value=ROW)),
+        patch("src.server.services.bots.seats.has_counting_seat", AsyncMock(return_value=False)),
+    ):
         turn = await read_bot_turn(BOT_ID, user_id=USER)
     cos, analyst = turn.profile("chief_of_staff"), turn.profile("analyst")
 
@@ -97,6 +101,26 @@ async def test_the_work_style_rides_only_a_chief_of_staffs_turn():
     assert "work_style" not in analyst[BOT_KEY]
     # How it replies is not a matter of role.
     assert analyst[BOT_KEY]["reply_style"] == "messages"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("settings", "seated"),
+    [({}, True), ({}, False), ({"reply_style": "one_answer"}, True), ({"reply_style": "one_answer"}, False)],
+)
+async def test_a_seated_bot_of_either_kind_reads_its_group_chats(settings, seated):
+    """Both kinds read the group chats a seat that counts reaches; only one
+    that answers in messages gets a target to post with (``part._tool_sets``)."""
+    seat = AsyncMock(return_value=seated)
+    with (
+        patch("src.server.database.bots.get_turn_bot", AsyncMock(return_value={**ROW, "settings": settings})),
+        patch("src.server.services.bots.seats.has_counting_seat", seat),
+    ):
+        turn = await read_bot_turn(BOT_ID, user_id=USER)
+    # The bot its group chat tools act as; where its turn runs and the call
+    # it answers are the turn's to add.
+    assert turn.group_bot == (GroupBot(BOT_ID, USER) if seated else None)
+    seat.assert_awaited_once_with(USER, BOT_ID)
 
 
 def test_a_bot_with_no_style_set_hands_work_off():
@@ -124,7 +148,8 @@ def test_a_bot_answers_in_messages_unless_set_to_one_answer(settings, style):
         bot=bot,
     )
     # Its send_message then posts in the conversation.
-    assert inputs.build_kwargs()["speaks_in_messages"] is (style == "messages")
+    own_chat = inputs.build_kwargs()["own_chat"]
+    assert (own_chat is not None) is (style == "messages")
 
 
 @pytest.mark.asyncio

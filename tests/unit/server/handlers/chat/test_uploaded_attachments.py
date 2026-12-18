@@ -496,6 +496,38 @@ async def test_a_file_too_large_for_the_turns_computer_is_missing_with_the_reaso
     assert [(m.name, "256 MB" in m.why) for m in attachments.missing] == [("big.csv", True)]
 
 
+def _teammates(attachment_id: str, name: str, size: int, *, post_id: str | None = None):
+    """A stored file another member attached, as a group chat call brings it."""
+    from src.server.models.chat_attachment import StoredSource, TurnAttachment
+
+    return TurnAttachment(
+        name=name, mime_type="text/csv", size=size,
+        source=StoredSource(attachment_id, f"attachments/{attachment_id}/{name}",
+                            AsyncMock(), post_id=post_id),
+        attached_by="Bo (u-bo)",
+    )
+
+
+async def test_a_teammates_file_refused_as_too_large_is_still_said_to_be_theirs():
+    """The note that it is missing names who attached it, and tells its name
+    as theirs: dropped, the agent would hear the user attached it."""
+    attachments = TurnAttachments([_teammates(CSV_ID, "big.csv", 300 * 1024 * 1024)])
+    with patch.object(turns, "computer_takes_large", AsyncMock(return_value=False)):
+        await turns.refuse_too_large(attachments, USER, "ws-1")
+
+    assert attachments.files == []
+    assert [(m.name, m.attached_by) for m in attachments.missing] == [("big.csv", "Bo (u-bo)")]
+
+
+async def test_a_teammates_file_discarded_before_it_was_stamped_is_still_said_to_be_theirs():
+    attachments = TurnAttachments([_teammates(CSV_ID, "prices.csv", 4)])
+    with patch.object(turns.db, "mark_sent", AsyncMock(return_value=set())):
+        assert await turns.mark_sent(attachments, object()) is True
+
+    assert attachments.files == []
+    assert [(m.name, m.attached_by) for m in attachments.missing] == [("prices.csv", "Bo (u-bo)")]
+
+
 async def test_a_large_file_stays_for_a_computer_that_fetches_it_from_the_store():
     request = _request(("file", CSV_ID, "big.csv"))
     rows = [_row(CSV_ID, "big.csv", "text/csv", 300 * 1024 * 1024)]
