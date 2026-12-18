@@ -438,7 +438,8 @@ async def test_inventory_handoff_during_blocked_completion(
 
 
 @pytest.mark.parametrize(
-    "withdrawal", ["recorded", "stalled", "reconnected", "disconnected", "rebound"]
+    "withdrawal",
+    ["recorded", "stalled", "reconnected", "stale-heartbeat", "disconnected", "rebound"],
 )
 async def test_inventory_falls_back_when_control_withdraws(
     tunnel, inventory_computer, kicks, test_db_pool, withdrawal
@@ -474,6 +475,11 @@ async def test_inventory_falls_back_when_control_withdraws(
         if withdrawal == "disconnected":
             await db.mark_disconnected(tunnel)
         async with test_db_pool.connection() as conn:
+            if withdrawal == "stale-heartbeat":
+                await conn.execute(
+                    "UPDATE ssh_tunnels SET seen_at = NOW() - interval '1 day' WHERE tunnel_id = %s",
+                    (tunnel,),
+                )
             if withdrawal == "rebound":
                 await conn.execute(
                     "UPDATE computers SET provider_config = '{}' WHERE computer_id = %s",

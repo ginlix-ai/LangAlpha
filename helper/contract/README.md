@@ -75,6 +75,13 @@ On Linux a helper can advertise `"inventory_v1":true` in its control
 the `id` on each delivery. The helper answers on the same channel with the
 same type and ID. The operation accepts no commands.
 
+As with diagnostics, the helper trusts its paired gateway to request this
+fixed check. The gateway can read system tool paths, versions and status
+without a separate SSH client login. The backend authorizes the reader
+and the gateway checks for a pending request. The helper does not verify
+a separate user credential. This trust covers read-only inventory only.
+It grants no permission to install or change packages.
+
 The helper puts the exact UTF-8 inventory JSON in the `report` string.
 It signs three lines with its SSH **host key**. The lines are
 `langalpha-inventory-v1`, the ID and the lowercase hex SHA-256 of the
@@ -101,7 +108,8 @@ or the tunnel row stays locked for half a second. It confirms the reader's
 ownership, tunnel and host key before falling back. On a live forward,
 waiting checks switch to SSH if control disappears, the forward reconnects
 without a new hello, or their own probe expires. A later probe cannot
-extend an earlier reader's deadline.
+extend an earlier reader's deadline. A stale heartbeat alone does not
+rule out SSH. A recorded disconnect still ends an expired check.
 
 A reader that receives a failed probe or cannot verify the shared reply
 discards it and tries the subsystem over its own host-key-pinned SSH

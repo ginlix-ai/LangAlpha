@@ -71,14 +71,13 @@ _WITHIN_LIVE = f"make_interval(secs => {LIVE_WITHIN.total_seconds()})"
 # notification parked for it, and a command left running there.
 AWAY_GIVE_UP_DAYS = 7
 
-# Whether the tunnel is up: connected since its last disconnect, and seen by
-# the gateway within ``LIVE_WITHIN``. Every judgment of a tunnel here builds
-# on it, and so do the health writes, which keep a report off a live tunnel.
-LIVE_SQL = (
+# The last recorded forward can still carry SSH if a heartbeat write stalls.
+CONNECTED_SQL = (
     "(connected_at IS NOT NULL "
-    " AND (disconnected_at IS NULL OR connected_at > disconnected_at) "
-    f" AND seen_at > NOW() - {_WITHIN_LIVE})"
+    "AND (disconnected_at IS NULL OR connected_at > disconnected_at))"
 )
+# Lifecycle decisions also require a recent gateway heartbeat.
+LIVE_SQL = f"({CONNECTED_SQL} AND seen_at > NOW() - {_WITHIN_LIVE})"
 # Down since a newer pairing of its machine superseded it (migration 124). A
 # connect after that stamp, as from a folder restored with the old keys, is
 # the machine back on this tunnel, so its next drop reads as any other.

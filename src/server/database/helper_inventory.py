@@ -15,7 +15,7 @@ from psycopg.types.json import Json
 
 from src.server.database.pool import get_db_connection
 from src.server.database.ssh_tunnel_health import KICK_INVENTORY, kick_sql
-from src.server.database.ssh_tunnels import LIVE_SQL
+from src.server.database.ssh_tunnels import CONNECTED_SQL, LIVE_SQL
 
 PROBE_SECONDS = 12
 
@@ -136,7 +136,7 @@ async def result(
         await cur.execute(
             f"""SELECT CASE WHEN inventory_completed >= %s THEN inventory_report END AS report,
                        (inventory_generation = %s AND {_PENDING}) AS pending,
-                       {LIVE_SQL} AS live, {_CAPABLE} AS capable
+                       {CONNECTED_SQL} AS connected, {_CAPABLE} AS capable
                 FROM ssh_tunnels t WHERE tunnel_id = %s::uuid AND {_BOUND}""",
             (generation, generation, tunnel, computer, owner, host_key),
         )
@@ -146,7 +146,7 @@ async def result(
         if row["report"] is None:
             # A forward can be live before hello or after control closes.
             # A later generation cannot extend this reader's deadline.
-            if row["live"] and (not row["capable"] or not row["pending"]):
+            if row["connected"] and (not row["capable"] or not row["pending"]):
                 return {}
             if not row["pending"]:
                 raise TimeoutError
