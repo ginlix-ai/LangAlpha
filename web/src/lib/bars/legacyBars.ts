@@ -92,7 +92,7 @@ export async function fetchStockData(
     // No bars is an answer, not a failure: each caller words its own empty state.
     if (dataPoints.length === 0) {
       // Even an empty delta can announce a replacement series.
-      if (!data.cache && data.revision == null && data.price_treatment == null) return { data: [] };
+      if (!data.cache && data.truncated == null && data.revision == null && data.price_treatment == null) return { data: [] };
       const meta = parseLoaderMeta(data);
       // An empty window's zero sentinel must not rewind the live cursor.
       if (meta.watermark === 0) meta.watermark = null;

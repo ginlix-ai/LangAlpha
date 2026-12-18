@@ -74,7 +74,7 @@ export function foldMinuteBar(
       high: minuteBar.high > 0 ? Math.max(lastBar.high, minuteBar.high) : lastBar.high,
       low: minuteBar.low > 0 ? Math.min(lastBar.low, minuteBar.low) : lastBar.low,
       close: minuteBar.close,
-      volume: (lastBar.volume || 0) + (minuteBar.volume || 0),
+      volume: lastBar.volume == null || minuteBar.volume == null ? null : lastBar.volume + minuteBar.volume,
     };
     return [...bars.slice(0, -1), updated];
   }
@@ -88,7 +88,7 @@ export function foldMinuteBar(
     high: minuteBar.high > 0 ? minuteBar.high : minuteBar.close,
     low: minuteBar.low > 0 ? minuteBar.low : minuteBar.close,
     close: minuteBar.close,
-    volume: minuteBar.volume || 0,
+    volume: minuteBar.volume ?? null,
   };
   return [...bars, newBar];
 }

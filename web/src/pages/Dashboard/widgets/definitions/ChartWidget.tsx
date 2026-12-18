@@ -118,7 +118,7 @@ type Bar = {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
 };
 
 // Hover timestamps are stored as venue-wall-clock-as-UTC (same 'Z' trick the
@@ -246,7 +246,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
         high: b.high,
         low: b.low,
         close: b.close,
-        volume: b.volume,
+        volume: b.volume ?? undefined,
       }));
       const tableBody = serializeOhlcvToMarkdown(ohlcv);
       const summary = summarizeOhlcv(ohlcv);
@@ -358,7 +358,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       volumeRef.current.setData(
         bars.map((r) => ({
           time: r.time as UTCTimestamp,
-          value: r.volume,
+          value: r.volume ?? 0,
           color: r.close >= r.open ? theme.volumeUp : theme.volumeDown,
         })),
       );
@@ -368,7 +368,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       // view). We clamp to the 95th percentile so a single opening-auction
       // spike doesn't dominate either — extreme bars simply clip.
       const vols: number[] = [];
-      for (const r of bars) if (r.volume > 0) vols.push(r.volume);
+      for (const r of bars) if (r.volume != null && r.volume > 0) vols.push(r.volume);
       if (vols.length > 0) {
         vols.sort((a, b) => a - b);
         const p95 = vols[Math.min(vols.length - 1, Math.floor(vols.length * 0.95))];
@@ -975,7 +975,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       }
       vol.update({
         time: head.time as UTCTimestamp,
-        value: head.volume,
+        value: head.volume ?? 0,
         color: headExt
           ? headUp ? theme.extVolumeUp : theme.extVolumeDown
           : headUp ? theme.volumeUp : theme.volumeDown,
@@ -1041,7 +1041,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       last.high = Math.max(last.high, b.high);
       last.low = Math.min(last.low, b.low);
       last.close = b.close;
-      last.volume += b.volume ?? 0;
+      if (last.volume != null) last.volume += b.volume ?? 0;
       bar = last;
     } else {
       // Start a new bucket.
@@ -1077,7 +1077,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     }
     vol.update({
       time: bar.time as UTCTimestamp,
-      value: bar.volume,
+      value: bar.volume ?? 0,
       color: ext
         ? up ? theme.extVolumeUp : theme.extVolumeDown
         : up ? theme.volumeUp : theme.volumeDown,

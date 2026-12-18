@@ -14,6 +14,10 @@ import { ExtendedHoursBgPrimitive } from '@/pages/MarketView/utils/extendedHours
 import { CLOSE_LINE_COLOR, useChartTheme, MA_CONFIGS, computeExtendedHoursRegions, extBgColors } from '@/pages/MarketView/utils/chartConstants';
 import { createPricePane } from './pricePane';
 import { type PriceDisplay, pricePaint } from './priceDisplay';
+import { createValueStore } from '@/lib/valueStore';
+import { HistoryStart } from './HistoryStart';
+import { constrainHistory, setHistoryPadding } from './shortHistory';
+import { HistoryLoading } from './HistoryLoading';
 import { PriceStylePicker } from './PriceStylePicker';
 import { canUpdateTail, day, units, isCandlePane, paneSeries, paneReading } from './paneSeries';
 import type { ChartFocus } from './panelHistory';
@@ -25,7 +29,9 @@ type History = ReturnType<typeof timeline>;
 export const axisWidth = 58;
 const maColor = (n: number, i: number) => (MA_CONFIGS.find(c => c.period === n) ?? MA_CONFIGS[i]).color;
 export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected, history, end, cursor, inspecting, follower, onHover, onLatest, focus, rule,
-  index, view, driverRef, onNavigate, onStyle, heading, onActivate, active, rangeStudy }: {
+  index, view, driverRef, onNavigate, onStyle, heading, onActivate, active, rangeStudy, loadingHistory, historySettled }: {
+  historySettled: boolean;
+  loadingHistory: boolean;
   rangeStudy?: RangeStudy;
   heading: ReactNode; onActivate: (index: number) => void; active: boolean;
   onStyle?: (index: number, style: PriceStyle) => void;
@@ -61,6 +67,8 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
 
   // Keep the chart and its canvas alive as a resize changes the visible bars.
   const navigate = useEffectEvent((range: LogicalRange) => onNavigate(index, range));
+  const historyPosition = useMemo(() => createValueStore<number | null>(null), []);
+  const visibleCount = useEffectEvent(() => end);
   const chartRef = useRef<IChartApi | null>(null);
   const viewApplied = useRef(false);
   const displayRef = useRef<PriceDisplay | null>(null);
@@ -92,6 +100,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
       localization: timezone ? { timeFormatter: (time: Time) => day(Number(time), undefined, timezone).replace('T', ' ') } : {},
       timeScale: {
         timeVisible: intraday, secondsVisible: false, borderColor: colors.grid, minBarSpacing: 0.5, lockVisibleTimeRangeOnResize: true,
+        fixLeftEdge: true,
         tickMarkFormatter: timezone ? (time: Time, type: TickMarkType) => {
           const label = day(Number(time), undefined, timezone);
           return type === TickMarkType.Year ? label.slice(0, 4)
@@ -191,8 +200,8 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
             ]);
           } else markers?.setMarkers([]);
         }
-        if (showVolume) write(histogram, bars, (bar, i) => ({
-          time: bar.time as UTCTimestamp, value: bar.volume ?? 0,
+        if (showVolume) write(histogram, bars, (bar, i) => bar.volume == null ? { time: bar.time as UTCTimestamp } : ({
+          time: bar.time as UTCTimestamp, value: bar.volume,
           color: withAlpha(bar.close >= (bars[i - 1]?.close ?? bar.open) ? colors.upColor : colors.downColor, 0.27 * opacity(bar.time)),
         }));
         else if (!tail) histogram.setData([]);
@@ -221,7 +230,12 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
     observer.observe(element);
     chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
       measure();
-      if (range && viewApplied.current && driverRef.current === index) navigate(range);
+      const x = range ? constrainHistory(chart.timeScale(), range, visibleCount()) : null;
+      // The corrected range emits its own event. Never broadcast the overshoot.
+      if (x === undefined) return;
+      historyPosition.set(x);
+      if (!range) return;
+      if (viewApplied.current && driverRef.current === index) navigate(range);
     });
     chart.subscribeCrosshairMove(({ time }) => onHover(index, typeof time === 'number' ? time : null));
     return () => {
@@ -234,7 +248,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
       draw.current = null;
       chart.remove();
     };
-  }, [setup, intraday]);
+  }, [setup, intraday, historyPosition]);
 
   useEffect(() => {
     axis.current?.(dates.slice(0, end));
@@ -256,6 +270,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
     const applyWindow = () => {
       const minBarSpacing = focus?.panel ? Math.min(0.5, Math.max(1, scale.width()) / (view.to - view.from + 2)) : 0.5;
       if (scale.options().minBarSpacing !== minBarSpacing) scale.applyOptions({ minBarSpacing });
+      setHistoryPadding(scale, view.from < 0 && !intraday && !focus?.panel);
       scale.setVisibleLogicalRange({ from: view.from, to: view.to });
     };
     applyWindow();
@@ -263,7 +278,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
     if (!focus?.panel || view.manual) return;
     scale.subscribeSizeChange(applyWindow);
     return () => scale.unsubscribeSizeChange(applyWindow);
-  }, [view.manual, view.from, view.to, driverRef, index, end, setup, focus?.panel]);
+  }, [view.manual, view.from, view.to, driverRef, index, end, setup, focus?.panel, intraday]);
 
   useEffect(() => {
     const plot = host.current;
@@ -324,7 +339,12 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
       </small> : null}
       <div className="layout-plot" ref={host} data-overlays={spec.volumeOverlays?.join(', ')}
         data-framing={view.manual ? 'manual' : rule?.before === 'auto' ? 'adaptive' : undefined}
-        onPointerDownCapture={activate} onTouchStartCapture={activate} onWheelCapture={activate} />
+        onPointerDownCapture={activate} onTouchStartCapture={activate} onWheelCapture={activate}>
+        {/* Keep the top of the pane clear for the crosshair readout. */}
+        {historySettled && candles && !intraday && !inspecting && source[0]?.time === dates[0] &&
+          <HistoryStart position={historyPosition} time={source[0].tradeDay ?? source[0].time} />}
+        {loadingHistory && <HistoryLoading className="bottom-8" />}
+      </div>
     </section>
   );
 }

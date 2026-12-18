@@ -19,6 +19,8 @@ export interface RSIState {
 export interface RSIResult {
   data: TimeValuePoint[];
   state: RSIState | null;
+  /** A revision of the forming close must start from the last closed bar. */
+  beforeLast?: RSIState;
 }
 
 export interface RSIIncrementalResult {
@@ -72,8 +74,10 @@ export function calculateRSI(data: OHLCDataPoint[], period: number = 14): RSIRes
   const firstRSI = avgLoss === 0 ? 100 : 100 - 100 / (1 + firstRS);
   result.push({ time: data[period].time, value: firstRSI });
 
+  let beforeLast: RSIState | undefined;
   // Wilder's exponential smoothing for subsequent values
   for (let i = period + 1; i < data.length; i++) {
+    if (i === data.length - 1) beforeLast = { avgGain, avgLoss, lastClose: data[i - 1].close, period };
     const change = data[i].close - data[i - 1].close;
     const currentGain = change > 0 ? change : 0;
     const currentLoss = change < 0 ? -change : 0;
@@ -88,6 +92,7 @@ export function calculateRSI(data: OHLCDataPoint[], period: number = 14): RSIRes
 
   return {
     data: result,
+    beforeLast,
     state: { avgGain, avgLoss, lastClose: data[data.length - 1].close, period },
   };
 }

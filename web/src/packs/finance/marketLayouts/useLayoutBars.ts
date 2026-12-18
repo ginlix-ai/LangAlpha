@@ -9,9 +9,9 @@ import {
 import type { BarFeed } from '@/pages/MarketView/hooks/useQuoteSourceLines';
 import type { Freshness } from '@/types/market';
 import type { ChartBar } from '@/lib/bars/marketProtocol';
-import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from '@/lib/bars/seriesBasis';
+import { basisOf, fillBasis, type SeriesBasis } from '@/lib/bars/seriesBasis';
 import { projectIntraday, type LiveProjection } from '@/lib/bars/formingBar';
-import { barRequestDate, fetchEarlierBars, fetchInitialBars, nextBarsCursor } from '@/lib/bars/chartDataLoaders';
+import { barRequestDate, fetchEarlierBars, fetchInitialBars, HistoryBasisChanged, nextBarsCursor } from '@/lib/bars/chartDataLoaders';
 import { dateStrInTz } from '@/lib/utils';
 import { quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
 import { dailyCandle, dailySource, type DailySource, type PreviousCandle } from '@/lib/bars/dailyCandle';
@@ -93,12 +93,9 @@ export function timeline(data: Record<string, ChartBar[]>, display: Record<strin
 async function fetchOlder(symbols: string[], bases: SeriesBasis[], before: number, signal: AbortSignal, interval: string, chartTz?: string) {
   const rows = await Promise.all(symbols.map(async (symbol, i) => {
     const result = await fetchEarlierBars(symbol, interval, before, SCROLL_CHUNK_DAYS[interval],
-      { signal, chartTz, overlap: true });
-    // Each dated cache key has its own revision. The live revision still
-    // invalidates cached pages, but only the adjustment basis spans keys.
-    const { priceTreatment } = bases[i];
-    if (result.error || isRebuilt({ priceTreatment }, result.meta ?? {})) throw new Error(symbol);
-    return [symbol, result.data.filter(bar => bar.time < before)] as const;
+      { signal, chartTz, overlap: true, priceTreatment: bases[i].priceTreatment });
+    if (result.error) throw new Error(symbol);
+    return [symbol, result.data] as const;
   }));
   return timeline(Object.fromEntries(rows));
 }
@@ -208,14 +205,23 @@ function useAxisBars(group: IntervalGroup | undefined, symbol: string, feed: Lay
   // Historical pages are immutable during navigation. Keep them out of the
   // polling query, and stop at the first page with no trading dates.
   const before = recent?.dates[0] ?? 0;
+  const olderKey = chartHistory.older(symbols, interval, before, bases);
   const older = useInfiniteQuery({
-    queryKey: chartHistory.older(symbols, interval, before, bases),
+    queryKey: olderKey,
     initialPageParam: before,
     queryFn: ({ pageParam, signal }) => fetchOlder(symbols, bases, pageParam, signal, interval, chartTz),
     getNextPageParam: page => page.dates[0],
     enabled: false,
     retry: false,
   });
+  // An explicit retry refreshes the incompatible series first. Reset the
+  // failed page too, even when the live route still has the same basis.
+  const mismatch = older.error instanceof HistoryBasisChanged ? older.error : null;
+  const retryBasis = async () => {
+    if (!mismatch) return;
+    await client.resetQueries({ queryKey: chartHistory.bars(mismatch.symbol, interval, days, chartTz), exact: true });
+    await client.resetQueries({ queryKey: olderKey, exact: true });
+  };
   const base = useMemo(() => {
     if (!latest || !older.data) return latest;
     const pages = [...older.data.pages].reverse().concat(latest);
@@ -278,7 +284,7 @@ function useAxisBars(group: IntervalGroup | undefined, symbol: string, feed: Lay
   return {
     history, error, checked, stale, status, panelBars,
     prepended: (history?.dates.length ?? 0) - (latest?.dates.length ?? 0),
-    loadOlder: older.fetchNextPage, loadingOlder: older.isFetching, olderFailed: older.isError,
+    loadOlder: mismatch ? retryBasis : older.fetchNextPage, loadingOlder: older.isFetching, olderFailed: older.isError,
     hasOlder: !!before && (!older.data || older.hasNextPage),
   };
 }

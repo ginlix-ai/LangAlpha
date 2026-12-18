@@ -233,12 +233,41 @@ export function barRequestDate(symbol: string, seconds: number, chartTz?: string
   return chartSecToDateStr(seconds >= utcMsToChartSec(midnight * 1000, timezoneForSymbol(symbol)) ? midnight : seconds);
 }
 
-export function fetchEarlierBars(symbol: string, interval: string, before: number, days: number,
-  { signal, chartTz, overlap = false }: { signal?: AbortSignal; chartTz?: string; overlap?: boolean } = {}) {
+/** Dated history and the loaded series disagree. A retry must refresh the seed. */
+export class HistoryBasisChanged extends Error {
+  constructor(readonly symbol: string) {
+    super('History price basis changed');
+  }
+}
+
+interface EarlierBarsOptions {
+  signal?: AbortSignal;
+  chartTz?: string;
+  overlap?: boolean;
+  priceTreatment?: string;
+}
+
+export async function fetchEarlierBars(symbol: string, interval: string, before: number, days: number,
+  { signal, chartTz, overlap = false, priceTreatment }: EarlierBarsOptions = {}) {
+  const read = async (from: string, to: string) => {
+    const result = await fetchStockData(symbol, interval, from, to, { signal, chartTz });
+    // Dated keys have independent revisions. Only their price basis must match.
+    if (result.error) return { data: [], error: result.error };
+    if (isRebuilt({ priceTreatment }, result.meta ?? {})) throw new HistoryBasisChanged(symbol);
+    const data = result.data.filter(bar => bar.time < before);
+    // Even a genuine empty dated window has complete=false.
+    if (!data.length && result.meta?.truncated) return { data, error: 'History truncated' };
+    return { data };
+  };
   const date = barRequestDate(symbol, before, chartTz);
   const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, days, 'UTC');
   // A shared axis may start partway through another instrument's session.
-  return fetchStockData(symbol, interval, fromStr, overlap ? date : toStr, { signal, chartTz });
+  const page = await read(fromStr, overlap ? date : toStr);
+  // An intraday page can fall entirely inside a holiday or trading halt.
+  // Look one window further, without repeatedly paging a delisted symbol.
+  if (interval === '1day' || page.data.length || page.error || signal?.aborted) return page;
+  const earlier = rangeBeforeOldest(Date.parse(fromStr) / 1000, Math.max(days, 7), 'UTC');
+  return read(earlier.fromStr, earlier.toStr);
 }
 
 /**
@@ -353,7 +382,7 @@ export async function fetchBarsDelta(
       fromStr = dateStrInTz(d, calendarTz);
     }
     const result = await fetchStockData(instrument, interval, fromStr, toStr, { signal, chartTz });
-    if (result.error) throw new Error(result.error);
+    if (result.error) throw new Error(result.error, { cause: err });
     return { bars: result.data ?? [], meta: result.meta ?? EMPTY_META, source: 'legacy' };
   }
 }

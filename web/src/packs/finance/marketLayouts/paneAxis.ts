@@ -4,6 +4,7 @@ import type { Timeframe } from '@/lib/bars/chartId';
 import { utcMsToChartSec } from '@/lib/utils';
 import type { PaneReplay } from './resolveLayout';
 import { logicalRangeForTimes } from '@/pages/MarketView/utils/chartView';
+import { shortHistoryView } from './shortHistory';
 import { dailyIndex, layoutFrame, monthWindow, selectionFrame } from './layoutFrame';
 import { day, isCandlePane } from './paneSeries';
 import type { SelectedPeriod } from './panelHistory';
@@ -36,7 +37,9 @@ export function paneAxis(group: Group, plotWidth: number, range: number | null, 
   const { count, right } = historical || (!choice && hasCandles)
     ? layoutFrame(plotWidth, historical ? end - start : group.sessions, end, historical, profiles, timeframe, fill)
     : { count: choice?.count ?? Math.min(group.sessions, available), right: hasCandles ? 2 : 0 };
-  const preset = frame ? { from: frame.from, to: frame.to + 1 } : { from: end - count, to: end - 1 + right };
+  const short = !intraday && !historical && hasCandles && !profiles && count === available
+    ? shortHistoryView(plotWidth, count) : null;
+  const preset = short ?? (frame ? { from: frame.from, to: frame.to + 1 } : { from: end - count, to: end - 1 + right });
   return { ...group, intraday, hasCandles, historical, rule, end, available, presets, choice, preset,
     range: choice?.id ?? null, dates };
 }
