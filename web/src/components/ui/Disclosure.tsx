@@ -19,7 +19,6 @@ export const HeldChildren = memo(
 
 type Phase = 'closed' | 'opening' | 'open' | 'closing';
 
-const OPEN_LEG = () => SPRING_FOLD;
 const EXIT_BEAT = () => DURATION.exit;
 
 function gapBelow(box: HTMLElement): number {
@@ -46,11 +45,6 @@ interface DisclosureProps {
   appear?: boolean;
   /** A close has finished and the children are gone. */
   onClosed?: () => void;
-  /** Seconds a close takes for a box this many px tall: the exit beat unless
-   *  the box can be tall enough for that to read as a cut. */
-  closeBeat?: (height: number) => number;
-  /** A close is starting, and will take this many seconds. */
-  onClosing?: (seconds: number) => void;
   /** The next sibling spaces itself off this box with a top margin, which
    *  vanishes the moment the box is hidden and lands again the moment it is
    *  not. A negative bottom margin cancels it in proportion to how far the box
@@ -58,6 +52,20 @@ interface DisclosureProps {
    *  nothing. */
   cancelGap?: boolean;
 }
+
+/** How the box moves: the fold spring out and a timed beat back, or a spring
+ *  each way, for a surface that should ease shut as it eased open. A spring
+ *  has no set length, so a close on one names none. */
+type DisclosureLegs =
+  | {
+    springs?: undefined;
+    /** Seconds a close takes for a box this many px tall: the exit beat
+     *  unless the box can be tall enough for that to read as a cut. */
+    closeBeat?: (height: number) => number;
+    /** A close is starting, and will take this many seconds. */
+    onClosing?: (seconds: number) => void;
+  }
+  | { springs: { open: typeof SPRING_FOLD; close: typeof SPRING_FOLD }; closeBeat?: never; onClosing?: never };
 
 /**
  * A section that folds open and shut, the one fold of the app: every "show
@@ -86,9 +94,10 @@ export function Disclosure({
   onClosed,
   closeBeat = EXIT_BEAT,
   onClosing,
+  springs,
   cancelGap = false,
   ...data
-}: DisclosureProps & { [attribute: `data-${string}`]: string | undefined }): React.ReactElement {
+}: DisclosureProps & DisclosureLegs & { [attribute: `data-${string}`]: string | undefined }): React.ReactElement {
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(open);
@@ -99,9 +108,14 @@ export function Disclosure({
   const motionSafe = useMotionSafe();
   const readMotionSafe = useEffectEvent(() => motionSafe);
   const readGap = useEffectEvent((box: HTMLElement) => (cancelGap ? gapBelow(box) : 0));
-  const beatFor = useEffectEvent((height: number) => closeBeat(height));
-  const noteClosing = useEffectEvent((seconds: number) => onClosing?.(seconds));
   const noteClosed = useEffectEvent(() => onClosed?.());
+  const readOpenLeg = useEffectEvent(() => springs?.open ?? SPRING_FOLD);
+  const closeLeg = useEffectEvent((height: number) => {
+    if (springs) return springs.close;
+    const duration = closeBeat(height);
+    onClosing?.(duration);
+    return { duration, ease: EASE_COLLAPSE };
+  });
 
   useLayoutEffect(() => {
     const outer = outerRef.current;
@@ -147,7 +161,7 @@ export function Disclosure({
       outer.style.marginBottom = gap ? `${-gap}px` : '';
       stopRef.current = followHeight(outer, inner, {
         from: heightRef.current,
-        leg: OPEN_LEG,
+        leg: readOpenLeg,
         onFrame: (v, target) => {
           heightRef.current = v;
           if (gap && target > 0) outer.style.marginBottom = `${-gap * Math.max(0, 1 - v / target)}px`;
@@ -185,12 +199,11 @@ export function Disclosure({
     const gap = readGap(outer);
     heightRef.current = full;
     phaseRef.current = 'closing';
-    const duration = beatFor(full);
-    noteClosing(duration);
     const controls = animate(full, 0, {
-      duration,
-      ease: EASE_COLLAPSE,
-      onUpdate: (v) => {
+      ...closeLeg(full),
+      onUpdate: (raw) => {
+        // A spring can dip a hair under its target before it rests.
+        const v = Math.max(0, raw);
         heightRef.current = v;
         outer.style.overflow = 'hidden';
         outer.style.height = `${v}px`;
