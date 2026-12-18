@@ -4,6 +4,7 @@
  * be opened from its foot.
  */
 import React from 'react';
+import { act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MessageList from '../../MessageList';
 import { MessageActionsProvider } from '../MessageActionsContext';
@@ -281,5 +282,27 @@ describe('a bot\'s turn held before it starts working', () => {
     const held = { ...writing('a1', 1, ''), contentSegments: [] } as MessageRecord;
     const { container } = renderWithProviders(list([...opened, person('u1', 1), held], { isLoading: true, holding: true }));
     expect(container.querySelector('[data-message-id="a1"] [data-bot-live]')).not.toBeNull();
+  });
+});
+
+describe('a bot\'s turn waiting on the reader', () => {
+  it('still lists the work it did before it asked', () => {
+    const asked = {
+      id: 'a1', role: 'assistant', content: '', contentType: 'text', turnIndex: 1, timestamp: AT, isStreaming: false,
+      contentSegments: [{ type: 'tool_call', toolCallId: 'q', order: 0 }],
+      reasoningProcesses: {},
+      toolCallProcesses: {
+        q: { toolName: 'WebSearch', toolCall: { args: { query: 'nvda gross margin' } }, isInProgress: false, toolCallResult: { content: 'ok' } },
+      },
+    } as unknown as MessageRecord;
+    const { container } = renderWithProviders(list([...opened, person('u1', 1), asked], { isLoading: false, waitingOnReader: true }));
+    const head = container.querySelector<HTMLButtonElement>('[data-message-id="a1"] .bot-live-head');
+    expect(head).not.toBeNull();
+    try {
+      act(() => head!.click());
+      expect(container.querySelector('.bot-live-work')?.textContent).toContain('nvda gross margin');
+    } finally {
+      window.localStorage.clear();
+    }
   });
 });

@@ -204,7 +204,7 @@ describe('botFoldOf and threadFoldOf', () => {
   const info = (over: Partial<{ isLive: boolean; foldable: boolean; noAnswer: boolean }>) => ({ isLive: false, foldable: true, noAnswer: false, ...over });
 
   it('keeps a bot turn shut while it runs and after, open on request', () => {
-    expect(botFoldOf(info({ isLive: true }), false, true)).toBe('quiet');
+    expect(botFoldOf(info({ isLive: true }), false, true)).toBe('live');
     expect(botFoldOf(undefined, true, false)).toBe('quiet');
     expect(botFoldOf(info({}), false, false)).toBe('collapsed');
     expect(botFoldOf(undefined, false, true)).toBe('expanded');
