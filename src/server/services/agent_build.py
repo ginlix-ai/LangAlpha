@@ -24,6 +24,10 @@ from harness.core.session import Session
 from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 if TYPE_CHECKING:
+    from src.server.contracts.group_chat import GroupBot
+    from src.server.contracts.message_refs import OwnChat
+
+if TYPE_CHECKING:
     from src.server.services.forks.start import TranscriptOrigin
 
 logger = logging.getLogger(__name__)
@@ -183,7 +187,8 @@ async def build_agent_graph_with_session(
     thread_history: Any | None = None,
     transcript_origin: "TranscriptOrigin | None" = None,
     member_context: Any | None = None,
-    speaks_in_messages: bool = False,
+    group_bot: "GroupBot | None" = None,
+    own_chat: "OwnChat | None" = None,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -214,8 +219,10 @@ async def build_agent_graph_with_session(
     ``thread_history`` serves the thread's own transcript to the file tools,
     ``transcript_origin`` names a snapshot fork's borrowed transcript files,
     ``member_context`` names the member whose own context a shared
-    workspace's turn carries, and ``speaks_in_messages`` says the agent talks
-    in its thread by the messages it posts (``RuntimeInputs``).
+    workspace's turn carries, ``own_chat`` is the chat of a bot that talks
+    in its thread by the messages it posts, and ``group_bot`` the bot seated
+    on a shared workspace it is, which reads and answers the group chats it
+    is called in there (both ``RuntimeInputs``).
     """
     if not any(part is RUNTIME for part in parts.installed()):
         # Without it the build still succeeds, as the agent alone, so a
@@ -307,7 +314,10 @@ async def build_agent_graph_with_session(
         # The server's own part reads its input where a pack's part reads one.
         part_inputs={
             **(part_inputs or {}),
-            RUNTIME.name: RuntimeInputs(speaks_in_messages=speaks_in_messages),
+            RUNTIME.name: RuntimeInputs(
+                group_bot=group_bot,
+                own_chat=own_chat,
+            ),
         },
         turn_context=turn_context,
         project=project,

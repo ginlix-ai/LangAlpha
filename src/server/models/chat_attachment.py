@@ -97,12 +97,16 @@ class StoredSource:
     ``object_key``, or Postgres when there is none.
 
     ``load`` is bound by whoever resolved the attachment, which knows where
-    its bytes are; None from it means they are gone.
+    its bytes are; None from it means they are gone. ``post_id`` names the
+    group chat post a file belongs to (``thread_post_files``), which keeps
+    it for as long as the post lives; such a file has no upload row for the
+    turn to stamp sent.
     """
 
     attachment_id: str
     object_key: str | None
     load: Callable[[], Awaitable[bytes | None]] = field(repr=False, compare=False)
+    post_id: str | None = None
 
     async def read(self) -> bytes:
         raw = await self.load()
@@ -123,8 +127,15 @@ class TurnAttachment:
     source: InlineSource | StoredSource
     path: str | None = None
     route: AttachmentRoute = "file"
+    # Where it is saved when that is fixed beforehand, relative to the
+    # workspace folder: a group chat post's file goes where a later call
+    # finds it again. Otherwise the turn picks a new name.
+    save_as: str | None = None
     # A PDF's page count, when it was read and could be counted.
     pages: int | None = None
+    # Who attached it, as the model reads them, when that is not the user: a
+    # file of another member's message that a group chat call brings.
+    attached_by: str | None = None
     _kept: bytes | None = field(default=None, repr=False)
 
     @property
@@ -177,6 +188,8 @@ class MissingAttachment:
     name: str
     kind: AttachmentKind
     why: str
+    # As ``TurnAttachment.attached_by``.
+    attached_by: str | None = None
 
 
 @dataclass(frozen=True)

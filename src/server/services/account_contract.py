@@ -35,7 +35,8 @@ _EMPTY: Mapping[str, Any] = MappingProxyType({})
 #: the auth service sends only what the declared version reads, and any change
 #: to what is read here moves the version, as does a feature an organization
 #: can be granted (one that ``requires`` ``teams``, itself or through a
-#: feature it requires).
+#: feature it requires, on a gate of its own: one on the ``none`` gate only
+#: follows its parents, and no organization grants it).
 #:
 #: 2: the ``org_library.publish`` rule and the ``org_library`` feature.
 #: 3: the ``shared_workspaces.create`` rule and the ``shared_workspaces``

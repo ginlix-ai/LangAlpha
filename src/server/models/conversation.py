@@ -53,6 +53,21 @@ class ThreadVisibilityRequest(BaseModel):
     )
 
 
+class GroupChatLastPost(BaseModel):
+    """A group chat's newest message or comment, cut short, for its row."""
+
+    author_kind: Literal["member", "bot"]
+    author_name: Optional[str] = Field(None, description="The member's name, or the bot's.")
+    mine: bool = Field(description="The reader wrote it: their own message, not their bot's.")
+    text: str = Field(description="Empty for a post of files alone.")
+    created_at: datetime
+    comment: bool = Field(False, description="It is a comment on one of the chat's messages.")
+    file_names: list[str] = Field(
+        default_factory=list, description="Its first three files' names, in the order attached."
+    )
+    file_count: int = Field(0, description="How many files it carries.")
+
+
 class WorkspaceThreadListItem(BaseModel):
     """Response model for a thread in list view."""
     thread_id: str = Field(..., description="Thread ID")
@@ -123,6 +138,20 @@ class WorkspaceThreadListItem(BaseModel):
         description="conversation: the bot's own conversation; work: a "
         "thread the bot handed work to; null: no bot's.",
     )
+    group_chat: bool = Field(
+        False,
+        description="A shared workspace's group chat: members write to each other "
+        "and call their own bots there, and no agent runs in it. Default lists "
+        "leave group chats out; ``GET /threads?workspace_id=…&group_chats=true`` "
+        "lists them.",
+    )
+    last_post: Optional[GroupChatLastPost] = Field(
+        None, description="Only on a group chat's row in its list: its newest message."
+    )
+    bot_count: Optional[int] = Field(
+        None, description="Only on a group chat's row in its list: the bots added to it, "
+        "not those on the whole workspace."
+    )
     handle: Optional[str] = Field(
         None,
         description="The thread's handle (``launch-plan-4821``), which "
@@ -165,6 +194,9 @@ class WorkspaceThreadListItem(BaseModel):
         data = handler(self)
         if isinstance(data, dict) and data.get("shared") is None:
             data.pop("shared", None)
+        if isinstance(data, dict) and not data.get("group_chat"):
+            data.pop("last_post", None)
+            data.pop("bot_count", None)
         return data
 
     # Lifecycle enrichment (thread-lifecycle v6) — derived from the latest
@@ -403,11 +435,19 @@ class ThreadCreateRequest(BaseModel):
         "everyone in it; omitted, it is the starter's alone until they share "
         "it. Ignored anywhere else.",
     )
+    group_chat: bool = Field(
+        default=False,
+        description="Make a group chat of a shared workspace: shared with everyone "
+        "in it, where members write and call their own bots and no agent runs. "
+        "Needs a title; the agent's settings above do not apply.",
+    )
 
     @model_validator(mode="after")
     def _something_titles_the_thread(self) -> "ThreadCreateRequest":
         # The row is born with a title: the one named, else the stamp of the
         # first message. With neither there is nothing to stamp or generate.
+        if self.group_chat and not (self.title or "").strip():
+            raise ValueError("a group chat needs a title")
         if self.title is None and not self.first_query:
             raise ValueError("first_query or title is required")
         return self
@@ -443,6 +483,7 @@ class ThreadCreateResponse(BaseModel):
     workspace_id: str
     thread_index: Optional[int] = None
     title: Optional[str] = None
+    group_chat: bool = False
     msg_type: str
     subagents_allowed: Optional[bool] = Field(
         None,

@@ -105,6 +105,16 @@ async def visible(
             return list(await cur.fetchall())
 
 
+async def held_by(handle: str, thread_id: str) -> bool:
+    """Whether ``handle`` (lower case) is or was the thread's."""
+    async with pool.get_db_connection() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM thread_handles WHERE thread_id = %s AND handle = %s LIMIT 1",
+            (thread_id, handle),
+        )
+        return await cur.fetchone() is not None
+
+
 async def unhandled(thread_ids: Iterable[object]) -> list[dict[str, Any]]:
     """Those of ``thread_ids`` in live workspaces with no current handle,
     with what decides the words they get: the title, the first message (as

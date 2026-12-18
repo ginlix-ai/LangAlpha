@@ -61,6 +61,45 @@ async def stamp_member_seen(
     return dict(row) if row else None
 
 
+async def see_post(cur, thread_id: str, user_id: str, post_id: str) -> Optional[Dict[str, Any]]:
+    """On ``cur`` (a ``dict_row`` cursor), the member's seen cursor on a
+    group chat moved past one of its posts, never back: a group chat's
+    cursor follows its posts (``thread_posts.post_seq``) as a thread's
+    follows its runs. The cursor and the chat's newest seq, or None when the
+    post is not the chat's."""
+    await cur.execute(
+        """
+        INSERT INTO shared_thread_reads AS sr
+            (conversation_thread_id, user_id, last_seen_run_seq)
+        SELECT p.thread_id, %(user)s::varchar, p.post_seq
+          FROM thread_posts p
+         WHERE p.post_id = %(post)s AND p.thread_id = %(thread)s
+        ON CONFLICT (conversation_thread_id, user_id) DO UPDATE
+           SET last_seen_run_seq =
+                   GREATEST(sr.last_seen_run_seq, EXCLUDED.last_seen_run_seq),
+               updated_at = now()
+        RETURNING sr.last_seen_run_seq,
+            (SELECT COALESCE(MAX(post_seq), 0) FROM thread_posts
+             WHERE thread_id = %(thread)s) AS latest_run_seq
+        """,
+        {"post": post_id, "thread": thread_id, "user": user_id},
+    )
+    row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def stamp_member_post_seen(
+    thread_id: str, user_id: str, post_id: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """:func:`see_post` for a member who was shown the post ``post_id``."""
+    post_id = normalize_uuid(post_id)
+    thread_id = normalize_uuid(thread_id)
+    if post_id is None or thread_id is None:
+        return None
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return await see_post(cur, thread_id, user_id, post_id)
+
+
 async def set_member_pin(thread_id: str, user_id: str, pinned: bool, *, team_ids: tuple[str, ...] = ()) -> None:
     """A member's first row starts at the cursor they read with none, so a
     pin changes the order only."""

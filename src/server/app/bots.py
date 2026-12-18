@@ -9,7 +9,7 @@ names suggested for one, are for the person's own session.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -19,6 +19,7 @@ from src.server.dependencies.principal import ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
     BotOut,
+    BotSeat,
     BotsOut,
     BotSuggestIn,
     BotSuggestOut,
@@ -26,6 +27,7 @@ from src.server.models.bot import (
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
+from src.server.services.bots import seats
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
 from src.server.utils.api import CurrentUserId
@@ -50,8 +52,17 @@ async def _owner(user_id: CurrentUserId) -> str:
     return await _gate(user_id)
 
 
+async def _seater(user_id: CurrentUserId) -> str:
+    # Seating is using bots, so it is the person's own feature
+    # (``seats.may_act``), which needs bots on too.
+    if not await seats.may_act(user_id):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return user_id
+
+
 Reader = Annotated[str, Depends(_reader)]
 Owner = Annotated[str, Depends(_owner)]
+Seater = Annotated[str, Depends(_seater)]
 
 # Names asked of the model: each is a model call the client alone decides to
 # make. A person in the New bot dialog asks once, then a handful of times more
@@ -75,14 +86,20 @@ def _out(row: dict[str, Any]) -> BotOut:
             str(conversation["workspace_id"]) if conversation is not None else None
         ),
         conversation=thread_list_item(conversation) if conversation is not None else None,
+        seats=[BotSeat.model_validate(s) for s in row.get("seats", ())],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
 
 
+async def _out_seated(user_id: str, row: dict[str, Any]) -> BotOut:
+    return _out((await seats.with_seats(user_id, [row]))[0])
+
+
 @router.get("", response_model=BotsOut)
 async def list_bots(user_id: Reader) -> BotsOut:
-    return BotsOut(bots=[_out(r) for r in await bots.list_bots(user_id)])
+    rows = await seats.with_seats(user_id, await bots.list_bots(user_id))
+    return BotsOut(bots=[_out(r) for r in rows])
 
 
 @router.post("/suggest", response_model=BotSuggestOut)
@@ -126,14 +143,14 @@ async def create_bot(body: BotCreateIn, user_id: Owner) -> BotOut:
 
 @router.get("/{bot_id}", response_model=BotOut)
 async def get_bot(bot_id: str, user_id: Reader) -> BotOut:
-    return _out(await bots.get_bot(user_id, bot_id))
+    return await _out_seated(user_id, await bots.get_bot(user_id, bot_id))
 
 
 @router.patch("/{bot_id}", response_model=BotOut)
 async def update_bot(bot_id: str, body: BotUpdateIn, user_id: Owner) -> BotOut:
     """The bot's own fields. Its model and effort are its conversation
     thread's: change them with ``PATCH /threads/{thread_id}``."""
-    return _out(await bots.update_bot(user_id, bot_id, body))
+    return await _out_seated(user_id, await bots.update_bot(user_id, bot_id, body))
 
 
 @router.delete("/{bot_id}", status_code=204)
@@ -159,3 +176,35 @@ async def list_bot_threads(
         limit=limit,
         offset=offset,
     )
+
+
+_SEAT_THREAD = Query(
+    None,
+    description="A chat of the workspace (a thread shared with it); "
+    "without it, the whole workspace.",
+)
+
+
+@router.put("/{bot_id}/seats/{workspace_id}", response_model=BotOut)
+async def seat_bot(
+    bot_id: str, workspace_id: str, user_id: Seater, thread_id: Optional[str] = _SEAT_THREAD
+) -> BotOut:
+    """Put the bot in a shared workspace the caller reaches, where its
+    members see it and the caller can call it: the whole workspace, which
+    takes it out of each chat it was in there, or with ``thread_id`` one
+    chat, which takes it off the whole workspace and keeps the other chats
+    it is in. Doing it again changes nothing. 404 ``workspace_not_found``
+    for a workspace that is not shared or that the caller does not reach,
+    404 for a thread not shared with it; 403 ``member_bots_off`` while its
+    managers do not let members bring their bots."""
+    return _out(await seats.seat_bot(user_id, bot_id, workspace_id, thread_id))
+
+
+@router.delete("/{bot_id}/seats/{workspace_id}", status_code=204)
+async def unseat_bot(
+    bot_id: str, workspace_id: str, user_id: Seater, thread_id: Optional[str] = _SEAT_THREAD
+) -> None:
+    """Take the bot out of a shared workspace and each of its chats, or with
+    ``thread_id`` out of that chat alone, whether or not the caller still
+    reaches it. Nothing to take out is no error."""
+    await seats.unseat_bot(user_id, bot_id, workspace_id, thread_id)

@@ -27,6 +27,8 @@
    computer; `home_back` on the first Home turn back on Home's own computer
    after a row that said it was away, for the same reason, and with `settled`
    on the first one after a row that said the copy was still running.
+   `message_ref` is set where the agent can quote the conversation's messages
+   by their ids (a bot's own chat), on a turn the user's message opened.
    `forked` is set on a forked thread's first turn only: the history before
    it was copied from another thread, whose live work stays there.
    `persistent` is set on a turn running persistent reasoning, rendered by
@@ -34,6 +36,9 @@
 {% if opened %}
 {{ opened }}{% if local_tz %} ({{ local_tz }}){% endif %}
 
+{% endif %}
+{% if message_ref %}
+The user's message in this turn is {{ message_ref }}.
 {% endif %}
 {% if market_line %}
 {{ market_line }}

@@ -22,6 +22,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import HTTPException
 
+from src.server.contracts.group_chat import refuse_turn
 from src.server.database import conversation as conversation_db
 from src.server.database.conversation import thread_reach
 from src.server.database import shared_workspaces as db
@@ -346,6 +347,20 @@ async def thread_access(
     # Asked only once the thread is known to be theirs to see, so a refusal
     # to a member says nothing of a thread they do not reach.
     return Access(owner, await _as_manager(access.shared)) if manage else access
+
+
+async def turn_access(
+    thread_id: str, caller: str, *, meta: Optional[dict[str, Any]] = None
+) -> Access:
+    """:func:`thread_access` for a route that starts or changes a turn of
+    the thread's agent or its checkpoint, which a group chat never has, or
+    that would make it private or open it by link, which a group chat never
+    is: such a thread the caller reaches is refused (``contracts.group_chat``)."""
+    if meta is None:
+        meta = await conversation_db.get_thread_auth_meta(thread_id)
+    found = await thread_access(thread_id, caller, meta=meta)
+    refuse_turn(meta)
+    return found
 
 
 async def thread_titles(caller: str, thread_ids: Iterable[Optional[str]]) -> dict[str, Optional[str]]:

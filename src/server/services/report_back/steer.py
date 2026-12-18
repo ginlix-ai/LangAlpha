@@ -11,7 +11,8 @@ Report-backs a live turn takes in as a steer:
 
 A report owed to a thread (a task's ``task_report_back``, a background
 command's ``command_report_back``, an analyst's ``report_back``, another
-agent's ``agent_message`` and an automation's ``automation_stopped``) waits in the
+agent's ``agent_message``, an automation's ``automation_stopped`` and a call
+to a bot from a group chat, ``bot_mention``) waits in the
 outbox until its executor posts it as a turn of its own, which it does only
 once the thread has no live turn. While the thread's agent is still working,
 the turn takes the report in instead, before its next model call:
@@ -25,8 +26,12 @@ that turn ends, as is a report that lands after the turn's last model call.
 Whether a report is still owed is its executor's verdict
 (``task_report_verdict``, ``command_report_verdict``,
 ``analyst_report_verdict``, ``agent_message_verdict``,
-``automation_stopped_verdict``), so the two paths never disagree. What is left to the executor: a report an executor holds (its POST
-may be in flight), one whose own turn was already admitted (its POST landed
+``automation_stopped_verdict``, ``mention_verdict``), so the two paths never
+disagree; a call to a bot is taken in only by a turn that can answer it
+there (``mention.live_verdict``), which the turn runner tells the inbox each
+turn (``SteeredReportInbox.answers_calls_as``). What is left to the
+executor: a report an executor holds (its POST may be in flight), one whose
+own turn was already admitted (its POST landed
 before the job recorded it), an analyst's report from an automation run (the
 turn carries that run's delivery stamp, which a steer cannot), and anything
 whose eligibility cannot be read right now. A task report nothing is owed for
@@ -51,15 +56,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import Any
 
 from harness.agent.middleware.steering import ALL_KINDS, SteeredReport
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
+from src.server.database.thread_posts import MENTION_HOOK
+from src.server.contracts.message_refs import OwnChat
+from src.server.database.bot_chat_messages import Kind, Message, steer_key
+from src.server.services.bots.own_chat import number_read, user_message
 from src.server.services.report_back import agent_message as agent_message_rb
 from src.server.services.report_back import command as command_rb
+from src.server.services.report_back import mention as mention_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
 from src.server.services.wakeups import inline as wakeup_inline
 
@@ -105,6 +119,19 @@ class SteeredReportInbox:
         # Per run, the last report its read listed: a time, and the id at
         # that time when a full page ended there.
         self._reports_read_at: dict[str, tuple[datetime, str | None]] = {}
+        # The run the turn runner last told, the bot it answers calls as and
+        # the bot's own chat it is in.
+        self._turn: tuple[str, GroupBot | None, OwnChat | None] | None = None
+
+    def bind_turn(self, run_id: str, bot: GroupBot | None, chat: OwnChat | None) -> None:
+        """What ``run_id``'s live turn is to a bot that answers in messages:
+        ``bot`` is the one it answers group chat calls as, with the tools to
+        answer there, else None, which leaves every call to its executor;
+        ``chat`` is the bot's own chat the turn is in, where each steer the
+        user sends gets an id to be quoted by, else None. Set by the turn
+        runner at each turn's start, in the process that runs the turn and
+        its takes, so any other run reads neither."""
+        self._turn = (run_id, bot, chat)
 
     async def take(
         self, thread_id: str, run_id: str, *, kinds: Sequence[str] = ALL_KINDS
@@ -114,6 +141,8 @@ class SteeredReportInbox:
         passes their job ids back to ``confirm``."""
         reports = await self._take_reports(thread_id, run_id) if "report" in kinds else []
         steers = await _take_steers(thread_id, run_id) if "steer" in kinds else []
+        if steers and self._turn and self._turn[0] == run_id:
+            steers = await number_steers(self._turn[2], steers)
         return reports + steers
 
     def _note_report_read(self, run_id: str, mark: tuple[datetime, str | None]) -> None:
@@ -200,7 +229,9 @@ class SteeredReportInbox:
                 exc_info=True,
             )
             return []
-        decisions = await asyncio.gather(*(_decide(job, thread_id) for job in jobs))
+        told = self._turn
+        live = told[1] if told is not None and told[0] == run_id else None
+        decisions = await asyncio.gather(*(_decide(job, thread_id, live) for job in jobs))
         # Only a read that listed them saw them: one that failed leaves the
         # run's waits watching for every report it has not seen. A full page
         # saw only through its last, so those past it still count, unless it
@@ -442,11 +473,29 @@ class SteeredReportInbox:
             )
 
 
-async def take_steers_ahead(thread_id: str, run_id: str) -> list[SteeredReport]:
+async def take_steers_ahead(
+    thread_id: str, run_id: str, chat: OwnChat | None = None
+) -> list[SteeredReport]:
     """Hold the steers sent before ``run_id``'s input, for its turn to open
     with them ahead of that input. A failed read or hold leaves them to the
-    turn's first model call, which reads them after the input instead."""
-    return await _take_steers(thread_id, run_id, ahead_only=True)
+    turn's first model call, which reads them after the input instead.
+    ``chat`` is the bot's own chat the turn is in, whose steers have ids."""
+    return await number_steers(
+        chat, await _take_steers(thread_id, run_id, ahead_only=True), kind="ahead"
+    )
+
+
+async def _takeable(thread_id: str, run_id: str, *, ahead_only: bool) -> list[dict]:
+    """The thread steers no live agent holds, oldest first: all of those sent
+    before ``run_id``'s input, else a page."""
+    from src.server.database.runs import steers as steers_db
+
+    # Unbounded ahead of the input: a steer past a page would otherwise
+    # be read after the newer input it was sent before.
+    jobs = await steers_db.list_takeable_jobs(
+        thread_id, ["steer"], run_id=run_id, limit=None if ahead_only else 50
+    )
+    return [job for job in jobs if job.get("before_run")] if ahead_only else jobs
 
 
 async def _take_steers(
@@ -457,13 +506,7 @@ async def _take_steers(
     from src.server.database.runs import steers as steers_db
 
     try:
-        # Unbounded ahead of the input: a steer past a page would otherwise
-        # be read after the newer input it was sent before.
-        jobs = await steers_db.list_takeable_jobs(
-            thread_id, ["steer"], run_id=run_id, limit=None if ahead_only else 50
-        )
-        if ahead_only:
-            jobs = [job for job in jobs if job.get("before_run")]
+        jobs = await _takeable(thread_id, run_id, ahead_only=ahead_only)
         if not jobs:
             return []
         held = set(
@@ -485,6 +528,49 @@ async def _take_steers(
             f"steer(s)"
         )
     return steers
+
+
+def _chat_message(steer: SteeredReport, kind: Kind) -> Message | None:
+    """A steer as a message of a bot's own chat: one its user sent."""
+    if (steer.sender or "user") != "user" or steer.origin:
+        return None
+    return user_message(
+        steer_key(steer.job_id),
+        kind,
+        steer.content,
+        shown=steer.shown.get("artifact_comments"),
+        request_key=steer.request_key,
+    )
+
+
+async def number_steers(
+    chat: OwnChat | None, steers: list[SteeredReport], *, kind: Kind = "steer"
+) -> list[SteeredReport]:
+    """``steers`` with the id of each the user sent in a bot's own chat.
+    ``kind`` says how the turn reads them: ahead of its input, or as it runs."""
+    if chat is None:
+        return steers
+    messages = [_chat_message(steer, kind) for steer in steers]
+    refs = iter(await number_read(chat, [m for m in messages if m]))
+    return [
+        replace(steer, ref=next(refs)) if message else steer
+        for steer, message in zip(steers, messages)
+    ]
+
+
+async def number_opening(chat: OwnChat, run_id: str, opener: Message) -> str | None:
+    """The id of the message a fresh turn of a bot's own chat opens on.
+    Numbered after the steers sent before it, which the turn reads first
+    (:func:`take_steers_ahead`), so the chat's numbers run as it reads."""
+    try:
+        jobs = await _takeable(chat.thread_id, run_id, ahead_only=True)
+    except Exception:
+        logger.warning(
+            f"[REPORT_STEER] Reading the steers ahead of {run_id} failed", exc_info=True
+        )
+        jobs = []
+    ahead = [m for job in jobs if (m := _chat_message(_steer_offer(job), "ahead"))]
+    return (await number_read(chat, [*ahead, opener]))[-1]
 
 
 def _steer_offer(job: dict) -> SteeredReport:
@@ -633,9 +719,12 @@ def _notice_stamp(hook_type: str):
     return stamp
 
 
-async def _decide(job: dict, thread_id: str) -> SteeredReport | NotOwed | None:
+async def _decide(
+    job: dict, thread_id: str, live: GroupBot | None = None
+) -> SteeredReport | NotOwed | None:
     """The report to steer, ``NotOwed`` to close it, or None to leave it to
-    its executor (as is any job whose read fails)."""
+    its executor (as is any job whose read fails). ``live`` is the bot the
+    turn answers group chat calls as."""
     try:
         if job["hook_type"] == "task_report_back":
             return await _task_offer(job)
@@ -643,6 +732,10 @@ async def _decide(job: dict, thread_id: str) -> SteeredReport | NotOwed | None:
             return await _command_offer(job)
         if job["hook_type"] in agent_message_rb.PIPELINES:
             return await _pipeline_offer(job, agent_message_rb.PIPELINES[job["hook_type"]])
+        if job["hook_type"] == MENTION_HOOK:
+            return await _pipeline_offer(
+                job, mention_rb.PIPELINE, verdict=partial(mention_rb.live_verdict, live=live)
+            )
         offer = _ALERT_OFFERS.get(job["hook_type"])
         if offer is not None:
             return await offer(job)
@@ -681,17 +774,23 @@ async def _command_offer(job: dict, *, own_turn: bool = True) -> SteeredReport |
 
 
 async def _pipeline_offer(
-    job: dict, pipeline: ReportPipeline, *, own_turn: bool = True
+    job: dict,
+    pipeline: ReportPipeline,
+    *,
+    own_turn: bool = True,
+    verdict: Callable[[dict], Awaitable[Any]] | None = None,
 ) -> SteeredReport | NotOwed | None:
-    """A report-back's offer by its pipeline's verdict; None when its own
-    turn was admitted, which its executor recovers the job from."""
+    """A report-back's offer by its pipeline's verdict, or ``verdict`` where
+    a live turn decides by its own, which answers None to leave the job be;
+    None too when its own turn was admitted, which its executor recovers the
+    job from."""
     from src.server.database.runs import lifecycle as tl_db
 
     job_id = str(job["hook_outbox_id"])
     if own_turn and await tl_db.find_run_by_request_key(pipeline.request_key(job_id)):
         return None
-    verdict = await pipeline.verdict(job)
-    if isinstance(verdict, NotOwed):
+    verdict = await (verdict or pipeline.verdict)(job)
+    if verdict is None or isinstance(verdict, NotOwed):
         return verdict
     return SteeredReport(
         job_id=job_id,

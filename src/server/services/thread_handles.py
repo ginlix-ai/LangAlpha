@@ -49,6 +49,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
+from src.server.contracts.message_refs import (
+    in_another_chat,
+    message_ref,
+    no_message_id,
+    quoted_ref,
+)
 from src.server.database import thread_handles as db
 from src.server.utils.pg_sanitize import normalize_uuid
 
@@ -299,3 +305,21 @@ async def thread_id_of(caller: str, ref: str) -> Optional[str]:
         return thread_id
     found = await resolve(caller, ref)
     return found.thread_id if found is not None else None
+
+
+async def quoted_number(quote: str, handle: Optional[str], thread_id: str) -> int:
+    """The number of the message ``quote`` names in the chat it is sent to,
+    which has ``handle`` and ``thread_id``: ``12``, ``#12``, or a whole id
+    naming the chat by its handle, one it had before, or its id. Raises
+    ``NotQuotable`` with the line a bot reads."""
+    named, number = quoted_ref(quote)
+    if number is None:
+        raise no_message_id(quote, message_ref(handle, 12))
+    lower = named.lower()
+    if (
+        lower
+        and lower not in ((handle or "").lower(), thread_id.lower())
+        and not await db.held_by(lower, thread_id)
+    ):
+        raise in_another_chat(message_ref(named, number))
+    return number

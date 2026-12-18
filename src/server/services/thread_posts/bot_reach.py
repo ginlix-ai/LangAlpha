@@ -1,0 +1,105 @@
+"""Which group chat, and which message of it, a bot's address names.
+
+A bot names them ``group:<handle>`` and ``group:<handle>#<number>``, in
+``send_message`` (``src/tools/messaging/group_chat.py``) and in ``la groups``
+(``thread_posts.bot_reads``), and both refuse what it may not reach in the
+words here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from src.server.contracts.group_chat import (
+    GROUP_CHAT,
+    GROUP_CHATS,
+    GroupBot,
+    group_address,
+    group_ref,
+)
+from src.server.contracts.message_refs import message_ref, split_ref
+from src.server.database import thread_posts as posts_db
+
+#: Why a bot may not use a group chat, by ``service.BotRefusal``.
+REFUSALS = {
+    "not_seated": (
+        f"You are not in that {GROUP_CHAT}. The user can add you if its "
+        "workspace allows members' bots."
+    ),
+    "not_called": (
+        f"You were never called in that {GROUP_CHAT}, so you cannot read it or post in it until "
+        "the user calls you there."
+    ),
+    "files_held_full": (
+        f"The space for files in {GROUP_CHATS} is full, so nothing was sent. Send the text "
+        "alone, or smaller files."
+    ),
+}
+
+
+class Unreached(Exception):
+    """An address the bot may not use: ``code``, and the line it reads."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def refused(reason: str, ref: str) -> Unreached:
+    """A ``service.BotRefusal`` of the chat or message ``ref`` names."""
+    if reason == "thread_not_found":
+        return Unreached(
+            "group_chat_not_found",
+            f'No {GROUP_CHAT} you can reach is "{ref}". `la groups list` shows the ones you can.',
+        )
+    if reason == "message_not_found":
+        handle, number = split_ref(ref)
+        return Unreached(
+            reason,
+            f"{group_address(handle)} has no message #{number}. "
+            f"`la groups read {group_address(handle)}` shows its latest.",
+        )
+    return Unreached(reason, REFUSALS[reason])
+
+
+@dataclass(frozen=True)
+class Reached:
+    thread_id: str
+    #: The chat's handle as the bot addresses it.
+    handle: str
+    title: Optional[str]
+    #: The post the address's number names, a comment's included.
+    post: Optional[dict[str, Any]] = None
+
+    @property
+    def top_id(self) -> Optional[str]:
+        """The message the post is, or is a comment on."""
+        return (self.post.get("parent_id") or self.post["post_id"]) if self.post else None
+
+    @property
+    def top_number(self) -> Optional[int]:
+        return (self.post.get("parent_number") or self.post["number"]) if self.post else None
+
+
+async def reach(bot: GroupBot, address: str) -> Reached:
+    """The chat ``address`` names for ``bot`` (with or without ``group:``),
+    which it may read and post in now, and the post its number names.
+    Raises :class:`Unreached`."""
+    from src.server.services import thread_handles
+    from src.server.services.thread_posts.service import bot_may_post
+
+    ref, number = split_ref(group_ref(address))
+    found = await thread_handles.resolve(bot.owner_id, ref) if ref else None
+    if found is None:
+        raise refused("thread_not_found", ref)
+    if reason := await bot_may_post(bot.bot_id, bot.owner_id, found.thread_id):
+        raise refused(reason, ref)
+    handle = found.handle or ref
+    post = None
+    if number is not None:
+        post = await posts_db.numbered(found.thread_id, number)
+        if post is None:
+            raise refused("message_not_found", message_ref(handle, number))
+    return Reached(found.thread_id, handle, found.title, post)

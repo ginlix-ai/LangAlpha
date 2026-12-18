@@ -77,6 +77,34 @@ async def _many(sql: str, params: dict[str, Any]) -> list[ChatAttachmentRow]:
             return cast("list[ChatAttachmentRow]", list(await cur.fetchall()))
 
 
+async def lock_user(cur, user_id: str) -> None:
+    """Hold ``user_id``'s uploads and held bytes for the transaction, so a
+    count or a sum read next stands until it commits."""
+    await cur.execute(
+        "SELECT pg_advisory_xact_lock(%s)", (advisory_key("chat_attachments", user_id),)
+    )
+
+
+async def held_bytes(cur, user_id: str) -> int:
+    """The bytes Postgres holds for ``user_id``: their uploads without a
+    store object, and the files of their group chat posts kept here. Read
+    under :func:`lock_user`."""
+    await cur.execute(
+        "SELECT (SELECT COALESCE(sum(size), 0) FROM chat_attachments"
+        " WHERE user_id = %(user_id)s AND object_key IS NULL"
+        # An expired upload still counts until the sweep ends it: a request
+        # sending it can still be on its way in.
+        " AND (content IS NOT NULL OR state = 'uploading'))"
+        " + (SELECT COALESCE(sum(size), 0) FROM thread_post_files"
+        " WHERE user_id = %(user_id)s AND content IS NOT NULL) AS n",
+        {"user_id": user_id},
+    )
+    found = await cur.fetchone()
+    if found is None:
+        return 0
+    return int(found["n"] if isinstance(found, dict) else found[0])
+
+
 async def create_attachment(
     *,
     attachment_id: str,
@@ -97,9 +125,10 @@ async def create_attachment(
     """Record a started upload, counted against the user's uploads in progress.
 
     With ``max_held_bytes``, an attachment whose bytes Postgres will hold must
-    also fit beside the user's others still held there, sent or not: the cap
-    on one file bounds a row, this bounds what one user can keep in the
-    database. With ``max_staged_bytes``, one going to the store must fit
+    also fit beside the user's others still held there, sent or not, and the
+    files of their group chat posts (``thread_post_files``), which an upload
+    becomes: the cap on one file bounds a row, this bounds what one user can
+    keep in the database. With ``max_staged_bytes``, one going to the store must fit
     beside the user's others there that no message has used yet, which bounds
     what the store keeps for messages never sent.
 
@@ -124,10 +153,7 @@ async def create_attachment(
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             # The count holds against the user's other starts at once.
-            await cur.execute(
-                "SELECT pg_advisory_xact_lock(%s)",
-                (advisory_key("chat_attachments", user_id),),
-            )
+            await lock_user(cur, user_id)
             await cur.execute(
                 "SELECT count(*) AS n FROM chat_attachments"
                 " WHERE user_id = %(user_id)s AND state = 'uploading'"
@@ -138,16 +164,7 @@ async def create_attachment(
             if found is not None and found["n"] >= max_open:
                 raise TooManyOpenAttachments(user_id)
             if max_held_bytes is not None and object_key is None:
-                await cur.execute(
-                    "SELECT COALESCE(sum(size), 0) AS n FROM chat_attachments"
-                    " WHERE user_id = %(user_id)s AND object_key IS NULL"
-                    # An expired upload still counts until the sweep ends it:
-                    # a request sending it can still be on its way in.
-                    " AND (content IS NOT NULL OR state = 'uploading')",
-                    params,
-                )
-                held = await cur.fetchone()
-                if held is not None and int(held["n"]) + size > max_held_bytes:
+                if await held_bytes(cur, user_id) + size > max_held_bytes:
                     raise TooManyHeldBytes(user_id)
             if max_staged_bytes is not None and object_key is not None:
                 await cur.execute(

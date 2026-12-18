@@ -9,9 +9,25 @@ from typing import Any, Dict, List, Mapping, Sequence, Set
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.agent_messages import AGENT_MESSAGE_HOOK
 from src.server.database.runs._outbox_sql import _THREAD_REPORT_TYPES_SQL, _hook_types
+from src.server.database.runs.alerts import sql_list
 from src.server.database.runs.alerts import table as alert_table
+from src.server.database.runs.hook_jobs import MENTION_RUN_META, MIXED_CALL_SET_SQL
 from src.server.database.runs.outbox import _watch_clear_insert_sql
+from src.server.database.thread_posts import MENTION_HOOK
+
+#: The reports a turn takes in that are owed an answer somewhere else than a
+#: call the turn answers (``hold_steered_report_jobs``).
+_OWED_ELSEWHERE_SQL = sql_list((MENTION_HOOK, AGENT_MESSAGE_HOOK))
+#: Of the held rows ``held``, for the run whose id is the parameter: the ones
+#: its closing text may speak to that are no part of answering its call.
+#: Besides those owed elsewhere, any report of work the run did not begin (a
+#: task of an earlier turn, a hand-off's report, an alert), which is the
+#: owner's own business and stays out of a group chat.
+_NOT_THE_CALLS_SQL = (
+    f"(hook_type IN {_OWED_ELSEWHERE_SQL} OR run_id IS DISTINCT FROM %s::uuid)"
+)
 
 
 async def list_steerable_report_jobs(
@@ -130,10 +146,16 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
     steered or claimed, never both. Held, not closed: until the message
     carrying it is checkpointed, a turn that dies loses it, so it stays a
     parked report until ``confirm_steered_report_jobs`` closes it. Only
-    while the run is ``in_progress``, its row locked FOR SHARE: the run's
-    finalize commits its terminal UPDATE and its release of parked reports
-    together, so a hold that commits first is released by that finalize, and
-    a finalize that commits first leaves the hold nothing to take.
+    while the run is ``in_progress``, its row locked: the run's finalize
+    commits its terminal UPDATE and its release of parked reports together,
+    so a hold that commits first is released by that finalize, and a
+    finalize that commits first leaves the hold nothing to take.
+
+    A run that takes in words owed an answer elsewhere (a call, another
+    agent's message), or a report of work it did not begin, never posts its
+    closing text as a group chat's answer, since it may answer them: the
+    same statement marks the call's stamp
+    (``MIXED_CALL_SET_SQL``), so either both happen or neither.
     """
     if not job_ids:
         return []
@@ -145,19 +167,27 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
                     SELECT 1 FROM conversation_responses
                     WHERE conversation_response_id = %s::uuid
                       AND status = 'in_progress'
-                    FOR SHARE
+                    FOR NO KEY UPDATE
+                ), held AS (
+                    UPDATE hook_outbox
+                    SET next_retry_at = 'infinity'::timestamptz,
+                        -- Parked: a due_at left on would let the claim take it.
+                        payload = (COALESCE(payload, '{{}}'::jsonb) - 'due_at')
+                            || jsonb_build_object('steered_run_id', %s::text)
+                    WHERE hook_outbox_id = ANY(%s::uuid[])
+                      AND {alert_table().steerable_report_sql}
+                      AND EXISTS (SELECT 1 FROM owner)
+                    RETURNING hook_outbox_id, hook_type, run_id
+                ), mixed AS (
+                    UPDATE conversation_responses
+                    SET {MIXED_CALL_SET_SQL}
+                    WHERE conversation_response_id = %s::uuid
+                      AND metadata ? '{MENTION_RUN_META}'
+                      AND EXISTS (SELECT 1 FROM held WHERE {_NOT_THE_CALLS_SQL})
                 )
-                UPDATE hook_outbox
-                SET next_retry_at = 'infinity'::timestamptz,
-                    -- Parked: a due_at left on would let the claim take it.
-                    payload = (COALESCE(payload, '{{}}'::jsonb) - 'due_at')
-                        || jsonb_build_object('steered_run_id', %s::text)
-                WHERE hook_outbox_id = ANY(%s::uuid[])
-                  AND {alert_table().steerable_report_sql}
-                  AND EXISTS (SELECT 1 FROM owner)
-                RETURNING hook_outbox_id
+                SELECT hook_outbox_id FROM held
                 """,
-                (run_id, run_id, job_ids),
+                (run_id, run_id, job_ids, run_id, run_id),
             )
             return [str(r[0]) for r in await cur.fetchall()]
 

@@ -102,6 +102,7 @@ def build_context_middleware(
             home_back=turn.home_back,
             forked=turn.forked,
             persistent=turn.persistent,
+            message_ref=turn.message_ref,
         ),
         baseline=BaselineContextMiddleware(
             session=session,

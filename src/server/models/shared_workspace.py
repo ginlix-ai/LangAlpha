@@ -61,6 +61,8 @@ class SharedBlock(BaseModel):
     #: The caller is an admin of that team, so manages it without being
     #: listed as a manager.
     team_admin: bool = False
+    #: Members may bring their bots here; while false no bot is in its chats.
+    member_bots: bool = True
 
 
 class SharedWorkspace(BaseModel):
@@ -193,6 +195,8 @@ class MembersView(BaseModel):
     team: Optional[TeamRef] = None
     teams: list[TeamRef] = Field(default_factory=list)
     member_context: MemberContextView
+    #: Members may bring their bots here (``SharedBlock.member_bots``).
+    member_bots: bool = True
 
 
 class TeamPerson(BaseModel):
@@ -240,6 +244,8 @@ class WorkspaceEdits(DriveConfirmation):
     team_ids: list[Annotated[str, Field(min_length=1, max_length=TEAM_ID_MAX)]] = Field(max_length=32)
     sharing: ShareOut | None = None
     member_context: StrictBool | None = None
+    #: False takes every member's bot out of its chats until it is true again.
+    member_bots: StrictBool | None = None
     add: list[Annotated[str, Field(min_length=3, max_length=320)]] = Field(
         default_factory=list, max_length=MAX_MEMBERS_AT_CREATE
     )
@@ -272,6 +278,8 @@ class SharingUpdate(TeamSelection):
     #: False keeps members' own context out of this workspace; true follows
     #: the organization's grant.
     member_context: Optional[StrictBool] = None
+    #: False takes every member's bot out of its chats; true lets them back.
+    member_bots: Optional[StrictBool] = None
 
     @property
     def changes_team(self) -> bool:
@@ -279,12 +287,16 @@ class SharingUpdate(TeamSelection):
 
     @property
     def changes_settings(self) -> bool:
-        return self.sharing is not None or self.member_context is not None
+        return (
+            self.sharing is not None
+            or self.member_context is not None
+            or self.member_bots is not None
+        )
 
     @model_validator(mode="after")
     def _something(self) -> "SharingUpdate":
         if self.everyone is None and not (self.changes_settings or self.changes_team):
-            raise ValueError("send everyone, sharing, team_id or member_context")
+            raise ValueError("send everyone, sharing, team_id, member_context or member_bots")
         if self.everyone and self.selected_teams:
             raise ValueError("a workspace open to everyone names no team")
         return self

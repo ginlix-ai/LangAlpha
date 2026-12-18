@@ -105,6 +105,16 @@ async def create_thread_endpoint(
     via GET /threads/{id}.
     """
     x_user_id = principal.user_id
+    if request.group_chat:
+        # No turn ever runs in one, so neither the route a turn takes nor
+        # its gate applies; a computer's token reaches no shared workspace.
+        refuse_computer(principal, SHARED_WORKSPACE_REFUSAL)
+        from src.server.services.thread_posts.group_chats import create_group_chat
+
+        made = await create_group_chat(
+            x_user_id, request.workspace_id, request.title or "", platform=request.platform
+        )
+        return JSONResponse(status_code=201, content=made.model_dump(mode="json"))
     workspace = await requested_workspace(x_user_id, request.workspace_id)
     # Decided where the message path decides it, so the thread is born in the
     # workspace its runs will actually use.

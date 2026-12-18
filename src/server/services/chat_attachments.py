@@ -28,6 +28,7 @@ from src.server.database import chat_attachments as db
 from src.server.database.blob_keys import RELAY_MAX_BYTES, attachment_key
 from src.server.database.chat_attachments import ChatAttachmentRow
 from src.server.models.chat_attachment import declared_type, served_type
+from src.server.database.thread_post_files import file_taken
 from src.server.database.workspace import get_workspace
 from src.server.services.persistence.transfer import held_bytes_budget, kind_pulls_from_store
 from src.server.services.store_multipart import (
@@ -440,11 +441,16 @@ async def discard(attachment_id: str, user_id: str) -> None:
 async def _settle_lost_race(row: ChatAttachmentRow, *, wrote_object: bool) -> dict[str, Any]:
     """The answer for a step that found the row no longer uploading.
 
-    Another request may have finished it, which answers the same; one that
-    ended it is refused, and an object this step wrote after the end's
+    Another request may have finished it, which answers the same, as it does
+    once a group chat's message has taken the file over, row and object; one
+    that ended it is refused, and an object this step wrote after the end's
     cleanup ran is removed here.
     """
-    current = await db.get_attachment(row["attachment_id"]) or row
+    current = await db.get_attachment(row["attachment_id"])
+    if current is None:
+        if await file_taken(row["attachment_id"]):
+            return status({**row, "state": "ready"})
+        current = row
     if current["state"] == "ready":
         return status(current)
     if wrote_object and row["object_key"]:

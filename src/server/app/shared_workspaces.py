@@ -228,14 +228,16 @@ async def update_sharing(
 ) -> MembersView | Response | None:
     """Open the workspace to everyone in the organization, or only to the
     listed people and selected teams; choose teams the caller is in, or none;
-    choose who may share its work outside it; and keep members' own context
-    out of it or let it follow the organization's grant (manager). Naming a
+    choose who may share its work outside it; keep members' own context
+    out of it or let it follow the organization's grant; and let members
+    bring their bots or not (manager). Naming a
     team closes it to everyone, and opening it clears all teams. Whoever
     reached it only through what was taken away has their turns there
     stopped."""
-    if body.member_context is not None:
-        # Letting members' own context in is the managers' own act: a
-        # computer's token, which an agent's commands carry, never makes it.
+    if body.member_context is not None or body.member_bots is not None:
+        # Letting members' own context or their bots in is the managers' own
+        # act: a computer's token, which an agent's commands carry, never
+        # makes it.
         _no_computer_token(principal)
     shared = await _shared(workspace_id, principal.user_id, manage=True)
     await service.update_sharing(shared, body)

@@ -6,8 +6,9 @@ from uuid import UUID
 
 from fastapi import Body, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from src.server.contracts.group_chat import is_group_chat, refuse_turn
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_archive import thread_archived
 from src.server.services.thread_feed import (
@@ -59,6 +60,7 @@ from src.server.database.conversation import (
 )
 from src.server.database.conversation.shared_thread_reads import (
     set_member_pin,
+    stamp_member_post_seen,
     stamp_member_seen,
 )
 from src.server.database.conversation.viewer_threads import (
@@ -120,14 +122,23 @@ async def list_threads(
         description="List archived threads instead of active ones. Requires "
         "workspace_id — the archived view is per-workspace only.",
     ),
+    group_chats: bool = Query(
+        False,
+        description="List only the group chats of the shared workspace "
+        "workspace_id names, newest activity first. Every other list leaves "
+        "them out. Sorting and platform_prefix do not apply.",
+    ),
 ):
     """
     List threads with optional workspace + platform-prefix filter.
 
     When workspace_id is provided, returns threads for that workspace.
-    Otherwise returns all threads for the authenticated user.
+    Otherwise returns all threads for the authenticated user. Group chats
+    are listed only with ``group_chats``.
     """
     x_user_id = principal.user_id
+    if group_chats:
+        return await _list_group_chats(x_user_id, workspace_id, limit, offset, archived)
     shared_list = False
     shared_ids: list[str] = []
     page = dict(
@@ -190,6 +201,24 @@ async def list_threads(
     except Exception as e:
         logger.exception(f"Error listing threads: {e}")
         raise HTTPException(status_code=500, detail="Failed to list threads")
+
+
+async def _list_group_chats(
+    user_id: str, workspace_id: Optional[str], limit: int, offset: int, archived: bool
+) -> WorkspaceThreadsListResponse:
+    from src.server.services.thread_posts.group_chats import list_group_chats
+
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="group_chats=true requires workspace_id")
+    rows, total, bots = await list_group_chats(
+        user_id, workspace_id, limit=limit, offset=offset, archived=archived
+    )
+    items = [thread_list_item(r) for r in rows]
+    for item in items:
+        item.bot_count = bots.get(item.thread_id, 0)
+    if items:
+        await name_thread_senders(items, user_id)
+    return WorkspaceThreadsListResponse(threads=items, total=total, limit=limit, offset=offset)
 
 
 @router.get("/by-handle/{handle}", response_model=ThreadByHandleResponse)
@@ -370,11 +399,22 @@ async def side_chat_context(
 
 
 class ThreadSeenRequest(BaseModel):
-    run_id: str = Field(
-        ...,
+    run_id: Optional[str] = Field(
+        None,
         description="The run id the client actually observed (from the list "
         "row's latest_run_id or a feed event) — the causal token.",
     )
+    post_id: Optional[str] = Field(
+        None,
+        description="In a group chat, which has no runs: the newest post the "
+        "reader was shown (its list row's latest_run_id names it too).",
+    )
+
+    @model_validator(mode="after")
+    def _one_token(self) -> "ThreadSeenRequest":
+        if not (self.run_id or self.post_id):
+            raise ValueError("run_id or post_id is required")
+        return self
 
 
 class ThreadSeenResponse(BaseModel):
@@ -395,8 +435,17 @@ async def mark_thread_seen(
     list rows. In a shared workspace each member has a cursor of their own,
     so one member reading a thread leaves it unread for the others.
     """
-    access = await thread_access(thread_id, x_user_id)
-    if access.is_shared:
+    meta = await get_thread_auth_meta(thread_id)
+    access = await thread_access(thread_id, x_user_id, meta=meta)
+    if is_group_chat(meta):
+        # A list row names its newest post as ``latest_run_id``, which a
+        # client that stamps from the row sends as ``run_id``.
+        result = await stamp_member_post_seen(
+            thread_id, x_user_id, request.post_id or request.run_id
+        )
+    elif not request.run_id:
+        result = None
+    elif access.is_shared:
         result = await stamp_member_seen(thread_id, x_user_id, request.run_id, team_ids=access.team_ids)
     else:
         result = await stamp_thread_seen(thread_id, request.run_id)
@@ -405,7 +454,7 @@ async def mark_thread_seen(
             status_code=409,
             detail={
                 "code": "seen_not_applicable",
-                "message": "The observed run is missing, belongs to another "
+                "message": "The observed run or post is missing, belongs to another "
                 "thread, or is still live.",
             },
         )
@@ -494,6 +543,9 @@ async def update_thread_endpoint(
         meta = await get_thread_auth_meta(thread_id)
         access = await thread_access(thread_id, x_user_id, meta=meta)
         provided = request.model_fields_set
+        if provided - {"title", "is_pinned", "archived"}:
+            # The model and tuning are its agent's, which a group chat has not.
+            refuse_turn(meta)
         if access.is_shared and provided - {"title", "is_pinned", "archived"}:
             # A shared thread's model and tuning would be set for every
             # member's next turn; each member names those on their own send.
@@ -655,6 +707,8 @@ async def stamp_thread_external_id_endpoint(
     try:
         if user_id is not None:
             await auth_api.require_thread_owner(thread_id, user_id)
+        # A channel's thread is one its agent answers.
+        refuse_turn(await get_thread_auth_meta(thread_id))
         try:
             updated_thread = await update_thread_external_id(
                 thread_id, request.platform, request.external_id

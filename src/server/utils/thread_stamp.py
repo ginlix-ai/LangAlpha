@@ -51,6 +51,15 @@ def _read(scanned: str) -> tuple[str, list[str], str]:
     return rest.strip(), quoted, chips
 
 
+def typed_words(message: str) -> str:
+    """What the user typed in a message, without the tags a quote of theirs
+    travels in and the chips it trails; what they quoted when that is all."""
+    if "<quote " not in message and not _QUOTE_OR_CHIP.search(message):
+        return message.strip()
+    said, quoted, _ = _read(message)
+    return said or (quoted[0] if quoted else message.strip())
+
+
 def stamped_title(first_query: str) -> str:
     """The first message as a line of words, not the tags a quote travels in.
 

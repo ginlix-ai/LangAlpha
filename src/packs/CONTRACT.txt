@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 3
+version: 4
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -1085,8 +1085,10 @@ reserved.comment_anchor_kind.text
 reserved.dotless_name: a user feed event type or refusal code with no dot is the base's; a pack's is <pack>.<name>
 reserved.outbox_hook_type.agent_message
 reserved.outbox_hook_type.automation_stopped
+reserved.outbox_hook_type.bot_mention
 reserved.outbox_hook_type.command_notice
 reserved.outbox_hook_type.command_report_back
+reserved.outbox_hook_type.mention_fallback
 reserved.outbox_hook_type.report_back
 reserved.outbox_hook_type.restart_resume
 reserved.outbox_hook_type.steer

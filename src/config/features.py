@@ -533,6 +533,23 @@ _OWN: dict[str, FeatureSpec] = {
         gate=FeatureGate.GRANT,
         requires=("shared_workspaces",),
     ),
+    # Off in every deployment until one turns it on; then on for whoever has
+    # both bots and shared workspaces on, with nothing to choose or grant of
+    # its own. Off, every route seating a bot or reading or posting in a group
+    # chat answers 404, a workspace's list of them is empty, and making one is
+    # refused as for a person without bots (403 ``bots_off``); the seats,
+    # chats and posts made stay until it is on again.
+    "bots_in_shared_workspaces": FeatureSpec(
+        key="bots_in_shared_workspaces",
+        label="Bots in shared workspaces",
+        description=(
+            "Seat your bots in a shared workspace and call one into a thread "
+            "with @, where it answers under its own name."
+        ),
+        enabled=False,
+        gate=FeatureGate.NONE,
+        requires=("bots", "shared_workspaces"),
+    ),
 }
 
 

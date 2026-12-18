@@ -211,6 +211,9 @@ class ReportPipeline:
     #: Ask the verdict again before each POST: for a report the agent may
     #: see some other way while the POST waits, which must then open no turn.
     recheck: bool = False
+    #: Asked before each POST in place of the whole verdict, where a cheaper
+    #: read says whether the report is still owed.
+    still_due: Optional[Callable[[Mapping[str, Any]], Awaitable[bool]]] = None
     #: Runs once the turn carrying the report was admitted, on a resume too.
     on_dispatched: Optional[Callable[[Mapping[str, Any]], Awaitable[None]]] = None
     #: Completes an owed report with the owner and workspace a turn of its own
@@ -334,6 +337,8 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
             body = {**body, "set_aside_card_of": card_run}
 
         async def _still_due() -> bool:
+            if p.still_due is not None:
+                return await p.still_due(job)
             return not isinstance(await p.verdict(job), NotOwed)
 
         outcome, rb_run_id = await post_notification_turn(
@@ -344,7 +349,10 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
             heartbeat=_fence,
             log_prefix=log,
             subject=subject,
-            still_due=_still_due if p.recheck else None,
+            still_due=_still_due if p.recheck or p.still_due else None,
+            # A pipeline's own check asks whether the report may still be
+            # delivered at all, which an unanswered POST does not settle.
+            recheck_unanswered=p.still_due is not None,
             room_fails_fast=True,
             route=route,
         )
@@ -645,6 +653,7 @@ async def post_notification_turn(
     log_prefix: str,
     subject: str = "",
     still_due=None,
+    recheck_unanswered: bool = False,
     busy_fails_fast: bool = False,
     refusal_fails_fast: bool = False,
     on_unanswered=None,
@@ -669,7 +678,9 @@ async def post_notification_turn(
     busy-wait can't outlive the caller's outbox lease. ``still_due`` (async
     -> bool) is asked before each POST until one gets no definite answer (a
     transport error or a 5xx): that POST may still be admitted, and only a
-    retry's request_key dedup can tell. ``on_unanswered`` (async) runs after
+    retry's request_key dedup can tell. With ``recheck_unanswered`` it is
+    asked after such a POST too, for a check that an admitted turn does not
+    change (whether the report may be delivered at all). ``on_unanswered`` (async) runs after
     each such POST, for a caller that must record it outlasting this call.
     ``busy_fails_fast`` returns ``"busy"`` on the first 409 that is not our
     own duplicate, for a caller with a better move than waiting out the
@@ -723,7 +734,11 @@ async def post_notification_turn(
     answered = True
     async with aiohttp.ClientSession() as session:
         while True:
-            if still_due is not None and answered and not await still_due():
+            if (
+                still_due is not None
+                and (answered or recheck_unanswered)
+                and not await still_due()
+            ):
                 logger.info(
                     f"{log_prefix} Notification for {subject or thread_id} on "
                     f"thread {thread_id} is superseded; not posting"

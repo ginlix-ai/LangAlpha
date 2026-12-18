@@ -118,6 +118,31 @@ def settings_of(row: Mapping[str, Any]) -> BotSettings:
     return BotSettings.model_validate(picked)
 
 
+#: Where a bot sits in a shared workspace: the whole of it, or some chats.
+SeatPlace = Literal["workspace", "chats"]
+
+
+class BotSeatChat(BaseModel):
+    """A chat of the workspace (a thread shared with it) the bot is in."""
+
+    thread_id: str
+    title: Optional[str] = None
+    added_at: datetime
+
+
+class BotSeat(BaseModel):
+    """A shared workspace the bot is in, while its seats there count."""
+
+    workspace_id: str
+    workspace_name: str
+    #: Its oldest seat there.
+    added_at: datetime
+    place: SeatPlace = Field(
+        description="workspace: the whole workspace; chats: only the chats listed."
+    )
+    chats: list[BotSeatChat] = Field(default_factory=list)
+
+
 class BotOut(BaseModel):
     bot_id: str
     name: str
@@ -142,12 +167,46 @@ class BotOut(BaseModel):
         "included. Its llm_model, reasoning_effort and fast_mode are the bot's "
         "tuning, changed with PATCH /threads/{thread_id}.",
     )
+    seats: list[BotSeat] = Field(
+        default_factory=list,
+        description="The shared workspaces it is in, one each, while its seats "
+        "there count: its owner reaches it and its managers let members bring "
+        "their bots. Empty while bots in shared workspaces are off.",
+    )
     created_at: datetime
     updated_at: datetime
 
 
 class BotsOut(BaseModel):
     bots: list[BotOut]
+
+
+class BotOwner(BaseModel):
+    user_id: str
+    name: Optional[str] = None
+
+
+class WorkspaceBot(BaseModel):
+    """A bot in a shared workspace, as its members see it."""
+
+    bot_id: str
+    name: str
+    handle: str
+    owner: BotOwner
+    mine: bool = Field(description="The caller owns it, so may call it.")
+    added_at: datetime
+    place: SeatPlace = Field(
+        description="workspace: in the whole workspace; chats: in some of its chats."
+    )
+    chat_count: int = Field(0, description="How many chats it is in; 0 for the whole workspace.")
+
+
+class WorkspaceBotsOut(BaseModel):
+    member_bots: bool = Field(
+        description="The workspace's managers let members bring their bots; "
+        "while false no bot is listed."
+    )
+    bots: list[WorkspaceBot]
 
 
 _MODEL = Field(
