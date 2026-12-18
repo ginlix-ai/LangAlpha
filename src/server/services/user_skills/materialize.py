@@ -41,6 +41,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from harness.core.sandbox import SkillDelivery
+
 from src.server.database.account_disables import list_account_disables
 from src.server.database.home_workspace import acting_for
 from src.server.database.user_skills import (
@@ -114,6 +116,8 @@ class UserSkillBundle:
 
     disabled_servers: frozenset[str] = frozenset()
     workspace_withheld: frozenset[str] = frozenset()
+    #: The organization catalog's skills in ``dir``, delivered read-only.
+    catalog_names: frozenset[str] = frozenset()
 
     @property
     def disabled_builtins(self) -> frozenset[str]:
@@ -150,8 +154,11 @@ def _own_scope_key(workspace_id: str | None) -> str:
 
 
 def _view_hash(rows: list[dict[str, Any]]) -> str:
+    # A catalog skill is marked: one published from a user's own skill has
+    # its content hash, and is delivered read-only where the own one is not,
+    # so the view (and the delivery signature it feeds) must move with it.
     key = "\n".join(
-        f"{r['name']}:{r['content_hash']}"
+        f"{r['name']}:{r['content_hash']}" + (":catalog" if r.get("catalog_item_id") else "")
         for r in sorted(rows, key=lambda r: r["name"])
     )
     return sha256(key.encode()).hexdigest()[:32]
@@ -446,6 +453,7 @@ async def load_user_skill_bundle(
         disabled_servers=off.servers,
         workspace_withheld=withheld,
         command_overrides=command_overrides,
+        catalog_names=frozenset(r["name"] for r in ok_rows if r.get("catalog_item_id")),
     )
 
 
@@ -466,23 +474,26 @@ async def sandbox_skill_sync_params(
     user_id: str | None,
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    """Per-user kwargs for ``sync_sandbox_assets`` (``user_skill_dir`` +
-    ``disabled_skills`` + ``withheld_skills``), empty for anonymous callers so sites can splat it
+    """Per-user kwargs for ``sync_sandbox_assets`` (``skills``, the user's
+    part of the delivery), empty for anonymous callers so sites can splat it
     unconditionally."""
     if not user_id:
         return {}
     bundle = await load_user_skill_bundle(user_id, workspace_id)
-    params: dict[str, Any] = {}
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
     withheld = computer_withheld_skills(
         await skill_audience(user_id, disabled_servers=bundle.disabled_servers)
     )
-    if bundle.account_disabled_builtins:
-        params["disabled_skills"] = bundle.account_disabled_builtins
-    if withheld:
-        params["withheld_skills"] = withheld
-    if bundle.dir:
-        params["user_skill_dir"] = bundle.dir
-    return params
+    return {
+        "skills": SkillDelivery(
+            dir=bundle.dir,
+            disabled=frozenset(bundle.account_disabled_builtins),
+            withheld=frozenset(withheld),
+            # The organization's skills are its maintainers' to change: a
+            # write through the link fails at once rather than being
+            # replaced unsaid.
+            readonly=bundle.catalog_names,
+        )
+    }

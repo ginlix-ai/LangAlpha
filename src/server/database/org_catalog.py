@@ -161,18 +161,22 @@ async def own_skill(user_id: str, name: str, workspace_id: str | None) -> dict[s
         return _row_to_dict(await cur.fetchone())
 
 
-async def maintained(user_id: str, org_id: str) -> set[str]:
-    """The ids of the organization's items ``user_id`` maintains."""
+async def maintains_any(user_id: str, org_id: str) -> bool:
+    """Whether ``user_id`` maintains at least one of the organization's
+    items."""
     async with get_db_connection() as conn, conn.cursor() as cur:
         await cur.execute(
             """
-            SELECT m.item_id::text FROM org_catalog_maintainers m
-              JOIN org_catalog_items i ON i.item_id = m.item_id
-             WHERE m.user_id = %s AND i.org_id = %s
+            SELECT EXISTS (
+                SELECT 1 FROM org_catalog_maintainers m
+                  JOIN org_catalog_items i ON i.item_id = m.item_id
+                 WHERE m.user_id = %s AND i.org_id = %s
+            )
             """,
             (user_id, org_id),
         )
-        return {row[0] for row in await cur.fetchall()}
+        row = await cur.fetchone()
+        return bool(row and row[0])
 
 
 async def list_versions(item_id: str) -> list[dict[str, Any]]:

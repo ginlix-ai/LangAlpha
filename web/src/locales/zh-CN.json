@@ -3920,7 +3920,20 @@
       "knowledgePublishUpdate": "发布“{{title}}”的更新到“{{base}}”？",
       "knowledgeUnpublish": "从“{{base}}”取消发布“{{name}}”？",
       "unknown": "允许“{{name}}”？",
-      "unknownUnnamed": "允许这项操作？"
+      "unknownUnnamed": "允许这项操作？",
+      "catalogPublish": "把“{{name}}”发布给你的组织？",
+      "catalogPublishDraft": "发布“{{name}}”的草稿？",
+      "catalogPublishNew": "把新技能“{{name}}”发布给你的组织？",
+      "catalogPublishNewDraft": "发布新技能“{{name}}”的草稿？",
+      "catalogLive": "让“{{name}}”v{{version}} 上线？",
+      "catalogRollback": "把“{{name}}”回滚到 v{{version}}？",
+      "catalogUnpublish": "取消发布“{{name}}”？",
+      "catalogDiscard": "丢弃“{{name}}”的草稿？",
+      "catalogMaintainerAdd": "为“{{name}}”添加维护者？",
+      "catalogMaintainerRemove": "移除“{{name}}”的一位维护者？",
+      "catalogAsk": "请管理员部署“{{name}}”？",
+      "catalogAudience": "更改“{{name}}”的使用范围？",
+      "catalogDismiss": "忽略对“{{name}}”的请求？"
     },
     "ask": {
       "threadDelete": "删除这个对话",
@@ -3954,7 +3967,20 @@
       "knowledgePublish": "把这个发布到知识库“{{base}}”",
       "knowledgePublishUpdate": "把“{{title}}”的更新发布到知识库“{{base}}”",
       "knowledgeUnpublish": "从知识库“{{base}}”取消发布这个条目",
-      "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容"
+      "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容",
+      "catalogPublish": "发布组织技能的新版本",
+      "catalogPublishDraft": "发布组织技能的草稿",
+      "catalogPublishNew": "发布一个新的组织技能",
+      "catalogPublishNewDraft": "发布一个新组织技能的草稿",
+      "catalogLive": "让组织技能的某个版本上线",
+      "catalogRollback": "把组织技能回滚到较早的版本",
+      "catalogUnpublish": "取消发布一个组织技能",
+      "catalogDiscard": "丢弃一个组织技能的草稿",
+      "catalogMaintainerAdd": "为组织技能添加维护者",
+      "catalogMaintainerRemove": "移除组织技能的一位维护者",
+      "catalogAsk": "请管理员部署一个组织技能",
+      "catalogAudience": "更改一个组织技能的使用范围",
+      "catalogDismiss": "忽略对一个组织技能的请求"
     },
     "where": {
       "workspace": "在“{{workspace}}”中",
@@ -3987,7 +4013,22 @@
         "team": "团队成员都能读到它。"
       },
       "unpublished": "成员将不再看到它。",
-      "cannotUndo": "此操作无法撤销。"
+      "cannotUndo": "此操作无法撤销。",
+      "catalog": {
+        "newReachesNoOne": "在管理员设定使用范围之前，没有人会用到它。",
+        "draftOnlyYou": "在上线之前，只有你能用到这份草稿。",
+        "replacesDraft": "会替换草稿 v{{version}}。",
+        "liveNow": "当前上线：v{{version}}",
+        "reaches": "使用范围：{{who}}",
+        "unpublished": "所有能用到它的人都将失去它。它的各个版本会保留，之后可以重新上线。",
+        "person": "人员：{{person}}",
+        "for": "对象：{{who}}",
+        "reachesNow": "当前使用范围：{{who}}",
+        "willReach": "更改后：{{who}}",
+        "requestedBy": "请求人：{{who}}",
+        "wholeOrg": "整个组织",
+        "noOne": "无人"
+      }
     },
     "expiresIn": "{{time}} 后失效",
     "more": "还有 {{count}} 项待处理",
@@ -4009,7 +4050,29 @@
     "secretNotWaiting": "这个请求已经结束，密钥没有保存。",
     "secretUndelivered": "已保存，但请求已经结束，Agent 没有收到通知。",
     "secretLimit": "密钥已存满 {{max}}/{{max}} 个。请先删除一个不再使用的密钥，再保存这个。",
-    "secretTakenMeanwhile": "在此期间，“{{name}}”已在别处保存，现在保存会替换它。"
+    "secretTakenMeanwhile": "在此期间，“{{name}}”已在别处保存，现在保存会替换它。",
+    "makeLive": "上线",
+    "rollBack": "回滚",
+    "discard": "丢弃",
+    "add": "添加",
+    "askAdmins": "请管理员部署",
+    "dismiss": "忽略",
+    "diff": {
+      "title": "文件改动",
+      "added": "新增",
+      "removed": "删除",
+      "changed": "修改",
+      "binary": "非文本文件，无法逐行对比。",
+      "tooLarge": "文件太大，无法在此显示。",
+      "cap": "这次请求只能显示部分改动，这个文件没有显示。",
+      "empty": "空文件。",
+      "unchanged": "文本没有改动。",
+      "other": "这个文件没有逐行显示。",
+      "executable": "改为可执行",
+      "notExecutable": "不再可执行",
+      "none": "文件没有改动。",
+      "notShown_other": "有 {{count}} 个文件没有逐行显示。"
+    }
   },
   "vendorTerms": {
     "title": "接受 {{name}} 的服务条款",

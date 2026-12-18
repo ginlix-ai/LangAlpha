@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from harness.agent.parts import (
     AFTER_PLAN,
@@ -18,15 +18,13 @@ from harness.agent.parts import (
     LAST,
     LEAD,
     AgentPart,
+    PlacedSkill,
     ProfilePart,
     RouteBuild,
     ToolBuild,
     ToolSet,
     WebTools,
 )
-
-if TYPE_CHECKING:
-    from src.server.services.org_catalog.agent import CatalogReach
 
 
 def _search(*, provider: str | None, depth: str | None) -> Any:
@@ -68,14 +66,10 @@ class RuntimeInputs:
 
     ``speaks_in_messages`` is whether the agent talks to the user in its
     thread by the messages it posts there rather than by its prose, so it is
-    given the tool that posts them. ``catalog`` is which catalog tool groups
-    the sender's rights reach, None for none; it is read with the build's
-    other inputs (``AgentInputs.read``), so a turn and a call between turns
-    bind the same tools.
+    given the tool that posts them.
     """
 
     speaks_in_messages: bool = False
-    catalog: CatalogReach | None = None
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -196,21 +190,6 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                     place=AFTER_PLAN,
                 )
             )
-    # Publishing and deploying the organization's skills, for a user whose
-    # rights reach them this turn (None on a shared turn, which reads none).
-    # Run by the server, so no credential on the computer can change the
-    # catalog; each asks the user on the thread's approval card.
-    if inputs.catalog is not None and build.user_id and build.thread_id:
-        from src.tools.org_catalog import build_catalog_tools
-
-        sets.append(
-            build_catalog_tools(
-                inputs.catalog,
-                user_id=build.user_id,
-                thread_id=build.thread_id,
-                sandbox=build.sandbox,
-            )
-        )
     # The Chief of Staff's hand-off to a workspace's analyst: new analysis
     # goes to a workspace, never to a subagent of its own.
     if build.role == "chief_of_staff":
@@ -261,6 +240,12 @@ def _prompt_sources() -> tuple[Path, ...]:
     return (*sorted(_PROMPTS.rglob("*.j2")), Path(__file__))
 
 
+def _skills() -> tuple[PlacedSkill, ...]:
+    from src.server.agent_runtime.skills import SKILLS
+
+    return SKILLS
+
+
 def _profile() -> ProfilePart:
     """Who the agent is in a bot's own conversation."""
     from src.server.services.bots.profile import PROFILE
@@ -277,6 +262,7 @@ RUNTIME = AgentPart(
     prompt_templates=lambda: _PROMPTS,
     prompt_sources=_prompt_sources,
     profile=_profile,
+    skills=_skills,
     web=WebTools(
         search=_search,
         fetch=_fetch,

@@ -38,6 +38,9 @@ class Edit:
     def __init__(self, tx: ItemWrite, actor_id: str) -> None:
         self.tx = tx
         self.actor_id = actor_id
+        # The history says only that a computer made it; the activity log
+        # carries which one, as every row of a computer's request does.
+        self._from_computer = bool(activity.request_origin(actor_id))
         self._acts: list[tuple[Action, int | None, dict[str, Any], dict[str, Any]]] = []
 
     @property
@@ -58,8 +61,11 @@ class Edit:
         self._acts.append((action, version, detail, dict(detail if logged is None else logged)))
 
     async def _write(self) -> None:
+        via = {"via": "computer"} if self._from_computer else {}
         for action, version, detail, _ in self._acts:
-            await self.tx.event(stored(action), self.actor_id, version=version, detail=detail)
+            await self.tx.event(
+                stored(action), self.actor_id, version=version, detail={**detail, **via}
+            )
 
     def _log(self) -> None:
         for action, version, _, logged in self._acts:

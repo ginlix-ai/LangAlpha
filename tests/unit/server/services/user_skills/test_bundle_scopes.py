@@ -442,7 +442,7 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
 
         params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
 
-        assert "disabled_skills" not in params
+        assert params["skills"].disabled == frozenset()
 
     @pytest.mark.asyncio
     async def test_an_account_disable_still_prunes_the_shared_upload(self, db):
@@ -451,7 +451,7 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
 
         params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
 
-        assert params["disabled_skills"] == frozenset({"morning-note"})
+        assert params["skills"].disabled == frozenset({"morning-note"})
 
     @pytest.mark.asyncio
     async def test_both_tiers_naming_one_skill_still_prunes_the_upload(self, db):
@@ -470,7 +470,7 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
         assert bundle.account_disabled_builtins == frozenset({"morning-note"})
         assert bundle.workspace_disabled_builtins == frozenset({"morning-note"})
         assert bundle.disabled_builtins == frozenset({"morning-note"})
-        assert params["disabled_skills"] == frozenset({"morning-note"})
+        assert params["skills"].disabled == frozenset({"morning-note"})
 
 
 @pytest.mark.asyncio
@@ -488,7 +488,8 @@ async def test_workspace_server_switch_only_removes_the_local_skill(db, monkeypa
     bundle = await materialize.load_user_skill_bundle("u-1", "ws-1")
     assert not bundle.workspace_disabled_builtins
     assert bundle.workspace_withheld == {"lookup"}
-    assert "disabled_skills" not in await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    assert params["skills"].disabled == frozenset()
     db["servers_off"] = set()
     assert not (await materialize.load_user_skill_bundle("u-1", "ws-1")).workspace_withheld
 
@@ -533,7 +534,8 @@ async def test_a_required_skill_follows_workspace_access_without_resyncing_sibli
     connectors.clear()
     assert not await visible()
     assert config.skills_signature == signature
-    assert "withheld_skills" not in await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    assert params["skills"].withheld == frozenset()
     config.mcp.servers[0].enabled = False
     assert not await visible()
     assert config.skills_signature != signature

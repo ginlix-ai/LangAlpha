@@ -215,7 +215,7 @@ async def test_a_stale_expected_last_version_is_changed_and_names_the_latest(db)
     db.row = _existing(maintainer=True)
 
     refused = await _refusal(
-        publish.publish(OTHER, CONTENT, note="n", draft=False, expected_last_version=1)
+        publish.publish(OTHER, CONTENT, note="n", draft=False, expected={"last_version": 1})
     )
 
     assert (refused.status, refused.kind) == (409, "changed")
@@ -229,7 +229,7 @@ async def test_the_expected_last_version_is_checked_again_inside_the_transaction
     db.tx = FakeTx(_existing(last_version=3, maintainer=True))
 
     refused = await _refusal(
-        publish.publish(OTHER, CONTENT, note="n", draft=False, expected_last_version=2)
+        publish.publish(OTHER, CONTENT, note="n", draft=False, expected={"last_version": 2})
     )
 
     assert refused.kind == "changed" and refused.extra["last_version"] == 3
@@ -241,7 +241,7 @@ async def test_a_matching_expected_last_version_publishes(db, activity):
     db.tx = FakeTx(_existing(maintainer=True), next_version=3)
 
     _, version, _ = await publish.publish(
-        OTHER, CONTENT, note="n", draft=False, expected_last_version=2
+        OTHER, CONTENT, note="n", draft=False, expected={"last_version": 2}
     )
 
     assert version == 3
@@ -259,8 +259,8 @@ async def test_a_rollback_while_a_publish_waited_refuses_it_inside_the_transacti
 
     refused = await _refusal(
         publish.publish(
-            PUBLISHER, CONTENT, note="n", draft=True, expected_last_version=2,
-            expected={"live_version": 2, "draft_version": None},
+            PUBLISHER, CONTENT, note="n", draft=True,
+            expected={"last_version": 2, "live_version": 2, "draft_version": None},
         )
     )
 

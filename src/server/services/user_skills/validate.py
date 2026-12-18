@@ -228,6 +228,34 @@ def _entry_mode(info: zipfile.ZipInfo) -> int:
     return (info.external_attr >> 16) & _S_IFMT
 
 
+# ``ZipInfo.create_system`` of an entry whose high attribute word is a Unix
+# mode. Any other system's tool fills that word as it likes: a FAT or NTFS
+# zip can carry 0777 on every file, which is no executable bit.
+_UNIX = 3
+
+
+def _executable(info: zipfile.ZipInfo) -> bool:
+    """Whether the entry carries a Unix mode with any execute bit. A zip made
+    where no Unix mode is recorded (Windows, a browser) reads as not."""
+    return info.create_system == _UNIX and bool((info.external_attr >> 16) & 0o111)
+
+
+def zip_entry(
+    path: str,
+    *,
+    executable: bool,
+    date_time: tuple[int, int, int, int, int, int] = (1980, 1, 1, 0, 0, 0),
+) -> zipfile.ZipInfo:
+    """A regular file's zip entry, deflated, with the Unix mode 0755 or 0644
+    that ``_executable`` reads back. The computer's skill script builds the
+    same entry (``_skill_sync_script.zip_entry``)."""
+    info = zipfile.ZipInfo(path, date_time=date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = _UNIX
+    info.external_attr = (_S_IFREG | (0o755 if executable else 0o644)) << 16
+    return info
+
+
 _UNSAFE_PATH_CHARS = frozenset("'\"`$;|&<>*?\n\r\t\\")
 
 
@@ -492,20 +520,21 @@ def _declared_command(content: str) -> str | None:
     return command if command and valid_command(command) else None
 
 
-def _canonical_zip(name: str, files: dict[str, bytes]) -> bytes:
-    """Deterministic re-zip: sorted names, fixed timestamps, 0644 modes.
+def _canonical_zip(
+    name: str, files: dict[str, bytes], executable: frozenset[str] = frozenset()
+) -> bytes:
+    """Deterministic re-zip: sorted names, fixed timestamps, 0755 for the
+    paths in ``executable`` and 0644 for the rest.
 
     Determinism is what makes ``content_hash`` content-addressed — the same
     files always produce the same bytes regardless of upload order, source
-    zip tool, or timestamps.
+    zip tool, or timestamps. Only two modes, so a skill with no executable
+    file zips to the bytes it always did.
     """
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in sorted(files):
-            info = zipfile.ZipInfo(f"{name}/{rel}", date_time=(1980, 1, 1, 0, 0, 0))
-            info.external_attr = (_S_IFREG | 0o644) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(info, files[rel])
+            zf.writestr(zip_entry(f"{name}/{rel}", executable=rel in executable), files[rel])
     return buf.getvalue()
 
 
@@ -585,13 +614,21 @@ def validate_skill_archive(raw: bytes, *, upload: bool = False) -> ValidatedSkil
             prefix = f"{top}/"
 
         files: dict[str, bytes] = {}
+        executable: set[str] = set()
         total = 0
         for path, info in members:
             data = _read_member(zf, info)
             total += len(data)
             if total > MAX_SKILL_UNCOMPRESSED_BYTES:
                 raise _unpacked_too_large()
-            files[path[len(prefix) :]] = data
+            rel = path[len(prefix) :]
+            # A path the zip holds twice keeps its last member, as extraction
+            # would: its bytes and its mode together.
+            files[rel] = data
+            if _executable(info):
+                executable.add(rel)
+            else:
+                executable.discard(rel)
 
     skill_md_bytes = files["SKILL.md"]
     if len(skill_md_bytes) > MAX_SKILL_MD_BYTES:
@@ -629,7 +666,7 @@ def validate_skill_archive(raw: bytes, *, upload: bool = False) -> ValidatedSkil
         raise _rejection(skill_md)
 
     name = meta["name"]
-    canonical = _canonical_zip(name, files)
+    canonical = _canonical_zip(name, files, frozenset(executable))
     frontmatter = {k: v for k, v in meta.items() if k != "path"}
     return ValidatedSkill(
         name=name,
@@ -645,11 +682,107 @@ def validate_skill_archive(raw: bytes, *, upload: bool = False) -> ValidatedSkil
     )
 
 
-def archive_file_pairs(zip_bytes: bytes) -> list[tuple[str, bytes]]:
-    """``(relpath, content)`` pairs from a stored canonical archive, with the
-    same containment guards as extraction; the single top-level skill dir is
-    stripped so the pairs are dir-relative."""
-    pairs: list[tuple[str, bytes]] = []
+_FRONTMATTER_BLOCK = re.compile(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.DOTALL)
+# A top-level ``name`` key, quoted or not, at the start of a line.
+_NAME_ENTRY = re.compile(r"""(["']?)name\1[ \t]*:(?=[ \t\r\n]|$)""")
+
+
+def _frontmatter_mapping(block: str) -> dict[str, Any] | None:
+    """``block`` parsed under validation's guards, or None unless it is a
+    mapping. Runs before validation, so anchors are refused unexpanded."""
+    try:
+        if any(getattr(e, "anchor", None) is not None for e in yaml.parse(block)):
+            return None
+        data = yaml.safe_load(block)
+    except _UNPARSABLE_YAML:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _name_entry_replaced(block: str, new: str) -> str | None:
+    """``block`` with its one top-level ``name`` entry, and the indented
+    lines that continue its value (a block scalar), written as one line;
+    None with no such entry or more than one. ``la catalog get --as`` keeps
+    the same rule."""
+    lines = block.splitlines(keepends=True)
+    at = [i for i, line in enumerate(lines) if _NAME_ENTRY.match(line)]
+    if len(at) != 1:
+        return None
+    end = at[0] + 1
+    for j in range(end, len(lines)):
+        if not lines[j].strip():
+            continue
+        if lines[j][0] not in " \t":
+            break
+        end = j + 1
+    last = lines[end - 1]
+    eol = last[len(last.rstrip("\r\n")) :]
+    # A name YAML would read as a number or a boolean (`123`, `true`) is quoted.
+    value = new if isinstance(yaml.safe_load(new), str) else f"'{new}'"
+    return "".join(lines[: at[0]]) + f"name: {value}{eol}" + "".join(lines[end:])
+
+
+def _renamed_skill_md(text: str, new: str) -> str:
+    """SKILL.md with its frontmatter ``name`` set to ``new``. The ``name``
+    line is rewritten in place; a frontmatter that rule cannot reach (a flow
+    mapping, a repeated key) is written out again from its parsed mapping,
+    losing its comments. As it was when there is no usable frontmatter,
+    which validation then refuses."""
+    m = _FRONTMATTER_BLOCK.match(text)
+    if not m or len(text) > MAX_SKILL_MD_BYTES:
+        return text
+    block = m.group(1)
+    old = _frontmatter_mapping(block)
+    if old is None:
+        return text
+    want = {"name": new, **{k: v for k, v in old.items() if k != "name"}}
+    renamed = _name_entry_replaced(block, new)
+    if renamed is None or _frontmatter_mapping(renamed) != want:
+        newline = "\r\n" if "\r\n" in text else "\n"
+        dumped = yaml.safe_dump(want, sort_keys=False, allow_unicode=True, width=1 << 30)
+        renamed = dumped.rstrip("\n").replace("\n", newline)
+    return text[: m.start(1)] + renamed + text[m.end(1) :]
+
+
+def renamed_archive(raw: bytes, *, old: str, new: str) -> bytes:
+    """``raw``, a person's-upload archive of one skill, renamed from ``old``
+    to ``new``: SKILL.md's frontmatter ``name``, and every
+    ``.agents/skills/<old>/`` path in a UTF-8 text file, so the copy's
+    instructions run its own scripts rather than the original's. Read under
+    validation's guards; raises ``SkillValidationError`` as it does."""
+    old_path, new_path = f".agents/skills/{old}/", f".agents/skills/{new}/"
+    out = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(raw)) as zin, zipfile.ZipFile(
+        out, "w", zipfile.ZIP_DEFLATED
+    ) as zout:
+        for info in zin.infolist():
+            path = _clean_member_path(info, upload=True)
+            if path is None:
+                continue
+            data = _read_member(zin, info)
+            total += len(data)
+            if total > MAX_SKILL_UNCOMPRESSED_BYTES:
+                raise _unpacked_too_large()
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+            if text is not None:
+                # The skill's own SKILL.md: at the root, or in the one
+                # folder the archive wraps it in.
+                if path == "SKILL.md" or (path.count("/") == 1 and path.endswith("/SKILL.md")):
+                    text = _renamed_skill_md(text, new)
+                data = text.replace(old_path, new_path).encode("utf-8")
+            zout.writestr(zip_entry(path, executable=_executable(info)), data)
+    return out.getvalue()
+
+
+def archive_entries(zip_bytes: bytes) -> list[tuple[str, bytes, bool]]:
+    """``(relpath, content, executable)`` for each file of a stored canonical
+    archive, with the same containment guards as extraction; the single
+    top-level skill dir is stripped so the paths are dir-relative."""
+    pairs: list[tuple[str, bytes, bool]] = []
     total = 0
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         for info in zf.infolist():
@@ -663,7 +796,7 @@ def archive_file_pairs(zip_bytes: bytes) -> list[tuple[str, bytes]]:
             total += len(data)
             if total > MAX_SKILL_UNCOMPRESSED_BYTES:
                 raise _unpacked_too_large()
-            pairs.append((rel, data))
+            pairs.append((rel, data, _executable(info)))
     return pairs
 
 
@@ -690,3 +823,6 @@ def safe_extract_archive(zip_bytes: bytes, dest: Path) -> None:
                 raise _unpacked_too_large()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
+            if _executable(info):
+                # The cache view is what the sandbox upload reads modes from.
+                target.chmod(0o755)

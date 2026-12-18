@@ -52,6 +52,10 @@ from src.server.contracts.computer_errors import (
 )
 from src.server.services.computer_manager._types import ComputerBinding
 from src.server.services.persistence.transfer import PULL_MAX_INFLIGHT_BYTES
+from src.server.services.user_skills.kept_edits import (
+    KeptEditsPending,
+    adopt_before_teardown,
+)
 from src.server.services.spec_change import (
     SPEC_CHANGE_IN_PROGRESS,
     spec_change_error,
@@ -678,6 +682,9 @@ class ComputerSpecMixin:
                         computer_id, user_id, session.sandbox, reusing_sandbox=True,
                         origin_workspace_id=origin_workspace_id,
                     )
+                    await self._save_kept_edits(
+                        session.sandbox, binding.user_id or user_id
+                    )
                     await self._backup_machine_files_to_db(
                         computer_id, strict=True, expected_sandbox_id=sandbox_id,
                         session=session,
@@ -705,6 +712,20 @@ class ComputerSpecMixin:
             # The ref still names this sandbox, so its reading would pass for
             # the machine's at the new tier until the next start measures.
             await clear_computer_disk(computer_id, sandbox_id=sandbox_id)
+
+    async def _save_kept_edits(self, sandbox: Any, owner_id: str | None) -> None:
+        """Adopt the skill edits set aside in the computer's shared tier
+        before its sandbox goes: the machine backup mirrors project folders
+        only. Refuses the replacement while any is left there."""
+        if not owner_id or sandbox is None:
+            return
+        try:
+            await adopt_before_teardown(sandbox, owner_id)
+        except KeptEditsPending as e:
+            raise ComputerBusyError(
+                "Edited skills on this computer are still being saved to your "
+                "account; retry in a minute"
+            ) from e
 
     async def _project_addressed(self, binding: ComputerBinding) -> ComputerBinding:
         """The same machine binding, addressed by one of its own projects.
@@ -812,6 +833,7 @@ class ComputerSpecMixin:
             # A turn admitted between the first check and the claim is already
             # past the gate the claim closes.
             await self._refuse_if_turn_active(computer_id, workspace_id)
+            await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
             # Strict: the sandbox is about to be destroyed, so a missed backup
             # here is data loss, not a degraded sync. Pinned to the locked
             # sandbox id: a session bound to an already-superseded sandbox

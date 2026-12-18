@@ -112,6 +112,8 @@ class ItemsPage(BaseModel):
     can_publish: bool
     #: Where the viewer may deploy.
     deployer: Audience
+    #: The viewer's own teams, which a request for an audience may name.
+    teams: list[Team] = Field(default_factory=list)
 
 
 class Event(BaseModel):
@@ -131,6 +133,8 @@ class FileEntry(BaseModel):
     bytes: int
     #: The file, base64.
     content: str
+    #: Whether it was published with its executable bit.
+    executable: bool = False
 
 
 class FilesOut(BaseModel):
@@ -140,16 +144,22 @@ class FilesOut(BaseModel):
 class FileChange(BaseModel):
     path: str
     change: Literal["added", "removed", "changed"]
-    #: A unified diff; None for a binary file or once ``truncated``.
+    #: A unified diff; None when ``omitted`` says why. Empty when the text
+    #: is the same (only the executable bit changed) or both sides are empty.
     diff: str | None = None
-    binary: bool = False
+    #: Why there is no diff: ``binary``, ``too_large`` (over the per-file
+    #: bounds) or ``cap`` (the comparison's size cap was spent).
+    omitted: Literal["binary", "too_large", "cap"] | None = None
+    #: The executable bit turned on (an executable file added included) or
+    #: off; None when it did not change.
+    mode: Literal["+x", "-x"] | None = None
 
 
 class DiffOut(BaseModel):
     from_version: int
     to_version: int
     files: list[FileChange]
-    #: The text diffs passed the size cap; later files carry no diff.
+    #: Some file was left without its diff for the size cap.
     truncated: bool = False
 
 
@@ -199,6 +209,82 @@ class AudienceIn(BaseModel):
     #: given, a save refused 409 ``audience_changed`` once someone else has
     #: changed it since, rather than overwriting their change.
     expected: AudienceNow | None = None
+
+
+# --- what the user approves ------------------------------------------------------
+# A computer's change to the catalog waits for the user's OK; the approval
+# dialog shows one of these as the request's ``details``, by ``kind``.
+
+
+class AudienceSide(BaseModel):
+    org: bool
+    #: By name, or by id for a team no name is known for.
+    teams: list[str]
+
+
+class PublishChange(BaseModel):
+    kind: Literal["publish"] = "publish"
+    #: The catalog holds no skill of this name yet.
+    new: bool
+    draft: bool
+    note: str
+    #: The draft this publish takes the place of.
+    replaces_draft: int | None
+    #: Who the version reaches once live; None for a draft or a new skill.
+    audience: AudienceSide | None
+    #: Each file against what is live; against nothing for a new skill.
+    diff: list[FileChange]
+
+
+class LiveChange(BaseModel):
+    kind: Literal["live"] = "live"
+    version: int
+    live_now: int | None
+    rollback: bool
+    #: Who the version reaches.
+    audience: AudienceSide
+    #: Each file of ``version`` against what is live now.
+    diff: list[FileChange]
+
+
+class VersionChange(BaseModel):
+    """Unpublishing the live version, or discarding the draft."""
+
+    kind: Literal["unpublish", "discard"]
+    version: int
+
+
+class MaintainerChange(BaseModel):
+    kind: Literal["maintainer_add", "maintainer_remove"]
+    email: str | None
+    person_name: str | None
+
+
+class AskChange(BaseModel):
+    kind: Literal["ask"] = "ask"
+    org: bool
+    #: The teams asked for, by name.
+    teams: list[str]
+    note: str
+
+
+class AudienceChange(BaseModel):
+    kind: Literal["audience"] = "audience"
+    before: AudienceSide
+    after: AudienceSide
+
+
+class DismissChange(BaseModel):
+    kind: Literal["dismiss"] = "dismiss"
+    requested_by: str | None
+    note: str
+
+
+CatalogChange = Annotated[
+    PublishChange | LiveChange | VersionChange | MaintainerChange | AskChange
+    | AudienceChange | DismissChange,
+    Field(discriminator="kind"),
+]
 
 
 class MaintainerIn(BaseModel):

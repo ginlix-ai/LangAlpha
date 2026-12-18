@@ -9,6 +9,7 @@
 import { api } from '@/api/client';
 import { apiErrorObject, apiErrorStatus } from '@/api/errors';
 import type { SecretImportCandidate, SecretImportSkipped } from '@/api/vaultImport';
+import type { CatalogFileChange } from '@/types/orgCatalog';
 
 /** Where work a request starts would run. In Home no workspace is named. */
 export interface CliApprovalPlace {
@@ -97,7 +98,50 @@ type ApprovalRequest =
       action: 'knowledge_unpublish';
       target: { id: string; name: string };
       details: { scope: 'org' | 'team'; name: string; folder: string };
+    }
+  | {
+      /** A change to the organization's skill catalog; `target` is the skill, with no id for one still to be published. */
+      action: 'catalog_change';
+      target: { id: string | null; name: string };
+      details: CatalogChange;
     };
+
+/** Who a skill reaches: the whole organization, or the named teams. */
+export interface CatalogAudience {
+  org: boolean;
+  teams: string[];
+}
+
+/**
+ * What a `catalog_change` asks for, by `kind`. A publish or make-live carries
+ * each file it changes against what is live (for a new skill, against nothing).
+ */
+export interface CatalogChanges {
+  /** `audience` is who the version reaches once live; null for a draft or a new skill. */
+  publish: {
+    new: boolean;
+    draft: boolean;
+    note: string;
+    replaces_draft: number | null;
+    audience: CatalogAudience | null;
+    diff: CatalogFileChange[];
+  };
+  live: { version: number; live_now: number | null; rollback: boolean; audience: CatalogAudience; diff: CatalogFileChange[] };
+  unpublish: { version: number };
+  discard: { version: number };
+  maintainer_add: { email: string; person_name: string | null };
+  maintainer_remove: { email: string | null; person_name: string | null };
+  ask: { org: boolean; teams: string[]; note: string };
+  audience: { before: CatalogAudience; after: CatalogAudience };
+  dismiss: { requested_by: string | null; note: string };
+}
+
+export type CatalogKind = keyof CatalogChanges;
+
+/** One kind of catalog change, `kind` and all. */
+export type CatalogChangeOf<K extends CatalogKind> = { kind: K } & CatalogChanges[K];
+
+export type CatalogChange = { [K in CatalogKind]: CatalogChangeOf<K> }[CatalogKind];
 
 export type CliApprovalAction = ApprovalRequest['action'];
 

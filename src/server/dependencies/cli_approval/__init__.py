@@ -1,6 +1,7 @@
 """The user's OK before a computer's token deletes, creates a workspace,
 removes a computer, starts work on a computer other than its own, is given
-a secret, or publishes to or unpublishes from a knowledge base.
+a secret, publishes to or unpublishes from a knowledge base, or changes the
+organization's skill catalog.
 
 Agent code holds a computer's token, so what cannot be undone, what adds a
 place for work to go, and what runs a turn on another computer (a message, a
@@ -41,6 +42,7 @@ test replaces to read what a surface asks.
 
 from __future__ import annotations
 
+from src.server.dependencies.cli_approval.catalog import catalog_change
 from src.server.dependencies.cli_approval.core import (
     APPROVAL_HEADER,
     PREVIEW_CHARS,
@@ -83,6 +85,7 @@ __all__ = [
     "admit_turn",
     "automation_delete",
     "automation_runs",
+    "catalog_change",
     "computer_remove",
     "gate",
     "held_for_approval",

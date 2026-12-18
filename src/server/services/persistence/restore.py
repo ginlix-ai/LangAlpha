@@ -21,7 +21,7 @@ from harness.agent.middleware.skills.lock import (
 )
 from harness.core.paths import THREAD_DIR_NAME, WorkspaceLayout
 from harness.core.path_fold import SERVER_HELD_FOLDERS
-from harness.core.sandbox.assets import delivered_skill_names
+from harness.core.sandbox.skill_delivery import delivered_skill_names
 from src.server.database.workspace_file import (
     SYNC_LOCK_WAIT,
     WorkspaceSyncBusy,

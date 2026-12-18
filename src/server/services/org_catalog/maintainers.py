@@ -4,7 +4,7 @@ people commits whole or not at all."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from src.server.database import org_catalog as db
@@ -65,6 +65,19 @@ async def members_by_id(viewer: Viewer, user_ids: Sequence[str]) -> list[dict[st
     return list(people.values())
 
 
+def refuse_change(
+    current: Mapping[str, Any], adding: Iterable[str], remove: Sequence[str]
+) -> None:
+    """Refuse removing someone who does not maintain the item and leaving it
+    with no maintainer. ``current`` is its maintainers by id, ``adding`` the
+    ids being added; the write runs it on the held item's maintainers and
+    the approval dialog's preview (``changes``) on the item as it reads it."""
+    if any(user_id not in current for user_id in remove):
+        raise CatalogRefusal(404, "not_a_maintainer", "That person does not maintain this skill.")
+    if not (current.keys() | set(adding)) - set(remove):
+        raise CatalogRefusal(409, "last_maintainer", "A skill keeps at least one maintainer.")
+
+
 async def change(
     viewer: Viewer,
     item_id: str,
@@ -86,10 +99,7 @@ async def change(
     )
     async with editing(viewer, item_id) as edit:
         current = {m["user_id"]: m for m in await db.list_maintainers(item_id, conn=edit.tx.conn)}
-        if any(user_id not in current for user_id in remove):
-            raise CatalogRefusal(404, "not_a_maintainer", "That person does not maintain this skill.")
-        if not (current.keys() | {p["user_id"] for p in adding}) - set(remove):
-            raise CatalogRefusal(409, "last_maintainer", "A skill keeps at least one maintainer.")
+        refuse_change(current, (p["user_id"] for p in adding), remove)
         for person in adding:
             if await edit.tx.add_maintainer(person["user_id"], viewer.user_id):
                 edit.record(

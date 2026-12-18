@@ -10,6 +10,7 @@ from harness.agent.middleware.skills.registry import (
     build_effective_skill_registry,
     resolve_disabled_skills,
 )
+from harness.core.sandbox import SkillDelivery
 from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
 LAYER = "research-conventions"
@@ -81,7 +82,8 @@ async def test_sandbox_sync_keeps_the_layer(tmp_path):
         sandbox = _make_sandbox()
         sandbox._read_unified_manifest = AsyncMock(return_value=await _setup_manifest(sandbox))
         await sandbox.sync_sandbox_assets(
-            skill_dirs=[str(tmp_path)], disabled_skills=disabled, withheld_skills=withheld
+            skill_dirs=[str(tmp_path)],
+            skills=SkillDelivery(disabled=disabled, withheld=withheld),
         )
         return sandbox._prune_remote_skills.await_args.args[0]
 

@@ -7,8 +7,9 @@ every provider gets the same two calls.
 
 Ownership and modes match what a direct upload produces on each provider: the
 archive carries no owner (``--no-same-owner``), so the files belong to the user
-that runs commands there, and files are 0644 and folders 0755, as an upload
-and ``mkdir -p`` leave them.
+that runs commands there, and folders are 0755, as ``mkdir -p`` leaves them.
+Each file names its mode (0644 as an upload leaves one, 0755 for a skill's
+executable script).
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ from harness.core.sandbox.retry import RetryPolicy
 if TYPE_CHECKING:
     from harness.core.sandbox.sandbox import Sandbox
 
-_FILE_MODE = 0o644
 _DIR_MODE = 0o755
 # Exit code for an archive already gone: a retried command whose first attempt
 # ran and cleaned up. Its outcome is unknown, so the call fails and the caller's
@@ -45,10 +45,12 @@ class TreeUploadError(Exception):
     """
 
 
-def build_tar_gz(
-    files: Sequence[tuple[str | Path | bytes, str]], dirs: Sequence[str] = ()
-) -> bytes:
-    """A gzipped tar of *files* (source, absolute sandbox path) and *dirs*.
+#: ``(source, absolute sandbox path, mode)``.
+TreeFile = tuple[str | Path | bytes, str, int]
+
+
+def build_tar_gz(files: Sequence[TreeFile], dirs: Sequence[str] = ()) -> bytes:
+    """A gzipped tar of *files* (source, absolute sandbox path, mode) and *dirs*.
 
     Member names are the sandbox paths relative to ``/``. Blocking: reads every
     source, so callers run it off the event loop.
@@ -62,11 +64,11 @@ def build_tar_gz(
             info.mode = _DIR_MODE
             info.mtime = now
             tar.addfile(info)
-        for source, dest in files:
+        for source, dest, mode in files:
             data = source if isinstance(source, bytes) else Path(source).read_bytes()
             info = tarfile.TarInfo(_member_name(dest))
             info.size = len(data)
-            info.mode = _FILE_MODE
+            info.mode = mode
             info.mtime = now
             tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
@@ -81,7 +83,7 @@ def _member_name(path: str) -> str:
 
 async def upload_tree(
     sandbox: "Sandbox",
-    files: Sequence[tuple[str | Path | bytes, str]],
+    files: Sequence[TreeFile],
     *,
     dirs: Sequence[str] = (),
 ) -> None:

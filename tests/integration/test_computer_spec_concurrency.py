@@ -274,7 +274,11 @@ async def test_a_runner_that_lost_its_claim_stops_before_teardown(
         return 1
 
     manager._backup_machine_files_to_db = backup_then_lose
-    with patch("src.server.services.computer_manager._spec.Session", return_value=probe):
+    with (
+        patch("src.server.services.computer_manager._spec.Session", return_value=probe),
+        # No skill edit is set aside on this computer.
+        patch("src.server.services.computer_manager._spec.adopt_before_teardown", AsyncMock()),
+    ):
         with pytest.raises(SpecChangeLostError):
             await manager.set_computer_spec(computer_id, "performance")
 

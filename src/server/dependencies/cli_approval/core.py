@@ -48,6 +48,12 @@ PREVIEW_CHARS: Final = 280
 _MAX_ROUNDS: Final = 5
 
 
+#: What the app shows of a request: the mapping, or a coroutine function
+#: reading it, which ``gate`` calls only when it writes the request down, so
+#: a costly read is spent once per request rather than on every check.
+Details = dict[str, Any] | Callable[[], Awaitable[dict[str, Any]]]
+
+
 @dataclass(frozen=True)
 class Ask:
     """What the user is asked to approve. ``intent`` is what an approval is
@@ -57,7 +63,7 @@ class Ask:
     action: str
     intent: dict[str, Any]
     target: dict[str, Any]
-    details: dict[str, Any]
+    details: Details
     #: What the command says it waits for and what the user declined.
     waiting: str = "approve this"
     declined: str = "this"
@@ -73,7 +79,7 @@ def _ask(
     action: str,
     *,
     target: dict[str, Any],
-    details: dict[str, Any],
+    details: Details,
     kind: str | None = None,
     path: dict[str, Any] | None = None,
     query: dict[str, Any] | None = None,
@@ -197,9 +203,10 @@ async def _hold(request: Request, principal: Principal, call: CliCall | None, as
             if named is not None:
                 # What it waited on lapsed, or a copy of the command took it.
                 raise _expired()
+            details = ask.details if isinstance(ask.details, dict) else await ask.details()
             summary = {
                 "target": ask.target,
-                "details": ask.details,
+                "details": details,
                 "requester": await _requester(principal, call),
             }
             continue

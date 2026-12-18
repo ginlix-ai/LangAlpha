@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.services.org_catalog import diff, views
+from src.server.services.org_catalog.diff import File
 from src.server.services.org_catalog.errors import CatalogRefusal
 from tests.unit.server.services.org_catalog._support import item, viewer
 
@@ -93,28 +94,104 @@ async def test_a_versions_files_carry_their_bytes(stored):
     assert by_path["run.py"].bytes == 2
 
 
-def test_changed_paths_sorts_each_kind_and_skips_what_is_the_same():
+@pytest.mark.asyncio
+async def test_a_versions_files_say_which_are_executable(stored):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        for path, mode in (("SKILL.md", 0o644), ("run.sh", 0o755)):
+            info = zipfile.ZipInfo(f"dcf/{path}")
+            info.external_attr = (0o100000 | mode) << 16
+            zf.writestr(info, b"x")
+    stored(maintainer=False, raw=out.getvalue())
+
+    listed = await diff.files(viewer(user_id="member"), "item-1", 1)
+
+    assert {f.path: f.executable for f in listed.files} == {"SKILL.md": False, "run.sh": True}
+
+
+def _compare(old: dict, new: dict, **kw):
+    return diff.compare(
+        {p: File(d) if isinstance(d, bytes) else d for p, d in old.items()},
+        {p: File(d) if isinstance(d, bytes) else d for p, d in new.items()},
+        **{"a": "v1", "b": "v2", **kw},
+    )
+
+
+def test_compare_lists_each_kind_in_path_order_and_skips_what_is_the_same():
     old = {"b.md": b"1", "a.md": b"1", "gone.md": b"x"}
     new = {"b.md": b"2", "a.md": b"1", "new.md": b"y", "c.md": b"z"}
 
-    paths = diff.changed_paths(old, new)
+    changes, _ = _compare(old, new)
 
-    assert (paths.added, paths.changed, paths.removed) == (["c.md", "new.md"], ["b.md"], ["gone.md"])
+    assert [(c["path"], c["change"]) for c in changes] == [
+        ("b.md", "changed"), ("c.md", "added"), ("gone.md", "removed"), ("new.md", "added"),
+    ]
 
 
 def test_compare_diffs_text_and_marks_binary():
-    changes, truncated = diff.compare(
-        {"a.md": b"one\n", "bin": b"\x00"}, {"a.md": b"two\n", "bin": b"\x00\x01"}, a="v1", b="v2"
+    changes, truncated = _compare(
+        {"a.md": b"one\n", "bin": b"\x00"}, {"a.md": b"two\n", "bin": b"\x00\x01"}
     )
 
     by_path = {c["path"]: c for c in changes}
     assert by_path["a.md"]["change"] == "changed" and "+two" in by_path["a.md"]["diff"]
-    assert by_path["bin"]["binary"] is True and by_path["bin"]["diff"] is None
+    assert by_path["bin"]["omitted"] == "binary" and by_path["bin"]["diff"] is None
+    assert "binary" not in by_path["bin"]
     assert truncated is False
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "change", "text", "mode"),
+    [
+        # The same bytes, the bit turned on: a change the text cannot show.
+        (File(b"echo\n", False), File(b"echo\n", True), "changed", "", "+x"),
+        (File(b"echo\n", True), File(b"echo\n", False), "changed", "", "-x"),
+        # A binary file whose bit alone moved has nothing to omit either.
+        (File(b"\0", False), File(b"\0", True), "changed", "", "+x"),
+        (None, File(b"echo\n", True), "added", None, "+x"),
+        (File(b"echo\n", True), None, "removed", None, None),
+        (File(b"a\n", True), File(b"b\n", True), "changed", None, None),
+    ],
+    ids=["on", "off", "binary-on", "added", "removed", "text-only"],
+)
+def test_the_executable_bit_is_part_of_what_changed(before, after, change, text, mode):
+    changes, _ = _compare(
+        {} if before is None else {"run.sh": before}, {} if after is None else {"run.sh": after}
+    )
+
+    (entry,) = changes
+    assert (entry["change"], entry["mode"]) == (change, mode)
+    if text is not None:
+        assert (entry["diff"], entry["omitted"]) == (text, None)
+
+
+def test_the_same_file_with_the_same_bit_is_no_change():
+    assert _compare({"run.sh": File(b"x", True)}, {"run.sh": File(b"x", True)}) == ([], False)
+
+
+@pytest.mark.asyncio
+async def test_a_diff_between_versions_shows_a_script_made_executable(stored, monkeypatch):
+    def archive_of(mode: int) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            info = zipfile.ZipInfo("dcf/run.sh")
+            info.external_attr = (0o100000 | mode) << 16
+            zf.writestr(info, b"echo\n")
+        return out.getvalue()
+
+    stored(maintainer=True)
+    by_version = {1: archive_of(0o644), 3: archive_of(0o755)}
+    monkeypatch.setattr(diff, "version_archive", AsyncMock(side_effect=lambda _, v: by_version[v]))
+
+    out = await diff.diff(viewer(user_id="m-1"), "item-1", 1, 3)
+
+    assert [f.model_dump() for f in out.files] == [
+        {"path": "run.sh", "change": "changed", "diff": "", "omitted": None, "mode": "+x"}
+    ]
+
+
 def test_a_last_line_without_a_newline_is_marked_and_not_glued_to_the_next():
-    changes, _ = diff.compare({"a.md": b"one\ntwo"}, {"a.md": b"one\nthree"}, a="v1", b="v2")
+    changes, _ = _compare({"a.md": b"one\ntwo"}, {"a.md": b"one\nthree"})
 
     assert changes[0]["diff"].splitlines()[3:] == [
         " one", "-two", "\\ No newline at end of file", "+three", "\\ No newline at end of file",
@@ -136,18 +213,32 @@ def spy(monkeypatch):
 def test_a_file_over_the_size_bound_gets_no_diff_and_is_not_diffed(spy):
     big = b"x\n" * (diff.DIFF_FILE_MAX_LINES + 1)
 
-    changes, truncated = diff.compare({"big.md": big}, {"big.md": big + b"y\n"}, a="v1", b="v2")
+    changes, truncated = _compare({"big.md": big}, {"big.md": big + b"y\n"})
 
-    assert changes == [{"path": "big.md", "change": "changed", "diff": None, "binary": False}]
-    assert truncated is True and spy == []
+    assert changes == [
+        {"path": "big.md", "change": "changed", "diff": None, "omitted": "too_large", "mode": None}
+    ]
+    assert truncated is False and spy == []
 
 
-def test_once_the_budget_is_spent_later_files_are_not_diffed(spy, monkeypatch):
-    monkeypatch.setattr(diff, "DIFF_CAP_BYTES", 100)
-    old = {"a.md": b"x\n" * 200, "b.md": b"1\n"}
-    new = {"a.md": b"y\n" * 200, "b.md": b"2\n"}
+def test_a_file_over_the_cap_costs_only_itself(spy):
+    old = {"a.md": b"x\n" * 200, "b.md": b"1\n", "c.bin": b"\0"}
+    new = {"a.md": b"y\n" * 200, "b.md": b"2\n", "c.bin": b"\0\1"}
 
-    changes, truncated = diff.compare(old, new, a="v1", b="v2")
+    changes, truncated = _compare(old, new, cap=100)
 
-    assert [c["diff"] for c in changes] == [None, None] and truncated is True
-    assert len(spy) == 1
+    assert [(c["path"], c["omitted"]) for c in changes] == [
+        ("a.md", "cap"), ("b.md", None), ("c.bin", "binary"),
+    ]
+    assert changes[1]["diff"].endswith("-1\n+2\n") and truncated is True
+    assert len(spy) == 2
+
+
+def test_a_too_large_file_does_not_hide_the_files_after_it():
+    big = b"x\n" * (diff.DIFF_FILE_MAX_LINES + 1)
+    changes, truncated = _compare(
+        {"a.md": big, "b.md": b"1\n"}, {"a.md": big + b"y\n", "b.md": b"2\n"}
+    )
+
+    assert [c["omitted"] for c in changes] == ["too_large", None] and truncated is False
+    assert changes[1]["diff"]

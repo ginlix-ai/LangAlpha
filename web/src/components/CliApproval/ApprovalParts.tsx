@@ -14,12 +14,14 @@ import {
   approvalNotes,
   approvalPreview,
   approvalTitle,
+  catalogDiff,
   formatCountdown,
   requestSentence,
   VARIANT,
   variant,
 } from '@/lib/cliApprovals/copy';
 import { threadPath } from '@/lib/desktopNotifications/notifications';
+import { cn } from '@/lib/utils';
 
 /** What the host hands every request's dialog, however it is answered. */
 export interface ShownApproval {
@@ -67,7 +69,11 @@ export function ApprovalFrame({
     <Dialog open onOpenChange={(open) => { if (!open) onDismiss(); }}>
       <DialogContent
         data-cli-approval={approval.approval_id}
-        className={approval.action === 'workspace_create' ? 'border sm:max-w-lg' : 'border sm:max-w-md'}
+        className={cn(
+          'border',
+          // A diff reads in lines, so it gets the width a skill file's lines need.
+          catalogDiff(approval) ? 'sm:max-w-2xl' : approval.action === 'workspace_create' ? 'sm:max-w-lg' : 'sm:max-w-md',
+        )}
         style={{
           backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
           borderColor: 'var(--color-shell-edge, var(--color-border-elevated))',

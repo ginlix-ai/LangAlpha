@@ -15,6 +15,12 @@ from src.server.services.org_catalog.errors import no_version
 from src.server.services.org_catalog.rights import Viewer
 
 
+async def require_version(item_id: str, version: int, *, conn: Any = None) -> None:
+    """Refuse a version the item does not have (404 ``no_version``)."""
+    if await db.get_version(item_id, version, conn=conn) is None:
+        raise no_version(f"This skill has no version {version}.")
+
+
 async def make_live(
     viewer: Viewer, item_id: str, version: int, *, expected: Mapping[str, Any] | None = None
 ) -> None:
@@ -22,8 +28,7 @@ async def make_live(
     earlier version brought back. Making the live version live does nothing.
     ``expected`` is the item as the caller acted on it (``edit.editing``)."""
     async with editing(viewer, item_id, expected=expected) as edit:
-        if await db.get_version(item_id, version, conn=edit.tx.conn) is None:
-            raise no_version(f"This skill has no version {version}.")
+        await require_version(item_id, version, conn=edit.tx.conn)
         before = edit.item["live_version"]
         if before == version:
             return

@@ -32,6 +32,7 @@ from typing import Any, Literal, NamedTuple
 from pydantic import BaseModel, Field
 
 from harness.config.core import (
+    CONFIG_WORD,
     DATA_TOKEN_AUTH,
     MCPAudience,
     MCPServerConfig,
@@ -565,23 +566,31 @@ def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
 class SkillNeeds:
     """What a shipped skill asks of whoever is given it, from its bundle's
     namespace block, ``"skills": {"<name>": {"needs_own_data": true,
-    "needs_features": ["<feature>", ...], "needs_servers": ["<server>", ...]}}``.
+    "needs_features": ["<feature>", ...], "needs_servers": ["<server>", ...],
+    "needs_roles": ["<role>", ...], "role_source": "<word>"}}``.
     An omitted server list inherits the bundle's servers. An empty one needs none.
 
     ``own_data``: its work is the sender's own data (their profile,
     portfolio, dashboard or vault), so a turn that may not use that data, as
     in a shared workspace, cannot do what it is for. ``features``: a computer
     is given it only while its owner has every one, since it would send the
-    agent to commands that refuse elsewhere. ``readable`` is False for a
-    malformed feature or server list, a bare
-    list in place of the block included: no owner meets it, so it is
-    withheld from everyone rather than given to everyone.
+    agent to commands that refuse elsewhere. ``roles``: a computer is given
+    it only while its owner holds at least one of these roles, as the
+    audience source the word ``role_source`` names says (an admin's how-to,
+    which would only send anyone else to commands that refuse them); an
+    owner the source cannot answer for goes without it. None needs none.
+    ``readable`` is False for a malformed feature, server or role list, or a
+    role list without a source word (or a word without one), a bare list in
+    place of the block included: no owner meets it, so it is withheld from
+    everyone rather than given to everyone.
     """
 
     own_data: bool = False
     features: frozenset[str] = frozenset()
     readable: bool = True
     servers: frozenset[str] | None = None
+    roles: frozenset[str] | None = None
+    role_source: str | None = None
 
 
 def unavailable_skills(
@@ -624,7 +633,10 @@ def _skill_needs(
         for name, meta in declared.items():
             own_data = isinstance(meta, dict) and meta.get("needs_own_data") is True
             gated = not isinstance(meta, dict) or "needs_features" in meta
-            if not (own_data or gated or "needs_servers" in meta):
+            if not (
+                own_data or gated or "needs_servers" in meta
+                or "needs_roles" in meta or "role_source" in meta
+            ):
                 continue
             if not (bundle.path / "skills" / str(name)).is_dir():
                 logger.warning(
@@ -654,10 +666,39 @@ def _skill_needs(
                         bundle.name, name,
                     )
                     readable = False
+            roles, source = _roles_needed(bundle.name, name, meta)
+            if roles == frozenset():
+                readable = False
+                roles = None
             needs[name] = SkillNeeds(
                 servers=servers,
+                roles=roles,
+                role_source=source,
                 own_data=own_data,
                 features=frozenset(keys) if gated and readable else frozenset(),
                 readable=readable,
             )
     return tuple(sorted(needs.items()))
+
+
+def _roles_needed(bundle: str, name: str, meta: Any) -> tuple[frozenset[str] | None, str | None]:
+    """A skill's ``needs_roles`` and the ``role_source`` word that answers
+    them: ``(None, None)`` for none, and no roles at all (an empty set) for a
+    declaration that does not read, which is logged. Roles without a source
+    could only be judged by guessing whose roles they are."""
+    if not isinstance(meta, dict) or ("needs_roles" not in meta and "role_source" not in meta):
+        return None, None
+    names, word = meta.get("needs_roles"), meta.get("role_source")
+    if not (isinstance(names, list) and names and all(isinstance(n, str) and n for n in names)):
+        logger.warning(
+            "bundled plugin %s: skill %r has invalid needs_roles, withholding it", bundle, name
+        )
+        return frozenset(), None
+    if not (isinstance(word, str) and CONFIG_WORD.fullmatch(word)):
+        logger.warning(
+            "bundled plugin %s: skill %r names %r as its role_source, not the word of an "
+            "audience source, withholding it",
+            bundle, name, word,
+        )
+        return frozenset(), None
+    return frozenset(names), word

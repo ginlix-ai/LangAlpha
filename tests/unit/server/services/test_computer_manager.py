@@ -24,6 +24,7 @@ from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.contracts.computer_errors import (
+    ComputerBusyError,
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
@@ -41,6 +42,7 @@ from tests.computer_manager_patch import cm_patch
 
 _LIFECYCLE = "src.server.services.computer_manager._lifecycle"
 _MACHINES = "src.server.services.computer_manager._machines"
+_SPEC = "src.server.services.computer_manager._spec"
 _NAMES = "src.server.database.computer_names"
 _RETIREMENT = "src.server.services.computer_manager._retirement"
 _PROVISIONING = "src.server.services.computer_manager._provisioning"
@@ -5533,6 +5535,14 @@ def _start_claim_held():
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_edits():
+    """No skill edit is set aside on these computers; a replacement's wait
+    for one is pinned below."""
+    with patch(f"{_SPEC}.adopt_before_teardown", AsyncMock()) as adopt:
+        yield adopt
+
+
+@pytest.fixture(autouse=True)
 def _local_lifecycle_capacity(monkeypatch):
     # Lifecycle fakes have no platform or database; admission is tested separately.
     monkeypatch.setattr("src.server.services.platform_client.platform_gating_active", lambda: False)
@@ -5662,11 +5672,72 @@ async def test_stopped_replacement_does_not_delete_after_incomplete_backup():
 
 
 @pytest.mark.asyncio
+async def test_a_running_replacement_waits_for_set_aside_skill_edits(_no_kept_edits):
+    """The backup mirrors project folders only, so an edit set aside in the
+    shared skills tier is adopted first, and one still there keeps the sandbox."""
+    from src.server.services.user_skills.kept_edits import KeptEditsPending
+
+    manager = _make_manager()
+    binding = _make_binding(provider_ref="original", user_id="owner-1")
+    session = SimpleNamespace(sandbox=object())
+    manager._assert_machine_is_replaceable = AsyncMock(return_value=session)
+    manager._refuse_if_turn_active = AsyncMock()
+    manager._backup_machine_files_to_db = AsyncMock()
+    manager._destroy_sandbox = AsyncMock()
+    _no_kept_edits.side_effect = KeptEditsPending("1 left")
+    with (
+        patch(f"{_SPEC}.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
+        patch(f"{_SPEC}.update_computer_status", AsyncMock()) as status,
+    ):
+        with pytest.raises(ComputerBusyError, match="still being saved"):
+            await manager._replace_running_sandbox(
+                binding, "original", tier="standard", claim_id=None,
+                disk_guard=None, user_id="requester", workspace_id=None,
+            )
+    _no_kept_edits.assert_awaited_once_with(session.sandbox, "owner-1")
+    manager._backup_machine_files_to_db.assert_not_awaited()
+    manager._destroy_sandbox.assert_not_awaited()
+    status.assert_awaited_once_with(binding.computer_id, "running", start_claim="claim-1")
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_replacement_waits_for_set_aside_skill_edits(_no_kept_edits):
+    """Its asset sync may set an edit aside; it is adopted before the backup."""
+    from src.server.services.user_skills.kept_edits import KeptEditsPending
+
+    manager = _make_manager()
+    binding = _make_binding(provider_ref="original", user_id="owner-1")
+    session = SimpleNamespace(initialize=AsyncMock(), stop=AsyncMock(), sandbox=object())
+    order: list[str] = []
+    manager._sync_machine_assets = AsyncMock(side_effect=lambda *a, **k: order.append("sync"))
+    manager._backup_machine_files_to_db = AsyncMock()
+    manager._destroy_sandbox = AsyncMock()
+
+    def pending(*a):
+        order.append("adopt")
+        raise KeptEditsPending("1 left")
+
+    _no_kept_edits.side_effect = pending
+    with (
+        patch(f"{_SPEC}.Session", return_value=session),
+        patch(f"{_SPEC}.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
+        patch(f"{_SPEC}.update_computer_status", AsyncMock()),
+    ):
+        with pytest.raises(ComputerBusyError, match="still being saved"):
+            await manager._replace_stopped_sandbox(binding, "original", claim_id="c-1", disk_guard=None, origin_workspace_id=None, user_id="requester")
+    assert order == ["sync", "adopt"]
+    _no_kept_edits.assert_awaited_once_with(session.sandbox, "owner-1")
+    manager._backup_machine_files_to_db.assert_not_awaited()
+    manager._destroy_sandbox.assert_not_awaited()
+    session.stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_a_replacement_for_platform_secrets_backs_up_strictly_with_no_spec_claim():
     """No spec change runs, so there is no claim to prove; the backup still gates teardown."""
     manager = _make_manager()
     binding = _make_binding(provider_ref="original")
-    session = object()
+    session = SimpleNamespace(sandbox=object())
     manager._assert_machine_is_replaceable = AsyncMock(return_value=session)
     manager._refuse_if_turn_active = AsyncMock()
     manager._backup_machine_files_to_db = AsyncMock()

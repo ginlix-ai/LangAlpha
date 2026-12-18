@@ -1,8 +1,8 @@
-import { bind, type Command, listed, parseFor, select, synopsis } from "./commands/command.js";
+import { bind, type Command, parseFor, select, synopsis } from "./commands/command.js";
 import { COMMANDS } from "./commands/index.js";
 import { resolveCredential } from "./credentials.js";
 import { CliError, Exit } from "./errors.js";
-import { commandHelp, commandLines, help } from "./help.js";
+import { commandHelp, unmatchedHelp } from "./help.js";
 import { Api, VERSION } from "./http.js";
 import { printable } from "./output.js";
 import { CLI_NAME } from "./name.js";
@@ -10,19 +10,9 @@ import { preferPostQuantumTls } from "./tls.js";
 
 /** No command matched: help when asked or when a group's commands are wanted. */
 function unmatched(words: readonly string[], asked: boolean): number {
-  if (words.length === 0 || words[0] === "help") {
-    process.stdout.write(help());
-    return words.length || asked ? Exit.ok : Exit.usage;
-  }
-  const group = listed(COMMANDS).filter((c) => c.words[0] === words[0]);
-  asked ||= words.includes("--help") || words.includes("-h");
-  if (group.length && (words.length === 1 || words[1]!.startsWith("-"))) {
-    (asked ? process.stdout : process.stderr).write(`${commandLines(group)}\n`);
-    return asked ? Exit.ok : Exit.usage;
-  }
-  const named = words.slice(0, group.length ? 2 : 1).join(" ");
-  process.stderr.write(`Unknown command: ${printable(named)}\n\n${group.length ? `${commandLines(group)}\n` : help()}`);
-  return Exit.usage;
+  const { stream, text, code } = unmatchedHelp(words, asked);
+  process[stream].write(text);
+  return code;
 }
 
 export async function main(argv: string[]): Promise<number> {

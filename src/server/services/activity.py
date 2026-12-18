@@ -12,6 +12,9 @@ a write that fails or overruns is logged at error level, at most
 :data:`_MAX_PENDING` writes wait on each process, and a process that dies with
 writes pending loses them (shutdown waits :data:`SHUTDOWN_DRAIN_S` for them).
 
+A row recorded while serving a computer's request for the same user carries
+where it came from in ``detail`` (:func:`request_origin`).
+
 ``detail`` is checked here so no call site can put a credential in the log:
 it is a flat mapping of at most :data:`_MAX_KEYS` entries whose keys never
 name a secret (:data:`_SECRET_KEY`), and whose values are JSON scalars, strings
@@ -234,6 +237,22 @@ def bind_request(scope: Scope) -> None:
     _REQUEST.set(scope)
 
 
+def request_origin(user_id: str) -> dict[str, str]:
+    """Where the request being served came from, when a computer's command
+    made it for ``user_id``: the computer, the thread the command reported
+    running in, and the approval it took (``cli_calls.origin``). Empty for
+    any other request, or another user's. Every row it records carries it
+    in ``detail``."""
+    scope = _REQUEST.get()
+    if scope is None:
+        return {}
+    # Here, not at the top: what reads a computer's call imports the services
+    # that import this module.
+    from src.server.services import cli_calls
+
+    return cli_calls.origin(scope, user_id)
+
+
 def _from_request(user_id: str) -> dict[str, Any]:
     scope = _REQUEST.get()
     if scope is None:
@@ -368,7 +387,9 @@ def record(
             raise TypeError(f"not an activity action: {action!r}")
         if not membership.teams_door_open():
             return
-        kept, refused = clean_detail(detail)
+        # The act's own entry wins a key both name: a computer it acted on
+        # is its subject.
+        kept, refused = clean_detail({**request_origin(user_id), **(detail or {})})
         if refused:
             logger.error(
                 "[activity] left out of %s detail, not a name, id or flag: %s",

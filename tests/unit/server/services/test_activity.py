@@ -239,6 +239,59 @@ async def test_the_caller_and_trace_come_from_the_request(insert):
     assert (second.get("auth"), second["trace_id"]) == (None, "trace-1")
 
 
+COMPUTER = "c0ffee00-0000-4000-8000-000000000001"
+THREAD = "b2200000-0000-4000-8000-000000000001"
+
+
+def _computers_request(user_id: str, *, approved: str | None = None) -> dict:
+    from src.server.dependencies.principal import _CLI_CALL, CliCall, Principal
+    from src.server.services import cli_calls
+
+    principal = Principal(user_id, "computer", computer_id=COMPUTER)
+    state: dict = {_CLI_CALL: CliCall(principal, "call-0123456789", THREAD)}
+    if approved:
+        state[cli_calls._APPROVED] = approved
+    return {"state": state}
+
+
+@pytest.mark.asyncio
+async def test_every_row_of_a_computers_request_says_where_it_came_from(insert):
+    activity.bind_request(_computers_request("u1", approved="ap-1"))
+    with _account(ACME):
+        activity.record("u1", Action.SECRET_CREATED, detail={"name": "S"})
+        # Another user's row says nothing of this user's computer.
+        activity.record("u2", Action.SECRET_CREATED, detail={"name": "S"})
+        await activity.drain()
+    first, second = (c.kwargs["detail"] for c in insert.await_args_list)
+    assert first == {
+        "computer_id": COMPUTER, "from_thread": THREAD, "approval_id": "ap-1", "name": "S",
+    }
+    assert second == {"name": "S"}
+
+
+@pytest.mark.asyncio
+async def test_a_rows_own_detail_wins_a_key_the_origin_also_names(insert):
+    other = "c0ffee00-0000-4000-8000-000000000002"
+    activity.bind_request(_computers_request("u1"))
+    with _account(ACME):
+        activity.record("u1", Action.COMPUTER_REMOVED, detail={"computer_id": other})
+        await activity.drain()
+    assert insert.await_args.kwargs["detail"] == {"computer_id": other, "from_thread": THREAD}
+
+
+@pytest.mark.asyncio
+async def test_a_sessions_row_carries_no_origin(insert):
+    request = MagicMock()
+    request.scope = {"state": {}}
+    note_caller(request, "u1", "session", None)
+    activity.bind_request(request.scope)
+    with _account(ACME):
+        activity.record("u1", Action.SECRET_CREATED, detail={"name": "S"})
+        await activity.drain()
+    assert insert.await_args.kwargs["detail"] == {"name": "S"}
+    assert activity.request_origin("u1") == {}
+
+
 @pytest.mark.asyncio
 async def test_a_refusal_is_recorded_once_however_many_surfaces_see_it(insert):
     refusal = policy_denied(PUBLIC_LINKS, "no", "organization", status_code=403)

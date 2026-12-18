@@ -5,6 +5,7 @@ request it now covers."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from src.server.models.org_catalog import Audience
@@ -51,6 +52,31 @@ def as_expected(org: bool, ids: Iterable[str]) -> dict[str, Any]:
     return {"audience_org": org, "audience_team_ids": list(ids)}
 
 
+@dataclass(frozen=True)
+class Move:
+    """An audience change the viewer may make: from ``before`` (``(org,
+    team ids)``) to ``org`` and ``ids``, each team named by ``names``."""
+
+    before: tuple[bool, list[str]]
+    org: bool
+    ids: list[str]
+    names: dict[str, str]
+
+
+def move(viewer: Viewer, item: Mapping[str, Any], org: bool, ids: Iterable[str]) -> Move:
+    """The audience change the viewer asks of ``item``, refused as their
+    rights refuse it (``rights.require_audience_change``). The write runs it
+    on the held item and the approval dialog's preview (``changes``) on the
+    item as it reads it."""
+    wanted = team_ids(ids)
+    before = (bool(item["audience_org"]), list(item["audience_team_ids"]))
+    rights.require_audience_change(
+        viewer, (before[0], frozenset(before[1])), (org, frozenset(wanted))
+    )
+    # The name each team had when it was added, or the deployer's now.
+    return Move(before, org, wanted, {**item["audience_team_names"], **viewer.team_names})
+
+
 async def set_audience(
     viewer: Viewer,
     item_id: str,
@@ -61,15 +87,8 @@ async def set_audience(
 ) -> None:
     """``expected`` (:func:`as_expected`) is the audience the caller changed
     from: refused ``audience_changed`` once another change moved it."""
-    wanted = team_ids(ids)
     async with editing(
         viewer, item_id, need="see", expected=expected, changed="audience_changed"
     ) as edit:
-        item = edit.item
-        rights.require_audience_change(
-            viewer,
-            (bool(item["audience_org"]), frozenset(item["audience_team_ids"])),
-            (org, frozenset(wanted)),
-        )
-        # The name each team had when it was added, or the deployer's now.
-        await change(edit, org, wanted, {**item["audience_team_names"], **viewer.team_names})
+        planned = move(viewer, edit.item, org, ids)
+        await change(edit, planned.org, planned.ids, planned.names)

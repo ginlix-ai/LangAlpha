@@ -41,7 +41,6 @@ from harness.agent.middleware.skills.lock import MANAGED_SOURCE_TYPE
 from harness.core.paths import WorkspaceLayout
 from harness.core.project_context import ProjectContext, current_project
 from harness.core.sandbox import skill_sync
-from harness.core.sandbox.skill_sync import SkillSyncError
 
 from src.server.ports.workspace_layout import (
     WorkspaceLayoutUnavailable,
@@ -78,7 +77,7 @@ from src.server.services.user_skills.validate import (
     SkillNamesUnavailable,
     SkillValidationError,
     ValidatedSkill,
-    archive_file_pairs,
+    archive_entries,
     reserved_for_a_command_only,
     reserved_skill_names,
     validate_skill_archive,
@@ -129,6 +128,9 @@ class ReconcileStats:
     #: The pass ran before this folder's restore finished, so it held back
     #: whatever reads the tree; a pass after the restore still has work.
     restore_incomplete: bool = False
+    #: Edits a delivery set aside in the computer's shared tier, waiting for
+    #: ``kept_edits.adopt_kept_edits``.
+    kept_edits: int = 0
 
     @property
     def changed(self) -> bool:
@@ -315,7 +317,11 @@ async def _run_pass(
 ) -> ReconcileStats:
     base = layout.skills
     scope_id = acting_for(user_id, workspace_id)
-    report = await skill_sync.report(sandbox, base=base)
+    # The scan counts the edits set aside in the shared tier on the way, so
+    # the caller learns of them at no extra round trip.
+    report, kept_edits = await skill_sync.scan(
+        sandbox, base=base, shared=skill_sync.skills_base(sandbox)
+    )
     catalog, ws_list, user_list = await asyncio.gather(
         catalog_delivery(user_id),
         list_user_skills(user_id, workspace_id=scope_id),
@@ -340,6 +346,7 @@ async def _run_pass(
         withdrawn=catalog.names,
     )
     ctx.stats.restore_incomplete = ctx.restore_incomplete
+    ctx.stats.kept_edits = kept_edits
     if watch is not None:
         watch.rep = report.get(watch.name)
         watch.row = ws_rows.get(watch.name)
@@ -1002,11 +1009,11 @@ async def _push_down(
     except Exception as e:
         raise _SyncFailure("fetch", str(e), suppress=False) from e
     try:
-        pairs = await asyncio.to_thread(archive_file_pairs, raw)
+        files = await asyncio.to_thread(archive_entries, raw)
     except SkillValidationError as e:
         raise _SyncFailure("unpack", str(e), suppress=True) from e
-    staged = await skill_sync.stage_skill_files(ctx.sandbox, pairs, base=ctx.base)
-    entry = _entry_from_row(row, pairs)
+    staged = await skill_sync.stage_skill_files(ctx.sandbox, files, base=ctx.base)
+    entry = _entry_from_row(row, files)
     entry["sync"] = {
         "linkedSkillId": row["user_skill_id"],
         "syncedDbHash": row["content_hash"],
@@ -1122,14 +1129,17 @@ async def _create_linked_row(
 # --- Helpers ---
 
 
-async def download_folder(sandbox: Sandbox, folder: str) -> bytes:
+async def download_folder(
+    sandbox: Sandbox, folder: str, *, skip_links: bool = False
+) -> bytes:
     """The skill folder at the absolute path ``folder`` on the computer,
     zipped as a person's upload carries it, under the caps a pull-up has.
     Raises ``SkillSyncError``: ``code`` names a defect of the folder's own
     (``missing``, ``unsyncable`` for a link or any file that is not a plain
     one, ``unreadable`` for a folder or file in it the computer's user cannot
     read, ``too_many_files``, ``tree_too_large``, ``file_too_large``); None
-    for the computer failing to answer."""
+    for the computer failing to answer. ``skip_links`` leaves out a link or
+    special file inside the folder rather than refusing it."""
     base, name = posixpath.split(folder.rstrip("/"))
     raw, _ = await skill_sync.download_tree(
         sandbox,
@@ -1139,6 +1149,7 @@ async def download_folder(sandbox: Sandbox, folder: str) -> bytes:
         max_total_bytes=MAX_SKILL_UNCOMPRESSED_BYTES,
         base=base,
         upload=True,
+        skip_links=skip_links,
     )
     return raw
 
@@ -1155,7 +1166,7 @@ async def _download_validated(
             max_total_bytes=MAX_SKILL_UNCOMPRESSED_BYTES,
             base=ctx.base,
         )
-    except SkillSyncError as e:
+    except skill_sync.SkillSyncError as e:
         deterministic = e.code in _DETERMINISTIC_DOWNLOAD
         raise _SyncFailure("download", str(e), suppress=deterministic) from e
     try:
@@ -1276,9 +1287,9 @@ def _entry_from_validated(name: str, validated: ValidatedSkill) -> dict[str, Any
 
 
 def _entry_from_row(
-    row: dict[str, Any], pairs: list[tuple[str, bytes]]
+    row: dict[str, Any], files: list[tuple[str, bytes, bool]]
 ) -> dict[str, Any]:
-    skill_md = next((c for rel, c in pairs if rel == "SKILL.md"), b"")
+    skill_md = next((c for rel, c, _ in files if rel == "SKILL.md"), b"")
     return _entry_base(
         row["name"],
         description=row.get("description") or "",

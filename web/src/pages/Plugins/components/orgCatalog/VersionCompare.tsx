@@ -1,32 +1,12 @@
 import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FileDiff } from '@/components/FileDiff/FileDiff';
 import { ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { Select } from '@/components/ui/select';
 import { formatApiErrorDetail } from '@/api/errors';
 import { useOrgCatalogDiff } from '@/hooks/useOrgCatalog';
-import { cn } from '@/lib/utils';
 import type { CatalogFileChange, CatalogItemDetail } from '@/types/orgCatalog';
 import type { ComparePair } from './catalogText';
-
-function Diff({ text }: { text: string }) {
-  return (
-    <pre className="org-diff">
-      {text.split('\n').map((line, i) => (
-        <span
-          key={i}
-          className={cn(
-            'org-diff-line',
-            line.startsWith('+') && !line.startsWith('+++') && 'is-add',
-            line.startsWith('-') && !line.startsWith('---') && 'is-del',
-            line.startsWith('@@') && 'is-hunk',
-          )}
-        >
-          {line || ' '}
-        </span>
-      ))}
-    </pre>
-  );
-}
 
 // Bare literals, so the locale parity test sees every label.
 const CHANGE_KEYS: Record<CatalogFileChange['change'], string> = {
@@ -34,25 +14,6 @@ const CHANGE_KEYS: Record<CatalogFileChange['change'], string> = {
   removed: 'plugins:orgCatalog.compare.removed',
   changed: 'plugins:orgCatalog.compare.changed',
 };
-
-function FileChange({ file }: { file: CatalogFileChange }) {
-  const { t } = useTranslation();
-  return (
-    <details className="org-diff-file" open={file.change === 'changed' && !!file.diff}>
-      <summary>
-        <span className={cn('org-change', `is-${file.change}`)}>{t(CHANGE_KEYS[file.change])}</span>
-        <code>{file.path}</code>
-      </summary>
-      {file.diff ? (
-        <Diff text={file.diff} />
-      ) : (
-        <p className="pp-note">
-          {file.binary ? t('plugins:orgCatalog.compare.binary') : t('plugins:orgCatalog.compare.tooLarge')}
-        </p>
-      )}
-    </details>
-  );
-}
 
 /** Two versions side by side: what was added, removed or changed between them, file by file. */
 export function VersionCompare({
@@ -74,6 +35,16 @@ export function VersionCompare({
     ref.current?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
   }, []);
   const diff = useOrgCatalogDiff(item.item_id, pair.from === pair.to ? null : pair);
+  const notes = {
+    empty: t('plugins:orgCatalog.compare.empty'),
+    unchanged: t('plugins:orgCatalog.compare.unchanged'),
+    binary: t('plugins:orgCatalog.compare.binary'),
+    tooLarge: t('plugins:orgCatalog.compare.tooLarge'),
+    cap: t('plugins:orgCatalog.compare.cap'),
+    other: t('plugins:orgCatalog.compare.other'),
+    executable: t('plugins:orgCatalog.compare.executable'),
+    notExecutable: t('plugins:orgCatalog.compare.notExecutable'),
+  };
   const options = item.versions.map((v) => (
     <option key={v.version} value={v.version}>
       {v.live
@@ -89,7 +60,16 @@ export function VersionCompare({
   else if (diff.isLoading) body = <ListSkeleton rows={2} />;
   else if (diff.isError) body = <p className="pp-note">{formatApiErrorDetail(diff.error, t)}</p>;
   else if (diff.data && diff.data.length === 0) body = <p className="pp-note">{t('plugins:orgCatalog.compare.none')}</p>;
-  else body = diff.data?.map((file) => <FileChange key={file.path} file={file} />);
+  else
+    body = diff.data?.map((file) => (
+      <FileDiff
+        key={file.path}
+        file={file}
+        label={t(CHANGE_KEYS[file.change])}
+        notes={notes}
+        defaultOpen={file.change === 'changed' && !!file.diff}
+      />
+    ));
 
   return (
     <div ref={ref} className="org-compare">

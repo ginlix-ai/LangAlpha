@@ -61,6 +61,8 @@ jobs:
               # The web app's copy of the command table, which cli's suite
               # regenerates and diffs.
               - web/src/pages/ChatAgent/utils/laGrammar.generated.ts
+              # Which files a skill upload keeps, shared with the server's suite.
+              - tests/fixtures/skill_upload_paths.json
             market_protocol:
               - *workflow
               - libs/market-protocol/**

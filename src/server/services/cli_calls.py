@@ -82,6 +82,22 @@ def note_approved(scope: Scope, approval_id: str) -> None:
     scope.setdefault("state", {})[_APPROVED] = approval_id
 
 
+def origin(scope: Scope | None, user_id: str) -> dict[str, str]:
+    """For a request a computer's command made for ``user_id``, where it
+    came from: the computer, the thread the command reported running in (a
+    label), and the approval it took, when the user was asked. Empty for any
+    other request, and for one made for another user."""
+    call = computer_call(scope) if scope is not None else None
+    if call is None or call.principal.computer_id is None or call.principal.user_id != user_id:
+        return {}
+    found = {"computer_id": call.principal.computer_id}
+    if call.thread_id:
+        found["from_thread"] = call.thread_id
+    if approval_id := (scope.get("state") or {}).get(_APPROVED):
+        found["approval_id"] = str(approval_id)
+    return found
+
+
 def _approved_header(scope: Scope, message: Message) -> None:
     approval_id = (scope.get("state") or {}).get(_APPROVED)
     if approval_id and int(message["status"]) < 400:

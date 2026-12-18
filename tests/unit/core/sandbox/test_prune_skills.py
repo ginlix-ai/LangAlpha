@@ -1,4 +1,4 @@
-"""Tests for the two paths in Sandbox that can rm -rf a skill dir.
+"""Tests for the two paths in Sandbox that can delete a skill dir.
 
 _prune_remote_skills never removes user-installed skills, removes stale
 platform ones, and preserves everything when the lock is unavailable or has no
@@ -82,6 +82,18 @@ def mock_provider(mock_runtime):
 SANDBOX_BASE = "/home/workspace/.agents/skills"
 
 
+def _pruned(runtime) -> list[str]:
+    """The names the one prune script call was asked to delete; the script
+    itself runs for real in test_skill_two_tiers.py."""
+    from harness.core.sandbox import skill_sync
+
+    call = runtime.exec.call_args
+    assert call[0][0] == skill_sync._COMMAND
+    args = json.loads(call.kwargs["env"][skill_sync._ARGS_ENV])
+    assert args["mode"] == "prune"
+    return args["names"]
+
+
 class TestPruneRemoteSkills:
     """Unit tests for Sandbox._prune_remote_skills()."""
 
@@ -151,11 +163,9 @@ class TestPruneRemoteSkills:
             local_skill_names=set(), existing_lock=lock
         )
 
-        # rm -rf SHOULD have been called for the stale platform skill
+        # The prune script SHOULD have been run for the stale platform skill
         mock_runtime.exec.assert_called_once()
-        call_args = mock_runtime.exec.call_args[0][0]
-        assert "rm -rf" in call_args
-        assert "old-platform-skill" in call_args
+        assert _pruned(mock_runtime) == ["old-platform-skill"]
 
     @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
@@ -257,9 +267,7 @@ class TestPruneRemoteSkills:
 
         # Only "stale-skill" should be pruned
         assert mock_runtime.exec.call_count == 1
-        call_args = mock_runtime.exec.call_args[0][0]
-        assert "rm -rf" in call_args
-        assert "stale-skill" in call_args
+        assert _pruned(mock_runtime) == ["stale-skill"]
 
 
 def _local_skill_tree(tmpdir: str, name: str) -> str:
@@ -440,3 +448,59 @@ class TestUploadOwnershipGuard:
 
         assert collisions == {"some-skill"}
         assert self._writes(mock_runtime) == []
+
+
+class TestPruneOutcome:
+    """What the host reads back from a prune, and what it sends with one."""
+
+    @pytest.mark.asyncio
+    @patch("harness.core.sandbox.sandbox.create_provider")
+    async def test_a_held_name_comes_back_for_the_version_stamp(
+        self, mock_create_provider, mock_provider, mock_runtime
+    ):
+        from harness.core.sandbox.sandbox import Sandbox
+
+        mock_create_provider.return_value = mock_provider
+        sandbox = Sandbox(config=_make_config())
+        sandbox.runtime = mock_runtime
+        mock_runtime.list_files = AsyncMock(
+            return_value=[_dir_entry("stale", f"{SANDBOX_BASE}/stale")]
+        )
+        mock_runtime.exec = AsyncMock(
+            return_value=ExecResult(
+                json.dumps({"status": "ok", "removed": [], "held": ["stale"], "kept": 0}), "", 0
+            )
+        )
+        baselines = {"stale": {"files": {"SKILL.md": "ab"}, "executable": []}}
+
+        held = await sandbox._prune_remote_skills(
+            set(), existing_lock={"stale": {"owner": "platform"}}, baselines=baselines
+        )
+
+        assert held == ["stale"]
+        args = json.loads(mock_runtime.exec.call_args.kwargs["env"][_args_env()])
+        assert args["delivered"] == baselines
+
+    def test_baselines_cover_only_entries_without_a_record(self):
+        from harness.core.sandbox.skill_delivery import _manifest_baselines
+
+        manifest = {
+            "modules": {
+                "skills": {
+                    "files": {"a/SKILL.md": "1", "a/run.sh": "2", "b/SKILL.md": "3"},
+                    "executable": ["a/run.sh"],
+                }
+            }
+        }
+        lock = {"a": {"owner": "platform"}, "b": {"deliveredTreeHash": "t"}}
+        assert _manifest_baselines(manifest, lock) == {
+            "a": {"files": {"SKILL.md": "1", "run.sh": "2"}, "executable": ["run.sh"]}
+        }
+        assert _manifest_baselines(None, lock) == {}
+        assert _manifest_baselines({"modules": {"skills": {"files": "junk"}}}, lock) == {}
+
+
+def _args_env() -> str:
+    from harness.core.sandbox import skill_sync
+
+    return skill_sync._ARGS_ENV

@@ -8802,6 +8802,13 @@ class TestSetWorkspaceSpec:
     """
 
     @pytest.fixture(autouse=True)
+    def no_kept_edits(self):
+        """No skill edit is set aside on these computers; a replacement's
+        wait for one is pinned in test_computer_manager."""
+        with patch(f"{_SPEC}.adopt_before_teardown", AsyncMock()):
+            yield
+
+    @pytest.fixture(autouse=True)
     def stopped_probe(self):
         probe = MagicMock()
         probe.initialize = AsyncMock()

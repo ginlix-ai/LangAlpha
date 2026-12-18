@@ -5,48 +5,25 @@ the host decides what an archive contains by what ``_ignored`` keeps. Any
 disagreement makes a clean skill look permanently edited, so the reconciler
 would pull the same tree up forever.
 
-The sandbox half lives inside a script string that never reaches an import, so
-this test lifts the function out of that source and runs both halves over one
-real directory tree.
+The sandbox half is the computer's script module, which imports nothing
+outside the standard library, so both halves run here over one real tree.
 """
 
 from __future__ import annotations
 
-import ast
-import hashlib
 import os
-import stat
 from pathlib import Path
 
-from harness.core.sandbox.skill_sync import _SCRIPT
+from harness.core.sandbox import _skill_sync_script as script
 from src.server.services.user_skills.validate import _ignored
 
 
 def _sandbox_projected_files():
-    """Compile ``projected_files`` out of the embedded sandbox script."""
-    module = ast.parse(_SCRIPT)
-    fn = next(
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name == "projected_files"
-    )
-    ns: dict = {"os": os, "stat": stat}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "<skill_sync>", "exec"), ns)
-    return ns["projected_files"]
+    return script.projected_files
 
 
 def _sandbox_tree_state():
-    """Compile ``tree_state`` and the two helpers it calls out of the script."""
-    module = ast.parse(_SCRIPT)
-    wanted = {"projected_files", "hash_file", "tree_state"}
-    fns = [
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
-    ]
-    ns: dict = {"os": os, "stat": stat, "hashlib": hashlib}
-    exec(compile(ast.Module(body=fns, type_ignores=[]), "<skill_sync>", "exec"), ns)
-    return ns["tree_state"]
+    return script.tree_state
 
 
 def _build_tree(root: Path) -> None:

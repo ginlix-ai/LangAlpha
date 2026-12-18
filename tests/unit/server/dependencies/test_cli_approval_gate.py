@@ -245,6 +245,28 @@ async def test_a_first_send_writes_a_request_and_is_refused_as_pending_with_its_
 
 
 @pytest.mark.asyncio
+async def test_details_read_lazily_are_read_only_to_write_the_request_down(scripted, requester):
+    reads = []
+
+    async def details():
+        reads.append(1)
+        return {"shown": True}
+
+    lazy = core._ask("thread_delete", path={"thread_id": THREAD}, target={}, details=details)
+
+    # Taken at once: nothing is written, so nothing is read.
+    scripted.answers = [store.Found(store.TAKEN, APPROVAL)]
+    await _gate(ask=lazy)
+    assert reads == []
+
+    scripted.answers = [store.Found(store.ABSENT), store.Found(store.CREATED, APPROVAL)]
+    scripted.waits = [_approval()]
+    await _refused(ask=lazy)
+    assert reads == [1]
+    assert scripted.asked[-1]["summary"]["details"] == {"shown": True}
+
+
+@pytest.mark.asyncio
 async def test_the_same_request_from_another_thread_is_another_request(scripted, requester):
     # The dialog names the thread that asked; another thread's identical
     # request must not take that approval.

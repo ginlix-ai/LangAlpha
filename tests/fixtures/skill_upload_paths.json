@@ -1,0 +1,26 @@
+{
+  "about": "Files in a skill folder a person uploads, and whether the upload keeps each. Read by every reader of an upload: cli/src/zip.ts (cli/test/zip.test.ts) and the server's validate and skill_sync rules. Each path is a file; the folders on its way are folders.",
+  "paths": [
+    { "path": "SKILL.md", "kept": true },
+    { "path": "scripts/run.py", "kept": true },
+    { "path": "references/notes.md", "kept": true },
+    { "path": "LICENSE.md", "kept": true },
+    { "path": "scripts/LICENSE.txt/notes.md", "kept": true },
+    { "path": "docs/node_modules.md", "kept": true },
+    { "path": "docs/pycache.md", "kept": true },
+    { "path": "LICENSE.txt", "kept": false },
+    { "path": "references/LICENSE.txt", "kept": false },
+    { "path": ".env", "kept": false },
+    { "path": ".env.example", "kept": false },
+    { "path": ".git/config", "kept": false },
+    { "path": "scripts/.cache/x", "kept": false },
+    { "path": ".DS_Store", "kept": false },
+    { "path": "references/.DS_Store", "kept": false },
+    { "path": "._SKILL.md", "kept": false },
+    { "path": "node_modules/pkg/index.js", "kept": false },
+    { "path": "scripts/node_modules/pkg/index.js", "kept": false },
+    { "path": "scripts/__pycache__/run.cpython-313.pyc", "kept": false },
+    { "path": "__MACOSX/._SKILL.md", "kept": false },
+    { "path": "references/__MACOSX/x", "kept": false }
+  ]
+}

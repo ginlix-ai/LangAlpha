@@ -101,7 +101,8 @@ export function synopsis(c: Command): string {
       return optional ? `[${shown}]` : `<${shown}>`;
     })];
   for (const [name, flag] of Object.entries(c.flags ?? {})) {
-    parts.push(flag.required ? flagName(name, flag) : `[${flagName(name, flag)}]`);
+    const shown = flagName(name, flag) + (flag.repeat ? "..." : "");
+    parts.push(flag.required ? shown : `[${shown}]`);
   }
   return parts.join(" ");
 }

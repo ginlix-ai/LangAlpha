@@ -602,6 +602,12 @@ def __getattr__(name: str) -> Any:
         from harness.core.sandbox.livefs_mount import CallContext
 
         return CallContext
+    # So is ``SkillDefinition``, what a ``PlacedSkill`` places; its registry
+    # imports this module, so it is read where it is asked for.
+    if name == "SkillDefinition":
+        from harness.agent.middleware.skills.registry import SkillDefinition
+
+        return SkillDefinition
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

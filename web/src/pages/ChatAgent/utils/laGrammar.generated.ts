@@ -16,6 +16,8 @@ export interface FlagSpec {
   /** The value's placeholder in help: ``--name N``. */
   value?: string;
   required?: boolean;
+  /** A string flag that may be given more than once: its values, in order (``FlagValue``). */
+  repeat?: boolean;
 }
 
 export type FlagSpecs = Readonly<Record<string, FlagSpec>>;
@@ -37,9 +39,14 @@ export function operandSpec(spec: string): { name: string; rest: boolean; option
   return { name: rest ? bare.slice(0, -3) : bare, rest, optional };
 }
 
+/** A parsed flag's value. A repeatable flag's is the list of its values: what it carries
+ *  is free text (a team's name) that may hold a comma, so one comma-separated value
+ *  could not say where one ends. */
+export type FlagValue = string | number | true | string[];
+
 export interface Parsed {
   operands: string[];
-  values: Map<string, string | number | true>;
+  values: Map<string, FlagValue>;
 }
 
 /** Words that do not read under the grammar. The CLI reports it as a usage error. */
@@ -49,7 +56,7 @@ export class GrammarError extends Error {}
  *  taken as a value-less flag that swallows the next word. */
 export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
   const operands: string[] = [];
-  const values = new Map<string, string | number | true>();
+  const values = new Map<string, FlagValue>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--") {
@@ -85,6 +92,9 @@ export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
       const n = Number(value);
       if (value.trim() === "" || !Number.isInteger(n)) throw new GrammarError(`--${name} must be a whole number`);
       values.set(name, n);
+    } else if (flag.repeat) {
+      const given = values.get(name);
+      values.set(name, [...(Array.isArray(given) ? given : []), value]);
     } else {
       values.set(name, value);
     }
@@ -235,7 +245,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["knowledge","unpublish"],"operands":["space","entry"],"flags":{}},
   {"words":["catalog","list"],"operands":[],"flags":{}},
   {"words":["catalog","show"],"operands":["name"],"flags":{}},
-  {"words":["catalog","get"],"operands":["name","version?"],"flags":{"to":{"type":"string"}}},
+  {"words":["catalog","get"],"operands":["name","version?"],"flags":{"to":{"type":"string"},"as":{"type":"string"}}},
   {"words":["catalog","diff"],"operands":["name","from","to?"],"flags":{}},
   {"words":["skills","save"],"operands":["name"],"flags":{"workspace":{"type":"string","short":"w"}}},
   {"words":["vault","list"],"operands":[],"flags":{}},
@@ -248,4 +258,14 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["layouts","get"],"operands":["id"],"flags":{}},
   {"words":["layouts","publish"],"operands":["file"],"flags":{"replace-preview":{"type":"string"},"seen":{"type":"string"},"update":{"type":"string"},"revision":{"type":"string"},"symbol":{"type":"string"}}},
   {"words":["models","list"],"operands":[],"flags":{}},
+  {"words":["admin","catalog","publish"],"operands":["folder"],"flags":{"note":{"type":"string","required":true},"draft":{"type":"bool"}}},
+  {"words":["admin","catalog","live"],"operands":["name","version"],"flags":{}},
+  {"words":["admin","catalog","unpublish"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","discard"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","maintainers","add"],"operands":["name","email"],"flags":{}},
+  {"words":["admin","catalog","maintainers","remove"],"operands":["name","email"],"flags":{}},
+  {"words":["admin","catalog","ask"],"operands":["name"],"flags":{"note":{"type":"string","required":true},"org":{"type":"bool"},"team":{"type":"string","repeat":true}}},
+  {"words":["admin","catalog","audience"],"operands":["name"],"flags":{"org":{"type":"bool"},"team":{"type":"string","repeat":true},"none":{"type":"bool"}}},
+  {"words":["admin","catalog","requests"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","dismiss"],"operands":["request-id"],"flags":{}},
 ];

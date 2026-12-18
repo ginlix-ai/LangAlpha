@@ -1,6 +1,7 @@
 """The sandbox package: the Sandbox class and the names re-exported beside it."""
 
 from harness.core.sandbox._shared import (
+    SkillDelivery,
     SyncResult,
     _hash_dict,
     _resolve_local_path,
@@ -15,6 +16,7 @@ _DaytonaRetryPolicy = RetryPolicy
 
 __all__ = [
     "Sandbox",
+    "SkillDelivery",
     "SyncResult",
     "SandboxGoneError",
     "SandboxTransientError",
