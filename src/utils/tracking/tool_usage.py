@@ -1,13 +1,11 @@
 
 import functools
 import logging
-from typing import Any, Callable, TypeVar, Optional
-from contextvars import ContextVar
 from collections import defaultdict
+from contextvars import ContextVar
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 
 # ========== Tool Usage Tracking ==========
@@ -142,65 +140,3 @@ def log_io(func: Callable) -> Callable:
         return result
 
     return wrapper
-
-
-def create_logged_tool(
-    tool_instance: T,
-    name: Optional[str] = None,
-    tracking_name: Optional[str] = None,
-    run_metadata: Optional[dict[str, Any]] = None,
-) -> T:
-    """
-    Wrap a StructuredTool instance with usage tracking.
-
-    Args:
-        tool_instance: A StructuredTool instance (from @tool decorator)
-        name: Optional name override for the tool (LLM-facing)
-        tracking_name: Optional separate name for usage tracking (e.g., "SerperSearchTool").
-            Defaults to ``name`` when not provided. Use this to map provider-specific
-            billing keys while keeping a generic LLM-facing tool name.
-        run_metadata: Fields stamped onto every LangSmith run for this tool. For
-            build-time choices (which search engine, which depth) that the trace
-            would otherwise have no record of.
-
-    Returns:
-        A new tool instance with usage tracking
-    """
-    from langchain_core.tools import StructuredTool
-
-    if not isinstance(tool_instance, StructuredTool):
-        raise TypeError(f"Expected StructuredTool instance, got {type(tool_instance)}")
-
-    original_coroutine = tool_instance.coroutine
-    original_func = tool_instance.func
-    tool_name = name or tool_instance.name
-    usage_name = tracking_name or tool_name
-
-    def _stamp() -> None:
-        if run_metadata:
-            from src.observability import stamp_run
-
-            stamp_run(**run_metadata)
-
-    async def tracked_coroutine(*args: Any, **kwargs: Any) -> Any:
-        tracker = get_tool_tracker()
-        if tracker:
-            tracker.record_usage(usage_name, count=1)
-        _stamp()
-        return await original_coroutine(*args, **kwargs)
-
-    def tracked_func(*args: Any, **kwargs: Any) -> Any:
-        tracker = get_tool_tracker()
-        if tracker:
-            tracker.record_usage(usage_name, count=1)
-        _stamp()
-        return original_func(*args, **kwargs)
-
-    tracked_tool = tool_instance.copy()
-    tracked_tool.name = tool_name
-    if original_coroutine:
-        tracked_tool.coroutine = tracked_coroutine
-    if original_func:
-        tracked_tool.func = tracked_func
-
-    return tracked_tool

@@ -2,33 +2,33 @@
 extract (/v1/extract), and deep research via the Task API (/v1/tasks/runs).
 
 API docs: https://docs.parallel.ai — auth via ``x-api-key`` (PARALLEL_API_KEY).
-Search/extract return relevance-ranked markdown excerpts per URL.
+Search/extract return relevance-ranked markdown excerpts per URL. Search bills
+per request by mode (turbo/fast $1, basic/advanced $5 per 1k, ten results
+included); excerpt length does not change the price.
 """
 
-import logging
 import os
+import re
 import time
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from harness.agent.tools.turn_tool import turn_tool
-from src.tools.utils.validation_utils import validate_date_format
 from src.tools.web.providers._shared import (
-    SNIPPET_MAX,
     assemble_results,
     clip_error,
     empty_content_error,
     error_from_httpx,
     error_response,
-    lazy,
+    iso_date,
     missing_key_error,
     poll_until_terminal,
+    provider_key,
     report_or_empty,
     request_json,
-    result_card,
-    search_failed,
-    search_refusal,
+    result_list,
+    search_json,
+    texts,
     time_range_to_start_date,
 )
 from src.tools.web.types import (
@@ -38,19 +38,16 @@ from src.tools.web.types import (
     ResearchCitation,
     ResearchRequest,
     ResearchResult,
+    SearchRequest,
+    SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
     WebToolError,
 )
 
-logger = logging.getLogger(__name__)
-
 _BASE_URL = "https://api.parallel.ai"
 _TIMEOUT = 60.0
-
-# Cap on total excerpt characters for a search call, spread across results.
-_SEARCH_MAX_CHARS_TOTAL = 12000
 
 # /v1/extract errors[].error_type → normalized taxonomy. HTTP-status-bearing
 # errors are refined by _refine_extract_error below.
@@ -86,72 +83,6 @@ class ParallelAPI:
             "POST", f"{_BASE_URL}{path}", provider="Parallel",
             headers=self.headers, json_body=payload, timeout=_TIMEOUT,
         )
-
-    async def search(
-        self,
-        search_queries: List[str],
-        objective: Optional[str] = None,
-        mode: Optional[str] = None,
-        max_results: int = 10,
-        include_domains: Optional[List[str]] = None,
-        exclude_domains: Optional[List[str]] = None,
-        after_date: Optional[str] = None,
-    ) -> Tuple[List[SearchResult], Dict[str, Any]]:
-        """POST /v1/search — results ordered by decreasing relevance."""
-        advanced: Dict[str, Any] = {"max_results": max_results}
-        source_policy: Dict[str, Any] = {}
-        if include_domains:
-            source_policy["include_domains"] = include_domains
-        if exclude_domains:
-            source_policy["exclude_domains"] = exclude_domains
-        if after_date:
-            source_policy["after_date"] = after_date
-        if source_policy:
-            advanced["source_policy"] = source_policy
-
-        payload: Dict[str, Any] = {
-            "search_queries": search_queries,
-            "max_chars_total": _SEARCH_MAX_CHARS_TOTAL,
-            "advanced_settings": advanced,
-        }
-        if objective:
-            payload["objective"] = objective
-        if mode:
-            payload["mode"] = mode
-
-        start_time = time.time()
-        data = await self._post("/v1/search", payload)
-        response_time = time.time() - start_time
-
-        results = [
-            SearchResult(
-                title=item.get("title") or "",
-                url=item.get("url", ""),
-                excerpts=tuple(item.get("excerpts") or []),
-                published_date=item.get("publish_date"),
-            )
-            for item in data.get("results", [])
-        ]
-
-        metadata = {
-            "type": "web_search",
-            "query": objective or "; ".join(search_queries),
-            "search_type": mode or "default",
-            "search_engine": "parallel",
-            "response_time": round(response_time, 2),
-            "total_results": len(results),
-            "results": [
-                result_card(
-                    title=r.title,
-                    url=r.url,
-                    snippet=(r.excerpts[0] if r.excerpts else "")[:SNIPPET_MAX],
-                )
-                for r in results
-            ],
-            "usage": data.get("usage"),
-            "search_id": data.get("search_id"),
-        }
-        return results, metadata
 
     async def extract(
         self,
@@ -358,75 +289,131 @@ class ParallelFetchAdapter:
         return assemble_results(req.urls, by_url, self.name)
 
 
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-    mode: Optional[str] = None,
-):
-    """Build a per-request Parallel web_search tool.
+# --- search -------------------------------------------------------------------
 
-    Fresh tool per call: settings live in closure scope so concurrent
-    requests with different settings can't race. ``mode`` (turbo/basic/
-    advanced) comes from the manifest level's native_params. ``verbose`` is
-    accepted for the uniform builder interface; no image variant exists.
-    """
-    _get_api_wrapper = lazy(ParallelAPI)
+# Excerpt characters per requested result, sent as ``max_chars_total``: ten
+# results stay near 12k characters, the budget the other engines are held to.
+_CHARS_PER_RESULT = 1200
 
-    @turn_tool(response_format="content_and_artifact")
-    async def web_search(
-        objective: str,
-        search_queries: Optional[List[str]] = None,
-        include_domains: Optional[List[str]] = None,
-        after_date: Optional[str] = None,
-    ) -> Tuple[Union[List[Dict[str, Any]], str], Dict[str, Any]]:
-        """Search the web with Parallel's objective-guided search engine.
+# Each result past ten is billed on top of the request, which the manifest's
+# flat price per search does not cover.
+_MAX_RESULTS = 10
 
-        Results come back as relevance-ranked markdown excerpts per URL —
-        often enough signal to answer without fetching pages. Use when you
-        need to:
-        - Find recent news, facts, or filings on a topic
-        - Answer a question from current web content
-        - Research topics beyond your knowledge cutoff
+# advanced_settings.location takes only these (docs, Advanced Search
+# Settings); any other code is dropped with a warning.
+_LOCATIONS = frozenset({
+    "AR", "AU", "AT", "BE", "BR", "CA", "CL", "CN", "DK", "FI", "FR", "DE", "GR",
+    "HK", "IN", "ID", "IT", "JP", "MY", "MX", "NL", "NZ", "NO", "PH", "PL", "PT",
+    "RU", "SA", "ZA", "KR", "ES", "SE", "CH", "TW", "TR", "GB", "US",
+})
 
-        Args:
-            objective: Natural-language description of the question or goal
-                driving the search. Make it self-contained with enough context.
-            search_queries: Optional 2-3 concise keyword queries (3-6 words
-                each) to supplement the objective
-            include_domains: Restrict results to these domains (e.g. ['sec.gov'])
-            after_date: Only content published on/after this date (YYYY-MM-DD)
-        """
-        try:
-            # An empty string is an unset date, as it is below.
-            validate_date_format(after_date or None)
-        except ValueError as e:
-            # A malformed date is the agent's mistake, not a failed search.
-            return search_refusal(e, objective)
+# turbo serves English and Japanese queries only, and no path-prefix domain
+# filters; fast, at the same price, serves the rest.
+_TURBO_LANGUAGES = frozenset({"en", "ja"})
+_KANA = re.compile(r"[\u3040-\u30ff]")
+_HAN = re.compile(r"[\u3400-\u9fff]")
+# Latin, CJK punctuation and full-width forms, kana and Han: what an English
+# or Japanese query is written in.
+_TURBO_SCRIPT = re.compile(r"[\u0000-\u024f\u2000-\u206f\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
 
-        try:
-            api = _get_api_wrapper()
-            effective_after = after_date or time_range_to_start_date(
-                default_time_range, fmt="%Y-%m-%d", provider="Parallel"
+
+def _turbo_serves(req: SearchRequest) -> bool:
+    if req.language and req.language not in _TURBO_LANGUAGES:
+        return False
+    if any("/" in d for d in (*req.include_domains, *req.exclude_domains)):
+        return False
+    if not all(_TURBO_SCRIPT.match(c) for c in req.query):
+        return False
+    # Han with no kana may be Chinese unless the request says Japanese; fast
+    # costs the same, so the doubt goes its way.
+    return req.language == "ja" or not _HAN.search(req.query) or bool(_KANA.search(req.query))
+
+
+def _objective(req: SearchRequest) -> Optional[str]:
+    """The query as Parallel's ``objective`` with the asks it has no filter
+    for, which it reads as ranking guidance; None when there are none, since
+    the docs say not to send the query as both objective and only query."""
+    parts = []
+    if req.topic == "news":
+        parts.append("Prefer news coverage.")
+    if req.end_date:
+        parts.append(f"Only pages published on or before {req.end_date}.")
+    if req.country and req.country not in _LOCATIONS:
+        parts.append(f"Prefer results from or about the country with ISO 3166 code {req.country}.")
+    if req.language:
+        parts.append(f"Prefer pages written in the language with ISO 639-1 code {req.language}.")
+    return " ".join([req.query, *parts]) if parts else None
+
+
+class ParallelSearchAdapter:
+    name = "parallel"
+    # No news vertical and no language filter; both are steered in the
+    # objective. The API has no upper date bound: it is steered there too,
+    # and the search service drops results dated past it.
+    supports = frozenset({
+        "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains", "country",
+    })
+    finest_window = "d"
+    date_zone = None
+
+    async def search(self, req: SearchRequest, native_params: Dict[str, Any]) -> SearchResponse:
+        mode = native_params.get("mode", "fast")
+        if mode == "turbo" and not _turbo_serves(req):
+            mode = "fast"
+        max_results = min(req.max_results, _MAX_RESULTS)
+        advanced: Dict[str, Any] = {"max_results": max_results}
+        source_policy: Dict[str, Any] = {}
+        if req.include_domains:
+            source_policy["include_domains"] = list(req.include_domains)
+        if req.exclude_domains:
+            source_policy["exclude_domains"] = list(req.exclude_domains)
+        # The service has already cleared time_range when a date is set.
+        after = req.start_date or time_range_to_start_date(req.time_range, fmt="%Y-%m-%d")
+        if after:
+            source_policy["after_date"] = after
+        if source_policy:
+            advanced["source_policy"] = source_policy
+        if req.country in _LOCATIONS:
+            advanced["location"] = req.country.lower()
+        payload: Dict[str, Any] = {
+            "search_queries": [req.query],
+            "mode": mode,
+            "max_chars_total": _CHARS_PER_RESULT * max_results,
+            "advanced_settings": advanced,
+        }
+        objective = _objective(req)
+        if objective:
+            payload["objective"] = objective
+
+        data = await search_json(
+            "POST", f"{_BASE_URL}/v1/search", provider="Parallel", timeout=_TIMEOUT,
+            json_body=payload, headers={"x-api-key": provider_key(self.name)},
+        )
+        results = tuple(
+            SearchResult(
+                title=item.get("title") or "",
+                url=item.get("url") or "",
+                excerpts=texts(item.get("excerpts")),
+                published_date=iso_date(item.get("publish_date")),
             )
-            queries = search_queries or [objective[:200]]
+            for item in result_list(data, "results", provider="Parallel")
+        )
+        warnings = [w.get("message") or "" for w in data.get("warnings") or []]
+        country_dropped = req.country and (
+            req.country not in _LOCATIONS or any("location" in w.lower() for w in warnings)
+        )
+        return SearchResponse(
+            results=results,
+            provider=self.name,
+            search_type=mode,
+            ignored=("country",) if country_dropped else (),
+            ui={
+                "usage": data.get("usage"),
+                "search_id": data.get("search_id"),
+                **({"warnings": warnings} if warnings else {}),
+            },
+        )
 
-            logger.debug(
-                f"Executing Parallel search: objective='{objective[:80]}', "
-                f"queries={queries}, mode={mode}, after={effective_after}"
-            )
-            results, metadata = await api.search(
-                search_queries=queries,
-                objective=objective,
-                mode=mode,
-                max_results=max_results,
-                include_domains=include_domains,
-                after_date=effective_after,
-            )
-            return [r.as_dict() for r in results], metadata
 
-        except (httpx.HTTPError, ValueError) as e:
-            logger.error(f"Parallel search failed: {e}", exc_info=True)
-            return search_failed(e, objective, quote_http_body=True)
-
-    return web_search
+search_adapter = ParallelSearchAdapter()

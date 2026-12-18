@@ -3,54 +3,66 @@
 API docs: https://api-docs.deepseek.com/guides/search/ — bearer auth with the
 same key as DeepSeek's models (DEEPSEEK_API_KEY). Both endpoints bill only a
 call that returns something: an empty search or a failed fetch is free.
+
+Search has no filter fields: dates, sites and language ride in the query as
+the operators the API documents (``after:``/``before:`` inclusive, on
+Beijing dates; ``site:`` joined with OR, host/path accepted; ``-site:``;
+``lang:``). ``localization`` takes an IP, not a country, so country goes
+unfiltered; there is no news vertical.
 """
 
 import asyncio
-import logging
 import os
 import re
-import time
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple, Union
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 import httpx
 
-from harness.agent.tools.turn_tool import turn_tool
 from src.tools.web.providers._shared import (
-    SNIPPET_MAX,
+    CN_TZ,
     empty_content_error,
     error_from_httpx,
     error_response,
     is_empty_markdown,
-    lazy,
+    iso_date,
     missing_key_error,
+    provider_key,
     request_json,
-    result_card,
-    search_failed,
-    search_refusal,
+    result_list,
+    search_json,
+    site_operators,
     time_range_to_start_date,
 )
 from src.tools.web.types import (
     FetchRequest,
     FetchResponse,
     FetchResult,
+    SearchRequest,
+    SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
 )
 
-logger = logging.getLogger(__name__)
-
 _BASE_URL = "https://api.deepseek.com/v1/tools"
 _SEARCH_TIMEOUT = 30.0
 _FETCH_TIMEOUT = 60.0
 
-# The API refuses a query or question longer than this many characters.
-_QUERY_MAX = 128
 # The API caps count here.
 _COUNT_MAX = 50
 
-_DATE_OPERATOR = re.compile(r"(?:^|\s)(?:after|before):", re.IGNORECASE)
+# Each result's ``summary`` is the page's query-relevant passages, documented
+# as 600-800 chars but 1.5-4.5k in a live probe (28k for ten results); the
+# search service clips each. ``need_content`` (the whole page, 125k for ten)
+# costs the same but is far past any budget.
+
+# The API returns a page once per passage it matched, as ``url#1``, ``url#2``.
+_PASSAGE_FRAGMENT = re.compile(r"#\d+$")
+
+# The API's dates are Beijing midnight written in UTC (16:00Z the day before),
+# and its date operators read Beijing dates (``CN_TZ``).
 
 # /fetch is one URL per call, so its 4xx statuses are about that URL, not our
 # account: 400 is a URL it will not take, 404 a page it got nothing usable
@@ -78,22 +90,78 @@ def _fetch_error(e: httpx.HTTPError) -> WebError:
     return error
 
 
-def _with_default_date(query: str, default_time_range: Optional[str]) -> str:
-    """Add the deployment's default range as an ``after:`` operator.
+def _local_date(value: Any) -> Optional[str]:
+    """An API date in Beijing time: the bare date when it is Beijing midnight."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return iso_date(moment.astimezone(CN_TZ) if moment.tzinfo else moment)
 
-    The API has no date field, so the range rides in the query. A query that
-    names its own date keeps it, and one the operator would push past the
-    length cap goes unfiltered rather than refused.
-    """
-    if _DATE_OPERATOR.search(query):
-        return query
-    start = time_range_to_start_date(default_time_range, fmt="%Y-%m-%d", provider="DeepSeek")
-    with_date = f"{query} after:{start}" if start else query
-    return with_date if len(with_date) <= _QUERY_MAX else query
+
+def _search_query(req: SearchRequest) -> str:
+    """The query with the request's filters as DeepSeek operators."""
+    parts = [req.query]
+    start = req.start_date or time_range_to_start_date(req.time_range, fmt="%Y-%m-%d", tz=CN_TZ)
+    if start:
+        parts.append(f"after:{start}")
+    if req.end_date:
+        parts.append(f"before:{req.end_date}")
+    sites = site_operators(req.include_domains, req.exclude_domains)
+    if sites:
+        parts.append(sites)
+    if req.language:
+        parts.append(f"lang:{req.language}")
+    return " ".join(parts)
+
+
+class DeepSeekSearchAdapter:
+    name = "deepseek"
+    supports = frozenset({
+        "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains", "language",
+    })
+    finest_window = "d"
+    date_zone = CN_TZ
+
+    async def search(self, req: SearchRequest, native_params: Dict[str, Any]) -> SearchResponse:
+        payload = {"query": _search_query(req), "count": max(1, min(req.max_results, _COUNT_MAX))}
+        data = await search_json(
+            "POST", f"{_BASE_URL}/search", provider="DeepSeek", timeout=_SEARCH_TIMEOUT,
+            json_body=payload,
+            headers={"Authorization": f"Bearer {provider_key(self.name)}"},
+        )
+        # One result per page: the first (best-ranked) passage stands for it.
+        pages: Dict[str, Dict[str, Any]] = {}
+        for item in result_list(data, "results", provider="DeepSeek"):
+            url = _PASSAGE_FRAGMENT.sub("", item.get("url") or "")
+            pages.setdefault(url, item)
+        results = tuple(
+            SearchResult(
+                title=item.get("title") or "",
+                url=url,
+                content=item.get("summary") or item.get("snippet") or "",
+                published_date=_local_date(item.get("date")),
+                favicon=item.get("site_icon"),
+                source=item.get("site_name"),
+            )
+            for url, item in pages.items()
+        )
+        return SearchResponse(
+            results=results,
+            provider=self.name,
+            # DeepSeek charges only for a search that returns results.
+            billed=bool(results),
+        )
+
+
+search_adapter = DeepSeekSearchAdapter()
 
 
 class DeepSeekAPI:
-    """Raw-httpx DeepSeek tools client. Key is read lazily so a missing
+    """Raw-httpx client for /fetch. Key is read lazily so a missing
     DEEPSEEK_API_KEY surfaces as a per-call error, not a build crash."""
 
     def __init__(self, api_key: Optional[str] = None):
@@ -105,58 +173,12 @@ class DeepSeekAPI:
             "Content-Type": "application/json",
         }
 
-    async def _post(self, path: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
-        return await request_json(
-            "POST", f"{_BASE_URL}{path}", provider="DeepSeek",
-            headers=self.headers, json_body=payload, timeout=timeout,
-        )
-
-    async def search(
-        self, query: str, count: int = 10, question: Optional[str] = None
-    ) -> Tuple[List[SearchResult], Dict[str, Any]]:
-        """POST /search; each hit's model-facing ``summary`` is its content."""
-        payload: Dict[str, Any] = {"query": query, "count": max(1, min(count, _COUNT_MAX))}
-        if question:
-            payload["ori_question"] = question
-
-        start_time = time.time()
-        data = await self._post("/search", payload, _SEARCH_TIMEOUT)
-        response_time = time.time() - start_time
-
-        items = data.get("results") or []
-        results = [
-            SearchResult(
-                title=item.get("title") or "",
-                url=item.get("url") or "",
-                content=item.get("summary") or item.get("snippet") or "",
-                published_date=item.get("date"),
-                score=item.get("rerank_score"),
-            )
-            for item in items
-        ]
-
-        metadata = {
-            "type": "web_search",
-            "query": query,
-            "search_engine": "deepseek",
-            "response_time": round(response_time, 2),
-            "total_results": len(results),
-            # The cards show DeepSeek's display snippet; the model reads the summary.
-            "results": [
-                result_card(
-                    title=item.get("title") or "",
-                    url=item.get("url") or "",
-                    favicon=item.get("site_icon"),
-                    snippet=(item.get("snippet") or item.get("summary") or "")[:SNIPPET_MAX],
-                )
-                for item in items
-            ],
-        }
-        return results, metadata
-
     async def fetch(self, url: str) -> Dict[str, Any]:
         """POST /fetch — one page as markdown."""
-        return await self._post("/fetch", {"url": url}, _FETCH_TIMEOUT)
+        return await request_json(
+            "POST", f"{_BASE_URL}/fetch", provider="DeepSeek",
+            headers=self.headers, json_body={"url": url}, timeout=_FETCH_TIMEOUT,
+        )
 
 
 class DeepSeekFetchAdapter:
@@ -183,61 +205,3 @@ class DeepSeekFetchAdapter:
             *(self._fetch_one(api, u) for u in req.urls)
         )
         return FetchResponse(results=list(results), provider=self.name)
-
-
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-):
-    """Build a per-request DeepSeek web_search tool.
-
-    Fresh tool per call: settings live in closure scope so concurrent
-    requests with different settings can't race. ``verbose`` is accepted for
-    the uniform builder interface; DeepSeek results have no image variant.
-    """
-    _get_api_wrapper = lazy(DeepSeekAPI)
-
-    @turn_tool(response_format="content_and_artifact")
-    async def web_search(
-        query: str,
-        question: Optional[str] = None,
-    ) -> Tuple[Union[List[Dict[str, Any]], str], Dict[str, Any]]:
-        """Search the web with DeepSeek's search engine.
-
-        Use when you need to:
-        - Find recent news, filings, or facts on a topic
-        - Research topics beyond your knowledge cutoff
-
-        query and question are each refused past 128 characters.
-
-        Args:
-            query: Keywords. Accepts operators, which combine: site:sec.gov
-                (several joined with OR), -site:x.com, "exact phrase", -word,
-                lang:en,zh, after:2025-01-01, before:2025-06-30
-            question: The full question the search serves; improves ranking
-
-        Returns:
-            Ranked results, each with ~700 characters of its page's best text.
-        """
-        if not query.strip() or len(query) > _QUERY_MAX or len(question or "") > _QUERY_MAX:
-            # The API refuses these, and that is the agent's mistake, not a failed search.
-            return search_refusal(
-                ValueError(f"query must be 1 to {_QUERY_MAX} characters, question at most {_QUERY_MAX}"),
-                query,
-            )
-
-        try:
-            api = _get_api_wrapper()
-            effective_query = _with_default_date(query, default_time_range)
-            logger.debug(f"Executing DeepSeek search: query='{effective_query}'")
-            results, metadata = await api.search(
-                query=effective_query, count=max_results, question=question
-            )
-            return [r.as_dict() for r in results], metadata
-
-        except (httpx.HTTPError, ValueError) as e:
-            logger.error(f"DeepSeek search failed: {e}", exc_info=True)
-            return search_failed(e, query, quote_http_body=True)
-
-    return web_search

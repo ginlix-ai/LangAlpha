@@ -1,30 +1,30 @@
 """Exa provider: semantic web search (/search) and batch fetch (/contents).
 
-API docs: https://docs.exa.ai — auth via ``x-api-key`` (EXA_API_KEY).
+API docs: https://exa.ai/docs — auth via ``x-api-key`` (EXA_API_KEY). Search
+bills per request by type (``costDollars`` on the response says what it cost);
+highlights ride inside that price, page summaries would not.
 """
 
-import logging
 import os
 import time
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from datetime import timezone
+from typing import Any, Dict, List, Optional
 
 import httpx
 
-from harness.agent.tools.turn_tool import turn_tool
-from src.tools.utils.validation_utils import validate_iso_8601
 from src.tools.web.providers._shared import (
-    SNIPPET_MAX,
     assemble_results,
     empty_content_error,
     error_from_httpx,
     error_response,
-    lazy,
+    iso_date,
     missing_key_error,
+    provider_key,
     report_or_empty,
     request_json,
-    result_card,
-    search_failed,
-    search_refusal,
+    result_list,
+    search_json,
+    texts,
     time_range_to_start_date,
 )
 from src.tools.web.types import (
@@ -34,13 +34,13 @@ from src.tools.web.types import (
     ResearchCitation,
     ResearchRequest,
     ResearchResult,
+    SearchRequest,
+    SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
     WebToolError,
 )
-
-logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.exa.ai"
 _TIMEOUT = 30.0
@@ -60,6 +60,25 @@ _CONTENTS_ERROR_TAGS = {
     "CRAWL_UNKNOWN_ERROR": WebErrorType.PROVIDER_ERROR,
 }
 
+# Highlight budget for a fetch: what the deprecated ``numSentences: 5`` it
+# replaces maps to (Exa counts ~1333 characters a sentence).
+_FETCH_HIGHLIGHT_CHARS = 6665
+
+# The cache-age cap /contents takes, in hours.
+_MAX_AGE_HOURS_CAP = 720
+
+
+def _max_age_hours(max_age_seconds: Optional[int]) -> Optional[int]:
+    """FetchRequest's cache age as Exa's ``maxAgeHours``: 0 fetches live, -1
+    reads the cache only. A positive age rounds down to whole hours, so less
+    than an hour asks for a live page rather than an older one."""
+    if max_age_seconds is None:
+        return None
+    if max_age_seconds < 0:
+        return -1
+    return min(max_age_seconds // 3600, _MAX_AGE_HOURS_CAP)
+
+
 class ExaAPI:
     """Raw-httpx Exa client. Key is read lazily so a missing EXA_API_KEY
     surfaces as a per-call error, not a build crash."""
@@ -78,72 +97,6 @@ class ExaAPI:
             headers=self.headers, json_body=payload, timeout=timeout or _TIMEOUT,
         )
 
-    async def search(
-        self,
-        query: str,
-        search_type: str = "auto",
-        num_results: int = 10,
-        category: Optional[str] = None,
-        start_published_date: Optional[str] = None,
-        end_published_date: Optional[str] = None,
-        include_domains: Optional[List[str]] = None,
-    ) -> Tuple[List[SearchResult], Dict[str, Any]]:
-        """POST /search with relevance-ranked highlights as result content."""
-        payload: Dict[str, Any] = {
-            "query": query,
-            "type": search_type,
-            "numResults": num_results,
-            "contents": {
-                "highlights": {"numSentences": 3, "highlightsPerUrl": 3},
-            },
-        }
-        if category:
-            payload["category"] = category
-        if start_published_date:
-            payload["startPublishedDate"] = start_published_date
-        if end_published_date:
-            payload["endPublishedDate"] = end_published_date
-        if include_domains:
-            payload["includeDomains"] = include_domains
-
-        start_time = time.time()
-        data = await self._post("/search", payload)
-        response_time = time.time() - start_time
-
-        results = [
-            SearchResult(
-                title=item.get("title") or "",
-                url=item.get("url", ""),
-                excerpts=tuple(item.get("highlights") or []),
-                content="\n\n".join(item.get("highlights") or []) or (item.get("text") or "")[:1500],
-                published_date=item.get("publishedDate"),
-                author=item.get("author"),
-                favicon=item.get("favicon"),
-                score=item.get("score"),
-            )
-            for item in data.get("results", [])
-        ]
-
-        metadata = {
-            "type": "web_search",
-            "query": query,
-            "search_type": data.get("resolvedSearchType") or search_type,
-            "search_engine": "exa",
-            "response_time": round(response_time, 2),
-            "total_results": len(results),
-            "results": [
-                result_card(
-                    title=r.title,
-                    url=r.url,
-                    favicon=r.favicon,
-                    snippet=(r.excerpts[0] if r.excerpts else r.content)[:SNIPPET_MAX],
-                )
-                for r in results
-            ],
-            "cost_dollars": data.get("costDollars"),
-        }
-        return results, metadata
-
     async def contents(
         self,
         urls: List[str],
@@ -156,18 +109,13 @@ class ExaAPI:
         if mode in ("full", "both"):
             payload["text"] = True
         if objective:
-            payload["highlights"] = {
-                "numSentences": 5,
-                "highlightsPerUrl": 5,
-                "query": objective,
-            }
+            payload["highlights"] = {"maxCharacters": _FETCH_HIGHLIGHT_CHARS, "query": objective}
             payload["summary"] = {"query": objective}
         elif mode == "excerpts":
-            payload["highlights"] = {"numSentences": 5, "highlightsPerUrl": 5}
-        if max_age_seconds == 0:
-            payload["livecrawl"] = "always"
-        elif max_age_seconds == -1:
-            payload["livecrawl"] = "never"
+            payload["highlights"] = {"maxCharacters": _FETCH_HIGHLIGHT_CHARS}
+        max_age_hours = _max_age_hours(max_age_seconds)
+        if max_age_hours is not None:
+            payload["maxAgeHours"] = max_age_hours
         return await self._post("/contents", payload)
 
     async def research(
@@ -334,83 +282,98 @@ class ExaFetchAdapter:
         return assemble_results(req.urls, by_url, self.name)
 
 
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-    search_type: str = "auto",
-):
-    """Build a per-request Exa web_search tool.
+# --- search -------------------------------------------------------------------
 
-    Fresh tool per call: settings live in closure scope so concurrent
-    requests with different settings can't race. ``search_type`` comes from
-    the manifest level's native_params. ``verbose`` is accepted for the
-    uniform builder interface; Exa results have no image variant.
+# Highlight characters per result. Exa pools the budget over the result set
+# (maxCharacters x numResults, measured live), so ten results stay under ~12k
+# characters; its unbounded default ran 7-11k on the probe battery.
+_HIGHLIGHT_CHARS = 1200
+
+# Every result past ten is billed on top of the request, which the
+# manifest's flat price per search does not cover.
+_MAX_RESULTS = 10
+
+
+def _iso_bound(day: str, end: bool = False) -> str:
+    return f"{day}T23:59:59.999Z" if end else f"{day}T00:00:00.000Z"
+
+
+def _objective(req: SearchRequest) -> Optional[str]:
+    """Ranking guidance for what Exa has no filter for, in its ``objective``.
+
+    ``userLocation`` alone barely moved results in live probes (GB and IN
+    queries still ranked US pages first); naming the country here ranked that
+    country's pages first, at no extra cost. Language is steered the same way,
+    which ranks pages in it first but does not exclude the rest.
     """
-    _get_api_wrapper = lazy(ExaAPI)
+    parts = []
+    if req.country:
+        parts.append(f"Rank first results from or about the country with ISO 3166 code {req.country}.")
+    if req.language:
+        parts.append(f"Rank first pages written in the language with ISO 639-1 code {req.language}.")
+    return " ".join(parts) or None
 
-    @turn_tool(response_format="content_and_artifact")
-    async def web_search(
-        query: str,
-        category: Optional[
-            Literal["company", "research paper", "financial report", "news", "people"]
-        ] = None,
-        start_published_date: Optional[str] = None,
-        end_published_date: Optional[str] = None,
-        include_domains: Optional[List[str]] = None,
-    ) -> Tuple[Union[List[Dict[str, Any]], str], Dict[str, Any]]:
-        """Search the web with Exa's meaning-based (semantic) search engine.
 
-        Queries work best phrased as natural-language descriptions of what
-        you want to find, not just keywords. Use when you need to:
-        - Find recent news, filings, or research on a topic
-        - Discover companies, papers, or people matching a description
-        - Research topics beyond your knowledge cutoff
+class ExaSearchAdapter:
+    name = "exa"
+    # Language is steered (see _objective) but not filtered, so it stays
+    # reported as not applied.
+    supports = frozenset({
+        "topic", "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains", "country",
+    })
+    finest_window = "h"
+    date_zone = timezone.utc
 
-        Args:
-            query: What you want to find, as a natural-language description
-            category: Restrict results to one content type: 'company',
-                'research paper', 'financial report', 'news', or 'people'
-            start_published_date: Only results published on/after this date (YYYY-MM-DD)
-            end_published_date: Only results published on/before this date (YYYY-MM-DD)
-            include_domains: Restrict results to these domains (e.g. ['sec.gov'])
-        """
-        try:
-            # An empty string is an unset date, as it is below.
-            validate_iso_8601(start_published_date or None)
-            validate_iso_8601(end_published_date or None)
-        except ValueError as e:
-            # A malformed date is the agent's mistake, not a failed search.
-            return search_refusal(e, query)
+    async def search(self, req: SearchRequest, native_params: Dict[str, Any]) -> SearchResponse:
+        search_type = native_params.get("search_type", "auto")
+        payload: Dict[str, Any] = {
+            "query": req.query,
+            "type": search_type,
+            "numResults": min(req.max_results, _MAX_RESULTS),
+            "contents": {"highlights": {"maxCharacters": _HIGHLIGHT_CHARS}},
+        }
+        if req.topic == "news":
+            payload["category"] = "news"
+        # The service has already cleared time_range when a date is set.
+        start = _iso_bound(req.start_date) if req.start_date else time_range_to_start_date(
+            req.time_range, fmt="%Y-%m-%dT%H:%M:%S.000Z"
+        )
+        if start:
+            payload["startPublishedDate"] = start
+        if req.end_date:
+            payload["endPublishedDate"] = _iso_bound(req.end_date, end=True)
+        if req.include_domains:
+            payload["includeDomains"] = list(req.include_domains)
+        if req.exclude_domains:
+            payload["excludeDomains"] = list(req.exclude_domains)
+        if req.country:
+            payload["userLocation"] = req.country
+        objective = _objective(req)
+        if objective:
+            payload["objective"] = objective
 
-        try:
-            api = _get_api_wrapper()
-            start = start_published_date or time_range_to_start_date(
-                default_time_range, fmt="%Y-%m-%dT%H:%M:%S.000Z", provider="Exa"
+        data = await search_json(
+            "POST", f"{_BASE_URL}/search", provider="Exa", timeout=_TIMEOUT, json_body=payload,
+            headers={"x-api-key": provider_key(self.name)},
+        )
+        results = tuple(
+            SearchResult(
+                title=item.get("title") or "",
+                url=item.get("url") or "",
+                excerpts=texts(item.get("highlights")),
+                published_date=iso_date(item.get("publishedDate")),
+                author=item.get("author") or None,
+                favicon=item.get("favicon"),
             )
-            if start and len(start) == 10:  # bare YYYY-MM-DD → ISO datetime
-                start = f"{start}T00:00:00.000Z"
-            end = end_published_date
-            if end and len(end) == 10:
-                end = f"{end}T23:59:59.999Z"
+            for item in result_list(data, "results", provider="Exa")
+        )
+        return SearchResponse(
+            results=results,
+            provider=self.name,
+            search_type=data.get("resolvedSearchType") or search_type,
+            ui={"cost_dollars": data.get("costDollars"), "request_id": data.get("requestId")},
+        )
 
-            logger.debug(
-                f"Executing Exa search: query='{query}', type={search_type}, "
-                f"category={category}, start={start}, end={end}"
-            )
-            results, metadata = await api.search(
-                query=query,
-                search_type=search_type,
-                num_results=max_results,
-                category=category,
-                start_published_date=start,
-                end_published_date=end,
-                include_domains=include_domains,
-            )
-            return [r.as_dict() for r in results], metadata
 
-        except (httpx.HTTPError, ValueError) as e:
-            logger.error(f"Exa search failed: {e}", exc_info=True)
-            return search_failed(e, query, quote_http_body=True)
-
-    return web_search
+search_adapter = ExaSearchAdapter()
