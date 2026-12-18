@@ -366,7 +366,7 @@
       "base": "Downloads and archives",
       "extras": "Optional tools",
       "copy": "APT command",
-      "install": "Run this command as an administrator on the Linux computer. It checks the LangAlpha source policy before installing or reinstalling the selected tools for all users. If the policy check fails, run Install with APT below first. Then choose Check again.",
+      "install": "Run this command as an administrator on the Linux computer. It checks the APT source policy for the helper before installing or reinstalling the selected tools for all users. If the check fails, follow the steps under “Install with APT” below and retry this command. Then choose Check again.",
       "select": "Select missing tools to install with APT.",
       "review": "Review installation",
       "noApt": "Use this computer’s package manager to install missing tools, then check again.",
