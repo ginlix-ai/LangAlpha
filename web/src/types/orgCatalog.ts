@@ -118,12 +118,25 @@ export interface CatalogEvent {
   at: string;
 }
 
+/** Why a file of a comparison has no diff: not text, over the per-file bounds, or past the comparison's size cap. */
+export type CatalogOmitted = 'binary' | 'too_large' | 'cap';
+
+/**
+ * One file two versions of a skill differ in, as the skill page's compare
+ * and a held publish or make-live both carry it.
+ */
 export interface CatalogFileChange {
   path: string;
   change: 'added' | 'removed' | 'changed';
-  /** A unified diff of a text file; absent for a binary one, or past the size cap. */
-  diff?: string;
-  binary: boolean;
+  /**
+   * A unified diff; empty when the text did not change (only the executable
+   * bit did) or both sides are empty; null when `omitted` says why.
+   */
+  diff: string | null;
+  /** A string the client may not know yet: a newer server's reason. */
+  omitted: CatalogOmitted | (string & {}) | null;
+  /** The executable bit turned on (also for an added executable file) or off; null when it did not change. */
+  mode: '+x' | '-x' | null;
 }
 
 export interface CatalogPublishInput {

@@ -1333,6 +1333,12 @@
       "changed": "Changed",
       "binary": "Not text, so no line-by-line view.",
       "tooLarge": "Too large to show here.",
+      "cap": "Not shown: this comparison is too long to show in full.",
+      "empty": "An empty file.",
+      "unchanged": "The text is unchanged.",
+      "other": "Not shown line by line.",
+      "executable": "Now executable",
+      "notExecutable": "No longer executable",
       "same": "Pick two different versions.",
       "none": "The two versions hold the same files."
     },

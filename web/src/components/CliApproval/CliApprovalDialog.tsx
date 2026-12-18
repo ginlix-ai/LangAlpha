@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button';
 import type { CliApproval } from '@/api/cliApprovals';
 import { AUTO_APPROVE, useApproveAlways } from '@/hooks/useAutoApprove';
 import { withCopy } from '@/i18n';
-import { VARIANT, variant } from '@/lib/cliApprovals/copy';
+import { catalogDiff, VARIANT, variant } from '@/lib/cliApprovals/copy';
 import { ApprovalFrame, type ShownApproval } from './ApprovalParts';
+import { CatalogDiff } from './CatalogDiff';
 
 // Its list of names speaks the vault's words, the same list the Secrets page's
 // import shows: off this chunk, which most requests load alone. It suspends to
@@ -23,7 +24,8 @@ export interface CliApprovalDialogProps extends ShownApproval {
  * style for anything that deletes or removes; a workspace to create offers
  * "Always allow", as the Chief of Staff's own card does. A request that hands
  * the agent work shows the start of the message or prompt it would send; a
- * `.env` import, the file and the names it writes.
+ * `.env` import, the file and the names it writes; a catalog publish or
+ * make-live, what changes in each file.
  */
 export default function CliApprovalDialog({ approval, onAnswer, ...shown }: CliApprovalDialogProps) {
   const { t } = useTranslation();
@@ -31,6 +33,7 @@ export default function CliApprovalDialog({ approval, onAnswer, ...shown }: CliA
   const { approveAlways, saving } = useApproveAlways(AUTO_APPROVE.workspaceCreation);
   const v = variant(approval);
   const { approveKey, destructive } = VARIANT[v];
+  const diff = catalogDiff(approval);
 
   return (
     // It opens unasked, so focus lands on Decline, never on the action.
@@ -73,6 +76,7 @@ export default function CliApprovalDialog({ approval, onAnswer, ...shown }: CliA
       }
     >
       {approval.action === 'secret_import' && <SecretImportBody approval={approval} />}
+      {diff && <CatalogDiff files={diff} />}
     </ApprovalFrame>
   );
 }

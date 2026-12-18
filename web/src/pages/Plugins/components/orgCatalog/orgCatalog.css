@@ -50,38 +50,6 @@
 .org-compare { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 16px; }
 .org-compare-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--color-text-tertiary); }
 .org-compare-select { width: 150px; }
-.org-diff-file {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.org-diff-file > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  cursor: pointer;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary);
-}
-.org-diff-file > summary code { font-family: var(--font-mono); color: var(--color-text-primary); overflow-wrap: anywhere; }
-.org-diff-file > .pp-note { margin: 0; padding: 0 12px 10px; }
-.org-change { flex-shrink: 0; min-width: 56px; font-size: 0.6875rem; color: var(--color-text-tertiary); }
-.org-diff {
-  margin: 0;
-  padding: 6px 0;
-  max-height: 420px;
-  overflow: auto;
-  border-top: 1px solid var(--color-border-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.71875rem;
-  line-height: 1.55;
-  color: var(--color-text-secondary);
-}
-.org-diff-line { display: block; padding: 0 12px; white-space: pre; }
-.org-diff-line.is-add { background: var(--color-success-soft); color: var(--color-text-primary); }
-.org-diff-line.is-del { background: var(--color-danger-soft); color: var(--color-text-primary); }
-.org-diff-line.is-hunk { color: var(--color-text-quaternary); }
 
 /* History */
 .org-history { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }

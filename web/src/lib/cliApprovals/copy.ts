@@ -5,6 +5,12 @@
  */
 import type { TFunction } from 'i18next';
 import {
+  BellRing,
+  BookDashed,
+  BookCheck,
+  BookMinus,
+  BookUp,
+  BookX,
   CalendarClock,
   CalendarCog,
   CalendarPlus,
@@ -22,10 +28,22 @@ import {
   RotateCcw,
   Send,
   ShieldQuestion,
+  Undo2,
+  UserMinus,
+  UserPlus,
+  UsersRound,
   type LucideIcon,
 } from 'lucide-react';
-import type { CliApproval, CliApprovalPlace } from '@/api/cliApprovals';
+import type {
+  CatalogAudience,
+  CatalogChange,
+  CatalogChangeOf,
+  CatalogKind,
+  CliApproval,
+  CliApprovalPlace,
+} from '@/api/cliApprovals';
 import { formatClock } from '@/lib/elapsed';
+import type { CatalogFileChange } from '@/types/orgCatalog';
 
 /**
  * One per way a request reads: its action, split where the kind of send or
@@ -56,6 +74,17 @@ export type ApprovalVariant =
   | 'knowledgePublish'
   | 'knowledgePublishUpdate'
   | 'knowledgeUnpublish'
+  /** A change to the organization's skill catalog, one per kind; making live splits into promote and rollback. */
+  | 'catalogPublish'
+  | 'catalogLive'
+  | 'catalogRollback'
+  | 'catalogUnpublish'
+  | 'catalogDiscard'
+  | 'catalogMaintainerAdd'
+  | 'catalogMaintainerRemove'
+  | 'catalogAsk'
+  | 'catalogAudience'
+  | 'catalogDismiss'
   /**
    * An action a newer server asks about that this build has no words for: put
    * as a plain question, so it can still be answered rather than breaking the
@@ -93,6 +122,16 @@ export const VARIANT: Record<ApprovalVariant, VariantConfig> = {
   knowledgePublish: { icon: LibraryBig, approveKey: 'cliApproval.publish', destructive: false },
   knowledgePublishUpdate: { icon: LibraryBig, approveKey: 'cliApproval.publish', destructive: false },
   knowledgeUnpublish: { icon: Library, approveKey: 'cliApproval.unpublish', destructive: false },
+  catalogPublish: { icon: BookUp, approveKey: 'cliApproval.publish', destructive: false },
+  catalogLive: { icon: BookCheck, approveKey: 'cliApproval.makeLive', destructive: false },
+  catalogRollback: { icon: Undo2, approveKey: 'cliApproval.rollBack', destructive: false },
+  catalogUnpublish: { icon: BookMinus, approveKey: 'cliApproval.unpublish', destructive: false },
+  catalogDiscard: { icon: BookX, approveKey: 'cliApproval.discard', destructive: false },
+  catalogMaintainerAdd: { icon: UserPlus, approveKey: 'cliApproval.add', destructive: false },
+  catalogMaintainerRemove: { icon: UserMinus, approveKey: 'cliApproval.remove', destructive: false },
+  catalogAsk: { icon: BellRing, approveKey: 'cliApproval.askAdmins', destructive: false },
+  catalogAudience: { icon: UsersRound, approveKey: 'common.save', destructive: false },
+  catalogDismiss: { icon: BookDashed, approveKey: 'cliApproval.dismiss', destructive: false },
   unknown: { icon: ShieldQuestion, approveKey: 'cliApproval.allow', destructive: false, mayBeUntitled: true },
 };
 
@@ -132,6 +171,11 @@ export function variant(a: CliApproval): ApprovalVariant {
       return a.details.update_of ? 'knowledgePublishUpdate' : 'knowledgePublish';
     case 'knowledge_unpublish':
       return 'knowledgeUnpublish';
+    case 'catalog_change': {
+      const copy = catalogCopy(a.details);
+      if (!copy) return 'unknown';
+      return typeof copy.variant === 'function' ? copy.variant(a.details) : copy.variant;
+    }
     default:
       return 'unknown';
   }
@@ -162,6 +206,10 @@ export function approvalTitle(t: TFunction, a: CliApproval): string {
   }
   const v = variant(a);
   const name = clean(a.target.name);
+  if (a.action === 'catalog_change' && v !== 'unknown') {
+    const version = 'version' in a.details ? a.details.version : undefined;
+    return t(`cliApproval.title.${v}${catalogSuffix(a.details)}`, { name, version });
+  }
   return name || !VARIANT[v].mayBeUntitled ? t(`cliApproval.title.${v}`, { name }) : t(`cliApproval.title.${v}Unnamed`);
 }
 
@@ -199,6 +247,8 @@ function approvalAsk(t: TFunction, a: CliApproval): string {
       return t(key, { base: clean(a.target.name), title: clean(a.details.update_title) });
     case 'knowledge_unpublish':
       return t(key, { base: clean(a.details.name) });
+    case 'catalog_change':
+      return t(`${key}${catalogSuffix(a.details)}`);
     case 'automation_change': {
       const where = automationWhere(t, a.details);
       return where ? t(`${key}Where`, { where }) : t(key);
@@ -248,6 +298,95 @@ export function requestSentenceText(t: TFunction, a: CliApproval): string {
   return t(key, values).replace(/<\/?thread>/g, '');
 }
 
+/** Who a skill reaches, as a fragment: the whole organization, the teams, or no one. */
+function audienceText(t: TFunction, who: CatalogAudience): string {
+  if (who.org) return t('cliApproval.note.catalog.wholeOrg');
+  const teams = who.teams.map(clean).filter(Boolean);
+  return teams.length ? teams.join(', ') : t('cliApproval.note.catalog.noOne');
+}
+
+/** A person as the request names them: "Ada (ada@acme.com)", or whichever of the two it has. */
+function personText(name: string | null | undefined, email: string | null | undefined): string {
+  const n = clean(name);
+  const e = clean(email);
+  return n && e ? `${n} (${e})` : n || e;
+}
+
+/** How one kind of catalog change reads. */
+interface CatalogCopy<D> {
+  /** Names its `title.*` and `ask.*` keys. */
+  variant: ApprovalVariant | ((d: D) => ApprovalVariant);
+  /** A form both keys take: a publish's of a new skill, of a draft, or both. */
+  suffix?: (d: D) => string;
+  /** What else the answer settles; a falsy entry is left out. */
+  notes?: (t: TFunction, d: D) => (string | false)[];
+  /** The text the request carries. */
+  preview?: (d: D) => string;
+}
+
+const note = (t: TFunction, key: string, values?: Record<string, unknown>) => t(`cliApproval.note.catalog.${key}`, values);
+
+const personNote = (t: TFunction, d: { email: string | null; person_name: string | null }) => {
+  const person = personText(d.person_name, d.email);
+  return [Boolean(person) && note(t, 'person', { person })];
+};
+
+const CATALOG_COPY: { [K in CatalogKind]: CatalogCopy<CatalogChangeOf<K>> } = {
+  publish: {
+    variant: 'catalogPublish',
+    suffix: (d) => `${d.new ? 'New' : ''}${d.draft ? 'Draft' : ''}`,
+    notes: (t, d) => [
+      d.new && note(t, 'newReachesNoOne'),
+      d.draft && note(t, 'draftOnlyYou'),
+      d.replaces_draft != null && note(t, 'replacesDraft', { version: d.replaces_draft }),
+      d.audience != null && note(t, 'reaches', { who: audienceText(t, d.audience) }),
+    ],
+    preview: (d) => d.note,
+  },
+  live: {
+    variant: (d) => (d.rollback ? 'catalogRollback' : 'catalogLive'),
+    notes: (t, d) => [
+      d.live_now != null && note(t, 'liveNow', { version: d.live_now }),
+      note(t, 'reaches', { who: audienceText(t, d.audience) }),
+    ],
+  },
+  unpublish: { variant: 'catalogUnpublish', notes: (t) => [note(t, 'unpublished')] },
+  discard: { variant: 'catalogDiscard' },
+  maintainer_add: { variant: 'catalogMaintainerAdd', notes: personNote },
+  maintainer_remove: { variant: 'catalogMaintainerRemove', notes: personNote },
+  ask: {
+    variant: 'catalogAsk',
+    notes: (t, d) => [(d.org || d.teams.some((n) => clean(n))) && note(t, 'for', { who: audienceText(t, d) })],
+    preview: (d) => d.note,
+  },
+  audience: {
+    variant: 'catalogAudience',
+    notes: (t, d) => [note(t, 'reachesNow', { who: audienceText(t, d.before) }), note(t, 'willReach', { who: audienceText(t, d.after) })],
+  },
+  dismiss: {
+    variant: 'catalogDismiss',
+    notes: (t, d) => [Boolean(clean(d.requested_by)) && note(t, 'requestedBy', { who: clean(d.requested_by) })],
+    preview: (d) => d.note,
+  },
+};
+
+/** How a catalog change's kind reads, or null for a kind a newer server sends. */
+function catalogCopy<K extends CatalogKind>(d: CatalogChangeOf<K>): CatalogCopy<CatalogChangeOf<K>> | null {
+  return Object.hasOwn(CATALOG_COPY, d.kind) ? CATALOG_COPY[d.kind] : null;
+}
+
+function catalogSuffix(d: CatalogChange): string {
+  return catalogCopy(d)?.suffix?.(d) ?? '';
+}
+
+/**
+ * The files a publish or a make-live changes, each with its diff, for the
+ * dialog to list; null for any other request.
+ */
+export function catalogDiff(a: CliApproval): CatalogFileChange[] | null {
+  return a.action === 'catalog_change' && 'diff' in a.details ? a.details.diff : null;
+}
+
 /** What else the answer settles, beyond the question: one line each. */
 export function approvalNotes(t: TFunction, a: CliApproval): string[] {
   const notes: string[] = [];
@@ -264,6 +403,10 @@ export function approvalNotes(t: TFunction, a: CliApproval): string[] {
   if (a.action === 'secret_import') notes.push(t('cliApproval.note.secretsFromFile'));
   if (a.action === 'knowledge_publish') notes.push(t(`cliApproval.note.readers.${a.details.scope === 'team' ? 'team' : 'org'}`));
   if (a.action === 'knowledge_unpublish') notes.push(t('cliApproval.note.unpublished'));
+  if (a.action === 'catalog_change') {
+    const lines = catalogCopy(a.details)?.notes?.(t, a.details) ?? [];
+    notes.push(...lines.filter((n): n is string => Boolean(n)));
+  }
   if (VARIANT[variant(a)].destructive) notes.push(t('cliApproval.note.cannotUndo'));
   return notes;
 }
@@ -284,6 +427,8 @@ export function approvalPreview(a: CliApproval): string {
     case 'secret_request':
     case 'secret_import':
       return clean(a.details.reason);
+    case 'catalog_change':
+      return clean(catalogCopy(a.details)?.preview?.(a.details));
     default:
       return '';
   }

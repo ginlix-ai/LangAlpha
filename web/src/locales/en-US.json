@@ -3952,7 +3952,20 @@
       "knowledgePublishUpdate": "Publish an update of “{{title}}” to “{{base}}”?",
       "knowledgeUnpublish": "Unpublish “{{name}}” from “{{base}}”?",
       "unknown": "Allow “{{name}}”?",
-      "unknownUnnamed": "Allow this action?"
+      "unknownUnnamed": "Allow this action?",
+      "catalogPublish": "Publish “{{name}}” to your organization?",
+      "catalogPublishDraft": "Publish a draft of “{{name}}”?",
+      "catalogPublishNew": "Publish the new skill “{{name}}” to your organization?",
+      "catalogPublishNewDraft": "Publish a draft of the new skill “{{name}}”?",
+      "catalogLive": "Make “{{name}}” v{{version}} live?",
+      "catalogRollback": "Roll “{{name}}” back to v{{version}}?",
+      "catalogUnpublish": "Unpublish “{{name}}”?",
+      "catalogDiscard": "Discard the draft of “{{name}}”?",
+      "catalogMaintainerAdd": "Add a maintainer to “{{name}}”?",
+      "catalogMaintainerRemove": "Remove a maintainer from “{{name}}”?",
+      "catalogAsk": "Ask admins to deploy “{{name}}”?",
+      "catalogAudience": "Change who gets “{{name}}”?",
+      "catalogDismiss": "Dismiss a request for “{{name}}”?"
     },
     "ask": {
       "threadDelete": "delete this thread",
@@ -3986,7 +3999,20 @@
       "knowledgePublish": "publish this to the knowledge base “{{base}}”",
       "knowledgePublishUpdate": "publish an update of “{{title}}” to the knowledge base “{{base}}”",
       "knowledgeUnpublish": "unpublish this entry from the knowledge base “{{base}}”",
-      "unknown": "do something this version of the app cannot describe. Reload the page to see what it is"
+      "unknown": "do something this version of the app cannot describe. Reload the page to see what it is",
+      "catalogPublish": "publish a new version of an organization skill",
+      "catalogPublishDraft": "publish a draft of an organization skill",
+      "catalogPublishNew": "publish a new organization skill",
+      "catalogPublishNewDraft": "publish a draft of a new organization skill",
+      "catalogLive": "make a version of an organization skill live",
+      "catalogRollback": "roll an organization skill back to an earlier version",
+      "catalogUnpublish": "unpublish an organization skill",
+      "catalogDiscard": "discard the draft of an organization skill",
+      "catalogMaintainerAdd": "add a maintainer to an organization skill",
+      "catalogMaintainerRemove": "remove a maintainer from an organization skill",
+      "catalogAsk": "ask admins to deploy an organization skill",
+      "catalogAudience": "change who an organization skill reaches",
+      "catalogDismiss": "dismiss a request for an organization skill"
     },
     "where": {
       "workspace": "in “{{workspace}}”",
@@ -4019,7 +4045,22 @@
         "team": "Members of the team will read it."
       },
       "unpublished": "Members will no longer see it.",
-      "cannotUndo": "This can't be undone."
+      "cannotUndo": "This can't be undone.",
+      "catalog": {
+        "newReachesNoOne": "It reaches no one until an admin sets who gets it.",
+        "draftOnlyYou": "Only you get the draft until it is made live.",
+        "replacesDraft": "Replaces the draft v{{version}}.",
+        "liveNow": "Live now: v{{version}}",
+        "reaches": "Reaches: {{who}}",
+        "unpublished": "Everyone it reaches loses it. Its versions stay and it can be made live again.",
+        "person": "Person: {{person}}",
+        "for": "For: {{who}}",
+        "reachesNow": "Reaches now: {{who}}",
+        "willReach": "Will reach: {{who}}",
+        "requestedBy": "Requested by: {{who}}",
+        "wholeOrg": "the whole organization",
+        "noOne": "no one"
+      }
     },
     "expiresIn": "Expires in {{time}}",
     "more": "+{{count}} more waiting",
@@ -4041,7 +4082,30 @@
     "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",
     "secretUndelivered": "Saved. The request had already ended, so the agent wasn't told.",
     "secretLimit": "Secrets holds {{max}} of {{max}}. Delete a key you no longer use, then save this one.",
-    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it."
+    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it.",
+    "makeLive": "Make live",
+    "rollBack": "Roll back",
+    "discard": "Discard",
+    "add": "Add",
+    "askAdmins": "Ask admins",
+    "dismiss": "Dismiss",
+    "diff": {
+      "title": "Changes to the files",
+      "added": "Added",
+      "removed": "Removed",
+      "changed": "Changed",
+      "binary": "Not text, so no line-by-line view.",
+      "tooLarge": "Too large to show here.",
+      "cap": "Not shown: this request has room for only part of the changes.",
+      "empty": "An empty file.",
+      "unchanged": "The text is unchanged.",
+      "other": "Not shown line by line.",
+      "executable": "Now executable",
+      "notExecutable": "No longer executable",
+      "none": "No file changes.",
+      "notShown_one": "{{count}} file is not shown line by line.",
+      "notShown_other": "{{count}} files are not shown line by line."
+    }
   },
   "vendorTerms": {
     "title": "Accept {{name}}'s terms",
