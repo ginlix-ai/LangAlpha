@@ -51,6 +51,8 @@ async def _read_harness_blocks(
     turn_context: TurnContext | None,
     role: AgentRole,
     touched: set[str] | None = None,
+    group_bot: "GroupBot | None" = None,
+    own_data: bool = True,
 ) -> tuple[dict[str, str | None], ComputerReach | None]:
     """The baseline blocks the role adds, keyed by kind, read before the build,
     and the reach of its tools.
@@ -63,11 +65,25 @@ async def _read_harness_blocks(
     are read once for both: ``<activity>`` tells the agent which computers to
     name, and the reach is None when there is no other, which leaves the
     ``computer`` argument off its tools.
+
+    A bot seated on shared workspaces (``group_bot``), in either role, also
+    reaches their computers (``SeatedComputers``); an analyst bot reaches
+    those alone, never the user's other computers.
     """
-    if role != "chief_of_staff" or not user_id:
-        return {}, None
-    from src.server.database.computer import get_computer_roster
     from src.server.services.computer_reach import turn_computers
+
+    seated, shared = await _seated_computers(user_id, group_bot, own_data)
+    if role != "chief_of_staff" or not user_id:
+        reach = (
+            turn_computers(
+                user_id, session.computer_id, session, (), touched,
+                user_computers=False, seated=seated, shared=shared,
+            )
+            if user_id
+            else None
+        )
+        return {}, reach
+    from src.server.database.computer import get_computer_roster
     from src.tools.secretary.activity import read_activity
 
     try:
@@ -76,7 +92,11 @@ async def _read_harness_blocks(
         )
     except Exception:  # noqa: BLE001 - the turn runs on its own computer
         logger.warning("Could not read the computers of %s", user_id, exc_info=True)
-        return {"activity": None}, None
+        reach = turn_computers(
+            user_id, session.computer_id, session, (), touched,
+            user_computers=False, seated=seated, shared=shared,
+        )
+        return {"activity": None}, reach
     activity = await read_activity(
         user_id,
         home_id=home_id,
@@ -84,8 +104,31 @@ async def _read_harness_blocks(
         timezone=turn_context.tool_timezone if turn_context else "UTC",
         computers=computers,
     )
-    reach = turn_computers(user_id, session.computer_id, session, computers, touched)
+    reach = turn_computers(
+        user_id, session.computer_id, session, computers, touched, seated=seated, shared=shared
+    )
     return {"activity": activity}, reach
+
+
+async def _seated_computers(
+    user_id: str | None, group_bot: "GroupBot | None", own_data: bool
+) -> tuple[Any, list[dict[str, Any]]]:
+    """The shared workspaces' computers a bot's turn may reach, as a reader
+    each call asks again, and what it answers now; none for any other turn,
+    for a turn in a shared workspace itself, and when the read fails, which
+    leaves the turn without them."""
+    if group_bot is None or not user_id or group_bot.owner_id != user_id or not own_data:
+        return None, []
+    from src.server.services.computer_reach import SeatedComputers
+
+    seated = SeatedComputers(group_bot.owner_id, group_bot.bot_id)
+    try:
+        return seated, list(await seated())
+    except Exception:  # noqa: BLE001 - the turn runs without them
+        logger.warning(
+            "Could not read the shared computers of bot %s", group_bot.bot_id, exc_info=True
+        )
+        return None, []
 
 
 def _home_where_the_turn_runs(
@@ -213,8 +256,9 @@ async def build_agent_graph_with_session(
     main agent trim its checkpoint to its window (see ``compaction.window``);
     a build without one never trims. ``cancel_notices`` tells the agent of
     the user's cancels of its wakeups; a build without one tells it of none.
-    ``reached_computers`` collects the user's other computers a Chief of Staff
-    turn ran calls on, for the turn's end to back up. ``claude_code_launcher``
+    ``reached_computers`` collects the other computers a turn's calls ran on
+    (the user's, for a Chief of Staff, and a seated bot's shared workspaces'),
+    for the turn's end to back up. ``claude_code_launcher``
     says where a Claude Code turn's CLI runs (``AgentBuilder.build``), and
     ``thread_history`` serves the thread's own transcript to the file tools,
     ``transcript_origin`` names a snapshot fork's borrowed transcript files,
@@ -266,7 +310,7 @@ async def build_agent_graph_with_session(
         ),
         _read_harness_blocks(
             user_id, session, project.owner_id if project else "", thread_id,
-            turn_context, role, reached_computers,
+            turn_context, role, reached_computers, group_bot, own_data,
         ),
     )
 

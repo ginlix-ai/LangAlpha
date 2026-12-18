@@ -256,8 +256,10 @@ async def get_computer_for_workspace(
     does ``files_epoch``, which says which arrival of the files a worker's
     record of the folder is for, and ``previous_root_dirs`` and
     ``previous_dir_names``, which a fold of the workspace's older paths reads
-    beside the machine's own root and folder. None is normal for an unbound
-    Home and backfill shared-sandbox tie-break losers.
+    beside the machine's own root and folder, and ``workspace_name``, which
+    names a shared workspace's computer where the computer's own name, set
+    once from the workspace's, may be an older one. None is normal for an
+    unbound Home and backfill shared-sandbox tie-break losers.
     """
     workspace_id = normalize_uuid(workspace_id)
     if workspace_id is None:
@@ -267,7 +269,7 @@ async def get_computer_for_workspace(
         await cur.execute(
             f"""
             SELECT {computer_cols("c")}, w.dir_name, w.files_epoch, w.previous_root_dirs,
-                w.previous_dir_names
+                w.previous_dir_names, w.name AS workspace_name
             FROM computers c
             JOIN workspaces w ON w.computer_id = c.computer_id
             WHERE w.workspace_id = %s AND c.{FENCE_NOT_DELETED}

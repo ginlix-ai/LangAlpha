@@ -435,9 +435,11 @@ class AgentBuilder:
             cancel_notices: The user's cancels of wakeups on this thread,
                 read before every call. None for a build with no thread row
                 to read, which tells the agent of none.
-            computers: The user's other computers, which the Chief of Staff's
-                own Bash, ExecuteCode and file tools take a ``computer`` to run
-                on. None leaves every tool on this computer.
+            computers: The other computers the main agent's own Bash,
+                ExecuteCode and file tools take a ``computer`` to run on: the
+                user's, for the Chief of Staff, and the shared workspaces' a
+                bot is seated in, for a bot in either role. The host decides
+                which. None leaves every tool on this computer.
             claude_code_launcher: Where a Claude Code CLI runs, given the
                 sandbox and what admission let it run on (``Admitted``): the
                 turn's (``claude_code_admitted``), or its subagents' Claude
@@ -702,7 +704,12 @@ class AgentBuilder:
             own_data=own_data,
             thread_id=thread_id,
             user_id=str(user_id) if user_id else None,
-            computers=computers if role == "chief_of_staff" else None,
+            # The user's own computers alone: a send's files name no other.
+            computers=(
+                computers
+                if role == "chief_of_staff" and computers is not None and computers.user_computers
+                else None
+            ),
             tasks=_bg_registry,
             wakeups=wakeups_on,
             sandbox=backend,
@@ -1138,8 +1145,9 @@ class AgentBuilder:
 
         def tools_on(target: ComputerTarget) -> dict[str, Any]:
             """The machine tools over another computer's session. Each command
-            is still this thread's, so it hands off to it; the mount serves
-            it the computer's root, which is no workspace's folder."""
+            is still this thread's, so it hands off to it, where the computer
+            lets one move to the background; the mount serves it the
+            computer's root, which is no workspace's folder."""
             there = SandboxBackend(target.sandbox, operation_callback=operation_callback)
             there_call = CallContext(
                 workspace_id=None, thread_id=thread_id, timezone=call_context.timezone
@@ -1150,11 +1158,18 @@ class AgentBuilder:
                 "call_context": there_call,
                 "file_tools_only": file_tools_only,
                 "hand_off": (
-                    replace(hand_off, computer=target.name, computer_id=target.computer_id)
+                    replace(
+                        hand_off,
+                        computer=target.name,
+                        computer_id=target.computer_id,
+                        background=target.background,
+                    )
                     if hand_off is not None
                     else None
                 ),
-                "wake": main_wake,
+                # A wait cut short hands its command off, which a computer
+                # whose commands stay in the call has no room for.
+                "wake": main_wake if target.background else None,
             }
             built = [
                 create_execute_code_tool(there, mcp_registry, **machine),
@@ -1165,16 +1180,19 @@ class AgentBuilder:
             ]
             return {tool.name: tool for tool in built}
 
-        # Only the Chief of Staff's own: a subagent's tools stay on this
-        # computer, as an analyst's do.
-        reach = computers if role == "chief_of_staff" else None
+        # The main agent's own, wherever the host gave a reach (the Chief of
+        # Staff's, and a seated bot's in either role): a subagent's tools
+        # stay on this computer.
+        reach = computers
         if reach is not None:
             computer_tools = ComputerTools(reach, tools_on, sandbox)
             tools = [
                 computer_tools.wrap(tool) if tool.name in REACHABLE_TOOLS else tool
                 for tool in tools
             ]
-            tools.append(create_copy_file_tool(reach))
+            if reach.user_computers:
+                # Its words name the user's computers alone.
+                tools.append(create_copy_file_tool(reach))
 
         for part in installed_parts():
             if part.main_middleware is not None:

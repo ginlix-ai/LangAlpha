@@ -153,13 +153,19 @@ async def bot_seats(user_id: str, bot_ids: Iterable[str]) -> dict[str, list[dict
     return {bot: _places(rows) for bot, rows in found.items()}
 
 
-async def counting_seats_of_bot(owner_id: str, bot_id: str) -> list[dict[str, Any]]:
+async def counting_seats_of_bot(
+    owner_id: str, bot_id: str, *, unknown_raises: bool = False
+) -> list[dict[str, Any]]:
     """The bot's seats that count now, for its owner ``owner_id``. Its rows
-    are read first, so a bot with none asks nothing of the account."""
+    are read first, so a bot with none asks nothing of the account.
+    ``unknown_raises`` as :func:`seat_of` takes it."""
     if not may_read():
         return []
     rows = [s for s in await seats_db.seats_of_bot(bot_id) if s["owner_id"] == owner_id]
-    return await counting(rows) if rows else []
+    if not rows:
+        return []
+    owner = await seat_of(owner_id, unknown_raises=unknown_raises)
+    return [s for s in rows if _counts(s, owner)]
 
 
 async def has_counting_seat(user_id: str, bot_id: str) -> bool:

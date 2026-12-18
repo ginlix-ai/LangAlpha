@@ -62,7 +62,7 @@ from src.server.models.chat_attachment import (
     TurnAttachments,
     kind_of_mime,
 )
-from src.server.services.report_back.agent_message import quote_name
+from src.server.services.report_back.agent_message import escape_body, quote_name
 from src.server.services.report_back.notify_turn import (
     NotOwed,
     ReportPipeline,
@@ -102,6 +102,12 @@ FILES_ASK = (
 #: and of those it does not bring, each with how to get it (draft wording).
 CARRIED_THERE = "Files this call brings, already saved:"
 CARRIED_NAMED = "Files this call does not bring:"
+#: Where the bot's machine tools reach the workspace's folder, said when they
+#: do (``computer_reach.SeatedComputers``).
+REACHES_FOLDER = (
+    'Your Bash, ExecuteCode and file tools reach this workspace\'s folder, {path}, '
+    'when you pass `computer` "{computer}".'
+)
 
 
 async def carried(post_id: str, bot_id: str, workspace_id: Optional[str]) -> Carried:
@@ -175,6 +181,7 @@ def mention_text(
     quoted: Optional[tuple[str, str]] = None,
     spot: Optional[SpotShown] = None,
     files: Optional[Carried] = None,
+    folder: Optional[tuple[str, str]] = None,
 ) -> str:
     """What the bot reads of a mention: which bot it is (``you``) and whose
     call it is (``user``), as ``context`` labels them in the messages below,
@@ -183,8 +190,10 @@ def mention_text(
     them), the chat's recent messages or that message and its comments as
     context (``pushed``), the spot's file and place (``spot``), what the
     call quotes (``quoted``, its writer and words), the files it brings that
-    the turn does not copy (``files``), then the mention, or for one of
-    files alone a line saying so."""
+    the turn does not copy (``files``), where its tools reach the
+    workspace's folder (``folder``: the computer's name and the folder's
+    whole path), then the mention, or for one of files alone a line saying
+    so."""
     handle = report.thread_handle or report.thread_id
     chat = group_address(handle)
     comments = report.parent_number is not None
@@ -231,6 +240,9 @@ def mention_text(
     if quoted:
         lines.append(f"<{QUOTED_TAG}> holds the words the user quoted.")
     lines += _carried_lines(files, handle)
+    if folder is not None:
+        computer, path = folder
+        lines.append(REACHES_FOLDER.format(computer=escape_body(computer), path=escape_body(path)))
     lines.append("</system>")
     if pushed.entries:
         lines += [f"<{MESSAGES_TAG}>", *pushed.entries, f"</{MESSAGES_TAG}>"]
@@ -342,6 +354,7 @@ async def mention_verdict(
     from src.server.database import thread_posts as posts_db
     from src.server.models.bot import settings_of
     from src.server.models.thread_post import post_files
+    from src.server.services.computer_reach import shared_folder
     from src.server.services.thread_handles import handle_now
     from src.server.services.thread_posts.history import recent_comments, recent_messages
 
@@ -390,6 +403,9 @@ async def mention_verdict(
     )
     spot = SpotShown(post.get("spot_file_name"), post.get("spot_anchor") or {}) if spot_id else None
     one_answer = settings_of(bot).reply_style == "one_answer"
+    # The seat _due just found counting is what gives the bot's turn its reach
+    # of this workspace's computer (``agent_build._seated_computers``).
+    folder = await shared_folder(str(source["workspace_id"]))
     return OwedMention(
         report,
         owner_id,
@@ -403,6 +419,7 @@ async def mention_verdict(
             quoted=quoted_words(post),
             spot=spot,
             files=files,
+            folder=folder,
         ),
         one_answer,
     )
