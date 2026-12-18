@@ -588,6 +588,7 @@ export interface SshPairing {
   /** `echo 'url = "<script_url>"' | curl -fsSL -K - | sh`, run on the machine as the login to use. */
   command: string;
   linux_helper_command?: string | null;
+  linux_helper_pairing_code?: string | null;
   script_url: string;
   expires_at: string;
   /** The command reaches the server only from the machine running it, so it adds that machine alone. */
