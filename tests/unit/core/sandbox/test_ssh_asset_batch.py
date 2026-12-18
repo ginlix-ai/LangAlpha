@@ -2271,21 +2271,24 @@ async def test_colliding_docs_match_the_retained_wrapper(machine, source, invali
     assert winner in wrapper and skipped not in wrapper
 
 
-async def test_shared_guidance_change_invalidates_only_affected_receipts(machine):
+async def test_shared_examples_converge_across_different_cached_hints(machine):
     machine.tool_generator = ToolFunctionGenerator()
 
-    async def sync(folder, server, *, read_only=False):
+    async def sync(folder, server, *, read_only=False, ledger=None):
         config = MCPServerConfig(
             name=server, transport="http", url="https://example.invalid", source="user"
         )
         machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[config]))
         tool = MCPToolInfo("quote", "Get.", {"type": "object"}, server, read_only_hint=read_only)
+        agreed = MCPToolInfo("other", "Get.", {"type": "object"}, server, read_only_hint=True)
         await tool_overlay.install_tool_modules(
             machine,
             project=ProjectContext(folder, folder),
-            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: [tool]}),
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: [tool, agreed]}),
             tool_version="new" if read_only else "old",
+            union_ledger=ledger,
         )
+        assert tool.read_only_hint is read_only
         return json.loads(Path(machine.layout.union_ledger).read_bytes())
 
     await sync("alpha", "shared")
@@ -2295,14 +2298,39 @@ async def test_shared_guidance_change_invalidates_only_affected_receipts(machine
     page = Path(machine.layout.for_workspace("alpha").tools_docs, "shared/quote.md")
     assert "## Import" in page.read_text()
 
-    after = await sync("beta", "shared", read_only=True)
-    assert "result = quote()" in page.read_text()
-    assert after["config_version"] == before["config_version"]
-    assert after["tool_versions"] == {"beta": "new", "other": "old"}
-    assert machine.asset_installer.overlay_due(ProjectContext("alpha", "alpha"), after, "old")
+    wrapper = Path(machine.layout.for_workspace("alpha").tools, "shared.py")
+    for folder in ("beta", "alpha", "beta"):
+        after = await sync(folder, "shared", read_only=folder == "beta")
+        assert "## Import" in page.read_text()
+        assert "result = quote()" not in wrapper.read_text()
+        assert "result = other()" in wrapper.read_text()
+        assert after["config_version"] == before["config_version"]
+        assert after["tool_versions"] == {"alpha": "old", "beta": "new", "other": "old"}
 
+    # The last dissenting workspace refreshes, changing actual shared content.
     current = await sync("alpha", "shared", read_only=True)
+    assert "result = quote()" in page.read_text()
+    assert current["tool_versions"] == {"alpha": "new", "other": "old"}
+    assert machine.asset_installer.overlay_due(ProjectContext("beta", "beta"), current, "new")
+    current = await sync("beta", "shared", read_only=True)
     assert current["tool_versions"] == {"alpha": "new", "beta": "new", "other": "old"}
+
+    # A sibling changed after beta read the ledger. Neither receipt may
+    # certify beta's stale rendering, and the ordinary retry must converge.
+    await sync("alpha", "shared")
+    raced = await sync("beta", "shared", read_only=True, ledger=current)
+    assert raced["tool_versions"] == {"other": "old"}
+    await sync("beta", "shared", read_only=True)
+    await sync("alpha", "shared")
+    assert "## Import" in page.read_text()
+
+    # Removing the dissenting owner lets beta publish the example again.
+    removed = await sync("alpha", "separate")
+    assert "beta" not in removed["tool_versions"]
+    assert not page.exists()
+    await sync("beta", "shared", read_only=True)
+    beta = Path(machine.layout.for_workspace("beta").tools_docs, "shared/quote.md")
+    assert "result = quote()" in beta.read_text()
 
 
 @pytest.mark.parametrize("source", ["builtin", "user"])

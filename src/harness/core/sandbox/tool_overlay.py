@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
+from copy import copy
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -33,6 +34,7 @@ from ..mcp_sanitize import (
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
 from ._shared import _hash_dict
+from ._tool_reconcile import shared_hints
 
 if TYPE_CHECKING:
     from ._tool_reconcile import OverlayArgs
@@ -41,7 +43,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "5"
+OVERLAY_SELECTION_VERSION = "6"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -181,8 +183,10 @@ async def install_tool_modules(
     """
     layout = SandboxLayout(sandbox._work_dir)
     workspace = layout.for_workspace(project.dir_name)
-    if union_ledger is None and sandbox.asset_installer.requires_tool_project:
-        union_ledger = await read_union_ledger(sandbox, layout, strict=True)
+    if union_ledger is None:
+        union_ledger = await read_union_ledger(
+            sandbox, layout, strict=sandbox.asset_installer.requires_tool_project
+        )
 
     # Trust is computed ONCE here, per server, and passed across the codegen
     # boundary as a bool -- codegen never re-derives it from the raw source
@@ -244,6 +248,9 @@ async def install_tool_modules(
 
     expected_docs: dict[str, list[str]] = {}
     server_digests: dict[str, str] = {}
+    read_only_hints: dict[str, list[str]] = {}
+    rendered_hints: dict[str, list[str]] = {}
+    prior_hints = union_ledger.get("read_only_hints", {})
     for server_name, tools in tools_by_server.items():
         start = len(uploads)
         # Fail closed: a server present in the registry but missing from the
@@ -251,6 +258,20 @@ async def install_tool_modules(
         # guess here costs sanitization, not a docstring breakout.
         untrusted = untrusted_by_name.get(server_name, True)
         selected = selected_tools(tools, untrusted=untrusted)
+        names_with_hint = sorted(t.name for t in selected if t.read_only_hint is True)
+        read_only_hints[server_name] = names_with_hint
+        shared = shared_hints(
+            {**prior_hints.get(server_name, {}), project.claim: names_with_hint}
+        )
+        rendered_hints[server_name] = sorted(shared)
+        if len(shared) != len(names_with_hint):
+            # Never change the source registry. The next sync needs the
+            # original hints even if this publication omits an example.
+            tools = [copy(tool) for tool in tools]
+            for tool in tools:
+                if tool.name not in shared:
+                    tool.read_only_hint = False
+            selected = selected_tools(tools, untrusted=untrusted)
         uploads.append(
             (
                 sandbox.tool_generator.generate_tool_module(
@@ -312,6 +333,8 @@ async def install_tool_modules(
         ),
         "expectedDocs": expected_docs,
         "serverDigests": server_digests,
+        "readOnlyHints": read_only_hints,
+        "renderedHints": rendered_hints,
         "links": [
             list(pair) for pair in overlay_link_plan(layout, workspace, server_names)
         ],

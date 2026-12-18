@@ -1360,6 +1360,7 @@ class TestStaleDocSweep:
             sandbox,
             project=ProjectContext("ws-broker", self.DIR),
             mcp_registry=sandbox.mcp_registry,
+            union_ledger={},
         )
         uploads = sandbox._runtime_call.await_args_list[0].args[1]
         blob = next(body for body, path in uploads if ".union_args." in path)
@@ -1397,6 +1398,7 @@ class TestStaleDocSweep:
             sandbox,
             project=ProjectContext("ws-broker", self.DIR),
             mcp_registry=sandbox.mcp_registry,
+            union_ledger={},
         )
 
         uploads = sandbox._runtime_call.await_args_list[0].args[1]
@@ -1447,6 +1449,7 @@ class TestStaleDocSweep:
                 sandbox,
                 project=ProjectContext("ws-broker", self.DIR),
                 mcp_registry=sandbox.mcp_registry,
+                union_ledger={},
             )
 
     def test_a_path_another_writer_took_is_not_a_failure(

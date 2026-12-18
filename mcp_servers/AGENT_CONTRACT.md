@@ -182,7 +182,11 @@ contract and a date range before its expiration.
 
 The wrapper and Markdown show the same call. A tool without an explicit
 `readOnlyHint: true`, a tool marked destructive, or a tool without a complete
-valid example gets only an import in Markdown. Hints affect documentation only.
+valid example gets only an import in Markdown. Workspaces on one computer share
+the server's wrapper and Markdown. If their cached snapshots disagree about
+a tool's read-only hint, the shared docs omit that call until the snapshots
+agree or the dissenting workspace stops using the server. Hints affect
+documentation only.
 Keep credentials, private IDs and host-filled arguments out of examples.
 If callers must supply a vault secret, leave the call out and document how
 to retrieve the secret in the argument description.

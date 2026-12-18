@@ -33,6 +33,8 @@ class OverlayArgs(TypedDict):
     wsConfig: dict
     expectedDocs: dict[str, list[str]]
     serverDigests: dict[str, str]
+    readOnlyHints: dict[str, list[str]]
+    renderedHints: dict[str, list[str]]
     links: list[list[str]]
     legacyClient: str
 
@@ -500,6 +502,45 @@ def commit_tools(args, ledger, journal, recovery, remaining):
         print(f"Could not update tool recovery journal: {exc}", file=sys.stderr)
 
 
+def shared_hints(by_owner):
+    """Only publish examples endorsed by every snapshot sharing the files."""
+    return set.intersection(*(set(names) for names in by_owner.values())) if by_owner else set()
+
+
+def record_guidance(args, previous, ledger):
+    claim = args["claim"]
+    versions = ledger["tool_versions"]
+    digests = dict(previous.get("server_digests", {}))
+    hints = {}
+    for name, owners in ledger["claims"].items():
+        prior = previous.get("read_only_hints", {}).get(name, {})
+        current = {owner: prior[owner] for owner in owners if owner in prior}
+        if name in args.get("readOnlyHints", {}):
+            current[claim] = args["readOnlyHints"][name]
+        if current:
+            hints[name] = current
+
+        # A sibling can leave or refresh after the host renders the files.
+        # Don't stamp even the writer if the next sync needs to render again.
+        if name in args.get("serverDigests", {}):
+            digest = args["serverDigests"][name]
+            if digest != digests.get(name):
+                for owner in owners:
+                    if owner != claim:
+                        versions.pop(owner, None)
+            digests[name] = digest
+            rendered = set(args["renderedHints"][name])
+        else:
+            rendered = shared_hints(prior)
+        if rendered != shared_hints(current):
+            for owner in owners:
+                versions.pop(owner, None)
+    ledger["read_only_hints"] = hints
+    ledger["server_digests"] = {
+        name: digests[name] for name in ledger["claims"] if name in digests
+    }
+
+
 def reconcile(
     args: OverlayArgs, *, consume=None, publish=None, track=None, files=None, publication=None
 ):
@@ -601,22 +642,11 @@ def reconcile(
             recovery["relinking"] = claim
             write_json(journal, recovery)
         linked = link_overlay(args["wsDocs"], args["links"])
-        # All claimants link to the same files. Only a workspace that
-        # installed the current contents may keep its sync receipt. Compare
-        # under the union lock, preserving digests for untouched servers.
-        digests = dict(previous.get("server_digests", {}))
-        for name, digest in args.get("serverDigests", {}).items():
-            if digests.get(name) != digest:
-                for owner in ledger["claims"].get(name, ()):
-                    ledger["tool_versions"].pop(owner, None)
-            digests[name] = digest
-        ledger["server_digests"] = {
-            name: digests[name] for name in ledger["claims"] if name in digests
-        }
         if args.get("toolVersion") and not unavailable:
             ledger["tool_versions"][claim] = args["toolVersion"]
         else:
             ledger["tool_versions"].pop(claim, None)
+        record_guidance(args, previous, ledger)
         if publish is None:
             write_json(args["ledger"], ledger)
         else:
