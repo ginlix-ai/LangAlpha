@@ -280,6 +280,7 @@ test('Sync can be disabled while a pane loads older sessions and re-enabled from
     await pan();
     await expect.poll(() => [...older].sort()).toEqual(['AAPL', 'SPY']);
     await expect(plots.first().getByRole('status', { name: 'Loading earlier prices…' })).toBeVisible();
+    await expect(plots.first().getByText('Loading earlier prices…', { exact: true })).toBeVisible();
     await sync.click({ timeout: 3000 });
     await expect(sync).toHaveAttribute('aria-pressed', 'false');
   } finally {

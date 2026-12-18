@@ -201,7 +201,7 @@ describe('ChartLayerLegend', () => {
     await loaded;
     expect(container).toBeEmptyDOMElement();
     await act(() => applyChartLayerEvent(queryClient, { op: 'add', ...makeStored({ id: 'late', title: 'Late' }) }));
-    expect(screen.getByRole('button', { name: /Late/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Late/ })).toBeInTheDocument();
   });
 });
 
