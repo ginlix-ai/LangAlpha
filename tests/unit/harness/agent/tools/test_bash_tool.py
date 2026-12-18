@@ -626,6 +626,69 @@ class TestHandOff:
         assert msg.content.startswith("ERROR")
 
 
+class TestAComputerWhoseCommandsStayInTheCall:
+    """A shared workspace's computer reached through a bot's seat
+    (``HandOff.background`` False): nothing may follow a command there for
+    the thread once the seat is lost, so none moves to the background."""
+
+    @staticmethod
+    def _there() -> HandOff:
+        return HandOff(
+            thread_id=THREAD,
+            user_id="user-1",
+            workspace_id=WORKSPACE,
+            wakeups=True,
+            computer="Semis",
+            computer_id=COMPUTER,
+            background=False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_command_past_its_wait_is_stopped_not_recorded(self):
+        backend = _backend(outcome(done=False, duration_s=300))
+        config = {
+            **_CONFIG,
+            "configurable": {TURN_DEADLINE_KEY: time.time() + 3600, TURN_TIME_LIMIT_KEY: 3600},
+        }
+        with patch(_RECORD, new=AsyncMock()) as record:
+            msg = await _main(backend, hand_off=self._there()).ainvoke(
+                tool_call("Bash", command="python backtest.py"), config
+            )
+        record.assert_not_awaited()
+        # Stopped at its own wait, not held to the turn's clock.
+        backend.continue_job.assert_not_awaited()
+        backend.stop_job_with_trace.assert_awaited_once()
+        assert msg.content == (
+            "ERROR: Stopped after 5m: a command on this computer does not move to the "
+            "background, so one still running at its timeout is stopped. What it wrote is "
+            f'in {LOG} on computer "Semis" (computer_id {COMPUTER}).'
+        )
+
+    @pytest.mark.asyncio
+    async def test_run_in_background_runs_nothing(self):
+        backend = _backend(outcome(done=False, duration_s=0.1))
+        with patch(_RECORD, new=AsyncMock()) as record:
+            msg = await _main(backend, hand_off=self._there()).ainvoke(
+                tool_call("Bash", command="python -m http.server", run_in_background=True),
+                _CONFIG,
+            )
+        backend.start_bash_job.assert_not_awaited()
+        record.assert_not_awaited()
+        assert msg.content == (
+            "ERROR: A command on this computer cannot run in the background, so it did "
+            "not run. Run it without run_in_background: one still running at its timeout "
+            "is stopped."
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_command_that_ends_in_its_wait_returns_as_anywhere(self):
+        backend = _backend(outcome(output="done"))
+        msg = await _main(backend, hand_off=self._there()).ainvoke(
+            tool_call("Bash", command="ls"), _CONFIG
+        )
+        assert msg.content == "done"
+
+
 def _not_launched(backend: Any, *, disk_full: bool) -> Any:
     from tests.unit.harness.agent.job_fakes import job_ref
 

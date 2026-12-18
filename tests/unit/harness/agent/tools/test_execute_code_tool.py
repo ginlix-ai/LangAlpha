@@ -221,6 +221,41 @@ class TestHandOff:
         assert 2900 < backend.continue_job.await_args.args[1] < 3600
 
 
+class TestAComputerWhoseCommandsStayInTheCall:
+    """A shared workspace's computer (``HandOff.background`` False): a run
+    still going at its wait is stopped, never recorded for the thread."""
+
+    @pytest.mark.asyncio
+    async def test_a_run_past_its_wait_is_stopped_not_recorded(self):
+        backend = _backend(outcome(done=False, duration_s=300))
+        there = HandOff(
+            thread_id=THREAD,
+            user_id="user-1",
+            workspace_id="00000000-0000-4000-8000-00000000aaaa",
+            wakeups=True,
+            computer="Semis",
+            computer_id="00000000-0000-4000-8000-00000000cccc",
+            background=False,
+        )
+        tool = create_execute_code_tool(
+            backend,
+            None,
+            "6a7c8021",
+            session=SimpleNamespace(computer_id="00000000-0000-4000-8000-00000000cccc"),
+            hand_off=there,
+        )
+        config = {
+            **_CONFIG,
+            "configurable": {TURN_DEADLINE_KEY: time.time() + 3600, TURN_TIME_LIMIT_KEY: 3600},
+        }
+        with patch(_RECORD, new=AsyncMock()) as record:
+            msg = await tool.ainvoke(tool_call("ExecuteCode", code="run()"), config)
+        record.assert_not_awaited()
+        backend.continue_job.assert_not_awaited()
+        backend.stop_job_with_trace.assert_awaited_once()
+        assert msg.content.startswith("ERROR: Stopped after 5m")
+
+
 class TestSubagent:
     @pytest.mark.asyncio
     async def test_a_subagent_waits_until_the_run_ends(self):

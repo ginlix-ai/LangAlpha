@@ -881,3 +881,331 @@ async def _reach_with_row(manager, turn):
         ),
     ):
         return await turn.reach("Studio Mac")
+
+
+# -- a bot's reach of the shared workspaces it is seated in ---------------------
+
+SHARED_ID = "55555555-5555-5555-5555-555555555555"
+SHARED_WS = "66666666-6666-6666-6666-666666666666"
+HOLDER = "shared-77777777-7777-7777-7777-777777777777"
+SHARED_ROW = {
+    "computer_id": SHARED_ID,
+    "name": "Semis desk",
+    "user_id": HOLDER,
+    "kind": "daytona",
+    "root_dir": "/home/daytona",
+    "dir_name": "semis-desk",
+    "status": "running",
+    computer_reach.SHARED_WORKSPACE: SHARED_WS,
+}
+
+
+class _Seated:
+    """A bot's seated computers, answering each read in turn (the last again)."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers) or [[SHARED_ROW]]
+        self.reads = 0
+
+    async def __call__(self):
+        answer = self.answers[min(self.reads, len(self.answers) - 1)]
+        self.reads += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _holder_manager(session=None):
+    manager = _manager(session)
+    manager.get_session_for_workspace = AsyncMock(return_value=session or SimpleNamespace(sandbox=None))
+    return manager
+
+
+def _bot_reach(seated, *, roster=ROWS, user_computers=True, touched=None):
+    return turn_computers(
+        USER, HOME_ID, OWN, roster, touched,
+        user_computers=user_computers, seated=seated, shared=[SHARED_ROW],
+    )
+
+
+@contextmanager
+def _on_shared(manager, *, refuse=None):
+    with (
+        patch.object(computer_reach, "get_computer_roster", AsyncMock(return_value=ROWS)),
+        patch.object(computer_reach, "get_computer", AsyncMock(return_value=dict(SHARED_ROW))),
+        patch.object(computer_reach, "get_computer_folders", AsyncMock(return_value={"semis-desk": SHARED_WS})),
+        patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=manager),
+        patch("src.server.services.account.refuse_machine_use", refuse or AsyncMock()),
+    ):
+        yield
+
+
+@pytest.mark.asyncio
+async def test_a_bots_reach_lists_the_shared_computer_and_wakes_it_as_its_holder():
+    """As a member's turn acquires the workspace, never ``reach_computer``,
+    which keeps the caller's data token there and prunes thread dirs against
+    the caller's Home."""
+    touched: set[str] = set()
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated(), touched=touched)
+    with _on_shared(manager):
+        target = await turn.reach("Semis desk")
+    assert target.computer_id == SHARED_ID
+    assert target.root == "/home/daytona"
+    assert tuple(target.project.sibling_dir_names) == ("semis-desk",)
+    # Nothing may follow a command there once the seat is lost.
+    assert target.background is False
+    manager.get_session_for_workspace.assert_awaited_once_with(SHARED_WS, user_id=HOLDER)
+    manager.reach_computer.assert_not_awaited()
+    # Backed up at the turn's end, as a call on another computer is.
+    assert touched == {SHARED_ID}
+
+
+@pytest.mark.asyncio
+async def test_the_users_own_computers_are_still_reached_as_before_beside_it():
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated())
+    with _on_shared(manager):
+        target = await turn.reach("Studio Mac")
+    assert target.background is True
+    manager.reach_computer.assert_awaited_once_with(MAC_ID, user_id=USER)
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_lost_seat_refuses_the_next_call_and_runs_nothing():
+    manager = _holder_manager()
+    seated = _Seated([SHARED_ROW], [])
+    turn = _bot_reach(seated)
+    with _on_shared(manager):
+        await turn.reach("Semis desk")
+        with pytest.raises(ComputerUnreachable) as e:
+            await turn.reach("Semis desk")
+    assert str(e.value) == (
+        'Computer "Semis desk" was not used: you no longer have a seat in its shared '
+        "workspace, so nothing ran there."
+    )
+    assert seated.reads == 2
+    manager.get_session_for_workspace.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_seat_lost_before_the_first_call_is_refused_as_such():
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated([]))
+    with _on_shared(manager), pytest.raises(ComputerUnreachable) as e:
+        await turn.reach("semis desk")
+    assert "you no longer have a seat" in str(e.value)
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_account_that_cannot_be_read_refuses_the_call_without_saying_the_seat_is_gone():
+    from src.server.services.account import AccountUnknown
+
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated([SHARED_ROW], AccountUnknown()))
+    with _on_shared(manager):
+        await turn.reach("Semis desk")
+        with pytest.raises(ComputerUnreachable) as e:
+            await turn.reach("Semis desk")
+        # The user's own computers are not held up by it.
+        assert (await turn.reach("Studio Mac")).computer_id == MAC_ID
+    assert "could not be checked" in str(e.value)
+    assert "seat" not in str(e.value)
+
+
+def test_a_name_is_picked_as_a_calls_frame_prints_it_with_its_ampersand_escaped():
+    rows = [*ROWS, {"computer_id": "33333333-3333-3333-3333-333333333333", "name": "M&A desk"}]
+    assert pick_computer(rows, "M&amp;A desk")["computer_id"] == "33333333-3333-3333-3333-333333333333"
+    assert pick_computer(rows, "M&A desk")["computer_id"] == "33333333-3333-3333-3333-333333333333"
+
+
+_SHARED_AS_MAC = {**SHARED_ROW, "name": "Studio Mac"}
+
+
+@pytest.mark.asyncio
+async def test_a_lost_seat_is_refused_even_where_the_users_own_computer_has_its_name():
+    """The call was written for the shared computer; it must not run on the
+    user's own in its place."""
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated([]))
+    turn.seated([_SHARED_AS_MAC])
+    with _on_shared(manager), pytest.raises(ComputerUnreachable) as e:
+        await turn.reach("Studio Mac")
+    assert str(e.value) == computer_reach.SEAT_LOST.format(name="Studio Mac")
+    manager.reach_computer.assert_not_awaited()
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_seat_that_cannot_be_checked_is_not_run_on_the_users_computer_of_its_name():
+    manager = _holder_manager()
+    unread = HTTPException(status_code=503, detail={"type": "service_unavailable"})
+    turn = _bot_reach(_Seated(unread))
+    turn.seated([_SHARED_AS_MAC])
+    with _on_shared(manager), pytest.raises(ComputerUnreachable) as e:
+        await turn.reach("Studio Mac")
+    assert "could not be checked" in str(e.value)
+    assert 'Computer "Studio Mac"' in str(e.value)
+    manager.reach_computer.assert_not_awaited()
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_every_call_is_judged_as_a_members_turn_there():
+    """The machine policy for the user, as ``requested_workspace`` asks it of
+    a member's turn, on every call, a remembered wake included."""
+    from src.server.services.account import AccountSuspended
+
+    manager = _holder_manager()
+    manager.cached_session_for_computer = lambda row: manager.get_session_for_workspace.return_value
+    refuse = AsyncMock()
+    turn = _bot_reach(_Seated())
+    with _on_shared(manager, refuse=refuse):
+        await turn.reach("Semis desk")
+        assert ("daytona", USER) in [c.args for c in refuse.await_args_list]
+        refuse.side_effect = AccountSuspended(
+            status_code=403, detail={"type": "account_suspended", "message": "Ask an admin."}
+        )
+        with pytest.raises(ComputerUnreachable) as e:
+            await turn.reach("Semis desk")
+    assert "access through the user's organization has ended" in str(e.value)
+    manager.get_session_for_workspace.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_analyst_bots_reach_holds_the_shared_computers_alone():
+    """An analyst never reaches the user's other computers."""
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated(), user_computers=False)
+    assert turn.user_computers is False
+    assert turn.field == computer_reach.SHARED_FIELD
+    with _on_shared(manager):
+        with pytest.raises(ComputerUnreachable) as e:
+            await turn.reach("Studio Mac")
+        assert 'no computer named "Studio Mac"' in str(e.value)
+        assert MAC_ID not in str(e.value)
+        # Its own computer still answers as its own.
+        assert await turn.reach("Cloud computer") is None
+        assert await turn.elsewhere() == ()
+    manager.reach_computer.assert_not_awaited()
+
+
+def test_a_bot_with_one_computer_gets_a_reach_of_its_shared_ones():
+    turn = turn_computers(USER, HOME_ID, OWN, ROWS[:1], seated=_Seated(), shared=[SHARED_ROW])
+    assert isinstance(turn, TurnComputers)
+    assert (turn.user_computers, turn.field) == (False, computer_reach.SHARED_FIELD)
+
+
+def test_a_bot_in_home_with_several_computers_reaches_both():
+    turn = turn_computers(USER, HOME_ID, OWN, ROWS, seated=_Seated(), shared=[SHARED_ROW])
+    assert (turn.user_computers, turn.field) == (True, computer_reach.USERS_AND_SHARED_FIELD)
+
+
+def test_without_a_seat_the_reach_is_as_it_was():
+    from harness.agent.tools.computer_reach import COMPUTER_FIELD
+
+    assert turn_computers(USER, HOME_ID, OWN, ROWS[:1], seated=_Seated(), shared=[]) is None
+    assert turn_computers(USER, HOME_ID, OWN, ROWS, user_computers=False, seated=None) is None
+    turn = turn_computers(USER, HOME_ID, OWN, ROWS, seated=_Seated(), shared=[])
+    assert (turn.user_computers, turn.field) == (True, COMPUTER_FIELD)
+
+
+@pytest.mark.asyncio
+async def test_a_copy_to_or_from_a_shared_computer_goes_through_the_server():
+    """Object storage is the user's own."""
+    manager = _holder_manager()
+    turn = _bot_reach(_Seated())
+    with _on_shared(manager):
+        shared = await turn.reach("Semis desk")
+    sandbox = SimpleNamespace(working_dir="/w")
+    mac = ComputerTarget(MAC_ID, "Studio Mac", SimpleNamespace(sandbox=sandbox), ProjectContext("", None), "/r")
+    shared = ComputerTarget(SHARED_ID, "Semis desk", SimpleNamespace(sandbox=sandbox), shared.project, "/home/daytona")
+    with (
+        patch.object(computer_reach, "transfer_mode", return_value="direct"),
+        patch.object(computer_reach, "ship_via_store", AsyncMock()) as ship,
+    ):
+        assert await turn.ship(mac, object(), shared) is None
+        assert await turn.ship(shared, object(), mac) is None
+    ship.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_seated_computers_are_the_workspaces_of_counting_seats_held_by_a_holder():
+    seats = [
+        {"workspace_id": SHARED_WS, "thread_id": None},
+        {"workspace_id": SHARED_WS, "thread_id": "t-1"},
+        {"workspace_id": "w-own"},
+    ]
+    rows = {
+        SHARED_WS: {"computer_id": SHARED_ID, "user_id": HOLDER, "name": "Semis desk"},
+        # No seat opens a person's own computer.
+        "w-own": {"computer_id": MAC_ID, "user_id": USER, "name": "Studio Mac"},
+    }
+    counting = AsyncMock(return_value=seats)
+    with (
+        patch("src.server.services.bots.seats.counting_seats_of_bot", counting),
+        patch.object(
+            computer_reach, "get_computer_for_workspace", AsyncMock(side_effect=lambda w: rows.get(w))
+        ),
+    ):
+        found = await computer_reach.SeatedComputers(USER, "bot-1")()
+    assert [r["computer_id"] for r in found] == [SHARED_ID]
+    assert found[0][computer_reach.SHARED_WORKSPACE] == SHARED_WS
+    counting.assert_awaited_once_with(USER, "bot-1", unknown_raises=True)
+
+
+@pytest.mark.asyncio
+async def test_a_shared_computer_answers_to_its_workspaces_name_after_a_rename():
+    """The computer keeps the name the workspace was made with; the bot is
+    told, and passes, the one the workspace has now."""
+    renamed = {**SHARED_ROW, "workspace_name": "Chips desk"}
+    with (
+        patch(
+            "src.server.services.bots.seats.counting_seats_of_bot",
+            AsyncMock(return_value=[{"workspace_id": SHARED_WS, "thread_id": None}]),
+        ),
+        patch.object(
+            computer_reach, "get_computer_for_workspace", AsyncMock(return_value=dict(renamed))
+        ),
+    ):
+        found = await computer_reach.SeatedComputers(USER, "bot-1")()
+        folder = await computer_reach.shared_folder(SHARED_WS)
+    assert computer_reach.pick_computer(found, "chips desk")["computer_id"] == SHARED_ID
+    with pytest.raises(ComputerUnreachable):
+        computer_reach.pick_computer(found, "Semis desk")
+    assert folder == ("Chips desk", "/home/daytona/semis-desk")
+
+
+@pytest.mark.asyncio
+async def test_a_shared_folder_is_named_by_its_computer_and_whole_path():
+    with patch.object(
+        computer_reach, "get_computer_for_workspace", AsyncMock(return_value=dict(SHARED_ROW))
+    ):
+        assert await computer_reach.shared_folder(SHARED_WS) == (
+            "Semis desk", "/home/daytona/semis-desk"
+        )
+    with patch.object(
+        computer_reach, "get_computer_for_workspace",
+        AsyncMock(return_value={**SHARED_ROW, "user_id": USER}),
+    ):
+        assert await computer_reach.shared_folder(SHARED_WS) is None
+
+
+@pytest.mark.asyncio
+async def test_the_holder_a_shared_computer_is_woken_as_is_minted_no_data_token():
+    """What keeps the bot's owner's token off the holder's computer: the
+    acquire keeps the token of the user it is given, and a holder has none."""
+    from src.server.services import data_tokens
+
+    write = AsyncMock()
+    with (
+        patch.object(data_tokens, "configured", return_value=True),
+        patch.object(data_tokens.db, "load", AsyncMock()) as load,
+        patch.object(data_tokens, "_mint", AsyncMock()) as mint,
+    ):
+        await data_tokens.keep(SHARED_ID, HOLDER, "sandbox-1", write)
+    load.assert_not_awaited()
+    mint.assert_not_awaited()
+    write.assert_not_awaited()

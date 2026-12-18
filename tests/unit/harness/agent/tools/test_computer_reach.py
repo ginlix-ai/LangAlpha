@@ -18,7 +18,7 @@ from harness.agent.tools.computer_reach import (
     ComputerUnreachable,
     ran_elsewhere,
 )
-from harness.agent.tools import computer_reach
+from harness.agent.tools import command_handoff, computer_reach
 from harness.core.paths import SandboxLayout, langalpha_config_dir
 from harness.core.project_context import (
     MachinePaths,
@@ -133,6 +133,9 @@ def _own_sandbox() -> Any:
 
 
 class _Reach:
+    field = COMPUTER_FIELD
+    user_computers = True
+
     def __init__(self, target: ComputerTarget = MAC) -> None:
         self.asked: list[str] = []
         self.target = target
@@ -563,3 +566,35 @@ async def test_a_call_running_on_another_computer_keeps_counting_as_use(monkeypa
     counted = len(reach.counted)
     await asyncio.sleep(0.03)
     assert len(reach.counted) == counted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("background", [True, False])
+async def test_a_call_on_a_computer_with_no_background_carries_nothing_of_the_turns(background):
+    """A shared computer's call takes no job env of the turn and is marked as
+    one on a computer its user does not own; the caller's config is left as it
+    was."""
+    from dataclasses import replace
+
+    seen: list = []
+    target = replace(MAC, background=background)
+    tools = _tools(_Reach(target), build=lambda _t: {"Bash": _bash("there", seen)})
+    config = {
+        "configurable": {
+            command_handoff.JOB_ENV_KEY: {"TOKEN": "t"},
+            "workspace_id": "w-1",
+        }
+    }
+    await tools.wrap(_bash("here")).ainvoke(
+        {"type": "tool_call", "name": "Bash", "args": {"command": "ls", "computer": "Studio Mac"}, "id": "c1"},
+        config,
+    )
+    (got, _project) = seen[0]
+    if background:
+        assert got["configurable"][command_handoff.JOB_ENV_KEY] == {"TOKEN": "t"}
+        assert command_handoff.SHARED_COMPUTER_KEY not in got["configurable"]
+    else:
+        assert command_handoff.JOB_ENV_KEY not in got["configurable"]
+        assert got["configurable"][command_handoff.SHARED_COMPUTER_KEY] is True
+        assert got["configurable"]["workspace_id"] == "w-1"
+    assert config["configurable"] == {command_handoff.JOB_ENV_KEY: {"TOKEN": "t"}, "workspace_id": "w-1"}

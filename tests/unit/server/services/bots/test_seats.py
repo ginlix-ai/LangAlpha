@@ -374,3 +374,26 @@ async def test_unseating_takes_out_the_whole_place_or_one_chat():
         # A thread id that names no thread has no seat to take out.
         await seats.unseat_bot("u-a", BOT, WS, "not-a-thread")
     assert [c.args for c in remove.await_args_list] == [(BOT, WS, None), (BOT, WS, THREAD)]
+
+
+@pytest.mark.asyncio
+async def test_a_bots_counting_seats_read_for_its_reach_raise_on_an_unread_account():
+    """A call on a shared computer is refused on an outage, not told its
+    seat is gone; every other reader still reads an outage as no seat."""
+    whole = {**_seat("u-a", OPEN), "bot_id": BOT}
+    with (
+        patch.object(seats, "is_feature_enabled_system", return_value=True),
+        patch.object(seats.seats_db, "seats_of_bot", AsyncMock(return_value=[whole])),
+        patch.object(access, "caller_seat", AsyncMock(side_effect=account.AccountUnknown())),
+        patch.object(seats, "user_feature_enabled", AsyncMock(return_value=True)),
+    ):
+        assert await seats.counting_seats_of_bot("u-a", BOT) == []
+        with pytest.raises(account.AccountUnknown):
+            await seats.counting_seats_of_bot("u-a", BOT, unknown_raises=True)
+    with (
+        patch.object(seats, "is_feature_enabled_system", return_value=True),
+        patch.object(seats.seats_db, "seats_of_bot", AsyncMock(return_value=[whole])),
+        patch.object(access, "caller_seat", AsyncMock(return_value=access.Seat(ORG))),
+        patch.object(seats, "user_feature_enabled", AsyncMock(return_value=True)),
+    ):
+        assert await seats.counting_seats_of_bot("u-a", BOT, unknown_raises=True) == [whole]
