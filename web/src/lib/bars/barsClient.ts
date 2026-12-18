@@ -96,6 +96,8 @@ export interface RawBarRow {
   low?: number | string | null;
   close?: number | string | null;
   volume?: number | string | null;
+  /** Legacy routes keep a numeric volume for older clients. */
+  volume_missing?: boolean;
   [key: string]: unknown;
 }
 
@@ -147,7 +149,7 @@ export function rowsToChartBars(
         high: Number(r.high) || 0,
         low: Number(r.low) || 0,
         close: Number(r.close) || 0,
-        volume: volume != null && Number.isFinite(volume) ? volume : null,
+        volume: !r.volume_missing && volume != null && Number.isFinite(volume) ? volume : null,
       };
     })
     .filter((b) => b.time > 0)

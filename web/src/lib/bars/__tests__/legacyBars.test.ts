@@ -144,6 +144,15 @@ it('keeps the crypto trading day separately from the New York display time', asy
   expect(result.data[0]).toMatchObject({ time: Date.UTC(2026, 11, 8, 19) / 1000, tradeDay: time / 1000 });
 });
 
+it('distinguishes a legacy zero placeholder from an observed zero', async () => {
+  apiMock.get.mockResolvedValueOnce({ data: { data: [
+    { ...bar, volume: 0, volume_missing: true },
+    { ...bar, time: bar.time + 86400000, volume: 0 },
+  ] } });
+  const result = await fetchStockData('AAPL', '1day', undefined, undefined);
+  expect(result.data.map(row => row.volume)).toEqual([null, 0]);
+});
+
 it('retains the replacement revision and basis on an empty delta', async () => {
   apiMock.get.mockResolvedValueOnce({ data: { data: [], cache: { revision: 3, watermark: 0 }, price_treatment: 'raw' } });
   const result = await fetchStockData('AAPL', '1day', undefined, undefined);
