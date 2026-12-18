@@ -2272,23 +2272,26 @@ async def test_colliding_docs_match_the_retained_wrapper(machine, source, invali
 
 
 @pytest.mark.parametrize("provider", ["ssh", "daytona"])
-async def test_shared_examples_converge_across_different_cached_hints(machine, provider):
+async def test_shared_examples_converge_across_different_cached_hints(machine, provider, monkeypatch):
     from tests.unit.core.sandbox.fake_provider import fake_provider
 
     machine.provider = fake_provider(provider)
     machine.tool_generator = ToolFunctionGenerator()
 
-    async def sync(folder, server, *, read_only=False, ledger=None):
+    async def sync(folder, server, *, read_only=False, ledger=None, extra=False):
         config = MCPServerConfig(
             name=server, transport="http", url="https://example.invalid", source="user"
         )
         machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[config]))
         tool = MCPToolInfo("quote", "Get.", {"type": "object"}, server, read_only_hint=read_only)
         agreed = MCPToolInfo("other", "Get.", {"type": "object"}, server, read_only_hint=True)
+        tools = [tool, agreed]
+        if extra:
+            tools.append(MCPToolInfo("added", "Added.", {"type": "object"}, server))
         await tool_overlay.install_tool_modules(
             machine,
             project=ProjectContext(folder, folder),
-            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: [tool, agreed]}),
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {server: tools}),
             tool_version="new" if read_only else "old",
             union_ledger=ledger,
         )
@@ -2319,17 +2322,31 @@ async def test_shared_examples_converge_across_different_cached_hints(machine, p
     current = await sync("beta", "shared", read_only=True)
     assert current["tool_versions"] == {"alpha": "new", "beta": "new", "other": "old"}
 
-    # Beta rendered before alpha withdrew its hint. Reject the batch
-    # without publishing even briefly or changing the committed ledger.
+    # Alpha withdrew its hint after beta read the ledger. The stale batch
+    # must never land, but beta must still finish installing its new tools.
     before_race = await sync("alpha", "shared")
     committed = [path.read_bytes() for path in (page, wrapper)]
-    with pytest.raises(tool_overlay.ToolOverlayError, match="Shared read-only hints changed"):
-        await sync("beta", "shared", read_only=True, ledger=current)
-    assert [path.read_bytes() for path in (page, wrapper)] == committed
-    assert json.loads(Path(machine.layout.union_ledger).read_bytes()) == before_race
-    await sync("beta", "shared", read_only=True)
-    await sync("alpha", "shared")
+    execute = machine._exec_call
+    attempts = 0
+
+    async def check_first(command, **kwargs):
+        nonlocal attempts
+        result = await execute(command, **kwargs)
+        attempts += 1
+        if attempts == 1:
+            assert [path.read_bytes() for path in (page, wrapper)] == committed
+            assert json.loads(Path(machine.layout.union_ledger).read_bytes()) == before_race
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(machine, "_exec_call", check_first)
+        repaired = await sync("beta", "shared", read_only=True, ledger=current, extra=True)
+    assert attempts == 2
+    assert repaired["tool_versions"]["beta"] == "new"
     assert "## Import" in page.read_text()
+    assert "result = quote()" not in wrapper.read_text()
+    assert "result = other()" in wrapper.read_text()
+    assert "def added(" in wrapper.read_text()
 
     # Removing the dissenting owner lets beta publish the example again.
     removed = await sync("alpha", "separate")
@@ -2338,6 +2355,87 @@ async def test_shared_examples_converge_across_different_cached_hints(machine, p
     await sync("beta", "shared", read_only=True)
     beta = Path(machine.layout.for_workspace("beta").tools_docs, "shared/quote.md")
     assert "result = quote()" in beta.read_text()
+
+
+@pytest.mark.parametrize("newer_writer", ["alpha", "beta"])
+async def test_hint_retry_keeps_the_workspace_fence_and_bounds_contention(
+    machine, monkeypatch, newer_writer
+):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(folder, hints, version, snapshot=None):
+        tools = [
+            MCPToolInfo(name, version, {"type": "object"}, "demo", read_only_hint=name in hints)
+            for name in ("one", "two", "three")
+        ]
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            tool_version=version,
+            union_ledger=snapshot,
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": tools}),
+        )
+        return json.loads(ledger.read_bytes())
+
+    all_hints = {"one", "two", "three"}
+    await sync("alpha", all_hints, "start")
+    stale = await sync("beta", all_hints, "start")
+    await sync("alpha", {"two", "three"}, "withdraw one")
+    execute = machine._exec_call
+    wrapper = Path(machine.layout.tools, "demo.py")
+
+    async def race_again(command, **kwargs):
+        monkeypatch.setattr(machine, "_exec_call", execute)
+        result = await execute(command, **kwargs)
+        assert json.loads(result.stdout)["status"] == "hints_changed"
+        await sync(newer_writer, {"three"}, "newer")
+        return result
+
+    monkeypatch.setattr(machine, "_exec_call", race_again)
+    if newer_writer == "beta":
+        with pytest.raises(tool_overlay.ToolOverlayError, match="superseded"):
+            await sync("beta", all_hints, "stale", stale)
+        assert "newer" in wrapper.read_text() and "stale" not in wrapper.read_text()
+        return
+
+    # A second withdrawal finishes the refresh with imports only. The next
+    # ordinary sync restores the remaining agreed call.
+    state = await sync("beta", all_hints, "updated", stale)
+    assert "updated" in wrapper.read_text() and "Example:" not in wrapper.read_text()
+    assert "beta" not in state["tool_versions"]
+    repaired = await sync("beta", all_hints, "updated")
+    assert repaired["tool_versions"]["beta"] == "updated"
+    assert "result = three()" in wrapper.read_text()
+    assert "result = one()" not in wrapper.read_text()
+    assert "result = two()" not in wrapper.read_text()
+
+
+async def test_different_descriptions_do_not_start_a_sibling_refresh_loop(machine):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+    for folder in ("alpha", "beta", "alpha", "beta"):
+        project = ProjectContext(folder, folder)
+        version = f"version-{folder}"
+        state = json.loads(ledger.read_bytes()) if ledger.exists() else {}
+        if machine.asset_installer.overlay_due(project, state, version):
+            tool = MCPToolInfo(
+                "quote", f"Description from {folder}.", {"type": "object"}, "demo", read_only_hint=True
+            )
+            await tool_overlay.install_tool_modules(
+                machine, project=project, tool_version=version, union_ledger=state,
+                mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": [tool]}),
+            )
+    assert len(machine.archives) == 2
+    assert json.loads(ledger.read_bytes())["tool_versions"] == {
+        "alpha": "version-alpha", "beta": "version-beta",
+    }
+    page = Path(machine.layout.tools_docs, "demo/quote.md").read_text()
+    assert "Description from beta." in page and "result = quote()" in page
 
 
 async def test_legacy_owner_and_held_server_cannot_endorse_new_examples(machine):

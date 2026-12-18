@@ -492,7 +492,6 @@ class _Computer:
                 project.workspace_id, project.dir_name or "", names
             ),
             "expectedDocs": {name: [] for name in names},
-            "serverDigests": {name: "unchanged" for name in names},
             "readOnlyHints": {name: [] for name in names},
             "renderedHints": {name: [] for name in names},
             "links": [list(pair) for pair in overlay_link_plan(self.layout, ws, names)],

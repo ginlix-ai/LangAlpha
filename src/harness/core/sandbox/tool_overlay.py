@@ -17,7 +17,6 @@ claims or leave a removed server active.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import posixpath
 from copy import copy
@@ -33,7 +32,6 @@ from ..mcp_sanitize import (
 )
 from ..paths import SandboxLayout, WorkspaceLayout
 from ..project_context import ProjectContext
-from ._shared import _hash_dict
 from ._tool_reconcile import owner_hints, shared_hints
 from .asset_batch import install_tool_batch
 
@@ -44,7 +42,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "7"
+OVERLAY_SELECTION_VERSION = "8"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'
@@ -248,58 +246,42 @@ async def install_tool_modules(
     )
 
     expected_docs: dict[str, list[str]] = {}
-    server_digests: dict[str, str] = {}
+    selected_by_server = {}
     read_only_hints: dict[str, list[str]] = {}
     rendered_hints: dict[str, list[str]] = {}
     claims = union_ledger.get("claims", {})
     for server_name, tools in tools_by_server.items():
-        start = len(uploads)
         # Fail closed: a server present in the registry but missing from the
         # trust map (config drift mid-sync) is treated as untrusted -- a wrong
         # guess here costs sanitization, not a docstring breakout.
         untrusted = untrusted_by_name.get(server_name, True)
         selected = selected_tools(tools, untrusted=untrusted)
-        names_with_hint = sorted(t.name for t in selected if t.read_only_hint is True)
-        read_only_hints[server_name] = names_with_hint
+        selected_by_server[server_name] = selected
+        read_only_hints[server_name] = sorted(t.name for t in selected if t.read_only_hint is True)
         by_owner = owner_hints(
             union_ledger, server_name, claims.get(server_name, ()), project.claim, read_only_hints
         )
-        shared = shared_hints(by_owner)
-        rendered_hints[server_name] = sorted(shared)
-        if len(shared) != len(names_with_hint):
-            # Never change the source registry. The next sync needs the
-            # original hints even if this publication omits an example.
-            tools = [copy(tool) for tool in tools]
-            for tool in tools:
-                if tool.name not in shared:
+        rendered_hints[server_name] = sorted(shared_hints(by_owner))
+        expected_docs[server_name] = [f"{doc_name(t.name, untrusted)}.md" for t in selected]
+
+    def render() -> list[tuple[bytes, str]]:
+        batch = uploads.copy()
+        generator = sandbox.tool_generator
+        for server, selected in selected_by_server.items():
+            untrusted = untrusted_by_name.get(server, True)
+            allowed = set(rendered_hints[server])
+            tools = []
+            for tool in selected:
+                if tool.read_only_hint is True and tool.name not in allowed:
+                    tool = copy(tool)
                     tool.read_only_hint = False
-            selected = selected_tools(tools, untrusted=untrusted)
-        uploads.append(
-            (
-                sandbox.tool_generator.generate_tool_module(
-                    server_name, tools if untrusted else selected, untrusted=untrusted
-                ).encode("utf-8"),
-                f"{layout.tools}/{server_name}.py",
-            )
-        )
-        names: list[str] = []
-        # Use the same winner as the wrapper when names share an identifier.
-        for tool in selected:
-            name = f"{doc_name(tool.name, untrusted)}.md"
-            names.append(name)
-            uploads.append(
-                (
-                    sandbox.tool_generator.generate_tool_documentation(
-                        tool, untrusted=untrusted
-                    ).encode("utf-8"),
-                    f"{layout.tools_docs}/{server_name}/{name}",
-                )
-            )
-        expected_docs[server_name] = names
-        # Hash the shared wrapper and docs, excluding workspace-specific files.
-        server_digests[server_name] = _hash_dict(
-            {path: hashlib.sha256(data).hexdigest() for data, path in uploads[start:]}
-        )
+                tools.append(tool)
+            module = generator.generate_tool_module(server, tools, untrusted=untrusted)
+            batch.append((module.encode(), f"{layout.tools}/{server}.py"))
+            for tool, name in zip(tools, expected_docs[server], strict=True):
+                doc = generator.generate_tool_documentation(tool, untrusted=untrusted)
+                batch.append((doc.encode(), f"{layout.tools_docs}/{server}/{name}"))
+        return batch
 
     # ``__init__.py`` for the union directory. Nothing imports it by that name
     # any more (the wrappers reach the client as a top-level ``mcp_client``),
@@ -334,7 +316,6 @@ async def install_tool_modules(
             project.workspace_id, project.dir_name or "", server_names
         ),
         "expectedDocs": expected_docs,
-        "serverDigests": server_digests,
         "readOnlyHints": read_only_hints,
         "renderedHints": rendered_hints,
         "links": [
@@ -342,14 +323,23 @@ async def install_tool_modules(
         ],
         "legacyClient": f"{layout.tools}/mcp_client.py",
     }
-    result = await install_tool_batch(sandbox, uploads, args)
-    stdout = (getattr(result, "stdout", "") or "").strip()
-    try:
-        payload = json.loads(stdout.splitlines()[-1]) if stdout else {}
-    except (json.JSONDecodeError, IndexError):
-        raise ToolOverlayError(
-            f"unparsable tool-overlay output: {stdout[:500]!r}"
-        ) from None
+    # Only retry an explicit pre-publication refusal. Keep the original
+    # workspace fence and discovery snapshot. If a second sibling races us,
+    # finish installing the tools without calls and leave guidance due.
+    for attempt in range(3):
+        result = await install_tool_batch(sandbox, render(), args)
+        stdout = (getattr(result, "stdout", "") or "").strip()
+        try:
+            payload = json.loads(stdout.splitlines()[-1]) if stdout else {}
+        except (json.JSONDecodeError, IndexError):
+            raise ToolOverlayError(
+                f"unparsable tool-overlay output: {stdout[:500]!r}"
+            ) from None
+        if result.exit_code != 0 or payload.get("status") != "hints_changed":
+            break
+        for server, names in rendered_hints.items():
+            withdrawn = payload["withdrawn"].get(server, ())
+            rendered_hints[server] = sorted(set(names) - set(withdrawn)) if attempt == 0 else []
     if result.exit_code != 0 or payload.get("status") != "ok":
         raise ToolOverlayError(
             payload.get("error") or f"Tool installation failed (exit {result.exit_code})"

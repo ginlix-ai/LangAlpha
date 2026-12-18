@@ -32,7 +32,6 @@ class OverlayArgs(TypedDict):
     wsConfigPath: str
     wsConfig: dict
     expectedDocs: dict[str, list[str]]
-    serverDigests: dict[str, str]
     readOnlyHints: dict[str, list[str]]
     renderedHints: dict[str, list[str]]
     links: list[list[str]]
@@ -520,36 +519,35 @@ def record_guidance(args, previous, ledger):
     """Validate staged examples under the union lock before replacing any file."""
     claim = args["claim"]
     versions = ledger["tool_versions"]
-    digests = dict(previous.get("server_digests", {}))
+    prior = previous.get("rendered_hints", {})
+    withdrawn = {}
     hints = {}
     published = {}
     for name, owners in ledger["claims"].items():
         current = owner_hints(previous, name, owners, claim, args.get("readOnlyHints", {}))
         hints[name] = current
         allowed = shared_hints(current)
-        if name in args.get("serverDigests", {}):
-            rendered = set(args["renderedHints"][name])
-            if not rendered <= allowed:
-                fail("Shared read-only hints changed. Regenerate the tool files.")
-            digest = args["serverDigests"][name]
-            if digest != digests.get(name):
-                for owner in owners:
-                    if owner != claim:
-                        versions.pop(owner, None)
-            digests[name] = digest
-            published[name] = sorted(rendered)
-        elif name in previous.get("rendered_hints", {}):
-            # Holding a server preserves its last actual render. A departing
-            # owner may have changed which examples the next render needs.
-            published[name] = previous["rendered_hints"][name]
+        if name in args["renderedHints"]:
+            rendered = args["renderedHints"][name]
+            if rejected := set(rendered) - allowed:
+                withdrawn[name] = sorted(rejected)
+            published[name] = rendered
+        elif name in prior:
+            # A held server still serves the last successful render.
+            published[name] = prior[name]
+
+        # A receipt covers the workspace's discovery and the shared example
+        # selection. Different cached descriptions cannot repair each other.
         if published.get(name) != sorted(allowed):
             for owner in owners:
                 versions.pop(owner, None)
+        elif published[name] != prior.get(name):
+            for owner in owners:
+                if owner != claim:
+                    versions.pop(owner, None)
     ledger["rendered_hints"] = published
     ledger["read_only_hints"] = hints
-    ledger["server_digests"] = {
-        name: digests[name] for name in ledger["claims"] if name in digests
-    }
+    return withdrawn
 
 
 def reconcile(
@@ -600,7 +598,10 @@ def reconcile(
             ledger["tool_versions"][claim] = args["toolVersion"]
         else:
             ledger["tool_versions"].pop(claim, None)
-        record_guidance(args, previous, ledger)
+        if withdrawn := record_guidance(args, previous, ledger):
+            # Nothing has been published. The host can regenerate this batch
+            # against the same workspace publication, omitting these calls.
+            return {"status": "hints_changed", "withdrawn": withdrawn}
         if publish is not None:
             # An interrupted first install may have linked a server just
             # before committing its claim. Keep a held view only if this
