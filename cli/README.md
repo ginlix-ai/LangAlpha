@@ -168,6 +168,9 @@ langalpha vault list
 langalpha vault request <name> [--description D] [--reason R]
 langalpha vault import <file> [--only A,B] [--skip A,B] [--reason R] [--remove]
 langalpha vault delete <name>
+langalpha groups list
+langalpha groups read [chat] [--from WHO] [--grep TEXT] [-C N] [--since WHEN] [--until WHEN] [--after N] [--before N] [--around N] [--files] [--limit N]
+langalpha groups get <message> [--to DIR]
 langalpha models list
 ```
 
@@ -188,6 +191,14 @@ its text. `--remove` deletes the file afterwards, but only when every variable i
 saved and the file is unchanged. `vault delete` asks first. A request the user declines
 exits 3 and says what was declined. Only a computer's token may use these; a person manages
 secrets in the app.
+
+`groups` reads the group chats the bot running it was called in, so it works only from a
+bot's conversation; anyone else gets a 403. The server words every result and refusal, and
+message numbers are taken as `41` or `#41`. `groups get` saves a message's files under the
+current folder, at the same path for the same file each time, or in `--to DIR` under their
+own names, and prints where each one is. A file already there at the same size is kept, and
+a path that would leave the folder is refused; after a failure the others are still tried,
+and it exits 1.
 
 `drive` is the server-held file tree: paths like `research/nvda/thesis.md`, `put -`
 reads stdin, and `put` takes a folder too, sending every file under it with its
