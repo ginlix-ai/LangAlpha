@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, memo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, memo } from 'react';
 import ActivityBlock from '../ActivityBlock';
 import type { ActivityItem } from './activityTypes';
 import { INLINE_ARTIFACT_MAP, openCardTarget } from '../charts/InlineArtifactCards';
@@ -25,7 +25,7 @@ import TextMessageContent from '../TextMessageContent';
 import { BotReplyBubble } from '../bots/BotReplyBubble';
 import { BOT_CAP, BotCardFrame } from '../bots/botDeliverables';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
-import { useBotChatMode, useTranscriptDisplay } from '@/lib/transcriptDisplay';
+import { TranscriptDisplayContext, useBotChatMode, useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import WidgetBlock from '../viewers/WidgetBlock';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 import { renderNotification } from './notices';
@@ -37,7 +37,13 @@ import { FoldPanel } from './FoldPanel';
 import { CardArrivals, type ArrivingCard } from './CardArrivals';
 import { CardBoundary, CardFallbackRow } from './CardBoundary';
 import { useMotionSafe } from '@/lib/reducedMotion';
+import { isPageUnseen } from '@/lib/pageVisibility';
+import { DURATION } from '@/lib/motion';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { playEntrance } from './transcriptMotion';
+import { BOT_SAY_CPS, BOT_SAY_DRAIN_SECONDS, BOT_SAY_ROOM_MS, BOT_SAY_WHOLE_CHARS } from './liveZoneTiming';
 import { useProseReport } from './proseTyping';
+import { usePacedText } from './usePacedText';
 import { refreshProjection, blockFolds as foldsBlock, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
 import { EMPTY_OBJ } from './types';
 import { packBlockKind } from './blockKinds';
@@ -196,8 +202,27 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, isReply, 
   return isReplyStart && rendersNow ? <div data-reply-start="">{body}</div> : body;
 }
 
-/** One of a bot's messages. It reports its typing as prose does, so what
- *  comes after it waits for it, and the turn reads as running while it types. */
+/** A Markdown table's delimiter row (`| --- | :-: |`, or one column's
+ *  `| --- |`), in a quote too (`> | --- |`). A pipe is required, so a
+ *  thematic break (`---`) is none. */
+export const TABLE_RULE = /^(?=[^\n]*\|)\s*(?:>\s*)*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/m;
+
+const BOT_SAY_PACE = { baseCps: BOT_SAY_CPS, drainSeconds: BOT_SAY_DRAIN_SECONDS, delayMs: BOT_SAY_ROOM_MS };
+
+/**
+ * One of a bot's messages. It reports its typing as prose does, so what comes
+ * after it waits for it, and the turn reads as running while it types.
+ *
+ * A message mostly arrives whole (a model tends to write the call's
+ * arguments in one go), so it is not typed into a growing bubble: its room
+ * opens to the height it will have (`Disclosure appear`), the outline fades
+ * in, and its words fade in, in order, over a full-size copy held unseen
+ * beneath them, so the bubble never changes size while they appear. One
+ * written a piece at a time comes in the same way, its room following what
+ * has arrived. One already long, or holding a table, when it mounts fades in
+ * whole. One that mounts settled (history, a reload, a hidden tab, reduced
+ * motion) shows at once.
+ */
 function SaidBlock({ block, onOpenFile, onRevealed, messageId }: {
   block: ConversationMessageRenderBlock;
   onOpenFile?: OpenFileHandler;
@@ -205,15 +230,112 @@ function SaidBlock({ block, onOpenFile, onRevealed, messageId }: {
   messageId?: string;
 }): React.ReactElement {
   const reportTyping = useProseReport(messageId, block.key);
-  const report = useCallback((done: boolean) => {
-    onRevealed?.(block.key, done);
-    reportTyping(done);
-  }, [onRevealed, block.key, reportTyping]);
   const { bot } = useBotChatMode();
-  const said = <TextMessageContent content={block.text} isStreaming={block.writing} onOpenFile={onOpenFile} onRevealed={report} linkHandles />;
-  // Drawn as prose where the thread is no longer a bot's conversation (a
-  // fork of one), so what the person read stays in place.
-  return bot ? <BotReplyBubble>{said}</BotReplyBubble> : <div>{said}</div>;
+  const motionSafe = useMotionSafe();
+  // Fixed at mount: whether this message arrives in front of the reader, and
+  // if so whether it is long or tabular enough to fade in whole.
+  const [arriving] = useState(() => bot && block.live && motionSafe && !isPageUnseen());
+  const [whole] = useState(() => block.text.length > BOT_SAY_WHOLE_CHARS || TABLE_RULE.test(block.text));
+  const released = usePacedText(block.text, arriving && !whole, BOT_SAY_PACE);
+  const paced = released.length < block.text.length;
+  // In view once its room has opened and its outline faded in (the entrance
+  // below).
+  const [entered, setEntered] = useState(!arriving);
+  useEffect(() => {
+    if (entered) return undefined;
+    const timer = setTimeout(() => setEntered(true), BOT_SAY_ROOM_MS + DURATION.quick * 1000);
+    return () => clearTimeout(timer);
+  }, [entered]);
+  // Shown only once all of it is released and it is in view: an empty
+  // prefix reads as revealed to the text below, and would let what follows
+  // overtake the message.
+  const report = useCallback((done: boolean) => {
+    const shown = done && !paced && entered;
+    onRevealed?.(block.key, shown);
+    reportTyping(shown);
+  }, [onRevealed, block.key, reportTyping, paced, entered]);
+  // The words fading in sit over the full copy until the last of them has
+  // landed and faded, then the words go and the full copy, shown, stays: the
+  // same text in the same place, so the hand-over shows nothing. Not before
+  // the message has stopped arriving, or the words would catch up, hand over,
+  // and leave the rest to the reply delivery preference.
+  const [fadedIn, setFadedIn] = useState(false);
+  const [settled, setSettled] = useState(!arriving || whole);
+  const reportFading = useCallback((done: boolean) => {
+    report(done);
+    if (done && !paced && !block.writing) setFadedIn(true);
+  }, [report, paced, block.writing]);
+  // A selection the reader is making in the words would go with them: the
+  // hand-over waits until it is let go.
+  const words = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fadedIn || settled) return undefined;
+    const holding = () => {
+      const selection = window.getSelection();
+      const el = words.current;
+      return !!el && !!selection && !selection.isCollapsed && (el.contains(selection.anchorNode) || el.contains(selection.focusNode));
+    };
+    const settle = () => {
+      if (holding()) document.addEventListener('selectionchange', settle, { once: true });
+      else setSettled(true);
+    };
+    const timer = setTimeout(settle, DURATION.reveal * 1000);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('selectionchange', settle);
+    };
+  }, [fadedIn, settled]);
+  // The outline (and a message shown whole, its words) fades in once its room
+  // has opened.
+  const entering = useRef<HTMLDivElement>(null);
+  // Its words come in one by one whatever the reply delivery preference: that
+  // preference is for text that streams, and a message's arrives whole.
+  const display = useTranscriptDisplay();
+  const wordByWord = useMemo(() => (display.streamingMode === 'token' ? display : { ...display, streamingMode: 'token' as const }), [display]);
+  useLayoutEffect(() => {
+    if (!arriving || !entering.current) return undefined;
+    return playEntrance(entering.current, 0, BOT_SAY_ROOM_MS / 1000);
+  }, [arriving]);
+
+  if (!bot) {
+    // Drawn as prose where the thread is no longer a bot's conversation (a
+    // fork of one), so what the person read stays in place.
+    return <div><TextMessageContent content={block.text} isStreaming={block.writing} onOpenFile={onOpenFile} onRevealed={report} linkHandles /></div>;
+  }
+  const full = (
+    <TextMessageContent
+      content={block.text}
+      isStreaming={settled && block.writing}
+      // A whole message fades in all at once, and reduced motion shows one
+      // at once; a typewriter inside either would hold its last word back.
+      animate={!whole && motionSafe}
+      onOpenFile={onOpenFile}
+      onRevealed={settled ? report : undefined}
+      linkHandles
+    />
+  );
+  // One that arrives keeps one shape for its life, so the full copy is the
+  // same tree from its first frame to its last.
+  const said = arriving ? (
+    <div className="bot-said-stage">
+      <div className={settled ? undefined : 'bot-said-full'} aria-hidden={settled ? undefined : true}>{full}</div>
+      {!settled && (
+        <div ref={words} className="bot-said-words">
+          <TextMessageContent content={released} isStreaming={block.writing || paced} onOpenFile={onOpenFile} onRevealed={reportFading} linkHandles />
+        </div>
+      )}
+    </div>
+  ) : full;
+  const bubble = (
+    <TranscriptDisplayContext value={wordByWord}>
+      <BotReplyBubble hidden={!block.text}>{said}</BotReplyBubble>
+    </TranscriptDisplayContext>
+  );
+  return arriving ? (
+    <Disclosure open appear>
+      <div ref={entering}>{bubble}</div>
+    </Disclosure>
+  ) : bubble;
 }
 
 /** Blocks that ask the person something. A bot's chat frames each at a

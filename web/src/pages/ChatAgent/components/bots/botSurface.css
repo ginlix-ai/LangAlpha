@@ -36,3 +36,17 @@
   overflow-x: auto;
   overflow-wrap: break-word;
 }
+
+/* A bot's message while its words fade in (SaidBlock): the full text, unseen,
+   sizes the bubble, and the words appear over it in the same place, so the
+   bubble keeps its final size the whole time. */
+.bot-said-stage {
+  display: grid;
+}
+.bot-said-stage > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.bot-said-full {
+  visibility: hidden;
+}

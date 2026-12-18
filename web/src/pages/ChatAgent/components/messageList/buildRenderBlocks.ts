@@ -125,6 +125,9 @@ export interface ConversationMessageRenderBlock {
   text: string;
   /** The text is still arriving. */
   writing: boolean;
+  /** The send reached this view as it happened: still being written, or landed
+   *  with no result yet. A confirmed send is history, reload or replay. */
+  live: boolean;
 }
 
 /** A conversation message's block key, by its call (or its draft's key). */
@@ -430,7 +433,7 @@ export function buildRenderBlocks(
           const send = sendByCall.get(seg.toolCallId!);
           if (send) {
             flushActivity();
-            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false });
+            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false, live: send.state !== 'confirmed' });
             continue;
           }
 
@@ -544,7 +547,7 @@ export function buildRenderBlocks(
       blocks.push(...widgets.trailing);
       // A message still being written draws where its call will land.
       for (const send of sends) {
-        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true });
+        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true, live: true });
       }
       if (preparing && blocks[blocks.length - 1]?.type !== 'activity') {
         blocks.push({ type: 'activity', key: `activity-${activityCounter++}`, items: [] });
