@@ -148,6 +148,10 @@ WORKSPACE_CONFIG_ENV = "LANGALPHA_WORKSPACE_CONFIG"
 #: sandbox and cannot import this). Set only for such a subagent: absent
 #: means every server the workspace has.
 ALLOWED_SERVERS_ENV = "LANGALPHA_ALLOWED_SERVERS"
+#: The calling thread's folder of saved replies (``tool_results_subdir``),
+#: absolute, where the connector client keeps a ``save_results`` server's
+#: replies. Set only for a command run in a thread.
+TOOL_RESULTS_ENV = "LANGALPHA_TOOL_RESULTS_DIR"
 
 #: Each name a reader on a computer looks for first, and the earlier spelling
 #: it falls back to; ``command_env`` sets only the earlier one in this release.

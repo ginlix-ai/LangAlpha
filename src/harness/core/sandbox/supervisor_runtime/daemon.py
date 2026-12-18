@@ -484,10 +484,13 @@ class Supervisor:
                 )
             except Exception as exc:  # noqa: BLE001 - one bad server is not fatal
                 self._log(f"call failed {server}.{tool}: {exc}")
-                frame = p.error_frame(request_id, p.ERR_TRANSPORT, f"{type(exc).__name__}: {exc}")
-                # Keep the transport code for older callers, which must never resend an acked call.
-                if getattr(exc, "reason", None) == "reply_too_large":
-                    frame["reason"] = "reply_too_large"
+                reason = getattr(exc, "reason", None)
+                text = str(exc) if reason == "not_sent" else f"{type(exc).__name__}: {exc}"
+                frame = p.error_frame(request_id, p.ERR_TRANSPORT, text)
+                # Keep the transport code for older callers, which must never
+                # resend an acked call; a newer one reads the reason.
+                if reason in ("reply_too_large", "not_sent"):
+                    frame["reason"] = reason
                 conn.send(frame)
                 return
             finally:

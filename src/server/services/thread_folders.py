@@ -3,9 +3,10 @@ file routes.
 
 Every thread keeps folders in its workspace's folder named by the first eight
 characters of its id (``THREAD_FOLDER_ROOTS``), which hold its turn messages,
-notes, logs and outputs. In a shared workspace a file route answers a path in
-one as it answers a missing file unless the caller reaches every thread whose
-id starts that way; a folder no thread claims is missing to everyone there.
+notes, logs, outputs and saved replies. In a shared workspace a file route
+answers a path in one as it answers a missing file unless the caller reaches
+every thread whose id starts that way; a folder no thread claims is missing
+to everyone there.
 The answer depends only on the threads, never on what is on disk, so it says
 nothing about whether a private thread's folder exists. A personal workspace
 reads nothing here.
@@ -29,6 +30,7 @@ THREAD_FOLDER_ROOTS: tuple[str, ...] = (
     WorkspaceLayout.THREADS_DIR,
     WorkspaceLayout.SCRATCHPAD_DIR,
     WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
+    WorkspaceLayout.TOOL_RESULTS_DIR,
 )
 # Folded, since a machine with a case-insensitive disk opens ``.Agents/Threads``
 # as the same folder, and so any spelling ``name_fold`` takes to it.

@@ -400,6 +400,12 @@ class WorkspaceLayout:
     # workspace takes it along instead of leaving it flat on the machine.
     THREADS_DIR: ClassVar[str] = ".agents/threads"
     LARGE_TOOL_RESULTS_DIR: ClassVar[str] = ".agents/large_tool_results"
+    # A copy of each reply from a server with ``save_results``, written by the
+    # computer's client: one folder per thread (``tool_results_subdir``), one
+    # per server inside it. Per thread, so a shared workspace shows a
+    # member's paid queries only to those who reach the thread; backed up,
+    # since a reply cannot be had again without paying again.
+    TOOL_RESULTS_DIR: ClassVar[str] = ".agents/tool_results"
     # The agent's own per-thread working files, when the scratchpad feature
     # is on. Unlike thread scratch it is backed up, and it leaves the sandbox
     # when its thread is archived.
@@ -420,6 +426,7 @@ class WorkspaceLayout:
     RUNTIME_CONSTANTS: ClassVar[tuple[str, ...]] = (
         "TOOLS_DIR",
         "MCP_CLIENT_CONFIG_FILE",
+        "TOOL_RESULTS_DIR",
     )
 
     @property
@@ -499,6 +506,11 @@ class WorkspaceLayout:
         scratch is regenerable and is not.
         """
         return "/".join((WorkspaceLayout.LARGE_TOOL_RESULTS_DIR, thread_id))
+
+    @staticmethod
+    def tool_results_subdir(thread_id: str) -> str:
+        """A thread's saved replies, workspace-relative."""
+        return "/".join((WorkspaceLayout.TOOL_RESULTS_DIR, thread_id))
 
     @staticmethod
     def scratchpad_subdir(thread_id: str, *parts: str) -> str:
@@ -690,9 +702,11 @@ ARCHIVE_SCOPED_THREAD_DIRS: tuple[str, ...] = (WorkspaceLayout.SCRATCHPAD_DIR,)
 # so its own broad globs skip them rather than drown project files in copies of
 # them. Matched as a child of .agents, so a project's own threads/ stays visible.
 # The scratchpads are here for the same reason: every thread's working files,
-# which a turn reaches by the path its context names. Membership also keeps a
-# read of one out of provenance, and lets Tier 1 hide an old read of one even
-# when it is the latest: a note is the agent's own working file, corrected in
+# which a turn reaches by the path its context names. So are saved replies,
+# which a script reaches by the ``saved_to`` path its call returned, and whose
+# call was traced as a source when it was made. Membership also keeps a read
+# of one out of provenance, and lets Tier 1 hide an old read of one even when
+# it is the latest: a note is the agent's own working file, corrected in
 # place and read again by path when it matters, not a source a deliverable
 # rests on.
 AGENT_HISTORY_DIRS: tuple[str, ...] = (
@@ -700,6 +714,7 @@ AGENT_HISTORY_DIRS: tuple[str, ...] = (
     WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
     WorkspaceLayout.TRANSCRIPTS_DIR,
     WorkspaceLayout.SCRATCHPAD_DIR,
+    WorkspaceLayout.TOOL_RESULTS_DIR,
 )
 
 

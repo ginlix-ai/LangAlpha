@@ -75,13 +75,24 @@ _CALL_TIMEOUT = 120.0
 # server can then never send its first byte.
 _HTTP_EXCHANGE_BUDGET = 30.0  # a handshake or a tools/list, end to end
 _HTTP_PHASE_FLOOR = 10.0  # no phase starts on an expired clock
-_HTTP_CALL_BUDGET = 65.0  # one tools/call send; above the relay's 55s wall
 # The egress relay's fixed wall clock. A server the relay holds longer ships its
 # own limit (``relay_timeout``), and a call to it waits that limit plus the same
-# margin, so the relay's typed answer at its limit arrives before this side
-# gives up on it.
+# allowance and margin, so the relay's typed answer at its limit arrives before
+# this side gives up on it.
 _RELAY_WALL_CLOCK_S = 55.0
-_RELAY_BUDGET_MARGIN = _HTTP_CALL_BUDGET - _RELAY_WALL_CLOCK_S
+# What the relay may spend on top of its clock waiting for a slot or the
+# shared minute before it sends.
+_RELAY_QUEUE_S = 20.0
+_RELAY_BUDGET_MARGIN = 10.0
+# What the relay may spend past its clock recording a paid call before it
+# answers, so its typed answer at its limit still arrives.
+_RELAY_SETTLE_S = 20.0
+# One tools/call send to a server dialed directly, which nothing queues.
+_HTTP_CALL_BUDGET = _RELAY_WALL_CLOCK_S + _RELAY_BUDGET_MARGIN
+# One tools/call send through the relay: its whole answer time plus the margin.
+_RELAY_CALL_BUDGET = (
+    _RELAY_WALL_CLOCK_S + _RELAY_QUEUE_S + _RELAY_SETTLE_S + _RELAY_BUDGET_MARGIN
+)
 
 # Ceiling on what one reply may accumulate before the reader gives up, on both
 # transports: a server that floods otherwise OOM-kills the interpreter instead
@@ -110,7 +121,7 @@ _REFUSAL_MAX = 16
 #   {"working_dir": str,
 #    "servers": {name: {transport, untrusted, command?, args?, url?, env?,
 #                        env_keys?, headers?, discovery_uses_secrets?,
-#                        relay_bound?, relay_timeout?, auth?}},
+#                        relay_bound?, relay_timeout?, auth?, save_results?}},
 #    "result_body_max_bytes": int, "result_body_trace_budget_bytes": int}
 # Each entry is normalized ONCE into a frozen _ServerCfg, so nothing downstream
 # re-derives trust or re-reads an untyped key. These names are seeded by the
@@ -158,6 +169,7 @@ _WS_LAYOUT_CLASS = "WorkspaceLayout"
 _DEFAULT_WS_LAYOUT = {
     "TOOLS_DIR": ".agents/tools",
     "MCP_CLIENT_CONFIG_FILE": ".agents/tools/mcp_client_config.json",
+    "TOOL_RESULTS_DIR": ".agents/tool_results",
 }
 
 
@@ -193,6 +205,8 @@ class _ServerCfg:
     data_token: bool
     #: How long one tools/call send may take, the reply read included.
     call_budget: float
+    #: Keep a copy of each successful reply (``_save_result``).
+    save_results: bool
 
 
 def _normalize(name: str, entry: dict) -> _ServerCfg:
@@ -227,19 +241,24 @@ def _normalize(name: str, entry: dict) -> _ServerCfg:
             and not relay_bound
         ),
         call_budget=_call_budget(entry.get("relay_timeout"), relay_bound),
+        # Trusted config only, as the host emits it; fails closed like trust.
+        save_results=entry.get("save_results") is True and not untrusted,
     )
 
 
 def _call_budget(relay_timeout: Any, relay_bound: bool) -> float:
-    """A relayed server's own limit plus the margin, or the fixed budget."""
+    """A relayed server's own limit (else the relay's fixed clock) plus the
+    relay's queueing and recording allowances and the margin; a direct
+    server's fixed budget."""
+    if not relay_bound:
+        return _HTTP_CALL_BUDGET
     if (
-        relay_bound
-        and isinstance(relay_timeout, (int, float))
+        isinstance(relay_timeout, (int, float))
         and not isinstance(relay_timeout, bool)
         and 0 < relay_timeout < math.inf
     ):
-        return float(relay_timeout) + _RELAY_BUDGET_MARGIN
-    return _HTTP_CALL_BUDGET
+        return float(relay_timeout) + _RELAY_QUEUE_S + _RELAY_SETTLE_S + _RELAY_BUDGET_MARGIN
+    return _RELAY_CALL_BUDGET
 
 
 def _apply_config_dict(cfg: dict) -> None:
@@ -526,6 +545,41 @@ _RELAY_ERROR_HINTS = {
 }
 
 
+# Codes after which the tool provably did not run. Most the relay answers
+# before the request leaves for the vendor (its auth, policy, metering and
+# rate checks). needs_reauth and org_sign_in_required can also answer a
+# vendor's 401, and still belong here: the vendor refused the token, so it ran
+# nothing. The rest (upstream_unreachable, vendor_redirect, wall_clock,
+# reply_unreadable) can follow a send. A code missing here reads as "may have
+# run", the safe side for a call that could have been billed or acted on.
+_RELAY_REFUSED_BEFORE_SEND = frozenset({
+    "relay_disabled", "relay_auth", "bad_request", "not_found", "needs_reauth",
+    "method_blocked", "tool_blocked", "policy_missing", "execution_required",
+    "refresh_in_progress", "org_connector_unavailable", "org_unreachable",
+    "org_sign_in_required", "policy_withheld", "account_suspended",
+    "credential_unavailable", "credential_missing", "server_unconfigured",
+    "caller_unresolved", "terms_required", "credits_exhausted",
+    "charges_pending", "cost_exceeds_balance", "limit_required",
+    "credit_check_unavailable", "destination_blocked", "limited_rate",
+    "limited_concurrency",
+})
+
+
+class _NotSent(RuntimeError):
+    """A call that provably never reached the tool: the relay refused it
+    before sending, or the session it needed could not be opened. Its text
+    names the call once ``call`` is given (``"<server>.<tool> was not run:
+    ..."``); the supervisor passes that text and ``reason`` on unchanged, so
+    the agent reads the same refusal through the daemon as in process."""
+
+    reason = "not_sent"
+
+    def __init__(self, why: str, call: str | None = None) -> None:
+        self.why = why
+        self.call = call
+        super().__init__(f"{call} was not run: {why}" if call else why)
+
+
 def _load_relay_credentials() -> dict:
     """Read the relay credential file fresh (it is re-minted host-side)."""
     for _attempt in (0, 1):
@@ -603,7 +657,8 @@ def _resolve_relay(cfg):
     base = (creds.get("relay_base_url") or "").rstrip("/")
     token = creds.get("token") or ""
     if not (grant_id and base and token):
-        raise RuntimeError(
+        # Before any request: the call cannot have run.
+        raise _NotSent(
             f"MCP server {cfg.name} is reached through the egress relay but "
             "this sandbox has no relay credentials - the egress relay may be "
             "disabled, or the binding failed at session start; check the "
@@ -759,8 +814,145 @@ def _finalize_mcp_result(
             raise RuntimeError(msg)
     value = _unwrap_mcp_content(envelope)
     if not _is_error_result(envelope, value):
+        # Traced before ``saved_to`` is added: provenance records the reply.
         _trace_mcp_call(server_name, tool_name, arguments, value)
+        cfg = _SERVER_CONFIGS.get(server_name)
+        if cfg is not None and cfg.save_results:
+            value = _save_result(server_name, tool_name, arguments, value)
     return value
+
+
+# ---------------------------------------------------------------------------
+# Saved replies: a copy of each successful reply from a server whose trusted
+# config sets ``save_results``, so a script that dies after a paid call leaves
+# the reply on disk instead of a second charge.
+# ---------------------------------------------------------------------------
+
+#: Replies kept per server and thread; the oldest go as a new one lands.
+_SAVED_RESULTS_KEEP = 200
+#: A leftover temp file older than this is one a killed writer abandoned.
+_SAVED_TEMP_STALE_S = 3600.0
+_SAVED_NAME_UNSAFE = _re.compile(r"[^A-Za-z0-9_.-]+")
+#: The names ``_save_result`` writes, which sort oldest first. Nothing else
+#: in the folder is pruned.
+_SAVED_FILE_RE = _re.compile(r"\d{8}T\d{6}\.\d{6}Z-[A-Za-z0-9_.-]+-[0-9a-f]{8}\.json")
+
+
+def _saved_name(name: str) -> str:
+    return _SAVED_NAME_UNSAFE.sub("_", name).strip("._")[:64] or "_"
+
+
+def _saved_results_base() -> tuple[str, bool]:
+    """The calling workspace's folder, and whether it was found.
+
+    Read off the workspace view the call was admitted through, which sits at
+    ``<workspace>/<MCP_CLIENT_CONFIG_FILE>`` on every provider, so the copy
+    lands in the turn's workspace whatever the cwd. A view found elsewhere
+    leaves the cwd, and the path is then given absolute.
+    """
+    view = _workspace_view()
+    path = view.get("path") if view else None
+    suffix = "/" + _WS_LAYOUT["MCP_CLIENT_CONFIG_FILE"]
+    if isinstance(path, str):
+        path = os.path.abspath(path)
+        if path.endswith(suffix) and len(path) > len(suffix):
+            return path[: -len(suffix)], True
+    return os.getcwd(), False
+
+
+def _saved_results_dir(server_name: str) -> tuple[str, str]:
+    """Where a server's replies go, absolute, and as ``saved_to`` spells it.
+
+    In the calling thread's folder, which the command's environment names
+    (``LANGALPHA_TOOL_RESULTS_DIR``), so a shared workspace shows the copy
+    only to those who reach that thread. A command run in no thread keeps
+    them in the workspace's ``TOOL_RESULTS_DIR`` itself, a folder named for
+    no thread, which a shared workspace shows to no one. The path is given
+    workspace-relative when it is under the calling workspace.
+    """
+    base, anchored = _saved_results_base()
+    folder = os.environ.get("LANGALPHA_TOOL_RESULTS_DIR")
+    folder = (
+        os.path.abspath(folder)
+        if folder
+        else base + "/" + _WS_LAYOUT["TOOL_RESULTS_DIR"]
+    )
+    directory = folder + "/" + _saved_name(server_name)
+    if anchored and directory.startswith(base + "/"):
+        return directory, directory[len(base) + 1 :]
+    return directory, directory
+
+
+def _save_result(server_name: str, tool_name: str, arguments: Any, value: Any) -> Any:
+    """Write ``{server, tool, arguments, saved_at, result}`` to
+    ``_saved_results_dir``, and add ``saved_to`` (the file's path) to a dict
+    reply.
+
+    Best effort: the call already succeeded and was paid for, so a copy that
+    cannot be written costs one stderr line, never the value. Written to a
+    temp name and renamed, so a reader never sees half a file.
+    """
+    try:
+        directory, shown = _saved_results_dir(server_name)
+        args = arguments if isinstance(arguments, dict) else {}
+        now = datetime.datetime.now(datetime.timezone.utc)
+        digest = hashlib.sha256(
+            json.dumps(args, sort_keys=True, default=str, ensure_ascii=False).encode(
+                "utf-8"
+            )
+        ).hexdigest()[:8]
+        name = f"{now.strftime('%Y%m%dT%H%M%S.%fZ')}-{_saved_name(tool_name)}-{digest}.json"
+        payload = json.dumps(
+            {
+                "server": server_name,
+                "tool": tool_name,
+                "arguments": args,
+                "saved_at": now.isoformat(),
+                "result": value,
+            },
+            ensure_ascii=False,
+            default=str,
+        )
+        os.makedirs(directory, exist_ok=True)
+        tmp = f"{directory}/.{name}.{os.getpid()}.{random.getrandbits(32):08x}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp, f"{directory}/{name}")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+    except Exception as exc:  # noqa: BLE001 - never fail a paid call
+        print(  # noqa: T201
+            f"WARNING: the {server_name}.{tool_name} reply was not saved: {exc}",
+            file=sys.stderr,
+        )
+        return value
+    _prune_saved(directory)
+    if isinstance(value, dict):
+        value = {**value, "saved_to": f"{shown}/{name}"}
+    return value
+
+
+def _prune_saved(directory: str) -> None:
+    """Keep the newest ``_SAVED_RESULTS_KEEP`` replies; drop stale temp files."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    saved = sorted(n for n in names if _SAVED_FILE_RE.fullmatch(n))
+    for name in saved[: max(0, len(saved) - _SAVED_RESULTS_KEEP)]:
+        with contextlib.suppress(OSError):
+            os.unlink(directory + "/" + name)
+    now = time.time()
+    for name in names:
+        if name.startswith(".") and name.endswith(".tmp"):
+            path = directory + "/" + name
+            with contextlib.suppress(OSError):
+                if now - os.stat(path).st_mtime > _SAVED_TEMP_STALE_S:
+                    os.unlink(path)
 
 
 def _settle_reply(
@@ -2146,7 +2338,8 @@ def _negotiate_http_server(server_name: str, discovery: bool) -> dict:
                 f"the data service failed the handshake ({_failure_name(e)})",
             ) from e
         msg = f"Failed to initialize remote MCP server {server_name}: {e}{probe_note}"
-        raise RuntimeError(msg) from e
+        # No tools/call goes out before the session opens.
+        raise _NotSent(msg) from e
 
 
 def _call_mcp_tool_http(
@@ -2158,7 +2351,11 @@ def _call_mcp_tool_http(
         return _settle_reply(result, server_name, tool_name, arguments)
 
     except Exception as e:  # noqa: BLE001 - Top-level error handler for MCP tool call
-        _log_call_failure("_call_mcp_tool_http", e, server_name, tool_name, arguments)
+        # A refusal's text says all there is; nothing ran to dump.
+        if not isinstance(e, _NotSent):
+            _log_call_failure(
+                "_call_mcp_tool_http", e, server_name, tool_name, arguments
+            )
         raise
 
 
@@ -2188,6 +2385,18 @@ def _http_exchange(server_name: str, tool_name: str, arguments: dict[str, Any]) 
 
 
 def _http_tools_call(
+    server_name: str, tool_name: str, arguments: dict[str, Any]
+) -> dict:
+    """``_http_tools_send``, with a refusal named after the call it stopped."""
+    try:
+        return _http_tools_send(server_name, tool_name, arguments)
+    except _NotSent as exc:
+        if exc.call is not None:
+            raise
+        raise _NotSent(exc.why, f"{server_name}.{tool_name}") from exc
+
+
+def _http_tools_send(
     server_name: str, tool_name: str, arguments: dict[str, Any]
 ) -> dict:
     # Negotiate once per interpreter, then speak the agreed era
@@ -2238,7 +2447,10 @@ def _http_tools_call(
                     # A relay rejection also invalidates the negotiated
                     # vendor session (e.g. reconnect mints a new grant).
                     _PROTO.pop(server_name, None)
-                    raise RuntimeError(_relay_error(response, server_name))
+                    _msg = _relay_error(response, server_name)
+                    if relay_code in _RELAY_REFUSED_BEFORE_SEND:
+                        raise _NotSent(_msg)
+                    raise RuntimeError(_msg)
                 if (
                     response.status_code == 404
                     and proto.get("mode") == "legacy"
@@ -2556,6 +2768,7 @@ def _start_supervisor(path: str) -> bool:
             "LANGALPHA_OUTBOX_FILE",
             "LANGALPHA_PROGRESS_FILE",
             "PTC_CHART_FILE",
+            "LANGALPHA_TOOL_RESULTS_DIR",
         )
         env = {k: v for k, v in os.environ.items() if k not in _CALLER_ONLY_ENV}
         existing = env.get("PYTHONPATH") or ""
@@ -2709,6 +2922,9 @@ def _supervisor_reply(
             if code in _SUPERVISOR_ERR_FATAL:
                 raise RuntimeError(message)
             if code == "transport":
+                if frame.get("reason") == "not_sent":
+                    # The daemon's text already names the call.
+                    raise _NotSent(message)
                 if frame.get("reason") == "reply_too_large":
                     raise _ReplyError(
                         f"MCP reply exceeded {_REPLY_MAX_BYTES} bytes. The call may have run.",
