@@ -1,0 +1,5 @@
+provider: dataforseo
+endpoint: /app-store/app-list
+max_cost_usd: 0.006
+records: 0.items
+from: {rating: rating.value, price: price.current, currency: price.currency}

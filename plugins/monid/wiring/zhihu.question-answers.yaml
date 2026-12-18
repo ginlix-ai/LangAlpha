@@ -1,0 +1,7 @@
+provider: tikhub
+endpoint: /api/v1/zhihu/web/fetch_question_answers
+max_cost_usd: 0.0025
+places: {question_id: query, order: query, cursor: query, offset: query, session_id: query}
+records: data.*.target
+next: paging.next
+from: {down_vote_count: reaction.statistics.down_vote_count}

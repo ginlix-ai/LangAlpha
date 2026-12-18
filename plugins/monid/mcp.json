@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "monid": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:7782/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MONID_API_KEY}"
+      }
+    }
+  }
+}

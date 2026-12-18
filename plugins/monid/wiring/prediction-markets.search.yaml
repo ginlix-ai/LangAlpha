@@ -1,0 +1,8 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/markets/search
+max_cost_usd: 0.02
+places:
+  q: query
+  status: query
+  limit: query
+records: markets

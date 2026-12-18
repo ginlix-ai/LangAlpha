@@ -1,0 +1,15 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/kalshi/markets
+max_cost_usd: 0.02
+places:
+  search: query
+  status: query
+  sort: query
+  limit: query
+  pagination_key: query
+records: markets
+next: pagination.pagination_key
+from:
+  series_ticker: event.series_ticker
+  event_title: event.title
+drop: [outcomes.predexon_id]

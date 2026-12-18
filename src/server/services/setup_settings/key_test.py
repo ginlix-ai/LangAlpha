@@ -24,6 +24,12 @@ def _firecrawl_base() -> str:
     return os.getenv("FIRECRAWL_BASE_URL", "https://api.firecrawl.dev")
 
 
+def _monid_base() -> str:
+    from src.config.env import MONID_API_BASE_URL
+
+    return MONID_API_BASE_URL
+
+
 def _sandbox():
     from src.server import runtime
 
@@ -95,6 +101,9 @@ _PROBES: dict[str, _Probe] = {
     "FIRECRAWL_API_KEY": _Probe(
         "POST", _firecrawl_base, "/v2/map", "Authorization", bearer=True,
         json={"url": "https://example.com", "limit": 1},
+    ),
+    "MONID_API_KEY": _Probe(
+        "GET", _monid_base, "/v1/auth/whoami", "Authorization", bearer=True,
     ),
     "DAYTONA_API_KEY": _Probe(
         "GET", _daytona_base, "/sandbox", "Authorization", bearer=True,

@@ -1,0 +1,7 @@
+provider: anyapi
+endpoint: /similarweb.overview
+max_cost_usd: 0.002
+fixed:
+  body: {max_cost_usd: 0.0015}
+records: data
+single: true

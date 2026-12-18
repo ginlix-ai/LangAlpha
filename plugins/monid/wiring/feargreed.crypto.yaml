@@ -1,0 +1,5 @@
+provider: surf
+endpoint: /market/fear-greed
+max_cost_usd: 0.03
+places: {from: query, to: query}
+records: data

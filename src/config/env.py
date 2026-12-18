@@ -289,6 +289,12 @@ FIRECRAWL_PARTNER_BASE_URL: str = os.getenv(
     "FIRECRAWL_PARTNER_BASE_URL", "https://integrations.firecrawl.dev"
 ).rstrip("/")
 
+# Monid (alternative data, ``plugins/monid``). MONID_API_KEY is the one key
+# every user's channel runs go out on; it is read at each call, never here,
+# since the setup step may save it after import. The adapter calls Monid's
+# REST API at this base URL.
+MONID_API_BASE_URL: str = (os.getenv("MONID_API_BASE_URL") or "https://api.monid.ai").rstrip("/")
+
 # Automation webhook delivery (channel gateway)
 AUTOMATION_WEBHOOK_URL: str = _url("AUTOMATION_WEBHOOK_URL")
 AUTOMATION_WEBHOOK_SECRET: str = os.getenv("AUTOMATION_WEBHOOK_SECRET", "")

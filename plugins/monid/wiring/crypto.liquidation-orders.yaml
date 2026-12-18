@@ -1,0 +1,14 @@
+provider: surf
+endpoint: /market/liquidation/order
+max_cost_usd: 0.03
+places:
+  symbol: query
+  exchange: query
+  side: query
+  min_amount: query
+  sort_by: query
+  limit: query
+  offset: query
+  from: query
+  to: query
+records: data

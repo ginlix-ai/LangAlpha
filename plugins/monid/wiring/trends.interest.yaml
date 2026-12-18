@@ -1,0 +1,4 @@
+provider: everyinfra
+endpoint: /google_trends/interest_over_time
+max_cost_usd: 0.02
+records: results

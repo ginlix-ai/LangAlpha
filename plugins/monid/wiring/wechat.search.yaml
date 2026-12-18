@@ -1,0 +1,9 @@
+provider: tikhub
+endpoint: /api/v1/wechat_search/v2/fetch_search
+max_cost_usd: 0.025
+fixed:
+  body: {business_type: article}
+records: results.data.*.items
+next: cursor
+total: total
+from: {account: source.title}

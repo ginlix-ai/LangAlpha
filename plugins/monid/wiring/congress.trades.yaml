@@ -1,0 +1,4 @@
+provider: apify
+endpoint: /johnvc/us-congress-financial-disclosures-and-stock-trading-data
+max_cost_usd: 0.1
+records: transactions

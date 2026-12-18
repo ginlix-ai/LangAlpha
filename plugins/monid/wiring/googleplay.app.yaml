@@ -1,0 +1,17 @@
+provider: litescrape
+endpoint: /google-play/product
+max_cost_usd: 0.0005
+places: {product_id: query, gl: query, hl: query}
+single: true
+from:
+  product_id: product_info.product_id
+  title: product_info.title
+  developer: developer_contact.name
+  developer_website: developer_contact.website
+  description: about_this_app.snippet
+  download_count: product_info.download_count
+  downloads: about_this_app.downloads
+  rating: product_info.rating
+  review_count: product_info.reviews
+  content_rating: about_this_app.content_rating
+drop: [reviews.avatar, reviews.title, reviews.iso_date, similar_results.see_more_link, similar_results.items.description, similar_results.items.screenshots, similar_results.items.thumbnail, similar_results.items.video]

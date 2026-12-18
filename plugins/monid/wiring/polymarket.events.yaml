@@ -1,0 +1,11 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/polymarket/events
+max_cost_usd: 0.02
+places:
+  status: query
+  sort: query
+  limit: query
+  pagination_key: query
+records: events
+next: pagination.pagination_key
+drop: [tags.id, tags.createdAt, tags.updatedAt, tags.publishedAt, tags.createdBy, tags.updatedBy, tags.forceShow, tags.forceHide, tags.isCarousel, tags.requiresTranslation]

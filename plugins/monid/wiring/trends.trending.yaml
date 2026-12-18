@@ -1,0 +1,5 @@
+provider: litescrape
+endpoint: /google/trends
+max_cost_usd: 0.0005
+places: {geo: query, limit: query}
+records: trends

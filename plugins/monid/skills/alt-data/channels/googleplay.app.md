@@ -1,0 +1,23 @@
+---
+channel: googleplay.app
+summary: Google Play app page by package id, with install count, star breakdown and data safety · $0.00015
+aliases: [google play, play store, android, android app, app downloads, installs, app ratings, app details, 安卓应用, 应用下载量]
+inputs:
+  product_id: {type: string, required: true}
+  gl: {type: string}
+  hl: {type: string}
+fields: [product_id, title, developer, developer_website, description, download_count, downloads, rating, review_count, ratings, content_rating, updated_on, released_on, categories, data_safety, similar_results, reviews]
+---
+One Android app's reach and standing: installs, rating, star counts, last update and the apps Play lists as similar.
+
+- `product_id` is the package id, the `id=` in a play.google.com URL (`com.robinhood.android`). googleplay.search often misses the exact app, so take the id from its Play URL when you know the app.
+- `gl` is a two-letter country, `hl` a language (`en`); defaults `us` and `en`.
+- The result is one record. Full reviews come from googleplay.reviews.
+- `download_count` is a number; `downloads` is the bucket Play shows (`10,000,000+`). `ratings` lists `{stars, count}`. `updated_on` and `released_on` are text (`Dec 14, 2026`). `categories` lists `{category_id, name, link}`; `data_safety` lists `{text, subtext}`. `similar_results` is groups `{title, items}` (`More by Robinhood`, `Similar apps`), each item `{product_id, title, author, category, rating, downloads, extracted_price, currency, link}`. `reviews` holds about 20 examples `{id, rating, snippet, date, likes, version, response}`.
+
+Inputs: {"product_id": "com.robinhood.android"}
+
+Sample:
+{"product_id": "com.robinhood.android", "title": "Robinhood: Trading & Investing", "developer": "Robinhood Markets, Inc.", "developer_website": "https://robinhood.com/", "description": "Power your financial future on Robinhood. Join over 28 million people using Robinhood to trade cryp…", "download_count": 28343640, "downloads": "10,000,000+", "rating": 4.808191, "review_count": 629379, "ratings": [{"count": 4405, "stars": 1}, {"count": 1519, "stars": 2}], "content_rating": "Adults only 18+", "updated_on": "Dec 14, 2026", "released_on": "Aug 12, 2015", "categories": [{"category_id": "FINANCE", "link": "https://play.google.com/store/apps/category/FINANCE", "name": "Finance"}], "data_safety": [{"subtext": "Personal info and Financial info", "text": "This app may share these data types with third parties"}, {"subtext": "Location, Personal info and 7 others", "text": "This app may collect these data types"}], "similar_results": [{"items": [{"author": "Robinhood", "category": "Finance", "currency": "USD", "downloads": "100,000+", "extracted_price": 0, "link": "https://play.google.com/store/apps/details?id=com.robinhood.money", "product_id": "com.robinhood.money", "rating": 4.8613725, "title": "Robinhood Banking"}, {"author": "Robinhood", "category": "Finance", "currency": "USD", "downloads": "500,000+", "extracted_price": 0, "link": "https://play.google.com/store/apps/details?id=com.robinhood.gateway", "product_id": "com.robinhood.gateway", "rating": 4.489011, "title": "Robinhood Wallet: Swap Crypto"}], "title": "More by Robinhood"}, {"items": [{"author": "KalshiEX LLC", "category": "Finance", "currency": "USD", "downloads": "5,000,000+", "extracted_price": 0, "link": "https://play.google.com/store/apps/details?id=com.kalshi.mobile", "product_id": "com.kalshi.mobile", "rating": 4.7175236, "title": "Kalshi: Trade Sports & Events"}, {"author": "Truist Financial Corporation", "category": "Finance", "currency": "USD", "downloads": "1,000,000+", "extracted_price": 0, "link": "https://play.google.com/store/apps/details?id=com.truist.mobile", "product_id": "com.truist.mobile", "rating": 4.7870393, "title": "Truist Mobile"}], "title": "Similar apps"}], "reviews": [{"date": "2026-08-08T01:38:22Z", "id": "f8fdfdfb-eb55-4ebd-ba8c-0b4f3813445d", "likes": 60, "rating": 4, "snippet": "Robinhood has been a great tool which has allowed me to trade from anywhere with ZERO commissions. …", "version": "2026.31.3", "response": {"title": "Robinhood", "snippet": "Thanks for sharing your feedback. Sorry to hear about this. If you’d like to reach out, you can ema…", "date": "2026-08-09T22:31:25Z"}}, {"date": "2021-09-22T17:14:03Z", "id": "b92c1043-5eb3-4055-b767-abe21092cbf4", "likes": 37, "rating": 1, "snippet": "When I first started using this app many people said it was just a way to lose money. But it's very…", "version": "4.80.2"}]}
+
+Checked 2026-12-17: 3 of 3 runs usable · 5.7 s · last update 2 to 5 days old · $0.00015 a call.

@@ -1,0 +1,9 @@
+provider: surf
+endpoint: /exchange/funding-history
+max_cost_usd: 0.015
+places:
+  pair: query
+  exchange: query
+  limit: query
+  from: query
+records: data

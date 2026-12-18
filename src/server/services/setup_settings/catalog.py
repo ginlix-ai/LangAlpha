@@ -23,6 +23,7 @@ SANDBOX_NAMESPACES = {
 }
 
 FMP_KEY = "FMP_API_KEY"
+MONID_KEY = "MONID_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,12 @@ def key_specs() -> tuple[KeySpec, ...]:
         KeySpec(name=key, group="sandbox", provider=kind)
         for kind, key in SANDBOX_KEYS.items()
     )
-    return (KeySpec(name=FMP_KEY, group="data", provider="fmp"), *web, *sandbox)
+    return (
+        KeySpec(name=FMP_KEY, group="data", provider="fmp"),
+        KeySpec(name=MONID_KEY, group="data", provider="monid"),
+        *web,
+        *sandbox,
+    )
 
 
 def key_names() -> frozenset[str]:

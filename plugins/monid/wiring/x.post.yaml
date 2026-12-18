@@ -1,0 +1,8 @@
+provider: anyapi
+endpoint: /twitter.tweet
+max_cost_usd: 0.0005
+fixed:
+  body: {max_cost_usd: 0.0002}
+records: data
+single: true
+drop: [quotedPost.authorId, quotedPost.authorName, quotedPost.authorUsername, quotedPost.authorImage, retweetedPost.authorId, retweetedPost.authorName, retweetedPost.authorUsername, retweetedPost.authorImage]

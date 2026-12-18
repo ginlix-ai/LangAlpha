@@ -1,0 +1,7 @@
+provider: surf
+endpoint: /market/futures
+max_cost_usd: 0.03
+places:
+  sort_by: query
+  order: query
+records: data

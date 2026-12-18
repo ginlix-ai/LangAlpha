@@ -1,0 +1,20 @@
+provider: surf
+endpoint: /exchange/perp
+max_cost_usd: 0.015
+places:
+  pair: query
+  exchange: query
+records: data
+single: true
+from:
+  funding_rate: funding.funding_rate
+  funding_rate_1h: funding.funding_rate_1h
+  funding_rate_8h: funding.funding_rate_8h
+  funding_rate_annualized: funding.funding_rate_annualized
+  funding_interval_hours: funding.funding_interval_hours
+  next_funding: funding.next_funding
+  mark_price: funding.mark_price
+  index_price: funding.index_price
+  open_interest_amount: open_interest.open_interest_amount
+  open_interest_usd: open_interest.open_interest_usd
+  timestamp: open_interest.timestamp

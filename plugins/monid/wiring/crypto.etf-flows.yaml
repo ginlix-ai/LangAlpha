@@ -1,0 +1,8 @@
+provider: surf
+endpoint: /market/etf
+max_cost_usd: 0.03
+places:
+  symbol: query
+  from: query
+  to: query
+records: data

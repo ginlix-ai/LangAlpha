@@ -1,0 +1,6 @@
+provider: litescrape
+endpoint: /google-play/reviews
+max_cost_usd: 0.0005
+places: {product_id: query, gl: query, hl: query, sort_by: query, rating: query, num: query, next_page_token: query}
+records: reviews
+next: litescrape_pagination.next_page_token

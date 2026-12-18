@@ -212,6 +212,49 @@ services:
       backend:
         condition: service_healthy
 
+  # Monid adapter: the alt-data channels' one MCP tool, run_channel, over
+  # Monid's REST API. The backend's egress relay dials it at 127.0.0.1:7782
+  # and sends the Monid key; the adapter holds none. It shares the backend's
+  # network, so that address reaches it here as on a host-networked server,
+  # and only the backend container reaches it. The channels run once
+  # MONID_API_KEY is set, in .env or in the app's setup, and the egress relay
+  # is on (EGRESS_RELAY_SECRET in .env).
+  monid-adapter:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.dev
+      args:
+        INSTALL_OBSERVABILITY: ${INSTALL_OBSERVABILITY:-${OTEL_EXPORTER_OTLP_ENDPOINT:+true}}
+        INSTALL_CLAUDE_CODE: ${INSTALL_CLAUDE_CODE:-false}
+    init: true
+    restart: unless-stopped
+    network_mode: "service:backend"
+    # The backend's network is joined when this container is created, so a
+    # recreated backend (an .env change, `up -d --no-deps backend`) leaves it
+    # unreachable. Recreate both together:
+    #   docker compose up -d --no-deps backend monid-adapter
+    depends_on:
+      backend:
+        condition: service_started
+        restart: true
+    # No env_file: the relay sends the Monid key per call, so the adapter
+    # takes only what it reads, never the backend's secrets.
+    environment:
+      # Fixed: the monid bundle dials exactly this address.
+      MONID_ADAPTER_LISTEN: 127.0.0.1:7782
+      MONID_API_BASE_URL: ${MONID_API_BASE_URL:-}
+      # Picks the config overlay (log level and format).
+      APP_ENV: ${APP_ENV:-}
+    # Its own entrypoint: the image's waits for the database, which the
+    # adapter never opens and is given no address for.
+    entrypoint: ["uv", "run", "python", "-m", "src.server.monid_adapter"]
+    volumes:
+      - ./src:/app/src
+      - ./plugins:/app/plugins
+      - ./libs/market-protocol:/app/libs/market-protocol
+      - ./libs/chartkit:/app/libs/chartkit
+      - ./libs/edgar-engine:/app/libs/edgar-engine
+
   frontend:
     image: node:22-alpine
     working_dir: /app

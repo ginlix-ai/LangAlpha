@@ -1,0 +1,7 @@
+provider: anyapi
+endpoint: /reddit.search
+max_cost_usd: 0.0008
+fixed:
+  body: {max_cost_usd: 0.0008}
+records: data.posts
+next: data.nextCursor
