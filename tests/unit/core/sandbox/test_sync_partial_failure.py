@@ -56,6 +56,7 @@ def _make_sandbox(order: list[str]):
     runtime.working_dir = WORK_DIR
     sandbox.runtime = runtime
     sandbox._wait_ready = AsyncMock()
+    sandbox.adownload_file_bytes = AsyncMock(return_value=None)
     sandbox.ensure_sandbox_ready = AsyncMock()
     sandbox._prune_disabled_tool_modules = AsyncMock()
     # An unreadable manifest sends every module.

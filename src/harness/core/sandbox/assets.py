@@ -910,11 +910,7 @@ async def sync_sandbox_assets(
             sandbox.asset_installer.read_snapshot(sandbox),
             # The claim and vault reads ride along with the manifest's, so
             # they cost no wall time.
-            read_union_ledger(
-                sandbox,
-                SandboxLayout(sandbox._work_dir),
-                strict=sandbox.asset_installer.requires_tool_project,
-            )
+            read_union_ledger(sandbox, SandboxLayout(sandbox._work_dir))
             if not defer_tools
             else asyncio.sleep(0, result={}),
             _read_vault_digest(sandbox)

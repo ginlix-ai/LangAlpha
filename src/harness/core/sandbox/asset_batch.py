@@ -214,10 +214,19 @@ async def install_tool_batch(
     )
     if result.exit_code != ARCHIVE_GONE:
         return result
-    # A lost acknowledgement never authorizes a second publication. A
-    # newer worker may already have changed this workspace's tool set.
+    # Recover only this batch's recorded outcome. A missing archive alone
+    # cannot distinguish a lost reply from a revoked or interrupted install.
     ledger = await read_union_ledger(sandbox, sandbox.layout)
-    if ledger.get("publications", {}).get(args["dirName"]) != publication:
+    folder = args["dirName"]
+    current = ledger.get("publications", {}).get(folder)
+    if current != publication:
+        refusal = ledger.get("hint_refusals", {}).get(folder, {})
+        if current == args["expectedPublication"] and refusal.get("id") == publication:
+            return ExecResult(
+                json.dumps({"status": "hints_changed", "withdrawn": refusal["withdrawn"]}),
+                "",
+                0,
+            )
         return result
     return ExecResult(
         json.dumps(

@@ -96,36 +96,22 @@ def union_ledger_holds(ledger: dict, claim: str) -> bool:
     )
 
 
-async def read_union_ledger(
-    sandbox: "Sandbox", layout: SandboxLayout, *, strict: bool = False
-) -> dict:
-    """The union ledger, or an empty one.
+async def read_union_ledger(sandbox: "Sandbox", layout: SandboxLayout) -> dict:
+    """Only a missing ledger means there is no previous publication.
 
-    Only a missing ledger can be initialized by reconciliation. An SSH
-    publication must distinguish a missing file from a failed download
-    because it uses the result to detect a superseding writer.
+    All providers check the workspace publication ID. Abort a failed read
+    before uploading server files that would need matching wrappers.
     """
     try:
         raw = await sandbox.adownload_file_bytes(layout.union_ledger)
     except FileNotFoundError:
         return {}
-    except Exception:
-        if strict:
-            raise
-        return {}
     if raw is None:
         return {}
-    try:
-        if strict and isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
-        parsed = json.loads(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError("Invalid tool ledger")
-        return parsed
-    except (TypeError, ValueError):
-        if strict:
-            raise
-        return {}
+    parsed = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("Invalid tool ledger")
+    return parsed
 
 
 async def overlay_claim_missing(sandbox: "Sandbox", project: ProjectContext) -> bool:
@@ -183,9 +169,7 @@ async def install_tool_modules(
     layout = SandboxLayout(sandbox._work_dir)
     workspace = layout.for_workspace(project.dir_name)
     if union_ledger is None:
-        union_ledger = await read_union_ledger(
-            sandbox, layout, strict=sandbox.asset_installer.requires_tool_project
-        )
+        union_ledger = await read_union_ledger(sandbox, layout)
 
     # Trust is computed ONCE here, per server, and passed across the codegen
     # boundary as a bool -- codegen never re-derives it from the raw source

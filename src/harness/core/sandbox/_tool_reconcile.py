@@ -550,6 +550,15 @@ def record_guidance(args, previous, ledger):
     return withdrawn
 
 
+def sibling_receipts(receipts, root, folder):
+    """Keep receipts for the root and sibling folders still on this computer."""
+    return {
+        key: value
+        for key, value in receipts.items()
+        if key != folder and (not key or ("/" not in key and os.path.isdir(os.path.join(root, key))))
+    }
+
+
 def reconcile(
     args: OverlayArgs, *, consume=None, publish=None, track=None, files=None, publication=None
 ):
@@ -567,16 +576,7 @@ def reconcile(
             publications = previous.get("publications", {})
             if publications.get(folder) != args.get("expectedPublication"):
                 fail("Tool installation superseded by another sync")
-            previous["publications"] = {
-                key: value
-                for key, value in publications.items()
-                if not key
-                or key == folder
-                or ("/" not in key and os.path.isdir(os.path.join(args["root"], key)))
-            }
-            # Fence stale writers immediately, but never acknowledge an
-            # interrupted publication when a sibling later commits.
-            previous["publications"][folder] = ":" + publication
+            refusals = sibling_receipts(previous.get("hint_refusals", {}), args["root"], folder)
         journal = Path(args["ledger"] + ".pending")
         if publish is not None and "publication" not in previous:
             recover_pending(args, previous, journal)
@@ -599,10 +599,20 @@ def reconcile(
         else:
             ledger["tool_versions"].pop(claim, None)
         if withdrawn := record_guidance(args, previous, ledger):
-            # Nothing has been published. The host can regenerate this batch
-            # against the same workspace publication, omitting these calls.
+            # The archive has been consumed. Record only the latest refusal
+            # per folder so a lost reply can recover the exact omissions.
+            # Leave the committed publication and workspace fence intact.
+            if publish is not None:
+                refusals[folder] = {"id": publication, "withdrawn": withdrawn}
+                write_json(args["ledger"], dict(previous, hint_refusals=refusals), private=True)
             return {"status": "hints_changed", "withdrawn": withdrawn}
         if publish is not None:
+            if refusals:
+                ledger["hint_refusals"] = refusals
+            # Fence stale writers immediately, but never acknowledge an
+            # interrupted publication when a sibling later commits.
+            previous["publications"] = sibling_receipts(publications, args["root"], folder)
+            previous["publications"][folder] = ":" + publication
             # An interrupted first install may have linked a server just
             # before committing its claim. Keep a held view only if this
             # workspace actually completed the install.

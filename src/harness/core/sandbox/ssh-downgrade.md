@@ -60,7 +60,7 @@ from zipfile import ZipFile
 from harness.core.sandbox.asset_batch import package_receipt
 from harness.core.sandbox.tool_overlay import read_union_ledger
 
-ledger = await read_union_ledger(sandbox, sandbox.layout, strict=True)
+ledger = await read_union_ledger(sandbox, sandbox.layout)
 try:
     journal = await sandbox.adownload_file_bytes(sandbox.layout.union_ledger + ".pending")
 except FileNotFoundError:

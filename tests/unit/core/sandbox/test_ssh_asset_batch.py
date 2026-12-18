@@ -942,7 +942,7 @@ async def test_reverting_interrupted_package_addition_restores_import(
 async def test_strict_ledger_matches_receiver_encoding(machine, invalid):
     Path(machine.layout.union_ledger).write_bytes(invalid)
     with pytest.raises(ValueError):
-        await tool_overlay.read_union_ledger(machine, machine.layout, strict=True)
+        await tool_overlay.read_union_ledger(machine, machine.layout)
 
 
 async def test_legacy_manifest_does_not_read_non_files(tmp_path, monkeypatch):
@@ -2168,6 +2168,20 @@ async def test_held_server_keeps_only_committed_workspace_links(machine, monkeyp
     assert wrapper.is_file() and docs.is_dir()
     assert "demo" in json.loads(Path(ws.mcp_client_config).read_text())["servers"]
 
+    # An interrupted refresh can no longer be held. Losing the final claim
+    # also withdraws both sets of hints before discovery recovers.
+    registry.get_all_tools = lambda: tools
+    with monkeypatch.context() as patch:
+        receive_locally(patch)
+        patch.setattr(_tool_reconcile, "commit_tools", stop_before_claim)
+        with pytest.raises(tool_overlay.ToolOverlayError):
+            await sync()
+    registry.get_all_tools = lambda: {}
+    await sync()
+    state = json.loads(Path(machine.layout.union_ledger).read_bytes())
+    for key in ("claims", "read_only_hints", "rendered_hints"):
+        assert "demo" not in state[key]
+
 
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_interrupted_refresh_stays_pending_across_sibling_sync(
@@ -2335,7 +2349,9 @@ async def test_shared_examples_converge_across_different_cached_hints(machine, p
         attempts += 1
         if attempts == 1:
             assert [path.read_bytes() for path in (page, wrapper)] == committed
-            assert json.loads(Path(machine.layout.union_ledger).read_bytes()) == before_race
+            state = json.loads(Path(machine.layout.union_ledger).read_bytes())
+            assert state.pop("hint_refusals")["beta"]["withdrawn"] == {"shared": ["quote"]}
+            assert state == before_race
         return result
 
     with monkeypatch.context() as patch:
@@ -2355,6 +2371,57 @@ async def test_shared_examples_converge_across_different_cached_hints(machine, p
     await sync("beta", "shared", read_only=True)
     beta = Path(machine.layout.for_workspace("beta").tools_docs, "shared/quote.md")
     assert "result = quote()" in beta.read_text()
+
+
+@pytest.mark.parametrize("intervening", [None, "sibling", "same"])
+async def test_lost_hint_refusal_recovers_only_the_current_batch(machine, monkeypatch, intervening):
+    machine.tool_generator = ToolFunctionGenerator()
+    server = MCPServerConfig(name="demo", transport="http", url="https://example.invalid")
+    machine.config = SimpleNamespace(mcp=SimpleNamespace(servers=[server]))
+    ledger = Path(machine.layout.union_ledger)
+
+    async def sync(folder, version, snapshot=None):
+        tools = [
+            MCPToolInfo("quote", version, {"type": "object"}, "demo", read_only_hint=folder != "alpha"),
+            MCPToolInfo("other", version, {"type": "object"}, "demo", read_only_hint=True),
+        ]
+        await tool_overlay.install_tool_modules(
+            machine,
+            project=ProjectContext(folder, folder),
+            tool_version=version,
+            union_ledger=snapshot,
+            mcp_registry=SimpleNamespace(get_all_tools=lambda: {"demo": tools}),
+        )
+        return json.loads(ledger.read_bytes())
+
+    stale = await sync("beta", "initial")
+    await sync("alpha", "dissent")
+    execute = machine._exec_call
+
+    async def lose_refusal(command, **kwargs):
+        monkeypatch.setattr(machine, "_exec_call", execute)
+        refused = await execute(command, **kwargs)
+        assert json.loads(refused.stdout)["status"] == "hints_changed"
+        if intervening:
+            await sync("beta" if intervening == "same" else "gamma", "newer")
+        replay = await execute(command, **kwargs)
+        assert replay.exit_code == _asset_receiver.ARCHIVE_GONE
+        return replay
+
+    monkeypatch.setattr(machine, "_exec_call", lose_refusal)
+    wrapper = Path(machine.layout.tools, "demo.py")
+    if intervening == "same":
+        with pytest.raises(tool_overlay.ToolOverlayError):
+            await sync("beta", "candidate", stale)
+        assert "newer" in wrapper.read_text()
+        assert len(machine.archives) == 4  # two initial installs, refused batch and newer writer
+        return
+    current = await sync("beta", "candidate", stale)
+    assert current["tool_versions"]["beta"] == "candidate"
+    assert "candidate" in wrapper.read_text()
+    assert "result = quote()" not in wrapper.read_text()
+    assert "result = other()" in wrapper.read_text()
+    assert not current.get("hint_refusals")
 
 
 @pytest.mark.parametrize("newer_writer", ["alpha", "beta"])

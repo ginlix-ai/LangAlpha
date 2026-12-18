@@ -543,6 +543,7 @@ class TestWarmSandboxOAuthBinding:
         sandbox._wait_ready = AsyncMock()
         sandbox.ensure_sandbox_ready = AsyncMock(side_effect=mid_sync)
         sandbox._prune_disabled_tool_modules = AsyncMock()
+        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
         sandbox._read_unified_manifest = AsyncMock(return_value=remote_manifest)
         sandbox._install_tool_modules = AsyncMock(side_effect=installing)
         sandbox._start_internal_mcp_servers = AsyncMock()
@@ -736,6 +737,7 @@ class TestInternalPackagesUpload:
         sandbox._wait_ready = AsyncMock()
         sandbox.ensure_sandbox_ready = AsyncMock()
         sandbox._prune_disabled_tool_modules = AsyncMock()
+        sandbox.adownload_file_bytes = AsyncMock(return_value=None)
         sandbox._read_unified_manifest = AsyncMock(return_value=remote)
         sandbox._install_tool_modules = AsyncMock()
         sandbox._start_internal_mcp_servers = AsyncMock()
@@ -821,9 +823,10 @@ class TestWorkspaceOverlayGate:
             )
 
     @pytest.mark.asyncio
-    async def test_ssh_read_failure_does_not_publish_against_an_empty_ledger(self):
+    @pytest.mark.parametrize("provider", ["ssh", "daytona", "e2b", "docker"])
+    async def test_ledger_read_failure_stops_before_server_uploads(self, provider):
         sandbox = self._sandbox()
-        sandbox.provider = fake_provider("ssh")
+        sandbox.provider = fake_provider(provider)
         sandbox.adownload_file_bytes_capped = AsyncMock(return_value=b"")
         failed = asyncio.Event()
         release = asyncio.Event()
@@ -839,7 +842,7 @@ class TestWorkspaceOverlayGate:
             raise TimeoutError("ledger unavailable")
 
         sync = asyncio.create_task(
-            self._settled_sync(sandbox, {}, ledger_error=fail, prune=prune)
+            self._settled_sync(sandbox, {}, ledger_error=fail, prune=prune, force_refresh=True)
         )
         try:
             await asyncio.wait_for(failed.wait(), timeout=5)
@@ -851,6 +854,7 @@ class TestWorkspaceOverlayGate:
             with pytest.raises(TimeoutError, match="ledger unavailable"):
                 await sync
         assert finished.is_set()
+        sandbox._upload_mcp_server_files_impl.assert_not_awaited()
         sandbox._install_tool_modules.assert_not_awaited()
 
     @pytest.mark.asyncio
