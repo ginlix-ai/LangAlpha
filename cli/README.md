@@ -161,7 +161,7 @@ langalpha knowledge publish [path] --to KB [--thread ID] [--update ENTRY] [--pat
 langalpha knowledge unpublish <space> <entry>
 langalpha catalog list
 langalpha catalog show <name>
-langalpha catalog get <name> [version] [--to DIR]
+langalpha catalog get <name> [version] [--to DIR] [--as NAME]
 langalpha catalog diff <name> <from> [to]
 langalpha skills save <name> [-w WS]
 langalpha vault list
@@ -172,6 +172,9 @@ langalpha models list
 ```
 
 A thread's `<id>` may be its handle (`nvda-margins-4821`, the one `threads list` shows).
+
+`langalpha admin --help` lists the commands for the organization's admins and a catalog
+skill's maintainers: publishing a skill, making a version live, its audience and maintainers.
 
 `vault` is the user's encrypted store of secrets. `vault request` asks the user to type
 the value into a dialog in the app and waits; the value goes straight to the vault, so it

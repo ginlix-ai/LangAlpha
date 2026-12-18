@@ -175,16 +175,17 @@ const DESTINATION: Side = { flag: "to-space", mount: TO_MOUNT_FOLDER, label: "de
  *  names are two spaces; a flag that is an id is compared with the folder in ``sameSpace``. */
 export function fromMount(parsed: Parsed, operands: readonly string[], sideOf: (operand: string) => Side = () => ONE): Parsed {
   const words = [...parsed.operands];
-  const sides = new Map<Side, { space?: string | number | true; folder?: string; pending: boolean }>();
+  const sides = new Map<Side, { space?: string; folder?: string; pending: boolean }>();
   operands.forEach((spec, i) => {
     const name = operandSpec(spec).name;
     const m = DRIVE_PATHS.includes(name) && words[i] !== undefined ? MOUNT_FORM.exec(words[i]!) : null;
     if (!m) return;
     const side = sideOf(name);
-    const at = sides.get(side) ?? { space: parsed.values.get(side.flag), pending: false };
+    const given = parsed.values.get(side.flag);
+    const at = sides.get(side) ?? { space: typeof given === "string" ? given : undefined, pending: false };
     sides.set(side, at);
     if (at.folder !== undefined && at.folder !== m[1]) throw twoSpaces(at.folder, m[1]!, side.label);
-    if (typeof at.space === "string" && at.space !== m[1]) {
+    if (at.space !== undefined && at.space !== m[1]) {
       if (isFolderName(at.space)) throw twoSpaces(at.space, m[1]!, side.label);
       at.pending = true;
     }
