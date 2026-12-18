@@ -122,7 +122,7 @@ def _settled_call(reply: dict) -> tuple[MeteredCall, AsyncMock]:
     )
     call = MeteredCall(
         meter=FirecrawlMeter(), prepared=prepared, hold_id=7,
-        call_id=None, thread_id=None, catalog={},
+        call_id=None, thread_id=None, catalog={}, estimate=1.0, price=4.0,
     )
     call.dispatch.status = 200
     call.observe(json.dumps({"jsonrpc": "2.0", "id": 1, "result": reply}).encode())

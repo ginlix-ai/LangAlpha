@@ -209,14 +209,32 @@ async def test_an_accept_between_the_last_read_and_the_ask_leaves_no_ask():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("spendable", "refused"), [(3.0, True), (4.0, False), (None, False)])
-async def test_an_account_needs_a_balance_that_covers_the_cheapest_call(spendable, refused):
+@pytest.mark.parametrize(
+    ("spendable", "rate", "refused"),
+    [
+        (3.0, 1.0, True),
+        (4.0, 1.0, False),
+        (None, 1.0, False),
+        # The cheapest call costs 2 at a discount and 6 at a markup: the
+        # rate the platform returned decides, not the list price.
+        (3.0, 0.5, False),
+        (5.0, 1.5, True),
+        (6.0, 1.5, False),
+    ],
+)
+async def test_an_account_needs_a_balance_that_covers_the_cheapest_call(
+    spendable, rate, refused
+):
     """Any positive balance passed, so a user short of one call's price had
-    an account created and the very call that asked for it refused."""
+    an account created and the very call that asked for it refused; and the
+    cheapest call was priced at the list price, whatever rate the user's
+    calls are charged at."""
+    from src.server.services.egress.paid_balance import Balance
+
     with (
         patch(
-            "src.server.services.egress.metering.spendable_for_paid_calls",
-            AsyncMock(return_value=spendable),
+            "src.server.services.egress.paid_balance.read_balance",
+            AsyncMock(return_value=Balance(spendable, rate=rate)),
         ),
         patch("src.server.services.metered_charges.user_credits", lambda meter, units: 4.0),
     ):

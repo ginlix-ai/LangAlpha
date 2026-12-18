@@ -211,7 +211,7 @@ def test_a_paid_hold_counts_as_live_for_the_longest_limit(limit, longest):
 def _admitting_after(seconds: float):
     """``admit`` as a slow meter read makes it: it returns no hold."""
 
-    async def _admit(prepared, incoming):
+    async def _admit(prepared, incoming, meter):
         await asyncio.sleep(seconds)
         return None
 
@@ -268,7 +268,7 @@ async def test_a_long_call_moves_its_slot_on_by_what_its_limit_adds(
     spy = _SlotSpy()
 
     @asynccontextmanager
-    async def _slot(grant_id):
+    async def _slot(grant_id, **_kwargs):
         yield spy
 
     with (
@@ -278,6 +278,95 @@ async def test_a_long_call_moves_its_slot_on_by_what_its_limit_adds(
         assert (await _post(client, token=_jwt())).status_code == 200
 
     assert spy.moved == moved
+
+
+def _queued_for(seconds: float):
+    """A grant slot that is had only after ``seconds`` in the queue."""
+    from contextlib import asynccontextmanager
+
+    from src.server.services.egress.limits import HeldSlot
+
+    budgets: list[float] = []
+
+    @asynccontextmanager
+    async def _slot(grant_id, *, budget_s=0.0):
+        budgets.append(budget_s)
+        await asyncio.sleep(seconds)
+        yield HeldSlot()
+
+    return patch("src.server.app.egress_relay.acquire_slot", _slot), budgets
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_queued_still_has_its_whole_limit(env, client, warehouse):
+    """The wait for a slot came out of the call's own clock, so a call that
+    queued was cut off after it was sent, and charged at its hold: here a
+    90 s limit, 15 s queued, and the vendor answering 78 s into its
+    exchange, at a 45th of the scale."""
+    scale = 1 / 45
+    env.set_vendor(_answering_after(78 * scale))
+    queue, budgets = _queued_for(15 * scale)
+
+    with warehouse(timeout_seconds=90 * scale), queue:
+        response = await _post(client, token=_jwt())
+
+    assert response.status_code == 200
+    assert response.json()["result"] == {"ok": True}
+    # The wait was offered the queueing allowance, not the call's clock.
+    (budget,) = budgets
+    assert 19 < budget <= 20
+
+
+@pytest.mark.asyncio
+async def test_a_plain_call_that_queued_still_has_the_whole_fixed_clock(env, client, warehouse):
+    env.set_vendor(_answering_after(0.6))
+    queue, _ = _queued_for(0.5)
+
+    with (
+        warehouse(),
+        queue,
+        patch("src.server.app.egress_relay.WALL_CLOCK_S", 1.0),
+    ):
+        response = await _post(client, token=_jwt())
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_wait_longer_than_the_clock_is_not_cut_by_it(env, client, warehouse):
+    # The queueing allowance is the wait's own bound; the clock starts over
+    # after it rather than ending it as a timeout.
+    queue, _ = _queued_for(0.5)
+
+    with (
+        warehouse(),
+        queue,
+        patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.2),
+    ):
+        response = await _post(client, token=_jwt())
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_slot_had_past_the_allowance_does_not_lengthen_the_clock(
+    env, client, warehouse
+):
+    # A gate's last try may come back after its cutoff: the route credits at
+    # most the allowance, so the call ends by start + allowance + clock.
+    env.set_vendor(_answering_after(0.8))
+    queue, _ = _queued_for(0.5)
+
+    with (
+        warehouse(),
+        queue,
+        patch("src.server.app.egress_relay.SLOT_WAIT_S", 0.1),
+        patch("src.server.app.egress_relay.WALL_CLOCK_S", 1.0),
+    ):
+        response = await _post(client, token=_jwt())
+
+    assert response.status_code == 504
+    assert _error(response) == "wall_clock"
 
 
 def test_the_idle_read_never_cuts_before_the_fixed_clock():

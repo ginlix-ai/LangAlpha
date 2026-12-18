@@ -261,7 +261,8 @@ async def test_paid_data_calls_read_apart_from_the_agents_tools(thread, patched_
         # Each settle charges its call on a usage row of its own.
         for units in (30, 6):
             await _charge(conn, user_id, thread_id, ws_id,
-                          [{"vendor": "firecrawl", "vendor_credits": units}])
+                          [{"vendor": "firecrawl", "vendor_credits": units,
+                            "credits": user_credits(meter, units)}])
         for tool, job, status in [
             ("alexandria_library_read", None, "settled"),
             ("firecrawl_scrape", None, "settled"),
