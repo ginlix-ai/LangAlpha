@@ -127,7 +127,10 @@ describe('pairing', () => {
     expect(screen.queryByText(token.script_url)).toBeNull();
     await user.click(screen.getByText('Install with APT'));
     const install = screen.getByText(/source_file=\$\(mktemp\)/).textContent!;
-    expect(install).toContain('sha256sum -c - && sudo install');
+    expect(install).toContain('sha256sum -c - && printf');
+    expect(install).toContain("Package: langalpha-helper:any");
+    expect(install).toContain("'Package: *:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: -1'");
+    expect(install).toContain('00-langalpha-helper.pref && sudo install -m 644 "$source_file"');
     expect(install).toContain('sudo apt install langalpha-helper');
     expect(install).not.toContain(token.token);
     await user.click(screen.getByRole('button', { name: 'Show pairing link' }));

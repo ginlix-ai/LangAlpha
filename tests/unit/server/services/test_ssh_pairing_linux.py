@@ -129,14 +129,20 @@ async def test_package_target_needs_live_pairing_and_gateway(
 def test_install_instructions_pin_the_same_apt_source():
     source = Path("helper/debian/langalpha-helper.sources")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    for path in (
-        "helper/debian/README.md",
-        "helper/debian/site/public/index.html",
-        "web/src/pages/ChatAgent/components/LinuxHelperSetup.tsx",
-    ):
-        instructions = Path(path).read_text()
+    guide = Path("helper/debian/README.md").read_text()
+    settings = Path("web/src/pages/ChatAgent/components/helperApt.ts").read_text()
+    policy = next(line.split(" | ")[0] for line in guide.splitlines() if line.startswith("printf "))
+    assert policy in settings
+    for instructions in (guide, settings):
         assert f"https://packages.langalpha.ai/apt/{source.name}" in instructions
         assert f"{digest}  $source_file" in instructions
+        assert "/etc/apt/preferences.d/00-langalpha-helper.pref" in instructions
+
+    # The package host must not be the source of its own bootstrap command.
+    page = Path("helper/debian/site/public/index.html").read_text()
+    assert digest not in page
+    assert "sudo " not in page and "<script" not in page
+    assert "Install with APT" in page and "github.com/ginlix-ai/LangAlpha" in page
 
 
 def test_package_reads_the_displayed_command_as_data(tmp_path):

@@ -12,8 +12,8 @@ Open **New computer → Your machine (SSH) → Linux / WSL helper**.
   download. Copy the command into the target Linux terminal. You can read
   it first with **View script**.
 - **Already connected with the standalone helper?** In the existing
-  computer’s **System dependencies**, expand **Switch a standalone helper
-  to APT**. Install the package, then use `langalpha-helper adopt` to keep
+  computer’s **System dependencies**, use **Install with APT**, then expand
+  **Switch a standalone helper to APT**. Run `langalpha-helper adopt` to keep
   the pairing. Wait for work to finish first as the connection restarts.
 
 Treat the pairing link or command as a temporary credential. Run the

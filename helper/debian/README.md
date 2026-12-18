@@ -9,17 +9,27 @@ the [standalone installer](../linux.md).
 The [source file](langalpha-helper.sources) embeds the public key for
 this repository. Its fingerprint is
 `0572 285E 18D4 DB1E 4D10 650C CC24 A811 6FC6 DE78`.
-Compare the checksum with a trusted checkout before installing.
+Get the command from your signed-in LangAlpha Settings or a trusted
+checkout of this repository. The command verifies the downloaded source
+against an independently supplied checksum and installs the APT policy
+before enabling the feed. If you added the feed before this policy was
+available, rerun the command before updating or repairing system tools.
 
 ```sh
 source_file=$(mktemp) &&
 curl -q -fsSL https://packages.langalpha.ai/apt/langalpha-helper.sources -o "$source_file" &&
 echo "9dfea6012ef1fec0e11acf33e546f4a99b054f04fc0f46b05ed9df370edcefaa  $source_file" | sha256sum -c - &&
+printf '%s\n' 'Package: langalpha-helper:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: 500' '' 'Package: *:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: -1' | sudo install -m 644 /dev/stdin /etc/apt/preferences.d/00-langalpha-helper.pref &&
 sudo install -m 644 "$source_file" /etc/apt/sources.list.d/langalpha-helper.sources &&
-rm "$source_file"
-
+rm "$source_file" &&
 sudo apt update && sudo apt install langalpha-helper
 ```
+
+Check `apt-cache policy langalpha-helper` to confirm the selected version.
+The [APT preferences](https://manpages.debian.org/bookworm/apt/apt_preferences.5.en.html)
+give the helper priority 500 and other packages from this host priority
+−1 across architectures. Review any local priority overrides. The signing
+key still controls the helper itself, which installs as root.
 
 ## Connect a computer
 
@@ -176,6 +186,6 @@ daily and renews the signature when seven days or less remain. Renewal
 keeps the package versions unchanged. A new release still requires approval.
 
 Before publishing a new helper, follow the [rollout checks](../roadmap.md#before-publishing).
-If the embedded key changes, update the source file, installation page,
-checksum here and [Settings](../../web/src/pages/ChatAgent/components/LinuxHelperSetup.tsx)
-together.
+If the embedded key changes, update the source file, fingerprint and checksum
+here and in [Settings](../../web/src/pages/ChatAgent/components/helperApt.ts)
+together. Keep the public download page free of privileged setup commands.

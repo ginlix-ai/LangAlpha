@@ -2,17 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { CopyBox } from './CopyBox';
-
-// Pin the deb822 source (including its signing key) independently of the download.
-const install = [
-  'source_file=$(mktemp)',
-  'curl -q -fsSL https://packages.langalpha.ai/apt/langalpha-helper.sources -o "$source_file"',
-  'echo "9dfea6012ef1fec0e11acf33e546f4a99b054f04fc0f46b05ed9df370edcefaa  $source_file" | sha256sum -c -',
-  'sudo install -m 644 "$source_file" /etc/apt/sources.list.d/langalpha-helper.sources',
-  'rm "$source_file"',
-  'sudo apt update',
-  'sudo apt install langalpha-helper',
-].join(' && ');
+import { installHelper } from './helperApt';
 
 function InstallPackage() {
   const { t } = useTranslation();
@@ -20,7 +10,7 @@ function InstallPackage() {
     <details className="space-y-2">
       <summary className="cursor-pointer font-medium">{t('computer.ssh.installApt')}</summary>
       <p>{t('computer.ssh.aptScope')}</p>
-      <CopyBox text={install} label={t('computer.ssh.aptCommand')} />
+      <CopyBox text={installHelper} label={t('computer.ssh.aptCommand')} />
     </details>
   );
 }
@@ -28,12 +18,14 @@ function InstallPackage() {
 export function AdoptHelper() {
   const { t } = useTranslation();
   return (
-    <details className="space-y-2 text-[13px] text-[var(--color-text-secondary)]">
-      <summary className="cursor-pointer">{t('computer.ssh.migrate')}</summary>
-      <p>{t('computer.ssh.adoptInfo')}</p>
+    <div className="space-y-2 text-[13px] text-[var(--color-text-secondary)]">
       <InstallPackage />
-      <CopyBox text="langalpha-helper adopt" label={t('computer.ssh.adoptCommand')} />
-    </details>
+      <details className="space-y-2">
+        <summary className="cursor-pointer">{t('computer.ssh.migrate')}</summary>
+        <p>{t('computer.ssh.adoptInfo')}</p>
+        <CopyBox text="langalpha-helper adopt" label={t('computer.ssh.adoptCommand')} />
+      </details>
+    </div>
   );
 }
 

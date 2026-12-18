@@ -28,14 +28,17 @@ describe('system dependency repair', () => {
     await user.click(screen.getByText('pdftotext'));
     await user.click(screen.getByText('git'));
     await user.click(review);
-    expect(screen.getByText('sudo apt-get install --reinstall git poppler-utils')).toBeVisible();
+    const command = screen.getByText(/sudo apt-get install --reinstall git poppler-utils$/);
+    expect(command).toBeVisible();
+    expect(command.textContent).toContain('cmp - /etc/apt/preferences.d/00-langalpha-helper.pref) && sudo');
+    expect(screen.getByText('Install with APT')).toBeVisible();
     await user.click(screen.getByText('git'));
-    expect(screen.queryByText(/^sudo apt-get install --reinstall/)).toBeNull();
+    expect(screen.queryByText(/sudo apt-get install --reinstall/)).toBeNull();
     await user.click(review);
-    expect(screen.getByText('sudo apt-get install --reinstall poppler-utils')).toBeVisible();
+    expect(screen.getByText(/sudo apt-get install --reinstall poppler-utils$/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Check again' }));
     expect(await screen.findByRole('alert')).toBeVisible();
-    expect(screen.queryByText(/^sudo apt-get install --reinstall/)).toBeNull();
+    expect(screen.queryByText(/sudo apt-get install --reinstall/)).toBeNull();
   });
 
   it('keeps a machine without APT read-only', async () => {

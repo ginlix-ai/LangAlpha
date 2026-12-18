@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { queryKeys } from '@/lib/queryKeys';
 import { getSystemDependencies, type SystemInventory, type SystemProgram } from '../utils/api/computers';
+import { checkHelperPolicy } from './helperApt';
 import { AdoptHelper } from './LinuxHelperSetup';
 import { CopyBox } from './CopyBox';
 
@@ -82,7 +83,7 @@ function Inventory({ data }: { data: SystemInventory }) {
         {review && selected.length > 0 && (
           <div className="space-y-2 text-[13px]">
             <p>{t('computer.dependencies.install')}</p>
-            <CopyBox text={`sudo apt-get install --reinstall ${selected.join(' ')}`} label={t('computer.dependencies.copy')} />
+            <CopyBox text={`${checkHelperPolicy} && sudo apt-get install --reinstall ${selected.join(' ')}`} label={t('computer.dependencies.copy')} />
           </div>
         )}
       </div>

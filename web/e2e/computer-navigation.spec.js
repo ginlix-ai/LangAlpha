@@ -90,7 +90,7 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await expect(review).toBeDisabled();
     await details.getByText('pdftotext', { exact: true }).click();
     await review.click();
-    await expect(details.getByText('sudo apt-get install --reinstall poppler-utils')).toBeVisible();
+    await expect(details.getByText(/sudo apt-get install --reinstall poppler-utils$/)).toBeVisible();
     await expect(details.getByRole('checkbox', { name: /Xvfb/ })).toHaveCount(0);
     await page.route('**/computers/c-1/ssh/runtime/dependencies', route => route.fulfill({ json: {
       ...inventory, programs: inventory.programs.map(item => item.name === 'pdftotext'
@@ -149,6 +149,7 @@ test('Linux setup hides credentials until requested and preserves the APT checks
   await install.selectText();
   const selected = await page.evaluate(() => window.getSelection().toString());
   expect(selected).toContain('  $source_file" | sha256sum -c -');
+  expect(selected).toContain("printf '%s\\n' 'Package: langalpha-helper:any'");
   expect(selected).toBe(await install.textContent());
   await panel.getByRole('button', { name: 'Show pairing link' }).click();
   await expect(panel.getByText(url)).toBeVisible();
