@@ -92,6 +92,9 @@ export function quotePlaces(
 ): number {
   if (isIndexListing(symbol, assetClass)) return 2;
   const code = resolveCurrency(currency, symbol)?.toUpperCase();
+  // Match the protocol's display_decimals_for for currency pairs and crypto.
+  if (assetClass === 'fx') return code === 'JPY' || code === 'KRW' ? 2 : 4;
+  if (assetClass === 'crypto') return 8;
   const base = assetClass === 'fund' && code === 'CNY' ? 3 : 2;
   const places = base + (code === 'GBP' ? minorUnitPlacesForSymbol(symbol) : 0);
   return price != null && Math.abs(price) < 1 ? Math.max(places, 4) : places;

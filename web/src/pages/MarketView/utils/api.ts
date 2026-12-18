@@ -78,10 +78,10 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     // (a CN or HK listing is not on NASDAQ).
     Name: null,
     Exchange: '',
-    Price: 0,
-    Open: 0,
-    High: 0,
-    Low: 0,
+    Price: null,
+    Open: null,
+    High: null,
+    Low: null,
     '52WeekHigh': null,
     '52WeekLow': null,
     AverageVolume: null,
@@ -90,20 +90,17 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     DividendYield: null,
   };
 
-  const price = snap?.price ?? snap?.previous_close ?? null;
+  const previousClose = snap?.previous_close != null && snap.previous_close > 0 ? snap.previous_close : null;
+  const price = snap?.price ?? previousClose;
   if (!snap || price == null) {
     return { stockInfo: fallbackInfo, realTimePrice: null, snapshot: null };
   }
 
-  const previousClose = snap.previous_close ?? 0;
-  // A held close has no move of its own: no change rather than a zero one.
-  const held = snap.price == null;
-  const derived = held ? null : price - previousClose;
-  const change = snap.change ?? derived;
-  const changePct = snap.change_percent != null
-    ? parseFloat(snap.change_percent.toFixed(2))
-    : derived == null ? null
-      : (previousClose ? parseFloat((((snap.change ?? derived) / previousClose) * 100).toFixed(2)) : 0);
+  // A held close has no move of its own. A first print may have no prior close.
+  const change = snap.change ?? (snap.price != null && previousClose != null ? price - previousClose : null);
+  const pct = snap.change_percent ?? (snap.price != null && previousClose != null && change != null
+    ? (change / previousClose) * 100 : null);
+  const changePct = pct == null ? null : Number(pct.toFixed(2));
 
   const stockInfo: StockInfo = {
     Symbol: symbolUpper,
@@ -115,7 +112,7 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     Open: snap.open ?? null,
     High: snap.high ?? null,
     Low: snap.low ?? null,
-    Volume: snap.volume ?? 0,
+    Volume: snap.volume ?? null,
     '52WeekHigh': null,
     '52WeekLow': null,
     AverageVolume: null,
@@ -132,7 +129,7 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
     low: snap.low ?? null,
     change,
     changePercent: changePct,
-    volume: snap.volume ?? 0,
+    volume: snap.volume ?? null,
     previousClose,
   };
 
