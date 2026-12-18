@@ -1,11 +1,10 @@
 """Choose documentation examples without calling tools or fetching remote schemas."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
 from referencing import Registry
 
@@ -13,6 +12,9 @@ from referencing import Registry
 # that require resolving references or running vendor-supplied regexes.
 _MAX_SCHEMA_CHARS = 32_768
 _MAX_CHOICES = 8
+# A rule can apply to every entry in a collection. Charge the product
+# of encoded lengths before validation, across all attempts for one call.
+_MAX_VALIDATION_WORK = 262_144
 
 # Tracking evaluated fields or items can revisit the same subschemas many
 # times even when both the input and the schema are small.
@@ -50,7 +52,7 @@ def _examples(schema: dict) -> list:
 
 
 def _candidates(
-    schema: dict, parameters: dict[str, dict], validator: Validator
+    schema: dict, parameters: dict[str, dict], valid: Callable[[dict, Any], bool]
 ) -> Iterator[dict]:
     for example in _examples(schema):
         if isinstance(example, dict) and example.keys() <= parameters.keys():
@@ -67,9 +69,8 @@ def _candidates(
         if "default" in prop:
             choices.append(prop["default"])
         choices.extend((info["enum"] or [])[:_MAX_CHOICES])
-        field = validator.evolve(schema=prop)
         for value in choices:
-            if field.is_valid(value):
+            if valid(prop, value):
                 args[name] = value
                 break
         else:
@@ -80,7 +81,8 @@ def _candidates(
 def example_inputs(schema: dict, parameters: dict[str, dict]) -> Iterator[dict]:
     """Yield complete examples that map to valid requests through the wrapper."""
     try:
-        if len(json.dumps(schema, allow_nan=False)) > _MAX_SCHEMA_CHARS or not _safe_schema(schema):
+        schema_size = len(json.dumps(schema, allow_nan=False))
+        if schema_size > _MAX_SCHEMA_CHARS or not _safe_schema(schema):
             return
         # The MCP default is 2020-12. A declared dialect can give a
         # keyword different semantics, so never guess an unknown one.
@@ -88,7 +90,18 @@ def example_inputs(schema: dict, parameters: dict[str, dict]) -> Iterator[dict]:
         if dialect is None:
             return
         validator = dialect(schema, registry=Registry())
-        for args in _candidates(schema, parameters, validator):
+        remaining = _MAX_VALIDATION_WORK
+
+        def valid(rule: dict, value: Any) -> bool:
+            nonlocal remaining
+            size = schema_size if rule is schema else len(json.dumps(rule))
+            remaining -= size * len(json.dumps(value))
+            if remaining < 0:
+                raise ValueError("Example validation budget exceeded")
+            check = validator if rule is schema else validator.evolve(schema=rule)
+            return check.is_valid(value)
+
+        for args in _candidates(schema, parameters, valid):
             # The wrapper sends optional defaults and drops optional None.
             # Check that exact request, including cross-field constraints.
             wire = {}
@@ -99,7 +112,7 @@ def example_inputs(schema: dict, parameters: dict[str, dict]) -> Iterator[dict]:
                 if value is not None or info["required"]:
                     wire[name] = value
             else:
-                if args.keys() <= wire.keys() and validator.is_valid(wire):
+                if args.keys() <= wire.keys() and valid(schema, wire):
                     yield args
     except Exception:
         # A malformed vendor schema must not prevent the other tools syncing.

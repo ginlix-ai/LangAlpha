@@ -891,6 +891,30 @@ def test_unevaluated_keywords_skip_validation_even_in_nested_schemas(monkeypatch
     assert _example_call(schema) is None
 
 
+def test_example_budget_covers_repeated_validation_and_includes_defaults():
+    # A small schema can apply each rule to every item, even when the
+    # array comes from a wrapper default instead of a supplied example.
+    prop = {"type": "array", "items": {"allOf": [{"type": "integer"}] * 40}}
+    schema = {"properties": {"values": prop}}
+    prop["default"] = [1, 2]
+    assert _example_call(schema) == "result = get_data()"
+    prop["default"] = list(range(200))
+    assert _example_call(schema) is None
+
+
+def test_example_budget_is_shared_by_failed_and_successful_candidates(monkeypatch):
+    schema = {
+        "properties": {"n": {"type": "integer", "examples": [1]}},
+        "required": ["n"],
+        "examples": [{"n": "invalid"}],
+    }
+    assert _example_call(schema) == "result = get_data(n=1)"
+    # Each individual check fits. The invalid complete example leaves
+    # too little budget for the final request after picking a field value.
+    monkeypatch.setattr("harness.core.mcp_examples._MAX_VALIDATION_WORK", 2000)
+    assert _example_call(schema) is None
+
+
 def test_examples_follow_the_declared_json_schema_dialect():
     schema = {
         "$schema": "http://json-schema.org/draft-07/schema#",

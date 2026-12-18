@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 # Bump when descriptor selection changes outside the client emission probe.
-OVERLAY_SELECTION_VERSION = "8"
+OVERLAY_SELECTION_VERSION = "9"
 
 #: Body of the tool package's ``__init__.py``, at both tiers.
 _TOOLS_INIT_BODY = '"""Tool wrappers for the MCP servers this workspace enabled."""\n'

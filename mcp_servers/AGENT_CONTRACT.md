@@ -195,8 +195,10 @@ Validation checks the request the wrapper sends, including optional defaults.
 The generator uses the declared JSON Schema dialect or 2020-12 when omitted.
 It skips examples for unknown dialects, schemas that require reference resolution,
 regular expressions, uniqueness checks, `unevaluatedProperties` or
-`unevaluatedItems`, and schemas over the size or depth limits. Schema validation
-cannot confirm that a dated contract is still listed.
+`unevaluatedItems`, and schemas over the size or depth limits. Each validation
+attempt counts the encoded rule length times the encoded input length against
+a shared budget for that tool. If the budget runs out, the docs keep the import
+and omit the call. Validation cannot confirm that a dated contract is still listed.
 
 ## Content pinning
 
