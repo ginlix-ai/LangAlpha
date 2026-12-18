@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install LangAlpha Helper on Linux</title>
+<link rel="icon" href="/apt/logo.svg">
+<style>
+:root { color-scheme:light dark; --ink:#211f1c; --paper:#fff; --muted:#605e5a; --rule:#e5e3df }
+@media (prefers-color-scheme:dark) {
+  :root { --ink:#f4f2ec; --paper:#1e1d1b; --muted:#bfbcb5; --rule:#413f3c }
+}
+body { margin:auto; max-width:46rem; padding:0 clamp(1rem,5vw,3rem) 3rem; font:16px/1.55 system-ui,sans-serif; color:var(--ink); background:var(--paper) }
+header,section,footer { border-bottom:1px solid var(--rule); padding:1.5rem 0 }
+header,header a { display:flex; align-items:center; gap:.65rem }
+header { justify-content:space-between; margin-bottom:3rem; font-size:.9rem }
+header a:first-child { font-size:1.12rem; font-weight:650; text-decoration:none; color:var(--ink) }
+a,p,footer { color:var(--muted) }
+a { text-underline-offset:3px }
+a:hover { color:var(--ink) }
+h1 { font-size:clamp(2rem,5vw,2.7rem); line-height:1.15; letter-spacing:-.04em; margin:0 }
+h2 { margin:0; line-height:1.3; font-size:1.16rem; letter-spacing:-.02em }
+p { margin:.65rem 0 }
+footer { font-size:.89rem; border:0 }
+</style>
+</head>
+<body>
+<header><a href="https://langalpha.ai"><img src="/apt/logo.svg" width="30" height="30" alt="">LangAlpha</a>
+<a href="https://github.com/ginlix-ai/LangAlpha/tree/main/helper">Source on GitHub ↗</a></header>
+<main>
+<h1>Install LangAlpha Helper</h1>
+<p>Connect a Linux computer to LangAlpha without setting up an SSH server. Use Debian 12+, Ubuntu 22.04+ or WSL with systemd on amd64 or arm64.</p>
+<section>
+<h2>1. Get the install command from Settings</h2>
+<p>Sign in to LangAlpha. Open <strong>Settings → Computers → New computer</strong>, choose <strong>Your machine (SSH) → Linux / WSL helper → Ubuntu / Debian</strong>, then expand <strong>Install with APT</strong>.</p>
+<p>Copy the command from Settings and run it on your Linux computer. It verifies the download, restricts this APT source to the helper and installs the package. You’ll need curl and sudo.</p>
+<p>Administrators can also use the <a href="https://github.com/ginlix-ai/LangAlpha/blob/main/helper/debian/README.md#install-from-packageslangalphaai">installation guide</a> from a trusted checkout of ginlix-ai/LangAlpha.</p>
+</section>
+<section>
+<h2>2. Connect your account</h2>
+<p>Return to Settings and follow the pairing steps as the Linux user who will run agent commands. Check the server and username in the terminal. Enter the code from your own signed-in Settings page.</p>
+<p>Already connected with the standalone helper? Open <strong>System dependencies</strong> on your computer in Settings to keep your existing pairing.</p>
+</section>
+</main>
+<footer><a href="/apt/langalpha-helper.gpg">Signing key</a> · <a href="/apt/InRelease">Signed release</a> · <a href="/apt/SHA256SUMS">Package checksums</a></footer>
+</body>
+</html>

@@ -23,6 +23,9 @@ pub enum FromGateway {
         #[serde(default)]
         logs: bool,
     },
+    InventoryV1 {
+        id: String,
+    },
     Settings(SettingsPatch),
     /// The deployment removed this machine.
     Removed,
@@ -54,6 +57,8 @@ pub enum FromHelper {
         last_run_detail: Option<String>,
         uptime_s: u64,
         slept_s: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inventory_v1: Option<bool>,
     },
     State {
         attempts: u32,
@@ -65,6 +70,11 @@ pub enum FromHelper {
     },
     Stopping {
         cause: StopCause,
+    },
+    InventoryV1 {
+        id: String,
+        report: Option<String>,
+        signature: Option<String>,
     },
     Diagnostics {
         id: String,
@@ -85,6 +95,7 @@ impl FromHelper {
             last_run_detail: facts.last_run.detail().map(String::from),
             uptime_s: facts.started.elapsed().map_or(0, |up| up.as_secs()),
             slept_s,
+            inventory_v1: cfg!(target_os = "linux").then_some(true),
         }
     }
 
@@ -128,6 +139,7 @@ mod tests {
             FromHelper::State { .. } => "state",
             FromHelper::Sleeping { .. } => "sleeping",
             FromHelper::Stopping { .. } => "stopping",
+            FromHelper::InventoryV1 { .. } => "inventory_v1",
             FromHelper::Diagnostics { .. } => "diagnostics",
         }
     }
@@ -144,7 +156,14 @@ mod tests {
             assert_eq!(serde_json::to_value(&message).unwrap(), theirs, "{line}");
             said.insert(helper_kind(&message));
         }
-        let ours = BTreeSet::from(["hello", "state", "sleeping", "stopping", "diagnostics"]);
+        let ours = BTreeSet::from([
+            "hello",
+            "state",
+            "sleeping",
+            "stopping",
+            "diagnostics",
+            "inventory_v1",
+        ]);
         assert_eq!(said, ours, "a message the helper says has no example");
     }
 
@@ -156,14 +175,16 @@ mod tests {
                 serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             let understood = match &message {
                 FromGateway::Ack { of } => matches!(of.as_str(), "sleeping" | "stopping"),
-                FromGateway::Collect { id, .. } => !id.is_empty(),
+                FromGateway::Collect { id, .. } | FromGateway::InventoryV1 { id } => !id.is_empty(),
                 FromGateway::Settings(_) | FromGateway::Removed => true,
                 FromGateway::Other => false,
             };
             assert!(understood, "the helper would ignore {line}");
             heard.insert(kind(line));
         }
-        let ours = BTreeSet::from(["ack", "collect", "settings", "removed"].map(String::from));
+        let ours = BTreeSet::from(
+            ["ack", "collect", "settings", "removed", "inventory_v1"].map(String::from),
+        );
         assert_eq!(heard, ours, "a message the helper acts on has no example");
     }
 

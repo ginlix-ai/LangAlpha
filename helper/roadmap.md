@@ -26,8 +26,8 @@ calls separate even after the helper can run every in-machine operation.
 
 ## 1. Install the helper once, connect as the user
 
-The [APT preview](debian/README.md) builds for Debian, Ubuntu and Ubuntu
-on WSL, on amd64 and arm64. After an operator configures a signed source,
+The [public APT feed](https://packages.langalpha.ai/) distributes the [helper](debian/README.md) for Debian, Ubuntu and Ubuntu
+on WSL, on amd64 and arm64. After adding the signed source,
 the machine owner runs these commands.
 
 ```sh
@@ -38,12 +38,13 @@ langalpha-helper doctor
 
 Only the first command needs administrative rights. The package adds a
 wrapper around the [Rust CLI](src/main.rs). It discovers deployments and
-asks the user to confirm the server and local account. It accepts the
-existing Linux command as data. The package also offers `adopt` for a
+checks a pairing code from the signed-in Settings page after the user
+confirms the server and local account. It accepts a private pairing link
+or reads the URL from the existing Linux command as data. The package also offers `adopt` for a
 running standalone helper and `disconnect` for stopping one locally.
 Revocation still requires removing the computer in LangAlpha.
 
-A future browser approval flow or a short-lived code could simplify
+A future browser approval flow could simplify
 pairing on headless computers. Preserve self-hosted deployments and keep
 credentials out of shell history, package scripts and image layers.
 
@@ -93,7 +94,7 @@ file after any interruption.
 
 ## 2. Inventory and repair dependencies
 
-The preview adds **System dependencies** beside **Python environment**
+Settings shows **System dependencies** beside **Python environment**
 on a running Linux helper, even without a Python release catalog. It shows the detected path,
 package and version where known, what uses each tool and the result of a
 startup check. See the [read-only contract](contract/README.md#linux-system-inventory). For example, an installed Xvfb
@@ -101,8 +102,8 @@ can still fail to open a display on WSL. Keep headless browsing available.
 Separate required dependencies from optional browser, media, development
 and document tools.
 
-Start read-only. Offer a review of exact package names, commands, scope
-and privilege requirements, followed by a recheck. On personal machines,
+The inventory is read-only. Users select missing tools, review the APT
+command, run it themselves and recheck the result. On personal machines,
 default to a copyable command. Require explicit approval for a specific
 privileged change. Never silently change repositories, upgrade the whole
 system or give the remote helper unrestricted sudo. Prefer image changes
@@ -113,13 +114,23 @@ that the browser launches before reporting it ready.
 
 ## 3. Let the backend request work directly
 
-Today the helper opens an outbound tunnel, serves SSH and exchanges
-diagnostics and settings through [langalpha-control](contract/README.md).
-That channel still runs over SSH. Use it first for small notifications and
-capability negotiation. It has a 64 KiB line limit and older peers ignore
-unknown message types. Keep artifacts off this channel. A future outbound
-API transport can use the same operations without requiring the backend
-to open an SSH session for each change.
+The helper opens an outbound tunnel, serves SSH and exchanges
+diagnostics, settings and a read-only Linux inventory through [langalpha-control](contract/README.md).
+Helper 0.3.0 adds the first direct job, `inventory_v1`. Apply migration 178
+and update all gateways first. Publish and verify helper 0.3.0 in APT
+before switching the API workers and enabling the new pairing UI.
+
+Coordinate the package and API releases closely. For new pairings and
+reconnects, the 0.2.0 CLI rejects the new response and 0.3.0 requires a
+code that the older API omits. [Upgrade the package](debian/README.md)
+before pairing against the new API. Existing tunnels keep working.
+Until a Linux helper advertises inventory support, the API uses the
+existing SSH subsystem.
+
+The control channel still runs over SSH. It has a 64 KiB line limit and
+older peers ignore unknown message types. Keep artifacts off this channel.
+A future outbound API transport can use the same operations without
+requiring the backend to open an SSH session for each change.
 
 Negotiate supported operations and schema versions in both directions.
 A missing capability means the existing backend path stays in charge.
@@ -237,5 +248,33 @@ key, then accepted overlapping trust and the successor alone. On both,
 an unprivileged Xvfb check succeeded twice and removed its socket. On the
 WSL host the same check detected an installed but unusable Xvfb.
 
-A real logout and reboot, removal while logged out, a deployed backend
-and the public repository still need release verification.
+The R2 preview served as private storage for two signed test releases. After the second
+upload, both old and new hash-addressed indexes were retrievable. Using
+a loopback HTTP mirror of the downloaded objects, Debian 12 arm64 and
+Ubuntu 22.04 amd64 under emulation installed 0.1.0, upgraded to 0.2.0,
+downgraded and purged the package. The installation ID survived both
+version changes. These were local builds with a disposable signer.
+
+## Public APT repository
+
+On December 17, 2026 the [Helper build](https://github.com/ginlix-ai/LangAlpha/actions/runs/50182802445)
+from `98989dda2c` produced both `0.2.0-315.1` packages. The publisher verified
+the GitHub attestations before signing. Clean Debian 12 arm64 and Ubuntu
+22.04 amd64 containers used the public source to install, check inventory
+as an unprivileged user, reinstall and purge. Both upgraded a local
+0.1.0 preview to the public version while preserving the installation ID.
+This first public release has no older public rollback version.
+
+## Local 0.3.0 verification
+
+A clean Debian 12 VM installed the public 0.2.0 package using the Settings
+command, then paired with a local two-worker backend and gateway. The first
+inventory used the SSH subsystem. After a local 0.3.0 upgrade, the same
+computer reported through the control channel. A second account installed
+the standalone helper, paired and migrated with `adopt`. After reboot, both
+services reconnected. The migrated pairing and test file matched their
+original hashes. Both accounts reported all eight tools ready after an
+administrator installed the six missing tools selected in Settings.
+
+These were private test packages. Verify the attested release builds and
+the deployed gateway separately.

@@ -180,8 +180,14 @@ export interface SystemProgram {
   status: 'ready' | 'missing' | 'failed';
 }
 
+export interface SystemInventory {
+  helper_version: string;
+  apt: boolean;
+  programs: SystemProgram[];
+}
+
 export async function getSystemDependencies(id: string) {
-  const { data } = await api.get<{ helper_version: string; apt: boolean; programs: SystemProgram[] } | null>(
+  const { data } = await api.get<SystemInventory | null>(
     `/api/v1/computers/${id}/ssh/runtime/dependencies`, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;

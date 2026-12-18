@@ -70,6 +70,51 @@ second report within a minute (429). The body's checks are the same as in
 
 ## Linux system inventory
 
+On Linux a helper can advertise `"inventory_v1":true` in its control
+`hello`. The gateway sends `inventory_v1` with a fresh random UUID as
+the `id` on each delivery. The helper answers on the same channel with the
+same type and ID. The operation accepts no commands.
+
+As with diagnostics, the helper trusts its paired gateway to request this
+fixed check. The gateway can read system tool paths, versions and status
+without a separate SSH client login. The backend authorizes the reader
+and the gateway checks for a pending request. The helper does not verify
+a separate user credential. This trust covers read-only inventory only.
+It grants no permission to install or change packages.
+
+The helper puts the exact UTF-8 inventory JSON in the `report` string.
+It signs three lines with its SSH **host key**. The lines are
+`langalpha-inventory-v1`, the ID and the lowercase hex SHA-256 of the
+report bytes, with no trailing newline. The `signature` uses standard
+base64 of the SSH signature bytes described above. A failed probe sends
+a null report and signature. [The example host key](inventory-host.pub)
+verifies the [example reply](control-from-helper).
+
+The backend checks the owner's machine policy first. Concurrent requests
+share one in-flight probe per tunnel. The gateway rechecks pending work on
+reconnect. It matches the reply to the challenge and checks the selected
+login under the tunnel row lock. That check is the acceptance point.
+A login change while the commit is in flight does not revoke the snapshot.
+Each reader verifies the signature against its own computer's pinned host
+key. A probe has 12 seconds to answer.
+A new delivery supersedes an expired probe. Each new check after completion
+starts a fresh probe. The tunnel retains the last completed result while
+the next probe runs, so a delayed reader can get that result or a newer one.
+Each reader must still own a running Linux helper computer on that tunnel.
+A change of owner, tunnel or host key invalidates that reader alone.
+
+The backend uses the SSH subsystem if the helper lacks the capability
+or the tunnel row stays locked for half a second. It confirms the reader's
+ownership, tunnel and host key before falling back. On a live forward,
+waiting checks switch to SSH if control disappears, the forward reconnects
+without a new hello, or their own probe expires. A later probe cannot
+extend an earlier reader's deadline. A stale heartbeat alone does not
+rule out SSH. A recorded disconnect still ends an expired check.
+
+A reader that receives a failed probe or cannot verify the shared reply
+discards it and tries the subsystem over its own host-key-pinned SSH
+connection. Readers with a valid signature need no extra request.
+
 An authenticated SSH session can request the `langalpha-inventory-v1`
 subsystem without arguments. Success returns one UTF-8 JSON document on
 stdout, exit status 0 and EOF. See [inventory.json](../../web/src/lib/__tests__/__fixtures__/inventory.json).

@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { queryKeys } from '@/lib/queryKeys';
-import type { SshRuntimeChoice, SshErrorCode, SshPairingMachine, SshTarget } from '@/types/api';
+import type { SshRuntimeChoice, SshErrorCode, SshPairingMachine, SshPairingStatus, SshTarget } from '@/types/api';
 
 import { useSshKey, useSshPairingMint, useSshPairingStatus } from '../hooks/useComputers';
 import { connectSshPairing, probeSsh } from '../utils/api';
@@ -214,7 +214,14 @@ export function useSshSetup(
       connectSshPairing(args.token, { host: args.host, port: args.port }),
   });
   const status = useSshPairingStatus(token, { enabled: active && view === 'pairing', paused: connect.isPending });
-  const pairing = token ? status.data : undefined;
+  const packageCode = token ? mint.data?.linux_helper_pairing_code ?? null : null;
+  const reported = token ? status.data : undefined;
+  // The server reached the machine, but answered the helper with 422.
+  // Keep the package retry available for this computer, including reconnect.
+  const pairing: SshPairingStatus | undefined =
+    packageCode && reported?.status === 'ready' && reported.probe?.helper && !reported.probe.supported
+      ? { ...reported, status: 'failed', error: { code: 'unsupported', message: '' } }
+      : reported;
   const machine = pairing?.machine ?? null;
   // Both belong to the pairing they were typed against, so a replacement
   // pairing starts from the address its own machine reports.
@@ -360,6 +367,7 @@ export function useSshSetup(
       command: token ? mint.data?.command ?? null : null,
       localOnly: mint.data?.local_only ?? false,
       linuxCommand: token ? mint.data?.linux_helper_command ?? null : null,
+      packageCode,
       scriptUrl: token ? mint.data?.script_url ?? null : null,
       status: pairing,
       expired,

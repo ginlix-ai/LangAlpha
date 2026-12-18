@@ -4474,3 +4474,68 @@ async def test_read_system_dependencies(client, computer, case):
     else:
         assert resp.status_code == 200
         assert resp.json() == (None if case == "old" else report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode", ["control", "old", "failed", "expired", "forbidden", "wrong-pin", "replay", "tampered"]
+)
+async def test_tunnel_inventory_route(client, computer, mode):
+    contract = Path("helper/contract")
+    pin = (contract / "inventory-host.pub").read_text().strip()
+    row = {
+        **computer,
+        "user_id": OTHER_USER if mode == "forbidden" else USER,
+        "kind": "ssh",
+        "status": "running",
+        "provider_config": {
+            "helper": True, "os": "linux", "tunnel": "test-tunnel",
+            "host_key": _HOST_KEY if mode == "wrong-pin" else pin,
+        },
+    }
+    messages = (contract / "control-from-helper").read_text().splitlines()
+    answer = next(m for m in map(json.loads, messages) if m["type"] == "inventory_v1")
+    inventory = json.loads(answer["report"])
+    if mode == "replay":
+        answer["id"] = "different-delivery"
+    if mode == "tampered":
+        answer["report"] += " "
+    manager = AsyncMock()
+    via_ssh = {**inventory, "helper_version": "ssh-only"}
+    manager.ssh_system_dependencies.return_value = json.dumps(via_ssh).encode()
+    with (
+        patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
+        patch("src.server.app.computers._computer_manager", return_value=manager),
+        patch(
+            "src.server.database.helper_inventory.request",
+            AsyncMock(return_value=None if mode == "old" else 1),
+        ) as request,
+        patch(
+            "src.server.database.helper_inventory.result",
+            AsyncMock(
+                side_effect=TimeoutError if mode == "expired" else None,
+                return_value={} if mode == "failed" else answer,
+            ),
+        ) as result,
+    ):
+        response = await client.get(
+            f"/api/v1/computers/{COMPUTER_ID}/ssh/runtime/dependencies"
+        )
+    if mode == "forbidden":
+        assert response.status_code == 403
+        request.assert_not_awaited()
+    else:
+        request.assert_awaited_once_with(
+            "test-tunnel", COMPUTER_ID, USER, host_key=row["provider_config"]["host_key"]
+        )
+        if mode == "expired":
+            assert response.status_code == 504
+        else:
+            assert response.status_code == 200
+            assert response.json() == (inventory if mode == "control" else via_ssh)
+    if mode == "old":
+        result.assert_not_awaited()
+    if mode in {"control", "expired", "forbidden"}:
+        manager.ssh_system_dependencies.assert_not_awaited()
+    else:
+        manager.ssh_system_dependencies.assert_awaited_once_with(row)

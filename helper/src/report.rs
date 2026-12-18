@@ -101,13 +101,16 @@ async fn send(
     Ok(Sent::Posted)
 }
 
-/// The signature `contract/report` asks for: of the tunnel id, the Unix
-/// timestamp and the body's SHA-256 in lowercase hex, one per line, by the
-/// tunnel's key, as SSH encodes it for the key's type (an older folder's
-/// Ed25519, or the P-384 a pairing makes now), in standard base64.
-fn sign(key: &PrivateKey, tunnel_id: &str, timestamp: u64, body: &[u8]) -> Result<String> {
+/// Both reports sign three lines with SSH encoding. Failure reports bind
+/// the tunnel and timestamp, inventory binds its protocol and challenge.
+pub(crate) fn sign(
+    key: &PrivateKey,
+    subject: &str,
+    challenge: impl std::fmt::Display,
+    body: &[u8],
+) -> Result<String> {
     let digest = HEXLOWER.encode(&Sha256::digest(body));
-    let message = format!("{tunnel_id}\n{timestamp}\n{digest}");
+    let message = format!("{subject}\n{challenge}\n{digest}");
     let signature: Signature = key.try_sign(message.as_bytes())?;
     Ok(BASE64.encode(signature.as_bytes()))
 }

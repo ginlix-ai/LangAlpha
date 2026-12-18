@@ -430,3 +430,48 @@ fn waits_longer_after_each_drop_up_to_a_cap() {
     assert!(backoff.after_drop() <= Duration::from_millis(7500));
     assert!(backoff.after_refusal() >= Duration::from_secs(300));
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_replacement_inventory_probe_gets_its_own_answer() -> Result<()> {
+    let key = key();
+    let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
+    let paired = fake.paired()?;
+    let host_key = PrivateKey::random(&mut rand::rng(), crate::folder::KEY_ALGORITHM)?;
+    let host = host_key.public_key().clone();
+    let machine = Arc::new(Machine::new(
+        crate::account::Account::current()?,
+        host_key,
+        paired.authorized()?,
+        crate::update::Busy::default(),
+    ));
+    let gateway = Arc::new(gateway(&paired, key)?);
+    let (link, _watch) = watch::channel(Link::default());
+    let _task = tokio::spawn(hold(gateway, machine, link));
+    let to_helper = fake.login().await;
+    assert_eq!(fake.line("hello").await["inventory_v1"], true);
+    fake.line("state").await;
+    for id in ["expired", "current"] {
+        to_helper.send(serde_json::json!({"type":"inventory_v1", "id": id}).to_string())?;
+    }
+    let mut answer = fake.line("inventory_v1").await;
+    if answer["id"] == "expired" {
+        answer = fake.line("inventory_v1").await;
+    }
+    assert_eq!(answer["id"], "current");
+    let body = answer["report"].as_str().unwrap();
+    let report: serde_json::Value = serde_json::from_str(body)?;
+    assert_eq!(report["programs"].as_array().unwrap().len(), 8);
+    use data_encoding::{BASE64, HEXLOWER};
+    use russh::keys::signature::Verifier;
+    use russh::keys::ssh_key::Signature;
+    use sha2::{Digest, Sha256};
+    let digest = HEXLOWER.encode(&Sha256::digest(body.as_bytes()));
+    let signed = format!("langalpha-inventory-v1\ncurrent\n{digest}");
+    let signature = Signature::new(
+        crate::folder::KEY_ALGORITHM,
+        BASE64.decode(answer["signature"].as_str().unwrap().as_bytes())?,
+    )?;
+    Verifier::verify(&host, signed.as_bytes(), &signature)?;
+    Ok(())
+}

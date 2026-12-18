@@ -111,6 +111,77 @@ beforeEach(() => {
 });
 
 describe('pairing', () => {
+  it('offers APT without standalone downloads and keeps the pairing link out of shell commands', async () => {
+    const token = pairing('tok1');
+    mockMint.mockResolvedValueOnce({ ...token, linux_helper_pairing_code: 'abcd1234' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    const linux = await screen.findByRole('button', { name: 'Linux / WSL helper' });
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+    await user.click(linux);
+    expect(screen.getByText('abcd1234')).toBeVisible();
+    expect(screen.queryByText(/Standalone/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'View script' })).toBeNull();
+    expect(screen.getByText('langalpha-helper connect')).toBeVisible();
+    expect(screen.queryByText(token.script_url)).toBeNull();
+    await user.click(screen.getByText('Install with APT'));
+    const install = screen.getByText(/source_file=\$\(mktemp\)/).textContent!;
+    expect(install).toContain('sha256sum -c - && printf');
+    expect(install).toContain("Package: langalpha-helper:any");
+    expect(install).toContain("'Package: *:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: -1'");
+    expect(install).toContain('00-langalpha-helper.pref && sudo install -m 644 "$source_file"');
+    expect(install).toContain('sudo apt install langalpha-helper');
+    expect(install).not.toContain(token.token);
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    expect(screen.getByText(token.script_url)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Hide pairing link' }));
+    expect(screen.queryByText(token.script_url)).toBeNull();
+  });
+
+  it.each(['waiting', 'checking', 'tunneling'] as const)('keeps the package link while %s', async (phase) => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234' });
+    mockStatus.mockResolvedValue(status({ status: phase, machine: MACHINE }));
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('abcd1234')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Get a new link and code' })).toBeNull();
+  });
+
+  it('replaces a failed package pairing without revealing the new link or switching methods', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234' })
+      .mockResolvedValueOnce({ ...pairing('tok2'), linux_helper_pairing_code: 'eeee5678' });
+    mockStatus.mockResolvedValueOnce(status({ status: 'failed', machine: MACHINE,
+      error: { code: 'script_failed', message: 'Tunnel failed' } }));
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(await screen.findByText(/After fixing the problem/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    await user.click(screen.getByRole('button', { name: 'Get a new link and code' }));
+    expect(await screen.findByText('eeee5678')).toBeVisible();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toMatch(/tok1|tok2|abcd1234/);
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    expect(screen.getByText(pairing('tok2').script_url)).toBeVisible();
+    expect(mockStatus).toHaveBeenLastCalledWith('tok2');
+  });
+
+  it('switches between APT and standalone without changing the pairing', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234', linux_helper_command: 'install-helper' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('Install with APT')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Standalone/ }));
+    expect(screen.getByText('install-helper')).toBeVisible();
+    expect(screen.queryByText('langalpha-helper connect')).toBeNull();
+    expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
   it('switches the command and preview together without minting another token', async () => {
     mockMint.mockResolvedValueOnce({ ...pairing('tok1'), local_only: true, linux_helper_command: 'install-helper' });
     const user = userEvent.setup();

@@ -151,6 +151,7 @@ class PairingState(BaseModel):
     """Every field of one pairing, as read in one go."""
 
     token: str
+    package_code: str | None = None
     user_id: str
     base: str
     expires_at: datetime
@@ -500,6 +501,10 @@ async def create_pairing(
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=PAIRING_TTL_S)
     base = pairing_base(request_base)
     pairing = {"user_id": user_id, "base": base, "expires_at": expires_at.isoformat()}
+    if linux_helper.package_available(base):
+        # Bind the terminal prompt to this signed-in dialog without disclosing
+        # the account identifier to anyone with the link.
+        pairing["package_code"] = secrets.token_hex(4)
     if computer_id is not None:
         pairing["computer_id"] = computer_id
     async with _redis().pipeline(transaction=True) as pipe:
@@ -516,6 +521,7 @@ async def create_pairing(
         if linux_helper.available()
         else None,
         script_url=url,
+        linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,
         local_only=base_is_local(base),
     )

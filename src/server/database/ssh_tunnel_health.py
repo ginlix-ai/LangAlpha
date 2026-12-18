@@ -28,7 +28,8 @@ from src.server.database.ssh_tunnels import LIVE_SQL
 GATEWAY_CONTROL_CHANNEL = "ssh_gateway_control"
 KICK_SETTINGS = "settings"
 KICK_COLLECT = "collect"
-KICKS = frozenset({KICK_SETTINGS, KICK_COLLECT})
+KICK_INVENTORY = "inventory_v1"
+KICKS = frozenset({KICK_SETTINGS, KICK_COLLECT, KICK_INVENTORY})
 # A NOTIFY listener on a connection gone half-open would wait for asks
 # forever; TCP keepalives find it out within about a minute and a half.
 _LISTEN_KEEPALIVES = dict(
@@ -38,7 +39,7 @@ _LISTEN_KEEPALIVES = dict(
 _HEALTH_COLUMNS = "health, health_detail, health_since, helper_version, helper_os, unclean_runs"
 
 
-def _kick(send: str) -> str:
+def kick_sql(send: str) -> str:
     """SQL notifying the gateway, at commit, to send *send* to the machine of
     the row a CTE named ``kicked`` returned (with its ``tunnel_id``)."""
     assert send in KICKS
@@ -188,7 +189,7 @@ async def ask_diagnostics(tunnel_id: str, ask_id: str, *, logs: bool) -> bool:
                 "WITH kicked AS (UPDATE ssh_tunnels SET diagnostics = jsonb_build_object("
                 "'id', %(id)s::text, 'logs', %(logs)s::boolean, 'asked_at', NOW()), "
                 "diagnostics_at = NULL WHERE tunnel_id = %(tunnel_id)s::uuid "
-                f"RETURNING tunnel_id) {_kick(KICK_COLLECT)}",
+                f"RETURNING tunnel_id) {kick_sql(KICK_COLLECT)}",
                 {"id": ask_id, "logs": logs, "tunnel_id": tunnel_id},
             )
             return await cur.fetchone() is not None
@@ -256,7 +257,7 @@ async def set_keep_awake(tunnel_id: str, keep_awake: bool) -> bool:
         async with conn.cursor() as cur:
             await cur.execute(
                 "WITH kicked AS (UPDATE ssh_tunnels SET keep_awake = %s "
-                f"WHERE tunnel_id = %s::uuid RETURNING tunnel_id) {_kick(KICK_SETTINGS)}",
+                f"WHERE tunnel_id = %s::uuid RETURNING tunnel_id) {kick_sql(KICK_SETTINGS)}",
                 (keep_awake, tunnel_id),
             )
             return await cur.fetchone() is not None

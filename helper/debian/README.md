@@ -1,8 +1,35 @@
 # LangAlpha helper for APT
 
-**Local preview.** There is no public APT feed yet. A deployment operator
-can build and distribute packages to testers. For machines without sudo
-use the [standalone installer](../linux.md).
+Use the [signed APT repository](https://packages.langalpha.ai/) to
+install the Linux helper and get updates through APT. Without sudo, use
+the [standalone installer](../linux.md).
+
+## Install from packages.langalpha.ai
+
+The [source file](langalpha-helper.sources) embeds the public key for
+this repository. Its fingerprint is
+`0572 285E 18D4 DB1E 4D10 650C CC24 A811 6FC6 DE78`.
+Get the command from your signed-in LangAlpha Settings or a trusted
+checkout of this repository. The command verifies the downloaded source
+against an independently supplied checksum and installs the APT policy
+before enabling the feed. If you added the feed before this policy was
+available, rerun the command before updating or repairing system tools.
+
+```sh
+source_file=$(mktemp) &&
+curl -q -fsSL https://packages.langalpha.ai/apt/langalpha-helper.sources -o "$source_file" &&
+echo "9dfea6012ef1fec0e11acf33e546f4a99b054f04fc0f46b05ed9df370edcefaa  $source_file" | sha256sum -c - &&
+printf '%s\n' 'Package: langalpha-helper:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: 500' '' 'Package: *:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: -1' | sudo install -m 644 /dev/stdin /etc/apt/preferences.d/00-langalpha-helper.pref &&
+sudo install -m 644 "$source_file" /etc/apt/sources.list.d/langalpha-helper.sources &&
+rm "$source_file" &&
+sudo apt update && sudo apt install langalpha-helper
+```
+
+Check `apt-cache policy langalpha-helper` to confirm the selected version.
+The [APT preferences](https://manpages.debian.org/bookworm/apt/apt_preferences.5.en.html)
+give the helper priority 500 and other packages from this host priority
+−1 across architectures. Review any local priority overrides. The signing
+key still controls the helper itself, which installs as root.
 
 ## Connect a computer
 
@@ -11,17 +38,18 @@ distribution with a working systemd user session. Packages target amd64
 and arm64. Keep WSL running. On servers, ask the administrator about
 lingering if the helper should stay up after logout.
 
-1. Install a verified package from your operator's configured APT source
-   with `sudo apt install langalpha-helper`. For a local build use
+1. Install the package as above. For a local build use
    `sudo apt install ./langalpha-helper_<version>_<arch>.deb` after
    checking the artifact against the trusted build. Installation starts
    no service and grants no access.
 2. As the account that should run agent commands, run
    `langalpha-helper connect`. In **New computer → Your machine (SSH) →
-   Linux / WSL helper**, copy the command and paste it at the hidden prompt.
-   The helper reads the URL without executing the command. Check the server
-   and account before entering the confirmation code shown in your terminal. Use HTTPS except on loopback. Treat
-   the command as a temporary credential.
+   Linux / WSL helper**, choose **Ubuntu / Debian** if asked.
+   Paste the private pairing link at the hidden prompt. Check the server
+   and Linux username before entering the terminal confirmation. Then type
+   the pairing code from your own signed-in Settings page. Never use a code
+   sent to you with a link. If pairing fails, choose **Get a new link and code**.
+   Use HTTPS except on loopback. Treat the link as a temporary credential.
 3. Run `langalpha-helper status` and `langalpha-helper doctor`. With several
    deployments, append the `tunnel-xxxxxxxx` identifier shown by the CLI.
    For service logs use
@@ -29,10 +57,17 @@ lingering if the helper should stay up after logout.
 
 The deployment needs the package pairing endpoint in
 [computers_ssh.py](../../src/server/app/computers_ssh.py) and a reachable
-SSH gateway. The existing UI offers the Linux command when a standalone
-release is configured. A packaged client can also take a fresh pairing
-URL ending in `/script`. It requests the gateway identifier and pairing
-intent with `?target=true`. An old server's shell script fails that check.
+SSH gateway. Package pairing works without a standalone
+download. A packaged client accepts a fresh pairing URL ending in
+`/script` or extracts the URL from the Linux helper command. It requests the
+gateway identifier, pairing intent and code with `?target=true`. The code
+identifies one pairing. It cannot authorize a connection on its own.
+
+Publish helper 0.3.0 before enabling this flow on the server. The 0.2.0 CLI
+rejects the new response and the new CLI rejects replies without a code.
+For a new pairing or reconnect, update with
+`sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
+Existing tunnels keep working without a new pairing.
 The Rust helper handles the existing pairing protocol and keeps credentials
 in the same private state directory as the standalone installation.
 
@@ -56,14 +91,21 @@ at login and is now stopped. If it has already moved to
 `standalone.service` in the deployment folder, the handoff is complete.
 Check `langalpha-helper status` instead.
 
-Use **Reconnect** on the existing computer and paste the fresh command
+Use **Reconnect** on the existing computer and paste the fresh link
 into `langalpha-helper connect` to replace a pairing. If the service is
 restarting, wait for it to finish and try again. Confirm replacement only
 if you intend to replace the existing connection on this account. A stopped
 service retires its saved login before starting. If pairing fails, request
-a fresh command.
+a fresh link.
 
 ## Update and remove
+
+Before upgrading from 0.1, finish active transfers. The running helper
+decides when to restart. Version 0.1 can restart during an SFTP upload
+and leave a partial file. If a transfer breaks, reconnect, resend the
+file and compare its SHA-256 digest with the original. Starting with
+0.2, the helper waits for five seconds without an SFTP request. A
+stalled transfer can still outlast this interval.
 
 Use `sudo apt install --only-upgrade langalpha-helper` with the configured
 source. The running helper checks for executable replacement each minute.
@@ -131,5 +173,19 @@ while the current key still signs the repository. Switch signing only once
 clients trust the successor. Verify an update and retire the old key.
 
 Run `sudo apt update` and check `apt-cache policy langalpha-helper` before
-installing. The builder never uploads packages. See the
-[rollout gates](../roadmap.md#before-publishing) before opening a public feed.
+installing. The builder never uploads packages.
+
+## Release updates
+
+The [public feed](https://packages.langalpha.ai/) serves signed indexes and
+versioned packages from Cloudflare R2. The [installation page](site/public/index.html)
+is served separately. The public build workflow only creates artifacts and
+attestations. A separate release workflow verifies the approved packages,
+signs the index and publishes it after approval. It checks the public feed
+daily and renews the signature when seven days or less remain. Renewal
+keeps the package versions unchanged. A new release still requires approval.
+
+Before publishing a new helper, follow the [rollout checks](../roadmap.md#before-publishing).
+If the embedded key changes, update the source file, fingerprint and checksum
+here and in [Settings](../../web/src/pages/ChatAgent/components/helperApt.ts)
+together. Keep the public download page free of privileged setup commands.

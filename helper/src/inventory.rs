@@ -160,14 +160,20 @@ async fn inspect(name: &'static str, arg: &str) -> Program {
 }
 
 pub async fn report() -> anyhow::Result<String> {
-    let checks: Vec<_> = PROGRAMS
-        .iter()
-        .map(|&(name, arg)| tokio::spawn(inspect(name, arg)))
-        .collect();
-    let mut programs = Vec::new();
-    for check in checks {
-        programs.push(check.await?);
+    Ok(snapshot().await?.to_string())
+}
+
+pub async fn snapshot() -> anyhow::Result<serde_json::Value> {
+    // Dropping the control request must cancel the child processes too.
+    let mut checks = tokio::task::JoinSet::new();
+    for &(name, arg) in PROGRAMS {
+        checks.spawn(inspect(name, arg));
     }
+    let mut programs = Vec::with_capacity(PROGRAMS.len());
+    while let Some(check) = checks.join_next().await {
+        programs.push(check?);
+    }
+    programs.sort_by_key(|p| PROGRAMS.iter().position(|&(name, _)| name == p.name));
     let apt = Path::new("/usr/bin/apt-get").is_file() && Path::new("/usr/bin/dpkg-query").is_file();
     if apt {
         owners(&mut programs).await;
@@ -176,6 +182,5 @@ pub async fn report() -> anyhow::Result<String> {
         "helper_version": env!("CARGO_PKG_VERSION"),
         "apt": apt,
         "programs": programs,
-    })
-    .to_string())
+    }))
 }

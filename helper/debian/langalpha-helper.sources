@@ -1,0 +1,15 @@
+Types: deb
+URIs: https://packages.langalpha.ai/apt
+Suites: ./
+Architectures: amd64 arm64
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEayRvoxYJKwYBBAHaRw8BAQdA/gH+OKDjcn0w3lNrm07Sboba147Tf0Ye+Vip
+ 2NxfSI60OUxhbmdBbHBoYSBBUFQgQXJjaGl2ZSBTaWduaW5nIEtleSAocGFja2Fn
+ ZXMubGFuZ2FscGhhLmFpKYiZBBMWCgBBFiEEBXIoXhjU2x5NEGUMzCSoEW/G3ngF
+ Amskb6MCGwMFCQWjmoAFCwkIBwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQzCSo
+ EW/G3niL9QD/V4y6vimFA3nPHP78auw3PeJ2usT1aCzh3NB21BrMmYoA/1k4WHnW
+ /P1WGaOrlN2wDBrFwhJw/jKfd34uXRWSmGMG
+ =bp4a
+ -----END PGP PUBLIC KEY BLOCK-----

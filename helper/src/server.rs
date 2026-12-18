@@ -130,6 +130,18 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// Prove this reply came from the same host that serves SSH, even
+    /// when another login holds the tunnel credentials.
+    #[cfg(target_os = "linux")]
+    pub fn sign_inventory(&self, id: &str, report: &str) -> anyhow::Result<String> {
+        crate::report::sign(
+            &self.config.keys[0],
+            "langalpha-inventory-v1",
+            id,
+            report.as_bytes(),
+        )
+    }
+
     pub fn new(account: Account, host_key: PrivateKey, authorized: PublicKey, busy: Busy) -> Self {
         let sftp_server = sftp_server();
         if sftp_server.is_none() {

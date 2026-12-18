@@ -13,6 +13,7 @@ import { AlertTriangle, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { LinuxHelperSetup } from './LinuxHelperSetup';
 import { CopyBox } from './CopyBox';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
@@ -252,10 +253,11 @@ function PairingView({
   // A refused key or an unsupported machine was reached at the right address,
   // so typing another one cannot help.
   const helper = !!reconnecting?.helper;
-  const [useLinux, setUseLinux] = useState(false);
-  const offerLinux = !!pairing.linuxCommand && (!reconnecting || helper);
-  const linux = offerLinux && useLinux;
-  const scriptUrl = linux ? pairing.scriptUrl?.replace(/\/script$/, '/linux-helper') : pairing.scriptUrl;
+  const [method, setMethod] = useState<'existing' | 'linux' | null>(null);
+  const offerLinux = (!!pairing.packageCode || !!pairing.linuxCommand) && (!reconnecting || helper);
+  const linux = offerLinux && method === 'linux';
+  // Both commands contain the same credential as the private package link.
+  const chooseMethod = offerLinux && !!pairing.packageCode && method === null;
   const canEnterAddress = !helper && !linux && !!failed && !!pairing.machine
     && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed'
     && failure?.code !== 'key_line_refused' && failure?.code !== 'key_type_refused';
@@ -277,7 +279,7 @@ function PairingView({
       hostname: machine.hostname || machine.addresses[0] || '',
     });
   };
-  const working = progressText();
+  const working = chooseMethod ? null : progressText();
 
   return (
     <div
@@ -288,48 +290,38 @@ function PairingView({
     >
       {offerLinux && (
         <div className="flex gap-1">
-          <Button type="button" size="sm" variant={linux ? 'outline' : 'default'} aria-pressed={!linux} onClick={() => setUseLinux(false)}>
+          <Button type="button" size="sm" variant={linux || chooseMethod ? 'outline' : 'default'} aria-pressed={!linux && !chooseMethod} onClick={() => setMethod('existing')}>
             {helper ? t('computer.ssh.existingHelper', 'Existing helper') : t('computer.ssh.existingSSH', 'SSH server')}
           </Button>
-          <Button type="button" size="sm" variant={linux ? 'default' : 'outline'} aria-pressed={linux} onClick={() => setUseLinux(true)}>
+          <Button type="button" size="sm" variant={linux ? 'default' : 'outline'} aria-pressed={linux} onClick={() => setMethod('linux')}>
             {t('computer.ssh.linuxHelper', 'Linux / WSL helper')}
           </Button>
         </div>
       )}
-      {helper && reconnecting && !linux ? (
+      {chooseMethod ? <p style={labelStyle}>{t('computer.ssh.chooseMethod')}</p> : helper && reconnecting && !linux ? (
         <HelperPairing url={pairing.scriptUrl} username={reconnecting.username} />
       ) : (
         <>
           {pairing.localOnly && (
             <p style={labelStyle}>{t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')}</p>
           )}
-          {(linux || !pairing.localOnly) && (
-            <p style={labelStyle}>
-              {linux
-                ? t('computer.ssh.linuxIntro', 'Run in Linux or WSL as your regular user. This installs a background service using systemd. No SSH server is needed. Keep WSL running to stay connected.')
-                : reconnecting
-                  ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
-                  : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
-            </p>
-          )}
-          {pairing.command && (
+          {linux && pairing.scriptUrl ? (
+            <LinuxHelperSetup url={pairing.scriptUrl} command={pairing.linuxCommand}
+              code={pairing.packageCode} failed={!!failure} busy={busy} onRefresh={state.readyStep.startOver} />
+          ) : (
             <>
-              <CopyBox text={linux ? pairing.linuxCommand! : pairing.command} label={t('computer.ssh.commandLabel', 'command')} />
-              {linux && (
-                <details style={mutedStyle} className="[overflow-wrap:anywhere]">
-                  <summary className="cursor-pointer">{t('computer.ssh.linuxSources', 'Using a mirror or a local copy?')}</summary>
-                  <p className="mt-1">{t('computer.ssh.linuxSourceHelp', 'Before running the command, save the HTTPS mirror URL in ~/.langalpha/mirror or copy the release archives to ~/.langalpha/downloads/ with their original names. Ask your administrator for the files for your processor.')}</p>
-                </details>
+              {!pairing.localOnly && (
+                <p style={labelStyle}>
+                  {reconnecting
+                    ? t('computer.reconnect.pairIntro', 'Run this on the machine, as {{username}}:', { username: reconnecting.username })
+                    : t('computer.ssh.pairIntro', 'Run this on the machine you are adding (Linux or macOS), as the user the agent should work as:')}
+                </p>
               )}
-              {scriptUrl && (
-                <a
-                  href={scriptUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="self-start underline underline-offset-2"
-                  style={mutedStyle}
-                >
-                  {t('computer.ssh.viewScript', 'View script')}
+              {pairing.command && <CopyBox text={pairing.command} label={t('computer.ssh.commandLabel')} />}
+              {pairing.scriptUrl && (
+                <a href={pairing.scriptUrl} target="_blank" rel="noopener noreferrer"
+                  className="self-start underline underline-offset-2" style={mutedStyle}>
+                  {t('computer.ssh.viewScript')}
                 </a>
               )}
             </>
@@ -360,7 +352,7 @@ function PairingView({
                 busy={busy}
               />
             </>
-          ) : (
+          ) : !linux && (
             <p style={labelStyle}>{t('computer.ssh.pairRerun', 'Fix it and run the command again.')}</p>
           )}
         </div>

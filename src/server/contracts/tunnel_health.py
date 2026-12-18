@@ -167,6 +167,8 @@ def fold(stored: Stored, messages: Iterable[Mapping[str, Any]], now: datetime) -
         kind = message.get("type")
         if kind == "hello":
             detail = {k: kept(message.get(k)) for k, kept in _HELLO_FIELDS.items()}
+            if message.get("inventory_v1") is True and message.get("os") == "linux":
+                detail["inventory_v1"] = True
             if stored.health == CONNECTED:
                 detail.update({k: stored.detail[k] for k in _STATE_FIELDS if k in stored.detail})
             run_start = None

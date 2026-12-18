@@ -7,6 +7,7 @@ import pty
 import re
 import select
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -106,11 +107,13 @@ async def test_installed_helper_pairing(package, tmp_path, record, reconnect, ex
 async def test_package_target_needs_live_pairing_and_gateway(
     package, monkeypatch, computer_id, action
 ):
-    load = AsyncMock(return_value=SimpleNamespace(computer_id=computer_id))
+    load = AsyncMock(
+        return_value=SimpleNamespace(computer_id=computer_id, package_code="abcd1234")
+    )
     monkeypatch.setattr(routes.state, "load", load)
     monkeypatch.delenv("SSH_RELEASE_DIR")
     response = await routes.linux_helper_script("abc", target=True)
-    assert response.body == f"tunnel-12345678 {action}\n".encode()
+    assert response.body == f"tunnel-12345678 {action} abcd1234\n".encode()
     assert response.headers["cache-control"] == "no-store"
     monkeypatch.setattr(helper, "tunnels_enabled", lambda: False)
     with pytest.raises(HTTPException) as disabled:
@@ -123,6 +126,25 @@ async def test_package_target_needs_live_pairing_and_gateway(
     assert expired.value.status_code == 404
 
 
+def test_install_instructions_pin_the_same_apt_source():
+    source = Path("helper/debian/langalpha-helper.sources")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    guide = Path("helper/debian/README.md").read_text()
+    settings = Path("web/src/pages/ChatAgent/components/helperApt.ts").read_text()
+    policy = next(line.split(" | ")[0] for line in guide.splitlines() if line.startswith("printf "))
+    assert policy in settings
+    for instructions in (guide, settings):
+        assert f"https://packages.langalpha.ai/apt/{source.name}" in instructions
+        assert f"{digest}  $source_file" in instructions
+        assert "/etc/apt/preferences.d/00-langalpha-helper.pref" in instructions
+
+    # The package host must not be the source of its own bootstrap command.
+    page = Path("helper/debian/site/public/index.html").read_text()
+    assert digest not in page
+    assert "sudo " not in page and "<script" not in page
+    assert "Install with APT" in page and "github.com/ginlix-ai/LangAlpha" in page
+
+
 def test_package_reads_the_displayed_command_as_data(tmp_path):
     token = "a" * 32
     base = f"https://example.com/api/v1/computers/ssh/pairings/{token}"
@@ -130,7 +152,7 @@ def test_package_reads_the_displayed_command_as_data(tmp_path):
 
     # Capture what curl sees after confirmation. Credentials must
     # travel in stdin even when the URL came from the standalone installer.
-    def parse(value, answer="yes", response="tunnel-12345678 new"):
+    def parse(value, answer="yes", response="tunnel-12345678 new abcd1234"):
         return subprocess.run(
             [
                 "bash",
@@ -150,7 +172,7 @@ def test_package_reads_the_displayed_command_as_data(tmp_path):
                 reply=response,
                 answer=answer,
             ),
-            input=f"{value}\n",
+            input=f"{value}\nabcd1234\n",
             text=True,
             capture_output=True,
         )
@@ -174,6 +196,10 @@ def test_package_reads_the_displayed_command_as_data(tmp_path):
             tmp_path / "body"
         ).read_text() == f'url = "{base}/linux-helper?target=true"\n'
     assert parse(command, response="#!/bin/sh").returncode != 0
+    assert parse(command, response="tunnel-12345678 new").returncode != 0
+    mismatch = parse(command, response="tunnel-12345678 new ffff1234")
+    assert mismatch.returncode != 0 and "mismatch" in mismatch.stderr
+    assert "ffff1234" not in mismatch.stderr
 
 
 @pytest.mark.parametrize(

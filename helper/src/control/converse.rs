@@ -124,6 +124,7 @@ pub async fn converse<L: Standing>(
     target: &Target,
     woke: u64,
     mut link: watch::Receiver<L>,
+    _machine: &std::sync::Arc<crate::server::Machine>,
 ) -> Parted {
     // Watched here rather than beside the conversation, so a farewell is
     // never cut off part way through a line.
@@ -137,6 +138,9 @@ pub async fn converse<L: Standing>(
     let mut talk: Option<Talk> = None;
     let mut said = None;
     let mut diagnostics = Diagnostics::default();
+    let mut inventory = tokio::task::JoinSet::<FromHelper>::new();
+    #[cfg(target_os = "linux")]
+    let mut inventory_id = String::new();
     let state = |link: &L| FromHelper::State {
         attempts: link.attempts(),
         last_error: link.last_error().map(String::from),
@@ -209,9 +213,37 @@ pub async fn converse<L: Standing>(
                         info!(logs, "The gateway asked for diagnostics");
                         diagnostics.ask(id, logs, target, context.api());
                     }
+                    Ok(FromGateway::InventoryV1 { id }) => {
+                        // A new ID supersedes an expired probe. Drop its tasks so the
+                        // new check never inherits an obsolete snapshot.
+                        #[cfg(target_os = "linux")]
+                        if id.len() <= 64 && (inventory.is_empty() || id != inventory_id) {
+                            inventory_id.clone_from(&id);
+                            inventory = tokio::task::JoinSet::new();
+                            let machine = _machine.clone();
+                            let hold = machine.busy.hold();
+                            inventory.spawn(async move {
+                                let _hold = hold;
+                                let report = crate::inventory::report().await.ok();
+                                let signature = report.as_deref().and_then(|body| {
+                                    machine.sign_inventory(&id, body).ok()
+                                });
+                                FromHelper::InventoryV1 { id, report, signature }
+                            });
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        let _ = id;
+                    }
                     Ok(FromGateway::Settings(patch)) => context.hear(patch),
                     Ok(FromGateway::Ack { .. } | FromGateway::Other) => {}
                     Err(_) => warn!("The gateway sent an unreadable control line"),
+                }
+            }
+            Some(Ok(answer)) = inventory.join_next(), if !inventory.is_empty() => {
+                if let Some(open) = talk.as_mut()
+                    && let Err(e) = open.send(&answer).await
+                {
+                    hang_up(&mut talk, format_args!("{e:#}"));
                 }
             }
             ran = diagnostics.finished() => {

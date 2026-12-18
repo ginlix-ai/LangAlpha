@@ -26,6 +26,19 @@ def available() -> bool:
     return any(a and (a.mirror or a.path.is_file()) for a in artifacts)
 
 
+def package_available(base: str) -> bool:
+    """Offer only links the installed helper accepts (debian/cli read_target)."""
+    return (
+        tunnels_enabled()
+        and re.fullmatch(
+            r"(?:https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])|http://(?:127\.0\.0\.1|localhost|\[::1\]))"
+            r"(?::[0-9]+)?(?:/[a-zA-Z0-9_.~-]+)*",
+            base,
+        )
+        is not None
+    )
+
+
 def command(url: str) -> str:
     config = shlex.quote(
         state.curl_url_line(url.removesuffix("/script") + "/linux-helper")
