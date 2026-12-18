@@ -273,12 +273,20 @@ def test_the_pointer_sends_xtest_fake_input_holding_the_modifiers(state):
     server.close()
 
 
-def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state, monkeypatch):
-    protocol.write_record(screen._RECORD, screen.Screen(":8", 988, 320, 240, retired="987"))
-    monkeypatch.setattr(screen, "_peer_pid", lambda sock: sock.pid)
-    monkeypatch.setattr(screen, "_alive", lambda pid: True)
-    screen._publish(7, b"a" * 16, "")
-    screen._publish(8, b"b" * 16, "987")
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_pointer_logs_in_with_the_screen_s_own_cookie(state, monkeypatch, platform):
+    monkeypatch.setattr(screen, "sys", SimpleNamespace(platform=platform))
+    if platform == "linux":
+        # Linux reads the connected server's authority, including for a retired screen.
+        protocol.write_record(screen._RECORD, screen.Screen(":8", 988, 320, 240, retired="987"))
+        auth = {987: screen._SERVER_AUTH + "a" * 24, 988: screen._SERVER_AUTH + "b" * 24}
+        monkeypatch.setattr(screen, "_peer_pid", lambda sock: sock.pid)
+        monkeypatch.setattr(screen, "_server_auth", auth.get)
+        screen._write_auth(state / auth[987], screen._entry(b"", b"a" * 16))
+        screen._write_auth(state / auth[988], screen._entry(b"", b"b" * 16))
+    else:
+        screen._publish(7, b"a" * 16, "")
+        screen._publish(8, b"b" * 16, "987")
     assert screen.cookie(":7", Mock(pid=987)) == b"a" * 16
     assert screen.cookie(":8", Mock(pid=988)) == b"b" * 16
 
