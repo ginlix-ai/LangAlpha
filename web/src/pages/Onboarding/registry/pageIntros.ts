@@ -34,6 +34,7 @@ const BASE_INTROS = [
     id: 'thread',
     // Any real thread; the personalization chat (__default__) keeps its own flow.
     matchRoute: (p) => /^\/chat\/t\/(?!__default__)/.test(p),
+    regularThreadOnly: true,
     steps: [
       { id: 'filePanel', visual: 'filePanel' },
       { id: 'memory', visual: 'memory' },

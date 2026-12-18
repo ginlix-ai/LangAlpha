@@ -186,6 +186,7 @@ import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { withCopy } from '@/i18n';
 import { draftKeys } from '@/lib/composerDrafts';
 import { useBotChat } from './bots/useBotChat';
+import { publishComposerHeight } from './chatView/composerHeight';
 import { composerPlaceholder } from './chatView/composerPlaceholder';
 import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
 import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
@@ -637,7 +638,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       turnDisplay: readTurnDisplay(preferences),
       streamingMode: readStreamingMode(preferences),
       toolCallLayout: readToolCallLayout(preferences),
-      bot: botChat ? { id: botChat.botId, sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer' } : null,
+      bot: botChat ? { id: botChat.botId, sendsMessages: botChat.bot?.settings?.reply_style !== 'one_answer', name: botChat.name } : null,
     }),
     [preferences, botChat],
   );
@@ -746,9 +747,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   });
 
   // A navigation naming a turn (the command palette's "In conversations" hit)
-  // opens the thread there, once its entry has landed.
+  // opens the thread there, once its entry has landed; a quote's press goes
+  // to its original the same way.
   const focusNewest = useCallback(() => pinToBottom('auto'), [pinToBottom]);
-  useFocusTurn({
+  const openQuoted = useFocusTurn({
     isActive,
     ready: entryRestored,
     onMain: activeAgentId === 'main',
@@ -1417,6 +1419,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     downloadKeyFor,
     onRevealFiles: revealFiles,
     onRevealMessage: revealMessage,
+    onOpenQuoted: openQuoted,
     onOpenSources: handleOpenSourcesFromChat,
     onOpenAgentMessage: handleOpenAgentMessage,
     onToolCallDetailClick: handleToolCallDetailClick,
@@ -1676,22 +1679,12 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     catchUp: reconnectIfStaleRun,
   });
 
-  const publishComposerHeight = useCallback((el: HTMLDivElement | null) => {
+  const attachComposer = useCallback((el: HTMLDivElement | null) => {
     composerElRef.current = el;
-    const column = el?.parentElement;
-    if (!el || !column) return;
-    // A cached thread view is display:none and measures 0. Keep the last real
-    // height so it comes back with the right padding: publishing 0 there let
-    // the reactivated view pin to the bottom with the last message under the
-    // composer, then jump once the real height landed.
-    const publish = () => {
-      if (el.offsetHeight) column.style.setProperty('--composer-h', `${el.offsetHeight}px`);
-    };
-    publish();
-    const ro = new ResizeObserver(publish);
-    ro.observe(el);
+    if (!el) return;
+    const stop = publishComposerHeight(el);
     return () => {
-      ro.disconnect();
+      stop();
       composerElRef.current = null;
     };
   }, []);
@@ -2105,7 +2098,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 under the status bar. The wrapper's height is published as
                 --composer-h for the list's bottom padding and the jump pill. */}
             <div
-              ref={publishComposerHeight}
+              ref={attachComposer}
               className={cn(
                 'composer-home absolute inset-x-0 bottom-0 z-10 pointer-events-none flex justify-center',
                 'px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:px-4 md:pt-4 md:pb-2',

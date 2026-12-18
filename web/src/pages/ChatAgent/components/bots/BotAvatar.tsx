@@ -13,8 +13,9 @@ const QUIET: CSSProperties = {
 
 /**
  * A bot's round avatar: the first letter of its name. Filled where the bot is
- * the subject (its chat, its settings, the one open in the sidebar), quiet
- * beside other rows. Decorative: the name always sits beside it.
+ * the subject (its chat, its settings, the one open in the sidebar) and where
+ * the viewer's own sits among other people's (`OwnedBotAvatar`), quiet beside
+ * other rows. Decorative: the name always sits beside it.
  */
 export function BotAvatar({ name, size = 22, filled = true }: { name: string; size?: number; filled?: boolean }) {
   return (

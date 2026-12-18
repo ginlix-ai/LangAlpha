@@ -70,6 +70,8 @@ export interface PageIntroDef {
   id: string;
   /** Which pages this intro belongs to. */
   matchRoute: (pathname: string) => boolean;
+  /** A thread's intro: kept off a group chat, which has none of what it shows. */
+  regularThreadOnly?: boolean;
   /**
    * At least one step — the modal indexes steps[0], so empty would crash. The
    * first shows on every deployment, so dropping platform-only steps never

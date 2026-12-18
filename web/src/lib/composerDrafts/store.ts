@@ -3,7 +3,7 @@ import type { MentionedFile, SlashCommand } from '@/components/ui/chat-input.typ
 import { registerAuthReset } from '../authResets';
 import { getAuthHeaders } from '../authToken';
 import { removeUserLocalItem, storageUser, subscribeStorageUser, userLocalStorage } from '../userStorage';
-import type { DraftContent, DraftFileMeta } from './types';
+import type { DraftContent, DraftFileMeta, DraftPostQuote } from './types';
 
 /**
  * What composers held and did not send, kept per user on this device as one
@@ -23,6 +23,10 @@ const STORAGE_KEY = 'composerDrafts';
 
 export const draftKeys = {
   thread: (threadId: string) => `thread:${threadId}`,
+  /** A comment under a group chat's message. */
+  comments: (threadId: string, postId: string) => `comments:${threadId}:${postId}`,
+  /** A reply in a spot's chain on a group chat's file, by the comment that opened it. */
+  spot: (threadId: string, rootId: string) => `spot:${threadId}:${rootId}`,
   /** A message that will start a thread in a workspace, Home included. */
   newThread: (workspaceId: string) => `new:${workspaceId}`,
   /** The Dashboard's composer, floating or in its widget, whichever is shown. */
@@ -80,7 +84,23 @@ const fileSchema = z.object({
   attachmentId: z.optional(str),
   readyAt: z.optional(z.number()),
 });
-const draftSchema = z.object({ text: str, mentions: list, commands: list, files: list, savedAt: z.number() });
+const nullableStr = z.optional(z.nullable(str));
+const postQuoteSchema = z.object({
+  post_id: str,
+  text: str,
+  whole: z.boolean(),
+  author: z.object({
+    kind: z.enum(['member', 'bot']),
+    user_id: str,
+    name: z.nullable(str),
+    bot_id: nullableStr,
+    bot_name: nullableStr,
+    bot_handle: nullableStr,
+    owner_name: nullableStr,
+  }),
+  file_names: z.optional(z.array(str)),
+});
+const draftSchema = z.object({ text: str, mentions: list, commands: list, files: list, quote: z.optional(z.unknown()), savedAt: z.number() });
 const storeSchema = z.object({ v: z.literal(2), drafts: z.record(str, z.unknown()) });
 
 function itemsOf<T>(schema: z.ZodMiniType<T>, items: unknown[]): T[] {
@@ -93,13 +113,15 @@ function itemsOf<T>(schema: z.ZodMiniType<T>, items: unknown[]): T[] {
 function parseDraft(raw: unknown): StoredDraft | null {
   const parsed = draftSchema.safeParse(raw);
   if (!parsed.success) return null;
-  const { text, savedAt, mentions, commands, files } = parsed.data;
+  const { text, savedAt, mentions, commands, files, quote } = parsed.data;
+  const postQuote = quote === undefined ? null : postQuoteSchema.safeParse(quote);
   return {
     text,
     savedAt,
     mentions: itemsOf<MentionedFile>(mentionSchema, mentions),
     commands: itemsOf<SlashCommand>(commandSchema, commands),
     files: itemsOf<DraftFileMeta>(fileSchema, files),
+    ...(postQuote?.success ? { quote: postQuote.data as DraftPostQuote } : {}),
   };
 }
 
@@ -228,8 +250,8 @@ function scheduleSweep(): void {
 const pending = new Map<string, { user: string; draft: DraftContent | null }>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-const isEmpty = (d: DraftContent) => !d.text.trim() && !d.mentions.length && !d.commands.length && !d.files.length;
-const contentOf = (d: DraftContent) => JSON.stringify([d.text, d.mentions, d.commands, d.files]);
+const isEmpty = (d: DraftContent) => !d.text.trim() && !d.mentions.length && !d.commands.length && !d.files.length && !d.quote;
+const contentOf = (d: DraftContent) => JSON.stringify([d.text, d.mentions, d.commands, d.files, d.quote ?? null]);
 
 /** The draft under `key`, a save still waiting first. */
 export function readDraft(key: string): DraftContent | null {
@@ -303,16 +325,23 @@ export function moveDraft(from: string, to: string): void {
   write({ ...without(all, from), [to]: { ...draft, savedAt: Date.now() } }, [from, to]);
 }
 
-/** A deleted thread's draft has nowhere to go, nor have its files' server
- *  copies, those in its open composer too: its view goes with it. */
+/** A deleted thread's drafts have nowhere to go, a group chat's comments and
+ *  spots included, nor have their files' server copies, those in open
+ *  composers too: its view goes with it. */
 export function forgetThreadDraft(threadId: string): void {
-  const key = draftKeys.thread(threadId);
-  const waiting = pending.get(key)?.draft?.files ?? [];
-  pending.delete(key);
+  const prefixes = [draftKeys.comments(threadId, ''), draftKeys.spot(threadId, '')];
+  const its = (k: string) => k === draftKeys.thread(threadId) || prefixes.some((p) => k.startsWith(p));
+  const files: DraftFileMeta[] = [];
+  for (const [k, { draft }] of pending) {
+    if (!its(k)) continue;
+    files.push(...(draft?.files ?? []));
+    pending.delete(k);
+  }
   const all = latestDrafts();
-  const draft = all[key];
-  discardUploads([...waiting, ...(draft?.files ?? [])], true);
-  if (draft) write(without(all, key), [key]);
+  const gone = Object.keys(all).filter(its);
+  for (const k of gone) files.push(...all[k].files);
+  discardUploads(files, true);
+  if (gone.length) write(Object.fromEntries(Object.entries(all).filter(([k]) => !its(k))), gone);
 }
 
 /** What clears every draft of the signed-in user at a sign-out they asked

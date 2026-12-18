@@ -18,6 +18,8 @@ import { useComputerStatusFanout } from './hooks/useComputers';
 import { warmWorkspace } from './utils/warmWorkspace';
 import { isValidUuid } from './utils/uuid';
 import ChatView from './components/ChatView';
+import { ThreadViewSwitch } from './ThreadViewSwitch';
+import { knownGroupChat } from '@/lib/groupChats';
 import ComputersDialogHost from './components/ComputersDialogHost';
 import { useCloseComputersOnLeave } from './hooks/computerPanelStore';
 import { ThreadGallery, WorkspaceGallery } from './galleries';
@@ -34,6 +36,8 @@ interface LocationState {
   workspaceId?: string;
   workspaceName?: string;
   workspaceStatus?: string | null;
+  /** The thread is a group chat, known where it was opened and kept by a reload. */
+  groupChat?: boolean;
   initialMessage?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
@@ -258,9 +262,10 @@ function ChatAgent(): React.ReactElement | null {
       state: {
         workspaceId: selectedWorkspaceId,
         workspaceStatus: state?.workspaceStatus || null,
+        groupChat: knownGroupChat(queryClient, selectedThreadId),
       },
     });
-  }, [navigate, state]);
+  }, [navigate, state, queryClient]);
 
   /**
    * Prefetch thread data on workspace card hover. Must go through the SAME
@@ -343,25 +348,38 @@ function ChatAgent(): React.ReactElement | null {
           height: '100%',
         }}
       >
-        <ChatView
-          workspaceId={entry.workspaceId}
+        <ThreadViewSwitch
           threadId={entry.threadId}
-          initialTaskId={isEntryActive ? taskId : entry.initialTaskId}
-          onBack={handleBackToThreadGallery}
-          workspaceName={entry.workspaceName}
-          isActive={isEntryActive}
-          warmingState={entry.workspaceId === workspaceId ? warmingState : false}
-          onThreadResolved={(oldTid, newTid) => {
-            if (import.meta.env.DEV && resolvingRef.current.has(entry.workspaceId)) {
-              console.warn('[ChatAgent] overlapping thread resolution for workspace', entry.workspaceId);
-            }
-            resolvingRef.current.set(entry.workspaceId, { oldThreadId: oldTid, newThreadId: newTid });
-            cache.updateKey(
-              resolvingKey(entry.workspaceId, oldTid),
-              resolvingKey(entry.workspaceId, newTid),
-              { threadId: newTid },
-            );
+          openedAsGroupChat={isEntryActive && !!state?.groupChat}
+          groupChat={{
+            workspaceId: entry.workspaceId,
+            threadId: entry.threadId,
+            workspaceName: entry.workspaceName,
+            isActive: isEntryActive,
+            onBack: handleBackToThreadGallery,
           }}
+          chatView={(
+            <ChatView
+              workspaceId={entry.workspaceId}
+              threadId={entry.threadId}
+              initialTaskId={isEntryActive ? taskId : entry.initialTaskId}
+              onBack={handleBackToThreadGallery}
+              workspaceName={entry.workspaceName}
+              isActive={isEntryActive}
+              warmingState={entry.workspaceId === workspaceId ? warmingState : false}
+              onThreadResolved={(oldTid, newTid) => {
+                if (import.meta.env.DEV && resolvingRef.current.has(entry.workspaceId)) {
+                  console.warn('[ChatAgent] overlapping thread resolution for workspace', entry.workspaceId);
+                }
+                resolvingRef.current.set(entry.workspaceId, { oldThreadId: oldTid, newThreadId: newTid });
+                cache.updateKey(
+                  resolvingKey(entry.workspaceId, oldTid),
+                  resolvingKey(entry.workspaceId, newTid),
+                  { threadId: newTid },
+                );
+              }}
+            />
+          )}
         />
       </div>
     );

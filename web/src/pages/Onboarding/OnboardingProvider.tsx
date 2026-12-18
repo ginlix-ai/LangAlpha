@@ -15,6 +15,7 @@ import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { useOnboardingRoute } from '@/hooks/useOnboardingRoute';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useThreadKind } from '@/pages/ChatAgent/hooks/useThreadKind';
 import { INTEGRATIONS_URL } from '@/config/supportLinks';
 import { isDesktopShell } from '@/lib/desktop';
 import { openAfterStamp } from './consoleHandOff';
@@ -242,12 +243,17 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   // desktop-only getting-started list. Suppressed — never marked seen — so a
   // later desktop session still offers them.
   const isMobile = useIsMobile();
+  // A thread's own intro waits until the route's thread is known not to be a
+  // group chat.
+  const routeThreadId = /^\/chat\/t\/([^/]+)/.exec(pathname)?.[1] ?? null;
+  const routeThreadKind = useThreadKind(routeThreadId ? decodeURIComponent(routeThreadId) : null).kind;
   const mirror = mirrorRef.current ?? null;
   const mirrorReady = mirrorRef.current !== undefined;
   const eligibleIntro = mirrorReady && !isMobile
     ? (deployedIntros.find(
         (intro) =>
           intro.matchRoute(pathname) &&
+          (!intro.regularThreadOnly || routeThreadKind === 'thread') &&
           prefs.pageIntrosSeen[intro.id] == null &&
           mirror?.pageIntrosSeen?.[intro.id] == null &&
           !shownIntrosRef.current.has(intro.id)

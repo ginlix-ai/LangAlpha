@@ -7,5 +7,5 @@ import { withCopy } from '@/i18n';
 // most of them too.
 export const WorkspaceGallery = preloadableLazy(withCopy(() => import('./components/WorkspaceGallery'), ['filePanel']));
 export const ThreadGallery = preloadableLazy(withCopy(() => import('./components/ThreadGallery'), [
-  'filePanel', 'pageViewer', 'publish', 'toolArtifact', ...__PACK_COPY_THREAD_GALLERY__,
+  'bots', 'filePanel', 'pageViewer', 'publish', 'toolArtifact', ...__PACK_COPY_THREAD_GALLERY__,
 ]));

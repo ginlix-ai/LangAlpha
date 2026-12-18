@@ -8,7 +8,7 @@
 import * as z from 'zod/mini';
 import { registerAuthReset } from '@/lib/authResets';
 import { getUserLocalItem, removeUserLocalItem, storageUser, userLocalStorage } from '@/lib/userStorage';
-import type { ArtifactCommentAnchor, ArtifactKind } from '@/types/api';
+import type { ArtifactCommentAnchor } from '@/types/api';
 import type { CommentTarget } from '../../../../utils/api/artifacts';
 import { parseDraftSpot } from '../pageProtocol';
 import type { Draft } from './boxReducer';
@@ -39,7 +39,7 @@ const stored = z.object({
   ])), null),
 });
 
-function keyOf(workspaceId: string, kind: ArtifactKind, path: string): string {
+function keyOf(workspaceId: string, kind: string, path: string): string {
   // The path comes last, so a colon in it cannot make two keys one.
   return `${PREFIX}${workspaceId}:${kind}:${path}`;
 }
@@ -66,7 +66,7 @@ function unstore(user: string, key: string): void {
 }
 
 /** The draft kept for `path` in the workspace, or null where none is, or what is there is not one. */
-export function readDraft(workspaceId: string, kind: ArtifactKind, path: string): KeptDraft | null {
+export function readDraft(workspaceId: string, kind: string, path: string): KeptDraft | null {
   try {
     const user = storageUser();
     if (!user) return null;
@@ -92,7 +92,7 @@ function parseKept(raw: string | null, path: string): KeptDraft | null {
  * written, for `dropDraft`. Words picked in comment mode are not marked as
  * such: the selection they were in is gone by the time the draft comes back.
  */
-export function keepDraft(workspaceId: string, kind: ArtifactKind, { draft, text, forAgent, to }: KeptDraft): string | null {
+export function keepDraft(workspaceId: string, kind: string, { draft, text, forAgent, to }: KeptDraft): string | null {
   const user = storageUser();
   if (!user) return null;
   const key = keyOf(workspaceId, kind, draft.path);
@@ -109,7 +109,7 @@ export function keepDraft(workspaceId: string, kind: ArtifactKind, { draft, text
  * still `kept`, the entry it last wrote: words another tab wrote there since,
  * a send of this one still out, are theirs and stay.
  */
-export function dropDraft(workspaceId: string, kind: ArtifactKind, path: string, kept: string): void {
+export function dropDraft(workspaceId: string, kind: string, path: string, kept: string): void {
   const user = storageUser();
   if (!user) return;
   const key = keyOf(workspaceId, kind, path);
@@ -121,7 +121,7 @@ export function dropDraft(workspaceId: string, kind: ArtifactKind, path: string,
 export interface SentDraft {
   user: string | null;
   workspaceId: string;
-  kind: ArtifactKind;
+  kind: string;
   path: string;
   anchor: ArtifactCommentAnchor;
   text: string;

@@ -5,7 +5,10 @@
     "drive": "Drive",
     "driveMemos": "备忘录",
     "driveTrash": "回收站",
-    "status": "状态"
+    "status": "状态",
+    "post": "{{name}} 的消息",
+    "postYours": "你的消息",
+    "postSomeone": "消息"
   },
   "sourcesTab": "来源（{{count}}）",
   "changedSinceRead": "打开后文件已变更",

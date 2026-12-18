@@ -5,6 +5,8 @@ import type { MemoryTier } from '../../utils/agentPaths';
 import type { BackupResponse } from '@/types/api';
 import type { DriveLocation } from '@/lib/driveLinks';
 import type { PackTarget } from '@/packs/slots/filePanel';
+import type { DraftPostQuote } from '@/lib/composerDrafts';
+import type { ThreadPostFile } from '@/types/bots';
 
 export type { PackTarget };
 
@@ -90,7 +92,7 @@ export interface SortOption {
  * The kinds of tab the panel draws itself. A pack's tab is `pack` and names
  * its own kind (`packKind`), which is never one of these.
  */
-export const BASE_TAB_KINDS = ['empty', 'file', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources', 'message', 'chat'] as const;
+export const BASE_TAB_KINDS = ['empty', 'file', 'memory', 'status', 'browser', 'preview', 'drive', 'tool', 'sources', 'message', 'chat', 'post', 'postFile'] as const;
 export type BaseTabKind = (typeof BASE_TAB_KINDS)[number];
 
 export function isBaseTabKind(kind: string): kind is BaseTabKind {
@@ -150,6 +152,42 @@ export interface ChatTabSpec {
 }
 
 /**
+ * A group chat's message with its comments. The host owns the chat (its
+ * people, bots and sends, `GroupChatPanelContext`); the tab names the message
+ * and whose it is, for its name on the strip.
+ */
+export interface PostTabSpec {
+  threadId: string;
+  postId: string;
+  /** Who wrote it, as the strip names it; null for nobody known. */
+  byName: string | null;
+  /** The reader's own message. */
+  mine: boolean;
+  /** Opened to comment: the box takes focus, these words quoted where there
+   *  are some. The tab takes it once; absent where it came forward another way. */
+  quote?: DraftPostQuote | null;
+}
+
+/**
+ * A file on a group chat's post, read through the post. `messageId` is the
+ * message the post is, or the one it comments on; `byName`, `mine` and `at`
+ * are of the post the file is on, for the line naming it.
+ */
+export interface PostFileTabSpec {
+  threadId: string;
+  postId: string;
+  messageId: string;
+  file: ThreadPostFile;
+  byName: string | null;
+  mine: boolean;
+  at: string;
+  /** The post is a comment, not the message itself. */
+  comment: boolean;
+  /** Opened at a place: the message of that spot, which the tab shows once. */
+  spot?: string;
+}
+
+/**
  * What the chat last asked the panel to show: one discriminated value, set by
  * the landing, consumed by `usePanelTarget` and cleared by the handled
  * callback once the tab it names has it. It is an ask, not the panel's state:
@@ -202,7 +240,11 @@ export type PanelTarget =
    * already in use. What it shows is the workspace's view, which the chat
    * drives directly rather than through an ask.
    */
-  | { kind: 'browser'; seq: number; front: boolean };
+  | { kind: 'browser'; seq: number; front: boolean }
+  /** A group chat message's tab, which takes over the one message tab there is. */
+  | ({ kind: 'post'; seq: number } & PostTabSpec)
+  /** A file on a group chat's post, on loan like a Drive file unless pinned. */
+  | ({ kind: 'postFile'; seq: number; pin?: boolean } & PostFileTabSpec);
 
 /**
  * The kinds the panel consumes on arrival and clears once handled. A memory
@@ -210,7 +252,7 @@ export type PanelTarget =
  * store's list resolves, and clears the target itself then. Either way the
  * clear names the ask's `seq`, so an ask landed in between is kept.
  */
-export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'message', 'chat', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
+export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'message', 'chat', 'status', 'browser', 'post', 'postFile'] as const satisfies readonly PanelTarget['kind'][];
 export type OneShotKind = (typeof ONE_SHOT_KINDS)[number];
 
 export function isOneShotKind(kind: PanelTarget['kind'] | null | undefined): kind is OneShotKind {

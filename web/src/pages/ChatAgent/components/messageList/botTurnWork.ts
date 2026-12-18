@@ -252,7 +252,8 @@ export interface BotRowFacts {
   draws: (at: number) => boolean;
 }
 
-const BOT_TIME_GAP_MS = 5 * 60_000;
+/** A pause this long, or a new local day, starts a new group under a time. */
+export const BOT_TIME_GAP_MS = 5 * 60_000;
 
 export interface ListRow {
   entry: ListEntry;
@@ -291,8 +292,11 @@ export function planBotRows(
       const { message, turnIndex } = visible[item.index];
       let forLive = false;
       // The person's own row always stands: a steer still waiting on a turn
-      // that has said nothing is theirs to see.
-      if (turnIndex !== null && unposted.has(turnIndex) && !(message.role === 'user' && !isReportRow(message))) {
+      // that has said nothing is theirs to see. So does a call from a shared
+      // thread, whose answer went there and not here: what was asked of the
+      // bot, beside the note of where it answered.
+      if (turnIndex !== null && unposted.has(turnIndex)
+        && !(message.role === 'user' && (!isReportRow(message) || reportOf(message)?.kind === 'mention'))) {
         if (message.role !== 'assistant') continue;
         if (!retains(item.index)) {
           if (leftOut.has(turnIndex) || !tails[item.index]) continue;

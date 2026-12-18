@@ -145,10 +145,74 @@
   transform-origin: bottom center;
 }
 
+.mention-autocomplete.mention-autocomplete-bots {
+  max-height: min(340px, 45dvh);
+}
+
+.mention-autocomplete.mention-autocomplete-in-flow {
+  position: static;
+  margin-bottom: 4px;
+  max-height: min(220px, 35dvh);
+}
+
 .mention-autocomplete-empty {
   padding: 8px 10px;
   font-size: 0.8125rem;
   color: var(--color-text-tertiary);
+}
+
+/* A group's name over its rows: the bots in this chat, then the person's others. */
+.mention-autocomplete-group {
+  padding: 6px 10px 2px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+}
+
+/* "Keep typing…": under the person's other bots while some are left out. */
+.mention-autocomplete-more {
+  margin: 4px 10px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-muted);
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+}
+
+/* A bot's name with its handle after it, the name kept whole first. */
+.mention-autocomplete-item .bot-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mention-autocomplete-item .bot-name .file-name {
+  flex: none;
+  max-width: 12rem;
+  font-weight: 500;
+}
+
+.mention-autocomplete-item .bot-handle {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-autocomplete-item .bot-name + .file-path {
+  flex: none;
+  max-width: 50%;
+  padding-left: 8px;
+}
+
+/* A bot the person cannot call: listed, with why, and never picked. */
+.mention-autocomplete-item.is-blocked {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .mention-autocomplete-item {

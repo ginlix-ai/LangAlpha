@@ -10,6 +10,7 @@ import { InlinePreviewCard } from './InlinePreviewCard';
 import { ArtifactCommentReplyCard } from '../artifactComments/ArtifactCommentReplyLine';
 import { InlineWebSearchCard } from './InlineWebSearchCard';
 import { MessageDeliveryCard } from '../messaging/MessageDeliveryCard';
+import { ThreadPostNote } from '../threadPosts/ThreadPostNote';
 
 /**
  * The cards the chat draws by itself, by artifact `type`. A pack adds its own
@@ -28,6 +29,8 @@ const BASE_CARDS = {
   artifact_comment: { Inline: ArtifactCommentReplyCard, retained: true },
   web_search: { Inline: InlineWebSearchCard, tools: ['WebSearch'] },
   message_delivery: { Inline: MessageDeliveryCard, retained: true },
+  // A bot's message posted into a shared thread: it has left, as a delivery has.
+  thread_post: { Inline: ThreadPostNote, retained: true },
 } satisfies Record<string, CardEntry>;
 
 /** Base's cards and each selected pack's; a type or a tool two of them claim fails at load. */

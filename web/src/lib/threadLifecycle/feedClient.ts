@@ -32,6 +32,7 @@ import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThr
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
 import { applyCommandProgressFrame } from '@/lib/jobProgress/events';
+import { applyPostFileEvent, applyThreadPostEvent } from '@/lib/threadPosts';
 import { dropThreadFromViews, patchThreadHandle, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
 import { isArchivedThreadsKey, isThreadRowsKey, patchThreadRows } from '@/lib/threadRowActions';
 import {
@@ -339,6 +340,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       const qc = getLifecycleQueryClient();
       if (qc) {
         void resyncSharedWorkspaces(qc);
+        // A `thread_post` missed while detached.
+        void qc.invalidateQueries({ queryKey: queryKeys.threadPosts.all });
         resyncComputers(qc);
         // A `vault_changed` missed while detached would leave Secrets stale.
         invalidateVaultFanout(qc);
@@ -604,6 +607,18 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (event.type === 'artifact_comment') refreshArtifactComments(qc, [ref], event.thread_id ?? ALL);
       // A file's record changed: published, updated, unshared, rebound.
       else refreshArtifactRecord(qc, ref);
+      return;
+    }
+    // A member's call to a bot, or a bot's answer, in a shared thread.
+    case 'thread_post': {
+      const qc = getLifecycleQueryClient();
+      if (qc) applyThreadPostEvent(qc, raw);
+      return;
+    }
+    // A group chat's file was put in its workspace's folder.
+    case 'thread_post_file': {
+      const qc = getLifecycleQueryClient();
+      if (qc) applyPostFileEvent(qc, raw);
       return;
     }
     case 'command_progress':

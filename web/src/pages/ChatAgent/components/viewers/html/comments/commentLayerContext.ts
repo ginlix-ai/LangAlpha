@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react';
 import { useThreadFlags } from '@/lib/threadLifecycle/store';
 import type { ArtifactComment } from '@/types/api';
-import { describeComment, type CommentLook } from '../../../artifactComments/commentModel';
+import { describeComment, pinState, type CommentLook } from '../../../artifactComments/commentModel';
 import type { CommentDestinations } from '../../../artifactComments/destinations';
+import type { CommentCalls } from './commentStore';
 import type { CommentActions } from './useCommentActions';
 
 /** What every pin and card on one comment layer shares (`useLayerSending`). */
@@ -16,9 +17,12 @@ export interface CommentLayerValue {
   runningFor: (comment: ArtifactComment) => boolean;
 }
 
-export const CommentLayerContext = createContext<CommentLayerValue | null>(null);
+/** The owner's records' moves, or a store's own box and calls (`StoreSending`). */
+export type LayerShared = CommentLayerValue | { calls: CommentCalls };
 
-export function useCommentLayer(): CommentLayerValue {
+export const CommentLayerContext = createContext<LayerShared | null>(null);
+
+export function useCommentLayer(): LayerShared {
   const layer = useContext(CommentLayerContext);
   if (!layer) throw new Error('A comment pin or card is drawn outside its layer.');
   return layer;
@@ -33,8 +37,12 @@ export function useCommentLayer(): CommentLayerValue {
  * has a thread at all.
  */
 export function useCommentLook(comment: ArtifactComment): CommentLook {
-  const { actions, runningFor } = useCommentLayer();
+  const layer = useCommentLayer();
   const run = useThreadFlags(comment.thread_id ?? '');
-  const running = run.isRunning || runningFor(comment);
-  return describeComment(comment, actions.sendState(comment), running, !running && run.status === 'failed');
+  // A store's own calls reach no agent and keep no send: anyone answers it.
+  if ('calls' in layer) {
+    return { state: pinState(comment), working: false, reached: false, canReply: true, pending: false, refusal: null, needsRetry: false };
+  }
+  const running = run.isRunning || layer.runningFor(comment);
+  return describeComment(comment, layer.actions.sendState(comment), running, !running && run.status === 'failed');
 }

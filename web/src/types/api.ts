@@ -3,6 +3,7 @@
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
+import type { ThreadPostFile } from './bots';
 import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
 
 // --- User ---
@@ -353,6 +354,26 @@ export type ReportSource =
       /** The message as written. Shares drop it. */
       text?: string | null;
     }
+  /** A member of a shared workspace called this bot in one of its threads
+   *  (`bots_in_shared_workspaces`): the thread, who called and what they
+   *  wrote. Read in one place, `readMentionSource`. */
+  | {
+      kind: 'mention';
+      /** The thread the bot was called in, where its answer goes. */
+      thread_id: string;
+      thread_handle?: string | null;
+      thread_title?: string | null;
+      workspace_id?: string | null;
+      workspace_name?: string | null;
+      /** The member's post that called it. */
+      post_id?: string | null;
+      /** The member who called it, as the thread names them. */
+      sender_name?: string | null;
+      /** What they wrote, without the bot's handle. */
+      text?: string | null;
+      /** The post's files, read through that post's file routes. */
+      files?: ThreadPostFile[] | null;
+    }
   /** An automation saved from this thread that the server switched off. */
   | {
       kind: 'automation_stopped'; automation_id: string; name: string;
@@ -480,6 +501,10 @@ export interface Thread {
    *  Null (or absent, from an older server) on every other thread. */
   bot_id?: string | null;
   bot_role?: ThreadBotRole | null;
+  /** A group chat of a shared workspace: its members and their bots write
+   *  in it, and the workspace's agent never runs there. Absent from an older
+   *  server, which has none. */
+  group_chat?: boolean;
   /** The thread's handle (`nvda-margins-4821`), which an agent calls it
    *  by. Null where a deployment has handles off, and absent from an older
    *  server. */

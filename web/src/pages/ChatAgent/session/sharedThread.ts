@@ -14,6 +14,9 @@ export interface SharedThreadView {
   /** Their names, by user id, for a message that names its sender by id
    *  alone (a delivered steer). */
   names: Readonly<Record<string, string | null>>;
+  /** Their email addresses, where the workspace's member list gives them,
+   *  to tell apart two people of one name. */
+  emails?: Readonly<Record<string, string | null>>;
   /** The latest turn not known to be the viewer's, or -1: an edit,
    *  regenerate or retry from that turn back would replace someone else's
    *  turn, which the server refuses, so none is offered there. */

@@ -194,6 +194,12 @@ export interface ThreadTreeRowProps {
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
   onShareThread?: (wsId: string, threadId: string) => void;
   onDeleteThread?: (wsId: string, threadId: string, title: string) => void;
+  /** Drawn in the gutter in place of the run state: a group chat's glyph. */
+  mark?: React.ReactNode;
+  /** Drawn after the title: a group chat's unread mark. */
+  trailing?: React.ReactNode;
+  /** Hovering opens the metadata card; off for a row with no turns to tell of. */
+  card?: boolean;
 }
 
 /** The thread's own address in the app, for a new tab or the clipboard. */
@@ -290,6 +296,9 @@ function ThreadTreeRowImpl({
   onRenameThread,
   onShareThread,
   onDeleteThread,
+  mark,
+  trailing,
+  card = true,
 }: ThreadTreeRowProps) {
   const { t } = useTranslation();
   const { kit } = useNavTree();
@@ -358,7 +367,7 @@ function ThreadTreeRowImpl({
 
   return (
     <ContextMenu onOpenChange={setMenuOpen}>
-      <ThreadHoverCard thread={thread} title={title} disabled={menuOpen || renaming}>
+      <ThreadHoverCard thread={thread} title={title} disabled={menuOpen || renaming || !card}>
         <ContextMenuTrigger asChild disabled={renaming}>
           <div
             className={`nav-panel-row group relative ${isCurrentThread ? 'nav-panel-row-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}
@@ -373,12 +382,22 @@ function ThreadTreeRowImpl({
                 off-screen, unseen until opened. Subscribed per thread: a
                 run event re-renders just this gutter span, never the
                 panel tree. */}
-            <ThreadStateMark
-              tid={tid}
-              isCurrentThread={isCurrentThread}
-              className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
-              style={{ left: indent - GLYPH_GAP - GLYPH_SIZE }}
-            />
+            {mark ? (
+              <span
+                aria-hidden
+                className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+                style={{ left: indent - GLYPH_GAP - GLYPH_SIZE, color: 'var(--color-icon-muted)' }}
+              >
+                {mark}
+              </span>
+            ) : (
+              <ThreadStateMark
+                tid={tid}
+                isCurrentThread={isCurrentThread}
+                className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+                style={{ left: indent - GLYPH_GAP - GLYPH_SIZE }}
+              />
+            )}
             {renaming ? (
               <input
                 data-nav-key={`thread:${tid}:rename`}
@@ -399,6 +418,7 @@ function ThreadTreeRowImpl({
               />
             ) : (<>
               <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
+              {trailing}
               {(colleague || sharedMark) && (
                 <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
               )}

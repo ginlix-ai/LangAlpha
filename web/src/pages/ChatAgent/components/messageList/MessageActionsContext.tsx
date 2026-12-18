@@ -16,7 +16,7 @@
 import React from 'react';
 import type { FeedbackResult, SubagentInfo } from './types';
 import type { ThumbDownFollowUp, ThumbDownFollowUpOutcome } from '../../hooks/useChatFeedback';
-import type { AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
+import type { AnalystProposalState, ConversationQuote, ToolApprovalPosition } from '@/types/chat';
 import type { HandoffOverrides } from '@/types/api';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import type { PackTarget } from '../filePanel/types';
@@ -47,6 +47,11 @@ export interface MessageActions {
    *  hand-off's report. Through the host's scroll controller for the reason
    *  above. False when the message is not drawn, so the link can go elsewhere. */
   onRevealMessage?: (messageId: string) => boolean;
+  /** Goes to the original a bot's message quotes, as a jump to a turn does:
+   *  brought into view and tinted, its turn paged in first when it is older
+   *  than any loaded. Absent where nothing can jump (a share, a subagent's
+   *  tab), which draws the quote plain. */
+  onOpenQuoted?: (quote: ConversationQuote) => void;
   /** Saves a workspace file to disk. Separate from `onOpenFile` because a host
    *  may grant reading without granting download: a copy-link share does. Its
    *  absence is what hides the deliverable card's Download item. */

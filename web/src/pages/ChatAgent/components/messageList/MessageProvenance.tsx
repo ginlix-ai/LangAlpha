@@ -104,6 +104,7 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
     case 'command_report':
     case 'agent_message':
     case 'automation_stopped':
+    case 'mention':
       // The list draws a report as a row of its own (`ReportRow`), never as
       // a caption over a bubble.
       return null;

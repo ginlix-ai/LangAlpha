@@ -130,7 +130,10 @@
       "deleteThread": "已删除对话",
       "listComputers": "已列出计算机",
       "listModels": "已列出模型",
-      "listAutomations": "已列出自动化"
+      "listAutomations": "已列出自动化",
+      "listGroupChats": "已列出群聊",
+      "readGroupChat": "已读取群聊",
+      "getGroupChatFiles": "已下载群聊文件"
     }
   },
   "inProgress": {
@@ -209,7 +212,10 @@
       "deleteThread": "删除对话...",
       "listComputers": "列出计算机...",
       "listModels": "列出模型...",
-      "listAutomations": "列出自动化..."
+      "listAutomations": "列出自动化...",
+      "listGroupChats": "列出群聊...",
+      "readGroupChat": "读取群聊...",
+      "getGroupChatFiles": "下载群聊文件..."
     }
   },
   "preparing": {

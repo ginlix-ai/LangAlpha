@@ -133,7 +133,10 @@
       "deleteThread": "Deleted thread",
       "listComputers": "Listed computers",
       "listModels": "Listed models",
-      "listAutomations": "Listed automations"
+      "listAutomations": "Listed automations",
+      "listGroupChats": "Listed group chats",
+      "readGroupChat": "Read group chat",
+      "getGroupChatFiles": "Downloaded group chat files"
     }
   },
   "inProgress": {
@@ -212,7 +215,10 @@
       "deleteThread": "deleting thread...",
       "listComputers": "listing computers...",
       "listModels": "listing models...",
-      "listAutomations": "listing automations..."
+      "listAutomations": "listing automations...",
+      "listGroupChats": "listing group chats...",
+      "readGroupChat": "reading group chat...",
+      "getGroupChatFiles": "downloading group chat files..."
     }
   },
   "preparing": {

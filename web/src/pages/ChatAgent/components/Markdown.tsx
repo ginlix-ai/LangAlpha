@@ -34,18 +34,20 @@ import { repairStreamingTail } from '../utils/streamingTail';
 import { blockFreshKeys, rehypeFreshText, useRevealFade } from '../utils/revealFade';
 import CitationBubble from './CitationBubble';
 import { ThreadHandleLink } from './markdown/ThreadHandleLink';
+import { DraftToken } from './markdown/DraftToken';
+import { DRAFT_TOKEN_TAG } from './markdown/draftTokenContext';
 import { THREAD_HANDLE_TAG } from '../utils/threadHandles';
 import { FootnoteLink, isFootnoteLink } from './markdown/FootnoteLink';
 import MermaidDiagram from './markdown/MermaidDiagram';
 import TableScroller from './markdown/TableScroller';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 
-// Sanitize schema: GitHub-style defaults plus the cite-bubble custom element
-// and <mark>. Raw HTML in a reply or a file keeps no `style` or `class`, so it
+// Sanitize schema: GitHub-style defaults plus the cite-bubble custom element,
+// <mark>, and the element a sent message marks its /skill and @file tokens
+// with (messageList/sentMessage.ts), whose tint draws nothing outside its own
+// text. Raw HTML in a reply or a file keeps no `style` or `class`, so it
 // cannot lay itself over the app (a fixed, full-window box styled as one of
-// its pages); the one class kept is `draft-token`, the tint a sent message
-// marks its /skill and @file tokens with (messageList/sentMessage.ts), which
-// draws nothing outside its own text. Math is rendered after the sanitizer
+// its pages). Math is rendered after the sanitizer
 // (REHYPE_PLUGINS), so KaTeX's own spans, styles and SVG never need to pass it.
 const sanitizeSchema = {
   ...defaultSchema,
@@ -54,11 +56,11 @@ const sanitizeSchema = {
     // Custom citation element
     'cite-bubble',
     'mark',
+    DRAFT_TOKEN_TAG,
   ],
   attributes: {
     ...defaultSchema.attributes,
     'cite-bubble': ['label', 'href'],
-    span: [...(defaultSchema.attributes?.span ?? []), ['className', 'draft-token']],
   },
 };
 
@@ -567,6 +569,8 @@ const CHAT_COMPONENTS = {
   'cite-bubble': CitationBubble,
   // Marked only in an agent's words (`rehypeThreadHandles`, via TextMessageContent's `linkHandles`).
   [THREAD_HANDLE_TAG]: ThreadHandleLink,
+  // A sent message's tinted tokens, which a host may draw as more.
+  [DRAFT_TOKEN_TAG]: DraftToken,
 };
 
 const PANEL_COMPONENTS = {

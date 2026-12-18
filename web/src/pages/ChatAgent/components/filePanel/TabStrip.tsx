@@ -153,6 +153,12 @@ function describeDrive({ loc }: DriveTabSpec, t: TFunction): TabReading {
   return { name: nameOf(dir), Glyph: Folder, detail: inFolder(parentOf(dir)) };
 }
 
+/** A group chat message's tab, named for whose it is: "Kit's message". */
+function postName({ byName, mine }: { byName: string | null; mine: boolean }, t: TFunction): string {
+  if (mine) return t('filePanel:tabs.postYours');
+  return byName ? t('filePanel:tabs.post', { name: byName }) : t('filePanel:tabs.postSomeone');
+}
+
 function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined): TabReading {
   switch (tab.kind) {
     case 'empty':
@@ -201,6 +207,10 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
     }
     case 'sources':
       return { name: t('filePanel:sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };
+    case 'post':
+      return { name: postName(tab, t), Glyph: MessageSquare, detail: null };
+    case 'postFile':
+      return { name: tab.file.name, Glyph: fileGlyph(tab.file.name), detail: null };
   }
 }
 

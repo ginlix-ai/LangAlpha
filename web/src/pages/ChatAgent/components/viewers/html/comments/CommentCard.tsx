@@ -32,6 +32,8 @@ import { CommentComposer } from './CommentComposer';
 import { CommentEditBox } from './CommentEditBox';
 import { useSubmitting } from './useSubmitting';
 import { useCommentLayer, useCommentLook } from './commentLayerContext';
+import { useCommentStore } from './artifactCommentStore';
+import type { CommentStore, CommentWriter } from './commentStore';
 import { useCommentSurface } from './commentSurface';
 import {
   asksAttention, cardMoves, editableMessage, firstWords, laterMessages, newestUnread, oneLine,
@@ -141,7 +143,8 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
   const locale = useLocale();
   const now = useNow();
   const bodyId = useId();
-  const [reply, setReply] = useState('');
+  const store = useCommentStore(comment.kind);
+  const [reply, setReply] = store.useReplyDraft(comment);
   const { busy, failed, run } = useSubmitting();
   const [confirming, setConfirming] = useState(false);
   // The message whose words are open to change, while they are.
@@ -149,7 +152,10 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
 
   const { user } = useUser();
   const me = user?.user_id ?? null;
-  const { actions, besideThreadId, destinations } = useCommentLayer();
+  const shared = useCommentLayer();
+  // A store with its own box writes and replies alone: no menu, no Send now, no thread.
+  const owner = 'calls' in shared ? null : shared;
+  const besideThreadId = owner?.besideThreadId ?? null;
   const { readOnly, outdatedLink } = useCommentSurface();
   const look = useCommentLook(comment);
   const { state, working, reached, pending, refusal, needsRetry } = look;
@@ -157,6 +163,10 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
   const editable = state === 'resolved' ? null : editableMessage(comment, me);
   if (editing && editable?.message_id !== editing) setEditing(null);
   const firstOwn = comment.messages.find((m) => m.author === 'user');
+  // What the store draws under the first words; alone, in their place.
+  const firstAfter = firstOwn ? store.afterWords?.(firstOwn) : null;
+  const firstShown = firstWords(comment);
+  const firstHasWords = !firstAfter || !!firstShown.trim();
   // The edit was asked from the ⋯ menu, so the focus goes back there as it
   // ends by Save or Cancel (not as a send takes the words meanwhile).
   const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
@@ -169,19 +179,20 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
       initial={message.body}
       onCancel={endEdit}
       onSave={async (body) => {
-        await actions.edit(comment, message.message_id, body);
+        await owner?.actions.edit(comment, message.message_id, body);
         endEdit();
       }}
     />
   );
   // The ⋯ menu, Send now and the reply box go where this comment's words go:
   // the thread it waits for or went to, else the file's default.
-  const sendRoute = destinations.targetFor(comment, 'send');
-  const queueRoute = destinations.targetFor(comment, 'queue');
+  const sendRoute = owner?.destinations.targetFor(comment, 'send') ?? null;
+  const queueRoute = owner?.destinations.targetFor(comment, 'queue') ?? null;
   const sendNow = () => {
-    if (sendRoute?.kind === 'send') actions.send(comment, sendRoute.to);
+    if (sendRoute?.kind === 'send') owner?.actions.send(comment, sendRoute.to);
   };
-  const moves = cardMoves(look, { writes: !readOnly, canSend: sendRoute !== null, canQueue: queueRoute !== null, canEdit: editable !== null });
+  const offered = cardMoves(look, { writes: !readOnly, canSend: sendRoute !== null, canQueue: queueRoute !== null, canEdit: editable !== null });
+  const moves = owner ? offered : { menu: null, sendNow: null, reply: offered.reply && 'calls' in shared && !!shared.calls.reply };
   const resolved = comment.status === 'resolved';
   const queued = state === 'queued';
   // Kept while its fold closes, once the comment has gone or been sent again.
@@ -198,7 +209,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
     : null;
   const status = queued ? 'queued' : away ? 'sent' : null;
   // What the comment was on, kept for when the file no longer shows it.
-  const stored = outdated ? (comment.anchor.quote ?? null) : null;
+  const stored = outdated ? (store.quoteOf?.(comment) ?? comment.anchor.quote ?? null) : null;
   // Where it can be seen as it was made, while that version is kept.
   const seeItOn = outdated ? (outdatedLink?.(comment) ?? null) : null;
 
@@ -219,6 +230,8 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
   }, [arrived]);
 
   const act = (action: CardAction) => {
+    if (!owner) return;
+    const { actions } = owner;
     if (action === 'keepNote') void run(() => actions.setDelivery(comment, { kind: 'note' }));
     else if (action === 'addToQueue') {
       if (queueRoute?.kind === 'queue') void run(() => actions.setDelivery(comment, queueRoute));
@@ -271,6 +284,18 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
     </span>
   ) : null;
 
+  const replyBox = {
+    mode: REPLY,
+    value: reply,
+    onChange: setReply,
+    placeholder: resolved ? t('pageViewer:comments.replyToReopen') : t('pageViewer:comments.replyPlaceholder'),
+  };
+  const sendReply = async (write: () => Promise<unknown>) => {
+    const sent = reply;
+    await write();
+    // A box that let go of its words as they went keeps what was written since.
+    setReply((now) => (now === sent ? '' : now));
+  };
   return (
     <div className="page-comment-card" data-open={open || undefined} data-resolved={resolved || undefined} data-pin={place.kind === 'over' ? '' : undefined}>
       <div className="flex min-h-[26px] min-w-0 items-center gap-[7px]">
@@ -283,7 +308,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
         )}
         {outdatedNote}
         {/* Read only, a card has no moves: only its thread to read. */}
-        {moves.menu && (
+        {owner && moves.menu && (
           <span className="page-comment-card-over flex shrink-0 items-center">
             <button
               type="button"
@@ -291,7 +316,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
               disabled={busy}
               aria-label={resolved ? t('pageViewer:comments.reopen') : t('pageViewer:comments.resolve')}
               title={resolved ? t('pageViewer:comments.reopen') : t('pageViewer:comments.resolve')}
-              onClick={() => void run(() => actions.setStatus(comment, resolved ? 'open' : 'resolved'))}
+              onClick={() => void run(() => owner.actions.setStatus(comment, resolved ? 'open' : 'resolved'))}
             >
               <InPlaceSwap scale swapped={resolved} from={<Check className="h-[15px] w-[15px]" />} to={<RotateCcw className="h-3.5 w-3.5" />} />
             </button>
@@ -330,14 +355,15 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
 
       <div ref={threadRef} className="page-comment-thread min-h-0 overflow-y-auto">
         <div ref={contentRef}>
-          {firstOwn && editing === firstOwn.message_id ? editBox(firstOwn) : (
+          {firstOwn && editing === firstOwn.message_id ? editBox(firstOwn) : firstHasWords && (
             <p
               className="pt-1 text-[13px] leading-[1.45] break-words whitespace-pre-wrap"
               style={{ color: resolved ? 'var(--color-text-secondary)' : 'var(--color-text-primary)' }}
             >
-              {firstWords(comment)}
+              {firstShown}
             </p>
           )}
+          {firstAfter && <div className={firstHasWords ? 'pt-1.5' : 'pt-1'}>{firstAfter}</div>}
           {/* Where the comment stands: queued, with the way out, or sent to
               another thread. One replaces the other in place as it goes. */}
           <Disclosure open={status !== null}>
@@ -401,7 +427,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
               <AnimatePresence initial={false}>
                 {later.map((m) => (
                   <PresenceFold key={m.message_id} appear className="pt-2.5">
-                    {editing === m.message_id ? <div className="pl-[27px]">{editBox(m)}</div> : <Reply message={m} me={me} locale={locale} now={now} />}
+                    {editing === m.message_id ? <div className="pl-[27px]">{editBox(m)}</div> : <Reply message={m} me={me} locale={locale} now={now} writer={store.writer} afterWords={store.afterWords} />}
                   </PresenceFold>
                 ))}
               </AnimatePresence>
@@ -423,24 +449,23 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
 
       <Disclosure open={open && moves.reply}>
         <div className="pt-2.5">
-          <CommentComposer
-            mode={REPLY}
-            value={reply}
-            onChange={setReply}
-            placeholder={resolved ? t('pageViewer:comments.replyToReopen') : t('pageViewer:comments.replyPlaceholder')}
-            canQueue={queueRoute !== null}
-            canSend={sendRoute !== null}
-            onSubmit={async (intent) => {
-              const route = destinations.targetFor(comment, intent);
-              if (!route) return;
-              await actions.reply(comment, reply.trim(), route);
-              setReply('');
-            }}
-          />
+          {'calls' in shared ? (
+            <shared.calls.Composer {...replyBox} replyTo={comment} onSubmit={(call) => sendReply(async () => shared.calls.reply?.(comment, call))} />
+          ) : (
+            <CommentComposer
+              {...replyBox}
+              canQueue={queueRoute !== null}
+              canSend={sendRoute !== null}
+              onSubmit={async (intent) => {
+                const route = shared.destinations.targetFor(comment, intent);
+                if (route) await sendReply(() => shared.actions.reply(comment, reply.trim(), route));
+              }}
+            />
+          )}
         </div>
       </Disclosure>
 
-      <Disclosure open={confirming}>
+      {owner && <Disclosure open={confirming}>
         <div className="page-comment-card-over flex items-center gap-1.5 pt-2">
           <span className="min-w-0 flex-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {t('pageViewer:comments.deleteConfirm')}
@@ -455,14 +480,14 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
             className="h-7 px-2.5 text-xs"
             disabled={busy}
             onClick={() => void run(async () => {
-              await actions.remove(comment);
+              await owner.actions.remove(comment);
               onDeleted();
             })}
           >
             {t('common.delete')}
           </Button>
         </div>
-      </Disclosure>
+      </Disclosure>}
       {failed && (
         <p role="alert" className="page-comment-card-over pt-1.5 text-xs" style={{ color: 'var(--color-icon-danger)' }}>
           {t('pageViewer:comments.saveFailed')}
@@ -542,14 +567,28 @@ function QueuedRow({ comment, besideThreadId, pending, sendNow, onSend }: {
   );
 }
 
-/** One answer under the comment: the agent's with its avatar, in markdown, or the owner's next words as typed. */
-function Reply({ message, me, locale, now }: { message: ArtifactCommentMessage; me: string | null; locale: string; now: number }): React.ReactElement {
+/**
+ * One answer under the comment: the agent's with its avatar, in markdown, or
+ * the owner's next words as typed. A store whose answers are not the agent's
+ * names their writer (`writer`), and one whose messages carry more than words
+ * draws it under them (`afterWords`), in their place where there are none.
+ */
+function Reply({ message, me, locale, now, writer, afterWords }: {
+  message: ArtifactCommentMessage;
+  me: string | null;
+  locale: string;
+  now: number;
+  writer?: CommentWriter;
+  afterWords?: CommentStore['afterWords'];
+}): React.ReactElement {
   const { t } = useTranslation();
   const agent = message.author === 'agent';
+  const after = afterWords?.(message);
+  const hasWords = !after || !!message.body.trim();
   return (
     <div role="listitem" className="grid gap-0.5 pl-[27px]">
       <div className="flex min-w-0 items-center gap-1.5 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-        {agent && (
+        {agent && (writer ? writer.answerMark(message) : (
           <span
             aria-hidden
             className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border"
@@ -557,21 +596,22 @@ function Reply({ message, me, locale, now }: { message: ArtifactCommentMessage; 
           >
             <AgentMark className="h-3 w-3" />
           </span>
-        )}
+        ))}
         <span className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {agent ? t('pageViewer:comments.agent') : writerName(t, message, me)}
+          {agent ? (writer ? writer.answerName(t, message) : t('pageViewer:comments.agent')) : writerName(t, message, me)}
         </span>
         <time className="whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }} dateTime={message.created_at}>
           {relativeTime(message.created_at, locale, now)}
         </time>
       </div>
-      {agent ? (
+      {hasWords && (agent ? (
         <Markdown variant="compact" content={message.body} className="text-[13px] leading-[1.45]" />
       ) : (
         <p className="text-[13px] leading-[1.45] break-words whitespace-pre-wrap" style={{ color: 'var(--color-text-primary)' }}>
           {message.body}
         </p>
-      )}
+      ))}
+      {after && <div className={hasWords ? 'pt-1' : undefined}>{after}</div>}
     </div>
   );
 }

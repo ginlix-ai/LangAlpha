@@ -7,6 +7,9 @@ import { prefersReducedMotion } from '@/lib/reducedMotion';
 /** Fades the content itself, so it works on whatever background the host has. */
 const FADE = 'linear-gradient(to bottom, black 70%, transparent)';
 
+/** Collapsed bound for long user messages (~10 lines of chat text). */
+export const USER_MESSAGE_COLLAPSE_PX = 240;
+
 interface OverflowCollapseProps {
   /** Render children unwrapped when false — no extra DOM, zero behavior change. */
   enabled: boolean;

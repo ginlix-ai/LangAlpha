@@ -200,6 +200,8 @@ export function CommentPopover({
           // way out has stepped back already.
           if (!open) return;
           e.preventDefault();
+          // A field whose own menu is open (an `@` list) closes that first.
+          if (e.target instanceof HTMLElement && e.target.dataset.menuOpen !== undefined) return;
           if (!isImeComposing(e)) onEscape();
         }}
         // A press outside the box leaves words written as they are: on the

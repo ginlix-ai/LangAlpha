@@ -6,11 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { SwapCell } from '@/components/ui/crossfade';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
-import { readFailed, useArtifactComments, useArtifactRecord } from '@/hooks/useArtifact';
 import { useLocale } from '@/hooks/useLocale';
 import { ALL, refreshArtifactComments } from '@/lib/artifactCache';
 import { unreadComments } from '@/lib/artifactCommentReads';
-import { targetFor } from '@/lib/artifactTarget';
 import { formatList } from '@/lib/format';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
@@ -24,7 +22,8 @@ import { queuedBatches, refusalReason, sendBatches, type BatchOutcome } from '..
 import { SendingGlyph } from './SendingGlyph';
 import { sameTarget, targetKey, threadOf } from '../../../artifactComments/destinations';
 import { useCommentDestinations } from '../../../artifactComments/useCommentDestinations';
-import { useOtherTimeframeRecords } from '../../../artifactComments/useOtherTimeframes';
+import { useCommentStore } from './artifactCommentStore';
+import { placeFor, type CommentPlace, type CommentStore } from './commentStore';
 import { useCommentSurface } from './commentSurface';
 import type { CommentUi } from './useCommentUi';
 import './CommentTools.css';
@@ -36,8 +35,9 @@ interface CommentToolsProps {
    * What the comments are on, as the tab holds it: an HTML file, or a chart.
    * How they read is the surface's, as for the layer (`CommentSurface`): read
    * only offers no mode and no Send all, and only the comments it shows count.
+   * Where they are kept is the surface's store's (`CommentStore`).
    */
-  target: ArtifactTarget;
+  target: CommentPlace;
   ui: CommentUi;
   /**
    * `crumb` sits in the file panel's crumb row, `bar` in the standalone
@@ -51,7 +51,6 @@ interface CommentToolsProps {
 }
 
 const BAR_BUTTON = 'h-[30px] gap-1.5 px-2 text-xs sm:px-2.5';
-const NONE: [] = [];
 /** How long Send all's outcome stays in the toolbar before the queue, if any, comes back. */
 const OUTCOME_MS = 6000;
 
@@ -351,27 +350,25 @@ function SendAll({ comments, artifactId, workspaceId, doc, sends, bar, besideHol
  * for a send, with Send all. They count the file the frame is on, as the
  * layer over it shows: the one the tab opened, or another a link led to.
  */
-export function CommentTools({
-  tabId, workspaceId, target, ui, variant = 'crumb', modeDisabled: modeOff = false, modeTitle,
-}: CommentToolsProps): React.ReactElement {
+export function CommentTools(props: CommentToolsProps): React.ReactElement | null {
+  const store = useCommentStore(props.target.kind);
+  return store && <Tools store={store} {...props} />;
+}
+
+function Tools({
+  store, tabId, workspaceId, target, ui, variant = 'crumb', modeDisabled: modeOff = false, modeTitle,
+}: CommentToolsProps & { store: CommentStore }): React.ReactElement {
   const { t } = useTranslation();
   const { readOnly, shows } = useCommentSurface();
   const modeDisabled = modeOff || readOnly;
   const rootDir = useWorkspaceFolders()?.rootDir;
-  const opened = targetFor(target.kind, target.path, rootDir);
-  const doc: ArtifactTarget = { kind: opened.kind, path: ui.docOf(tabId, opened.path) };
-  const recordQuery = useArtifactRecord(workspaceId, doc);
-  const artifact = recordQuery.data;
-  const commentsQuery = useArtifactComments(artifact?.artifact_id);
-  const recorded = artifact === null ? NONE : commentsQuery.data;
+  const path = ui.docOf(tabId, placeFor(target.kind, target.path, rootDir).path);
+  // A chart's other timeframes count here too; this one's comes from its
+  // comments, which move first.
+  const { comments: recorded, failed, record } = store.useTally({ workspaceId, path, chart: variant === 'chart' });
   const comments = useMemo(() => (recorded && shows ? recorded.filter(shows) : recorded), [recorded, shows]);
-  // A chart counts every timeframe of its ticker, each kept on a record of
-  // its own: its pins show only on their own, so the count says what the
-  // others hold. This timeframe's comes from its comments, which move first.
-  const others = useOtherTimeframeRecords(workspaceId, doc, variant === 'chart');
-  const open = (comments ? openComments(comments).length : 0) + others.records.reduce((n, c) => n + c.open_comments, 0);
-  const unread = (comments ? unreadComments(comments) : 0) + others.records.reduce((n, c) => n + c.unread, 0);
-  const failed = readFailed(recordQuery) || readFailed(commentsQuery) || others.failed;
+  const open = (comments ? openComments(comments).length : 0) + (record?.extraOpen ?? 0);
+  const unread = (comments ? unreadComments(comments) : 0) + (record?.extraUnread ?? 0);
   const mode = ui.modeTab === tabId && !modeDisabled;
   const listOpen = ui.listTab === tabId;
   const openLabel = t('pageViewer:comments.listLabel', { count: open });
@@ -382,12 +379,13 @@ export function CommentTools({
       : openLabel;
   // Drawn once there is something to say: the counts, or that they could not be read.
   const counts = (comments || failed) && <Counts open={open} unread={unread} bar={variant === 'bar'} failed={failed} />;
-  const sendAll = !readOnly && comments && artifact && (
+  // Queues are the owner's records' alone.
+  const sendAll = !readOnly && comments && record?.artifact && (
     <SendAll
       comments={comments}
-      artifactId={artifact.artifact_id}
+      artifactId={record.artifact.artifact_id}
       workspaceId={workspaceId}
-      doc={doc}
+      doc={record.target}
       sends={ui.sends}
       bar={variant === 'bar'}
       besideHolds={variant === 'chart'}

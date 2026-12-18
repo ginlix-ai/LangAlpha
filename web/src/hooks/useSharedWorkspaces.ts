@@ -198,6 +198,12 @@ export function useChangeMembers(workspaceId: string) {
         queryKey: queryKeys.sharedWorkspaces.team(workspaceId),
         refetchType: 'none',
       });
+      // Who is in it, and whether members may bring bots, decide which bots
+      // count here; the person's own bots list where theirs are.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+      if ('edits' in change && change.edits.member_bots !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      }
       if ('edits' in change && (change.edits.name !== undefined || change.edits.description !== undefined)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });

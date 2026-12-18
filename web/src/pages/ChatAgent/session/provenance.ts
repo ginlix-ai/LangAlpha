@@ -14,6 +14,7 @@ import type { PackCommandReportProvenance } from '@/packs/wire';
 import type { CommandReportSource, ReportSource, ThreadOrigin } from '@/types/api';
 import type { ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
 import { messagingAppDomain } from '../components/messaging/messageDelivery';
+import { readMentionSource } from '../components/threadPosts/botMentionWire';
 
 /** Every instruction the main agent writes to a subagent carries the same label. */
 export const MAIN_AGENT_PROVENANCE: MessageProvenance = Object.freeze({ kind: 'main_agent' });
@@ -86,6 +87,8 @@ export function reportRowProvenance(source?: ReportSource): MessageProvenance | 
       };
     case 'automation_stopped':
       return { kind: 'automation_stopped', automationId: source.automation_id, name: source.name };
+    case 'mention':
+      return readMentionSource(source);
     default:
       return null;
   }

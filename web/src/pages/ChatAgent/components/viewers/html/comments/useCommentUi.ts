@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ArtifactKind } from '@/types/api';
+import type { CommentPlaceKind } from './commentStore';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useSharedCommentSends, type CommentSendStore } from '../../../artifactComments/commentSendStore';
 
@@ -9,7 +9,7 @@ import { useSharedCommentSends, type CommentSendStore } from '../../../artifactC
  * on another of a chart's timeframes.
  */
 export interface CommentAsk {
-  kind: ArtifactKind;
+  kind: CommentPlaceKind;
   path: string;
   commentId: string;
 }

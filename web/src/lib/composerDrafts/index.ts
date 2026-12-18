@@ -13,7 +13,7 @@ export {
   releaseDraftFiles,
   scheduleDraftSave,
 } from './store';
-export type { DraftContent, DraftFileMeta } from './types';
+export type { DraftContent, DraftFileMeta, DraftPostQuote } from './types';
 
 const noSubscribe = () => () => {};
 

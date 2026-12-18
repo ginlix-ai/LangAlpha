@@ -13,6 +13,7 @@ import { mapReportOutcome } from '../../hooks/useAnalystDispatchStatus';
 import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/useOpenDispatchedThread';
 import { useRouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
 import { ReceivedMessageBox } from '../agentMessages/ReceivedMessageBox';
+import { MentionBox } from '../threadPosts/MentionBox';
 import { ReceivedMessageLine, ReceivedMessageRun, type ReceivedMember } from '../agentMessages/ReceivedMessages';
 import { OPEN_ACTION } from '../analystHandoff/HandoffParts';
 import { HANDOFF_PHASES, handoffPhase } from '../analystHandoff/handoffModel';
@@ -96,7 +97,9 @@ export function ReportRow({
                 : <ReceivedMessageBox provenance={provenance} readOnly={readOnly} />)
             : provenance.kind === 'automation_stopped'
               ? <AutomationStoppedRow provenance={provenance} readOnly={readOnly} />
-              : <TaskReportRow provenance={provenance} readOnly={readOnly} taskThreadId={taskThreadId} />}
+              : provenance.kind === 'mention'
+                ? <MentionBox provenance={provenance} readOnly={readOnly} />
+                : <TaskReportRow provenance={provenance} readOnly={readOnly} taskThreadId={taskThreadId} />}
     </div>
   );
 }

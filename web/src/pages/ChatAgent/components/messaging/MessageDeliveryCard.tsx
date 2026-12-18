@@ -5,6 +5,7 @@ import type { InlineCardProps } from '../charts/cardReaders';
 import { FaviconImg } from '../charts/FaviconImg';
 import '../charts/termCard.css';
 import '../charts/termCardStyles.css';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { DeliveryStatusWord } from './deliveryStatusUi';
 import {
   deliveredFileCount,
@@ -12,17 +13,23 @@ import {
   messagingAppName,
   readMessageDelivery,
 } from './messageDelivery';
+import { SentElsewhere } from './SentElsewhere';
+import { readSentElsewhere } from './elsewhere';
 
 /**
  * A message the agent sent to a chat app, as a pill: the app, how many files
  * went with it, and whether it arrived. A click opens the detail panel, which
- * carries the whole message and each file's outcome.
+ * carries the whole message and each file's outcome. A bot's own chat draws
+ * the message itself (`SentElsewhere`), save one that never went.
  *
  * A chip keeps a chip's shape; its type and its verdict, `[SENT]`, are the
  * terminal ones the data cards around it use.
  */
 export function MessageDeliveryCard({ artifact, toolArgs, onClick }: InlineCardProps): React.ReactElement | null {
   const { t } = useTranslation();
+  const { bot } = useBotChatMode();
+  const sent = bot ? readSentElsewhere(artifact, toolArgs) : null;
+  if (sent) return <SentElsewhere sent={sent} onOpenDetail={onClick} />;
   const delivery = readMessageDelivery(artifact, toolArgs);
   if (!delivery) return null;
 

@@ -30,6 +30,8 @@ import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { usePendingForks } from '../hooks/forkMutation';
 import { PendingForkRow } from './PendingForkRow';
+import { GroupChatNavRows } from './navGroupChatRows';
+import { useGroupChats } from './groupChats/useGroupChats';
 import type { NavWorkspace } from '../hooks/useNavigationData';
 import { WorkspaceMenuItems } from './workspaceActions';
 import type { WorkspaceActions } from './workspaceActions';
@@ -127,7 +129,7 @@ export interface WorkspaceTreeRowProps {
   onArchiveThread?: (wsId: string, threadId: string) => void;
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
   onShareThread?: (wsId: string, threadId: string) => void;
-  onDeleteThread?: (wsId: string, threadId: string, title: string) => void;
+  onDeleteThread?: (wsId: string, threadId: string, title: string, kind?: 'groupChat') => void;
   /** A shared workspace's row: absent on the person's own. */
   shared?: SharedNavRow;
 }
@@ -164,9 +166,14 @@ function WorkspaceTreeRowImpl({
   const machine = useRowMachine(ws);
   const threads = threadsData?.threads || [];
   const pendingForks = usePendingForks(wsId);
+  // A shared workspace's group chats, read once it is open: the first page,
+  // since the tree shows a few and the workspace page pages through the rest.
+  const { chats: groupChats } = useGroupChats(shared ? wsId : null, { enabled: isExpanded });
   // Row-order signature for the thread rows' glide: rows re-measure only when
   // membership or order actually changes, not on every panel render.
-  const threadOrderSignature = [...pendingForks.map((f) => f.key), ...threads.map((th) => th.thread_id)].join('|');
+  const threadOrderSignature = [
+    ...groupChats.map((c) => c.thread_id), ...pendingForks.map((f) => f.key), ...threads.map((th) => th.thread_id),
+  ].join('|');
   const threadsLoading = threadsData?.loading || false;
   const pressShowMore = useLoadMoreFocus(threads.map((th) => th.thread_id), threadsLoading, (section, id) =>
     section.querySelector(`[data-nav-key="${id ? `thread:${id}:title` : 'show-more'}"]`));
@@ -348,8 +355,23 @@ function WorkspaceTreeRowImpl({
             workspaceId={wsId}
             current={isCurrent && (!currentThreadId || currentThreadId === '__default__')}
             onNewThread={onNewThread}
-            empty={!threadsLoading && threads.length === 0 && pendingForks.length === 0}
+            empty={!threadsLoading && threads.length === 0 && groupChats.length === 0 && pendingForks.length === 0}
           />
+          {groupChats.length > 0 && (
+            <GroupChatNavRows
+              wsId={wsId}
+              chats={groupChats}
+              order={threadOrderSignature}
+              currentThreadId={currentThreadId}
+              isMobile={isMobile}
+              me={me}
+              canManage={!!shared?.canManage}
+              onNavigateThread={onNavigateThread}
+              onArchiveThread={onArchiveThread}
+              onRenameThread={onRenameThread}
+              onDeleteThread={onDeleteThread}
+            />
+          )}
           <kit.ThreadList>
             {pendingForks.map((fork) => (
               <kit.ThreadItem key={fork.key} order={threadOrderSignature}>

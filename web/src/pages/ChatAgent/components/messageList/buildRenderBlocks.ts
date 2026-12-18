@@ -8,8 +8,8 @@ import { inChunkOrder } from '../../session/stream/textChunks';
 import { preapprovedCardOf, type PreapprovedCard } from '../../utils/preapprovedCards';
 import { isPlanTool, readPastPlan, type PastPlanOutcome } from './pastPlan';
 import { readArtifactCommentReply, type ArtifactCommentReply } from '../artifactComments/artifactCommentReply';
-import type { AnalystProposalState, CallDraft, WidgetDraft } from '@/types/chat';
-import { readPosts } from './conversationMessage';
+import type { AnalystProposalState, CallDraft, ConversationQuote, WidgetDraft } from '@/types/chat';
+import { conversationMessageKey, readPosts } from './conversationMessage';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
 import { planPackBlocks, type LeftToReports } from './blockKinds';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
@@ -128,12 +128,10 @@ export interface ConversationMessageRenderBlock {
   /** The send reached this view as it happened: still being written, or landed
    *  with no result yet. A confirmed send is history, reload or replay. */
   live: boolean;
+  /** What it quotes, once the server has answered the call. */
+  quote: ConversationQuote | null;
 }
 
-/** A conversation message's block key, by its call (or its draft's key). */
-function conversationMessageKey(callKey: string): string {
-  return `said-${callKey}`;
-}
 export interface SecretaryActionRenderBlock {
   type: 'delete_workspace' | 'stop_workspace' | 'delete_thread';
   key: string;
@@ -433,7 +431,7 @@ export function buildRenderBlocks(
           const send = sendByCall.get(seg.toolCallId!);
           if (send) {
             flushActivity();
-            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false, live: send.state !== 'confirmed' });
+            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false, live: send.state !== 'confirmed', quote: send.quote ?? null });
             continue;
           }
 
@@ -547,7 +545,7 @@ export function buildRenderBlocks(
       blocks.push(...widgets.trailing);
       // A message still being written draws where its call will land.
       for (const send of sends) {
-        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true, live: true });
+        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true, live: true, quote: null });
       }
       if (preparing && blocks[blocks.length - 1]?.type !== 'activity') {
         blocks.push({ type: 'activity', key: `activity-${activityCounter++}`, items: [] });

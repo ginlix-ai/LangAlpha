@@ -142,7 +142,10 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   qc.removeQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
+  qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
+  // The person's bots no longer sit there.
+  void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
   void qc.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
   try {
     gone.emit({ workspaceId, reason });
@@ -227,16 +230,23 @@ export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceE
     case 'shared_members':
       void refreshMembers(qc, workspaceId);
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
+      // A member who left takes their bots with them.
+      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
       return;
     case 'shared_workspace':
       if (evt.change === 'deleted') {
         leave(qc, workspaceId, 'deleted');
         return;
       }
-      // A rename, or who may share its work outside it: the entry and the
-      // people view that shows the choice.
+      // A rename, who may share its work outside it, or whether members may
+      // bring their bots: the entry and the people view that shows the
+      // choice, the bots that count there (each chat's too), and the
+      // person's own bots, whose seats name it and count only while bots
+      // are allowed.
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
       return;

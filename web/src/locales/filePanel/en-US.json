@@ -5,7 +5,10 @@
     "drive": "Drive",
     "driveMemos": "Memos",
     "driveTrash": "Trash",
-    "status": "Status"
+    "status": "Status",
+    "post": "{{name}}'s message",
+    "postYours": "Your message",
+    "postSomeone": "Message"
   },
   "sourcesTab": "Sources ({{count}})",
   "changedSinceRead": "Changed since you opened it",

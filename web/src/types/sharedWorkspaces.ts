@@ -42,6 +42,8 @@ export interface SharedBlock {
   team?: TeamRef | null;
   /** An admin of any selected team, who manages the workspace without being listed. */
   team_admin?: boolean;
+  /** Members may bring their own bots into its chats. */
+  member_bots: boolean;
 }
 
 export interface SharedWorkspaceEntry {
@@ -111,6 +113,7 @@ export interface WorkspaceEdits {
   team_ids: string[];
   sharing?: ShareOut;
   member_context?: boolean;
+  member_bots?: boolean;
   add: string[];
   roles: Record<string, SharedRole | null>;
   drive: Record<string, boolean | null>;
@@ -125,6 +128,8 @@ export interface MembersView {
   everyone: boolean;
   sharing: ShareOut;
   member_context: MemberContextView;
+  /** Members may bring their own bots into its chats. */
+  member_bots: boolean;
   members: SharedMember[];
   you: Pick<SharedBlock, 'role' | 'can_manage' | 'can_share_out' | 'can_change_links' | 'listed' | 'team_admin'>;
   teams?: TeamRef[];

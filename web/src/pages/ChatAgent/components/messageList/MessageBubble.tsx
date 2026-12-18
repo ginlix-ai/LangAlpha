@@ -25,12 +25,12 @@ import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
 import type { AttachmentData, WidgetChipShape } from './attachments';
 import { MessageContentSegments } from './MessageContentSegments';
-import { OverflowCollapse } from './OverflowCollapse';
+import { OverflowCollapse, USER_MESSAGE_COLLAPSE_PX } from './OverflowCollapse';
 import { useMessageActions } from './MessageActionsContext';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useEditDraft, useEditDraftStore } from '../../hooks/utils/editDrafts';
 import { isSteeringUserMessage, sendNowTarget } from './messagePredicates';
-import { SenderPicture, UserBubble } from './UserBubble';
+import { UserBubble } from './UserBubble';
 import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
@@ -62,9 +62,6 @@ import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, To
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 // --- MessageBubble ---
-
-/** Collapsed bound for long user messages (~10 lines of chat text). */
-const USER_MESSAGE_COLLAPSE_PX = 240;
 
 /** How long Copy shows its check before it turns back. */
 const COPIED_MS = 1500;
@@ -188,8 +185,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const shared = useSharedBubble(message as UserMessage, turnIndex);
   // Another member's message in a shared workspace's thread, drawn at the
   // start under their name, as a group chat draws everyone but the reader.
-  const theirSender = isUser && shared.sender && !shared.sender.mine ? shared.sender : undefined;
-  const theirs = !!theirSender;
+  const theirs = isUser && !!shared.sender && !shared.sender.mine;
   // Only the reader's own words keep the end; the agent's and another
   // member's keep the start.
   const atEnd = isUser && !theirs;
@@ -700,11 +696,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     <div
       data-message-id={message.id as string}
       data-message-role={isUser ? 'user' : 'assistant'}
-      className={cn('group flex items-start', atEnd ? 'justify-end' : 'justify-start', theirs && 'gap-2')}
+      className={cn('group flex items-start', atEnd ? 'justify-end' : 'justify-start')}
       data-sender={theirs ? 'theirs' : undefined}
     >
-
-      {theirSender && <SenderPicture sender={theirSender} continues={continuesSender} />}
 
       {/* Message content column -- bubble + standalone attachment cards */}
       <div ref={columnRef} {...touchHandlers} className={isUser ? cn('flex flex-col gap-2', isEditing ? 'max-md:w-full md:max-w-[80%]' : 'max-w-[80%]', atEnd ? 'items-end' : 'min-w-0 items-start') : 'w-full min-w-0'}>

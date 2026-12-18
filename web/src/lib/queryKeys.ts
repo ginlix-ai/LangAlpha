@@ -258,6 +258,19 @@ export const queryKeys = {
     // The first `limit` rows, a finite list. The size is in the key because the
     // entry holds exactly that many rows, so a new size must miss the cache.
     page:        (wsId: string, limit: number) => [...queryKeys.threads.byWorkspace(wsId), limit, 0],
+    // A shared workspace's group chats, which no other list holds. Under the
+    // byWorkspace prefix, so renames, archives, deletes and the feed's
+    // invalidations reach them as they reach the workspace's other lists;
+    // `insertOptimisticThread` keeps each kind of row to its own lists.
+    groupChatsIn: (wsId: string) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats' }],
+    groupChats:  (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats', archived }],
+    // The workspace page's paged group chats, a second entry beside the
+    // sidebar's finite first page (`groupChats`), as `gallery` sits beside
+    // `page`: the sidebar is in the first-load bundle and an infinite query
+    // there would bring TanStack's infinite observer with it. Same prefix and
+    // `view`, so `groupChatsIn` and the row patchers reach both; `paged` keeps
+    // them apart, since one key cannot hold both shapes.
+    groupChatPages: (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats', archived, paged: true }],
     detail:      (threadId: string) => [...queryKeys.threads.all, 'detail', threadId],
     // The threads a bot handed work to, newest `limit` first. Under the
     // threads prefix, so the rows seed the lifecycle store and take the
@@ -527,6 +540,44 @@ export const queryKeys = {
     members: (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'members', wsId],
     team:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'team', wsId],
     roster:  (wsId: string, teamId: string) => [...queryKeys.sharedWorkspaces.team(wsId), teamId],
+    // The bots in it (`/shared-workspaces/{id}/bots`), and under it those
+    // that can be called in one of its chats (`?thread_id=`), so reading the
+    // workspace's again reads its chats' too.
+    bots:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'bots', wsId],
+    botsIn:  (wsId: string, threadId: string) => [...queryKeys.sharedWorkspaces.bots(wsId), 'thread', threadId],
+  },
+  // A group chat's messages (`/threads/{id}/posts`), written live by the feed's
+  // `thread_post`. Not under `threads`: a thread patch's prefix invalidations
+  // would read every message again.
+  threadPosts: {
+    all:    ['threadPosts'],
+    thread: (threadId: string) => [...queryKeys.threadPosts.all, threadId],
+    /** A message's comments: under its chat's key, so a chat read again reads them too. */
+    comments: (threadId: string, postId: string) => [...queryKeys.threadPosts.thread(threadId), 'comments', postId],
+    /** The chat's calls whose bots are still at work. */
+    calls: (threadId: string) => [...queryKeys.threadPosts.thread(threadId), 'calls'],
+    /** Every file's spot chains in a chat, for a post that lands on whichever file it names. */
+    allSpots: (threadId: string) => [...queryKeys.threadPosts.thread(threadId), 'spots'],
+    /** The spot chains on one file of a post: posts too, so a chat read again reads them. */
+    spots: (threadId: string, postId: string, fileId: string) => [...queryKeys.threadPosts.allSpots(threadId), postId, fileId],
+  },
+  // A post's file: its short-lived link, and its bytes where the link has no
+  // URL. Apart from `threadPosts`, which the feed reads again on a reconnect.
+  threadPostFiles: {
+    all:     ['threadPostFiles'],
+    link:    (threadId: string, postId: string, fileId: string, download: boolean) =>
+      [...queryKeys.threadPostFiles.all, 'link', threadId, postId, fileId, download ? 'download' : 'open'],
+    content: (threadId: string, postId: string, fileId: string) =>
+      [...queryKeys.threadPostFiles.all, 'content', threadId, postId, fileId],
+    /** The file as its viewer in the panel reads it, by how its name reads it. */
+    body:    (threadId: string, postId: string, fileId: string, mode: string) =>
+      [...queryKeys.threadPostFiles.all, 'body', threadId, postId, fileId, mode],
+    /** An HTML file's text with the page bridge in it. */
+    page:    (threadId: string, postId: string, fileId: string, inject: 'comments' | 'view') =>
+      [...queryKeys.threadPostFiles.all, 'page', threadId, postId, fileId, inject],
+    /** Where the workspace has a post's file, once saved there: by file id, whichever post's copy is read. */
+    places:  () => [...queryKeys.threadPostFiles.all, 'place'],
+    place:   (fileId: string) => [...queryKeys.threadPostFiles.places(), fileId],
   },
   orders: {
     all:    ['orders'],

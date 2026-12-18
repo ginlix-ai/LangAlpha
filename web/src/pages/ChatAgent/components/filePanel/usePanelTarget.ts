@@ -112,6 +112,20 @@ export function usePanelTarget({
         tabs.openMessage(target.messageId);
         onTargetHandled?.(target.seq);
         return;
+      case 'post': {
+        const { kind: _kind, seq, ...spec } = target;
+        cancelPending();
+        tabs.openPost(spec);
+        onTargetHandled?.(seq);
+        return;
+      }
+      case 'postFile': {
+        const { kind: _kind, seq, ...spec } = target;
+        cancelPending();
+        tabs.openPostFile(spec);
+        onTargetHandled?.(seq);
+        return;
+      }
       case 'status':
         cancelPending();
         tabs.openStatus();

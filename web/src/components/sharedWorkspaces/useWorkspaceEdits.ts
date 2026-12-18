@@ -26,6 +26,7 @@ function changed(view: MembersView, edits: WorkspaceEdits) {
     || edits.everyone !== view.everyone
     || teamsChanged || edits.sharing !== undefined
     || edits.member_context !== undefined
+    || edits.member_bots !== undefined
     || edits.add.length > 0 || Object.keys(edits.roles).length > 0 || Object.keys(edits.drive).length > 0;
 }
 

@@ -13,6 +13,7 @@ import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
 import type { AgentMessageSenderKind, DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
+import type { ThreadPostFile } from './bots';
 import type { PackApprovalFields, PackCommandReportProvenance } from '@/packs/wire';
 
 // --- Content Segments (discriminated union) ---
@@ -409,6 +410,24 @@ export interface MessageDraft {
 /** A call drawn from its arguments as they stream, by its tool. */
 export type CallDraft = ({ tool: 'ShowWidget' } & WidgetDraft) | MessageDraft;
 
+/** An earlier message of a bot's conversation that one the bot posted
+ *  quotes, as its `conversation_message` artifact names it. */
+export interface ConversationQuote {
+  /** The message's number in the conversation; never shown to people. A
+   *  bot's message is found by it, as its own artifact's `number`. */
+  number: number;
+  author: 'user' | 'bot';
+  /** Its words, cut to 1000 characters; may hold markdown. */
+  text: string;
+  /** The turn the message is in, which a jump pages in when it is not
+   *  loaded; for a person's message with no `request_key`, the turn it
+   *  opened. */
+  turn_index: number | null;
+  /** A person's message sent while a turn ran: its request key, as replay
+   *  sends it. Null otherwise. */
+  request_key: string | null;
+}
+
 // --- HITL Interrupt State Records ---
 
 /** Where one approval card sits among the action requests its interrupt raised.
@@ -614,6 +633,15 @@ export type MessageProvenance =
   | {
       kind: 'agent_message'; threadId: string; workspaceId: string | null; workspaceName: string | null;
       senderKind: AgentMessageSenderKind; senderName: string | null; messageId: string; text: string | null;
+    }
+  /** A member's call to this bot in a shared workspace's thread, drawn
+   *  with what they wrote under where it came from. */
+  | {
+      kind: 'mention'; threadId: string; threadHandle: string | null; threadTitle: string | null;
+      workspaceId: string | null; workspaceName: string | null; postId: string | null;
+      senderName: string | null; text: string | null;
+      /** The post's files; absent or empty for none. */
+      files?: ThreadPostFile[];
     }
   /** An automation saved from this thread that the server switched off. */
   | { kind: 'automation_stopped'; automationId: string; name: string };
