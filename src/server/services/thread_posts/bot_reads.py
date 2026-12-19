@@ -85,7 +85,7 @@ async def _called(bot: GroupBot, limit: int | None) -> list[dict[str, Any]]:
     return await posts_db.called_threads(bot.bot_id, counted, limit=limit)
 
 
-async def _named(rows: list[dict[str, Any]]) -> list[Chat]:
+async def named_chats(rows: list[dict[str, Any]]) -> list[Chat]:
     """Those rows as chats, each under its handle."""
     from src.server.services import thread_handles
 
@@ -107,7 +107,7 @@ async def _named(rows: list[dict[str, Any]]) -> list[Chat]:
 async def _called_chats(bot: GroupBot) -> tuple[list[Chat], bool]:
     """The first :data:`CHATS` of those chats, and whether there are more."""
     rows = await _called(bot, CHATS + 1)
-    return await _named(rows[:CHATS]), len(rows) > CHATS
+    return await named_chats(rows[:CHATS]), len(rows) > CHATS
 
 
 async def _chat(found: Reached) -> Chat:
@@ -342,7 +342,7 @@ async def read_messages(
     for row in rows:
         by_chat.setdefault(row["thread_id"], []).append(row)
     if called is not None:
-        chats = await _named(called if single else [r for r in called if r["thread_id"] in by_chat])
+        chats = await named_chats(called if single else [r for r in called if r["thread_id"] in by_chat])
 
     count = _plural(len(hits), "match" if narrowed and nearby else "message")
     head = [chats[0].line] if single else []
