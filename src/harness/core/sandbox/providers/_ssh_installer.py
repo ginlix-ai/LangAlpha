@@ -86,6 +86,7 @@ class RuntimeInstaller:
             prepare_for is not None
             and plan and plan.partial
             and bootstrap.RECIPE_REVISION == 2
+            and self.timeout <= _ssh_prepare.MAX_TIMEOUT
             and "browsing" not in choice.options
             and answered_by_helper(self.link.conn)
         ):

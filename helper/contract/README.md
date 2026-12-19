@@ -153,8 +153,10 @@ installer without opening a subsystem channel. The backend encoder in
 - `operation` is the durable upgrade ID. `active` names the expected runtime.
   `source`, `target` and `layer` are the prior and requested recipe stamps
   and the package layer stamp.
-- `timeout` is the backend bootstrap limit in seconds. The helper caps
-  it at 30 minutes, including time waiting for the bootstrap lock.
+- `timeout` is the backend bootstrap limit in seconds, including time
+  waiting for the bootstrap lock. The helper caps detached work at 1,800
+  seconds. For longer timeouts the backend uses the staged installer
+  over SSH so it can allow the full configured time.
 - `pin` is the inode and nanosecond modification time of `runtime.full`
   at the backend probe, separated by a colon, or `-` if it was absent.
 - `tools` pins the archive containing uv, uvx and ripgrep by SHA-256.

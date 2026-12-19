@@ -82,6 +82,26 @@ async def test_only_selected_wheels_cross_the_authenticated_channel(plans):
     installer.runtime._framed.assert_not_called()
 
 
+@pytest.mark.parametrize("timeout", [1800, 1801])
+@pytest.mark.asyncio
+async def test_only_delegate_if_helper_can_honor_the_timeout(plans, timeout):
+    installer, release, choice, plan = plans
+    installer.timeout = timeout
+    rpc = installer.link.helper_prepare
+    rpc.return_value = ScriptResult(
+        0, f"{OP} {plan.fingerprint} prep-12345678\n".encode(), b""
+    )
+    await installer.install(release, choice, prepare_for=OP)
+    framed = installer.runtime._framed
+    if timeout == 1800:
+        rpc.assert_awaited_once()
+        framed.assert_not_called()
+    else:
+        rpc.assert_not_called()
+        framed.assert_awaited_once()
+        assert framed.await_args.kwargs["timeout"] == timeout
+
+
 @pytest.mark.asyncio
 async def test_large_receipt_uses_bootstrap_before_opening_the_subsystem(plans):
     installer, release, choice, _ = plans

@@ -10,6 +10,8 @@ from ._ssh_packages import runtime_imports
 from ._ssh_transport import TRANSPORT_ERRORS, Link
 from .ssh_errors import SSHConnectError
 
+MAX_TIMEOUT = 1800  # Detached process limit in langalpha-prepare-v1.
+
 
 def request(
     computer: str,
@@ -21,7 +23,7 @@ def request(
     receipt: dict,
     *,
     pin: str,
-    timeout: int = 1800,
+    timeout: int = MAX_TIMEOUT,
 ) -> bytes:
     if not re.fullmatch("[a-f0-9]{32}", computer) or not re.fullmatch(
         "[a-f0-9]{32}", operation
