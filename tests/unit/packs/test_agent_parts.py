@@ -374,6 +374,8 @@ AGENTS_OWN_SKILLS = [
     "browser",
     "html-report",
     "ui-design",
+    "data-catalog",
+    "alt-data",
 ]
 
 
@@ -421,6 +423,8 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "browser",
         "html-report",
         "ui-design",
+        "data-catalog",
+        "alt-data",
     ]
     assert subagent_withheld_skills() == {
         "chart-annotation",
