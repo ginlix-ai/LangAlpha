@@ -116,6 +116,13 @@ describe('MarketChartSurface', () => {
     expect(chart.props!.symbol).toBe('AAPL');
   });
 
+  it('tells the chart whether its host is on screen, on by default', () => {
+    const { rerender } = render(<MarketChartSurface symbol="AAPL" />);
+    expect(chart.props!.active).toBe(true);
+    rerender(<MarketChartSurface symbol="AAPL" active={false} />);
+    expect(chart.props!.active).toBe(false);
+  });
+
   it('defaults the chart interval to 1day when no timeframe is given', () => {
     render(<MarketChartSurface symbol="AAPL" />);
     expect(chart.props!.interval).toBe('1day');

@@ -529,5 +529,25 @@
     "q7": "How is {{symbol}} performing relative to its 52-week range?",
     "q8": "What's the MACD crossover status for {{symbol}}?"
   },
-  "otherSuggestions": "Show different suggestions"
+  "otherSuggestions": "Show different suggestions",
+  "replay": {
+    "start": "Replay bars from a point in time",
+    "exit": "Exit replay",
+    "exitShort": "Exit",
+    "headerLoading": "Replay",
+    "headerStatus": "Replay · {{date}}",
+    "transport": "Replay controls",
+    "play": "Play (Space)",
+    "pause": "Pause (Space)",
+    "stepBack": "Back one bar (←)",
+    "stepForward": "Forward one bar (→)",
+    "speed": "Playback speed",
+    "timeline": "Replay position",
+    "timelineHint": "Drag or click to move the playhead; Home and End go to either end",
+    "follow": "Follow",
+    "followHint": "Keep the playhead in view while it plays",
+    "showFuture": "Show future",
+    "showFutureHint": "Draw the bars after the playhead, greyed out",
+    "loading": "Loading the replay…"
+  }
 }

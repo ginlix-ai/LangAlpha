@@ -1,0 +1,139 @@
+/* Bar replay: the transport under the chart, in place of its range bar. */
+
+.replay-transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  --rule-ink: var(--color-shell-divider, var(--color-border-default));
+  /* A finger's area takes the gaps around a control: 4px beside it, and the
+     6px between wrapped rows. */
+  --tap-target-w: calc(100% + 4px);
+  --tap-target-h: 40px;
+}
+
+/* The toolbar's Replay button, 4px from its neighbors. */
+.replay-btn { --tap-target-w: 32px; }
+
+.replay-controls,
+.replay-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.replay-right {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* On the phone the floating chat button (`.langalpha-fab`: 52px, 16px in
+   from the right edge, above the tab bar) sits over the transport's last
+   rows; keep the controls clear of it, with an 8px gap. The date moves up
+   beside the play controls, so the rest fits one row on a narrow phone. */
+.market-mobile-layout .replay-transport {
+  padding-inline-end: calc(16px + 52px + 8px);
+}
+.market-mobile-layout .replay-right { display: contents; }
+.market-mobile-layout .replay-right > * { order: 3; }
+.market-mobile-layout .replay-right > .replay-date { order: 1; min-width: 0; margin-left: auto; }
+.market-mobile-layout :is(.replay-timeline, .replay-status) { order: 2; flex-basis: 100%; }
+
+.replay-transport .chart-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Play stands apart by weight, not color: the accent is for annotation. */
+.replay-transport .replay-play {
+  min-width: 34px;
+  color: var(--color-text-primary);
+}
+
+.replay-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+}
+
+.replay-select {
+  height: 28px;
+  padding: 0 4px;
+  font-size: 0.75rem;
+  color: var(--color-text-primary);
+  background-color: var(--color-shell-fill, var(--color-bg-surface));
+  border: 1px solid var(--color-shell-edge, var(--color-border-elevated));
+  border-radius: 6px;
+}
+
+/* A select draws no `.tap-target` box of its own, so its finger's area is a
+   clear border over the same 6px, its edge drawn inside it. */
+@media (pointer: coarse) {
+  .replay-select {
+    height: 40px;
+    margin-block: -6px;
+    border-width: 6px 0;
+    border-color: transparent;
+    border-radius: 6px / 12px;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--color-shell-edge, var(--color-border-elevated));
+  }
+}
+
+.replay-timeline,
+.replay-status {
+  flex: 1 1 220px;
+  min-width: 160px;
+  height: 34px;
+}
+
+.replay-timeline {
+  display: block;
+  cursor: pointer;
+  touch-action: none;
+  border-radius: 4px;
+}
+
+/* A finger's 44px, in a clear border over the same 34px: a canvas draws no
+   `.tap-target` box either, and paints inside its border. */
+@media (pointer: coarse) {
+  .replay-timeline {
+    height: 44px;
+    margin-block: -5px;
+    border: solid transparent;
+    border-width: 5px 0;
+  }
+  /* On its own row the buttons above and below already hold the gaps. */
+  .market-mobile-layout .replay-timeline { margin-block: 0; }
+}
+
+.replay-status {
+  display: flex;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.replay-date {
+  min-width: 6.5rem;
+  text-align: right;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.replay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}

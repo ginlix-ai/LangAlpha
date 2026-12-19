@@ -14,6 +14,8 @@ import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import MarketChart from './components/MarketChart';
 import { ChartToolButton } from './components/ChartToolButton';
 import type { MarketChartHandle } from './components/MarketChart';
+import { ChartReplayViewContext, describeReplay, type ChartReplayView } from '@/packs/finance/replay/chartReplayView';
+import { createValueStore } from '@/lib/valueStore';
 import ChatInput from '../../components/ui/chat-input';
 import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
@@ -164,6 +166,9 @@ function MarketViewInner() {
   const readLayout = useCallback(() => layouts.keyId ? contextRef.current?.() ?? null : undefined, [layouts.keyId]);
   const layoutRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<MarketChartHandle>(null);
+  // What the chart shows in place of the live quote during a bar replay: the
+  // phone's header shows it too, and a capture describes the replayed chart.
+  const [replayView] = useState(() => createValueStore<ChartReplayView | null>(null));
   const { collectViews } = useChartComposer();
   // The chart's comments. On a desktop they go to the chat panel beside it,
   // through its sends; a phone has no chat beside, and each send starts its
@@ -566,6 +571,16 @@ function MarketViewInner() {
       parts.push(`Latest candle — O: ${c.open} H: ${c.high} L: ${c.low} C: ${c.close} Vol: ${c.volume?.toLocaleString('en-US')}`);
     }
 
+    // A bar replay shows the chart as it stood at a past bar: every figure
+    // here is as of that bar, never today's.
+    const replayed = describeReplay(replayView.get(), quote);
+    if (replayed) {
+      parts.push(...replayed);
+      setChartImage(dataUrl);
+      setChartImageDesc(parts.join('\n'));
+      return;
+    }
+
     const overview = overviewData;
     if (overview?.quote) {
       if (overview.quote.yearHigh != null) parts.push(`52-week high: ${overview.quote.yearHigh}`);
@@ -584,7 +599,7 @@ function MarketViewInner() {
 
     setChartImage(dataUrl);
     setChartImageDesc(parts.join('\n'));
-  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
+  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote, replayView]);
 
   const handleCaptureChartForContext = useCallback(async () => {
     const request = ++captureRequest.current;
@@ -767,6 +782,7 @@ function MarketViewInner() {
       measureToolbarLead={isMobile ? undefined : legend.measureToolbarLead}
       toolbarTrail={trail}
       toolbarSubrow={stats}
+      replayView={replayView}
     />
   );
 
@@ -779,18 +795,20 @@ function MarketViewInner() {
       <h1 className="sr-only">{t('marketView:pageHeading', { symbol: selectedStock })}</h1>
       {isMobile ? (
         <div className="market-mobile-layout">
-          <StockHeader
-            symbol={selectedStock}
-            quote={quote}
-            onToggleOverview={toggleOverview}
-            onSwitchSymbol={handleStockSearch}
-            onOpenWatchlist={() => setMobileTab('watchlist')}
-            wsStatus={wsStatus}
-            wsHasData={wsHasData}
-            wsDataLevel={wsDataLevel}
-            barFeeds={layouts.barFeeds}
-            chartFreshness={layouts.keyId ? null : chartFreshness}
-          />
+          <ChartReplayViewContext.Provider value={replayView}>
+            <StockHeader
+              symbol={selectedStock}
+              quote={quote}
+              onToggleOverview={toggleOverview}
+              onSwitchSymbol={handleStockSearch}
+              onOpenWatchlist={() => setMobileTab('watchlist')}
+              wsStatus={wsStatus}
+              wsHasData={wsHasData}
+              wsDataLevel={wsDataLevel}
+              barFeeds={layouts.barFeeds}
+              chartFreshness={layouts.keyId ? null : chartFreshness}
+            />
+          </ChartReplayViewContext.Provider>
 
           {/* Chart fills remaining space */}
           <div className="market-chart-area" style={{ flex: 1, minHeight: 0 }}>

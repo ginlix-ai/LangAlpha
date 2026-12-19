@@ -3,6 +3,7 @@ import { ExternalLink, TextSelect } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { chartParts } from '@/lib/bars/chartId';
 import { ChartToolButton } from '@/pages/MarketView/components/ChartToolButton';
+import { useChartReplayView } from '../replay/chartReplayView';
 import { QuoteListDrawer } from '@/pages/MarketView/components/quoteList/QuoteListDrawer';
 import type { PackTabProps } from '@/packs/slots/filePanel';
 import { chartTicker, type ChartSpec } from './chartTabKind';
@@ -83,9 +84,7 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
     <>
       <QuoteListDrawer symbol={symbol} onPick={onSwitchSymbol} />
       {onAddContext && (
-        <ChartToolButton onClick={addToContext} title={t('filePanel:addChartToContext')}>
-          <TextSelect size={14} />
-        </ChartToolButton>
+        <AddToContextButton onAdd={addToContext} />
       )}
       {onOpenPage && (
         <ChartToolButton onClick={openInMarketView} title={t('filePanel:openInMarketView')}>
@@ -107,8 +106,29 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
           headerActions={headerActions}
           comments={comments}
           layoutTab={{ spec, select: selectLayout, contextRef: layoutContext }}
+          active={active}
         />
       </div>
     </Suspense>
+  );
+}
+
+/**
+ * The chip hands the agent a pointer to the live chart, which a replay is not
+ * showing, so while the chart replays the button stays put and says why it
+ * does nothing. It reads the replay from the chart.
+ */
+function AddToContextButton({ onAdd }: { onAdd: () => void }): React.ReactElement {
+  const { t } = useTranslation();
+  const replaying = useChartReplayView() != null;
+  return (
+    <ChartToolButton
+      onClick={replaying ? undefined : onAdd}
+      aria-disabled={replaying || undefined}
+      className={replaying ? 'chart-tool-btn--unavailable' : undefined}
+      title={t(replaying ? 'filePanel:addChartToContextReplay' : 'filePanel:addChartToContext')}
+    >
+      <TextSelect size={14} />
+    </ChartToolButton>
   );
 }

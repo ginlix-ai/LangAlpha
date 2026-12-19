@@ -528,5 +528,25 @@
     "q7": "{{symbol}} 相对 52 周区间表现如何？",
     "q8": "{{symbol}} 的 MACD 交叉状态如何？"
   },
-  "otherSuggestions": "换一批建议"
+  "otherSuggestions": "换一批建议",
+  "replay": {
+    "start": "从某一时刻回放 K 线",
+    "exit": "退出回放",
+    "exitShort": "退出",
+    "headerLoading": "回放",
+    "headerStatus": "回放 · {{date}}",
+    "transport": "回放控制",
+    "play": "播放（空格）",
+    "pause": "暂停（空格）",
+    "stepBack": "后退一根（←）",
+    "stepForward": "前进一根（→）",
+    "speed": "播放速度",
+    "timeline": "回放位置",
+    "timelineHint": "拖动或点击以移动播放位置；Home / End 跳到两端",
+    "follow": "跟随",
+    "followHint": "播放时让播放位置保持在视野内",
+    "showFuture": "显示未来",
+    "showFutureHint": "以灰色显示播放位置之后的 K 线",
+    "loading": "正在加载回放…"
+  }
 }

@@ -55,6 +55,8 @@ interface MarketChartSurfaceProps {
   headerActions?: React.ReactNode;
   /** The owner's comments on the chart, for a host that keeps and sends them. */
   comments?: ChartCommentsHost | null;
+  /** The host shows the surface (`MarketChart`'s `active`); false while it is kept mounted out of sight. */
+  active?: boolean;
 }
 
 /** The chart sits as a card inset on the panel's own page ground, not a
@@ -70,6 +72,7 @@ function MarketChartSurfaceInner({
   onSwitchSymbol,
   headerActions,
   comments = null,
+  active = true,
   library,
   layoutTab,
 }: MarketChartSurfaceProps & { library?: Library }): React.ReactElement {
@@ -198,6 +201,7 @@ function MarketChartSurfaceInner({
           measureToolbarLead={legend.measureToolbarLead}
           toolbarTrail={trail}
           toolbarSubrow={legend.toolbarSubrow}
+          active={active}
         />}
       </div>
     </div>
