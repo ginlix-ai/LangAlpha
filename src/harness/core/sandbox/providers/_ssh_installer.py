@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from src.config.ssh_release import Artifact, LinuxRelease, RuntimeBundle, RuntimeChoice
 from . import _ssh_bootstrap as bootstrap
+from . import _ssh_prepare
+from ._ssh_connect import answered_by_helper
 from ._ssh_preflight import SYSTEM_PYTHON, inventory_script
 from ._ssh_report import receipt_script, transfer_report
 from ._ssh_transport import FramedResult, Link
@@ -64,8 +66,9 @@ class RuntimeInstaller:
     report: ProgressReporter | None = None
 
     async def install(
-        self, release: LinuxRelease, choice: RuntimeChoice, *, prepare_only: bool = False
+        self, release: LinuxRelease, choice: RuntimeChoice, *, prepare_for: str | None = None
     ) -> FramedResult | None:
+        """A job ID prepares a candidate. Only a normal start activates it."""
         run = self.runtime._run
         if release.minimal:
             system = (
@@ -76,17 +79,37 @@ class RuntimeInstaller:
         else:
             assert release.runtime
             digest, plan = release.runtime, None
+        # Ordinary joins and browser setup stay with the bootstrap.
+        source = None
+        if (
+            # v1 implements only the revision 2 layout. A new layout needs a new subsystem.
+            prepare_for is not None
+            and plan and plan.partial
+            and bootstrap.RECIPE_REVISION == 2
+            and self.timeout <= _ssh_prepare.MAX_TIMEOUT
+            and "browsing" not in choice.options
+            and answered_by_helper(self.link.conn)
+        ):
+            source = release.plan(self.runtime._choice, system_python=plan.system_python).fingerprint
         check = bootstrap.stamp_check_script(
             self.runtime.id,
             plan.groups if plan else None,
             digest,
             check_shared=plan is not None,
+            show_source=bool(source),
         )
         # Loading the profile's imports can take seconds on a cold machine.
         # Keep the shared control channel available for file operations.
         result = await self.runtime._run_transfer(self.link, check, timeout=30) if plan else await run(self.link, check)
         state = result.strip()
-        if prepare_only and state == "repair":
+        active = pin = ""
+        if source:
+            state, _, identity = state.partition(" ")
+            current, _, rest = identity.partition(" ")
+            active, _, pin = rest.partition(" ")
+            if current != source or not active or not pin:
+                source = None
+        if prepare_for is not None and state == "repair":
             raise SSHConnectError("runtime_unavailable", "Finish the pending repair first.")
         if state == "current":
             return None
@@ -101,7 +124,7 @@ class RuntimeInstaller:
                 plan=plan,
                 join_only=join,
                 receipt=receipt,
-                prepare_only=prepare_only,
+                prepare_only=prepare_for is not None,
             )
             return await self.runtime._framed(
                 self.link, script, timeout=self.timeout, computer=False
@@ -113,7 +136,17 @@ class RuntimeInstaller:
                 return result
         if plan:
             sources, rejected, downloaded = await self.stage(plan)
-            receipt = receipt_script(transfer_report(release, choice, plan, sources, rejected, downloaded))
+            report = transfer_report(release, choice, plan, sources, rejected, downloaded)
+            if source and prepare_for is not None:
+                payload = _ssh_prepare.request(
+                    self.runtime.id, prepare_for, source, active, release, plan, report,
+                    pin=pin, timeout=self.timeout,
+                )
+                if await _ssh_prepare.send(
+                    self.link, payload, self.timeout, prepare_for, plan.fingerprint
+                ):
+                    return None
+            receipt = receipt_script(report)
         else:
             await self.transfer(release.artifact(digest))
         return await bootstrap_once(False)

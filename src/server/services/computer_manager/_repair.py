@@ -97,9 +97,9 @@ class ComputerRepairMixin:
                 raise
             await start()
 
-    async def prepare_ssh_upgrade(self, row: dict, options: tuple) -> None:
+    async def prepare_ssh_upgrade(self, row: dict, options: tuple, *, operation: str) -> None:
         runtime = await self._linux_runtime(row)
-        await runtime.prepare_upgrade(options)
+        await runtime.prepare_upgrade(options, operation=operation)
 
     async def upgrade_ssh_runtime(self, decided: dict, *, start: RepairStart, options: tuple = ()) -> None:
         """Switch to the prepared runtime under the same lock as a repair."""

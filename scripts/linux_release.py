@@ -40,7 +40,7 @@ def recipe(arch: str) -> dict:
         "packages": list(b._PACKAGES),
         "minimal": list(b.MINIMAL_PACKAGES),
         "options": {
-            key: list(b._packages(b.MINIMAL_GROUPS | {key})) for key in b.LINUX_OPTIONS
+            key: list(b.package_requirements(b.MINIMAL_GROUPS | {key})) for key in b.LINUX_OPTIONS
         },
         "uv": [
             f"https://github.com/astral-sh/uv/releases/download/{b.UV_VERSION}/uv-{target}.tar.gz",

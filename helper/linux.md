@@ -272,6 +272,9 @@ available while computers have custom selections or pending upgrades.
    backend worker. Set SSH_RELEASE_DIR to that directory. Optionally serve the
    same archives and wheels under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
    backend copies for fallback. Stage files before switching manifests.
+   Check that both architectures have a nonempty `options` catalog covering
+   the extra wheels. A split release without it offers only Minimal and Full.
+   Installing a newer helper through APT leaves these manifests unchanged.
 3. Enable the existing SSH gateway and roll out the backend and web app. Only
    configured deployments offer the helper. The runtime manifest applies to
    all Linux SSH computers of that architecture, including existing ones on

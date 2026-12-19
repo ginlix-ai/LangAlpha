@@ -119,7 +119,7 @@ async def resume(cid: str) -> None:
                     return
                 if job["phase"] == "preparing":
                     await account.refuse_machine_use("ssh", str(row["user_id"]))
-                    await manager.prepare_ssh_upgrade(row, options)
+                    await manager.prepare_ssh_upgrade(row, options, operation=job["id"])
                     deadline = int(time.time()) + 300
                     if not await jobs.advance(cid, job, "waiting", deadline=deadline):
                         return

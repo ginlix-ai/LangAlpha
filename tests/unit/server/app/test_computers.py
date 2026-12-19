@@ -4307,7 +4307,7 @@ async def test_online_upgrade_resumes_when_idle_and_rechecks_the_latest_intent()
         assert row["config"]["runtime_upgrade"]["phase"] == "waiting"
         manager.upgrade_ssh_runtime.assert_not_awaited()
         await worker.resume(COMPUTER_ID)
-        manager.prepare_ssh_upgrade.assert_awaited_once()
+        manager.prepare_ssh_upgrade.assert_awaited_once_with(row, ("images",), operation="ticket")
         decided = manager.upgrade_ssh_runtime.await_args.args[0]
         assert decided["config"]["runtime_upgrade"]["phase"] == "switching"
         assert manager.upgrade_ssh_runtime.await_args.kwargs["options"] == ("images",)
@@ -4378,7 +4378,7 @@ async def test_resume_checks_policy_and_limits_retries(case):
     from src.server.services import runtime_upgrade as worker
 
     row = {"user_id": USER, "provider_config": {}, "status": "running"}
-    job = dict(source=worker.jobs.source(row), options=[], phase="preparing")
+    job = dict(id="a" * 32, source=worker.jobs.source(row), options=[], phase="preparing")
     row["config"] = {"runtime_upgrade": job}
     manager = AsyncMock()
     manager._machine_has_active_tasks.return_value = False

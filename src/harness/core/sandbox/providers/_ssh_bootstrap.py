@@ -324,7 +324,7 @@ def _distribution(requirement: str) -> str:
 LINUX_OPTIONS = {key: group.distributions for key, group in OPTIONS.items()}
 
 
-def _packages(groups: frozenset[str] | None) -> tuple[str, ...]:
+def package_requirements(groups: frozenset[str] | None) -> tuple[str, ...]:
     if groups and "minimal" in groups:
         wanted = set().union(*(LINUX_OPTIONS[g] for g in groups - MINIMAL_GROUPS))
         return MINIMAL_PACKAGES + tuple(p for p in _PACKAGES if _distribution(p) in wanted)
@@ -336,15 +336,18 @@ def _packages(groups: frozenset[str] | None) -> tuple[str, ...]:
     return tuple(p for p in _PACKAGES if _distribution(p) not in left_out)
 
 
+RECIPE_REVISION = 2
+
+
 def recipe_hash(groups: frozenset[str] | None = None, *, bundle: str = "") -> str:
     """Changes exactly when what the bootstrap installs changes."""
     recipe = {
         "uv": [UV_VERSION, _UV_SHA256],
         "python": PYTHON_VERSION,
-        "packages": _packages(groups),
+        "packages": package_requirements(groups),
         "ripgrep": [RIPGREP_VERSION, _RIPGREP_SHA256],
         "browsers": layer_hashes(groups)["browsers"],
-        "revision": 2,
+        "revision": RECIPE_REVISION,
     }
     if bundle:
         recipe["bundle"] = bundle
@@ -353,6 +356,10 @@ def recipe_hash(groups: frozenset[str] | None = None, *, bundle: str = "") -> st
 
 def _hash(*parts: object) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def package_layer(groups: frozenset[str] | None, bundle: str) -> str:
+    return _hash(_hash(package_requirements(groups)), bundle)
 
 
 def layer_hashes(groups: frozenset[str] | None = None) -> dict[str, str]:
@@ -364,7 +371,7 @@ def layer_hashes(groups: frozenset[str] | None = None) -> dict[str, str]:
         browsers = _hash(SANDBOX_PLAYWRIGHT_VERSION, _CHROMIUM_INSTALL)
     else:
         browsers = _hash(SANDBOX_PLAYWRIGHT_VERSION, _LAUNCHER, _MISSING_BROWSERS)
-    return {"packages": _hash(_packages(groups)), "browsers": browsers}
+    return {"packages": _hash(package_requirements(groups)), "browsers": browsers}
 
 
 def phase_seconds(output: str) -> dict[str, float]:
@@ -590,8 +597,8 @@ def bootstrap_script(
     if bundle:
         if not re.fullmatch("[0-9a-f]{64}", bundle):
             raise ValueError("Invalid runtime digest")
-        layers["packages"] = _hash(layers["packages"], bundle)
-    packages = " ".join(shlex.quote(p) for p in _packages(groups))
+        layers["packages"] = package_layer(groups, bundle)
+    packages = " ".join(shlex.quote(p) for p in package_requirements(groups))
     # The script names the shared stores under $L and the runtime's own
     # folders under $R, which it sets once it has chosen the runtime.
     p = RuntimePaths.of("$L", "$R")
@@ -774,7 +781,8 @@ for b in uv uvx rg; do
 done
 
 {unpack_bundle(bundle, plan)}
-if [ "$("{p.bin}/uv" --version 2>/dev/null | cut -d" " -f2)" != {UV_VERSION} ]; then
+if [ "$("{p.bin}/uv" --version 2>/dev/null | cut -d" " -f2)" != {UV_VERSION} ] ||
+   [ "$("{p.bin}/uvx" --version 2>/dev/null | cut -d" " -f2)" != {UV_VERSION} ]; then
   phase uv
   echo "Installing uv {UV_VERSION}"
   n="uv-$a"
@@ -856,7 +864,8 @@ echo "Runtime ready"
 
 
 def stamp_check_script(
-    computer: str, groups: frozenset[str] | None = None, bundle: str = "", *, check_shared: bool = False
+    computer: str, groups: frozenset[str] | None = None, bundle: str = "", *,
+    check_shared: bool = False, show_source: bool = False
 ) -> str:
     """Prints ``current`` when *computer*'s record names a runtime stamped with
     this recipe. Read without the lock: a runtime a computer names is never
@@ -864,6 +873,28 @@ def stamp_check_script(
     (a join's carry only adds packages)."""
     want = recipe_hash(groups, bundle=bundle)
     record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
+    # A join can miss under the lock. Keep the source for a subsequent prepare.
+    identity = ' "$s" "$h" "$pin"' if show_source else ""
+    # Only the helper depends on the active interpreter. Without its identity
+    # the installer uses the staged bootstrap, including after a missed join.
+    ready = ""
+    if show_source:
+        ready = f"""
+pin=
+case "$h" in
+  {_ID}|{_PREPARED_ID})
+    pin=$(timeout -k 1 5 "$HOME/{RUNTIMES}/$h/venv/bin/python" -ISB -c '
+import fcntl, hashlib, importlib.metadata, json, os, shutil, ssl, subprocess, sys, tarfile, tempfile, venv
+try:
+    pin = os.stat(sys.argv[1])
+except FileNotFoundError:
+    print("-")
+else:
+    print(pin.st_ino, pin.st_mtime_ns, sep=":")
+' {record}.full 2>/dev/null) || s= ;;
+  *) s= ;;
+esac
+"""
     shared = ""
     probe = 'healthy() { [ -x "$1/venv/bin/python" ]; }\n'
     if check_shared:
@@ -871,19 +902,19 @@ def stamp_check_script(
         shared = f"""
 if [ -n "$h" ] && grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null &&
   healthy "$HOME/{RUNTIMES}/$h"; then
-  echo join; exit 0
+  echo join{identity}; exit 0
 fi
 # A join rechecks health under the lock. Avoid importing Full twice
 # during the switch, and skip the active record we already checked.
 candidate=; {{ read -r candidate < {record}.full; }} 2>/dev/null || :
 case "$candidate" in {_ID}|{_PREPARED_ID})
   if [ ! -e "$HOME/{RUNTIMES}/$candidate/{CARRY_PENDING}" ] &&
-    grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$candidate/{STAMP_FILE}.layers" 2>/dev/null; then echo join; exit 0; fi ;;
+    grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$candidate/{STAMP_FILE}.layers" 2>/dev/null; then echo join{identity}; exit 0; fi ;;
 esac
 for x in "$HOME"/{RUNTIMES}/{_ID} "$HOME"/{RUNTIMES}/{_PREPARED_ID}; do
   if [ "${{x##*/}}" != "$h" ] && [ ! -e "$x/{CARRY_PENDING}" ] &&
     grep -qxF {want} "$x/{STAMP_FILE}" 2>/dev/null; then
-    echo join; exit 0
+    echo join{identity}; exit 0
   fi
 done
 """
@@ -894,6 +925,7 @@ done
         + f'case "$h" in {NO_RUNTIME}) h= ;; *) '
         + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac; '
         + f'if [ "$s" = {want} ] && healthy "$HOME/{RUNTIMES}/$h"; then echo current; exit 0; fi\n'
+        + ready
         + shared
-        + "echo stale\n"
+        + f"echo stale{identity}\n"
     )

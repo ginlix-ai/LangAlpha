@@ -138,7 +138,19 @@ Test old and new helpers against old and new gateways and backends. Add
 examples to the control contract before enabling each operation. Keep
 direct SSH available for machines without a helper.
 
-For a first write operation, add one package group to a running computer.
+### Package preparation in the 0.4.0 candidate
+
+The [first write operation](contract/README.md#linux-package-preparation)
+builds a separate Python environment for analysis, documents, images or
+markets on a running Linux helper. The backend sends the plan over the
+authenticated SSH session. A matching release and active environment are
+required. Full environments, selections with browser setup, ordinary SSH
+hosts and older helpers keep the bootstrap path. APT changes still require
+a person to run the reviewed command.
+
+The steps below describe the longer-term design for direct delivery.
+The current backend still stages artifacts and drives retries. Outbound
+job retrieval and helper progress reporting remain future work.
 
 1. The backend checks policy and records a job with a computer ID, target
    revision, operation ID and expected prior revision. Keep PostgreSQL as

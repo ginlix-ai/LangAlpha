@@ -322,23 +322,30 @@ impl server::Handler for Login {
         session: &mut Session,
     ) -> Result<()> {
         #[cfg(target_os = "linux")]
-        if name == "langalpha-inventory-v1" {
+        if name == "langalpha-inventory-v1"
+            || (name == "langalpha-prepare-v1" && crate::prepare::available())
+        {
             let Some(channel) = self.channels.remove(&id) else {
                 session.channel_failure(id)?;
                 return Ok(());
             };
             session.channel_success(id)?;
             let busy = self.machine.busy.hold();
+            let home = self.machine.account.home.clone();
+            let prepare = name == "langalpha-prepare-v1";
             tokio::spawn(async move {
-                let _busy = busy;
-                let (_, tx) = channel.split();
-                let status = match crate::inventory::report().await {
-                    Ok(report) => {
-                        let _ = tx.data(report.as_bytes()).await;
-                        0
-                    }
-                    Err(_) => 1,
+                let (rx, tx) = channel.split();
+                let result = if prepare {
+                    crate::prepare::run(rx, &home).await
+                } else {
+                    drop(rx);
+                    crate::inventory::report().await.map(|report| (0, report))
                 };
+                drop(busy);
+                let (status, reply) = result.unwrap_or_else(|_| (1, String::new()));
+                if !reply.is_empty() {
+                    let _ = tx.data(reply.as_bytes()).await;
+                }
                 let _ = tx.exit_status(status).await;
                 let _ = tx.eof().await;
                 let _ = tx.close().await;

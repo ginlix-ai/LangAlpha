@@ -367,7 +367,7 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
         return dict(download_bytes=transfer.download_bytes, reused=transfer.reused,
                     system_python=plan.system_python, estimated=found is not None)
 
-    async def prepare_upgrade(self, options: tuple = ()) -> None:
+    async def prepare_upgrade(self, options: tuple = (), *, operation: str) -> None:
         """Build under the machine lock without changing the active record."""
         async def prepare(link: Link) -> None:
             facts = link.facts
@@ -378,7 +378,8 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
                 raise SSHConnectError("runtime_unavailable", "Selection unavailable on this release.")
             installer = RuntimeInstaller(self, link, self._bootstrap_timeout)
             result = await installer.install(
-                release, RuntimeChoice("minimal" if options else "full", self._choice.reuse, options), prepare_only=True
+                release, RuntimeChoice("minimal" if options else "full", self._choice.reuse, options),
+                prepare_for=operation,
             )
             if result and (result.timed_out or result.exit_code != 0):
                 raise SSHConnectError("runtime_unavailable", "Could not prepare this environment. Try again.")

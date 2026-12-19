@@ -407,7 +407,8 @@ def test_failed_carry_disqualifies_prepared_runtime(tmp_path, pending_browser):
         (root / "venv/bin").mkdir(parents=True)
         (root / "venv/bin/python").symlink_to("/usr/bin/true")
     (target / "bin").mkdir()
-    (target / "bin/rg").symlink_to("/usr/bin/true")
+    for tool in ("uvx", "rg"):
+        (target / "bin" / tool).symlink_to("/usr/bin/true")
     uv = target / "bin/uv"
     uv.write_text('#!/bin/sh\ntest "$1" = --version\n')  # Fail during carry.
     uv.chmod(0o755)
@@ -493,7 +494,7 @@ def test_a_stamp_needs_a_working_environment_and_cannot_override_repair(tmp_path
     computer.mkdir(parents=True)
     root = tmp_path / bootstrap.RUNTIMES / "abcdefgh"
     (root / "bin").mkdir(parents=True)
-    for tool in ("uv", "rg"):
+    for tool in ("uv", "uvx", "rg"):
         (root / "bin" / tool).symlink_to("/usr/bin/true")
     python = root / "venv/bin/python"
     python.parent.mkdir(parents=True)
@@ -513,6 +514,9 @@ def test_a_stamp_needs_a_working_environment_and_cannot_override_repair(tmp_path
     assert state() == "stale"
     python.write_text("#!/bin/sh\nexit 0\n")
     assert state() == "current"
+    (root / "bin/uvx").unlink()
+    assert state() == "stale"
+    (root / "bin/uvx").symlink_to("/usr/bin/true")
     (computer / bootstrap.REPAIR_REQUEST).touch()
     assert state() == "repair"
 
@@ -634,7 +638,7 @@ def test_full_verification_includes_every_optional_group():
     from harness.core.sandbox.providers._ssh_packages import OPTIONS, runtime_probe
 
     full = runtime_probe(minimal=False)
-    assert all(group.imports in full for group in OPTIONS.values())
+    assert all(", ".join(group.imports) in full for group in OPTIONS.values())
     assert "cv2" not in runtime_probe(minimal=True)
     assert "cv2" not in runtime_probe(minimal=False, thorough=False)
 

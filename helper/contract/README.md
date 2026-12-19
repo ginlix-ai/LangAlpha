@@ -130,3 +130,73 @@ and version come from dpkg when available. The `apt` flag indicates
 apt-get and dpkg-query are present. It conveys no permission to install.
 The UI derives suggested commands from a fixed map. No response field is
 executed. Add a new subsystem version for incompatible changes.
+
+## Linux package preparation
+
+The backend opens the SSH subsystem `langalpha-prepare-v1` using the
+computer's authenticated login. This operation only builds a Python
+environment. The backend still stages release files and controls activation.
+The helper runs as the login user and invokes its embedded installer with
+the current managed Python. The installer uses local files only. Before
+sending a plan, the backend checks that Python can start and import the
+installer's standard library modules. If the check fails, the backend
+uses the existing bootstrap with staged release files.
+
+The request starts with the 32 lowercase hex characters of the computer's
+runtime ID and a newline. Up to 256 KiB of JSON follows, terminated by EOF.
+If the encoded plan exceeds that limit, the backend uses its staged
+installer without opening a subsystem channel. The backend encoder in
+`_ssh_prepare.py` supplies the following fields.
+
+- `revision` must be 2. A different recipe layout requires a new subsystem.
+  Until then the backend uses its own installer for other revisions.
+- `operation` is the durable upgrade ID. `active` names the expected runtime.
+  `source`, `target` and `layer` are the prior and requested recipe stamps
+  and the package layer stamp.
+- `timeout` is the backend bootstrap limit in seconds, including time
+  waiting for the bootstrap lock. The helper caps detached work at 1,800
+  seconds. For longer timeouts the backend uses the staged installer
+  over SSH so it can allow the full configured time.
+- `pin` is the inode and nanosecond modification time of `runtime.full`
+  at the backend probe, separated by a colon, or `-` if it was absent.
+- `tools` pins the archive containing uv, uvx and ripgrep by SHA-256.
+  The helper installs these files from the verified archive even when
+  the running environment has working copies.
+- `packs` maps each archive SHA-256 to wheel names and accepted SHA-256
+  values. A second digest allows the release's deterministic rebuild when
+  the user opted into reuse. `requirements` and `imports` come from the
+  selected groups. `receipt` records their transfer sources and sizes.
+
+Under the bootstrap lock, the helper checks the active ID, source stamp
+and absence of a repair before building and again before publication.
+If another job replaced the pin while a request was in transit or waiting
+for the lock, the helper can acknowledge the pinned environment after
+verifying that it matches the request. Otherwise it exits 75 so the
+current job can probe again. Neither case changes the newer pin.
+For an unchanged pin it verifies the selected bytes, installs in a new directory, checks
+dependencies and imports, then atomically replaces `runtime.full`. It
+leaves `runtime` alone. Computers sharing a login can reuse a verified
+`prep-*` directory with the same target stamp. An interrupted package
+carry disqualifies it. Each request keeps its own operation ID, even
+when it reuses a candidate. Exit zero returns the operation ID, target
+stamp and candidate name separated by spaces.
+
+The helper accepts the complete request within ten seconds before launching
+Python. Closing the channel before EOF discards the request. After EOF the
+installer runs independently of the channel and holds off helper updates
+until it exits. A worker shutdown ends the wait and leaves the upgrade
+pending. Other installs on the same login can wait for this build to finish
+or time out. Lock contention (75), an input timeout (124) and the process
+limit (124 or 137) are retryable within the worker's retry budget.
+The helper renames `.preparing` to `.bootstrap` after verification. Before
+allocating a new directory and after publishing a candidate, it tries to
+remove interrupted and unreferenced preparations under the bootstrap lock.
+As in the bootstrap, active records never expire, `runtime.full` holds a
+candidate for 24 hours and both protect pending package carry sources.
+A cleanup error leaves the upgrade free to proceed.
+
+Once the backend requests the subsystem, only an explicit refusal before
+sending the plan allows fallback to the existing installer. After
+a lost reply, the durable worker checks for a verified candidate under the
+normal join rules before asking for another build. Activation still requires
+the backend's policy, idle and ownership checks.
