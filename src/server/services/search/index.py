@@ -19,6 +19,7 @@ missed.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 
@@ -33,6 +34,44 @@ logger = logging.getLogger(__name__)
 # Per side, in characters (code points): enough for a long answer, and it
 # bounds what a search's match and snippet read per row.
 MAX_CHARS = 32_000
+_QUOTE_OPEN = '<quote source="'
+_QUOTE_CLOSE = "</quote>"
+# The person's reply to a quote, read as their words.
+_REPLY_OPEN = re.compile(r"\s*<reply>")
+_REPLY_CLOSE = "</reply>"
+
+
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """Where each quoted passage starts and ends, in one forward pass, so a
+    message of openers with no close costs no more than reading it."""
+    spans: list[tuple[int, int]] = []
+    at = 0
+    # Fences the person typed so far, not counting what they quoted: inside
+    # one, a quote is an example of one, as the parser reads it.
+    fences = typed = 0
+    last_reply = text.rfind(_REPLY_CLOSE)
+    while (opener := text.find(_QUOTE_OPEN, at)) >= 0:
+        # The source ends at its first quote mark, which must close the tag.
+        head = text.find('"', opener + len(_QUOTE_OPEN))
+        if head < 0:
+            break
+        if not text.startswith(">", head + 1):
+            # Not a tag, but one may open inside its source, as the pattern
+            # the parser reads quotes with would find.
+            at = opener + len(_QUOTE_OPEN)
+            continue
+        end = text.find(_QUOTE_CLOSE, head + 2)
+        if end < 0:
+            break
+        fences += text.count("```", typed, opener)
+        typed = opener
+        at = end + len(_QUOTE_CLOSE)
+        if fences % 2 == 0:
+            spans.append((head + 2, end))
+            typed = at
+        if (reply := _REPLY_OPEN.match(text, at)) and reply.end() <= last_reply:
+            at = text.find(_REPLY_CLOSE, reply.end()) + len(_REPLY_CLOSE)
+    return spans
 
 
 @dataclass(frozen=True)
@@ -47,9 +86,22 @@ class Indexed:
 def _clean(text: str | None) -> str:
     """The text as a TEXT column takes it: no NUL, and half a surrogate pair
     (which cannot be encoded) replaced, so one bad turn never fails the
-    statement that writes its thread's turns."""
+    statement that writes its thread's turns. A long message loses the ends
+    of what it quotes, each in proportion, before any of what the person typed,
+    and keeps each quote's close, so a passage is never read as their words."""
     text = strip_pg_nul_str(text) or ""
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if len(text) <= MAX_CHARS:
+        return text
+    spans = _quoted_spans(text)
+    quoted = sum(end - start for start, end in spans)
+    if quoted:
+        keep = max(0, quoted - (len(text) - MAX_CHARS))
+        parts, at = [], 0
+        for start, end in spans:
+            parts.append(text[at : start + (end - start) * keep // quoted])
+            at = end
+        text = "".join(parts) + text[at:]
     return text[:MAX_CHARS]
 
 

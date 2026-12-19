@@ -36,11 +36,34 @@ _BOT_COLUMNS = (
     "settings", "keeps_description", "created_at", "updated_at",
 )
 
-# Each bot, then its conversation's thread as the thread list reads its rows,
-# lifecycle columns and handle included, or NULLs for a bot with none. The two
-# share column names, so a row is split by position (``_bot_row``).
+#: What a row says of the bot's chat beside the bot, as the search index
+#: keeps it (``thread_search_turns``): its latest turn with words in it, what
+#: the person sent there (empty for a turn the server opened) and the head of
+#: the bot's reply, and when the turn was sent;
+#: then whether the words of its latest run, which has settled, are still to
+#: come. The index writes a row for every settled turn just after it settles,
+#: words or none; one whose answer could not be read is held for its first
+#: retry, and after that stands as a turn with no reply.
+_ACTIVITY_COLUMNS = ("last_user_text", "last_reply_text", "last_turn_at", "last_message_pending")
+#: The list's order: the latest of that turn, its latest run's start and the
+#: bot's making.
+_LAST_ACTIVE = "GREATEST(b.created_at, lt.turn_at, c.latest_run_started_at)"
+#: How much of each text the list reads: one past what ``plain_excerpt``
+#: reads (``EXCERPT_RAW_CHARS``), so it still knows a longer one was cut. A
+#: message of the person's that quotes is read whole, since what they typed
+#: follows the quote and ``typed_words`` needs its closing tag.
+_READ = 801
+
 _BOT_SELECT = f"""
-    SELECT {", ".join(f"b.{c}" for c in _BOT_COLUMNS)}, c.*
+    SELECT {", ".join(f"b.{c}" for c in _BOT_COLUMNS)},
+           lt.user_text, lt.answer_text, lt.turn_at,
+           (c.latest_run_id IS NOT NULL AND c.latest_run_status <> 'in_progress'
+            AND NOT EXISTS (
+                SELECT 1 FROM thread_search_turns w
+                WHERE w.conversation_response_id = c.latest_run_id
+                  AND (w.answer_read OR w.answer_text <> '' OR w.read_failures > 1)
+            )),
+           c.*
     FROM bots b
     LEFT JOIN LATERAL (
         SELECT t.*, fq.content AS first_query_content, tc.turn_count,
@@ -55,6 +78,15 @@ _BOT_SELECT = f"""
         {LATEST_ATTEMPT_LATERAL}
         {_sql.CURRENT_HANDLE_JOIN}
     ) c ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT CASE WHEN strpos(s.user_text, '<quote ') > 0 THEN s.user_text
+                    ELSE left(s.user_text, {_READ}) END AS user_text,
+               left(s.answer_text, {_READ}) AS answer_text, s.turn_at
+        FROM thread_search_turns s
+        WHERE s.conversation_thread_id = c.conversation_thread_id
+          AND (s.answer_text <> '' OR s.user_text <> '')
+        ORDER BY s.turn_index DESC LIMIT 1
+    ) lt ON TRUE
 """
 
 
@@ -153,15 +185,17 @@ def _bot(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
 
 
 def _bot_row(cur, row: Optional[tuple]) -> Optional[dict[str, Any]]:
-    """A ``_BOT_SELECT`` row as the bot, with ``thread_id`` and
-    ``conversation``, its conversation's thread row, both None when the bot
-    has no thread."""
+    """A ``_BOT_SELECT`` row as the bot, with its ``_ACTIVITY_COLUMNS``,
+    ``thread_id`` and ``conversation``, its conversation's thread row, both
+    None when the bot has no thread."""
     if row is None:
         return None
     names = [column.name for column in cur.description]
     split = len(_BOT_COLUMNS)
     bot = _bot(dict(zip(names[:split], row[:split])))
-    thread = dict(zip(names[split:], row[split:]))
+    activity = split + len(_ACTIVITY_COLUMNS)
+    bot.update(zip(_ACTIVITY_COLUMNS, row[split:activity]))
+    thread = dict(zip(names[activity:], row[activity:]))
     has_thread = thread["conversation_thread_id"] is not None
     bot["thread_id"] = str(thread["conversation_thread_id"]) if has_thread else None
     bot["conversation"] = thread if has_thread else None
@@ -179,11 +213,12 @@ def _refused(error: psycopg.errors.IntegrityError, handle: Optional[str]) -> Exc
 
 
 async def list_bots(user_id: str) -> list[dict[str, Any]]:
-    """The person's bots, oldest first, each with its conversation."""
+    """The person's bots, the latest active first, each with its conversation."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
-                f"{_BOT_SELECT} WHERE b.user_id = %s ORDER BY b.created_at, b.bot_id",
+                f"{_BOT_SELECT} WHERE b.user_id = %s"
+                f" ORDER BY {_LAST_ACTIVE} DESC, b.created_at DESC, b.bot_id",
                 (user_id,),
             )
             return [_bot_row(cur, r) for r in await cur.fetchall()]
