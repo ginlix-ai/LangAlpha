@@ -7,6 +7,7 @@ import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
 import { packNamespaceDirs, packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
 import { packRoots } from './scripts/vite-plugins/packRoots.ts'
 import { accountPortalOrigin } from './src/lib/framePolicy.ts'
+import { authJsStubs } from './scripts/vite-plugins/authJsStubs.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
 import { brand } from './scripts/vite-plugins/brand.ts'
 import { localePreload } from './scripts/locale-preload.ts'
@@ -65,6 +66,9 @@ export default defineConfig(({ command, mode }) => {
       // portal joins the frame policy; a path-shaped one is the app's own origin.
       framePolicy(env.VITE_API_BASE_URL, portalOrigin ? [portalOrigin] : []),
       authPreconnect(env.VITE_HOST_MODE, env.VITE_SUPABASE_URL),
+      // The auth client's admin, WebAuthn and Ethereum modules, and ssr's
+      // cookie parser, which nothing the app calls reaches.
+      authJsStubs(import.meta.dirname),
       // Read with the SENTRY_ prefix, which never reaches the client the way
       // VITE_ does: the token stays in the build.
       ...sentrySourcemaps(loadEnv(mode, process.cwd(), ['SENTRY_', 'VITE_SENTRY_']), command),

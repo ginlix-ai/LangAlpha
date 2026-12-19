@@ -10,8 +10,8 @@
  * reached `document.cookie`, byte for byte, attributes included.
  */
 import { createBrowserClient, type CookieOptions } from '@supabase/ssr';
-import type { GoTrueClient } from '@supabase/supabase-js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AuthClientInBuild } from '../supabase';
 
 const SUPABASE_URL = 'https://project.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_test';
@@ -26,7 +26,7 @@ type Build = 'previous' | 'current';
  * library's page-wide cache would otherwise hand every case the first client,
  * and it changes nothing about storage.
  */
-async function previousBuildAuth(): Promise<GoTrueClient> {
+async function previousBuildAuth(): Promise<AuthClientInBuild> {
   const { authFetch } = await import('../authFetch');
   const parseCookies = () => {
     if (!document.cookie) return [];
@@ -60,7 +60,7 @@ async function previousBuildAuth(): Promise<GoTrueClient> {
   }).auth;
 }
 
-async function currentBuildAuth(): Promise<GoTrueClient> {
+async function currentBuildAuth(): Promise<AuthClientInBuild> {
   const { supabase } = await import('../supabase');
   return supabase!.auth;
 }
@@ -152,7 +152,7 @@ afterAll(() => {
   delete (document as { cookie?: string }).cookie;
 });
 
-const clients: GoTrueClient[] = [];
+const clients: AuthClientInBuild[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -185,7 +185,7 @@ afterEach(async () => {
 });
 
 /** A client of `build`, fully initialised, on an otherwise fresh module graph. */
-async function client(build: Build): Promise<GoTrueClient> {
+async function client(build: Build): Promise<AuthClientInBuild> {
   vi.resetModules();
   const auth = build === 'previous' ? await previousBuildAuth() : await currentBuildAuth();
   clients.push(auth);
@@ -197,7 +197,7 @@ async function client(build: Build): Promise<GoTrueClient> {
  * Run `drive` against one build from an empty jar and return the cookie writes
  * it caused, plus the requests it made.
  */
-async function capture(build: Build, drive: (auth: GoTrueClient) => Promise<unknown>) {
+async function capture(build: Build, drive: (auth: AuthClientInBuild) => Promise<unknown>) {
   clearJar();
   const auth = await client(build);
   writes = [];
@@ -206,7 +206,7 @@ async function capture(build: Build, drive: (auth: GoTrueClient) => Promise<unkn
   return { writes: [...writes], seen: [...seen] };
 }
 
-const signIn = (auth: GoTrueClient) =>
+const signIn = (auth: AuthClientInBuild) =>
   auth.signInWithPassword({ email: 'someone@example.com', password: 'hunter22' });
 
 describe('the session cookie, previous build vs this one', () => {
@@ -239,7 +239,7 @@ describe('the session cookie, previous build vs this one', () => {
   });
 
   it('a refresh that shrinks the session clears the stale chunks the same way', async () => {
-    const refreshAfterLargeSignIn = async (auth: GoTrueClient) => {
+    const refreshAfterLargeSignIn = async (auth: AuthClientInBuild) => {
       metadataSize = 4000;
       await signIn(auth);
       metadataSize = 0;
@@ -255,7 +255,7 @@ describe('the session cookie, previous build vs this one', () => {
   });
 
   it('sign-out removes the same cookies', async () => {
-    const signOutAfterSignIn = async (auth: GoTrueClient) => {
+    const signOutAfterSignIn = async (auth: AuthClientInBuild) => {
       metadataSize = 4000;
       await signIn(auth);
       writes = [];
@@ -301,7 +301,7 @@ describe('a cookie another page on the domain wrote', () => {
 });
 
 describe('the PKCE verifier, previous build vs this one', () => {
-  const startOAuth = (auth: GoTrueClient) =>
+  const startOAuth = (auth: AuthClientInBuild) =>
     auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: 'http://localhost:3000/callback', skipBrowserRedirect: true },

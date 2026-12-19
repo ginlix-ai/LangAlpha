@@ -71,11 +71,20 @@ const cookieOptions: CookieOptionsWithName = {
 };
 
 /**
+ * The auth client as the build ships it. The admin API, passkeys, WebAuthn
+ * factors and Sign in with Ethereum are stubs there
+ * (scripts/vite-plugins/authJsStubs.ts) that throw when reached, so they are
+ * typed away too. So is MFA as a whole: its general challenge and verify
+ * reach the WebAuthn stubs for a WebAuthn factor, and the app uses none.
+ */
+export type AuthClientInBuild = Omit<GoTrueClient, 'admin' | 'mfa' | 'signInWithWeb3' | 'signInWithPasskey' | 'registerPasskey'>;
+
+/**
  * Everything the app reaches through Supabase. Only auth, so nothing can
  * reach for `.from()` or `.channel()` and pull the rest of the SDK back in.
  */
 export interface SupabaseAuth {
-  readonly auth: GoTrueClient;
+  readonly auth: AuthClientInBuild;
 }
 
 /**
