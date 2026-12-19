@@ -122,7 +122,7 @@ _POST_SELECT = f"""
 #: Why a write was refused under its locks; ``seat`` for a bot is also its
 #: owner no longer reaching the chat, ``thread`` for a member theirs.
 Refusal = Literal[
-    "thread", "seat", "not_called", "not_your_bot", "member_bots_off", "parent_not_found",
+    "thread", "seat", "not_your_bot", "member_bots_off", "parent_not_found",
     "comment_on_comment", "quote_not_found", "quote_elsewhere", "attachment_unavailable",
     "empty", "spot_file_not_found", "anchor_too_large", "held_bytes",
 ]
@@ -476,37 +476,86 @@ async def unseen_comments(
         return [dict(r) for r in await cur.fetchall()]
 
 
+#: The group chats a bot's seats cover, as ``t`` (and ``w``, its workspace):
+#: every thread of a workspace it sits on whole (``%(workspaces)s``), and
+#: each thread it sits in (``%(threads)s``).
+_SEATED_CHATS = f"""
+    FROM conversation_threads t
+    JOIN workspaces w ON w.workspace_id = t.workspace_id AND w.status <> 'deleted'
+   WHERE (t.workspace_id = ANY(%(workspaces)s::uuid[])
+          OR t.conversation_thread_id = ANY(%(threads)s::uuid[]))
+     AND {group_chat("t")}
+"""
+#: Whether a member's post in ``t`` called the bot (``%(bot)s``).
+_CALLED_THERE = """EXISTS (SELECT 1 FROM thread_posts p
+                    WHERE p.thread_id = t.conversation_thread_id AND p.to_bot_id = %(bot)s)"""
+
+
+def _seat_params(bot_id: str, seats: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What ``_SEATED_CHATS`` and ``_CALLED_THERE`` read; None for no seat."""
+    workspace_ids = [s["workspace_id"] for s in seats if s["thread_id"] is None]
+    thread_ids = [s["thread_id"] for s in seats if s["thread_id"] is not None]
+    if not (workspace_ids or thread_ids):
+        return None
+    return {"workspaces": workspace_ids, "threads": thread_ids, "bot": bot_id}
+
+
 async def called_threads(
     bot_id: str, seats: list[dict[str, Any]], *, limit: int | None
 ) -> list[dict[str, Any]]:
     """The group chats ``seats`` (the bot's seats that count, so its owner
     reaches them) cover where a member's post called the bot, most recently
     active first (``thread_id``, ``title``, ``updated_at``,
-    ``workspace_name``): every thread of a workspace it sits on whole, and
-    each thread it sits in. ``limit`` None reads them all."""
-    workspace_ids = [s["workspace_id"] for s in seats if s["thread_id"] is None]
-    thread_ids = [s["thread_id"] for s in seats if s["thread_id"] is not None]
-    if not (workspace_ids or thread_ids):
+    ``workspace_name``). ``limit`` None reads them all."""
+    params = _seat_params(bot_id, seats)
+    if params is None:
         return []
     async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""
             SELECT t.conversation_thread_id::text AS thread_id, t.title, t.updated_at,
                    w.name AS workspace_name
-              FROM conversation_threads t
-              JOIN workspaces w ON w.workspace_id = t.workspace_id AND w.status <> 'deleted'
-             WHERE (t.workspace_id = ANY(%(workspaces)s::uuid[])
-                    OR t.conversation_thread_id = ANY(%(threads)s::uuid[]))
-               AND {group_chat("t")}
-               AND EXISTS (SELECT 1 FROM thread_posts p
-                            WHERE p.thread_id = t.conversation_thread_id
-                              AND p.to_bot_id = %(bot)s)
+            {_SEATED_CHATS}
+               AND {_CALLED_THERE}
              ORDER BY t.updated_at DESC, t.conversation_thread_id LIMIT %(limit)s
             """,
-            {
-                "workspaces": workspace_ids, "threads": thread_ids, "bot": bot_id,
-                "limit": limit,
-            },
+            {**params, "limit": limit},
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def seat_chats(
+    bot_id: str, seats: list[dict[str, Any]], *, per_workspace: int
+) -> list[dict[str, Any]]:
+    """The group chats ``seats`` cover, as :func:`called_threads` reads them,
+    by workspace: the first ``per_workspace`` of each, most recently active
+    first. Each row has ``thread_id``, ``title``, ``updated_at``,
+    ``workspace_id`` and ``called``, whether a member's post called the bot
+    there, so it may read the chat as well as post in it."""
+    params = _seat_params(bot_id, seats)
+    if params is None:
+        return []
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            WITH chats AS (
+                SELECT t.conversation_thread_id, t.title, t.updated_at, t.workspace_id,
+                       {_CALLED_THERE} AS called
+                {_SEATED_CHATS}
+            ), ranked AS (
+                SELECT c.*,
+                       row_number() OVER (
+                           PARTITION BY c.workspace_id
+                           ORDER BY c.updated_at DESC, c.conversation_thread_id) AS rank
+                  FROM chats c
+            )
+            SELECT conversation_thread_id::text AS thread_id, title, updated_at,
+                   workspace_id::text AS workspace_id, called
+              FROM ranked
+             WHERE rank <= %(per)s
+             ORDER BY workspace_id, updated_at DESC, conversation_thread_id
+            """,
+            {**params, "per": per_workspace},
         )
         return [dict(r) for r in await cur.fetchall()]
 
@@ -946,9 +995,8 @@ async def write_post(post: NewPost) -> Written:
     ``request_key`` already used in the chat by the writer returns that
     post, written by nothing and checked for nothing more. A member's post
     that calls a bot (:func:`_hold_called`) writes the job delivering it to
-    the bot; a bot's post must be under a seat that covers the chat, in a
-    chat a member's post called it in, under its name and handle as they are
-    now. What it points at is checked under the chat's lock
+    the bot; a bot's post must be under a seat that covers the chat, under
+    its name and handle as they are now. What it points at is checked under the chat's lock
     (:func:`_place_and_quote`, :func:`_check_spot`), and uploads are taken
     over all or none (:func:`_hold_uploads`)."""
     text = strip_pg_nul_str(post.text) or ""
@@ -995,12 +1043,6 @@ async def write_post(post: NewPost) -> Written:
                 )
                 if named is None:
                     raise PostRefused("seat")
-                await cur.execute(
-                    "SELECT 1 FROM thread_posts WHERE to_bot_id = %s AND thread_id = %s LIMIT 1",
-                    (bot.bot_id, post.thread_id),
-                )
-                if await cur.fetchone() is None:
-                    raise PostRefused("not_called")
             elif calls is not None:
                 await _hold_called(cur, post.author, post.workspace_id, post.thread_id)
             parent, quoted, words = await _place_and_quote(

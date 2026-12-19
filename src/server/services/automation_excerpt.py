@@ -84,8 +84,24 @@ class RunAnswer(NamedTuple):
 
 # What a run may call after sending its result: looking up where to send,
 # and sending again. Any other call after a send makes that send an update
-# along the way.
+# along the way. The lookup is `la message targets`; runs from before it
+# hold the list_message_targets tool it replaced.
 _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
+# One command on one line: a newline between words would start another.
+# Under either of the program's names, with its errors read too or not.
+_TARGETS_LOOKUP = re.compile(
+    r"(?:la|langalpha)[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
+)
+
+
+def _looks_up_targets(call: dict[str, Any]) -> bool:
+    """Whether the call is the Bash tool running `la message targets` and
+    nothing else."""
+    args = call.get("args")
+    command = args.get("command") if isinstance(args, dict) else None
+    if call.get("name") != "Bash" or not isinstance(command, str):
+        return False
+    return _TARGETS_LOOKUP.fullmatch(command.strip()) is not None
 
 # Calls that are no work of the run's: the plan's close-out marks steps after
 # the answer, and a plan update anywhere only says where the work stands.
@@ -112,7 +128,7 @@ def _result_sent(
             continue
         for call in reversed(message.tool_calls or []):
             name = call.get("name")
-            if name in _NOT_WORK:
+            if name in _NOT_WORK or _looks_up_targets(call):
                 continue
             if name not in _MESSAGING_TOOLS:
                 return None

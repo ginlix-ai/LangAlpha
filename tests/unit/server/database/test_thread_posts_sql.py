@@ -113,12 +113,18 @@ async def test_a_bots_post_locks_the_bot_before_its_seat(mock_db_connection, moc
 
 
 @pytest.mark.asyncio
-async def test_a_bot_posts_only_where_a_member_called_it(mock_db_connection, mock_cursor):
+async def test_a_seated_bot_nobody_called_writes_its_post(mock_db_connection, mock_cursor):
+    """The seat alone lets a bot post: no call to it is looked for."""
     mock_cursor.rowcount = 1
-    mock_cursor.fetchone.side_effect = [{"name": "Scout", "handle": "scout"}, None]
+    mock_cursor.fetchone.side_effect = [
+        {"name": "Scout", "handle": "scout"}, {"post_id": POST}, _written(author_kind="bot"),
+    ]
 
-    assert await _refusal(SCOUT) == "not_called"
-    assert not any("INSERT" in s for s in _statements(mock_cursor))
+    assert (await _write(SCOUT)).created
+
+    statements = _statements(mock_cursor)
+    assert any("INSERT INTO thread_posts" in s for s in statements)
+    assert not any("to_bot_id = %s" in s for s in statements)
 
 
 @pytest.mark.asyncio
@@ -127,8 +133,7 @@ async def test_a_bots_post_names_the_call_it_answers_and_moves_nobodys_cursor(
 ):
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = [
-        {"name": "Scout", "handle": "scout"}, {"?column?": 1}, {"post_id": POST},
-        _written(author_kind="bot"),
+        {"name": "Scout", "handle": "scout"}, {"post_id": POST}, _written(author_kind="bot"),
     ]
 
     assert (await _write(SCOUT)).created

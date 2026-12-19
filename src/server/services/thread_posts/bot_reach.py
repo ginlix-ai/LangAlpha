@@ -8,7 +8,7 @@ words here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from src.server.contracts.group_chat import (
@@ -20,6 +20,7 @@ from src.server.contracts.group_chat import (
 )
 from src.server.contracts.message_refs import message_ref, split_ref
 from src.server.database import thread_posts as posts_db
+from src.server.utils.pg_sanitize import normalize_uuid
 
 #: Why a bot may not use a group chat, by ``service.BotRefusal``.
 REFUSALS = {
@@ -28,8 +29,8 @@ REFUSALS = {
         "workspace allows members' bots."
     ),
     "not_called": (
-        f"You were never called in that {GROUP_CHAT}, so you cannot read it or post in it until "
-        "the user calls you there."
+        f"You were never called in that {GROUP_CHAT}, so you cannot read it until the user "
+        "calls you there. You can still post in it."
     ),
     "files_held_full": (
         f"The space for files in {GROUP_CHATS} is full, so nothing was sent. Send the text "
@@ -52,14 +53,16 @@ def refused(reason: str, ref: str) -> Unreached:
     if reason == "thread_not_found":
         return Unreached(
             "group_chat_not_found",
-            f'No {GROUP_CHAT} you can reach is "{ref}". `la groups list` shows the ones you can.',
+            f'No {GROUP_CHAT} you can reach is "{ref}". `la message targets` lists the ones you '
+            "can.",
         )
     if reason == "message_not_found":
         handle, number = split_ref(ref)
         return Unreached(
             reason,
             f"{group_address(handle)} has no message #{number}. "
-            f"`la groups read {group_address(handle)}` shows its latest.",
+            f"`la groups read {group_address(handle)}` shows its latest, if you were called "
+            "there.",
         )
     return Unreached(reason, REFUSALS[reason])
 
@@ -72,6 +75,19 @@ class Reached:
     title: Optional[str]
     #: The post the address's number names, a comment's included.
     post: Optional[dict[str, Any]] = None
+    #: The chat's id where the address gave one, which is how the listing
+    #: names a chat whose handle another shares.
+    by_id: bool = False
+
+    @property
+    def named(self) -> str:
+        """What an address of this chat names it by: as the bot named it, so
+        an address it reads back reaches the same chat."""
+        return self.thread_id if self.by_id else self.handle
+
+    def ref(self, number: int) -> str:
+        """A message of this chat, named as the chat is."""
+        return message_ref(self.named, number)
 
     @property
     def top_id(self) -> Optional[str]:
@@ -83,23 +99,25 @@ class Reached:
         return (self.post.get("parent_number") or self.post["number"]) if self.post else None
 
 
-async def reach(bot: GroupBot, address: str) -> Reached:
+async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reached:
     """The chat ``address`` names for ``bot`` (with or without ``group:``),
-    which it may read and post in now, and the post its number names.
-    Raises :class:`Unreached`."""
+    which it may post in now, or with ``to_read`` read, and the post its
+    number names. Raises :class:`Unreached`."""
     from src.server.services import thread_handles
-    from src.server.services.thread_posts.service import bot_may_post
+    from src.server.services.thread_posts.service import bot_may_post, bot_may_read
 
     ref, number = split_ref(group_ref(address))
     found = await thread_handles.resolve(bot.owner_id, ref) if ref else None
     if found is None:
         raise refused("thread_not_found", ref)
-    if reason := await bot_may_post(bot.bot_id, bot.owner_id, found.thread_id):
+    allowed = bot_may_read if to_read else bot_may_post
+    if reason := await allowed(bot.bot_id, bot.owner_id, found.thread_id):
         raise refused(reason, ref)
-    handle = found.handle or ref
-    post = None
-    if number is not None:
-        post = await posts_db.numbered(found.thread_id, number)
-        if post is None:
-            raise refused("message_not_found", message_ref(handle, number))
-    return Reached(found.thread_id, handle, found.title, post)
+    by_id = normalize_uuid(ref) is not None
+    reached = Reached(found.thread_id, found.handle or ref, found.title, by_id=by_id)
+    if number is None:
+        return reached
+    post = await posts_db.numbered(found.thread_id, number)
+    if post is None:
+        raise refused("message_not_found", reached.ref(number))
+    return replace(reached, post=post)

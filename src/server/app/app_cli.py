@@ -67,6 +67,21 @@ async def _in_shared_workspace(call: CliCall) -> bool:
         return True
 
 
+async def refuse_unless_senders_main(call: CliCall, name: str) -> None:
+    """Refuse ``name``, a command about the sender's own chats, from a turn
+    that has none of them: a subagent's, which never talks to the user, and
+    one in a shared workspace."""
+    # The call is whichever one the command names (a sibling's too): a role kept, not a boundary.
+    if call.agent != "main":
+        raise forbidden(
+            f"Only the main agent runs {name}, since it alone talks to the user; "
+            "return what you have, and the main agent acts on it",
+            "subagent",
+        )
+    if await _in_shared_workspace(call):
+        raise forbidden(f"{name} is not available in a shared workspace", "shared_workspace")
+
+
 @router.post("/{app}/cli", response_model=AppCommandOutput)
 async def run_app_command(
     app: Annotated[str, Path(pattern=APP_PATTERN)],
@@ -99,15 +114,7 @@ async def run_app_command(
             "in; run it from the conversation's own Bash tool",
             "no_conversation",
         )
-    # The call is whichever one the command names (a sibling's too): a role kept, not a boundary.
-    if call.agent != "main":
-        raise forbidden(
-            f"Only the main agent runs {name}, since it alone talks to the user; "
-            "return what you have, and the main agent acts on it",
-            "subagent",
-        )
-    if await _in_shared_workspace(call):
-        raise forbidden(f"{name} is not available in a shared workspace", "shared_workspace")
+    await refuse_unless_senders_main(call, name)
     turn = app_cli.Turn(
         user_id=principal.user_id,
         thread_id=call.thread_id,

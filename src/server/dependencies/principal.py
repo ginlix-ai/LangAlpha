@@ -126,6 +126,23 @@ def computer_call(scope: Scope) -> CliCall | None:
     return call if isinstance(call, CliCall) else None
 
 
+def filed_call(scope: Scope) -> CliCall | None:
+    """``computer_call``, for a route that answers for the turn a command
+    runs in. A command that named its call, but whose filing is gone (Redis
+    is down, or the command outlived it), is refused with a 503 it may run
+    again on, rather than answered as a command tied to no turn."""
+    call = computer_call(scope)
+    if call is not None and call.call_id is not None and call.thread_id is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "type": "call_unknown",
+                "message": "Cannot tell which conversation this command runs in. Run it again.",
+            },
+        )
+    return call
+
+
 def _invalid_token(message: str) -> HTTPException:
     return HTTPException(
         status_code=401,

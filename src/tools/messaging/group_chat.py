@@ -1,6 +1,6 @@
-"""``send_message`` to a group chat, for a bot called in one.
+"""``send_message`` to a group chat, for a bot seated in one.
 
-A bot that answers in messages posts in a group chat it was called in with
+A bot that answers in messages posts in a group chat its seat covers with
 target ``group:<handle>`` (:func:`post_to_group`, from ``conversation``), or
 under a message there with ``group:<handle>#<number>``, and may quote any
 message by its number. Which bot and whose is the ``GroupBot`` the turn
@@ -28,7 +28,7 @@ from src.server.contracts.group_chat import (
     group_ref,
     message_address,
 )
-from src.server.contracts.message_refs import NotQuotable, message_ref
+from src.server.contracts.message_refs import NotQuotable
 from src.tools.messaging.tools import (
     MAX_FILES,
     MAX_PATH_CHARS,
@@ -85,7 +85,7 @@ async def _quoted(bot: GroupBot, reached: Any, quote: str) -> Optional[dict[str,
         raise Unreached("invalid_request", str(e)) from None
     post = await posts_db.numbered(reached.thread_id, number)
     if post is None:
-        raise refused("message_not_found", message_ref(reached.handle, number))
+        raise refused("message_not_found", reached.ref(number))
     if reached.top_id in (post["parent_id"], post["post_id"]) or (
         reached.top_id is None and post["parent_id"] is None
     ):
@@ -95,10 +95,10 @@ async def _quoted(bot: GroupBot, reached: Any, quote: str) -> Optional[dict[str,
         return post
     if post["parent_id"]:
         what = f"a comment on #{post['parent_number']}"
-        target = message_address(reached.handle, post["parent_number"])
+        target = message_address(reached.named, post["parent_number"])
     else:
         what = f"not in the comments on #{reached.top_number}"
-        target = group_address(reached.handle)
+        target = group_address(reached.named)
     raise Unreached(
         "invalid_request",
         f"#{number} is {what}, so nothing was sent. To quote it, use target {target}.",
@@ -192,7 +192,7 @@ async def post_to_group(
         return _failed(e.code, e.message)
     except BotMayNotPost as refusal:
         if refusal.reason == "quote_not_found" and quoted:
-            e = refused("message_not_found", message_ref(reached.handle, quoted["number"]))
+            e = refused("message_not_found", reached.ref(quoted["number"]))
         else:
             e = refused(refusal.reason, group_ref(target))
         return _failed(e.code, e.message)
@@ -200,11 +200,11 @@ async def post_to_group(
         return _not_read(e)
     thread = await read_thread(reached.thread_id) or {}
     workspace_name = thread.get("workspace_name")
-    chat = group_address(reached.handle)
+    chat = group_address(reached.named)
     where = chat if reached.top_number is None else (
-        f"the comments on {message_address(reached.handle, reached.top_number)}"
+        f"the comments on {message_address(reached.named, reached.top_number)}"
     )
-    sent = f"status: sent\nto: {where}, as {message_ref(reached.handle, posted.post.number)}"
+    sent = f"status: sent\nto: {where}, as {reached.ref(posted.post.number)}"
     if posted.post.files:
         sent += "\nfiles: " + ", ".join(f'"{quote_name(f.name)}"' for f in posted.post.files)
     return (

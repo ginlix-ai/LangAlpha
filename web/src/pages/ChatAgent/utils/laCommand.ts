@@ -16,7 +16,7 @@ export type LaStepKind =
   | 'listThreads' | 'showThread' | 'readThread' | 'startThread' | 'sendToThread'
   | 'followThread' | 'retryThread' | 'cancelThread' | 'archiveThread' | 'deleteThread'
   | 'listComputers' | 'listModels' | 'listAutomations'
-  | 'listGroupChats' | 'readGroupChat' | 'getGroupChatFiles';
+  | 'listGroupChats' | 'readGroupChat' | 'getGroupChatFiles' | 'listMessageTargets';
 
 /** What the step acted on, as far as the command itself says. */
 export type LaTarget =
@@ -61,6 +61,7 @@ export const LA_STEP_LABELS: Readonly<Record<string, LaStepLabel>> = {
   'groups list': { kind: 'listGroupChats' },
   'groups read': { kind: 'readGroupChat', target: { type: 'groupChat', from: 'chat' } },
   'groups get': { kind: 'getGroupChatFiles', target: { type: 'groupChat', from: 'message' } },
+  'message targets': { kind: 'listMessageTargets' },
 };
 
 /** The binary by name, or by a plain path to it. */

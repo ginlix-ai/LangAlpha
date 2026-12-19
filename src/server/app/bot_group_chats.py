@@ -17,7 +17,8 @@ from fastapi.responses import StreamingResponse
 
 from src.server.contracts.group_chat import GroupBot
 from src.server.database.conversation import get_thread_auth_meta
-from src.server.dependencies.principal import ReadPrincipal, computer_call, forbidden
+from src.server.dependencies.principal import ReadPrincipal, filed_call, forbidden
+from src.server.models.bot import conversation_bot_id
 from src.server.services.bots import seats
 from src.server.services.thread_posts import bot_reads
 from src.server.services.thread_posts import files as post_files
@@ -38,23 +39,16 @@ _STATUS = {
 async def _calling_bot(request: Request, principal: ReadPrincipal) -> GroupBot:
     if not seats.may_read():
         raise HTTPException(status_code=404, detail="Not Found")
-    call = computer_call(request.scope)
-    if call is not None and call.call_id is not None and call.thread_id is None:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "type": "call_unknown",
-                "message": "Cannot tell which conversation this command runs in. Run it again.",
-            },
-        )
+    call = filed_call(request.scope)
     meta = await get_thread_auth_meta(call.thread_id) if call and call.thread_id else None
-    if meta is None or not meta["bot_id"] or meta["user_id"] != principal.user_id:
+    bot_id = conversation_bot_id(meta)
+    if meta is None or bot_id is None or meta["user_id"] != principal.user_id:
         raise forbidden(
             "`la groups` reads the group chats of the bot that runs it, so it works only in a "
             "bot's own conversation.",
             "not_a_bot_conversation",
         )
-    return GroupBot(str(meta["bot_id"]), principal.user_id, workspace_id=str(meta["workspace_id"]))
+    return GroupBot(bot_id, principal.user_id, workspace_id=str(meta["workspace_id"]))
 
 
 CallingBot = Annotated[GroupBot, Depends(_calling_bot)]

@@ -1,8 +1,9 @@
-"""send_message and list_message_targets: when they exist, what they send, and
-what the model reads back.
+"""send_message: when it exists, what it sends, and what the model reads
+back. Where it can send is ``la message targets``
+(``tests/unit/server/services/test_message_targets.py``).
 
 Delivery is the gateway's, so these tests pin the langalpha half of the
-contract: the tools exist only with a gateway configured, carry the turn's
+contract: the tool exists only with a gateway configured, carries the turn's
 identity and exactly the documented fields, and turn every answer, including
 no answer at all, into a result the model can act on without raising into the
 graph.
@@ -94,8 +95,8 @@ async def _message(tool, args: dict, configurable: dict | None = None) -> ToolMe
 # -- registration -------------------------------------------------------------
 
 
-class TestTheToolsExistOnlyWithAGateway:
-    def test_the_default_build_has_neither(self, monkeypatch):
+class TestTheToolExistsOnlyWithAGateway:
+    def test_the_default_build_has_none(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
         monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
 
@@ -116,9 +117,9 @@ class TestTheToolsExistOnlyWithAGateway:
 
     @pytest.mark.usefixtures("configured")
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
-    def test_both_set_gives_both_tools(self, role):
+    def test_both_set_gives_send_message_alone(self, role):
         names = [t.name for t in build_messaging_tools(role)]
-        assert names == ["send_message", "list_message_targets"]
+        assert names == ["send_message"]
 
     @pytest.mark.usefixtures("configured")
     def test_only_the_chief_of_staff_names_a_workspace(self):
@@ -226,34 +227,35 @@ class TestBothRolesBindThem:
         ]
         return main, inherited
 
-    def test_the_analyst_binds_them_on_the_main_agent_only(self, configured):
+    def test_the_analyst_binds_it_on_the_main_agent_only(self, configured):
         main, inherited = self._agent_build()
 
-        assert {"send_message", "list_message_targets"} <= set(main)
+        assert "send_message" in main
+        assert "list_message_targets" not in main
         # A subagent reports to its parent, never to a person.
-        assert not {"send_message", "list_message_targets"} & set(inherited)
+        assert "send_message" not in inherited
 
-    def test_a_shared_workspace_turn_has_neither(self, configured):
-        # The tools act as the sender on their own chats, and other members
+    def test_a_shared_workspace_turn_has_none(self, configured):
+        # The tool acts as the sender on their own chats, and other members
         # write what steers a shared workspace's agent.
         main, _ = self._agent_build(own_data=False)
 
-        assert not {"send_message", "list_message_targets"} & set(main)
+        assert "send_message" not in main
 
-    def test_the_analyst_has_neither_by_default(self, monkeypatch):
+    def test_the_analyst_has_none_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
         main, _ = self._agent_build()
 
-        assert not {"send_message", "list_message_targets"} & set(main)
+        assert "send_message" not in main
 
-    def test_the_chief_of_staff_binds_them_and_names_a_files_workspace(
+    def test_the_chief_of_staff_binds_it_and_names_a_files_workspace(
         self, configured
     ):
         main, inherited = self._agent_build("chief_of_staff")
 
-        assert {"send_message", "list_message_targets"} <= set(main)
+        assert "send_message" in main
         assert "workspace_id" in main["send_message"].args
-        assert not {"send_message", "list_message_targets"} & set(inherited)
+        assert "send_message" not in inherited
         # And the channel settings files, the same as an Analyst.
         assert self.gates.channels is True
 
@@ -285,7 +287,6 @@ class TestBothRolesBindThem:
         main, inherited = self._agent_build(role, in_own_chat=True)
 
         assert set(main["send_message"].args) == {"text", "quote"}
-        assert "list_message_targets" not in main
         # Its subagents report to it, never to the person.
         assert "send_message" not in inherited
         # The chat-app section stays the gateway's.
@@ -295,7 +296,6 @@ class TestBothRolesBindThem:
         main, _ = self._agent_build(own_data=False, in_own_chat=True)
 
         assert set(main["send_message"].args) == {"text", "quote"}
-        assert "list_message_targets" not in main
 
     def test_the_prompt_has_no_chat_section_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
@@ -305,8 +305,8 @@ class TestBothRolesBindThem:
 
 
 class TestNotInASharedWorkspace:
-    """Whatever builds the tools, a turn in a shared workspace neither lists
-    nor sends as its sender."""
+    """Whatever builds the tool, a turn in a shared workspace never sends as
+    its sender."""
 
     @pytest.fixture
     def shared(self, monkeypatch):
@@ -318,13 +318,6 @@ class TestNotInASharedWorkspace:
     @pytest.mark.asyncio
     async def test_a_send_is_refused_and_nothing_reaches_the_gateway(self, gateway, shared):
         text = await _call(_tool("send_message"), {"text": "hello"})
-
-        assert "not available in a shared workspace" in text
-        assert gateway.requests == []
-
-    @pytest.mark.asyncio
-    async def test_the_targets_are_not_listed(self, gateway, shared):
-        text = await _call(_tool("list_message_targets"), {})
 
         assert "not available in a shared workspace" in text
         assert gateway.requests == []
@@ -549,33 +542,6 @@ class TestTheSendRequest:
 
         assert gateway.requests == []
         assert content.startswith("status: failed")
-
-
-class TestTheTargetsRequest:
-    @pytest.mark.asyncio
-    async def test_it_names_the_conversation_the_turn_is_in(self, gateway):
-        gateway.reply = httpx.Response(200, json={"current": None, "targets": []})
-        await _call(_tool("list_message_targets"), {})
-
-        (request,) = gateway.requests
-        assert request.method == "GET"
-        assert request.url.path == "/api/prefix/agent/targets"
-        assert dict(request.url.params) == {
-            "thread_id": "thread-1",
-            "run_id": "run-1",
-            "turn_platform": "slack",
-        }
-        assert request.headers["X-Service-Token"] == TOKEN
-        assert request.headers["X-User-Id"] == "user-1"
-
-    @pytest.mark.asyncio
-    async def test_an_unknown_surface_is_left_out_rather_than_sent_empty(self, gateway):
-        gateway.reply = httpx.Response(200, json={})
-        await _call(
-            _tool("list_message_targets"), {}, {**CONFIGURABLE, "platform": None}
-        )
-
-        assert "turn_platform" not in gateway.requests[0].url.params
 
 
 # -- what comes back --------------------------------------------------------------
@@ -864,15 +830,6 @@ class TestNoAnswerIsStillAResult:
         assert json.loads(request.content)["tool_call_id"] is None
         assert "send without a tool call id" in caplog.text
 
-    @pytest.mark.asyncio
-    async def test_a_listing_that_fails_says_so(self, gateway):
-        gateway.reply = httpx.ConnectError("refused")
-
-        content = await _call(_tool("list_message_targets"), {})
-
-        assert "could not be reached" in content
-        assert "unknown right now" in content
-
 
 class TestTheClient:
     """One client per worker, so calls reuse the gateway's connections."""
@@ -1086,276 +1043,31 @@ class TestTheDeliveryArtifact:
         assert set(tool.args) == expected
         assert tool.response_format == "content_and_artifact"
 
-    @pytest.mark.asyncio
-    async def test_the_listing_has_no_artifact(self, gateway):
-        message = await _message(_tool("list_message_targets"), {})
 
-        assert message.artifact is None
-
-
-class TestTheTargetsResult:
-    @pytest.mark.asyncio
-    async def test_the_full_listing(self, gateway):
-        gateway.reply = httpx.Response(
-            200,
-            json={
-                "current": {
-                    "address": "slack:T1/C1/1.2",
-                    "platform": "slack",
-                    "name": "this conversation",
-                },
-                "targets": [
-                    {
-                        "address": "slack:T1",
-                        "platform": "slack",
-                        "kind": "dm",
-                        "name": "Your Slack DM (Acme)",
-                    },
-                    {
-                        "address": "slack:T1/C9",
-                        "platform": "slack",
-                        "kind": "channel",
-                        "name": "#research (Acme)",
-                    },
-                ],
-                "unavailable": [
-                    {
-                        "platform": "discord",
-                        "reason": "disabled",
-                        "message": "You switched Discord off.",
-                    },
-                ],
-                "settings_url": "https://app.example.com/settings/integrations",
-            },
+class TestTheDescription:
+    def test_it_says_where_the_preferred_chat_is_named(self):
+        """Only the listing marks the preferred chat: an app name alone is
+        the DM, whichever chat the user prefers."""
+        assert (
+            "send to the chat `la message targets` marks preferred for it"
+            in messaging.SEND_MESSAGE_DESCRIPTION
         )
 
-        content = await _call(_tool("list_message_targets"), {})
-
-        assert content.splitlines() == [
-            "This conversation: slack:T1/C1/1.2. Omit target to send here.",
-            "Targets:",
-            "- slack:T1 (dm): Your Slack DM (Acme)",
-            "- slack:T1/C9 (channel): #research (Acme)",
-            "Unavailable:",
-            "- discord (disabled): You switched Discord off.",
-            "Settings: https://app.example.com/settings/integrations",
-        ]
-
-    @pytest.mark.asyncio
-    async def test_a_listing_that_failed_there_says_so(self, gateway):
-        # What the messaging service answers when it could not build the list:
-        # every app unavailable, so no conversation is named even in one.
-        gateway.reply = httpx.Response(
-            200,
-            json={
-                "current": None,
-                "targets": [],
-                "unavailable": [
-                    {"platform": app, "reason": "unavailable", "message": "Try later."}
-                    for app in ("slack", "discord", "telegram", "imessage")
-                ],
-                "settings_url": "https://app.example.com/settings/integrations",
-            },
+    def test_it_ends_on_the_one_rule_about_the_status(self):
+        assert messaging.SEND_MESSAGE_DESCRIPTION.endswith(
+            "Returns:\n    The delivery status: sent, partial, failed or unknown.\n\n"
+            "Tell the user something was sent only when the status is sent."
         )
 
-        content = await _call(_tool("list_message_targets"), {})
-
-        assert content == (
-            "The messaging service could not list the targets. "
-            "Where you can send is unknown right now."
-        )
-
-    @pytest.mark.asyncio
-    async def test_one_app_down_is_still_a_listing(self, gateway):
-        gateway.reply = httpx.Response(
-            200,
-            json={
-                "current": None,
-                "targets": [],
-                "unavailable": [
-                    {"platform": "slack", "reason": "unavailable", "message": "Try later."},
-                    {"platform": "discord", "reason": "not_linked", "message": "Link it."},
-                ],
-            },
-        )
-
-        content = await _call(
-            _tool("list_message_targets"), {}, {**CONFIGURABLE, "platform": None}
-        )
-
-        assert content.splitlines()[0] == (
-            "This turn is not in a messaging conversation, so every send needs a target."
-        )
-        assert "- slack (unavailable): Try later." in content
-
-    @pytest.mark.asyncio
-    async def test_no_conversation_and_no_targets(self, gateway):
-        gateway.reply = httpx.Response(
-            200, json={"current": None, "targets": [], "unavailable": []}
-        )
-
-        content = await _call(
-            _tool("list_message_targets"), {}, {**CONFIGURABLE, "platform": None}
-        )
-
-        assert content.splitlines() == [
-            "This turn is not in a messaging conversation, so every send needs a target.",
-            "Targets: none.",
-        ]
-
-
-NOW = 1_800_000_000
-
-
-class TestTheThreadNote:
-    @pytest.fixture(autouse=True)
-    def _clock(self, monkeypatch):
-        monkeypatch.setattr(messaging, "_now", lambda: float(NOW))
-
-    async def _listing(self, gateway, targets):
-        gateway.reply = httpx.Response(200, json={"current": None, "targets": targets})
-        return (await _call(_tool("list_message_targets"), {})).splitlines()[2:]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("ago", "phrase"),
-        [
-            (0, "just now"),
-            (59, "just now"),
-            (60, "1m ago"),
-            (3599, "59m ago"),
-            (3600, "1h ago"),
-            (3 * 3600 + 5, "3h ago"),
-            (48 * 3600 - 1, "47h ago"),
-            (48 * 3600, "2d ago"),
-            (10 * 86400 + 99, "10d ago"),
-            (-500, "just now"),
-        ],
-    )
-    async def test_each_age_bucket(self, gateway, ago, phrase):
-        lines = await self._listing(
-            gateway,
-            [
-                {
-                    "address": "slack:T1/C2",
-                    "kind": "channel",
-                    "name": "#research",
-                    "thread": {"last_used_at": NOW - ago},
-                }
-            ],
-        )
-
-        assert lines == [
-            "- slack:T1/C2 (channel): #research; this conversation's thread is here, "
-            f"last used {phrase}"
-        ]
-
-    @pytest.mark.asyncio
-    async def test_a_target_without_a_thread_is_unchanged(self, gateway):
-        lines = await self._listing(
-            gateway,
-            [
-                {"address": "slack:T1", "kind": "dm", "name": "DM", "thread": None},
-                {"address": "slack:T1/C9", "kind": "channel", "name": "#a"},
-            ],
-        )
-
-        assert lines == ["- slack:T1 (dm): DM", "- slack:T1/C9 (channel): #a"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "thread",
-        [
-            "junk",
-            [],
-            {},
-            {"last_used_at": None},
-            {"last_used_at": "yesterday"},
-            {"last_used_at": True},
-            {"last_used_at": 1.5},
-        ],
-    )
-    async def test_a_malformed_thread_leaves_the_line_alone(self, gateway, thread):
-        lines = await self._listing(
-            gateway,
-            [{"address": "slack:T1", "kind": "dm", "name": "DM", "thread": thread}],
-        )
-
-        assert lines == ["- slack:T1 (dm): DM"]
-
-
-class TestThePreferredMark:
-    @pytest.fixture(autouse=True)
-    def _clock(self, monkeypatch):
-        monkeypatch.setattr(messaging, "_now", lambda: float(NOW))
-
-    async def _listing(self, gateway, targets):
-        gateway.reply = httpx.Response(200, json={"current": None, "targets": targets})
-        return (await _call(_tool("list_message_targets"), {})).splitlines()[2:]
-
-    @pytest.mark.asyncio
-    async def test_the_preferred_chat_is_marked(self, gateway):
-        lines = await self._listing(
-            gateway,
-            [
-                {"address": "slack:T1", "kind": "dm", "name": "DM", "preferred": False},
-                {
-                    "address": "slack:T1/C2",
-                    "kind": "channel",
-                    "name": "#research",
-                    "preferred": True,
-                },
-            ],
-        )
-
-        assert lines == [
-            "- slack:T1 (dm): DM",
-            "- slack:T1/C2 (channel): #research; preferred",
-        ]
-
-    @pytest.mark.asyncio
-    async def test_preferred_goes_before_the_thread_note(self, gateway):
-        lines = await self._listing(
-            gateway,
-            [
-                {
-                    "address": "slack:T1/C2",
-                    "kind": "channel",
-                    "name": "#research",
-                    "preferred": True,
-                    "thread": {"last_used_at": NOW - 3 * 3600},
-                }
-            ],
-        )
-
-        assert lines == [
-            "- slack:T1/C2 (channel): #research; preferred; "
-            "this conversation's thread is here, last used 3h ago"
-        ]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("value", ["true", 1, None, {}])
-    async def test_only_true_marks_it(self, gateway, value):
-        lines = await self._listing(
-            gateway,
-            [{"address": "slack:T1", "kind": "dm", "name": "DM", "preferred": value}],
-        )
-
-        assert lines == ["- slack:T1 (dm): DM"]
-
-    def test_the_descriptions_name_the_preferred_chat(self):
-        assert "that app's preferred chat" in messaging.SEND_MESSAGE_DESCRIPTION
-        assert "preferred chat marked" in messaging.LIST_MESSAGE_TARGETS_DESCRIPTION
-
-    def test_the_descriptions_name_the_dm_by_address(self):
+    def test_it_names_the_dm_by_address(self):
         assert (
             "only an app name, like `discord`, is the user's direct messages there, "
             "the same as `discord:@me`" in messaging.SEND_MESSAGE_DESCRIPTION
         )
-        assert (
-            "A direct message is listed as `<app>:@me`, or `slack:<team>` on Slack."
-            in messaging.LIST_MESSAGE_TARGETS_DESCRIPTION
-        )
+
+    def test_its_target_says_where_addresses_come_from(self, configured):
+        target = _tool("send_message").tool_call_schema.model_json_schema()["properties"]["target"]
+        assert target["description"].startswith("An address from `la message targets`.")
 
 
 # -- files on the user's computers ----------------------------------------------

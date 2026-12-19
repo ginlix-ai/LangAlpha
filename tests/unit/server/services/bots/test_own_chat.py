@@ -441,14 +441,20 @@ async def test_send_message_numbers_its_post_by_the_call_and_takes_a_number_as_a
 
 
 def test_own_chat_is_only_a_bots_that_answers_in_messages():
+    from src.server.services.bots.profile import BotTurn
     from src.server.services.thread_agent import AgentInputs
 
     def inputs(bot):
         return SimpleNamespace(thread_id=THREAD, chat_handle="ada-bots-1234", bot=bot)
 
-    messages = SimpleNamespace(reply_style="messages")
-    assert AgentInputs.own_chat(inputs(messages), 4) == OwnChat(THREAD, "ada-bots-1234", 4)
-    assert AgentInputs.own_chat(inputs(SimpleNamespace(reply_style="one_answer")), 4) is None
+    def bot(reply_style):
+        return BotTurn(
+            name="Ada", handle="ada", description="", keeps_description=False,
+            work_style="auto", reply_style=reply_style, hands_to=None,
+        )
+
+    assert AgentInputs.own_chat(inputs(bot("messages")), 4) == OwnChat(THREAD, "ada-bots-1234", 4)
+    assert AgentInputs.own_chat(inputs(bot("one_answer")), 4) is None
     assert AgentInputs.own_chat(inputs(None), 4) is None
 
 

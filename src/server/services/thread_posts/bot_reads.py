@@ -2,7 +2,7 @@
 files one message names.
 
 A bot reads the chats it was called in and may still post in
-(``service.bot_may_post``), checked on every request. A read is every post,
+(``service.bot_may_read``), checked on every request. A read is every post,
 comments included, in the order of its number, narrowed by whatever the
 command names; the values are parsed and refused here, so the command line
 passes them on as typed and every refusal says what to type instead.
@@ -85,7 +85,7 @@ async def _called(bot: GroupBot, limit: int | None) -> list[dict[str, Any]]:
     return await posts_db.called_threads(bot.bot_id, counted, limit=limit)
 
 
-async def _named(rows: list[dict[str, Any]]) -> list[Chat]:
+async def named_chats(rows: list[dict[str, Any]]) -> list[Chat]:
     """Those rows as chats, each under its handle."""
     from src.server.services import thread_handles
 
@@ -107,7 +107,7 @@ async def _named(rows: list[dict[str, Any]]) -> list[Chat]:
 async def _called_chats(bot: GroupBot) -> tuple[list[Chat], bool]:
     """The first :data:`CHATS` of those chats, and whether there are more."""
     rows = await _called(bot, CHATS + 1)
-    return await _named(rows[:CHATS]), len(rows) > CHATS
+    return await named_chats(rows[:CHATS]), len(rows) > CHATS
 
 
 async def _chat(found: Reached) -> Chat:
@@ -285,7 +285,7 @@ async def read_messages(
     # Past the most, the read gives the most; its header says what is left.
     limit = min(limit, MAX_LIMIT)
     context = None if context is None else min(context, MAX_CONTEXT)
-    reached = await reach(bot, chat) if (chat or "").strip() else None
+    reached = await reach(bot, chat, to_read=True) if (chat or "").strip() else None
     low, high, middle = (
         _number(name, text, chat, reached)
         for name, text in (("after", after), ("before", before), ("around", around))
@@ -342,7 +342,7 @@ async def read_messages(
     for row in rows:
         by_chat.setdefault(row["thread_id"], []).append(row)
     if called is not None:
-        chats = await _named(called if single else [r for r in called if r["thread_id"] in by_chat])
+        chats = await named_chats(called if single else [r for r in called if r["thread_id"] in by_chat])
 
     count = _plural(len(hits), "match" if narrowed and nearby else "message")
     head = [chats[0].line] if single else []
@@ -403,7 +403,7 @@ async def message_files(bot: GroupBot, message: str) -> list[dict[str, Any]]:
         raise _invalid(
             f'Name one message, such as group:<handle>#41; it was "{quote_name(message)}".'
         )
-    found = await reach(bot, message)
+    found = await reach(bot, message, to_read=True)
     assert found.post is not None
     return [
         {
@@ -418,9 +418,9 @@ async def message_files(bot: GroupBot, message: str) -> list[dict[str, Any]]:
 
 async def readable_file(bot: GroupBot, file_id: str) -> dict[str, Any]:
     """A file's row, while the bot may read the chat it is in."""
-    from src.server.services.thread_posts.service import bot_may_post
+    from src.server.services.thread_posts.service import bot_may_read
 
     row = await files_db.file_in_chat(file_id)
-    if row is None or await bot_may_post(bot.bot_id, bot.owner_id, row["thread_id"]):
+    if row is None or await bot_may_read(bot.bot_id, bot.owner_id, row["thread_id"]):
         raise Unreached("file_not_found", f"No file of a {GROUP_CHAT} you can reach has that id.")
     return row

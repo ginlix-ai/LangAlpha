@@ -40,7 +40,7 @@ MAIN_AGENT_TOOLS = [
 #: may have.
 SERVER_PART_TOOLS = {
     "GetPreviewUrl", "ShowWidget", "ThreadStatus", "WebCrawl", "WebFetch", "WebMap",
-    "WebSearch", "delegate_to_analyst", "list_message_targets", "reply_to_comment",
+    "WebSearch", "delegate_to_analyst", "reply_to_comment",
     "schedule_wakeup", "send_message",
 }
 

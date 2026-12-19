@@ -63,8 +63,9 @@ from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
 
-#: Why a bot may not post in a thread now (:func:`bot_may_post`), or in
-#: the comments it named (``message_not_found``), or quoting what it named
+#: Why a bot may not post in a thread now (:func:`bot_may_post`) or read it
+#: (:func:`bot_may_read`, ``not_called``), or in the comments it named
+#: (``message_not_found``), or quoting what it named
 #: (``quote_not_found``), or with the files it carries (``files_held_full``).
 BotRefusal = Literal[
     "thread_not_found", "not_seated", "not_called", "message_not_found",
@@ -392,9 +393,9 @@ async def bot_may_post(
     bot_id: str, owner_id: str, thread_id: str, *, unknown_raises: bool = False
 ) -> Optional[BotRefusal]:
     """Why ``owner_id``'s bot may not post in the thread now, or None when
-    it may: the thread is a group chat, the bot's seat covers it and counts
-    (``seats._counts``, its owner's reach of the chat included), and a
-    member's post in it has called the bot. With ``unknown_raises``, an
+    it may: the thread is a group chat and the bot's seat covers it and
+    counts (``seats._counts``, its owner's reach of the chat included). Its
+    owner may post there, and the bot posts for them. With ``unknown_raises``, an
     owner's account that cannot be read raises ``AccountUnknown`` instead of
     reading as no seat, for a job that retries rather than drops what it
     carries."""
@@ -406,7 +407,16 @@ async def bot_may_post(
     )
     if seat is None or seat["owner_id"] != owner_id:
         return "not_seated"
-    if not await posts_db.was_called(seat["bot_id"], normalize_uuid(thread_id)):
+    return None
+
+
+async def bot_may_read(bot_id: str, owner_id: str, thread_id: str) -> Optional[BotRefusal]:
+    """Why ``owner_id``'s bot may not read the thread now, or None when it
+    may: it may post there, and a member's post in it has called the bot,
+    which makes the chat one it is part of."""
+    if refusal := await bot_may_post(bot_id, owner_id, thread_id):
+        return refusal
+    if not await posts_db.was_called(bot_id, normalize_uuid(thread_id)):
         return "not_called"
     return None
 
@@ -414,7 +424,6 @@ async def bot_may_post(
 _BOT_REFUSALS: dict[posts_db.Refusal, BotRefusal] = {
     "thread": "thread_not_found",
     "seat": "not_seated",
-    "not_called": "not_called",
     "parent_not_found": "message_not_found",
     "comment_on_comment": "message_not_found",
     "quote_not_found": "quote_not_found",

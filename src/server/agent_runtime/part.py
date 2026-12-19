@@ -72,7 +72,7 @@ class RuntimeInputs:
     the messages it posts there rather than by its prose, so it is given the
     tool that posts, numbers and quotes them. ``group_bot`` is the bot the agent is, when it has
     a seat that counts on a shared workspace: when it speaks in messages, it
-    posts as that bot in the group chats it was called in.
+    posts as that bot in the group chats its seats cover.
     """
 
     group_bot: GroupBot | None = None
@@ -108,14 +108,13 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
             place=LEAD,
         ),
     ]
-    # Messaging the user (send_message, list_message_targets), present only
-    # when a channel gateway is configured. Never without the sender's own
-    # data: the tools act as the sender on their own chats, and in a shared
-    # workspace other members write what steers this agent. In a bot's own
-    # conversation whose bot answers in messages, send_message posts there
-    # whatever is configured, and reaches the chat apps on the same terms.
-    # Listing where a message can go asks only the gateway; sending one
-    # attaches files from the computer.
+    # Messaging the user (send_message), present only when a channel gateway
+    # is configured. Never without the sender's own data: the tool acts as
+    # the sender on their own chats, and in a shared workspace other members
+    # write what steers this agent. In a bot's own conversation whose bot
+    # answers in messages, send_message posts there whatever is configured,
+    # and reaches the chat apps on the same terms. A send to an app attaches
+    # files from the computer; where a message can go is `la message targets`.
     messaging = None
     inputs = build.inputs if isinstance(build.inputs, RuntimeInputs) else RuntimeInputs()
     if inputs.own_chat is not None:
@@ -128,7 +127,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         )
     elif build.own_data:
         messaging = build_messaging_tools(build.role, computers=build.computers)
-        free = tuple(tool.name for tool in messaging if tool.name == "list_message_targets")
+        free = ()
     if messaging is not None:
         sets.append(
             ToolSet(

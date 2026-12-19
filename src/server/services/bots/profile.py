@@ -194,6 +194,12 @@ class BotTurn:
             hands_to_name=(row.get("workspace_name") or None) if hands_to else None,
         )
 
+    @property
+    def answers_in_messages(self) -> bool:
+        """Whether the bot talks in its own conversation by the messages it
+        posts there, so ``send_message`` with no target posts in it."""
+        return self.reply_style == "messages"
+
     def shows_only_posts(self, query_type: Optional[str], platform: Optional[str]) -> bool:
         """Whether the chat draws a turn of this bot's conversation by what it
         posts alone: one the server posted (``posted_by_server``: a wake, a
@@ -201,11 +207,11 @@ class BotTurn:
         conversation of a bot that answers in messages. Nobody asked it
         anything, so its prose is work the chat keeps shut, and one that
         posted nothing shows nothing (``conversationVoice`` in the app)."""
-        return self.reply_style == "messages" and posted_by_server(query_type, platform)
+        return self.answers_in_messages and posted_by_server(query_type, platform)
 
     def surface_rules(self, device: Optional[str]) -> str:
         """This bot's surface paragraph (:func:`surface_rules`)."""
-        return surface_rules(device, sends_messages=self.reply_style == "messages")
+        return surface_rules(device, sends_messages=self.answers_in_messages)
 
     def profile(self, role: AgentRole) -> dict[str, Any]:
         """The key the turn adds to the profile: what the bot's section and

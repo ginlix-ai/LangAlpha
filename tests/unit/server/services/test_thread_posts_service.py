@@ -217,6 +217,52 @@ async def test_a_bot_may_not_post_in_a_thread_that_is_no_group_chat():
         assert await service.bot_may_post(BOT, ME, THREAD) == "thread_not_found"
 
 
+@pytest.fixture
+def seated():
+    """A group chat the bot's seat covers and counts in, for its owner, where
+    no member has called it."""
+    with (
+        patch.object(service, "get_thread_auth_meta", AsyncMock(return_value=CHAT)) as meta,
+        patch.object(service.seats, "seat_counts",
+                     AsyncMock(return_value={"bot_id": BOT, "owner_id": ME})) as counts,
+        patch.object(service.posts_db, "was_called", AsyncMock(return_value=False)) as called,
+    ):
+        yield SimpleNamespace(meta=meta, counts=counts, called=called)
+
+
+@pytest.mark.asyncio
+async def test_a_seat_alone_lets_a_bot_post(seated):
+    assert await service.bot_may_post(BOT, ME, THREAD) is None
+    seated.called.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "meta, seat, refusal",
+    [
+        ({"workspace_id": WS, "group_chat": False}, None, "thread_not_found"),
+        (CHAT, None, "not_seated"),
+        (CHAT, {"bot_id": BOT, "owner_id": OTHER}, "not_seated"),
+    ],
+    ids=["no-group-chat", "no-seat", "another-owners-seat"],
+)
+async def test_a_bot_that_may_not_post_may_not_read_and_its_calls_are_not_read(
+    seated, meta, seat, refusal
+):
+    seated.meta.return_value = meta
+    seated.counts.return_value = seat
+    assert await service.bot_may_read(BOT, ME, THREAD) == refusal
+    seated.called.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("called, refusal", [(False, "not_called"), (True, None)])
+async def test_a_seated_bot_reads_only_a_chat_it_was_called_in(seated, called, refusal):
+    seated.called.return_value = called
+    assert await service.bot_may_read(BOT, ME, THREAD.upper()) == refusal
+    seated.called.assert_awaited_once_with(BOT, THREAD)
+
+
 # -- a bot's post ----------------------------------------------------------------
 
 
@@ -270,7 +316,7 @@ async def test_a_bots_post_carries_the_post_it_quotes_and_the_message_it_is_unde
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "reason, answer",
-    [("thread", "thread_not_found"), ("seat", "not_seated"), ("not_called", "not_called"),
+    [("thread", "thread_not_found"), ("seat", "not_seated"),
      ("parent_not_found", "message_not_found"), ("comment_on_comment", "message_not_found"),
      ("quote_not_found", "quote_not_found"), ("quote_elsewhere", "quote_not_found"),
      ("held_bytes", "files_held_full")],
