@@ -1,0 +1,10 @@
+provider: surf
+endpoint: /market/onchain-indicator
+max_cost_usd: 0.03
+places:
+  symbol: query
+  metric: query
+  from: query
+  to: query
+  exchange: query
+records: data

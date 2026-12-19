@@ -25,6 +25,7 @@ _BASES: tuple[str, ...] = (
     WorkspaceLayout.THREADS_DIR,
     WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
     WorkspaceLayout.SCRATCHPAD_DIR,
+    WorkspaceLayout.TOOL_RESULTS_DIR,
 )
 
 #: The dir names found under each of the bases, by base.

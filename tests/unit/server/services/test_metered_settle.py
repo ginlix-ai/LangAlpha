@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ from src.server.services import metered_charges
 from src.server.services.egress.firecrawl_meter import FirecrawlMeter
 from src.server.services.egress.jsonrpc import CanonicalRequest
 from src.server.services.egress.metering import MeteredCall
+from src.server.services.egress.paid_balance import Balance
 
 USER = "user-1"
 
@@ -43,6 +45,8 @@ def _call(tool: str, arguments: dict) -> MeteredCall:
         call_id="abcdef0123456789",
         thread_id=None,
         catalog={},
+        estimate=0.0,
+        price=4.0,
     )
 
 
@@ -60,7 +64,7 @@ async def test_a_crawl_kept_at_its_estimate_is_held_under_its_job():
     ):
         await call.finish(200, complete=True)
 
-    settle.assert_awaited_once_with(USER, 7, credits=None, job_ref="crawl:job-1")
+    settle.assert_awaited_once_with(USER, 7, credits=None, job_ref="crawl:job-1", price=4.0)
     # Named on the hold before the settle, so a hold swept instead is netted.
     mark.assert_awaited_once_with(7, "crawl:job-1", None)
 
@@ -76,9 +80,9 @@ async def test_a_call_with_no_thread_is_charged_to_the_starting_thread_in_the_ta
     conn.transaction = lambda: _connection(None)
     taken = [
         {"id": 1, "vendor": "firecrawl", "tool": "firecrawl_map", "vendor_credits": 1.0,
-         "thread_id": None, "thread_workspace_id": None},
+         "credits": 4.0, "thread_id": None, "thread_workspace_id": None},
         {"id": 2, "vendor": "firecrawl", "tool": "firecrawl_map", "vendor_credits": 2.0,
-         "thread_id": "own", "thread_workspace_id": "ws-own"},
+         "credits": 10.0, "thread_id": "own", "thread_workspace_id": "ws-own"},
     ]
     write = AsyncMock(return_value=True)
     stamp = AsyncMock()
@@ -102,6 +106,11 @@ async def test_a_call_with_no_thread_is_charged_to_the_starting_thread_in_the_ta
         ("starting", "ws-start"): {"FirecrawlCredits": 1},
         ("own", "ws-own"): {"FirecrawlCredits": 2},
     }
+    # Billed at what each row stores (the second at a rate of 1.25), the
+    # units kept only to describe the row.
+    assert {
+        c.kwargs["thread_id"]: c.kwargs["infrastructure_credits"] for c in write.await_args_list
+    } == {"starting": Decimal("4.0"), "own": Decimal("10.0")}
     # On the take's own connection, so the charge commits or rolls back with it.
     assert all(c.kwargs["conn"] is conn for c in write.await_args_list)
 
@@ -113,14 +122,20 @@ async def test_each_vendor_unit_is_charged_on_a_row_of_its_own():
     conn = object()
     write = AsyncMock(return_value=True)
     with (
-        patch.object(metered_charges, "_units", lambda rows: {"ACredits": 3, "BCredits": 2, "C": 0}),
+        patch.object(
+            metered_charges,
+            "_by_service",
+            lambda rows: {
+                "ACredits": (3, Decimal("1.5")), "BCredits": (2, Decimal(8)), "C": (0, Decimal(0)),
+            },
+        ),
         patch("src.server.services.persistence.usage.persist_between_turns", new=write),
     ):
         await metered_charges._charge(conn, USER, "thread", "ws", [{}])
 
-    assert [c.kwargs["tool_usage"] for c in write.await_args_list] == [
-        {"ACredits": 3}, {"BCredits": 2},
-    ]
+    assert [
+        (c.kwargs["tool_usage"], c.kwargs["infrastructure_credits"]) for c in write.await_args_list
+    ] == [({"ACredits": 3}, Decimal("1.5")), ({"BCredits": 2}, Decimal(8))]
     assert all(
         c.kwargs["verb"] == metered_charges.PAID_DATA_CALLS and c.kwargs["conn"] is conn
         for c in write.await_args_list
@@ -130,6 +145,12 @@ async def test_each_vendor_unit_is_charged_on_a_row_of_its_own():
 # ---------------------------------------------------------------------------
 # Admission: what a call is held at, and whether the hold outlives a cancel
 # ---------------------------------------------------------------------------
+
+
+async def _admit(prepared):
+    from src.server.services.egress import metering
+
+    return await metering.admit(prepared, {}, metering.paid_meter(prepared))
 
 
 def _prepared(tool: str, arguments: dict) -> MagicMock:
@@ -156,13 +177,13 @@ async def test_a_hold_committed_as_admission_is_cancelled_is_freed():
 
     release = AsyncMock()
     with (
-        patch.object(metering, "spendable_credits", AsyncMock(return_value=None)),
+        patch.object(metering, "read_balance", AsyncMock(return_value=Balance(None))),
         patch.object(metering, "user_credits", lambda meter, n: float(n)),
         patch.object(metering, "reserve", _reserve),
         patch.object(metering, "release", release),
     ):
         with pytest.raises(asyncio.CancelledError):
-            await metering.admit(_prepared("firecrawl_map", {"url": "https://a.example"}), {})
+            await _admit(_prepared("firecrawl_map", {"url": "https://a.example"}))
 
     release.assert_awaited_once_with(11)
 
@@ -186,13 +207,16 @@ async def test_a_negative_hold_is_refused_before_the_ledger():
         await reserve(
             user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
             vendor="firecrawl", tool="firecrawl_search", estimate=-5.0, owed_cap=1000,
-            allowed=None,
+            allowed=None, price=1.0,
         )
 
 
+
+
 class _Cursor:
-    def __init__(self, rows: list):
+    def __init__(self, rows: list, sums: list | None = None):
         self.rows = list(rows)
+        self.sums = list(sums or [])
         self.executed: list[tuple[str, tuple]] = []
 
     async def execute(self, sql, params=()):
@@ -202,7 +226,8 @@ class _Cursor:
         return self.rows.pop(0) if self.rows else None
 
     async def fetchall(self):
-        return []
+        sums, self.sums = self.sums, []
+        return sums
 
     async def __aenter__(self):
         return self
@@ -218,41 +243,350 @@ def _ledger(cursor: _Cursor):
     return lambda: _connection(conn)
 
 
+def _reserving(owed: float = 0, spent: float = 0) -> _Cursor:
+    """A ledger whose sums read ``owed`` of the calling vendor's units and
+    ``spent`` credits against the balance, and whose insert returns hold 3."""
+    return _Cursor([{"owed": owed, "spent": spent}, {"id": 3}])
+
+
+async def _reserve_with(cursor: _Cursor, **kwargs):
+    from src.server.database import metered_vendor_calls
+
+    args = dict(
+        user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
+        # Firecrawl at one credit a unit, so a balance reads in the units
+        # it is charged.
+        vendor="firecrawl", tool="firecrawl_search", owed_cap=1000, price=1.0,
+    )
+    with patch.object(metered_vendor_calls, "get_db_connection", _ledger(cursor)):
+        return await metered_vendor_calls.reserve(**{**args, **kwargs})
+
+
+def _inserted(cursor: _Cursor) -> tuple:
+    (params,) = [p for sql, p in cursor.executed if "INSERT INTO metered_vendor_calls" in sql]
+    return params
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("allowed", "verdict"), [(None, "charges_pending"), (5000.0, "ok")])
 async def test_with_no_balance_the_cap_counts_the_call_being_admitted(allowed, verdict):
     """Owing 900 of a 1000 cap, a 200-credit call passed when nothing but the
     cap bounded it. A funded user's call is bounded by the balance instead."""
-    from src.server.database import metered_vendor_calls
+    got = await _reserve_with(
+        _reserving(owed=900, spent=900), estimate=200.0, allowed=allowed
+    )
 
-    cursor = _Cursor([{"owed": 900}, {"id": 3}])
-    with patch.object(metered_vendor_calls, "get_db_connection", _ledger(cursor)):
-        got, _ = await metered_vendor_calls.reserve(
-            user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
-            vendor="firecrawl", tool="firecrawl_search", estimate=200.0, owed_cap=1000,
-            allowed=allowed,
-        )
-
-    assert got == verdict
+    assert got.verdict == verdict
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("allowed", "verdict"), [(1.5, "exceeds"), (2.0, "ok")])
+async def test_a_funded_user_is_never_paused_by_the_owed_cap():
+    """With a balance the cap still paused paid calls once that much was owed,
+    refusing a user who had credits for the call."""
+    got = await _reserve_with(
+        _reserving(owed=5000, spent=5000), estimate=200.0, allowed=10_000.0
+    )
+
+    assert got.verdict == "ok" and got.hold_id == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("allowed", "verdict"), [(1.5, "exceeds"), (2.5, "ok")])
 async def test_a_fractional_price_is_admitted_in_the_units_it_is_charged(allowed, verdict):
     """1.1 credits passed against 1.5 left, then was charged as 2; the ledger
     sums are read rounded per call for the same reason."""
+    cursor = _reserving()
+    got = await _reserve_with(cursor, tool="firecrawl_scrape", estimate=1.1, allowed=allowed)
+
+    assert got.verdict == verdict
+    assert "SUM(CEIL(m.vendor_credits))" in cursor.executed[1][0]
+
+
+_TWO_VENDORS = {"firecrawl": 4.0, "monid": 0.001}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("allowed", "verdict"), [(100.0, "exceeds"), (110.5, "ok")])
+async def test_every_vendors_uncharged_calls_count_against_one_balance(allowed, verdict):
+    """Each vendor's reserve summed only its own calls against the whole
+    balance, so a Firecrawl call and a Monid call in flight at once could
+    each spend the same remaining credits."""
     from src.server.database import metered_vendor_calls
 
-    cursor = _Cursor([{"owed": 0, "unseen": 0}, {"id": 3}])
-    with patch.object(metered_vendor_calls, "get_db_connection", _ledger(cursor)):
-        got, _ = await metered_vendor_calls.reserve(
-            user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
-            vendor="firecrawl", tool="firecrawl_scrape", estimate=1.1, owed_cap=1000,
-            allowed=allowed,
-        )
+    # 80 credits owed on Firecrawl and a $0.03 Monid run (30 more).
+    cursor = _reserving(owed=0, spent=80)
+    got = await _reserve_with(
+        cursor, vendor="monid", tool="run_channel", estimate=30_000.0, owed_cap=2_000_000,
+        allowed=allowed, price=_TWO_VENDORS["monid"],
+    )
 
-    assert got == verdict
-    assert "SUM(CEIL(vendor_credits))" in cursor.executed[1][0]
+    assert got.verdict == verdict
+    # One lock per user, whichever vendor is called, and every vendor summed
+    # at the credits each row stores.
+    lock_sql, lock_params = cursor.executed[0]
+    assert "pg_advisory_xact_lock" in lock_sql
+    assert lock_params == (metered_vendor_calls.advisory_key("metered_vendor_owed", USER),)
+    sums_sql, sums_params = cursor.executed[1]
+    assert "COALESCE(\n                m.credits," in sums_sql
+    # A row that stores none is priced from its units; with no prices given,
+    # at the calling vendor's.
+    assert sums_params["prices"].obj == {"monid": 0.001}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirming", [False, True])
+async def test_a_row_with_no_stored_credits_counts_at_its_vendors_price(confirming):
+    """A row written before rows stored credits, or by an older build during
+    a deploy, counted as 0: a user owing 80 credits of Firecrawl calls was
+    admitted for credits they no longer had."""
+    prices = {**_TWO_VENDORS, "unpriced": 0.0}
+    if confirming:
+        cursor = _confirming(units=10, credits=10, spent=10)
+        await _confirm_with(cursor, allowed=100.0, legacy_prices=prices)
+        _, sums_params = cursor.executed[2]
+    else:
+        cursor = _reserving()
+        await _reserve_with(cursor, estimate=1.0, allowed=100.0, legacy_prices=prices)
+        _, sums_params = cursor.executed[1]
+
+    # A price that is not above 0 is none: such a row still counts nothing.
+    assert sums_params["prices"].obj == _TWO_VENDORS
+
+
+@pytest.mark.asyncio
+async def test_another_vendors_charges_since_the_balance_read_count_too():
+    got = await _reserve_with(
+        _reserving(owed=0, spent=100), vendor="monid", tool="run_channel", estimate=500.0,
+        owed_cap=2_000_000, allowed=100.0, price=_TWO_VENDORS["monid"],
+    )
+
+    assert got.verdict == "exhausted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("owed", "verdict"), [(1_999_500, "ok"), (2_000_000, "charges_pending")])
+async def test_the_owed_cap_stays_each_vendors_own(owed, verdict):
+    cursor = _reserving(owed=owed)
+    got = await _reserve_with(
+        cursor, vendor="monid", tool="run_channel", estimate=500.0, owed_cap=2_000_000,
+        allowed=None, price=_TWO_VENDORS["monid"],
+    )
+
+    assert got.verdict == verdict
+    # The cap's sum is the calling vendor's alone.
+    sums_sql, sums_params = cursor.executed[1]
+    assert "vendor = %(vendor)s" in sums_sql and sums_params["vendor"] == "monid"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("estimate", "verdict"), [(329.0, "ok"), (330.0, "exceeds")])
+async def test_a_call_must_leave_credits_over_despite_float_prices(estimate, verdict):
+    """329 units at 0.001 is 0.32900000000000001 in floats. A hold that
+    leaves exactly 0 is refused, as the platform's near-limit check refuses
+    it, so a call sent while that check has no verdict is refused alike."""
+    got = await _reserve_with(
+        _reserving(), vendor="monid", tool="run_channel", estimate=estimate, owed_cap=2_000_000,
+        allowed=0.33, price=_TWO_VENDORS["monid"],
+    )
+
+    assert got.verdict == verdict
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("price", [0.0, -1.0, float("nan"), float("inf")])
+async def test_a_hold_needs_a_price_above_zero(price):
+    with pytest.raises(ValueError):
+        await _reserve_with(_reserving(), estimate=5.0, allowed=100.0, price=price)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rate", [0.0, -1.0, float("nan"), float("inf")])
+async def test_a_hold_needs_a_rate_above_zero(rate):
+    with pytest.raises(ValueError):
+        await _reserve_with(_reserving(), estimate=5.0, allowed=None, rate=rate)
+
+
+@pytest.mark.asyncio
+async def test_the_hold_stores_its_price_at_the_rate_and_the_rate_itself():
+    """The rate multiplies this call's price, against the balance and on the
+    row, which keeps it for the settle."""
+    cursor = _reserving(spent=9.0)
+    got = await _reserve_with(
+        cursor, vendor="monid", tool="run_channel", estimate=40_000.0, owed_cap=2_000_000,
+        allowed=60.0, price=_TWO_VENDORS["monid"], rate=1.25,
+    )
+
+    # 40,000 units at 0.001 x 1.25 is 50 credits, one under what is left.
+    assert got.verdict == "ok" and got.units == 40_000.0
+    params = _inserted(cursor)
+    assert params[-3:] == (40_000.0, Decimal("50.0000"), Decimal("1.25"))
+
+    # Exactly what is left, at the rate.
+    over = await _reserve_with(
+        _reserving(spent=10.0), vendor="monid", tool="run_channel", estimate=40_000.0,
+        owed_cap=2_000_000, allowed=60.0, price=_TWO_VENDORS["monid"], rate=1.25,
+    )
+    assert over.verdict == "exceeds"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spent", "verdict", "units"),
+    [
+        # 0.3 credits left at 0.001 a unit: held at 299 of the card's 1000,
+        # leaving a unit's worth over.
+        (99.7, "ok", 299.0),
+        # 0.3005 left: 300 units leave 0.0005.
+        (99.6995, "ok", 300.0),
+        # Room for all of it: held at the estimate.
+        (0.0, "ok", 1000.0),
+        # Under one unit left.
+        (99.9995, "exhausted", 0.0),
+    ],
+)
+async def test_a_call_that_may_shrink_is_held_at_what_is_left(spent, verdict, units):
+    """A vendor that enforces the ceiling it is sent was refused whenever its
+    card's cap passed the balance, though a run usually costs far less."""
+    cursor = _Cursor([{"owed": 0, "spent": spent}, {"id": 3}])
+    got = await _reserve_with(
+        cursor, vendor="monid", tool="run_channel", estimate=1000.0, owed_cap=2_000_000,
+        allowed=100.0, price=_TWO_VENDORS["monid"], shrink=True,
+    )
+
+    assert got.verdict == verdict
+    assert got.units == units
+    if verdict == "ok":
+        held, credits, rate = _inserted(cursor)[-3:]
+        assert held == units and credits == Decimal(int(units)) * Decimal("0.001")
+        assert rate == Decimal("1.0")
+
+
+@pytest.mark.asyncio
+async def test_only_a_call_that_may_shrink_is_shrunk():
+    got = await _reserve_with(
+        _reserving(spent=99.7), vendor="monid", tool="run_channel", estimate=1000.0,
+        owed_cap=2_000_000, allowed=100.0, price=_TWO_VENDORS["monid"],
+    )
+
+    assert got.verdict == "exceeds"
+
+
+@pytest.mark.asyncio
+async def test_with_no_balance_a_call_that_may_shrink_keeps_its_estimate():
+    got = await _reserve_with(
+        _reserving(), vendor="monid", tool="run_channel", estimate=1000.0,
+        owed_cap=2_000_000, allowed=None, price=_TWO_VENDORS["monid"], shrink=True,
+    )
+
+    assert got.units == 1000.0
+
+
+async def _confirm_with(cursor: _Cursor, **kwargs):
+    from src.server.database import metered_vendor_calls
+
+    args = dict(user_id=USER, vendor="firecrawl", price=1.0, shrink=False, balance_read_at=1.0)
+    with patch.object(metered_vendor_calls, "get_db_connection", _ledger(cursor)):
+        return await metered_vendor_calls.confirm(3, **{**args, **kwargs})
+
+
+def _confirming(units: float, credits: float, spent: float, rate: float = 1.0) -> _Cursor:
+    """Hold 3 of ``units`` held at ``credits``, ``spent`` (the hold included)
+    against the balance."""
+    return _Cursor([{"units": units, "credits": credits, "rate": rate}, {"owed": 0, "spent": spent}])
+
+
+def _writes(cursor: _Cursor) -> list[tuple[str, tuple]]:
+    return [(sql, p) for sql, p in cursor.executed if sql.lstrip().startswith(("UPDATE", "DELETE"))]
+
+
+@pytest.mark.asyncio
+async def test_a_hold_that_still_fits_a_later_read_is_kept_untouched():
+    cursor = _confirming(units=10, credits=10, spent=50)
+
+    got = await _confirm_with(cursor, allowed=60.0)
+
+    assert got == ("ok", 3, 10, 10.0)
+    assert _writes(cursor) == []
+
+
+@pytest.mark.asyncio
+async def test_a_hold_that_may_shrink_is_cut_to_what_a_later_read_left():
+    # 45 credits of other calls against 50: four of the ten units held
+    # leave some over.
+    cursor = _confirming(units=10, credits=10, spent=55)
+
+    got = await _confirm_with(cursor, allowed=50.0, shrink=True)
+
+    assert (got.verdict, got.units, got.left) == ("ok", 4.0, 1.0)
+    [(sql, params)] = _writes(cursor)
+    assert sql.startswith("UPDATE") and params == (4.0, Decimal(4), 3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "spent, shrink, verdict",
+    [
+        (60, True, "exhausted"),
+        (55, False, "exceeds"),
+        # Fits exactly, so leaves nothing over.
+        (50, False, "exceeds"),
+        (60, False, "exhausted"),
+    ],
+)
+async def test_a_hold_a_later_read_has_no_room_for_is_deleted(spent, shrink, verdict):
+    cursor = _confirming(units=10, credits=10, spent=spent)
+
+    got = await _confirm_with(cursor, allowed=50.0, shrink=shrink)
+
+    assert got.verdict == verdict and got.hold_id is None
+    [(sql, params)] = _writes(cursor)
+    assert sql.startswith("DELETE") and params == (3,)
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_hold_is_priced_at_the_rate_it_was_held_at():
+    # Ten units held at rate 2 (20 credits); 10 credits of others against 25:
+    # 15 left buys seven whole units at 2.
+    cursor = _confirming(units=10, credits=20, spent=30, rate=2.0)
+
+    got = await _confirm_with(cursor, allowed=25.0, shrink=True)
+
+    assert got.units == 7.0
+    [(_, params)] = _writes(cursor)
+    assert params == (7.0, Decimal(14), 3)
+
+
+@pytest.mark.asyncio
+async def test_admission_hands_reserve_the_balance_in_credits_and_the_vendors_price():
+    from src.server.services.egress import metering
+    from src.server.database.metered_vendor_calls import Reservation
+
+    seen = {}
+
+    async def _reserve(**kwargs):
+        seen.update(kwargs)
+        return Reservation("exhausted")
+
+    with (
+        patch.object(
+            metering,
+            "read_balance",
+            AsyncMock(return_value=Balance(250.0, owed=30.0, rate=1.5, read_at=1000.0)),
+        ),
+        patch.object(metering, "user_credits", lambda meter, n: 4.0 * n),
+        patch.object(metering, "reserve", _reserve),
+    ):
+        with pytest.raises(metering.RelayRejection) as refused:
+            await _admit(_prepared("firecrawl_map", {"url": "https://a.example"}))
+
+    assert refused.value.code is metering.RelayError.CREDITS_EXHAUSTED
+    # The platform's figure with the ledger's owed calls added back: the
+    # ledger subtracts its own live sum of them.
+    assert seen["allowed"] == 280.0
+    assert seen["rate"] == 1.5 and seen["balance_read_at"] == 1000.0
+    assert seen["price"] == 4.0
+    # Firecrawl takes no ceiling, so its calls are never shrunk.
+    assert seen["shrink"] is False
 
 
 @pytest.mark.parametrize("runs", [[], "", 0, False, {}])
@@ -404,13 +738,13 @@ async def test_a_paid_call_with_no_price_per_unit_is_refused():
     from src.server.services.egress import metering
     from src.server.services.egress.errors import RelayError, RelayRejection
 
-    spendable = AsyncMock(return_value=100.0)
+    spendable = AsyncMock(return_value=Balance(100.0))
     with (
         patch.object(metering, "user_credits", lambda meter, n: 0.0),
-        patch.object(metering, "spendable_credits", spendable),
+        patch.object(metering, "read_balance", spendable),
     ):
         with pytest.raises(RelayRejection) as refused:
-            await metering.admit(_prepared("firecrawl_map", {"url": "https://a.example"}), {})
+            await _admit(_prepared("firecrawl_map", {"url": "https://a.example"}))
 
     assert refused.value.code is RelayError.CREDIT_CHECK_UNAVAILABLE
     spendable.assert_not_awaited()
@@ -510,6 +844,7 @@ async def test_sources_of_a_call_charged_at_its_estimate_carry_its_share():
 
     call = _call("firecrawl_crawl", {"url": "https://example.com", "limit": 5})
     call.estimate = 4.5
+    call.rate = 1.5
     call.dispatch.status = 200
     pages = [{"markdown": "p", "metadata": {"sourceURL": f"https://example.com/{i}"}}
              for i in range(2)]
@@ -519,12 +854,12 @@ async def test_sources_of_a_call_charged_at_its_estimate_carry_its_share():
         patch.object(metering, "settle_call", AsyncMock()),
         patch.object(metering, "mark_job", AsyncMock()),
         patch.object(metering, "stage", stage),
-        patch.object(metering, "user_credits", lambda meter, n: 4.0 * n),
     ):
         await call.finish(200, complete=True)
 
-    # ceil(4.5) = 5 Firecrawl credits over two pages, 4 of ours each.
-    assert [s.cost_credits for s in stage.await_args.kwargs["sources"]] == [10.0, 10.0]
+    # ceil(4.5) = 5 Firecrawl credits over two pages, 4 of ours each at a
+    # rate of 1.5.
+    assert [s.cost_credits for s in stage.await_args.kwargs["sources"]] == [15.0, 15.0]
 
 
 @pytest.mark.asyncio
@@ -535,7 +870,7 @@ async def test_a_threadless_call_lands_in_its_own_workspace():
     conn.transaction = lambda: _connection(None)
     taken = [
         {"id": 7, "vendor": "firecrawl", "tool": "firecrawl_map", "vendor_credits": 1.0,
-         "thread_id": None, "thread_workspace_id": None,
+         "credits": 4.0, "thread_id": None, "thread_workspace_id": None,
          "workspace_id": "ws-call", "workspace_thread_id": "latest-in-ws-call"},
     ]
     write = AsyncMock(return_value=True)
@@ -586,7 +921,7 @@ def test_a_denial_maps_by_kind_and_carries_the_message(status, kind, code):
     included, and its message was dropped."""
     from fastapi import HTTPException
 
-    from src.server.services.egress.metering import _quota_refusal
+    from src.server.services.egress.paid_balance import quota_refusal as _quota_refusal
 
     refusal = _quota_refusal(
         HTTPException(status, detail={"type": kind, "message": "Why, in words."})
@@ -601,23 +936,22 @@ def test_a_denial_maps_by_kind_and_carries_the_message(status, kind, code):
 async def test_a_call_charged_after_the_balance_read_counts_against_it():
     """Another worker's call settled between the balance read and the hold
     was neither owed nor in the balance, so the hold overshot by its cost."""
-    import time
+    from types import SimpleNamespace
 
     from src.server.database import metered_vendor_calls
 
-    cursor = _Cursor([{"owed": 0, "unseen": 3}, {"id": 3}])
-    with patch.object(metered_vendor_calls, "get_db_connection", _ledger(cursor)):
-        got, _ = await metered_vendor_calls.reserve(
-            user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
-            vendor="firecrawl", tool="firecrawl_scrape", estimate=3.0, owed_cap=1000,
-            allowed=5.0, balance_read_at=time.monotonic() - 4.0,
+    cursor = _reserving(spent=3)
+    with patch.object(metered_vendor_calls, "time", SimpleNamespace(time=lambda: 1_000.0)):
+        got = await _reserve_with(
+            cursor, tool="firecrawl_scrape", estimate=3.0, allowed=5.0, balance_read_at=996.0
         )
 
-    assert got == "exceeds"
-    # The read's age, taken under the lock, is compared in the database's
-    # clock, never an app timestamp against ``collected_at``.
+    assert got.verdict == "exceeds"
+    # The read's age, taken under the lock from a wall-clock read time (so a
+    # read made or cached on another worker carries its own), is compared in
+    # the database's clock, never an app timestamp against ``collected_at``.
     (age,) = [p["age"] for _, p in cursor.executed if isinstance(p, dict)]
-    assert 4.0 + metered_vendor_calls._READ_MARGIN_S <= age < 5.0 + metered_vendor_calls._READ_MARGIN_S
+    assert age == 4.0 + metered_vendor_calls._READ_MARGIN_S
 
 
 def _catalog(**capabilities):
@@ -686,8 +1020,8 @@ async def test_no_account_is_created_for_a_user_with_nothing_to_spend():
         patch.object(firecrawl_accounts.db, "get_account_key", AsyncMock(return_value=None)),
         patch.object(firecrawl_accounts, "_remembered_refusal", AsyncMock(return_value=None)),
         patch(
-            "src.server.services.egress.metering.spendable_credits",
-            AsyncMock(return_value=0.0),
+            "src.server.services.egress.paid_balance.read_balance",
+            AsyncMock(return_value=Balance(0.0)),
         ),
         patch.object(firecrawl_accounts, "_partner_post", partner),
     ):
@@ -723,8 +1057,8 @@ async def test_a_partner_refusal_is_remembered():
         patch.object(firecrawl_accounts.db, "get_account_key", AsyncMock(return_value=None)),
         patch("src.utils.cache.redis_cache.get_cache_client", lambda: _Cache()),
         patch(
-            "src.server.services.egress.metering.spendable_credits",
-            AsyncMock(return_value=50.0),
+            "src.server.services.egress.paid_balance.read_balance",
+            AsyncMock(return_value=Balance(50.0)),
         ),
         patch.object(firecrawl_accounts, "_partner_post", partner),
     ):
@@ -771,7 +1105,7 @@ async def test_a_charge_is_stamped_by_its_transactions_last_statement():
     async def _settle(c, hold_id, **kwargs):
         order.append("settle")
         return {"id": 9, "vendor": "firecrawl", "tool": "t", "vendor_credits": 1.0,
-                "thread_id": "t", "thread_workspace_id": "w"}
+                "credits": 4.0, "thread_id": "t", "thread_workspace_id": "w"}
 
     async def _write(**kwargs):
         order.append("usage")
@@ -785,7 +1119,7 @@ async def test_a_charge_is_stamped_by_its_transactions_last_statement():
         patch.object(metered_vendor_calls, "stamp_collected", _stamp),
         patch("src.server.services.persistence.usage.persist_between_turns", new=_write),
     ):
-        await metered_charges.settle_call(USER, 9, credits=1.0, job_ref=None)
+        await metered_charges.settle_call(USER, 9, credits=1.0, job_ref=None, price=4.0)
 
     assert order == ["settle", "usage", "stamp [9]"]
 
@@ -849,16 +1183,19 @@ def _stale(id_: int, created: int, estimate: float, job: str = "crawl:j") -> dic
 
     return {"id": id_, "vendor": "firecrawl", "job_ref": job, "status": "held",
             "created_at": datetime(2026, 11, 15, 0, created, tzinfo=UTC),
-            "vendor_credits": estimate}
+            "vendor_credits": estimate, "priced": True}
 
 
-async def _sweep(owed: list, charged: float) -> _SweepCursor:
+async def _sweep(owed: list, charged: float, prices: dict | None = None) -> _SweepCursor:
     from src.server.database import metered_vendor_calls
 
     cursor = _SweepCursor(owed, charged=charged)
     conn = MagicMock()
     conn.cursor = lambda **kwargs: cursor
-    await metered_vendor_calls.take_owed(conn, USER, stale_after_s=420.0)
+    await metered_vendor_calls.take_owed(
+        conn, USER, stale_after_s=420.0, vendors={"firecrawl"},
+        legacy_prices={"firecrawl": 4.0} if prices is None else prices,
+    )
     return cursor
 
 
@@ -877,8 +1214,10 @@ async def test_the_sweep_nets_a_job_hold_under_the_jobs_lock_after_its_rows():
         (metered_vendor_calls.advisory_key("metered_vendor_job", USER, "firecrawl", "crawl:j"),),
     )
     assert "SUM(vendor_credits)" in cursor.executed[2][0]
-    # Only the rows locked first are taken.
-    assert cursor.executed[-1][1] == ([7],)
+    # Only the rows locked first are taken; a row from before rows stored
+    # their credits is priced at its vendor's price.
+    prices, ids = cursor.executed[-1][1]
+    assert ids == [7] and prices.obj == {"firecrawl": 4.0}
 
 
 @pytest.mark.asyncio
@@ -888,10 +1227,11 @@ async def test_a_jobs_stale_holds_are_netted_together_oldest_first():
     # The job has charged 4 so far; the start was held at 5, a later poll at 6.
     cursor = await _sweep([_stale(8, 2, 6.0), _stale(7, 1, 5.0)], charged=4.0)
 
-    netted = [p for sql, p in cursor.executed if sql.startswith("UPDATE metered_vendor_calls SET")]
+    netted = [p for sql, p in cursor.executed if sql.startswith("UPDATE metered_vendor_calls m SET")]
     # Oldest first, each against what the job charged before it: 5 - 4, then
-    # 6 - 5. The job is charged 6 in all, its largest total, not 4 + 1 + 2.
-    assert netted == [(1.0, 7), (1.0, 8)]
+    # 6 - 5. The job is charged 6 in all, its largest total, not 4 + 1 + 2,
+    # each netted hold repriced at its own rate.
+    assert netted == [(1.0, 1.0, Decimal("4.0"), 7), (1.0, 1.0, Decimal("4.0"), 8)]
 
 
 @pytest.mark.asyncio
@@ -901,9 +1241,30 @@ async def test_a_stale_hold_its_job_already_covers_is_dropped():
     assert ("DELETE FROM metered_vendor_calls WHERE id = %s", (7,)) in cursor.executed
 
 
+@pytest.mark.asyncio
+async def test_a_job_with_no_price_keeps_its_holds_and_their_credits():
+    """Netted with no price, a priced job hold's credits were overwritten
+    with NULL and committed, though the take left it owed, so the balance
+    check counted that debt as nothing."""
+    cursor = await _sweep([_stale(7, 1, 3.0), _stale(8, 2, 5.0, job="crawl:k")], 0.0, prices={})
+
+    # Nothing locked, netted, written or taken: the next pass with a price
+    # nets the job whole.
+    assert [sql for sql, _ in cursor.executed if "FOR UPDATE" not in sql] == []
+
+
 # ---------------------------------------------------------------------------
 # A balance that is not a number, and a crawl total whose settle never landed
 # ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _platform_without_cache():
+    with (
+        patch("src.server.services.platform_client.platform_gating_active", lambda: True),
+        patch("src.server.services.egress.paid_balance._cache", lambda: None),
+    ):
+        yield
 
 
 @pytest.mark.asyncio
@@ -911,15 +1272,18 @@ async def test_a_stale_hold_its_job_already_covers_is_dropped():
 async def test_a_balance_that_is_not_a_finite_number_is_a_check_to_retry(spendable):
     """NaN passed through, and every comparison with it is false, so the
     owed cap bounded nothing; a non-numeric value raised a 500."""
-    from src.server.services.egress.metering import spendable_for_paid_calls
     from src.server.services.egress.errors import RelayRejection
+    from src.server.services.egress.paid_balance import read_balance
 
-    with patch(
-        "src.server.dependencies.usage_limits._admitted_quota",
-        new=AsyncMock(return_value={"allowed": True, "spendable_credits": spendable}),
+    with (
+        _platform_without_cache(),
+        patch(
+            "src.server.dependencies.usage_limits._admitted_quota",
+            new=AsyncMock(return_value={"allowed": True, "spendable_credits": spendable}),
+        ),
     ):
         with pytest.raises(RelayRejection) as refused:
-            await spendable_for_paid_calls(USER)
+            await read_balance(USER)
 
     assert refused.value.code.value == "credit_check_unavailable"
     assert refused.value.status == 503
@@ -928,13 +1292,16 @@ async def test_a_balance_that_is_not_a_finite_number_is_a_check_to_retry(spendab
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("spendable", "read"), [(12.5, 12.5), ("3", 3.0), (-2, -2.0), (None, None)])
 async def test_a_finite_balance_is_read_as_sent(spendable, read):
-    from src.server.services.egress.metering import spendable_for_paid_calls
+    from src.server.services.egress.paid_balance import read_balance
 
-    with patch(
-        "src.server.dependencies.usage_limits._admitted_quota",
-        new=AsyncMock(return_value={"allowed": True, "spendable_credits": spendable}),
+    with (
+        _platform_without_cache(),
+        patch(
+            "src.server.dependencies.usage_limits._admitted_quota",
+            new=AsyncMock(return_value={"allowed": True, "spendable_credits": spendable}),
+        ),
     ):
-        assert await spendable_for_paid_calls(USER) == read
+        assert (await read_balance(USER)).spendable == read
 
 
 @pytest.mark.asyncio
@@ -959,8 +1326,8 @@ async def test_a_crawl_poll_whose_settle_fails_keeps_its_reported_total_for_the_
     mark.assert_awaited_once_with(7, "crawl:job-1", 9.0)
     # The job had charged 4 on earlier polls: the sweep charges the growth.
     cursor = await _sweep([_stale(7, 1, 9.0, job="crawl:job-1")], charged=4.0)
-    netted = [p for sql, p in cursor.executed if sql.startswith("UPDATE metered_vendor_calls SET")]
-    assert netted == [(5.0, 7)]
+    netted = [p for sql, p in cursor.executed if sql.startswith("UPDATE metered_vendor_calls m SET")]
+    assert netted == [(5.0, 5.0, Decimal("4.0"), 7)]
 
 
 @pytest.mark.asyncio
@@ -1067,18 +1434,19 @@ async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first(
         await both.wait()
         raise RelayRejection(402, RelayError.CREDITS_EXHAUSTED, "out")
 
+
     async def _catalog(*args, **kwargs):
         await both.wait()
         raise RuntimeError("catalog down")
 
     prepared = _prepared("firecrawl_map", {"url": "https://a.example"})
     with (
-        patch.object(metering, "spendable_for_paid_calls", _balance),
+        patch.object(metering, "read_balance", _balance),
         patch.object(prepared.platform.account.meter, "load_catalog", _catalog),
         patch.object(metering, "user_credits", lambda meter, n: float(n)),
     ):
         with pytest.raises(RelayRejection) as refused:
-            await asyncio.wait_for(metering.admit(prepared, {}), 1)
+            await asyncio.wait_for(_admit(prepared), 1)
 
     assert refused.value.code is RelayError.CREDITS_EXHAUSTED
 
@@ -1108,12 +1476,12 @@ async def test_the_catalog_kept_for_everyone_is_read_naming_no_caller():
         "x-caller-id": "u-1", "x-desk": "desk-1", "X_Desk": "desk-1",
     }
     with (
-        patch.object(metering, "spendable_for_paid_calls", AsyncMock(return_value=100.0)),
+        patch.object(metering, "read_balance", AsyncMock(return_value=Balance(100.0))),
         patch.object(prepared.platform.account.meter, "load_catalog", _catalog),
         patch.object(metering, "user_credits", lambda meter, n: float(n)),
         pytest.raises(Exception),
     ):
-        await metering.admit(prepared, {})
+        await _admit(prepared)
 
     assert sent == [{"authorization": "Bearer k", "user-agent": "LangAlpha"}]
 
@@ -1141,7 +1509,7 @@ async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
         seen.append(stale_after_s)
         return True
 
-    async def _take_owed(conn, user_id, *, stale_after_s):
+    async def _take_owed(conn, user_id, *, stale_after_s, vendors, legacy_prices, skip_locked):
         seen.append(stale_after_s)
         return []
 
@@ -1165,3 +1533,56 @@ async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
     sql, params = probe.execute.await_args.args
     assert "make_interval(secs => %s)" in sql
     assert params == (USER, metering.STALE_HOLD_S)
+
+
+@pytest.mark.asyncio
+async def test_a_commands_line_prices_a_row_from_before_rows_stored_credits():
+    """A command running across the deploy reads a row an earlier build
+    charged at its units' price and wrote no credits for: the line names that
+    price, not 0."""
+    from src.server.database import metered_vendor_calls
+
+    rows = [
+        {"vendor": "firecrawl", "tool": "firecrawl_scrape", "vendor_credits": 1.5,
+         "credits": None, "status": "settled"},
+        {"vendor": "firecrawl", "tool": "firecrawl_scrape", "vendor_credits": 1.0,
+         "credits": Decimal("4"), "status": "settled"},
+    ]
+    with (
+        patch.object(metered_vendor_calls, "calls_of", AsyncMock(return_value=rows)),
+        patch.object(metered_charges, "_meter", lambda vendor: FirecrawlMeter()),
+        patch.object(metered_charges, "_per_unit", lambda name: 4.0),
+    ):
+        line = await metered_charges.command_charges(USER, "abcdef0123456789")
+
+    assert line.endswith("(12 credits charged).")
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_resumes_where_a_capped_pass_stopped():
+    """A pass stops at its page cap; were the next to start over, users whose
+    calls stay owed (no meter, no price) would fill every pass and hide the
+    users after them. The next pass resumes, and wraps at the end."""
+    from src.server.database import metered_vendor_calls
+    from src.server.services import paid_call_sweep
+
+    owing = [f"u{i:03d}" for i in range(7)]
+    seen: list[str | None] = []
+
+    async def _owed_users(*, older_than_s, limit, after=None):
+        seen.append(after)
+        rest = [u for u in owing if after is None or u > after][:limit]
+        return [{"user_id": u, "thread_id": "t", "workspace_id": "w"} for u in rest]
+
+    with (
+        patch.object(paid_call_sweep, "SWEEP_BATCH_LIMIT", 2),
+        patch.object(paid_call_sweep, "SWEEP_MAX_PAGES", 2),
+        patch.object(metered_vendor_calls, "owed_users", _owed_users),
+        patch.object(metered_charges, "charge_owed", AsyncMock(return_value=0)),
+    ):
+        sweeper = paid_call_sweep.PaidCallSweeper()
+        for _ in range(3):
+            await sweeper.sweep_once()
+
+    # The second pass resumes past u003 and reaches the end; the third wraps.
+    assert seen == [None, "u001", "u003", "u005", None, "u001"]

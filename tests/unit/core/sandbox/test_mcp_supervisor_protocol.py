@@ -602,6 +602,31 @@ def test_reply_too_large_survives_supervisor_exchange(start_supervisor, monkeypa
 
 
 @pytest.mark.needs_host("unix_socket")
+def test_a_refusal_before_sending_is_not_reported_as_a_call_that_may_have_run(
+    start_supervisor, monkeypatch
+):
+    from harness.core.sandbox import mcp_client_runtime as c
+
+    backend = FakeBackend({"alpha"})
+    backend.error = c._NotSent(
+        "MCP server alpha: relay rejected the call [credits_exhausted]", "alpha.quote"
+    )
+    harness = start_supervisor(backend)
+    monkeypatch.setattr(c, "_supervisor_unavailable", False)
+    monkeypatch.setattr(c, "_supervisor_socket_path", lambda: harness.supervisor.socket_path)
+    monkeypatch.setattr(c, "_workspace_view", lambda: {
+        "workspace_id": "ws-default", "path": _DEFAULT_CALL_CONFIG["path"]
+    })
+    monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+    with pytest.raises(c._NotSent) as error:
+        c._supervisor_reply("alpha", "quote", {})
+    # The same text the call raises in process.
+    assert str(error.value) == str(backend.error) == (
+        "alpha.quote was not run: MCP server alpha: relay rejected the call [credits_exhausted]"
+    )
+
+
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()

@@ -24,6 +24,7 @@ Usage:
 """
 
 import logging
+import math
 from typing import Dict, Any, Optional
 from pathlib import Path
 
@@ -61,6 +62,25 @@ def _load_legacy_pricing_from_manifest() -> Dict[str, Any]:
     return manifest.get("infrastructure_pricing") or {}
 
 
+def _valid_price(name: str, value: Any) -> float:
+    """``credits_per_use`` as a float, or 0 for a value that is not a finite
+    number of at least 0, logged as an error. Checked once here, so a typo in
+    a manifest is caught at load: a string would raise inside every charge
+    that multiplies it, and a negative price would credit the user. A price
+    of 0 reads as unpriced, which a paid call's admission refuses."""
+    try:
+        price = float(value) if not isinstance(value, bool) else math.nan
+    except (TypeError, ValueError, OverflowError):
+        price = math.nan
+    if not (math.isfinite(price) and price >= 0):
+        logger.error(
+            f"[InfrastructureCosts] {name} has credits_per_use {value!r}, not a finite "
+            f"number of at least 0; it is treated as unpriced"
+        )
+        return 0.0
+    return price
+
+
 def _build_pricing_table() -> Dict[str, Any]:
     """
     Merge web-manifest pricing with any remaining legacy entries.
@@ -90,6 +110,13 @@ def _build_pricing_table() -> Dict[str, Any]:
             }
 
     pricing.update(get_auxiliary_pricing())
+    # Copies: the entries may be the manifests' own cached dicts.
+    for name, entry in list(pricing.items()):
+        if isinstance(entry, dict) and "credits_per_use" in entry:
+            pricing[name] = {
+                **entry,
+                "credits_per_use": _valid_price(name, entry["credits_per_use"]),
+            }
 
     logger.info(
         f"Loaded infrastructure pricing: {len(pricing)} entries "
@@ -134,6 +161,7 @@ TOOL_TO_SERVICE_MAPPING = {
     "FirecrawlCrawlTool": "firecrawl_crawl",
     "FirecrawlMapTool": "firecrawl_map",
     "FirecrawlCredits": "firecrawl_credits",
+    "MonidCredits": "monid_credits",
     "TavilyResearchTool": "tavily_research",
     "ExaResearchTool": "exa_research",
     "ParallelResearchTool": "parallel_research",

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "monid",
+  "version": "1.0.0",
+  "description": "Social sentiment and alternative data by channel: Reddit, X, Truth Social, Chinese social media, news sentiment, Fear & Greed, retail flow, congress trades, web traffic, app stores, search interest, hiring, reviews, crypto derivatives and prediction markets, called from code and charged per call.",
+  "homepage": "https://langalpha.ai",
+  "repository": "https://github.com/ginlix-ai/langalpha",
+  "license": "Apache-2.0",
+  "keywords": [
+    "alternative-data",
+    "social-sentiment",
+    "monid"
+  ],
+  "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "monid": {
+          "description": "Social sentiment and alternative data by channel. Paid per call.",
+          "instruction": "One tool, run_channel(channel, inputs), called from code. Find the channel and its inputs in .agents/skills/alt-data/ before the first call; every call is charged to the user.",
+          "tool_exposure_mode": "summary",
+          "icon": "monid.ai",
+          "auth": "monid_account",
+          "relay": true,
+          "readiness": "optional",
+          "timeout_seconds": 110,
+          "save_results": true,
+          "tools": [
+            "run_channel"
+          ]
+        }
+      },
+      "skills": {
+        "alt-data": {
+          "needs_servers": [
+            "monid"
+          ]
+        }
+      },
+      "icon": "monid.ai"
+    }
+  }
+}

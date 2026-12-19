@@ -1,0 +1,19 @@
+provider: litescrape
+endpoint: /ashby/search
+max_cost_usd: 0.0005
+places:
+  board: query
+  q: query
+  location: query
+  department: query
+  workplace_type: query
+  employment_type: query
+  page: query
+  limit: query
+records: jobs_results
+next: pagination.next_page
+total: search_information.total_results
+from:
+  salary: salary.text
+  compensation: compensation.compensationTierSummary
+  pay_components: compensation.summaryComponents

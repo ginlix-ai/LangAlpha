@@ -82,6 +82,7 @@ class ServerMeta(BaseModel):
     host_arguments: dict[str, str] = Field(default_factory=dict)
     audience: MCPAudience | None = None
     identity_headers: dict[str, str] = Field(default_factory=dict)
+    save_results: bool = False
 
     model_config = {"extra": "forbid"}
 
@@ -349,6 +350,7 @@ def _server(
         "host_arguments": dict(meta.host_arguments),
         "audience": meta.audience,
         "identity_headers": dict(meta.identity_headers),
+        "save_results": meta.save_results,
     }
     if transport == "stdio":
         return MCPServerConfig(

@@ -40,13 +40,19 @@ def _http() -> HttpPart:
 
 def _credential_kinds() -> Mapping[str, CredentialKind]:
     from src.server.services.egress.firecrawl_meter import FirecrawlMeter
-    from src.server.services.egress.platform_accounts import PlatformAccount, account_kind
+    from src.server.services.egress.monid_meter import MonidMeter
+    from src.server.services.egress.platform_accounts import (
+        PlatformAccount,
+        account_kind,
+        shared_key_account,
+    )
     from src.server.services.firecrawl_accounts import (
         firecrawl_configured,
         firecrawl_key_for,
         provision_firecrawl_account,
         recheck_firecrawl_key,
     )
+    from src.server.services.monid.channels import channels
 
     return {
         # The Firecrawl account provisioned for the user (``plugins/firecrawl``).
@@ -60,6 +66,18 @@ def _credential_kinds() -> Mapping[str, CredentialKind]:
                 vendor="firecrawl",
                 name="Firecrawl",
                 terms_url="https://www.firecrawl.dev/terms-of-service",
+            )
+        ),
+        # The deployment's one Monid key, shared by every user (``plugins/monid``):
+        # the meter and each user's credits bound what a user spends on it. Off
+        # with no channel card to run.
+        "monid_account": account_kind(
+            shared_key_account(
+                env_key="MONID_API_KEY",
+                configured=lambda: bool(channels()),
+                meter=MonidMeter(),
+                vendor="monid",
+                name="Monid",
             )
         ),
     }
@@ -94,6 +112,10 @@ PACK = Pack(
             # Has a model describe MCP servers; a claim on each job's row under its
             # scope's advisory lock dedups it across workers.
             singleton("McpDescriptionWorker", "src.server.services.mcp_descriptions.worker"),
+            # Charges paid relay calls no settle charged (stale holds, calls with
+            # no thread) without waiting for the user's next turn; its take skips
+            # rows another worker holds.
+            singleton("PaidCallSweeper", "src.server.services.paid_call_sweep"),
         ),
     ),
 )

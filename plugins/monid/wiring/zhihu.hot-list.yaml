@@ -1,0 +1,11 @@
+provider: tikhub
+endpoint: /api/v1/zhihu/web/fetch_hot_list
+max_cost_usd: 0.0025
+records: data
+from:
+  heat: detail_text
+  title: target.title
+  excerpt: target.excerpt
+  created: target.created
+  answer_count: target.answer_count
+  follower_count: target.follower_count

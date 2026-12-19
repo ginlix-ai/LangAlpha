@@ -1,0 +1,13 @@
+provider: litescrape
+endpoint: /workday/jobs
+max_cost_usd: 0.0005
+places:
+  host: query
+  tenant: query
+  board: query
+  query: query
+  offset: query
+  limit: query
+records: jobs
+next: next_offset
+total: total

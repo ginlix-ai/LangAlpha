@@ -1,0 +1,5 @@
+provider: finviz
+endpoint: /get_stock_news_sentiment
+max_cost_usd: 0.025
+places: {ticker: query}
+records: data.items

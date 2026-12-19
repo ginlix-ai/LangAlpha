@@ -698,6 +698,12 @@ class MCPServerConfig(BaseModel):
     # vendor, so a shared workspace's computer, whose calls are its holder's,
     # goes without the server.
     identity_headers: dict[str, str] = Field(default_factory=dict)
+    # Whether the computer's client keeps a copy of each successful reply
+    # this server gives the agent's code, in the calling workspace's
+    # ``WorkspaceLayout.TOOL_RESULTS_DIR``, so a script that dies after a
+    # paid call can read the reply back rather than pay again. Only for a
+    # trusted server: the client ignores it on a user or organization one.
+    save_results: bool = False
 
     @property
     def relay_bound(self) -> bool:

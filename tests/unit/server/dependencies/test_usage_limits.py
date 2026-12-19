@@ -395,6 +395,25 @@ async def test_transport_failure_is_retried_for_strict_callers():
 
 
 @pytest.mark.asyncio
+async def test_a_strict_caller_may_take_no_verdict_without_the_retries():
+    """A check that stands on an earlier read gains nothing from waiting out
+    a restart but seconds."""
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(side_effect=httpx.ConnectError("connection refused"))
+
+    with _unreachable_service(mock_client):
+        from src.server.services.platform_client import (
+            call_validate,
+            QuotaServiceUnavailable,
+        )
+
+        with pytest.raises(QuotaServiceUnavailable):
+            await call_validate("user-1", strict=True, retry=False)
+
+    assert mock_client.post.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_fail_open_callers_do_not_retry():
     """They already treat no answer as "carry on", so a second ask only costs.
 

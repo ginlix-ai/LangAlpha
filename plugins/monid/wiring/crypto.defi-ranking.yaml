@@ -1,0 +1,8 @@
+provider: surf
+endpoint: /project/defi/ranking
+max_cost_usd: 0.03
+places:
+  metric: query
+  limit: query
+  offset: query
+records: data

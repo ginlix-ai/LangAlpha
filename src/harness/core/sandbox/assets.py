@@ -381,6 +381,16 @@ async def _compute_sandbox_manifest(
     builtin_remote_hash = _compute_builtin_remote_config_hash(sandbox)
     if builtin_remote_hash:
         source_versions["builtin_remote_config"] = builtin_remote_hash
+    # Which built-ins keep their replies, whatever their transport: the entry
+    # carries the flag, so turning it on or off has to regenerate the client.
+    # Only when one does, so every other workspace's version is unchanged.
+    saving = sorted(
+        s.name
+        for s in sandbox._builtin_servers()
+        if s.enabled and s.save_results
+    )
+    if saving:
+        source_versions["builtin_save_results"] = ",".join(saving)
     tm_version = _hash_dict(source_versions)
     modules["tool_modules"] = {
         "version": tm_version,

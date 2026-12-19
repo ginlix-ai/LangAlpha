@@ -1,0 +1,12 @@
+provider: litescrape
+endpoint: /app-store/product
+max_cost_usd: 0.0005
+places: {product_id: query, country: query}
+single: true
+from:
+  rating_distribution: ratings_and_reviews.rating_distribution
+  review_examples: ratings_and_reviews.review_examples
+  privacy: privacy.cards
+  more_by_this_developer: more_by_this_developer.apps
+  you_may_also_like: you_may_also_like.apps
+drop: [review_examples.username, more_by_this_developer.logo, you_may_also_like.logo]

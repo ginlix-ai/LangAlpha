@@ -1,0 +1,5 @@
+provider: tikhub
+endpoint: /api/v1/wechat_mp/v2/fetch_account_articles
+max_cost_usd: 0.025
+records: articles.*.appMsg.detailInfo
+next: next_offset

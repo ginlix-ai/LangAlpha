@@ -1,0 +1,7 @@
+provider: api.kadec0.xyz
+endpoint: /v1/market-sentiment
+max_cost_usd: 0.12
+fixed:
+  query: {asset_class: stocks}
+records: items
+from: {score: stocks.score, label: stocks.label, timestamp: stocks.timestamp, previousClose: stocks.previousClose, trend7d: stocks.trend7d, trend30d: stocks.trend30d, components: stocks.components}

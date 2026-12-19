@@ -1,0 +1,18 @@
+provider: surf
+endpoint: /project/defi/metrics
+max_cost_usd: 0.03
+places:
+  q: query
+  id: query
+  metric: query
+  chain: query
+  from: query
+  to: query
+  limit: query
+  offset: query
+records: data
+total: meta.total
+from:
+  project_id: /project_id
+  project_name: /project_name
+  symbol: /symbol

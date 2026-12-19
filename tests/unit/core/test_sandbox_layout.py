@@ -147,6 +147,7 @@ EXPECTED_WORKSPACE_RELATIVE = {
     "MCP_CLIENT_CONFIG_FILE": ".agents/tools/mcp_client_config.json",
     "THREADS_DIR": ".agents/threads",
     "LARGE_TOOL_RESULTS_DIR": ".agents/large_tool_results",
+    "TOOL_RESULTS_DIR": ".agents/tool_results",
     "SCRATCHPAD_DIR": ".agents/scratchpad",
     "SCRATCHPAD_NOTE_DIR": "note",
     "TRANSCRIPTS_DIR": ".agents/transcripts",

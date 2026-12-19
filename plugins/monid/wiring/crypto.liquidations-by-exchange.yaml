@@ -1,0 +1,7 @@
+provider: surf
+endpoint: /market/liquidation/exchange-list
+max_cost_usd: 0.03
+places:
+  symbol: query
+  time_range: query
+records: data

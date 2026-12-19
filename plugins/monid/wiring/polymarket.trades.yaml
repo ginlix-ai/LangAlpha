@@ -1,0 +1,9 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/polymarket/trades
+max_cost_usd: 0.02
+places:
+  condition_id: query
+  limit: query
+  pagination_key: query
+records: trades
+next: pagination.pagination_key

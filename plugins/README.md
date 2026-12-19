@@ -77,6 +77,21 @@ instead of bending `mcp.json`:
   `tool_exposure_mode` and `icon` too; `vault_blueprints` is read here only,
   because a user plugin declares its credentials through the namespace's
   `secrets[]`, which also says where each one binds.
+  `"save_results": true`, never read from an uploaded plugin, keeps a copy of
+  every successful reply the server gives the agent's code (an error reply
+  is not kept), for a server whose calls cost money: a script that dies after
+  the call leaves the reply on disk, and the agent reads it back rather than
+  paying again. The computer's client writes
+  `{"server", "tool", "arguments", "saved_at", "result"}` as JSON to
+  `<server>/<UTC time>-<tool>-<argument hash>.json` in the calling thread's
+  folder, `.agents/tool_results/<thread>/` in the workspace (the command's
+  `LANGALPHA_TOOL_RESULTS_DIR`), keeps that server's newest 200 there, and
+  adds the file's workspace-relative path to a reply that is an object as
+  `saved_to`. In a shared workspace the app shows the copies only to the
+  people who can open that thread. A copy that cannot be written costs a line on stderr,
+  never the reply. Calls made as direct tool calls rather than from code are
+  not kept. Say where the copies are in the server's `instruction` or the
+  skill that documents the tool, so the agent looks there.
 - **`secrets`** declares each credential an uploaded plugin needs, with the
   vault blueprint fields plus `bind`: where the secret lands. A bind names
   the `mcp.json` key and exactly one of `env` (stdio servers) or `header`

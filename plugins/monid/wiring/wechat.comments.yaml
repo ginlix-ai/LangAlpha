@@ -1,0 +1,7 @@
+provider: tikhub
+endpoint: /api/v1/wechat_mp/v2/fetch_article_comments
+max_cost_usd: 0.025
+records: comments
+next: buffer
+total: total_count
+from: {reply_count: reply_new.reply_total_cnt}

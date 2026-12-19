@@ -1,0 +1,8 @@
+provider: scrapecreators
+endpoint: /truthsocial/user-posts
+max_cost_usd: 0.004
+fixed:
+  query: {trim: true}
+places: {handle: query, next_max_id: query}
+records: posts
+next: next_max_id

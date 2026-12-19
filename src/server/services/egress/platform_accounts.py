@@ -1,15 +1,17 @@
-"""The vendor accounts the host keeps per user for built-in servers.
+"""The vendor accounts the host keeps for built-in servers: one per user, or
+one the whole deployment shares (``shared_key_account``).
 
 A credential kind that carries an account (``AccountKind``) sends the user's
 key on that account, and pairs it with the meter that prices
-the vendor's calls and the terms the user accepts first, so the relay, the
-meter and the charge read one declaration and no generic module names a
-vendor.
+the vendor's calls and the terms the user accepts first, if any, so the
+relay, the meter and the charge read one declaration and no generic module
+names a vendor.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -18,6 +20,7 @@ from harness.config.core import DATA_TOKEN_AUTH
 from src.server.services.egress import builtin_parts
 from src.server.services.egress.builtin_parts import Caller, Credential, CredentialKind
 from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.limits import SharedKeyLimits
 from src.utils.egress_guard import Network
 
 logger = logging.getLogger(__name__)
@@ -45,19 +48,76 @@ class PlatformAccount:
     #: key; read at startup.
     configured: Callable[[], bool]
     meter: Meter
-    #: The vendor's Terms of Service, which the user accepts to have their
-    #: account created (``services.vendor_terms``).
     vendor: str
     name: str
-    terms_url: str
+    #: The vendor's Terms of Service, which the user accepts to have their
+    #: account created (``services.vendor_terms``). None for an account no
+    #: user is asked about: ``key_for`` never raises ``TERMS_REQUIRED``.
+    terms_url: str | None
+    #: Per-user and deployment-wide limits on calls sent on the key, for a
+    #: key every user shares (``shared_key_account``); None for a per-user
+    #: account, whose vendor limits each user apart.
+    shared_limits: SharedKeyLimits | None = None
+
+
+async def _nothing(user_id: str) -> None:
+    return None
+
+
+def shared_key_account(
+    *,
+    env_key: str,
+    configured: Callable[[], bool],
+    meter: Meter,
+    vendor: str,
+    name: str,
+    max_in_flight_per_user: int = 8,
+    calls_per_minute: int = 300,
+) -> PlatformAccount:
+    """An account the whole deployment shares: every user's calls go out on
+    one key, read from the environment variable ``env_key`` at each call so a
+    key the setup step saves applies without a restart. Nothing is created
+    per user, so there are no terms to accept and no key to replace; the
+    meter and the user's credits are what bound each user's spend.
+
+    One user's burst on a shared key reaches the vendor's limits for
+    everyone, so each user may have at most ``max_in_flight_per_user`` paid
+    calls in flight on it and the deployment at most ``calls_per_minute``
+    started in any minute; a call over either waits for a slot before it is
+    refused (``limits.shared_key_slot``).
+
+    ``configured`` says whether the deployment holds what the vendor's
+    server needs beyond the key; the key itself is checked here."""
+
+    async def key_for(user_id: str) -> str:
+        key = os.getenv(env_key)
+        if not key:
+            raise AccountUnavailable("not_configured", f"{env_key} is not set")
+        return key
+
+    return PlatformAccount(
+        key_for=key_for,
+        provision=_nothing,
+        recheck_key=_nothing,
+        configured=lambda: bool(os.getenv(env_key)) and configured(),
+        meter=meter,
+        vendor=vendor,
+        name=name,
+        terms_url=None,
+        shared_limits=SharedKeyLimits(
+            vendor=vendor,
+            per_user_in_flight=max_in_flight_per_user,
+            per_minute=calls_per_minute,
+        ),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
 class AccountKind(CredentialKind):
     """A credential kind whose credential is the user's key on a vendor
     account the host keeps for them: its paid calls are priced by the
-    account's meter, and the account is created only once the user accepts
-    the vendor's terms."""
+    account's meter, and a per-user account is created only once the user
+    accepts the vendor's terms."""
 
     codes: ClassVar[frozenset[RelayError]] = CredentialKind.codes | {RelayError.TERMS_REQUIRED}
 
@@ -131,11 +191,14 @@ class PlatformServer:
         return self.kind.account if isinstance(self.kind, AccountKind) else None
 
 
+def meters() -> list[Meter]:
+    """The meter of every platform account a server here may name."""
+    return [a.meter for a in platform_accounts().values()]
+
+
 def meter_for_vendor(vendor: str) -> Meter | None:
     """The meter whose ledger rows carry ``vendor``."""
-    return next(
-        (a.meter for a in platform_accounts().values() if a.meter.vendor == vendor), None
-    )
+    return next((m for m in meters() if m.vendor == vendor), None)
 
 
 def disable_unreachable_platform_servers(config: Any) -> None:

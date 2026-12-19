@@ -1,0 +1,7 @@
+provider: anyapi
+endpoint: /twitter.profile
+max_cost_usd: 0.0005
+fixed:
+  body: {max_cost_usd: 0.0002}
+records: data
+single: true

@@ -1,0 +1,13 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/polymarket/candlesticks/:hash
+max_cost_usd: 0.02
+places:
+  hash: path
+  interval: query
+records: candlesticks
+from:
+  open: price.open
+  high: price.high
+  low: price.low
+  close: price.close
+  mean: price.mean

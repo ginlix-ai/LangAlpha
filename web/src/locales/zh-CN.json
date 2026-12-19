@@ -1348,7 +1348,8 @@
         "firecrawl_scrape": "网页抓取",
         "firecrawl_search": "搜索",
         "firecrawl_crawl": "整站爬取",
-        "firecrawl_map": "站点地图"
+        "firecrawl_map": "站点地图",
+        "run_channel": "数据频道调用"
       }
     },
     "contextPanel": {

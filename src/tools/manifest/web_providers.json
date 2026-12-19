@@ -413,6 +413,10 @@
     "FirecrawlCredits": {
       "credits_per_use": 4,
       "search_type": "per_firecrawl_credit"
+    },
+    "MonidCredits": {
+      "credits_per_use": 0.001,
+      "search_type": "per_monid_micro_dollar"
     }
   }
 }

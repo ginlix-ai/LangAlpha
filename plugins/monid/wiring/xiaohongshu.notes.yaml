@@ -1,0 +1,5 @@
+provider: tikhub
+endpoint: /api/v1/xiaohongshu/app_v2/search_notes
+max_cost_usd: 0.025
+places: {keyword: query, sort_type: query}
+records: data.items.*.note

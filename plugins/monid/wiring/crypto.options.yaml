@@ -1,0 +1,6 @@
+provider: surf
+endpoint: /market/options
+max_cost_usd: 0.03
+places:
+  symbol: query
+records: data

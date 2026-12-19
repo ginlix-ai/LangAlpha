@@ -202,6 +202,14 @@ mcp:
     #   url: "https://mcp.example.com/research/"
     #   backend_url: "http://127.0.0.1:8005/research/"
 
+  # Networks where the egress relay may dial a built-in that sets relay: true,
+  # over http as well as https. Loopback is where the Monid adapter
+  # (python -m src.server.monid_adapter) listens beside the backend; only a
+  # server declared by a bundle or here can name relay, so users cannot reach
+  # these addresses through it.
+  private_networks:
+    - "127.0.0.1/32"
+
   # Tool discovery settings
   tool_discovery_enabled: true
   lazy_load: true # Load tools on-demand

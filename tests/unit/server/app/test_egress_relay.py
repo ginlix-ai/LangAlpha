@@ -43,7 +43,7 @@ from starlette.requests import Request
 
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
-from src.server.services.egress.limits import RelayLimited
+from src.server.services.egress.limits import RelayLimited, SharedKeyLimits
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
@@ -861,7 +861,7 @@ class TestGrantAuthorization:
         slot_keys: list[str] = []
 
         @asynccontextmanager
-        async def _slot(grant_id: str):
+        async def _slot(grant_id: str, **_kwargs):
             slot_keys.append(grant_id)
             yield
 
@@ -1853,7 +1853,7 @@ def _slot_spy(record: dict[str, int]):
     the slot spans the whole exchange and is never leaked on a failure path."""
 
     @asynccontextmanager
-    async def _acquire(grant_id: str):
+    async def _acquire(grant_id: str, **_kwargs):
         record["entered"] += 1
         try:
             yield
@@ -1871,7 +1871,7 @@ class TestLimits:
     ):
         with patch(
             "src.server.app.egress_relay.acquire_slot",
-            lambda grant_id: _RefusedSlot(kind),
+            lambda grant_id, **_kwargs: _RefusedSlot(kind),
         ):
             resp = await _post(client, token=_jwt())
 
@@ -1887,9 +1887,9 @@ class TestLimits:
 
         from src.server.services.egress.limits import acquire_slot as real
 
-        def _spy(grant_id):
+        def _spy(grant_id, **kwargs):
             seen.append(grant_id)
-            return real(grant_id)
+            return real(grant_id, **kwargs)
 
         with patch("src.server.app.egress_relay.acquire_slot", _spy):
             resp = await _post(client, token=_jwt())
@@ -2599,7 +2599,10 @@ class TestPaidCallDispatch:
     free, though the vendor bills a call it received."""
 
     @pytest.fixture
-    def paid(self, env):
+    def paid(self, env, request):
+        """A Firecrawl account whose calls are paid; ``request.param`` (when
+        parametrized indirectly) gives its shared-key limits, and the
+        ledger's ``verdicts`` the reserve's answers in turn."""
         from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
@@ -2613,20 +2616,26 @@ class TestPaidCallDispatch:
         async def _disabled(user_id: str) -> frozenset[str]:
             return frozenset()
 
-        ledger = {"released": [], "settled": []}
+        ledger = {"released": [], "settled": [], "verdicts": []}
 
         async def _reserve(**kwargs):
+            from src.server.database.metered_vendor_calls import Reservation
+
+            if ledger["verdicts"] and ledger["verdicts"].pop(0) != "ok":
+                return Reservation("exhausted")
             kwargs["on_hold"](41)
-            return "ok", 41
+            return Reservation("ok", 41, kwargs["estimate"])
 
         async def _release(hold_id):
             ledger["released"].append(hold_id)
 
-        async def _settle(user_id, hold_id, *, credits, job_ref):
+        async def _settle(user_id, hold_id, *, credits, job_ref, price):
             ledger["settled"].append((hold_id, credits))
 
         async def _spendable(user_id):
-            return None
+            from src.server.services.egress.paid_balance import Balance
+
+            return Balance(None)
 
         server = MCPServerConfig(
             name=PLATFORM_SERVER, transport="http", url=DESTINATION, auth="firecrawl_account"
@@ -2649,10 +2658,11 @@ class TestPaidCallDispatch:
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True, meter=FirecrawlMeter(), vendor="firecrawl",
                     name="Firecrawl", terms_url="https://www.firecrawl.dev/terms-of-service",
+                    shared_limits=getattr(request, "param", None),
                 ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
-            patch(f"{metering}.spendable_credits", _spendable),
+            patch(f"{metering}.read_balance", _spendable),
             patch(f"{metering}.user_credits", lambda meter, n: float(n)),
             patch(f"{metering}.reserve", _reserve),
             patch(f"{metering}.release", _release),
@@ -2687,7 +2697,192 @@ class TestPaidCallDispatch:
             await vendor.aclose()
 
         assert _error(response) == "upstream_unreachable"
-        assert paid == outcome
+        assert {k: paid[k] for k in outcome} == outcome
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ceiling", [None, "X-Relay-Max-Cost-Micro-Usd"])
+    async def test_the_sandbox_cannot_set_the_ceiling_a_vendor_is_sent(
+        self, env, client, paid, ceiling
+    ):
+        """The most a paid call may cost reaches the vendor's server only as
+        admission set it: a copy the sandbox sends is dropped by the filter,
+        and on a meter that sends one it is overwritten by the hold."""
+        from src.server.services.egress.firecrawl_meter import FirecrawlMeter
+
+        seen: list[httpx.Headers] = []
+
+        async def _vendor(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers)
+            return httpx.Response(500, json={"error": "nope"})
+
+        vendor = httpx.AsyncClient(transport=httpx.MockTransport(_vendor))
+        env.vendor = SimpleNamespace(client=vendor)
+        try:
+            with patch.object(FirecrawlMeter, "ceiling_header", ceiling):
+                await _post(
+                    client,
+                    token=_jwt(),
+                    body=_rpc(name="firecrawl_map"),
+                    headers={"X-Relay-Max-Cost-Micro-Usd": "999999999"},
+                )
+        finally:
+            await vendor.aclose()
+
+        (sent,) = seen
+        # A map is held at one Firecrawl credit.
+        assert sent.get("x-relay-max-cost-micro-usd") == (None if ceiling is None else "1")
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    async def test_a_minute_of_refused_calls_leaves_the_shared_rate_to_calls_that_pay(
+        self, env, client, paid
+    ):
+        """Each call refused for want of credits kept its place in the
+        deployment's minute on a shared key, so a burst of refusals
+        rate-limited every user's funded calls."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+        paid["verdicts"] = ["exhausted"] * 5 + ["ok"]
+        with patch(
+            "src.utils.cache.redis_cache.get_cache_client",
+            lambda: SimpleNamespace(enabled=True, client=redis),
+        ):
+            for _ in range(5):
+                refused = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+                assert (refused.status_code, _error(refused)) == (402, "credits_exhausted")
+            funded = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert funded.status_code == 200
+        # Only the call that went out holds a place in the minute.
+        assert len(redis.zsets["egress:shared:rate:firecrawl"]) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    async def test_a_call_cancelled_in_admission_gives_its_place_back(
+        self, env, client, paid
+    ):
+        """Cancelled before it was sent (the relay's clock, the caller gone),
+        a call never reached the vendor, so it keeps no place in the minute."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+
+        async def _cancelled(*_args, **_kwargs):
+            raise asyncio.CancelledError
+
+        with (
+            patch(
+                "src.utils.cache.redis_cache.get_cache_client",
+                lambda: SimpleNamespace(enabled=True, client=redis),
+            ),
+            patch("src.server.app.egress_relay.admit", _cancelled),
+        ):
+            with pytest.raises(BaseException):
+                await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert len(redis.zsets.get("egress:shared:rate:firecrawl", {})) == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    @pytest.mark.parametrize(
+        ("sent", "error", "places"),
+        [
+            (False, httpx.ConnectError("refused"), 0),
+            (True, httpx.ReadTimeout("no reply"), 1),
+        ],
+    )
+    async def test_a_call_lost_on_the_way_keeps_its_place_only_if_it_went_out(
+        self, env, client, paid, sent, error, places
+    ):
+        """Admitted, then lost before the vendor answered: a connect that
+        failed never reached the vendor, so its place in the minute goes back
+        with its hold; one lost after its request went out keeps both."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+
+        async def _vendor(request: httpx.Request) -> httpx.Response:
+            if sent:
+                await request.extensions["trace"]("http11.send_request_headers.started", {})
+            raise error
+
+        vendor = httpx.AsyncClient(transport=httpx.MockTransport(_vendor))
+        env.vendor = SimpleNamespace(client=vendor)
+        try:
+            with patch(
+                "src.utils.cache.redis_cache.get_cache_client",
+                lambda: SimpleNamespace(enabled=True, client=redis),
+            ):
+                response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+        finally:
+            await vendor.aclose()
+
+        assert _error(response) == "upstream_unreachable"
+        assert len(redis.zsets.get("egress:shared:rate:firecrawl", {})) == places
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl")],
+        indirect=True,
+    )
+    async def test_both_slot_waits_share_one_allowance(self, env, client, paid):
+        """Each wait was offered its own share of the fixed clock; together
+        they wait at most the one allowance, counted from the start."""
+        budgets: dict[str, float] = {}
+
+        @asynccontextmanager
+        async def _grant_slot(grant_id, *, budget_s=0.0):
+            from src.server.services.egress.limits import HeldSlot
+
+            budgets["grant"] = budget_s
+            await asyncio.sleep(0.3)
+            yield HeldSlot()
+
+        @asynccontextmanager
+        async def _shared_slot(limits, user_id, *, budget_s):
+            from src.server.services.egress.limits import SharedSlot
+
+            budgets["shared"] = budget_s
+            yield SharedSlot()
+
+        with (
+            patch("src.server.app.egress_relay.SLOT_WAIT_S", 1.0),
+            patch("src.server.app.egress_relay.acquire_slot", _grant_slot),
+            patch("src.server.app.egress_relay.shared_key_slot", _shared_slot),
+        ):
+            response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert response.status_code == 200
+        assert 0.9 < budgets["grant"] <= 1.0
+        assert 0.5 < budgets["shared"] <= 0.7
+
+    @pytest.mark.asyncio
+    async def test_a_per_user_account_takes_no_shared_slot(self, env, client, paid):
+        taken = []
+
+        def _shared_slot(*args, **kwargs):
+            taken.append(args)
+            raise AssertionError("no shared slot for a per-user account")
+
+        with patch("src.server.app.egress_relay.shared_key_slot", _shared_slot):
+            response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert response.status_code == 200 and taken == []
 
 
 @pytest.mark.parametrize(

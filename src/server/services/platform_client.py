@@ -115,6 +115,7 @@ async def call_validate(
     strict: bool = False,
     surface: str | None = None,
     account_contract: int | None = None,
+    retry: bool = True,
 ) -> Optional[dict]:
     """POST to the auth/quota service at /api/auth/validate.
 
@@ -122,7 +123,9 @@ async def call_validate(
     callers get :class:`QuotaServiceUnavailable` once the retry schedule runs
     out, and everyone else gets None on the first failure, which most of them
     read as "carry on". See the fail-open notes at those call sites for why that
-    is safe there and not at the credit gate.
+    is safe there and not at the credit gate. ``retry=False`` gives a strict
+    caller the same exception on the first failure, for a check whose
+    fallback is cheaper than waiting out a restart.
     """
     if not platform_gating_active():
         return None
@@ -142,7 +145,7 @@ async def call_validate(
 
     url = f"{PLATFORM_SERVICE_URL}/api/auth/validate"
     reason = "unknown"
-    delays = _VALIDATE_RETRY_DELAYS if strict else ()
+    delays = _VALIDATE_RETRY_DELAYS if strict and retry else ()
     give_up_at = time.monotonic() + _VALIDATE_RETRY_WINDOW
 
     for attempt in range(len(delays) + 1):

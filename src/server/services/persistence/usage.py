@@ -82,6 +82,10 @@ class UsagePersistenceService:
         self._token_usage: Optional[Dict[str, Any]] = None
         self._tool_usage: Dict[str, int] = {}
         self._infrastructure_credits: Decimal = Decimal("0.0")
+        # Set when the caller priced its tool usage itself (a paid call's
+        # credits carry the rate it was admitted at); the counts then only
+        # describe the row.
+        self._infrastructure_credits_priced: Optional[Decimal] = None
         self._token_credits: Decimal = Decimal("0.0")
         self._has_platform_calls: bool = False
         # Whether _has_platform_calls was actually computed. _token_usage cannot
@@ -213,6 +217,12 @@ class UsagePersistenceService:
         for tool_name, count in tool_usage.items():
             self.record_tool_usage(tool_name, count)
 
+    def price_tool_usage(self, credits: Decimal) -> None:
+        """Bill the recorded tool usage at ``credits``, as the caller priced
+        it, in place of the price list; the counts then only describe the
+        row."""
+        self._infrastructure_credits_priced = Decimal(str(credits))
+
     def _calculate_infrastructure_credits(self) -> Decimal:
         """
         Calculate infrastructure credits from recorded tool usage.
@@ -220,6 +230,8 @@ class UsagePersistenceService:
         Returns:
             Total infrastructure credits as Decimal
         """
+        if self._infrastructure_credits_priced is not None:
+            return self._infrastructure_credits_priced
         if not self._tool_usage:
             return Decimal("0.0")
 
@@ -434,6 +446,7 @@ class UsagePersistenceService:
         self._token_usage = None
         self._tool_usage.clear()
         self._infrastructure_credits = Decimal("0.0")
+        self._infrastructure_credits_priced = None
         self._token_credits = Decimal("0.0")
         self._has_platform_calls = False
         self._has_per_call_data = False
@@ -459,11 +472,17 @@ async def persist_between_turns(
     status: str = "completed",
     is_byok: bool = False,
     conn: Optional[Any] = None,
+    infrastructure_credits: Optional[Decimal] = None,
 ) -> bool:
     """Write a usage row for work on a thread outside any turn, marked
     ``between_turns`` with ``verb`` so the platform's rollup leaves it out of
     message counts, and on a response id of its own so a replay never takes
     it for a turn's.
+
+    ``infrastructure_credits``, when given, is the row's tool credits as the
+    caller priced them, in place of ``tool_usage`` times today's price list,
+    which then only describes the row: a paid call is billed at the credits
+    its ledger row stores, rate included.
 
     With ``conn`` a failed write raises instead of returning False: the row
     is the charge for whatever the caller's transaction takes, so the two
@@ -475,6 +494,8 @@ async def persist_between_turns(
     if records is not None:
         await usage.track_llm_usage(records)
     usage.record_tool_usage_batch(tool_usage or {})
+    if infrastructure_credits is not None:
+        usage.price_tool_usage(infrastructure_credits)
     usage._token_usage = {**(usage._token_usage or {}), "between_turns": verb}
     written = await usage.persist_usage(
         response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok

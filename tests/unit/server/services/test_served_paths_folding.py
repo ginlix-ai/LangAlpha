@@ -97,6 +97,7 @@ def test_the_listing_rules_keep_their_spelling() -> None:
         ".Agents/Threads/ABCDEF12/x.md",
         f".agent{_LONG_S}/thread{_LONG_S}/abcdef12/x.md",
         f".agents/{_LONG_S}cratchpad/abcdef12",
+        ".agents/tool_results/abcdef12/monid/x.json",
     ],
 )
 def test_a_thread_folder_is_found_in_every_spelling(path: str) -> None:

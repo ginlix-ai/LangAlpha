@@ -1,0 +1,19 @@
+provider: tikhub
+endpoint: /api/v1/zhihu/web/fetch_article_search_v3
+max_cost_usd: 0.0025
+places: {keyword: query, offset: query, search_hash_id: query, vertical: query, sort: query, time_interval: query}
+records: data
+next: paging.next
+from:
+  type: object.type
+  id: object.id
+  title: object.title
+  excerpt: object.excerpt
+  content: object.content
+  voteup_count: object.voteup_count
+  comment_count: object.comment_count
+  favorites_count: object.favorites_count
+  zfav_count: object.zfav_count
+  created_time: object.created_time
+  updated_time: object.updated_time
+  question_id: object.question.id

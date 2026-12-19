@@ -1,0 +1,10 @@
+provider: tikhub
+endpoint: /api/v1/xiaohongshu/web_v3/fetch_note_detail
+max_cost_usd: 0.025
+places: {note_id: query, xsec_token: query, share_text: query}
+records: data.items.*.note_card
+from:
+  liked_count: interact_info.liked_count
+  collected_count: interact_info.collected_count
+  comment_count: interact_info.comment_count
+  share_count: interact_info.share_count

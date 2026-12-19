@@ -1,0 +1,5 @@
+provider: tikhub
+endpoint: /api/v1/wechat_mp/v2/fetch_article_detail_h5
+max_cost_usd: 0.025
+records: content
+single: true

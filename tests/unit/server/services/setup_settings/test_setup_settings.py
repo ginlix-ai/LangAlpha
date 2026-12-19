@@ -50,13 +50,16 @@ class TestAllowlist:
             for spec in json.loads(manifest.read_text())["providers"].values()
             if spec.get("env_key")
         }
-        assert key_names() == web | {"FMP_API_KEY", "DAYTONA_API_KEY", "E2B_API_KEY"}
+        assert key_names() == web | {
+            "FMP_API_KEY", "MONID_API_KEY", "DAYTONA_API_KEY", "E2B_API_KEY",
+        }
 
     def test_a_fetch_only_provider_is_not_listed_as_search(self):
         groups = {spec.provider: spec.group for spec in key_specs()}
         assert groups["tavily"] == "search"
         assert groups["firecrawl"] == "fetch"
         assert groups["fmp"] == "data"
+        assert groups["monid"] == "data"
         assert groups["e2b"] == "sandbox"
 
 
@@ -520,3 +523,43 @@ async def test_a_key_test_tells_an_empty_balance_from_a_refused_key(monkeypatch,
     transport = httpx.MockTransport(lambda request: httpx.Response(status))
     monkeypatch.setattr(key_test.httpx, "AsyncClient", partial(real, transport=transport))
     assert await key_test.try_key(name, "sk-test") == {"ok": False, "error": error}
+
+
+class TestMonidKeyProbe:
+    """Monid's key is checked against who it belongs to: a refusal is a bad
+    key, anything 2xx a good one."""
+
+    @staticmethod
+    def _answering(status: int, seen: list):
+        import httpx
+
+        from src.server.services.setup_settings import key_test
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(status, json={})
+
+        real = httpx.AsyncClient
+        return patch.object(
+            key_test.httpx,
+            "AsyncClient",
+            lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "ok"), [(200, True), (401, False), (403, False)]
+    )
+    def test_whoami_answers_for_the_key(self, status, ok):
+        from src.server.services.setup_settings import key_test
+
+        seen: list = []
+        with self._answering(status, seen):
+            result = asyncio.run(key_test.try_key("MONID_API_KEY", " mk-test "))
+
+        assert result["ok"] is ok
+        if not ok:
+            assert result["error"] == "The key was refused"
+        (request,) = seen
+        assert request.method == "GET"
+        assert str(request.url).endswith("/v1/auth/whoami")
+        assert request.headers["authorization"] == "Bearer mk-test"

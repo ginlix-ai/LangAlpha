@@ -1,0 +1,5 @@
+provider: everyinfra
+endpoint: /glassdoor/reviews
+max_cost_usd: 0.003
+records: results
+next: next_page_token

@@ -402,6 +402,7 @@ _BUNDLE_ONLY = frozenset(
         "identity_headers",
         "readiness",
         "relay",
+        "save_results",
         "timeout_seconds",
         "tools",
         "vault_blueprints",
@@ -463,7 +464,7 @@ def apply_server_metadata(
         # What only a shipped bundle may say of its server: a credential, the
         # relay, its time limit, the arguments the host fills, the caller's
         # identity it sends, who it is offered to, an allowlist, blueprints,
-        # readiness. Ignored on an upload, and said so, so the package's
+        # readiness, keeping its replies. Ignored on an upload, and said so, so the package's
         # author does not take it for applied.
         if diagnostics is not None:
             for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):

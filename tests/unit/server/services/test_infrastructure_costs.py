@@ -55,6 +55,18 @@ class TestServiceMapping:
         assert service_name("TavilySearchTool") == "tavily_search"
         assert service_name("SerperSearchTool") == "serper_search"
 
+    def test_metered_vendor_units_have_their_own_service(self):
+        assert service_name("MonidCredits") == "monid_credits"
+
+    def test_a_unit_priced_under_one_credit_is_charged_its_fraction(self):
+        """A vendor whose unit is a micro-dollar is priced in thousandths of a
+        credit, and a usage row keeps the fraction."""
+        result = calculate_infrastructure_credits(
+            {"MonidCredits": 330}, {"MonidCredits": {"credits_per_use": 0.001}}
+        )
+        assert result["total_credits"] == 0.33
+        assert result["services"]["monid_credits"]["total_credits"] == 0.33
+
     def test_unknown_tool_lowercases_base(self):
         assert service_name("FutureTool:deep") == "futuretool"
 
