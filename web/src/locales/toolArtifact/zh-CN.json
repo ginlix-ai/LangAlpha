@@ -132,6 +132,7 @@
       "listModels": "已列出模型",
       "listAutomations": "已列出自动化",
       "listGroupChats": "已列出群聊",
+      "listMessageTargets": "已列出可发送的会话",
       "readGroupChat": "已读取群聊",
       "getGroupChatFiles": "已下载群聊文件"
     }
@@ -214,6 +215,7 @@
       "listModels": "列出模型...",
       "listAutomations": "列出自动化...",
       "listGroupChats": "列出群聊...",
+      "listMessageTargets": "列出可发送的会话...",
       "readGroupChat": "读取群聊...",
       "getGroupChatFiles": "下载群聊文件..."
     }

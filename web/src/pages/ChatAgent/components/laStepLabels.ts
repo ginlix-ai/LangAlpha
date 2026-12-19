@@ -37,6 +37,7 @@ const EN: Record<LaStepKind, readonly [done: string, active: string]> = {
   listGroupChats: ['Listed group chats', 'listing group chats...'],
   readGroupChat: ['Read group chat', 'reading group chat...'],
   getGroupChatFiles: ['Downloaded group chat files', 'downloading group chat files...'],
+  listMessageTargets: ['Listed message targets', 'listing message targets...'],
 };
 
 export function laCompletedTitle(step: LaStep, t?: TFn): string {
