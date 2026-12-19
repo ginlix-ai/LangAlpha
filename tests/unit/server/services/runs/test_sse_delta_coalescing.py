@@ -134,14 +134,16 @@ async def test_deltas_join_and_ids_stay_contiguous() -> None:
 
 @pytest.mark.asyncio
 async def test_streamed_tool_args_join_into_one_frame() -> None:
-    def block(item):
-        return _msg([item])
+    def block(item, name=None, call_id=None):
+        # As langchain_anthropic builds it: the block, and its piece.
+        piece = {"name": name, "args": item.get("partial_json", ""), "id": call_id, "index": 1, "type": "tool_call_chunk"}
+        return _msg([item], tool_call_chunks=[piece])
 
     frames = await _run(
         _producer(),
         _Graph(
             _steps(
-                block({"type": "tool_use", "id": "call-1", "name": "bash", "index": 1}),
+                block({"type": "tool_use", "id": "call-1", "name": "bash", "index": 1}, "bash", "call-1"),
                 block({"type": "input_json_delta", "partial_json": '{"co', "index": 1}),
                 block({"type": "input_json_delta", "partial_json": 'mmand"', "index": 1}),
                 block({"type": "input_json_delta", "partial_json": ': "ls"}', "index": 1}),
