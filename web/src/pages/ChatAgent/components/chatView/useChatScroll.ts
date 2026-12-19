@@ -220,6 +220,7 @@ export function useChatScroll({
       const c = letGo ? getScrollContainer(scrollAreaRef) : null;
       if (c) recordPlace(c, true);
     },
+    pastEnd: (c) => turnPinRef.current?.pastHeld(c) ?? null,
     stayPut: () => stayPutRef.current && !turnPinRef.current?.waiting,
   })), [messagesLenRef, setPillState, stayPutRef, getScrollContainer, recordPlace]);
   // A reply can outgrow the view while the send's landing still owns it, and
@@ -470,6 +471,12 @@ export function useChatScroll({
 
     const handleScroll = () => {
       if (observedHeight() === judgedHeight) judgeEnd();
+      // A layout the observer has yet to report sends anchoring's scroll
+      // first. History rewrapping shorter above a pinned message is held in
+      // place that way while the floor still holds the end where the old
+      // layout put it, so the view moving up reads as the reader leaving the
+      // end. The floor follows the transcript first, as the observer has it.
+      else if (turnPin.active && !turnPin.waiting) turnPin.settle(c, engine);
       const byReader = follow.scrolled();
       // Record every settle (user scrolls AND pins/follows) so the cross-unmount
       // store always reflects where the transcript actually is: a bottom pin
@@ -519,12 +526,14 @@ export function useChatScroll({
     // says so as well: what the row opened can have pushed the end out of
     // view with no scroll of the reader's to raise it, and a reply then ran
     // on under the composer with nothing to bring them back. Only for a row
-    // they toggled: a rewrap's hold is none of their doing, and its end
-    // leaves the pill as it was.
+    // they toggled: a rewrap's hold is none of their doing, so its end can
+    // take the end from them but never hand it back. A reader the follow let
+    // go whose reply fits again after a resize is still let go, and is not
+    // carried off by the next chunk. Its end leaves the pill as it was.
     const endHold = (atEndNow: boolean) => {
       const toggled = toggleHoldRef.current?.toggled;
       toggleHoldRef.current = null;
-      isNearBottomRef.current = atEndNow;
+      isNearBottomRef.current = toggled ? atEndNow : isNearBottomRef.current && atEndNow;
       if (toggled) offerJump(!atEndNow);
     };
     // The view is held on `el` where it stands. A toggle's hold ends on its
@@ -636,18 +645,30 @@ export function useChatScroll({
       // Where the hold left them before the growth this callback is
       // reporting, or a reader at the end is read as that growth short of it.
       if (hold) endHold(atEndBefore());
-      // A rewrap is a relayout, not news. A reader at the very end, or
-      // one the follow is carrying, stays at the end through every frame of
-      // it, by a jump: a glide would trail the rewrap and leave the last lines
-      // under the composer. A reader mid-thread is held on the row at the top
-      // of the view, as a toggle holds its row, and so is one who stays put
-      // when the rewrap is what takes the reply's end out of view. A landing
+      // A rewrap is a relayout, not news. A reader the follow has at the very
+      // end, or is carrying, stays at the end through every frame of it, by a
+      // jump: a glide would trail the rewrap and leave the last lines under
+      // the composer. A reader mid-thread is held on the row at the top of the
+      // view, as a toggle holds its row, and so is one who stays put when the
+      // rewrap (or a resize this same frame) takes the reply's end out of
+      // view. One who stays put whose reply is within a pixel of its room is
+      // neither: history rewrapping above moves the pin down past them, and
+      // they are put back on it, though never taken up from below it, where
+      // the composer growing can have carried them; and a hold would skip the
+      // judgment of what grows next, which is what lets them go. A landing
       // re-reads its target every frame, so it carries on to where the rewrap
       // moved it.
       if (relaid && !engine.landing && entryRestoreSettled()) {
-        if ((atEnd || follow.carrying) && !follow.letGo()) {
-          engine.jump(c.scrollHeight - c.clientHeight);
-          return;
+        if (atEnd || follow.carrying) {
+          if (follow.keepsEnd()) {
+            engine.jump(c.scrollHeight - c.clientHeight);
+            return;
+          }
+          if (follow.stayingPut) {
+            const top = turnPin.pinnedAt(c);
+            if (top != null && top - c.scrollTop >= 1) engine.jump(top);
+            return;
+          }
         }
         const row = rowAtTop(c);
         if (row) {
@@ -687,7 +708,7 @@ export function useChatScroll({
       if (document.visibilityState !== 'visible') return;
       const jump = () => {
         if (!isFollowing() || c.scrollHeight - c.scrollTop - c.clientHeight <= 1) return;
-        if (!follow.letGo()) engine.jump(c.scrollHeight - c.clientHeight);
+        if (follow.keepsEnd()) engine.jump(c.scrollHeight - c.clientHeight);
       };
       jump();
       if (visibilityRafRef.current != null) cancelAnimationFrame(visibilityRafRef.current);

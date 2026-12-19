@@ -64,8 +64,13 @@ interface ViewResizeHold {
 /**
  * Holds the view through a change in the scroller's own height (an on-screen
  * keyboard, a banner, a resized window), which moves the end with nothing
- * scrolled and no transcript growth to observe. A reader at the very end stays
- * there; anyone else keeps what is at the top of their view. `settle` runs first,
+ * scrolled and no transcript growth to observe. A reader the follow has at the
+ * very end stays there (`keepsEnd`); anyone else keeps what is at the top of
+ * their view, so a shorter view lets go of a reader who asked the page to stay
+ * put, as a reply outgrowing it would. A taller view moves only a reader the
+ * browser clamped to its end, whom taking to the end `settle` leaves gives
+ * back the place the clamp took; one it did not reach stays where they are,
+ * a few pixels short of the end or not. `settle` runs first,
  * for what is measured from the view's height, and `ready` says whether an
  * automatic move may touch the view yet.
  */
@@ -75,24 +80,41 @@ export function holdThroughViewResize(
   { settle, ready }: ViewResizeHold = {},
 ): () => void {
   let viewHeight = c.clientHeight;
+  // The clamp's scroll event can arrive before the observer, and a floor
+  // settled on that scroll (useChatScroll) moves the end away from the
+  // clamped reader before the observer measures it: so it is noted here,
+  // attached ahead of anything that settles there.
+  let clampSeen = false;
+  const onScroll = () => {
+    const height = c.clientHeight;
+    if (height > viewHeight && c.scrollHeight - c.scrollTop - height < 1) clampSeen = true;
+  };
+  c.addEventListener('scroll', onScroll, { passive: true });
   const ro = new ResizeObserver(() => {
     const before = viewHeight;
     const height = c.clientHeight;
+    const seen = clampSeen;
+    clampSeen = false;
     // A hidden view measures 0 and keeps the height it last showed.
     if (height === 0 || height === before) return;
     viewHeight = height;
     const engine = follow.engine;
     if (!engine) return;
     engine.resized();
-    // By the taller of the two heights: a view that grew has already been clamped,
-    // and asked before `settle`, whose floor can move the end away from it.
-    const atEnd = isNearBottom({ scrollTop: c.scrollTop, scrollHeight: c.scrollHeight, clientHeight: Math.max(before, height) }, AT_BOTTOM_PX);
+    // Asked before `settle`, whose floor can move the end away. A shorter view
+    // is judged by the height it had; a taller one has already clamped a
+    // reader it reached to its very end, with no gap left at all.
+    const clamped = height > before && (seen || c.scrollHeight - c.scrollTop - height < 1);
+    const atEnd = height < before && isNearBottom({ scrollTop: c.scrollTop, scrollHeight: c.scrollHeight, clientHeight: before }, AT_BOTTOM_PX);
     settle?.(engine);
     if (follow.reapply(0) || engine.landing || ready?.() === false) return;
-    if (atEnd) engine.jump(Math.max(0, c.scrollHeight - height));
+    if (clamped || (atEnd && follow.keepsEnd())) engine.jump(Math.max(0, c.scrollHeight - height));
   });
   ro.observe(c);
-  return () => ro.disconnect();
+  return () => {
+    ro.disconnect();
+    c.removeEventListener('scroll', onScroll);
+  };
 }
 
 /**
@@ -142,6 +164,17 @@ export interface TranscriptFollow {
    *  hidden, a rewrap): lets go of a reader who asked the page to stay put,
    *  where they are. False for anyone else, whom the caller takes to the end. */
   letGo(): boolean;
+  /** A reader who asked the page to stay put, whose reply has not yet left
+   *  the view: the follow will let them go where they are once it does. */
+  readonly stayingPut: boolean;
+  /** For an end a resize or a rewrap moved with no growth seen: whether to
+   *  take the reader to it. Only one the follow has at the end is taken. One
+   *  who asked the page to stay put is let go where they are once their
+   *  reply's end is out of view, so a second resize, or a second observer of
+   *  the same one, leaves them there; until then they are taken to the end
+   *  only while the whole reply fits there, since a reply a pixel past it
+   *  would move them that pixel, and a drag a pixel at a time would creep. */
+  keepsEnd(): boolean;
   /** Takes the view to `pin` and holds it there, gliding when `smooth` (the
    *  engine lands at once for a reader who asked for less motion). The reader
    *  rides the end from there only if it is the end: the bottom, or a place
@@ -173,6 +206,7 @@ export function createTranscriptFollow({
   following = { current: true },
   pin = { current: null },
   placed,
+  pastEnd,
   stayPut,
 }: {
   following?: { current: boolean };
@@ -180,6 +214,12 @@ export function createTranscriptFollow({
   /** Told whether each placement left the reader at the end, and whether it
    *  was the follow letting go of a reader who asked the page to stay put. */
   placed?: (atEnd: boolean, parked?: boolean) => void;
+  /** How far the transcript's own end lies past the view of a reader held
+   *  where the follow holds them, where the scroller's end is not that
+   *  (blank room held under a pinned send); null to read the scroller's. The
+   *  follow takes the nearer of the two, so a reader already carried past
+   *  the hold (by the composer growing) is never read as left behind. */
+  pastEnd?: (c: HTMLElement) => number | null;
   /** The reader asked the page to stay put, and nothing is still on its way
    *  to placing them (`park`). */
   stayPut?: () => boolean;
@@ -215,12 +255,13 @@ export function createTranscriptFollow({
   // approval is still theirs, and a wheel nudge on the way is not a request
   // to be carried.
   let parkable = false;
+  // Only a reader the follow would carry: one who went up into the history
+  // has left on their own, and is not to be read as held where the turn put
+  // them.
+  const claimed = (): boolean => parkable && following.current && !!engine && !engine.landing && !pin.current && !!stayPut?.();
+  const past = (el: HTMLElement) => Math.min(pastEnd?.(el) ?? Infinity, maxTop(el) - el.scrollTop);
   const park = () => {
-    // Only a reader the follow would carry: one who went up into the history
-    // has left on their own, and is not to be read as held where the turn
-    // put them.
-    if (!parkable || !following.current || !c || !engine || engine.landing || pin.current || !stayPut?.()) return false;
-    if (maxTop(c) - c.scrollTop <= 1) return false;
+    if (!c || !claimed() || past(c) <= 1) return false;
     parkable = false;
     following.current = false;
     placed?.(false, true);
@@ -325,10 +366,17 @@ export function createTranscriptFollow({
       engine.follow();
       if (tailing) tail.arm();
     },
+    get stayingPut() {
+      return claimed();
+    },
     get carrying() {
       return following.current && !pin.current && (live || tailing);
     },
     letGo: park,
+    keepsEnd() {
+      if (!claimed()) return following.current;
+      return !park() && !!c && past(c) <= 0;
+    },
     place(target, { smooth = false, newest = false, onEnd } = {}) {
       const top = c && engine ? pinTop(c, target) : null;
       if (!c || !engine || top == null) return false;
