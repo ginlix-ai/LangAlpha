@@ -198,6 +198,22 @@ class TestCreateUser:
         user = await get_user("raced")
         assert (user["email"], user["auth_provider"]) == ("real@example.com", "kiosk_staff")
 
+    async def test_a_sign_in_names_only_an_account_with_no_name(self, patched_get_db_connection):
+        """The sync read a nameless row; a name saved before its write stays."""
+        from src.server.database.user import backfill_user_name, create_user_from_auth, get_user
+
+        await create_user_from_auth(user_id="nameless")
+        await create_user_from_auth(user_id="named-since", name="Chosen")
+        await create_user_from_auth(user_id="blank", name="\t\n ")
+
+        assert await backfill_user_name("nameless", "Ada", replacing=None) is True
+        # The sync read no name; one was saved before its write.
+        assert await backfill_user_name("named-since", "Ada", replacing=None) is False
+        assert await backfill_user_name("blank", "Ada", replacing="\t\n ") is True
+        assert (await get_user("nameless"))["name"] == "Ada"
+        assert (await get_user("named-since"))["name"] == "Chosen"
+        assert (await get_user("blank"))["name"] == "Ada"
+
     async def test_a_sign_in_refreshes_an_account_of_its_own(self, patched_get_db_connection):
         from src.server.database.user import create_user_from_auth, refresh_sign_in
 

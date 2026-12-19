@@ -607,6 +607,74 @@ async def test_a_time_zone_longer_than_its_column_is_refused_before_any_write():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "sent", "written", "landed"),
+    [
+        (None, "  Ada Lovelace ", "Ada Lovelace", True),  # none stored: the sign-in's
+        (None, "Ada Lovelace", "Ada Lovelace", False),  # one saved since the read stays
+        ("Kept Name", "Ada Lovelace", None, False),  # one stored is the user's
+        (None, "   ", None, False),  # a blank one is no name
+        ("\t ", "Ada Lovelace", "Ada Lovelace", True),  # nor is a blank one stored
+    ],
+)
+async def test_sync_backfills_a_name_only_where_the_account_has_none(stored, sent, written, landed):
+    """An account made by a sign-in that carried no name takes the one a
+    later sign-in brings; a name already stored is never replaced."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    existing = _user(SUPABASE_ID, email="a@example.com", name=stored, last_login_at=NOW)
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="a@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with (
+        get_user,
+        update as update_mock,
+        refresh,
+        read,
+        patch(f"{DB}.db_backfill_user_name", new_callable=AsyncMock, return_value=landed) as backfill,
+        patch(f"{DB}.invalidate_user_profile_cache", new_callable=AsyncMock) as invalidate,
+    ):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"name": sent})
+
+    assert resp.status_code == 200
+    update_mock.assert_not_awaited()
+    if written:
+        backfill.assert_awaited_once_with(SUPABASE_ID, written, replacing=stored)
+    else:
+        backfill.assert_not_awaited()
+    if landed:
+        invalidate.assert_awaited_once_with(SUPABASE_ID)
+    else:
+        invalidate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stored", "written"), [(None, "Ada Lovelace"), ("Kept Name", None)])
+async def test_a_claimed_legacy_account_with_no_name_takes_the_sign_ins(stored, written):
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
+    get_user, claim, read, create = _first_sync(_user(SUPABASE_ID, email="me@example.com", name=stored))
+    with (
+        get_user,
+        claim,
+        read,
+        create as create_mock,
+        patch(f"{DB}.db_backfill_user_name", new_callable=AsyncMock, return_value=True) as backfill,
+        patch(f"{DB}.invalidate_user_profile_cache", new_callable=AsyncMock),
+    ):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"name": " Ada Lovelace "})
+
+    assert resp.status_code == 200
+    create_mock.assert_not_awaited()
+    if written:
+        backfill.assert_awaited_once_with(SUPABASE_ID, written, replacing=stored)
+    else:
+        backfill.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_sync_that_finds_no_row_hands_the_kept_providers_to_the_insert(deploy):
     """The pack's own write can land between this sync's read and its
     insert, so the insert is told which providers' rows keep their address."""

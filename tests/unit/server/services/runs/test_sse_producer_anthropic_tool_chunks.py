@@ -1,14 +1,15 @@
 """Anthropic's streamed tool arguments name their call.
 
 Anthropic sends a call's name and id once, on its ``tool_use`` block, then
-streams the arguments as ``input_json_delta`` blocks that carry neither. The
-client hides and labels a preparing call by name, so the producer puts the
-name and id on every chunk it emits. Block indexes restart at 0 on every model
+streams the arguments as ``input_json_delta`` blocks that carry neither
+(langchain_anthropic hands each over as a ``tool_call_chunks`` entry too).
+The client hides and labels a preparing call by name, so the producer puts
+the name and id on every chunk it emits. Block indexes restart at 0 on every model
 call, so a call must never inherit what an earlier one left at its index.
 """
 
 import pytest
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk
 
 from src.server.services.runs.sse_producer import RunSSEProducer
 
@@ -16,9 +17,12 @@ from src.server.services.runs.sse_producer import RunSSEProducer
 LANE = "model:task-1"
 
 
+# As langchain_anthropic builds them: the content block, and the same piece
+# as a ``tool_call_chunks`` entry.
 def _tool_use(msg_id, index, name, call_id):
     return AIMessageChunk(
         content=[{"type": "tool_use", "id": call_id, "name": name, "input": {}, "index": index}],
+        tool_call_chunks=[{"name": name, "args": "", "id": call_id, "index": index, "type": "tool_call_chunk"}],
         id=msg_id,
     )
 
@@ -26,6 +30,7 @@ def _tool_use(msg_id, index, name, call_id):
 def _delta(msg_id, index, partial_json):
     return AIMessageChunk(
         content=[{"type": "input_json_delta", "partial_json": partial_json, "index": index}],
+        tool_call_chunks=[{"name": None, "args": partial_json, "id": None, "index": index, "type": "tool_call_chunk"}],
         id=msg_id,
     )
 
@@ -55,8 +60,21 @@ def _tool_calls(frames):
     return [call for f in frames if f.event == "tool_calls" for call in f.data["tool_calls"]]
 
 
+def _commit(producer, msg_id, *calls):
+    """The model node commits the message, with the calls the graph runs."""
+    message = AIMessage(content="", id=msg_id, tool_calls=[
+        {"name": name, "args": args, "id": call_id, "type": "tool_call"} for name, call_id, args in calls
+    ])
+    return producer._committed_calls({"model": {"messages": [message]}})
+
+
 def _producer():
     return RunSSEProducer(thread_id="t-anthropic", run_id="r-anthropic")
+
+
+def _holds_nothing(producer):
+    calls = producer.streamed_calls
+    return not calls._writing and not calls._due
 
 
 @pytest.mark.asyncio
@@ -70,6 +88,7 @@ async def test_each_argument_chunk_names_its_call_and_the_next_call_its_own():
         _delta("m1", 0, "[]}"),
         _finish("m1"),
     )
+    first += _commit(producer, "m1", ("TodoWrite", "toolu_a", {"todos": []}))
     second = await _emit(
         producer,
         _tool_use("m2", 0, "Bash", "toolu_b"),
@@ -77,13 +96,16 @@ async def test_each_argument_chunk_names_its_call_and_the_next_call_its_own():
         _delta("m2", 0, '"ls"}'),
         _finish("m2"),
     )
+    second += _commit(producer, "m2", ("Bash", "toolu_b", {"command": "ls"}))
 
     assert _arg_chunks(first) == [
+        {"name": "TodoWrite", "id": "toolu_a", "index": 0, "args": ""},
         {"name": "TodoWrite", "id": "toolu_a", "index": 0, "args": ""},
         {"name": "TodoWrite", "id": "toolu_a", "index": 0, "args": '{"todos": '},
         {"name": "TodoWrite", "id": "toolu_a", "index": 0, "args": "[]}"},
     ]
     assert _arg_chunks(second) == [
+        {"name": "Bash", "id": "toolu_b", "index": 0, "args": ""},
         {"name": "Bash", "id": "toolu_b", "index": 0, "args": '{"command": '},
         {"name": "Bash", "id": "toolu_b", "index": 0, "args": '"ls"}'},
     ]
@@ -91,7 +113,7 @@ async def test_each_argument_chunk_names_its_call_and_the_next_call_its_own():
         ("TodoWrite", "toolu_a", {"todos": []}),
         ("Bash", "toolu_b", {"command": "ls"}),
     ]
-    assert producer.anthropic_tool_call_state == {}
+    assert _holds_nothing(producer)
 
 
 @pytest.mark.asyncio
@@ -112,14 +134,16 @@ async def test_a_retry_takes_nothing_from_the_call_whose_stream_died():
         _delta("m2", 0, '{"command": "ls"}'),
         _finish("m2"),
     )
+    retry += _commit(producer, "m2", ("Bash", "toolu_retry", {"command": "ls"}))
 
     assert _arg_chunks(retry) == [
+        {"name": "Bash", "id": "toolu_retry", "index": 0, "args": ""},
         {"name": "Bash", "id": "toolu_retry", "index": 0, "args": '{"command": "ls"}'},
     ]
     assert [(c["name"], c["id"], c["args"]) for c in _tool_calls(retry)] == [
         ("Bash", "toolu_retry", {"command": "ls"}),
     ]
-    assert producer.anthropic_tool_call_state == {}
+    assert _holds_nothing(producer)
 
 
 @pytest.mark.asyncio
@@ -140,6 +164,8 @@ async def test_lanes_keep_their_own_calls_at_the_same_index():
         (f.data["agent"], f.data["tool_call_chunks"][0]["name"], f.data["tool_call_chunks"][0]["id"])
         for f in frames
     ] == [
+        ("model:task-1", "Bash", "toolu_main"),
+        ("research:sub-1", "WebSearch", "toolu_sub"),
         ("model:task-1", "Bash", "toolu_main"),
         ("research:sub-1", "WebSearch", "toolu_sub"),
     ]
@@ -164,10 +190,11 @@ async def test_a_plain_answer_from_a_fallback_sends_no_call_for_the_dead_one():
         AIMessageChunk(content=[{"type": "text", "text": "Done.", "index": 0}], id="resp_1"),
         AIMessageChunk(content=[], id="resp_1", response_metadata={"status": "completed"}),
     )
+    fallback += _commit(producer, "resp_1")
 
     assert _tool_calls(fallback) == []
     assert [f.data["finish_reason"] for f in fallback if "finish_reason" in f.data] == ["stop"]
-    assert producer.anthropic_tool_call_state == {}
+    assert _holds_nothing(producer)
 
 
 @pytest.mark.asyncio
@@ -181,12 +208,17 @@ async def test_a_fallback_sends_its_own_call_and_not_the_dead_one():
                 "type": "function_call", "name": "Read", "call_id": "call_1",
                 "arguments": '{"file_path": "a.md"}', "index": 0,
             }],
+            tool_call_chunks=[{
+                "name": "Read", "args": '{"file_path": "a.md"}', "id": "call_1",
+                "index": 0, "type": "tool_call_chunk",
+            }],
             id="resp_1",
         ),
         AIMessageChunk(content=[], id="resp_1", response_metadata={"status": "completed"}),
     )
+    fallback += _commit(producer, "resp_1", ("Read", "call_1", {"file_path": "a.md"}))
 
     assert [(c["name"], c["id"], c["args"]) for c in _tool_calls(fallback)] == [
         ("Read", "call_1", {"file_path": "a.md"}),
     ]
-    assert producer.anthropic_tool_call_state == {}
+    assert _holds_nothing(producer)
