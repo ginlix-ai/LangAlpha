@@ -696,6 +696,37 @@ async def test_every_chat_a_bot_was_called_in_is_read_when_no_limit_is_given(
     assert len(await posts_db.called_threads(s.mira, counted, limit=1)) == 1
 
 
+async def test_a_seats_chats_are_read_called_first_with_the_rest_counted(
+    patched_get_db_connection, cleanup_tables, accounts
+):
+    """``la message targets`` reads, in one query, the chats a bot may post
+    in by workspace, cut where asked, and how many it was never called in."""
+    from src.server.database import bot_seats as seats_db
+    from src.server.database import thread_posts as posts_db
+    from src.server.services.bots import seats
+
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+    assert await seats_db.place_bot(s.mira, MAYA, s.ws) is True
+    counted = await seats.counting_seats_of_bot(MAYA, s.mira)
+
+    # Never called: one row stands for both group chats.
+    (row,) = await posts_db.seat_chats(s.mira, counted, called_per_workspace=5)
+    assert (row["called"], row["uncalled"], row["workspace_id"]) == (False, 2, s.ws)
+
+    assert await _write(s.ws, s.other, MAYA, calls=s.mira) is None
+    rows = await posts_db.seat_chats(s.mira, counted, called_per_workspace=5)
+    assert [(r["thread_id"], r["called"], r["uncalled"]) for r in rows] == [
+        (s.other, True, 1),
+        (s.shared, False, 1),
+    ]
+
+    assert await _write(s.ws, s.shared, MAYA, calls=s.mira) is None
+    rows = await posts_db.seat_chats(s.mira, counted, called_per_workspace=1)
+    # The latest active first, the other cut; none left uncalled.
+    assert [(r["thread_id"], r["called"], r["uncalled"]) for r in rows] == [(s.shared, True, 0)]
+
+
 async def _converses(conn, s, bot_id: str) -> str:
     """The bot's own conversation, which its calls are delivered to."""
     conversation = str(uuid.uuid4())

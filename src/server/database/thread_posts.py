@@ -476,37 +476,89 @@ async def unseen_comments(
         return [dict(r) for r in await cur.fetchall()]
 
 
+#: The group chats a bot's seats cover, as ``t`` (and ``w``, its workspace):
+#: every thread of a workspace it sits on whole (``%(workspaces)s``), and
+#: each thread it sits in (``%(threads)s``).
+_SEATED_CHATS = f"""
+    FROM conversation_threads t
+    JOIN workspaces w ON w.workspace_id = t.workspace_id AND w.status <> 'deleted'
+   WHERE (t.workspace_id = ANY(%(workspaces)s::uuid[])
+          OR t.conversation_thread_id = ANY(%(threads)s::uuid[]))
+     AND {group_chat("t")}
+"""
+#: Whether a member's post in ``t`` called the bot (``%(bot)s``).
+_CALLED_THERE = """EXISTS (SELECT 1 FROM thread_posts p
+                    WHERE p.thread_id = t.conversation_thread_id AND p.to_bot_id = %(bot)s)"""
+
+
+def _seat_params(bot_id: str, seats: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What ``_SEATED_CHATS`` and ``_CALLED_THERE`` read; None for no seat."""
+    workspace_ids = [s["workspace_id"] for s in seats if s["thread_id"] is None]
+    thread_ids = [s["thread_id"] for s in seats if s["thread_id"] is not None]
+    if not (workspace_ids or thread_ids):
+        return None
+    return {"workspaces": workspace_ids, "threads": thread_ids, "bot": bot_id}
+
+
 async def called_threads(
     bot_id: str, seats: list[dict[str, Any]], *, limit: int | None
 ) -> list[dict[str, Any]]:
     """The group chats ``seats`` (the bot's seats that count, so its owner
     reaches them) cover where a member's post called the bot, most recently
     active first (``thread_id``, ``title``, ``updated_at``,
-    ``workspace_name``): every thread of a workspace it sits on whole, and
-    each thread it sits in. ``limit`` None reads them all."""
-    workspace_ids = [s["workspace_id"] for s in seats if s["thread_id"] is None]
-    thread_ids = [s["thread_id"] for s in seats if s["thread_id"] is not None]
-    if not (workspace_ids or thread_ids):
+    ``workspace_name``). ``limit`` None reads them all."""
+    params = _seat_params(bot_id, seats)
+    if params is None:
         return []
     async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""
             SELECT t.conversation_thread_id::text AS thread_id, t.title, t.updated_at,
                    w.name AS workspace_name
-              FROM conversation_threads t
-              JOIN workspaces w ON w.workspace_id = t.workspace_id AND w.status <> 'deleted'
-             WHERE (t.workspace_id = ANY(%(workspaces)s::uuid[])
-                    OR t.conversation_thread_id = ANY(%(threads)s::uuid[]))
-               AND {group_chat("t")}
-               AND EXISTS (SELECT 1 FROM thread_posts p
-                            WHERE p.thread_id = t.conversation_thread_id
-                              AND p.to_bot_id = %(bot)s)
+            {_SEATED_CHATS}
+               AND {_CALLED_THERE}
              ORDER BY t.updated_at DESC, t.conversation_thread_id LIMIT %(limit)s
             """,
-            {
-                "workspaces": workspace_ids, "threads": thread_ids, "bot": bot_id,
-                "limit": limit,
-            },
+            {**params, "limit": limit},
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def seat_chats(
+    bot_id: str, seats: list[dict[str, Any]], *, called_per_workspace: int
+) -> list[dict[str, Any]]:
+    """The group chats ``seats`` cover, as :func:`called_threads` reads them,
+    by workspace: the first ``called_per_workspace`` where a member's post
+    called the bot, most recently active first, and one row for those where
+    none did. Each row has ``thread_id``, ``title``, ``updated_at``,
+    ``workspace_id``, ``called`` and ``uncalled``, how many of the
+    workspace's chats never called the bot."""
+    params = _seat_params(bot_id, seats)
+    if params is None:
+        return []
+    async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            WITH chats AS (
+                SELECT t.conversation_thread_id, t.title, t.updated_at, t.workspace_id,
+                       {_CALLED_THERE} AS called
+                {_SEATED_CHATS}
+            ), ranked AS (
+                SELECT c.*,
+                       row_number() OVER (
+                           PARTITION BY c.workspace_id, c.called
+                           ORDER BY c.updated_at DESC, c.conversation_thread_id) AS rank,
+                       count(*) FILTER (WHERE NOT c.called)
+                           OVER (PARTITION BY c.workspace_id) AS uncalled
+                  FROM chats c
+            )
+            SELECT conversation_thread_id::text AS thread_id, title, updated_at,
+                   workspace_id::text AS workspace_id, called, uncalled
+              FROM ranked
+             WHERE rank <= CASE WHEN called THEN %(per)s ELSE 1 END
+             ORDER BY workspace_id, called DESC, updated_at DESC, conversation_thread_id
+            """,
+            {**params, "per": called_per_workspace},
         )
         return [dict(r) for r in await cur.fetchall()]
 

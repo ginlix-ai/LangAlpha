@@ -557,7 +557,7 @@ class TestReadme:
         assert (
             "from `.agents/user/channels/available.json`, which lists every chat on each connected app;"
         ) in content
-        assert "from `list_message_targets`" not in content
+        assert "from `la message targets`" not in content
 
     @pytest.mark.asyncio
     async def test_the_readme_cannot_be_written_or_edited(self, backend, file):

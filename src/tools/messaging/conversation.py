@@ -13,7 +13,8 @@ model has one tool of that name whichever way a message goes. A bot seated
 on a shared workspace may also target ``group:<handle>``, a group chat it
 was called in (:mod:`src.tools.messaging.group_chat`). A message may quote
 another of the conversation or group chat it goes to, by its id
-(:mod:`src.server.contracts.message_refs`).
+(:mod:`src.server.contracts.message_refs`). Where it can reach people is
+``la message targets`` (:mod:`src.server.services.message_targets`).
 """
 
 import logging
@@ -27,10 +28,17 @@ from pydantic import BeforeValidator
 
 from harness.agent.roles import AgentRole
 from harness.agent.tools.turn_tool import input_schema
+from src.config.product import get_product
 from src.config.settings import channel_gateway_configured
 from src.server.contracts.conversation_messages import CONVERSATION_MESSAGE
-from src.server.contracts.group_chat import GROUP_CHAT, GROUP_PREFIX, GroupBot, is_group_address
-from src.server.contracts.message_refs import NotQuotable, OwnChat
+from src.server.contracts.group_chat import (
+    GROUP_CHAT,
+    GROUP_PREFIX,
+    GroupBot,
+    group_ref,
+    is_group_address,
+)
+from src.server.contracts.message_refs import NotQuotable, OwnChat, split_ref
 from src.tools.messaging.group_chat import (
     call_key,
     not_a_group,
@@ -39,14 +47,12 @@ from src.tools.messaging.group_chat import (
 from src.tools.messaging.tools import (
     FILES_ANYWHERE,
     FILES_FROM_HOME,
-    LIST_MESSAGE_TARGETS_DESCRIPTION,
     MAX_FILES,
     MAX_TEXT_CHARS,
     NEW_THREAD_ARG,
     ComputerReach,
     send,
     status_text,
-    targets_listing,
     text_too_long,
 )
 
@@ -78,7 +84,7 @@ _HERE_OR_APP_TEXT_ARG = Annotated[
 ]
 _HERE_OR_APP_TARGET_ARG = Annotated[
     str | None,
-    "An address from list_message_targets, to send to a messaging app instead. Omit "
+    "An address from `la message targets`, to send to a messaging app instead. Omit "
     "it to post in this conversation. Address a channel or chat, never a thread: where "
     "the chat has threads, this conversation's messages to it go in its thread there "
     "(made on the first send), and the result says where each one landed.",
@@ -87,9 +93,9 @@ _HERE_OR_APP_TARGET_ARG = Annotated[
 # called in is an address too.
 _HERE_APP_OR_GROUP_TARGET_ARG = Annotated[
     str | None,
-    "An address from list_message_targets, to send to a messaging app instead, or "
+    "An address from `la message targets`, to send to a messaging app instead, or "
     f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you were called in "
-    f"({GROUP_PREFIX}<handle>#<number> comments on that message; `la groups` lists and reads "
+    f"({GROUP_PREFIX}<handle>#<number> comments on that message; `la groups` reads "
     "them). Omit it to post in this conversation. Address an app's channel or chat, never a thread there: where "
     "the chat has threads, this conversation's messages to it go in its thread there "
     "(made on the first send), and the result says where each one landed.",
@@ -109,8 +115,8 @@ CONVERSATION_APPS_OR_GROUP_DESCRIPTION = CONVERSATION_AND_APPS_DESCRIPTION.repla
 _GROUP_TARGET_ARG = Annotated[
     str | None,
     f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you were called in, or "
-    f"{GROUP_PREFIX}<handle>#<number> to comment on one of its messages (`la groups` lists and "
-    "reads them). Omit it to post in this conversation.",
+    f"{GROUP_PREFIX}<handle>#<number> to comment on one of its messages (`la message targets` "
+    "lists them, `la groups` reads them). Omit it to post in this conversation.",
 ]
 
 def _quote_arg(where: str) -> Any:
@@ -218,6 +224,13 @@ async def _route(
         return await post_here(
             chat, text, files, key=key, quote=quote, elsewhere=_IN_AN_APP if app else _IN_A_GROUP
         )
+    if is_group_address(target) and _is_this_chat(chat, target):
+        return status_text(
+            "failed",
+            "invalid_request",
+            f'"{chat.handle}" is this conversation, your {get_product().name} DM with the user, '
+            f"not a {GROUP_CHAT}. Omit target to post here.",
+        ), None
     if bot and is_group_address(target):
         return await post_to_group(
             bot, target, text, files, key, quote=quote, files_workspace_id=files_workspace_id
@@ -232,6 +245,13 @@ async def _route(
             "so nothing was sent. Send it without quote.",
         ), None
     return await app(text, files, target, new_thread)
+
+
+def _is_this_chat(chat: OwnChat, target: str) -> bool:
+    """Whether a group address names this chat by its handle, which is no
+    group chat's: the bot read it in this chat's message ids."""
+    handle, _ = split_ref(group_ref(target))
+    return bool(chat.handle) and handle.lower() == chat.handle.lower()
 
 
 def _tool(send_message: Any, description: str) -> BaseTool:
@@ -370,17 +390,6 @@ def _here_or_app_from_home(
     )
 
 
-async def _list_targets_from_here(config: RunnableConfig) -> str:
-    return await targets_listing(config, here=True)
-
-
-_LIST_TARGETS_FROM_HERE = StructuredTool.from_function(
-    coroutine=_list_targets_from_here,
-    name="list_message_targets",
-    description=LIST_MESSAGE_TARGETS_DESCRIPTION,
-)
-
-
 def build_conversation_tools(
     role: AgentRole,
     chat: OwnChat,
@@ -393,10 +402,9 @@ def build_conversation_tools(
     which posts there, numbers what it posts and quotes the chat's messages,
     and the names of the tools that need no computer. Where the turn
     may reach the sender's chat apps (``apps``) and a gateway is configured,
-    it also takes a target and attaches files, and ``list_message_targets``,
-    which asks only the gateway, comes with it. With ``group_bot`` (a bot
-    seated on a shared workspace, which it posts as) a target may also be
-    ``group:<handle>``."""
+    it also takes a target and attaches files from the computer, so it then
+    needs one. With ``group_bot`` (a bot seated on a shared workspace, which
+    it posts as) a target may also be ``group:<handle>``."""
     if not (apps and channel_gateway_configured()):
         if group_bot:
             return [_here_or_group(group_bot, chat)], ("send_message",)
@@ -405,4 +413,4 @@ def build_conversation_tools(
         send = _here_or_app_from_home(computers, group_bot, chat)
     else:
         send = _here_or_app_from_workspace(group_bot, chat)
-    return [send, _LIST_TARGETS_FROM_HERE], ("list_message_targets",)
+    return [send], ()

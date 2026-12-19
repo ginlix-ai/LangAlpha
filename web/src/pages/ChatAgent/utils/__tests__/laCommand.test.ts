@@ -84,6 +84,7 @@ describe('parseLaCommand', () => {
     expect(parseLaCommand('la computers list')).toEqual({ kind: 'listComputers', target: null });
     expect(parseLaCommand('la models list')).toEqual({ kind: 'listModels', target: null });
     expect(parseLaCommand('la automations list --status active')).toEqual({ kind: 'listAutomations', target: null });
+    expect(parseLaCommand('la message targets')).toEqual({ kind: 'listMessageTargets', target: null });
     expect(parseLaCommand('la groups list')).toEqual({ kind: 'listGroupChats', target: null });
     expect(parseLaCommand('la groups read group:ada-bots --grep "q3" -C 2')).toEqual({ kind: 'readGroupChat', target: { type: 'groupChat', handle: 'ada-bots' } });
     expect(parseLaCommand('la groups read --from bo')).toEqual({ kind: 'readGroupChat', target: null });

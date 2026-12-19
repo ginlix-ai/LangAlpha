@@ -135,6 +135,7 @@
       "listModels": "Listed models",
       "listAutomations": "Listed automations",
       "listGroupChats": "Listed group chats",
+      "listMessageTargets": "Listed message targets",
       "readGroupChat": "Read group chat",
       "getGroupChatFiles": "Downloaded group chat files"
     }
@@ -217,6 +218,7 @@
       "listModels": "listing models...",
       "listAutomations": "listing automations...",
       "listGroupChats": "listing group chats...",
+      "listMessageTargets": "listing message targets...",
       "readGroupChat": "reading group chat...",
       "getGroupChatFiles": "downloading group chat files..."
     }

@@ -33,7 +33,7 @@ with Read, Write, Edit, Grep and Glob only; Bash and code can't.
   workspaces by id, which `channels.json` may name.
 
 These files hold settings; editing them sends nothing. To message the user,
-use `send_message`; `list_message_targets` shows where you can send now.
+use `send_message`; `la message targets` shows where you can send now.
 
 Read `channels.json` before you write it; a save over a change you haven't
 seen is refused.
@@ -79,7 +79,7 @@ user's direct messages. To always post to the direct messages, name them:
 
 - Change only what the user asked for. Never add an allowed chat or set a
   preferred chat on your own initiative.
-- Take addresses from `available.json` or `list_message_targets`; never
+- Take addresses from `available.json` or `la message targets`; never
   make one up.
 - Removing a chat's entry makes it follow `default`; removing an address
   from `allowed` takes away your reach there.

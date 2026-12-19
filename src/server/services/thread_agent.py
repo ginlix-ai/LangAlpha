@@ -275,7 +275,7 @@ class AgentInputs:
         there by what it posts, and may quote the chat's messages. None for
         any other agent. ``turn_index`` is the turn's; a build between turns
         has none."""
-        if self.bot is None or self.bot.reply_style != "messages":
+        if self.bot is None or not self.bot.answers_in_messages:
             return None
         return OwnChat(self.thread_id, self.chat_handle, turn_index)
 

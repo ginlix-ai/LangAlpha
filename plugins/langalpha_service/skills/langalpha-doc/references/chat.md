@@ -1,6 +1,6 @@
 # Chat Apps
 
-This page applies when you have `send_message` and `list_message_targets`: the user has connected chat apps such as Slack, Discord, Telegram, iMessage or Feishu, and you can message them there.
+This page applies when you have `send_message` and the user has connected chat apps such as Slack, Discord, Telegram, iMessage or Feishu, so you can message them there.
 
 ## Which rules apply
 
@@ -24,7 +24,7 @@ In a chat the user sees what you send, not your updates between tool calls.
 - On a turn from a chat app, your final answer is posted there only if you sent no text to that conversation during the turn, as a fallback. Never repeat in it what you already sent.
 - Attach workspace files by passing their paths in `files`, with the `workspace_id` they are in when the tool asks for one. Files arrive as their own messages after the text, without a caption, so say in the text what they are.
 - One send holds up to 20,000 characters of text, and its files hold 50 MB in all.
-- `list_message_targets` shows the other places you can send to.
+- `la message targets` lists where you can send: this conversation, the user's DM and allowed chats on each app, and the apps not connected.
 - Target channels and chats, never threads: messages to a channel are grouped into a thread automatically.
 
 ## What each app shows
