@@ -1,7 +1,10 @@
 // Builds the app with the packs named into its own directory, beside the
-// usual `dist`, and holds it to scripts/check-pack-boundary.mjs: nothing of a
-// pack the build did not select. The rest of the build's env (host mode,
-// Supabase variables) is the caller's, as for `pnpm build`.
+// usual `dist`, and holds it to scripts/check-pack-boundary.mjs, nothing of a
+// pack the build did not select, and to scripts/catalog-reads.mjs, nothing in
+// the main catalog the entry does not read. The first-load ceiling and chunk
+// set in check-critical-path.mjs are measured on the shipped build, so they
+// are not run here. The rest of the build's env (host mode, Supabase
+// variables) is the caller's, as for `pnpm build`.
 //
 //   node scripts/build-checked.mjs <out-dir> [packs] [pack roots]
 //   pnpm build:no-packs     no pack, into dist-no-packs/
@@ -37,3 +40,4 @@ function run(args) {
 }
 run([vite, 'build', '--outDir', out, '--logLevel', 'warn'])
 run([join(WEB, 'scripts/check-pack-boundary.mjs'), MAP, out])
+run([join(WEB, 'scripts/catalog-reads.mjs'), out])
