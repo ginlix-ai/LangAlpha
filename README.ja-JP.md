@@ -213,7 +213,6 @@ make up       # Postgres, Redis, backend and web app
 | `R2_*`、`S3_*` または `OSS_*` と `storage.provider` | Cloudflare R2、AWS S3、Alibaba OSS、MinIO のオブジェクトストレージ。workspace のファイルスナップショット、Drive のファイル、添付ファイル、skill のアーカイブ、大きなトランスクリプト、チャットウィジェットのデータを保持し、署名付きリンクでダウンロードを提供する。バケットがない場合、これらのデータは Postgres に保存され、チャート画像のキャプチャは無効になる |
 | `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`PERPLEXITY_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | Web 検索。使うエンジンは `agent_config.yaml` の `search_api`（デフォルトは `tavily`）か、ユーザーごとに Settings で選ぶ |
 | `FIRECRAWL_API_KEY` | 強化された Web 取得とサイトのクロール。組み込みのクローラーは key 不要 |
-| `X_BEARER_TOKEN` | X の投稿検索とスレッドの参照。Plugins ページで vault secret として追加する |
 | `LANGSMITH_API_KEY`、`OTEL_EXPORTER_OTLP_ENDPOINT` | トレースとメトリクス |
 
 データ用の key がなくても、Yahoo Finance の株価、ファンダメンタルズ、アナリストデータ、スクリーニング、SEC EDGAR の開示資料、ローカルの Docker sandbox が使えます。すべてのコマンドは `make help` で確認できます。backend と Web アプリをホスト上で直接動かす方法は [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) を参照してください。
@@ -359,7 +358,7 @@ skill は [Agent Skills](https://agentskills.io/specification) 仕様に、plugi
 | Research | DCF モデル、類似企業比較、財務 3 表モデル、モデルの更新とチェック、初回カバレッジ、決算プレビューと決算分析、投資仮説トラッカー、トレードピッチ、企業プロファイル、競合分析、セクター概況、影響分析、カタリストカレンダー、アイデア創出、モーニングノート、マーケットウォッチ、プレゼン資料チェック、ポートフォリオ診断、リサーチ規約 |
 | Deliverables | Excel、Word、PowerPoint、PDF、HTML レポート、インタラクティブダッシュボード、インラインウィジェット、チャート注釈、UI デザイン |
 | Service | オンボーディング、workflow、プロダクトヘルプ |
-| Alternative data | X リサーチ、Web スクレイピング |
+| Alternative data | ソーシャルセンチメントとオルタナティブデータのチャネル、Web スクレイピング |
 
 謝辞：一部のリサーチ skill は [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins) を元にしています。
 

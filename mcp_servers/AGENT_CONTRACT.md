@@ -4,8 +4,7 @@ The agent's only knowledge of these tools comes from their docstrings (parsed in
 prompts and generated sandbox wrappers), and agent-authored code consumes the return
 values at runtime. Both are therefore contracts. This document is the single
 authority for the market-data MCP servers (`price_data`, `options`, `fundamentals`,
-`macro`, `yf_*`). The `x_mcp_server` is exempt (its own conventions predate this and
-are already machine-readable).
+`macro`, `yf_*`).
 
 **Direct LangChain tools follow a different `Returns:` rule.** `src/tools/` and
 `src/harness/agent/tools/` hold `@tool` functions the agent invokes directly, whose
@@ -121,11 +120,7 @@ Construction rules (both SDK eras derive these identically):
   `data` is described at container level only (`RECORDS`, `RECORDS_BY_KEY`,
   `OBJECT`, `OBJECTS_BY_KEY`, `ANY`) — never per-record field typing.
 - An arm's required set must hold for **every** reply on that arm: the v2 SDK
-  client auto-validates results, so a reply matching neither arm fails the call
-  (`x_mcp`'s error arm requires only `error` because rate-limit replies carry
-  no `detail`).
-- `x_mcp_server` publishes literal tool-specific schemas under the same
-  construction rules; its docstring conventions remain exempt.
+  client auto-validates results, so a reply matching neither arm fails the call.
 
 Return annotations are **not** prompt surface: the docstring lock does not
 cover them and wrapper return types stay docstring-derived. Warm sandboxes pick

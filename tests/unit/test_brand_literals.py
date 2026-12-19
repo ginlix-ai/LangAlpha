@@ -167,7 +167,6 @@ WAITING: dict[str, int] = {
     "plugins/langalpha_service/plugin.json": 1,
     "plugins/yfinance/plugin.json": 1,
     # Skill text, and the scripts skills run.
-    "plugins/alternative_data/skills/x-api/TROUBLESHOOTING.md": 1,
     "plugins/langalpha_deliverables/skills/dashboard-page/SKILL.md": 10,
     "plugins/langalpha_deliverables/skills/dashboard-page/references/dashboard-kit.md": 9,
     "plugins/langalpha_deliverables/skills/dashboard-page/references/kit.js": 12,

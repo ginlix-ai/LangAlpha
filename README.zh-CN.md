@@ -213,7 +213,6 @@ make up       # Postgres, Redis, backend and web app
 | `R2_*`、`S3_*` 或 `OSS_*`，配合 `storage.provider` | Cloudflare R2、AWS S3、阿里云 OSS 或 MinIO 上的对象存储。用于保存工作区文件快照、Drive 文件、附件、技能归档、大型对话记录和对话小组件数据，并通过签名链接提供下载。没有存储桶时，这些数据保存在 Postgres 中，图表截图功能也会关闭 |
 | `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`PERPLEXITY_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | 网页搜索。搜索引擎由 `agent_config.yaml` 中的 `search_api` 决定（默认 `tavily`），也可以由每个用户在设置中自行选择 |
 | `FIRECRAWL_API_KEY` | 增强的网页抓取和站点爬取。内置爬虫不需要 key |
-| `X_BEARER_TOKEN` | X 帖子搜索和推文串查询。在插件页面把它存入密钥库 |
 | `LANGSMITH_API_KEY`、`OTEL_EXPORTER_OTLP_ENDPOINT` | 追踪和指标 |
 
 即使不配置任何数据 key，你仍然可以使用 Yahoo Finance 的价格、基本面、分析师数据和选股，SEC EDGAR 文件，以及本地 Docker 沙箱。运行 `make help` 查看全部命令，或参阅 [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) 在本机直接运行后端和 Web 应用。
@@ -359,7 +358,7 @@ Key 和 OAuth token 都使用 pgcrypto 静态加密存储。
 | 研究 | DCF 模型、可比公司分析、三表模型、模型更新与检查、首次覆盖、财报前瞻与分析、投资假设跟踪、交易推介、公司概况、竞争分析、板块概览、影响分析、催化剂日历、选股思路生成、晨报、盯盘、演示文稿检查、投资组合诊断、研究规范 |
 | 交付物 | Excel、Word、PowerPoint、PDF、HTML 报告、交互式仪表盘、内嵌小组件、图表标注、UI 设计 |
 | 服务 | 新手引导、工作流、产品帮助 |
-| 另类数据 | X 研究、网页抓取 |
+| 另类数据 | 社交情绪与另类数据频道、网页抓取 |
 
 致谢：部分研究技能改编自 [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins)。
 

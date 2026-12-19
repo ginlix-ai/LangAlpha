@@ -289,7 +289,7 @@ FIRECRAWL_PARTNER_BASE_URL: str = os.getenv(
     "FIRECRAWL_PARTNER_BASE_URL", "https://integrations.firecrawl.dev"
 ).rstrip("/")
 
-# Monid (alternative data, ``plugins/monid``). MONID_API_KEY is the one key
+# Monid (the alternative-data bundle's ``monid`` server). MONID_API_KEY is the one key
 # every user's channel runs go out on; it is read at each call, never here,
 # since the setup step may save it after import. The adapter calls Monid's
 # REST API at this base URL.

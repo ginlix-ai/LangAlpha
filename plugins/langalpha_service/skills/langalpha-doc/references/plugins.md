@@ -37,7 +37,7 @@ Every server belongs to the account; a workspace only switches it on or off.
 
 ## Built-in servers
 
-The built-in servers are on by default in every workspace, and the user can switch any of them off for the account or for one workspace. Only `x_api` needs something from the user: an X bearer token saved as the secret `X_BEARER_TOKEN`; the `x-api` skill has the rest.
+The built-in servers are on by default in every workspace, and the user can switch any of them off for the account or for one workspace.
 
 ## Brokerages
 

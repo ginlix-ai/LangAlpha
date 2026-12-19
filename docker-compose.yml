@@ -240,7 +240,7 @@ services:
     # No env_file: the relay sends the Monid key per call, so the adapter
     # takes only what it reads, never the backend's secrets.
     environment:
-      # Fixed: the monid bundle dials exactly this address.
+      # Fixed: the monid server's mcp.json entry dials exactly this address.
       MONID_ADAPTER_LISTEN: 127.0.0.1:7782
       MONID_API_BASE_URL: ${MONID_API_BASE_URL:-}
       # Picks the config overlay (log level and format).

@@ -35,7 +35,7 @@ DEADLINE_S = 60.0
 #: see the run end with its final cost. A request is never given under a
 #: second, so a call ends by about ``DEADLINE_S`` + ``STOP_BUDGET_S`` + 2 s.
 #: The relay's limit for the call (``timeout_seconds`` in
-#: ``plugins/monid/plugin.json``, 110 s) covers that plus its own checks
+#: ``plugins/alternative_data/plugin.json``, 110 s) covers that plus its own checks
 #: before the send, the balance read's retries included; its wait for a free
 #: slot has its own allowance on top.
 STOP_BUDGET_S = 20.0

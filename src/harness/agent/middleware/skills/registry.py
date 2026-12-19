@@ -300,9 +300,10 @@ def absent_skills() -> frozenset[str]:
     return frozenset(part_skills(process_parts()[1]))
 
 
-# Built-ins only the retired Flash agent loaded. Threads it started still name
-# them, and no build has a SKILL.md for them.
-RETIRED_SKILLS = frozenset({"secretary", "automation"})
+# Built-ins no build ships any more: the ones only the retired Flash agent
+# loaded, and x-api, whose X API server is retired. Threads still name them,
+# and no build has a SKILL.md for them.
+RETIRED_SKILLS = frozenset({"secretary", "automation", "x-api"})
 
 
 def build_user_skill_definitions(

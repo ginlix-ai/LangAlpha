@@ -68,9 +68,9 @@ def _credential_kinds() -> Mapping[str, CredentialKind]:
                 terms_url="https://www.firecrawl.dev/terms-of-service",
             )
         ),
-        # The deployment's one Monid key, shared by every user (``plugins/monid``):
-        # the meter and each user's credits bound what a user spends on it. Off
-        # with no channel card to run.
+        # The deployment's one Monid key, shared by every user (the ``monid``
+        # server in ``plugins/alternative_data``): the meter and each user's
+        # credits bound what a user spends on it. Off with no channel card to run.
         "monid_account": account_kind(
             shared_key_account(
                 env_key="MONID_API_KEY",
