@@ -88,7 +88,10 @@ class RunAnswer(NamedTuple):
 # hold the list_message_targets tool it replaced.
 _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
 # One command on one line: a newline between words would start another.
-_TARGETS_LOOKUP = re.compile(r"la[ \t]+message[ \t]+targets(?:[ \t]+--json)?")
+# Under either of the program's names, with its errors read too or not.
+_TARGETS_LOOKUP = re.compile(
+    r"(?:la|langalpha)[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
+)
 
 
 def _looks_up_targets(call: dict[str, Any]) -> bool:
