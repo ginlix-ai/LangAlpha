@@ -204,7 +204,32 @@ async def test_an_overlong_index_line_is_flagged():
 
     result = await write.ainvoke({"file_path": MEMORY, "content": text})
 
-    assert f"Note: 1 line(s) of memory.md run past {INDEX_LINE_LIMIT} (line 2)" in result
+    # "细节" * 300 is 600 CJK characters at 3 each, plus the 17-character prefix.
+    assert (
+        f"Note: line 2 of memory.md is 1817 characters, past the {INDEX_LINE_LIMIT} an "
+        "entry may take (a CJK character counts as 3). Each entry is one line; move "
+        "the rest into the file it points at."
+    ) in result
+
+
+@pytest.mark.asyncio
+async def test_several_overlong_lines_each_state_their_length():
+    from harness.agent.tools.context_file_policy import CappedFile, _line_note
+
+    capped = CappedFile("agent.md", 10_000, "")
+    long = lambda n: "x" * n  # noqa: E731
+    text = "\n".join([long(301), "ok", long(400), long(305)])
+    assert _line_note(capped, text) == (
+        "Note: lines 1 (301 characters), 3 (400) and 4 (305) of agent.md run past the "
+        "300 an entry may take (a CJK character counts as 3). Each entry is one line; "
+        "move the rest into the file it points at."
+    )
+    many = "\n".join(long(301 + i) for i in range(7))
+    assert _line_note(capped, many) == (
+        "Note: lines 1 (301 characters), 2 (302), 3 (303), 4 (304), 5 (305) and 2 more "
+        "of agent.md run past the 300 an entry may take (a CJK character counts as 3). "
+        "Each entry is one line; move the rest into the file it points at."
+    )
 
 
 @pytest.mark.asyncio

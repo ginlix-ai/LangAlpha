@@ -226,14 +226,30 @@ def _size_note(capped: CappedFile, size: int) -> str | None:
 
 def _line_note(capped: CappedFile, text: str) -> str | None:
     long_lines = [
-        i for i, line in enumerate(text.splitlines(), 1) if weighted_size(line) > INDEX_LINE_LIMIT
+        (i, size)
+        for i, line in enumerate(text.splitlines(), 1)
+        if (size := weighted_size(line)) > INDEX_LINE_LIMIT
     ]
     if not long_lines:
         return None
-    shown = ", ".join(str(i) for i in long_lines[:5]) + (", ..." if len(long_lines) > 5 else "")
+    tail = "Each entry is one line; move the rest into the file it points at."
+    if len(long_lines) == 1:
+        number, size = long_lines[0]
+        return (
+            f"Note: line {number} of {capped.name} is {size} characters, past the "
+            f"{INDEX_LINE_LIMIT} an entry may take ({_UNIT}). {tail}"
+        )
+    shown = [f"{long_lines[0][0]} ({long_lines[0][1]} characters)"]
+    shown += [f"{number} ({size})" for number, size in long_lines[1:5]]
+    more = len(long_lines) - len(shown)
+    listed = (
+        f"{', '.join(shown)} and {more} more"
+        if more
+        else f"{', '.join(shown[:-1])} and {shown[-1]}"
+    )
     return (
-        f"Note: {len(long_lines)} line(s) of {capped.name} run past {INDEX_LINE_LIMIT} "
-        f"(line {shown}). Each entry is one line; move the rest into the file it points at."
+        f"Note: lines {listed} of {capped.name} run past the {INDEX_LINE_LIMIT} an "
+        f"entry may take ({_UNIT}). {tail}"
     )
 
 
