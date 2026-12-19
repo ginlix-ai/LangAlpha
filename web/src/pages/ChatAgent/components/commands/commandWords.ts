@@ -35,10 +35,10 @@ export function commandOutcome<S extends Ended>(status: S, failureReason: Comman
  * the stops, only the user's reports.
  */
 export const OUTCOME_KEYS = {
-  completed: { took: 'chat.commands.completedIn', bare: 'chat.commands.completed', report: 'chat.provenance.taskFinished' },
-  failed: { took: 'chat.commands.failedAfter', bare: 'chat.commands.failed', report: 'chat.provenance.taskFailed' },
-  stoppedEarly: { took: 'chat.commands.stoppedEarlyAfter', bare: 'chat.commands.stoppedEarly', report: 'chat.provenance.commandStoppedEarly' },
-  stopped: { took: 'chat.commands.stoppedAfter', bare: 'chat.commands.stopped', report: 'chat.provenance.stopped' },
+  completed: { took: 'chatView:chat.commands.completedIn', bare: 'chatView:chat.commands.completed', report: 'chatView:chat.provenance.taskFinished' },
+  failed: { took: 'chatView:chat.commands.failedAfter', bare: 'chatView:chat.commands.failed', report: 'chatView:chat.provenance.taskFailed' },
+  stoppedEarly: { took: 'chatView:chat.commands.stoppedEarlyAfter', bare: 'chatView:chat.commands.stoppedEarly', report: 'chatView:chat.provenance.commandStoppedEarly' },
+  stopped: { took: 'chatView:chat.commands.stoppedAfter', bare: 'chatView:chat.commands.stopped', report: 'chatView:chat.provenance.stopped' },
 } as const satisfies Record<Ended | 'stoppedEarly', { took: string; bare: string; report: string }>;
 
 /** How long a running command has run. The time runs from its start, so the
@@ -50,7 +50,7 @@ export function commandRunningFor(command: CommandRun, now: number, t: TFn): str
 /** Where a command stands, in words: how long it has run in the background,
  *  or how it ended and how long it took. */
 export function commandStateWords(command: CommandRun, now: number, t: TFn): string {
-  if (command.status === 'running') return t('chat.commands.inBackground', { duration: commandRunningFor(command, now, t) });
+  if (command.status === 'running') return t('chatView:chat.commands.inBackground', { duration: commandRunningFor(command, now, t) });
   const keys = OUTCOME_KEYS[commandOutcome(command.status, command.failure_reason)];
   // The start is the app's clock and the end the database's, so a command
   // stopped as it began can end a moment before it started.

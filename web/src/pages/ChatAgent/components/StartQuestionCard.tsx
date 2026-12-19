@@ -31,11 +31,11 @@ function StartQuestionCard({ proposalData, onApprove, onReject }: StartQuestionC
   return (
     <ProposalCard
       icon={MessageSquareText}
-      title={t('chat.startQuestion')}
+      title={t('chatView:chat.startQuestion')}
       status={status}
-      settledLabel={status === 'approved' ? t('chat.questionStarted') : t('chat.questionDeclined')}
-      approveLabel={t('chat.letsGo')}
-      rejectLabel={t('chat.skip')}
+      settledLabel={status === 'approved' ? t('chatView:chat.questionStarted') : t('chatView:chat.questionDeclined')}
+      approveLabel={t('chatView:chat.letsGo')}
+      rejectLabel={t('chatView:chat.skip')}
       onApprove={onApprove}
       onReject={onReject}
     >

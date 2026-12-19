@@ -524,7 +524,7 @@ export function getCompletedSummary(toolName: string, toolCall: ToolCall | undef
 
 /** A `chat.wakeups` string, or its English when there is no `t`. */
 function wakeupWords(t: TFn | undefined, key: string, fallback: string, options?: Record<string, unknown>): string {
-  return t ? t(`chat.wakeups.${key}`, options) : fallback;
+  return t ? t(`chatView:chat.wakeups.${key}`, options) : fallback;
 }
 
 /**

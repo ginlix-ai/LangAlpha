@@ -497,7 +497,7 @@ function ComputersPanel({
       {inline ? content : (
         <ModalShell
           labelId={titleId}
-          title={workspace ? t('chat.computerSettings') : t('computer.computers', 'Computers')}
+          title={workspace ? t('chatView:chat.computerSettings') : t('computer.computers', 'Computers')}
           subtitle={!returnTo && !detail && t('computer.computersDesc', 'Your workspaces are folders on these machines. Starting or stopping one affects every workspace it holds.')}
           onClose={onClose}
           width="wide"

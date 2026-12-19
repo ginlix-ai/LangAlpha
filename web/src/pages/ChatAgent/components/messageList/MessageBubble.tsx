@@ -82,7 +82,7 @@ function ForkActionButton({ turnIndex }: { turnIndex: number }): React.ReactElem
   const { t } = useTranslation();
   const { onForkFromTurn, reportThreadId } = useMessageActions();
   const { forking, held } = useForkButtonState(reportThreadId, turnIndex);
-  const label = forking ? t('chat.actions.forking') : t('chat.actions.forkFromHere');
+  const label = forking ? t('chatView:chat.actions.forking') : t('chatView:chat.actions.forkFromHere');
   return (
     <button onClick={() => onForkFromTurn?.(turnIndex)} disabled={held} aria-busy={forking} className={ACTION_BUTTON} title={label} aria-label={label}>
       {forking ? <Loader size={12} style={QUIET_INK} /> : <GitBranch className={ICON} style={QUIET_INK} />}
@@ -506,7 +506,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         ref={editButtonRef}
         onClick={handleStartEdit}
         className={ACTION_BUTTON}
-        title={t('chat.actions.editMessage')}
+        title={t('chatView:chat.actions.editMessage')}
       >
         <Pencil className={ICON} style={QUIET_INK} />
       </button>
@@ -517,7 +517,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     <button
       onClick={handleCopy}
       className={ACTION_BUTTON}
-      title={copied ? t('chat.actions.copied') : t('chat.actions.copyMessage')}
+      title={copied ? t('chatView:chat.actions.copied') : t('chatView:chat.actions.copyMessage')}
     >
       {/* The check is ink, not a gain: copying is done, not good news. */}
       <InPlaceSwap
@@ -532,7 +532,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={handleThumbUpClick}
         className={ratingButton}
-        title={feedbackRating === 'thumbs_up' ? t('chat.actions.removeRating') : t('chat.actions.goodResponse')}
+        title={feedbackRating === 'thumbs_up' ? t('chatView:chat.actions.removeRating') : t('chatView:chat.actions.goodResponse')}
       >
         <InPlaceSwap
           swapped={feedbackRating === 'thumbs_up'}
@@ -546,7 +546,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={() => setShowThumbDownModal(true)}
         className={ratingButton}
-        title={feedbackRating === 'thumbs_down' ? t('chat.actions.feedbackSubmitted') : t('chat.actions.reportIssue')}
+        title={feedbackRating === 'thumbs_down' ? t('chatView:chat.actions.feedbackSubmitted') : t('chatView:chat.actions.reportIssue')}
       >
         <InPlaceSwap
           swapped={feedbackRating === 'thumbs_down'}
@@ -560,7 +560,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={() => onRegenerate?.(messageId)}
         className={ACTION_BUTTON}
-        title={t('chat.actions.regenerate')}
+        title={t('chatView:chat.actions.regenerate')}
       >
         <RefreshCw className={ICON} style={QUIET_INK} />
       </button>
@@ -569,7 +569,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={onRetry}
         className={ACTION_BUTTON}
-        title={t('chat.actions.retry')}
+        title={t('chatView:chat.actions.retry')}
       >
         <RotateCcw className={ICON} style={QUIET_INK} />
       </button>
@@ -739,7 +739,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
               <div className="flex items-start gap-1.5 flex-1 min-w-0">
                 <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--color-text-tertiary)' }} />
                 <span className="text-xs leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('chat.editReplacesLater')}
+                  {t('chatView:chat.editReplacesLater')}
                 </span>
               </div>
               <div className="flex gap-2 shrink-0 max-md:justify-end">

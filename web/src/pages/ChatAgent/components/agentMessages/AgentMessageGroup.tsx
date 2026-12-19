@@ -25,7 +25,7 @@ function SentMessageLine({ proc, readOnly, settled, onOpenDetail }: {
       entry={{
         id: callId ?? '',
         icon: 'sent',
-        preview: plainPreview(call.text) || t('chat.messageSlip.aMessage'),
+        preview: plainPreview(call.text) || t('chatView:chat.messageSlip.aMessage'),
         status: { glyph: look.glyph, danger: look.danger, words },
         onOpen: onOpenDetail && callId ? () => onOpenDetail(callId) : undefined,
         state: call.status,
@@ -49,7 +49,7 @@ function RecipientHeading({ procs, readOnly, settled }: {
     <div className="flex min-h-[26px] min-w-0 items-center gap-1.5 px-1 pt-1 text-[0.78125rem] text-(--color-text-secondary)">
       <span className="min-w-[4rem] shrink truncate font-medium text-(--color-text-primary)" title={title}>{title}</span>
       {hasPlace && <span className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden"><RunPart><MessagePlace call={call} /></RunPart></span>}
-      <span className="shrink-0 whitespace-nowrap">{'· '}{t('chat.messageSlip.messageCount', { count: procs.length })}</span>
+      <span className="shrink-0 whitespace-nowrap">{'· '}{t('chatView:chat.messageSlip.messageCount', { count: procs.length })}</span>
       {onOpen && <OpenThreadLink onOpen={onOpen} className="ml-auto" />}
     </div>
   );
@@ -95,20 +95,20 @@ export function AgentMessageGroup({ procs, readOnly = false, isStreaming = false
   const went = calls.filter((c) => c.status !== 'not_sent');
   const reached = new Set(went.map((c, i) => c.threadId ?? `none-${i}`)).size;
   const label = went.length === 0
-    ? t('chat.messageSlip.groupAllNotSent', { count: procs.length })
+    ? t('chatView:chat.messageSlip.groupAllNotSent', { count: procs.length })
     : reached === 1
-      ? t('chat.messageSlip.groupToOneAgent', { count: went.length })
-      : t('chat.messageSlip.groupToAgents', { count: went.length, agents: reached });
+      ? t('chatView:chat.messageSlip.groupToOneAgent', { count: went.length })
+      : t('chatView:chat.messageSlip.groupToAgents', { count: went.length, agents: reached });
 
   return (
     <AgentMessageFold
       testId="agent-message-group"
       lead={<Mail className="h-[14px] w-[14px]" />}
       label={label}
-      unsent={unsent > 0 && went.length > 0 ? t('chat.messageSlip.groupNotSent', { count: unsent }) : undefined}
+      unsent={unsent > 0 && went.length > 0 ? t('chatView:chat.messageSlip.groupNotSent', { count: unsent }) : undefined}
       meta={sending || oneThread ? (
         <>
-          {sending && <span className="flex shrink-0 items-center"><RunStatus glyph="live" words={t('chat.messageSlip.sending')} /></span>}
+          {sending && <span className="flex shrink-0 items-center"><RunStatus glyph="live" words={t('chatView:chat.messageSlip.sending')} /></span>}
           {oneThread && <RunPart><span className="min-w-[3rem] shrink truncate" title={view.title}>{view.title}</span></RunPart>}
           {hasPlace && <span className="flex min-w-0 items-center gap-1.5"><RunPart><MessagePlace call={view.call} /></RunPart></span>}
         </>

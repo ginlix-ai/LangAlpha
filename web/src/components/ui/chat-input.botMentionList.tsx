@@ -41,10 +41,10 @@ export function BotMentionList({ listRef, menu, activeIndex, onSelect, onHover, 
       inert={!present}
       {...MENU_PRESENCE}
     >
-      {group(t('chat.mention.inThisChat'), here, 0)}
-      {group(t('chat.mention.otherBots'), others, here.length)}
-      {moreOf !== null && <div className="mention-autocomplete-more">{t('chat.mention.keepTyping', { count: moreOf })}</div>}
-      {here.length + others.length === 0 && <div className="mention-autocomplete-empty">{t('chat.mention.noBots')}</div>}
+      {group(t('chatView:chat.mention.inThisChat'), here, 0)}
+      {group(t('chatView:chat.mention.otherBots'), others, here.length)}
+      {moreOf !== null && <div className="mention-autocomplete-more">{t('chatView:chat.mention.keepTyping', { count: moreOf })}</div>}
+      {here.length + others.length === 0 && <div className="mention-autocomplete-empty">{t('chatView:chat.mention.noBots')}</div>}
     </motion.div>
   );
 }
@@ -60,9 +60,9 @@ function BotItem({ row, active, onSelect, onHover }: {
   const { t } = useTranslation();
   const { bot, blocked } = row;
   const note = blocked === 'others'
-    ? t('chat.mention.onlyOwner', { owner: bot.ownerName || t('sharedWorkspace.someone'), name: bot.name })
-    : blocked === 'onePerMessage' ? t('chat.mention.onePerMessage')
-      : bot.joins ? t('chat.mention.joinsOnSend') : null;
+    ? t('chatView:chat.mention.onlyOwner', { owner: bot.ownerName || t('sharedWorkspace.someone'), name: bot.name })
+    : blocked === 'onePerMessage' ? t('chatView:chat.mention.onePerMessage')
+      : bot.joins ? t('chatView:chat.mention.joinsOnSend') : null;
   return (
     <div
       data-slot="menu-item"

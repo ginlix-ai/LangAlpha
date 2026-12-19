@@ -57,7 +57,7 @@ export function ContextPanel({ tokenUsage, threadId, summary = null }: ContextPa
   if (!tokenUsage) {
     return (
       <>
-        <span className="text-sm font-medium">{t('chat.contextPanel.title')}</span>
+        <span className="text-sm font-medium">{t('chatView:chat.contextPanel.title')}</span>
         {note}
       </>
     );
@@ -82,7 +82,7 @@ function SummaryNote({ summary }: { summary: DueSummary }) {
     <div data-summary-note className="mt-2.5 flex items-start gap-2 rounded-lg bg-(--color-warning-soft) px-2.5 py-2">
       <span aria-hidden className="mt-[0.3125rem] h-1.5 w-1.5 flex-none rounded-full bg-(--color-warning)" />
       <p className="min-w-0 flex-1 text-pretty leading-relaxed text-(--color-text-secondary)">
-        {t(summary.skipped ? 'chat.nextSummary.skipped' : 'chat.nextSummary.line')}
+        {t(summary.skipped ? 'chatView:chat.nextSummary.skipped' : 'chatView:chat.nextSummary.line')}
       </p>
       {/* One button for Skip and Undo, so focus stays on it across the
           switch; only Skip has a hint to show. */}
@@ -91,10 +91,10 @@ function SummaryNote({ summary }: { summary: DueSummary }) {
           <Tooltip open={summary.skipped ? false : undefined}>
             <TooltipTrigger asChild>
               <button type="button" onClick={summary.toggleSkip} className={SUMMARY_ACTION}>
-                {t(summary.skipped ? 'chat.nextSummary.undo' : 'chat.nextSummary.skip')}
+                {t(summary.skipped ? 'chatView:chat.nextSummary.undo' : 'chatView:chat.nextSummary.skip')}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="top" align="end">{t('chat.nextSummary.skipHint')}</TooltipContent>
+            <TooltipContent side="top" align="end">{t('chatView:chat.nextSummary.skipHint')}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       )}
@@ -127,11 +127,11 @@ function CountedPanel({ tokenUsage, threadId, note }: {
   return (
     <>
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-sm font-medium">{t('chat.contextPanel.title')}</span>
+        <span className="text-sm font-medium">{t('chatView:chat.contextPanel.title')}</span>
         <span className="truncate text-(--color-text-tertiary)">
           {compacted
-            ? t('chat.contextPanel.compacted')
-            : t('chat.contextPanel.used', {
+            ? t('chatView:chat.contextPanel.compacted')
+            : t('chatView:chat.contextPanel.used', {
               used: compactNumber(total, locale),
               threshold: compactNumber(threshold, locale),
               percent: percent(threshold > 0 ? total / threshold : 0, locale),
@@ -155,7 +155,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
             {rows.map(({ key, tokens }) => (
               <li key={key} className={LEGEND_ROW}>
                 <span aria-hidden="true" className={cn('size-2 flex-none rounded-[2px]', PART_FILL[key])} />
-                <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chat.contextPanel.parts.${key}`)}</span>
+                <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.contextPanel.parts.${key}`)}</span>
                 <span className="flex-none text-(--color-text-tertiary)">{compactNumber(tokens, locale)}</span>
               </li>
             ))}
@@ -163,7 +163,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
         ) : counting ? (
           // As many rows as the legend can have, so the panel keeps its
           // height when the counts land.
-          <ul aria-busy="true" aria-label={t('chat.contextPanel.counting')} className="flex flex-col gap-1 pt-2.5">
+          <ul aria-busy="true" aria-label={t('chatView:chat.contextPanel.counting')} className="flex flex-col gap-1 pt-2.5">
             {CONTEXT_PARTS.map((key, i) => (
               <li key={key} aria-hidden="true" className={LEGEND_ROW}>
                 <span className="size-2 flex-none animate-pulse rounded-[2px] bg-(--color-border-default)" />
@@ -173,14 +173,14 @@ function CountedPanel({ tokenUsage, threadId, note }: {
             ))}
           </ul>
         ) : stopped ? (
-          <p className="pt-2.5 text-(--color-text-tertiary)">{t('chat.contextPanel.computerStopped')}</p>
+          <p className="pt-2.5 text-(--color-text-tertiary)">{t('chatView:chat.contextPanel.computerStopped')}</p>
         ) : null}
       </SwapCell>
 
       {/* The window's own figures. What the thread has used over all its
           runs, and what it cost, is the usage panel's under the composer. */}
       <dl className="mt-3 flex flex-col gap-1 rounded-lg border border-(--color-border-muted) px-2.5 py-2">
-        <Row label={t('chat.contextPanel.compactAt')}>
+        <Row label={t('chatView:chat.contextPanel.compactAt')}>
           <span>
             <span className="font-medium">{compactNumber(threshold, locale)}</span>
             {contextLimit !== null && (
@@ -189,7 +189,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
           </span>
         </Row>
         {lastRate !== null && !compacted && (
-          <Row label={t('chat.contextPanel.lastCached')}>
+          <Row label={t('chatView:chat.contextPanel.lastCached')}>
             <span className="font-medium">{percent(lastRate, locale)}</span>
           </Row>
         )}

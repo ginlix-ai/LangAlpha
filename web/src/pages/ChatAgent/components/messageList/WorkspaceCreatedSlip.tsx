@@ -50,7 +50,7 @@ export function WorkspaceCreatedSlip({
           </button>
         ) : title}
         <span id={metaId} className={RUN_DETAIL}>
-          <RunStatus words={t('chat.createWorkspaceCard.createdStatus')} />
+          <RunStatus words={t('chatView:chat.createWorkspaceCard.createdStatus')} />
           {description && <RunPart><span title={description} className="min-w-0 truncate">{description}</span></RunPart>}
         </span>
       </span>

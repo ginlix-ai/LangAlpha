@@ -4529,7 +4529,7 @@ const REWORDED = [
   'onboarding.gettingStarted.tasks.firstChat.desc',
   'onboarding.welcome.agent.proactivity.when_needed.desc',
   'sharedWorkspace.create.namePlaceholder',
-  'report.thumbs.categories.wrongTicker',
+  'chatView:report.thumbs.categories.wrongTicker',
   'automation:tagline',
   'automation:namePlaceholder',
   'settings:desktop.menubarIconDesc',

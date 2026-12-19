@@ -40,7 +40,7 @@ function buildModelFallbackSegment(
   const attempts = typeof event.attempts_on_from === 'number' ? event.attempts_on_from : null;
   const metaBits: string[] = [];
   if (statusCode != null) metaBits.push(`HTTP ${statusCode}`);
-  if (attempts != null && attempts > 0) metaBits.push(t('chat.modelFallbackAttempts', { count: attempts }));
+  if (attempts != null && attempts > 0) metaBits.push(t('chatView:chat.modelFallbackAttempts', { count: attempts }));
   const detail = [metaBits.join(' · '), errText].filter(Boolean).join('\n') || undefined;
   const fallback: ModelFallbackNotice = {
     from: typeof event.from_model === 'string' ? event.from_model : '',

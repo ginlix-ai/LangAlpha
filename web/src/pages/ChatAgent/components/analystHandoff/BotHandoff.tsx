@@ -151,7 +151,7 @@ export function BotHandoffApproval({
               with them: a ring with nothing beside it says nothing. */}
           <span className="flex shrink-0 items-center gap-1.5 text-xs leading-[1.35] text-(--color-text-tertiary)">
             <span className="flex @max-sm:hidden"><RunGlyph kind="pending" /></span>
-            <span className="@max-sm:sr-only">{t('chat.analystCard.waitingForYou')}</span>
+            <span className="@max-sm:sr-only">{t('chatView:chat.analystCard.waitingForYou')}</span>
           </span>
         </div>
         <HandoffBrief question={proposal.question} className="mt-1" />
@@ -170,7 +170,7 @@ export function BotHandoffApproval({
           // standing one.
           <span className="flex items-center">
             <Button type="button" disabled={saving} onClick={approve} className={cn(ANSWER, 'rounded-r-none pr-2.5')}>
-              {t('chat.analystCard.handOff')}
+              {t('chatView:chat.analystCard.handOff')}
             </Button>
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
@@ -185,8 +185,8 @@ export function BotHandoffApproval({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" sideOffset={4} className="max-w-72">
                 <DropdownMenuItem onSelect={approveAlways} className="flex-col items-start gap-0.5">
-                  <span>{t('chat.analystCard.alwaysApprove')}</span>
-                  <span className="text-xs text-(--color-text-tertiary)">{t('chat.analystCard.alwaysApproveHint')}</span>
+                  <span>{t('chatView:chat.analystCard.alwaysApprove')}</span>
+                  <span className="text-xs text-(--color-text-tertiary)">{t('chatView:chat.analystCard.alwaysApproveHint')}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

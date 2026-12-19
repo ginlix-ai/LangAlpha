@@ -260,7 +260,7 @@ function MessageTabBody({ transcript, messageId }: {
   if (!message) {
     return (
       <p className="px-6 py-10 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('chat.messageSlip.gone')}
+        {t('chatView:chat.messageSlip.gone')}
       </p>
     );
   }

@@ -313,13 +313,13 @@ function ChatAgent(): React.ReactElement | null {
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
       </svg>
-      <div style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>{t('chat.accessDeniedTitle')}</div>
-      <div style={{ fontSize: '0.875rem' }}>{t('chat.accessDeniedDesc')}</div>
+      <div style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>{t('chatView:chat.accessDeniedTitle')}</div>
+      <div style={{ fontSize: '0.875rem' }}>{t('chatView:chat.accessDeniedDesc')}</div>
       <button
         onClick={() => navigate('/chat', { replace: true })}
         style={{ marginTop: 8, padding: '8px 20px', borderRadius: 8, border: '1px solid var(--color-border-default)', background: 'transparent', color: 'var(--color-text-primary)', cursor: 'pointer', fontSize: '0.875rem' }}
       >
-        {t('chat.goToChats')}
+        {t('chatView:chat.goToChats')}
       </button>
     </div>
   ) : null;

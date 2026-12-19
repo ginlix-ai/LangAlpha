@@ -342,13 +342,13 @@ describe('projectSubagentHistory returned steering', () => {
     expect(transcript(entry.messages as Record<string, unknown>[])).toEqual([
       ['user', 'Pull the 10-K'],
       ['assistant', 'Revenue'],
-      ['notice', 'chat.taskSteeringReturnedNotification', 'Focus on margins', 'a1'],
+      ['notice', 'chatView:chat.taskSteeringReturnedNotification', 'Focus on margins', 'a1'],
     ]);
 
     // The same frame re-sent by the live stream on reconnect adds nothing.
     const held = rt.subagentStateRefsRef.current['task:k7Xm2p'];
     const before = held.messages;
-    returnTaskInstruction(held, { inputId: 'a1', content: 'Focus on margins' }, 'chat.taskSteeringReturnedNotification');
+    returnTaskInstruction(held, { inputId: 'a1', content: 'Focus on margins' }, 'chatView:chat.taskSteeringReturnedNotification');
     expect(held.messages).toBe(before);
   });
 
@@ -360,7 +360,7 @@ describe('projectSubagentHistory returned steering', () => {
     expect(transcript(rt.subagentHistory.get().entries['task:k7Xm2p']!.messages as Record<string, unknown>[]))
       .toEqual([
         ['user', 'Pull the 10-K'],
-        ['notice', 'chat.taskSteeringReturnedNotification', 'Skip 2019', undefined],
+        ['notice', 'chatView:chat.taskSteeringReturnedNotification', 'Skip 2019', undefined],
       ]);
   });
 
@@ -371,7 +371,7 @@ describe('projectSubagentHistory returned steering', () => {
     ]);
     const held = rt.subagentStateRefsRef.current['task:k7Xm2p'];
     const before = held.messages;
-    returnTaskInstruction(held, { content: 'Skip 2019' }, 'chat.taskSteeringReturnedNotification');
+    returnTaskInstruction(held, { content: 'Skip 2019' }, 'chatView:chat.taskSteeringReturnedNotification');
     expect(held.messages).toBe(before);
   });
 

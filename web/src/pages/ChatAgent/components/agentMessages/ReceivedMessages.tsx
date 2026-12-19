@@ -42,7 +42,7 @@ export function ReceivedMessageLine({ provenance, readOnly, stacked }: {
         preview: text ? plainPreview(text) : '',
         onOpen: text && onOpenAgentMessage ? () => onOpenAgentMessage(messageId) : undefined,
         expandable: text && !onOpenAgentMessage ? text : undefined,
-        hint: `${name} · ${t('chat.provenance.steeredHint')}`,
+        hint: `${name} · ${t('chatView:chat.provenance.steeredHint')}`,
       }}
     />
   );
@@ -57,14 +57,14 @@ export function ReceivedMessageRun({ members, readOnly }: {
   const { t } = useTranslation();
   const senders = new Set(members.map((m) => agentMessageSender(m.provenance, t)));
   const label = senders.size === 1
-    ? t('chat.provenance.sentMessages', { sender: [...senders][0], count: members.length })
-    : t('chat.provenance.messagesFromAgents', { agents: senders.size, count: members.length });
+    ? t('chatView:chat.provenance.sentMessages', { sender: [...senders][0], count: members.length })
+    : t('chatView:chat.provenance.messagesFromAgents', { agents: senders.size, count: members.length });
   return (
     <AgentMessageFold
       compact
       lead={<Merge aria-hidden className="h-3 w-3 shrink-0" />}
       label={label}
-      title={`${label} · ${t('chat.provenance.steeredHint')}`}
+      title={`${label} · ${t('chatView:chat.provenance.steeredHint')}`}
     >
       {members.map((member, i) => (
         // The wrapper of the run carries the first message's id, so the others keep theirs here.

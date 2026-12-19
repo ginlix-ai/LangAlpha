@@ -33,8 +33,8 @@ export function PanelLoadingStrip({ onClose }: { onClose: () => void }): React.R
           onClick={(event) => { onClose(); handOffToggleFocus(event, 'header'); }}
           aria-pressed
           className="p-1.5 rounded-[4px] text-(--color-text-primary) bg-(--color-bg-hover)"
-          title={t('chat.workspaceFiles')}
-          aria-label={t('chat.workspaceFiles')}
+          title={t('chatView:chat.workspaceFiles')}
+          aria-label={t('chatView:chat.workspaceFiles')}
         >
           <PanelRight className="h-4 w-4" />
         </button>

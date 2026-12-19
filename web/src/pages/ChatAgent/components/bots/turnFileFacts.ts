@@ -36,6 +36,6 @@ export function describeFile(file: TurnFile, t: TFunction, change: string) {
   const name = file.path.split('/').pop() || file.path;
   const kind = fileKind(file.path);
   const ext = fileExtension(file.path);
-  const meta = [kind ? t(`chat.turnFiles.kind.${kind}`) : '', ext.toUpperCase(), change].filter(Boolean).join(' · ');
+  const meta = [kind ? t(`chatView:chat.turnFiles.kind.${kind}`) : '', ext.toUpperCase(), change].filter(Boolean).join(' · ');
   return { name, kind, ext, meta };
 }

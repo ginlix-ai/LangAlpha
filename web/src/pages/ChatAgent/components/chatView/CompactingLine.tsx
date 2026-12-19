@@ -22,13 +22,13 @@ export function CompactingLine({ kind, tokens }: Compaction): React.ReactElement
           <span aria-hidden="true" className="inline-flex">
             <Loader size={12} className="text-(--color-accent-primary)" />
           </span>
-          {t(kind === 'offload' ? 'chat.offloading' : 'chat.compacting')}
+          {t(kind === 'offload' ? 'chatView:chat.offloading' : 'chatView:chat.compacting')}
         </span>
         {/* Beside the live region rather than in it, which would read the
             count out every time it moves; a screen reader still reaches it. */}
         {tokens != null && (
           <span className="tabular-nums whitespace-nowrap" style={{ color: 'var(--color-text-quaternary)' }}>
-            {t('chat.compactingTokens', { value: compactNumber(tokens, locale) })}
+            {t('chatView:chat.compactingTokens', { value: compactNumber(tokens, locale) })}
           </span>
         )}
         {rule}

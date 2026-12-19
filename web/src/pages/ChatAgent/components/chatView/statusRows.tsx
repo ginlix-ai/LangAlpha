@@ -114,7 +114,7 @@ export function TaskRow({ row, onOpen }: { row: RosterTask; onOpen: (agentId: st
       title={label}
       // The agent's id only tells two tasks with the same description apart.
       tooltip={label !== row.name ? `${label} · ${row.name}` : label}
-      kind={row.type ? t('chat.status.subagentOfType', { type: row.type }) : t('chat.status.subagent')}
+      kind={row.type ? t('chatView:chat.status.subagentOfType', { type: row.type }) : t('chatView:chat.status.subagent')}
       model={row.model}
       status={taskDispatchStatus(row)}
       clock={false}
@@ -129,7 +129,7 @@ export function AnalystRow({ thread, onOpen }: { thread: RosterAnalyst; onOpen: 
     <WorkRow
       icon={<Folder className="h-3 w-3" />}
       title={thread.title || t('nav.untitledThread')}
-      kind={thread.workspaceName ? t('chat.status.analystIn', { workspace: thread.workspaceName }) : t('chat.status.analyst')}
+      kind={thread.workspaceName ? t('chatView:chat.status.analystIn', { workspace: thread.workspaceName }) : t('chatView:chat.status.analyst')}
       status={thread.status}
       startedAt={thread.startedAt}
       clock={thread.startedAt != null}

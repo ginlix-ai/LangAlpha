@@ -72,16 +72,16 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
       >
         <DialogHeader>
           <DialogTitle className="text-base" style={{ color: 'var(--color-text-primary)' }}>
-            {t('report.thumbs.title')}
+            {t('chatView:report.thumbs.title')}
           </DialogTitle>
           <DialogDescription className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t(reports === false ? 'report.thumbs.descriptionLocal' : humanReview ? 'report.thumbs.description' : 'report.thumbs.descriptionNoReview')}
+            {t(reports === false ? 'chatView:report.thumbs.descriptionLocal' : humanReview ? 'chatView:report.thumbs.description' : 'chatView:report.thumbs.descriptionNoReview')}
           </DialogDescription>
         </DialogHeader>
 
         {/* Issue categories */}
         <p className="text-sm font-medium mb-1" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('report.thumbs.whatWentWrong')}
+          {t('chatView:report.thumbs.whatWentWrong')}
         </p>
         <div className="flex flex-wrap gap-2 mb-2">
           {categories.map(({ value: cat, key }) => {
@@ -97,7 +97,7 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
                   border: `1px solid ${selected ? 'var(--color-accent-primary)' : 'var(--color-border-muted)'}`,
                 }}
               >
-                {t(`report.thumbs.categories.${key}`)}
+                {t(`chatView:report.thumbs.categories.${key}`)}
               </button>
             );
           })}
@@ -105,13 +105,13 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
 
         {/* Comment */}
         <p className="text-sm mb-1" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('report.thumbs.commentLabel')}
+          {t('chatView:report.thumbs.commentLabel')}
         </p>
         <textarea
           value={comment}
           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
           maxLength={4000}
-          placeholder={t('report.thumbs.commentPlaceholder')}
+          placeholder={t('chatView:report.thumbs.commentPlaceholder')}
           rows={3}
           className="w-full rounded-lg px-3 py-2.5 text-sm resize-none mb-2"
           style={{
@@ -147,12 +147,12 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
               )}
             </div>
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-              {t('report.thumbs.reviewTitle')}
+              {t('chatView:report.thumbs.reviewTitle')}
             </span>
           </div>
           <p className="text-xs mt-1.5 flex items-start gap-1" style={{ color: 'var(--color-text-tertiary)' }}>
             <Info className="h-3 w-3 shrink-0 mt-0.5" />
-            {t('report.thumbs.reviewBody')}
+            {t('chatView:report.thumbs.reviewBody')}
           </p>
         </div>
         )}
@@ -178,7 +178,7 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
               color: 'var(--color-text-on-accent)',
             }}
           >
-            {t('report.thumbs.submit')}
+            {t('chatView:report.thumbs.submit')}
           </button>
         </DialogFooter>
       </DialogContent>

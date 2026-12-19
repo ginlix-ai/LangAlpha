@@ -240,7 +240,7 @@ describe('checks a plan limit stopped', () => {
     fireEvent.click(getAllByRole('button', { name: 'claudeCodePlan.otherModel' })[0]);
     expect(actions.onRetryOnPickedModel).toHaveBeenCalledTimes(1);
     // The card's Retry stands for the footer's.
-    expect(queryByTitle('chat.actions.retry')).toBeNull();
+    expect(queryByTitle('chatView:chat.actions.retry')).toBeNull();
   });
 
   it('keeps the card of a stop whose turn took in a notice after its reply', () => {

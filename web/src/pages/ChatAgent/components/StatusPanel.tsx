@@ -74,7 +74,7 @@ function FoldToggle({ fold }: { fold: Fold }): ReactElement | null {
         <span className="flex h-6 w-6 shrink-0 items-center justify-center">
           <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', fold.expanded && 'rotate-180')} />
         </span>
-        {fold.expanded ? t('chat.status.showLess') : t('chat.status.showMore', { count: fold.hidden })}
+        {fold.expanded ? t('chatView:chat.status.showLess') : t('chatView:chat.status.showMore', { count: fold.hidden })}
       </button>
     </li>
   );
@@ -86,13 +86,13 @@ function NeedsSection({ status }: StatusSectionProps): ReactElement | null {
   const { work } = status;
   if (work.counts.needs === 0) return null;
   return (
-    <StatusSection id="needs" title={t('chat.status.needsYou')} caption={String(work.counts.needs)}>
+    <StatusSection id="needs" title={t('chatView:chat.status.needsYou')} caption={String(work.counts.needs)}>
       <ul className="-mx-2.5 flex flex-col gap-0.5">
         {work.awaitingAnswer && (
           <li>
             <button type="button" className={TRAY_ROW} onClick={status.onJumpToLatest}>
               <span className="min-w-0 flex-1 truncate text-[0.8125rem]" style={{ color: 'var(--color-text-primary)' }}>
-                {t('chat.status.awaitingAnswer')}
+                {t('chatView:chat.status.awaitingAnswer')}
               </span>
               <ArrowDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-quaternary)' }} />
             </button>
@@ -113,7 +113,7 @@ function PlanSection({ status }: StatusSectionProps): ReactElement | null {
   return (
     <StatusSection
       id="plan"
-      title={t('chat.plan.label')}
+      title={t('chatView:chat.plan.label')}
       caption={planHeading(plan.steps, plan.state, t)}
       live={false}
     >
@@ -134,7 +134,7 @@ function WorkingSection({ status }: StatusSectionProps): ReactElement | null {
   );
   if (counts.working === 0) return null;
   return (
-    <StatusSection id="working" title={t('chat.status.workingNow')} caption={String(counts.working)} live={false}>
+    <StatusSection id="working" title={t('chatView:chat.status.workingNow')} caption={String(counts.working)} live={false}>
       <ul className="-mx-2.5 flex flex-col gap-0.5">
         {working.tasks.slice(0, tasks).map((row) => (
           <li key={row.id}><TaskRow row={row} onOpen={status.onOpenTask} /></li>
@@ -161,9 +161,9 @@ function WakeupsSection({ status, hasOther }: StatusSectionProps): ReactElement 
   const fold = useFold(items.length);
   if (!wakeups || (items.length === 0 && hasOther)) return null;
   return (
-    <StatusSection id="wakeups" title={t('chat.wakeups.panelTitle')} live={pendingCount > 0}>
+    <StatusSection id="wakeups" title={t('chatView:chat.wakeups.panelTitle')} live={pendingCount > 0}>
       {items.length === 0 ? (
-        <p className="text-sm" style={TERTIARY}>{t('chat.wakeups.panelEmpty')}</p>
+        <p className="text-sm" style={TERTIARY}>{t('chatView:chat.wakeups.panelEmpty')}</p>
       ) : (
         <ul className="-mx-2.5 divide-y divide-(--color-border-muted)">
           <WakeupListRows
@@ -189,7 +189,7 @@ function DoneSection({ status }: StatusSectionProps): ReactElement | null {
   const [analysts, tasks] = shareInOrder([done.analysts.length, done.tasks.length], fold.shown);
   if (counts.done === 0) return null;
   return (
-    <StatusSection id="done" title={t('chat.status.done')} caption={String(counts.done)} live={false}>
+    <StatusSection id="done" title={t('chatView:chat.status.done')} caption={String(counts.done)} live={false}>
       <ul className="-mx-2.5 flex flex-col gap-0.5">
         {done.tasks.slice(0, tasks).map((row) => (
           <li key={row.id}><TaskRow row={row} onOpen={status.onOpenTask} /></li>

@@ -651,7 +651,7 @@ export const reconnectToStream = async (
       // a sign-in fixes; a firewall's 403 is not one.
       const edge = edgeBlockOf(err);
       const signedOut = !edge && (status === 401 || status === 403);
-      const key = edge ? `edgeBlock.${edge}` : signedOut ? 'chat.reconnectSignedOut' : 'chat.reconnectFailed';
+      const key = edge ? `edgeBlock.${edge}` : signedOut ? 'chatView:chat.reconnectSignedOut' : 'chatView:chat.reconnectFailed';
       rt.setMessageError({ message: rt.t(key), kind: 'notice' });
     }
   } finally {

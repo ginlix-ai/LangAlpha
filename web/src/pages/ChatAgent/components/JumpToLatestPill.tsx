@@ -30,8 +30,8 @@ export default function JumpToLatestPill({ visible, hasNew, newCount = 0, live =
   const showCount = visible && hasNew && newCount > 0;
   const showLive = visible && live;
   const label = showLive
-    ? t('chat.jumpToLatest.ariaLive', { defaultValue: 'Scroll to latest message, the reply is still arriving' })
-    : t('chat.jumpToLatest.aria', { defaultValue: 'Scroll to latest message' });
+    ? t('chatView:chat.jumpToLatest.ariaLive', { defaultValue: 'Scroll to latest message, the reply is still arriving' })
+    : t('chatView:chat.jumpToLatest.aria', { defaultValue: 'Scroll to latest message' });
 
   return (
     <button

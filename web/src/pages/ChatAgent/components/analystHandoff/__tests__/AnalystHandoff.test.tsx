@@ -131,18 +131,18 @@ describe('A hand-off: awaiting an answer', () => {
   it('names the hand-off and shows the brief and the three answers; never polls liveness', () => {
     renderPending();
 
-    expect(screen.getByText('chat.analystCard.handOffTo')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.handOffTo')).toBeInTheDocument();
     expect(screen.getByText('Compare NVDA vs AMD')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'chat.analystCard.handOff' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'chat.analystCard.alwaysApprove' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'chat.analystCard.decline' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.alwaysApprove' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.decline' })).toBeInTheDocument();
     expect(mockLiveness).not.toHaveBeenCalled();
   });
 
   it('offers report-back as a labelled checkbox reflecting its state', () => {
     renderPending();
 
-    const box = screen.getByRole('checkbox', { name: 'chat.analystCard.reportBack' });
+    const box = screen.getByRole('checkbox', { name: 'chatView:chat.analystCard.reportBack' });
     expect(box).toBeChecked();
     fireEvent.click(box);
     expect(box).not.toBeChecked();
@@ -151,15 +151,15 @@ describe('A hand-off: awaiting an answer', () => {
   it('hands off with the current report-back choice', () => {
     const { onApprove } = renderPending();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'chat.analystCard.reportBack' }));
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.handOff' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'chatView:chat.analystCard.reportBack' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' }));
     expect(onApprove).toHaveBeenCalledWith({ report_back: false });
   });
 
   it('declines', () => {
     const { onReject } = renderPending();
 
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.decline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.decline' }));
     expect(onReject).toHaveBeenCalledOnce();
   });
 
@@ -176,11 +176,11 @@ describe('A hand-off: awaiting an answer', () => {
 
       // Clamped, the brief reads as one line, its headings closed off.
       expect(screen.getByText('Goal: Rebuild the model Use the 10-Q.')).toBeInTheDocument();
-      const more = screen.getByRole('button', { name: 'chat.analystCard.briefMore' });
+      const more = screen.getByRole('button', { name: 'chatView:chat.analystCard.briefMore' });
       expect(more).toHaveAttribute('aria-expanded', 'false');
 
       fireEvent.click(more);
-      const less = screen.getByRole('button', { name: 'chat.analystCard.briefLess' });
+      const less = screen.getByRole('button', { name: 'chatView:chat.analystCard.briefLess' });
       expect(less).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('heading', { name: 'Goal' })).toBeInTheDocument();
     });
@@ -188,29 +188,29 @@ describe('A hand-off: awaiting an answer', () => {
 
   it('shows no expander for a brief that fits', () => {
     renderPending();
-    expect(screen.queryByRole('button', { name: 'chat.analystCard.briefMore' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'chatView:chat.analystCard.briefMore' })).toBeNull();
   });
 
   it('names the model only when the hand-off names one', () => {
     const { unmount } = renderWithProviders(
       <Handoff proposal={{ status: 'pending', question: 'Q', report_back: true, model: 'gpt-6.1-terra' }} />,
     );
-    expect(screen.getByText('chat.analystCard.onModel')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.onModel')).toBeInTheDocument();
     unmount();
 
     renderPending();
-    expect(screen.queryByText('chat.analystCard.onModel')).toBeNull();
+    expect(screen.queryByText('chatView:chat.analystCard.onModel')).toBeNull();
   });
 
   it('names the effort a hand-off asks for beside its model', () => {
     const { unmount } = renderWithProviders(
       <Handoff proposal={{ status: 'pending', question: 'Q', report_back: true, model: 'gpt-6.1-terra', effort: 'max' }} />,
     );
-    expect(screen.getByText('chat.analystCard.onModel · chat.analystCard.atEffort')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.onModel · chatView:chat.analystCard.atEffort')).toBeInTheDocument();
     unmount();
 
     renderWithProviders(<Handoff proposal={{ status: 'pending', question: 'Q', report_back: true, effort: 'high' }} />);
-    expect(screen.getByText('chat.analystCard.atEffort')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.atEffort')).toBeInTheDocument();
   });
 });
 
@@ -224,7 +224,7 @@ describe('A hand-off: a handed-off run', () => {
     ]);
     renderApproved();
 
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
     expect(mockLiveness).toHaveBeenCalledWith(['thread-123']);
     expect(screen.getByText('Semiconductors')).toBeInTheDocument();
 
@@ -257,14 +257,14 @@ describe('A hand-off: a handed-off run', () => {
     );
     renderApproved();
 
-    await waitFor(() => describedAs(`chat.analystCard.${words}`));
+    await waitFor(() => describedAs(`chatView:chat.analystCard.${words}`));
   });
 
   it('asks for an answer with a pill that the slip itself carries out', async () => {
     mockLiveness.mockResolvedValue([{ thread_id: 'thread-123', status: 'interrupted', run_id: null, can_reconnect: false }]);
     renderApproved();
 
-    await waitFor(() => expect(screen.getByText('chat.analystCard.answer')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('chatView:chat.analystCard.answer')).toBeInTheDocument());
     // The pill is a hint, not a second button.
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
@@ -282,7 +282,7 @@ describe('A hand-off: a handed-off run', () => {
     ]);
     renderApproved();
 
-    await waitFor(() => describedAs('chat.analystCard.stoppedAfter'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.stoppedAfter'));
   });
 
   it('describes nothing before its first read, and announces nothing on it', async () => {
@@ -291,7 +291,7 @@ describe('A hand-off: a handed-off run', () => {
 
     // The default `starting` is not where the run stands.
     expect(slip()).not.toHaveAccessibleDescription(/chat\.analystCard\.statusStarting/);
-    await waitFor(() => describedAs('chat.analystCard.finished'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.finished'));
     // A page load reads every hand-off; none of them is news.
     expect(announced()).toBeEmptyDOMElement();
   });
@@ -299,11 +299,11 @@ describe('A hand-off: a handed-off run', () => {
   it('announces a change after its first read, once', async () => {
     mockLiveness.mockResolvedValue([{ thread_id: 'thread-123', status: 'running', run_id: 'run-1', can_reconnect: true }]);
     renderApproved();
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
     expect(announced()).toBeEmptyDOMElement();
 
     act(() => applyFeedEvent({ type: 'run_settled', thread_id: 'thread-123', run_id: 'run-1', run_seq: 1, status: 'completed' }));
-    expect(announced()).toHaveTextContent('chat.analystCard.finished');
+    expect(announced()).toHaveTextContent('chatView:chat.analystCard.finished');
     // The words sit in the live region now, not twice over.
     expect(slip()).toHaveAccessibleDescription(/^(?![^]*finished[^]*finished)[^]*chat\.analystCard\.finished$/);
     // The push asks for a read of its own, which settles here.
@@ -325,7 +325,7 @@ describe('A hand-off: a hand-off pinned to its run', () => {
     ]);
     renderApproved(PINNED);
 
-    await waitFor(() => describedAs('chat.analystCard.finishedAfter'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.finishedAfter'));
     expect(mockRuns).toHaveBeenCalledWith(['run-1']);
     expect(screen.queryByText(/^\d+:\d\d$/)).toBeNull();
   });
@@ -336,7 +336,7 @@ describe('A hand-off: a hand-off pinned to its run', () => {
     mockRuns.mockResolvedValue([{ run_id: 'run-1', thread_id: 'thread-123', status: 'running', run_started_at: startedAt }]);
     renderApproved(PINNED);
 
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
     await waitFor(() => expect(screen.getByText(/^1:3\d$/)).toBeInTheDocument());
   });
 
@@ -345,7 +345,7 @@ describe('A hand-off: a hand-off pinned to its run', () => {
     mockRuns.mockResolvedValue([{ run_id: 'run-1', thread_id: 'thread-123', status: 'interrupted', run_started_at: RUN_STARTED }]);
     renderApproved(PINNED);
 
-    await waitFor(() => describedAs('chat.analystCard.finished'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.finished'));
   });
 
   it('ends on the run its report is on, whatever the thread runs after', async () => {
@@ -357,9 +357,9 @@ describe('A hand-off: a hand-off pinned to its run', () => {
     ].filter((r) => ids.includes(r.run_id)));
     renderApproved({ ...PINNED, tool_call_id: 'call-1' }, { place: { reportId: 'msg-report', reportRunId: 'run-2', outcome: 'completed' } });
 
-    await waitFor(() => describedAs('chat.analystCard.finishedAfter'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.finishedAfter'));
     expect(mockRuns).toHaveBeenCalledWith(['run-2']);
-    expect(screen.getByRole('button', { name: 'chat.analystCard.seeReport' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' })).toBeInTheDocument();
   });
 
   it('reads the thread while its run is not known yet', async () => {
@@ -367,7 +367,7 @@ describe('A hand-off: a hand-off pinned to its run', () => {
     mockRuns.mockResolvedValue([]);
     renderApproved(PINNED);
 
-    await waitFor(() => describedAs('chat.analystCard.needsAnswer'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.needsAnswer'));
   });
 });
 
@@ -382,8 +382,8 @@ describe('A hand-off: the report link', () => {
     const onRevealMessage = vi.fn(() => true);
     renderApproved(KEYED, { place: { reportId: 'msg-report' }, onRevealMessage });
 
-    await waitFor(() => describedAs('chat.analystCard.finished'));
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.seeReport' }));
+    await waitFor(() => describedAs('chatView:chat.analystCard.finished'));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' }));
     expect(onRevealMessage).toHaveBeenCalledExactlyOnceWith('msg-report');
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
   });
@@ -393,8 +393,8 @@ describe('A hand-off: the report link', () => {
     const onRevealMessage = vi.fn(() => false);
     renderApproved(KEYED, { place: { reportId: 'msg-report' }, onRevealMessage });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'chat.analystCard.seeReport' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.seeReport' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' }));
     expect(onRevealMessage).toHaveBeenCalledOnce();
     expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/thread-123');
   });
@@ -403,8 +403,8 @@ describe('A hand-off: the report link', () => {
     mockLiveness.mockResolvedValue(COMPLETED);
     renderApproved(KEYED, { place: { reportId: 'msg-report' } });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'chat.analystCard.seeReport' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.seeReport' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.seeReport' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/thread-123');
   });
 
@@ -412,16 +412,16 @@ describe('A hand-off: the report link', () => {
     mockLiveness.mockResolvedValue(COMPLETED);
     renderApproved(KEYED);
 
-    await waitFor(() => describedAs('chat.analystCard.finished'));
-    expect(screen.queryByRole('button', { name: 'chat.analystCard.seeReport' })).toBeNull();
+    await waitFor(() => describedAs('chatView:chat.analystCard.finished'));
+    expect(screen.queryByRole('button', { name: 'chatView:chat.analystCard.seeReport' })).toBeNull();
   });
 
   it('offers no report link while the run is still going', async () => {
     mockLiveness.mockResolvedValue([{ thread_id: 'thread-123', status: 'running', run_id: 'run-1', can_reconnect: true }]);
     renderApproved(KEYED, { place: { reportId: 'msg-report' } });
 
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
-    expect(screen.queryByRole('button', { name: 'chat.analystCard.seeReport' })).toBeNull();
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
+    expect(screen.queryByRole('button', { name: 'chatView:chat.analystCard.seeReport' })).toBeNull();
   });
 });
 
@@ -446,7 +446,7 @@ describe('A hand-off: the run\'s title', () => {
     ]);
     renderApproved();
 
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
     expect(screen.getByText(APPROVED.question)).toBeInTheDocument();
   });
 
@@ -473,7 +473,7 @@ describe('A hand-off: a dispatch that failed after approval', () => {
     renderApproved({ ...APPROVED, thread_id: undefined, dispatch_failed: true });
 
     expect(phase()).toBe('not_started');
-    expect(screen.getAllByText('chat.analystCard.couldntStart')).toHaveLength(2);
+    expect(screen.getAllByText('chatView:chat.analystCard.couldntStart')).toHaveLength(2);
     // Nothing to open or poll.
     expect(screen.queryByRole('button')).toBeNull();
     expect(mockLiveness).not.toHaveBeenCalled();
@@ -484,7 +484,7 @@ describe('A hand-off: a dispatch that failed after approval', () => {
     renderApproved({ ...APPROVED, dispatch_failed: true });
 
     expect(phase()).toBe('not_started');
-    describedAs('chat.analystCard.couldntStart');
+    describedAs('chatView:chat.analystCard.couldntStart');
     expect(mockLiveness).not.toHaveBeenCalled();
   });
 
@@ -493,7 +493,7 @@ describe('A hand-off: a dispatch that failed after approval', () => {
     renderApproved(UNKNOWN, { place: { madeAt: MADE_AT } });
 
     await waitFor(() => expect(mockLiveness).toHaveBeenCalledWith(['thread-123']));
-    await waitFor(() => describedAs('chat.analystCard.couldntStart'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.couldntStart'));
   });
 
   it('follows a run that turns up on that thread after the hand-off', async () => {
@@ -502,7 +502,7 @@ describe('A hand-off: a dispatch that failed after approval', () => {
     ]);
     renderApproved(UNKNOWN, { place: { madeAt: MADE_AT } });
 
-    await waitFor(() => describedAs('chat.analystCard.statusWorking'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.statusWorking'));
   });
 
   it('does not take a run the thread started before the hand-off for its own', async () => {
@@ -519,7 +519,7 @@ describe('A hand-off: a dispatch that failed after approval', () => {
     renderApproved(UNKNOWN, { place: { madeAt: MADE_AT } });
 
     await waitFor(() => expect(mockLiveness).toHaveBeenCalled());
-    await waitFor(() => describedAs('chat.analystCard.couldntStart'));
+    await waitFor(() => describedAs('chatView:chat.analystCard.couldntStart'));
     expect(phase()).toBe('not_started');
   });
 });

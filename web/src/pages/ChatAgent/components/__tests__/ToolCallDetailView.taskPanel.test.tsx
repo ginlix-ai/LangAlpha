@@ -88,6 +88,6 @@ describe('ToolCallDetailView — task panel', () => {
     // "No result available", which reads as "nothing happened yet".
     render(<ToolCallDetailView toolCallProcess={makeProcess('error')} />);
 
-    expect(screen.getByText('chat.taskCard.statusFailed')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.taskCard.statusFailed')).toBeInTheDocument();
   });
 });

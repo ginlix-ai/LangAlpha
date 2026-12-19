@@ -852,7 +852,7 @@ function ChatInput({
   // so once one ran any other way the row stays, greyed, saying why. The
   // server holds the same rule over the whole thread, not only what is loaded.
   const persistentBlocked = pillModel && persistentClosed(pillModel, modelMetadata[pillModel], threadTurnModels)
-    ? t('chat.modelSelector.persistentNewThread')
+    ? t('chatView:chat.modelSelector.persistentNewThread')
     : undefined;
   const persistent = useMemo(() => ({ blocked: persistentBlocked }), [persistentBlocked]);
   const modelTuning = useMemo<ModelTuning>(() => ({
@@ -1034,7 +1034,7 @@ function ChatInput({
               }}
               // Named apart from the placeholder, which says what state the
               // thread is in and is empty while listening.
-              aria-label={t("chat.composer.messageLabel")}
+              aria-label={t("chatView:chat.composer.messageLabel")}
               placeholder={isListening || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}
@@ -1056,7 +1056,7 @@ function ChatInput({
                 disabled={disabled}
                 className="press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                 type="button"
-                aria-label={t('chat.composer.attachFile')}
+                aria-label={t('chatView:chat.composer.attachFile')}
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1072,8 +1072,8 @@ function ChatInput({
                   onClick={(e) => { e.stopPropagation(); onCaptureChart(); }}
                   className="press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                   type="button"
-                  title={t('chat.composer.attachChart')}
-                  aria-label={t('chat.composer.captureChart')}
+                  title={t('chatView:chat.composer.attachChart')}
+                  aria-label={t('chatView:chat.composer.captureChart')}
                 >
                   <ChartCandlestick className="w-4 h-4" />
                 </button>

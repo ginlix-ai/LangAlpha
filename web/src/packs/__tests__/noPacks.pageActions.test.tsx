@@ -80,7 +80,7 @@ describe('what a page or an app offers with no pack', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' });
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
-      i18n.t('chat.turnFiles.open'), i18n.t('filePanel:openInBrowser'), i18n.t('filePanel:copyPrivateLink'),
+      i18n.t('chatView:chat.turnFiles.open'), i18n.t('filePanel:openInBrowser'), i18n.t('filePanel:copyPrivateLink'),
     ]);
   });
 });

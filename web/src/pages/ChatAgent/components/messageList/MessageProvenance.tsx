@@ -36,8 +36,8 @@ export const LINKED = cn(
 // Each agent that hands a turn out names itself here, so a new one cannot ship
 // without a caption; `cli` is another thread's agent through the `la` CLI.
 const AGENT_LABEL = {
-  chief_of_staff: 'chat.provenance.fromChiefOfStaff',
-  cli: 'chat.provenance.fromAnotherThread',
+  chief_of_staff: 'chatView:chat.provenance.fromChiefOfStaff',
+  cli: 'chatView:chat.provenance.fromAnotherThread',
 } as const satisfies Record<DispatchingAgent, string>;
 
 interface MessageProvenanceProps {
@@ -72,7 +72,7 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
       // A row recorded before the dispatcher was named is the Chief of Staff's,
       // as the thread's back button reads it.
       label = bot
-        ? t('chat.provenance.fromBot', { name: bot.name })
+        ? t('chatView:chat.provenance.fromBot', { name: bot.name })
         : t(AGENT_LABEL[provenance.agent ?? 'chief_of_staff']);
       const { threadId } = provenance;
       if (threadId && onOpenDispatcher) open = () => guardLeave(() => onOpenDispatcher(threadId));
@@ -81,8 +81,8 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
     case 'automation': {
       Icon = Clock;
       label = provenance.name
-        ? t('chat.provenance.automationNamed', { name: provenance.name })
-        : t('chat.provenance.automation');
+        ? t('chatView:chat.provenance.automationNamed', { name: provenance.name })
+        : t('chatView:chat.provenance.automation');
       const { automationId } = provenance;
       if (automationId) open = () => guardLeave(() => navigate(`/automations?id=${encodeURIComponent(automationId)}`));
       break;
@@ -92,12 +92,12 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
       Icon = MessageCircle;
       const domain = messagingAppDomain(provenance.platform);
       if (domain) logo = <Favicon domain={domain} size={14} />;
-      label = t('chat.provenance.viaChannel', { platform: messagingAppName(provenance.platform) });
+      label = t('chatView:chat.provenance.viaChannel', { platform: messagingAppName(provenance.platform) });
       break;
     }
     case 'main_agent':
       Icon = CornerDownRight;
-      label = t('chat.provenance.fromMainAgent');
+      label = t('chatView:chat.provenance.fromMainAgent');
       break;
     case 'analyst_report':
     case 'task_report':
@@ -142,9 +142,9 @@ export function MessageProvenanceLabel({ provenance, readOnly, className }: Mess
 export function SteeredMark({ className }: { className?: string }): React.ReactElement {
   const { t } = useTranslation();
   return (
-    <span className={cn('inline-flex shrink-0 items-center gap-1.5', className)} title={t('chat.provenance.steeredHint')}>
+    <span className={cn('inline-flex shrink-0 items-center gap-1.5', className)} title={t('chatView:chat.provenance.steeredHint')}>
       <Merge aria-hidden="true" className="h-3 w-3 shrink-0" />
-      {t('chat.provenance.steered')}
+      {t('chatView:chat.provenance.steered')}
     </span>
   );
 }

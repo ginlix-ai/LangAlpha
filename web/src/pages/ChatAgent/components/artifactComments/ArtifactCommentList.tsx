@@ -20,9 +20,9 @@ import { useMessageActions } from '../messageList/MessageActionsContext';
  *  element is labelled by its own words, which the line then says once, as
  *  the comment's card does. */
 function anchorLine(t: TFunction, label: string | null | undefined, quote: string | null | undefined): string {
-  if (label && quote && label !== quote) return t('chat.artifactComments.message.labelQuote', { label, quote });
+  if (label && quote && label !== quote) return t('chatView:chat.artifactComments.message.labelQuote', { label, quote });
   if (label) return label;
-  if (quote) return t('chat.artifactComments.message.quote', { quote });
+  if (quote) return t('chatView:chat.artifactComments.message.quote', { quote });
   return '';
 }
 
@@ -54,8 +54,8 @@ function CommentLine({ comment, refused, openers }: {
     <button
       type="button"
       className={cn(row, 'cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-ring')}
-      title={t('chat.artifactComments.message.open', { context: comment.kind })}
-      aria-label={t('chat.artifactComments.message.openLabel', { number: comment.number, context: comment.kind })}
+      title={t('chatView:chat.artifactComments.message.open', { context: comment.kind })}
+      aria-label={t('chatView:chat.artifactComments.message.openLabel', { number: comment.number, context: comment.kind })}
       onClick={() => onOpen(commentRef(comment))}
     >
       {body}
@@ -80,8 +80,8 @@ export function ArtifactCommentList({ shown, pending = false, leads = false, ref
   const groups = commentsByFile(shown.comments);
   const count = shown.comments.length;
   const head = groups.length > 1
-    ? t('chat.artifactComments.message.headFiles', { comments: count, files: groups.length })
-    : t('chat.artifactComments.message.head', { count, title: groups[0]?.title ?? '' });
+    ? t('chatView:chat.artifactComments.message.headFiles', { comments: count, files: groups.length })
+    : t('chatView:chat.artifactComments.message.head', { count, title: groups[0]?.title ?? '' });
   return (
     <div className={cn('grid gap-1.5 text-left transition-opacity', pending && 'opacity-70', className)}>
       <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>

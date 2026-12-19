@@ -29,13 +29,13 @@ export function SideChats({ workspaceId, parentId, openChat }: Props) {
   const rows = [
     ...drafts.map(({ chatId, title, sideChat }) => ({ chatId, title, sideChat, threadId: sideChat.threadId })),
     ...(chats ?? []).filter((row) => !pendingIds.has(row.thread_id)).map(({ thread_id: threadId, title }) => ({
-      chatId: `side:${threadId}`, title: sentMessageWords(title ?? '') || t('chat.sideChat.title'),
+      chatId: `side:${threadId}`, title: sentMessageWords(title ?? '') || t('chatView:chat.sideChat.title'),
       threadId, sideChat: undefined,
     })),
   ];
   if (!rows.length) return null;
 
-  const label = t('chat.sideChat.list');
+  const label = t('chatView:chat.sideChat.list');
   return (
     <Popover>
       <PopoverTrigger asChild>

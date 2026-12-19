@@ -26,11 +26,11 @@ import type { ForkRequest } from '../../hooks/forkMutation';
 export function forkTitle(sourceTitle: string | null | undefined, t: TFunction): string | undefined {
   const title = sourceTitle?.trim();
   if (!title) return undefined;
-  if (title.endsWith(t('chat.forkTitle', { title: '' }))) return clip(title, FORK_TITLE_MAX);
+  if (title.endsWith(t('chatView:chat.forkTitle', { title: '' }))) return clip(title, FORK_TITLE_MAX);
   // The server refuses a title over its limit, so the base gives up room for the mark.
-  const markLength = [...t('chat.forkTitle', { title: '' })].length;
+  const markLength = [...t('chatView:chat.forkTitle', { title: '' })].length;
   const base = clip(title, FORK_TITLE_MAX - markLength).trimEnd();
-  return t('chat.forkTitle', { title: base });
+  return t('chatView:chat.forkTitle', { title: base });
 }
 
 const FORK_TITLE_MAX = 255;
@@ -78,7 +78,7 @@ export function useForkThread({ threadId, workspaceId, open }: {
     // Here rather than on the call, so a refusal is shown even once the view
     // that asked is gone.
     onError: (err) => {
-      toast({ variant: 'destructive', title: apiErrorDetailMessage(err, t) ?? t('chat.forkFailed') });
+      toast({ variant: 'destructive', title: apiErrorDetailMessage(err, t) ?? t('chatView:chat.forkFailed') });
     },
   });
 

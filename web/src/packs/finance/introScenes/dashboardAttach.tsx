@@ -142,7 +142,7 @@ function ContextDeck({ shown }: { shown: boolean }) {
           className="h-[3px] w-[3px] rounded-full"
           style={{ background: 'var(--color-accent-primary)' }}
         />
-        {t('chat.widgetContext.inContext', { count: 1 })}
+        {t('chatView:chat.widgetContext.inContext', { count: 1 })}
       </span>
       <ContextCard />
     </div>

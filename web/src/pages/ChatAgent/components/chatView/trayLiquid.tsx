@@ -248,7 +248,7 @@ interface TrayDockProps {
  */
 export function TrayDock({ ref, phase, contents, onOpen }: TrayDockProps) {
   const { t } = useTranslation();
-  const label = t('chat.tray.show');
+  const label = t('chatView:chat.tray.show');
   const folded = phase === 'folded';
   const status = useThreadStatus();
   const working = !!status && trayWorking(contents, status.work);

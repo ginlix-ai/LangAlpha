@@ -52,7 +52,7 @@ function RobotAvatar({ active, terminal }: { active: boolean; terminal: boolean 
   const { t } = useTranslation();
   return (
     <div className={AVATAR_BOX} style={{ backgroundColor: active ? 'var(--color-accent-soft)' : 'var(--color-border-muted)' }}>
-      <img src={terminal ? iconRobo : iconRoboSing} alt={t('chat.subagentBar.avatarAlt')} className="h-5 w-5 subagent-avatar-glyph" />
+      <img src={terminal ? iconRobo : iconRoboSing} alt={t('chatView:chat.subagentBar.avatarAlt')} className="h-5 w-5 subagent-avatar-glyph" />
     </div>
   );
 }
@@ -190,23 +190,23 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
     // Terminal outcome wins over the derived current tool, as above.
     if (isCompleted) {
       if (agent.toolCalls && agent.toolCalls > 0) {
-        return t('chat.subagentBar.completedWithTools', { count: agent.toolCalls });
+        return t('chatView:chat.subagentBar.completedWithTools', { count: agent.toolCalls });
       }
-      return t('chat.taskCard.statusCompleted');
+      return t('chatView:chat.taskCard.statusCompleted');
     }
     if (isCancelled) {
-      return t('chat.taskCard.statusStopped');
+      return t('chatView:chat.taskCard.statusStopped');
     }
     if (isError) {
-      return t('chat.taskCard.statusFailed');
+      return t('chatView:chat.taskCard.statusFailed');
     }
     if (derivedCurrentTool) {
-      return t('chat.subagentBar.runningWithTool', { tool: derivedCurrentTool });
+      return t('chatView:chat.subagentBar.runningWithTool', { tool: derivedCurrentTool });
     }
     if (isActive) {
       return t('chat.taskCard.statusRunning');
     }
-    return t('chat.subagentBar.initializing');
+    return t('chatView:chat.subagentBar.initializing');
   };
 
   return (
@@ -280,7 +280,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
               }}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
-              <span>{t('chat.subagentBar.instruct')}</span>
+              <span>{t('chatView:chat.subagentBar.instruct')}</span>
             </button>
           )}
         </div>
@@ -304,7 +304,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
               className="text-xs font-medium"
               style={{ color: isError ? 'var(--color-icon-danger)' : 'var(--color-text-secondary)' }}
             >
-              {t(isError ? 'chat.subagentBar.errorHeading' : 'chat.subagentBar.stoppedHeading')}
+              {t(isError ? 'chatView:chat.subagentBar.errorHeading' : 'chatView:chat.subagentBar.stoppedHeading')}
             </div>
             {agent.error && (
               <div className="text-xs mt-0.5 wrap-break-word" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -334,8 +334,8 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
             value={inputValue}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => edit(e.target.value)}
             onKeyDown={handleKeyDown}
-            aria-label={t('chat.subagentBar.inputPlaceholder')}
-            placeholder={t('chat.subagentBar.inputPlaceholder')}
+            aria-label={t('chatView:chat.subagentBar.inputPlaceholder')}
+            placeholder={t('chatView:chat.subagentBar.inputPlaceholder')}
             disabled={sending}
             className="flex-1 bg-transparent text-sm placeholder-foreground/30"
             style={{ color: 'var(--color-text-primary)' }}
@@ -352,7 +352,7 @@ function SubagentStatusBar({ agent, model, onSendInstruction, initialDraft = nul
             <button
               onClick={handleSend}
               disabled={!inputValue.trim() || sending}
-              aria-label={t('chat.composer.send')}
+              aria-label={t('chatView:chat.composer.send')}
               className="p-1 rounded transition-colors"
               style={{
                 color: inputValue.trim() && !sending ? 'var(--color-accent-primary)' : 'var(--color-icon-muted)',

@@ -101,7 +101,7 @@ export function TranscriptStatus({
           glyph={<Clock className="h-3.5 w-3.5" style={{ color: 'var(--color-accent-primary)' }} />}
           title={queuedSend === '…' ? undefined : queuedSend}
         >
-          {t('chat.queuedSend')}
+          {t('chatView:chat.queuedSend')}
         </StatusLine>
       ),
     });
@@ -151,8 +151,8 @@ export function TranscriptStatus({
 }
 
 function turnHeldKey(reason: string): string {
-  if (reason === 'handoff') return 'chat.turnHeld.handoff';
-  return 'chat.turnHeld.other';
+  if (reason === 'handoff') return 'chatView:chat.turnHeld.handoff';
+  return 'chatView:chat.turnHeld.other';
 }
 
 /** The wait's line. A hand-off names the model it goes to, never who writes
@@ -163,8 +163,8 @@ function TurnHeldLine({ reason, model }: { reason: string; model: string | null 
   const text = reason !== 'brief'
     ? t(turnHeldKey(reason))
     : model
-      ? t('chat.turnHeld.brief', { model: name(model) })
-      : t('chat.turnHeld.briefNoModel');
+      ? t('chatView:chat.turnHeld.brief', { model: name(model) })
+      : t('chatView:chat.turnHeld.briefNoModel');
   return (
     <StatusLine glyph={<Loader size={12} className="text-(--color-accent-primary)" />}>
       {text}

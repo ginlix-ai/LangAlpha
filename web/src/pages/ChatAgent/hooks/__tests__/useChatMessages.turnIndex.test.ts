@@ -458,7 +458,7 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
       error: true,
       unadmitted: true,
       content: '',
-      structuredError: { message: 'chat.busyRunningSend', kind: 'notice' },
+      structuredError: { message: 'chatView:chat.busyRunningSend', kind: 'notice' },
     });
     expect(result.current.messageError).toBeNull();
 
@@ -572,7 +572,7 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
     ['as a model the user cannot run, in its own words', { status: 400, errorInfo: { type: 'claude_code_off', message: 'Claude Code is off for this account.' } },
       { message: 'Claude Code is off for this account.' }],
     ['as busy, in the view\'s words', { status: 409, errorInfo: { code: 'running', message: 'A turn is still running.' } },
-      { message: 'chat.busyRunning', kind: 'notice' }],
+      { message: 'chatView:chat.busyRunning', kind: 'notice' }],
     ['with the action it offers', { status: 402, errorInfo: { message: 'Add a key.', link: { url: '/settings', label: 'Settings' } } },
       { message: 'Add a key.', links: [{ url: '/settings', label: 'Settings' }] }],
     ['as too large, in the words the transport gave it', { status: 413, message: 'Files too large. Try smaller files or fewer attachments.' },
@@ -667,7 +667,7 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
       await result.current.handleEditMessage(last.id, 'q3 again');
     });
     expect(mockSendStream.mock.calls.length).toBe(sends);
-    expect(result.current.messageError).toEqual({ message: 'chat.forkStaleEdit', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleEdit', kind: 'notice' });
     // The thread reloads to show what the server holds, and the edit stays.
     await waitFor(() => expect(mockReplay.mock.calls.length).toBe(replays + 1));
     expect(result.current.editDrafts.get({ turnIndex: 3, original: 'q3' })).toBe('q3 again');
@@ -686,7 +686,7 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
       await result.current.handleRegenerate(assistantId);
     });
     expect(mockSendStream.mock.calls.length).toBe(sends);
-    expect(result.current.messageError).toBe('chat.requestFailed');
+    expect(result.current.messageError).toBe('chatView:chat.requestFailed');
     expect(result.current.messages.filter((m) => m.role === 'assistant')).toHaveLength(3);
   });
 

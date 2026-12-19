@@ -173,7 +173,7 @@ export function ModelPicker({
       direction={direction}
       align={align}
       container={container}
-      label={t('chat.modelSelector.select')}
+      label={t('chatView:chat.modelSelector.select')}
       // A height of its own, not its content's: it opens up from the pill, so
       // a pick whose model has more or fewer levels, or a search that thins
       // the list, would move its top and the rows under the pointer with it.
@@ -307,7 +307,7 @@ function ModelList({
     query, tab, connectionTab, groups, favorites, recent, selectedModel,
     matches: (m) => contains(getModelDisplayName(m, metadata), query),
   });
-  const header = view.kind === 'favorites' ? t('chat.modelSelector.favorites')
+  const header = view.kind === 'favorites' ? t('chatView:chat.modelSelector.favorites')
     : view.kind === 'brand' ? view.group.label
     : null;
   // A connection's tag sits once above its models rather than on each row.
@@ -392,9 +392,9 @@ function ModelList({
             hands over itself: Down moves into the list, and Enter picks the
             top row. Any other key goes on, so Escape still closes. */}
         <SearchField
-          aria-label={t('chat.modelSelector.search')}
+          aria-label={t('chatView:chat.modelSelector.search')}
           aria-controls={listId}
-          placeholder={t('chat.modelSelector.search')}
+          placeholder={t('chatView:chat.modelSelector.search')}
           value={query}
           onChange={setQuery}
           inputRef={inputRef}
@@ -414,7 +414,7 @@ function ModelList({
           className="min-w-0 flex-1"
         />
         <Button
-          aria-label={t('chat.modelSelector.manageModels')}
+          aria-label={t('chatView:chat.modelSelector.manageModels')}
           onPress={onManage}
           className={cn(
             'flex h-7 w-7 flex-none items-center justify-center rounded-md text-(--color-text-tertiary) outline-hidden',
@@ -439,14 +439,14 @@ function ModelList({
             className="absolute inset-0 overflow-y-auto [scrollbar-width:none]"
           >
             <ToggleButtonGroup
-              aria-label={t('chat.modelSelector.groups')}
+              aria-label={t('chatView:chat.modelSelector.groups')}
               orientation="vertical"
               selectionMode="single"
               selectedKeys={view.kind === 'search' ? [] : [view.kind === 'brand' ? view.group.id : FAVORITES_TAB]}
               onSelectionChange={chooseTab}
               className="flex flex-col items-center gap-1 py-1.5"
             >
-              <RailTab id={FAVORITES_TAB} label={t('chat.modelSelector.favorites')}>
+              <RailTab id={FAVORITES_TAB} label={t('chatView:chat.modelSelector.favorites')}>
                 <Star aria-hidden className="h-4 w-4 text-(--color-text-tertiary)" />
               </RailTab>
               {groups.map((g) => (
@@ -472,7 +472,7 @@ function ModelList({
                 : <span data-slot="menu-label" className="min-w-0 flex-1 truncate">{header}</span>}
               {view.kind === 'brand' && view.group.connections.length > 1 ? (
                 <ToggleButtonGroup
-                  aria-label={t('chat.modelSelector.paidBy')}
+                  aria-label={t('chatView:chat.modelSelector.paidBy')}
                   selectionMode="single"
                   disallowEmptySelection
                   selectedKeys={[view.connection.id]}
@@ -495,7 +495,7 @@ function ModelList({
                         'data-focus-visible:outline-current',
                       )}
                     >
-                      {c.payer ? payerLabel(c.payer) : t('chat.modelSelector.unbilled')}
+                      {c.payer ? payerLabel(c.payer) : t('chatView:chat.modelSelector.unbilled')}
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
@@ -504,7 +504,7 @@ function ModelList({
               )}
               {/* Over the marks, which end each row at its edge. */}
               {showCosts && (
-                <TaskCostHeading note={t('chat.modelSelector.costMarksNote')} />
+                <TaskCostHeading note={t('chatView:chat.modelSelector.costMarksNote')} />
               )}
             </div>
           )}
@@ -513,12 +513,12 @@ function ModelList({
             id={listId}
             ref={attachList}
             style={listFade}
-            aria-label={header ?? t('chat.modelSelector.search')}
+            aria-label={header ?? t('chatView:chat.modelSelector.search')}
             onAction={(key) => onPick(String(key))}
             className="min-h-0 flex-1 overflow-y-auto p-1 outline-hidden [scrollbar-gutter:stable]"
             renderEmptyState={() => (
               <p className="px-3 py-4 text-center text-[0.8125rem] text-(--color-text-tertiary)">
-                {view.kind === 'favorites' ? t('chat.modelSelector.noFavorites') : t('chat.modelSelector.noMatch')}
+                {view.kind === 'favorites' ? t('chatView:chat.modelSelector.noFavorites') : t('chatView:chat.modelSelector.noMatch')}
               </p>
             )}
           >
@@ -529,7 +529,7 @@ function ModelList({
                     data-slot="menu-label"
                     className="px-2 pb-1 pt-2.5 text-xs font-medium text-(--color-text-secondary)"
                   >
-                    {section.payer ? payerLabel(section.payer) : t('chat.modelSelector.unbilled')}
+                    {section.payer ? payerLabel(section.payer) : t('chatView:chat.modelSelector.unbilled')}
                   </GridListHeader>
                   {section.models.map((m) => row(m, false))}
                 </GridListSection>
@@ -538,7 +538,7 @@ function ModelList({
             {inThread.length > 0 && (
               <GridListSection>
                 <GridListHeader data-slot="menu-label" className="px-2 pb-1 pt-2.5 text-xs text-(--color-text-tertiary)">
-                  {recentLabel ?? t('chat.modelSelector.inThread')}
+                  {recentLabel ?? t('chatView:chat.modelSelector.inThread')}
                 </GridListHeader>
                 {inThread.map((m) => row(m))}
               </GridListSection>
@@ -641,13 +641,13 @@ function RailIcon({ provider, label }: { provider: string; label: string }) {
 function useCostMarksLabel(baseline: TaskCostBaseline | null | undefined, metadata?: Metadata) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const model = baseline ? getModelDisplayName(baseline.model, metadata) : t('chat.modelSelector.costBaselineFallback');
+  const model = baseline ? getModelDisplayName(baseline.model, metadata) : t('chatView:chat.modelSelector.costBaselineFallback');
   const level = baseline ? effortLabelFor(t, baseline.effort) : null;
   return (marks: CostMarks) => {
-    if (marks.kind === 'estimate') return t('chat.modelSelector.costMarksEstimate');
+    if (marks.kind === 'estimate') return t('chatView:chat.modelSelector.costMarksEstimate');
     const args = { value: formatCostMultiple(marks.value, locale), model, level };
     const key = marks.kind === 'measured' ? 'costMarksMeasured' : 'costMarksBound';
-    return t(`chat.modelSelector.${key}${level ? 'AtLevel' : ''}`, args);
+    return t(`chatView:chat.modelSelector.${key}${level ? 'AtLevel' : ''}`, args);
   };
 }
 
@@ -707,11 +707,11 @@ function ModelRow({ model, rowRef, metadata, payer, selected, favorite, status, 
                   aria-hidden
                   className="mx-0.5 h-4 w-4 flex-none text-(--color-accent-primary) group-data-focus-visible:hidden group-data-hovered:hidden [@media(hover:none)]:block!"
                 />
-                <span className="sr-only">{t('chat.modelSelector.current')}</span>
+                <span className="sr-only">{t('chatView:chat.modelSelector.current')}</span>
               </>
             )}
             <Button
-              aria-label={t(favorite ? 'chat.modelSelector.unfavorite' : 'chat.modelSelector.favorite', { model: name })}
+              aria-label={t(favorite ? 'chatView:chat.modelSelector.unfavorite' : 'chatView:chat.modelSelector.favorite', { model: name })}
               onPress={() => onToggleFavorite(model, !favorite)}
               className={cn(
                 'h-5 w-5 flex-none items-center justify-center rounded outline-hidden data-focus-visible:outline-current',

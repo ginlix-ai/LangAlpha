@@ -53,7 +53,7 @@ export function ThreadHandleLink({ 'data-handle': handle, children }: { 'data-ha
           </Link>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-72">
-          {hit.title?.trim() || t('chat.threadHandle.untitled')}
+          {hit.title?.trim() || t('chatView:chat.threadHandle.untitled')}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

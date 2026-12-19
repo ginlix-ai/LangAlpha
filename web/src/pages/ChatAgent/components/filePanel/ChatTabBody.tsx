@@ -19,7 +19,7 @@ export default function ChatTabBody({ tab, transcript }: {
   // Unmount the reader so its cleanup sees the scroll box before it detaches.
   if (!chat) return (
     <div role="status" className="p-4 text-sm text-(--color-text-tertiary)">
-      {chat === null ? t('common.loading') : t('chat.agentNotFound')}
+      {chat === null ? t('common.loading') : t('chatView:chat.agentNotFound')}
     </div>
   );
   return <ChatReader chat={chat} session={tab.session} />;

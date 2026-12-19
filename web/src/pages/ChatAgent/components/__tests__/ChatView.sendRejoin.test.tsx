@@ -100,7 +100,7 @@ async function frames(ms = 1000) {
   await act(async () => { vi.advanceTimersByTime(ms); });
 }
 
-const pill = () => screen.getByLabelText('chat.jumpToLatest.aria');
+const pill = () => screen.getByLabelText('chatView:chat.jumpToLatest.aria');
 
 describe('ChatView send while scrolled up', () => {
   const originalScrollTo = HTMLElement.prototype.scrollTo;

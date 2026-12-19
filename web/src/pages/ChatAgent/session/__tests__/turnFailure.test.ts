@@ -39,7 +39,7 @@ describe('readTurnFailure', () => {
   it('words a turn with no model to run in the reader\'s language, with the way to choose one', () => {
     const link = { url: '/settings?tab=model', label: 'Choose a model' };
     expect(failure({ type: 'model_required', message: 'Choose a model to chat with.', link }, { status: 400 })).toEqual({
-      banner: { message: 'chat.modelRequired', links: [{ ...link, labelKey: 'chat.errorLinkChooseModel' }] },
+      banner: { message: 'chatView:chat.modelRequired', links: [{ ...link, labelKey: 'chatView:chat.errorLinkChooseModel' }] },
       answered: true,
       holdsDraft: false,
       reread: null,

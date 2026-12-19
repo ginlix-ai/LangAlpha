@@ -97,7 +97,7 @@ describe("a pack's own kind of wakeup", () => {
     expect(text).toContain('probe watching 3');
     expect(text).toContain('probe line 3');
     expect(text).toContain(stateLabel(probeWakeup(), t, 'en-US', NOW, 'UTC'));
-    expect(stateLabel(probeWakeup(), t, 'en-US', NOW, 'UTC')).toBe(t('chat.wakeups.stateLapses', { when: 'in 2h' }));
+    expect(stateLabel(probeWakeup(), t, 'en-US', NOW, 'UTC')).toBe(t('chatView:chat.wakeups.stateLapses', { when: 'in 2h' }));
     expect(container.querySelector('[style*="width: 25%"]')).not.toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe("a pack's own kind of wakeup", () => {
     const ctx: FaceContext = { t, locale: 'en-US', now: NOW, readings: {} };
     const items = [probeWakeup({ wakeup_id: 'a', gauge: 5 }), probeWakeup({ wakeup_id: 'b', gauge: 2 })];
     const full = chipFace('wakeups', { items, userTimezone: 'UTC' }, 'full', ctx);
-    expect(full.name).toBe(`${t('chat.wakeups.chip_other_untimed', { count: 2 })} · probe 2 left`);
+    expect(full.name).toBe(`${t('chatView:chat.wakeups.chip_other_untimed', { count: 2 })} · probe 2 left`);
     const tight = render(<>{chipFace('wakeups', { items, userTimezone: 'UTC' }, 'tight', ctx).content}</>);
     expect(tight.container.textContent).toBe('2');
   });

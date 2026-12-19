@@ -48,7 +48,7 @@ export function ThreadLinkChip({
   const { t } = useTranslation();
   const openThread = useOpenLinkedThread();
   if (plain) return <span>{children}</span>;
-  const words = pasted ? t('chat.threadLink.pasted') : children;
+  const words = pasted ? t('chatView:chat.threadLink.pasted') : children;
   return (
     <Link
       to={route}

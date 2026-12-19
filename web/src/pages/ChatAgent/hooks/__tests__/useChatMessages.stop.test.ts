@@ -369,7 +369,7 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     expect(mockCancel).toHaveBeenCalledTimes(2);
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'destructive', description: 'chat.stopFailed' }),
+      expect.objectContaining({ variant: 'destructive', description: 'chatView:chat.stopFailed' }),
     );
     // Stop still cleared loading even though cancel failed.
     expect(result.current.isLoading).toBe(false);
@@ -400,7 +400,7 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     // One attempt: the POST succeeded, so there is nothing to retry.
     expect(mockCancel).toHaveBeenCalledTimes(1);
     expect(toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'destructive', description: 'chat.stopFailed' }),
+      expect.objectContaining({ variant: 'destructive', description: 'chatView:chat.stopFailed' }),
     );
 
     hang.resolve({ disconnected: false, aborted: true });

@@ -84,7 +84,7 @@ describe('a listed wakeup of a pack kind, with no pack', () => {
   it("adds nothing to the tray's chip but its count", () => {
     const ctx: FaceContext = { t, locale: 'en-US', now: NOW, readings: {} };
     const face = chipFace('wakeups', { items: [priceWakeup()], userTimezone: 'UTC' }, 'full', ctx);
-    expect(face.name).toBe(t('chat.wakeups.chip_one_untimed'));
+    expect(face.name).toBe(t('chatView:chat.wakeups.chip_one_untimed'));
   });
 });
 

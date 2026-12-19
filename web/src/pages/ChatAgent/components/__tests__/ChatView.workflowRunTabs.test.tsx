@@ -264,7 +264,7 @@ describe('ChatView workflow run tabs', () => {
 
     fireEvent.click(stopButton());
     expect(cancelSubagentTask).toHaveBeenCalledWith(THREAD_ID, 'wfa');
-    expect(stopButton()).toHaveTextContent('chat.workflowRun.stopping');
+    expect(stopButton()).toHaveTextContent('chatView:chat.workflowRun.stopping');
     expect(stopButton()).toBeDisabled();
 
     rerender(
@@ -278,7 +278,7 @@ describe('ChatView workflow run tabs', () => {
     );
 
     expect(screen.getAllByText('second run')).toHaveLength(2);
-    expect(stopButton()).toHaveTextContent('chat.workflowRun.stop');
+    expect(stopButton()).toHaveTextContent('chatView:chat.workflowRun.stop');
     expect(stopButton()).toBeEnabled();
 
     cancelSubagentTask.mockClear();
@@ -302,7 +302,7 @@ describe('ChatView workflow run tabs', () => {
     expect(stopButton()).toBeDisabled();
 
     await waitFor(() => expect(stopButton()).toBeEnabled());
-    expect(stopButton()).toHaveTextContent('chat.workflowRun.stop');
+    expect(stopButton()).toHaveTextContent('chatView:chat.workflowRun.stop');
   });
 
   it('does not carry a stop back to the run the user came from', () => {

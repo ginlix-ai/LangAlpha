@@ -227,7 +227,7 @@ function LayerChip() {
           NVDA
         </span>
         {' · 1D · '}
-        {t('chat.chartLayerCard.chipShownCount', { count: 1 })}
+        {t('chatView:chat.chartLayerCard.chipShownCount', { count: 1 })}
       </span>
     </span>
   );

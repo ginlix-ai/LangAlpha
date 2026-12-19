@@ -97,7 +97,7 @@ describe('useChatMessages – history idempotency guard', () => {
     const { result } = renderHookWithProviders(() => useChatMessages('ws-A'));
 
     await waitFor(() => {
-      expect(result.current.messageError).toEqual({ message: 'chat.historyLoadFailed', kind: 'notice' });
+      expect(result.current.messageError).toEqual({ message: 'chatView:chat.historyLoadFailed', kind: 'notice' });
     });
     expect(result.current.isLoadingHistory).toBe(false);
   });

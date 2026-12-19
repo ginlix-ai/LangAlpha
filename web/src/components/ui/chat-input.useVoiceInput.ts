@@ -94,12 +94,12 @@ export function useVoiceInput({ message, setMessage, isLoading }: {
           console.error('Speech recognition error:', event.error);
           if (event.error === 'not-allowed') {
             toast({
-              title: t('chat.voice.permissionDenied'),
+              title: t('chatView:chat.voice.permissionDenied'),
               variant: 'destructive',
             });
           } else if (event.error === 'service-not-allowed' || event.error === 'network') {
             toast({
-              title: t('chat.voice.serviceError'),
+              title: t('chatView:chat.voice.serviceError'),
               variant: 'destructive',
             });
           }

@@ -15,9 +15,9 @@ export function composerPlaceholder(
   },
   t: TFn,
 ): string | undefined {
-  if (stopped && !running && !awaitingAnswer) return t('chat.placeholderStopped');
-  if (running) return botName ? t('bots:chat.placeholderLoading', { name: botName }) : t('chat.placeholderLoading');
-  if (subagentsRunning) return t('chat.placeholderSubagentsRunning');
+  if (stopped && !running && !awaitingAnswer) return t('chatView:chat.placeholderStopped');
+  if (running) return botName ? t('bots:chat.placeholderLoading', { name: botName }) : t('chatView:chat.placeholderLoading');
+  if (subagentsRunning) return t('chatView:chat.placeholderSubagentsRunning');
   if (botName) return t('bots:chat.placeholder', { name: botName });
   return undefined;
 }

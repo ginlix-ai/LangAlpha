@@ -63,9 +63,9 @@ const CLI_WORDS = 'The turn is still running. Wait a moment, then retry — or u
 
 describe('live: a send refused because the chat was busy', () => {
   it.each([
-    ['running', 'chat.busyRunningSend'],
-    ['stopping', 'chat.busyStopping'],
-    ['compacting', 'chat.busyCompacting'],
+    ['running', 'chatView:chat.busyRunningSend'],
+    ['stopping', 'chatView:chat.busyStopping'],
+    ['compacting', 'chatView:chat.busyCompacting'],
   ])('says the chat was %s in its own words, as a notice', (code, key) => {
     const { process, bubble } = setup();
 

@@ -78,7 +78,7 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
         {line && <KindLine line={line} />}
         {error && (
           <div className="mt-0.5 text-xs" style={{ color: 'var(--color-loss)' }} role="alert">
-            {t(`chat.wakeups.${error}`)}
+            {t(`chatView:chat.wakeups.${error}`)}
           </div>
         )}
       </div>
@@ -90,9 +90,9 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
           style={{ color: 'var(--color-text-secondary)' }}
           disabled={busy}
           onClick={onCancel}
-          aria-label={t('chat.wakeups.cancelLabel', { label: title })}
+          aria-label={t('chatView:chat.wakeups.cancelLabel', { label: title })}
         >
-          {busy ? t('chat.wakeups.cancelling') : t('chat.wakeups.cancel')}
+          {busy ? t('chatView:chat.wakeups.cancelling') : t('chatView:chat.wakeups.cancel')}
         </Button>
       )}
     </li>
@@ -178,7 +178,7 @@ export function WakeupListRows({
             disabled={cancellable.every((id) => busy.has(id))}
             onClick={() => cancel('all', cancellable)}
           >
-            {t('chat.wakeups.cancelAll')}
+            {t('chatView:chat.wakeups.cancelAll')}
           </Button>
         </li>
       )}

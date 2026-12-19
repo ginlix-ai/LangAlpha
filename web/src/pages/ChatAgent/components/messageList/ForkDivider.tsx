@@ -32,13 +32,13 @@ export function ForkDivider({ divider }: { divider: ForkDividerEvent }): React.R
   const source = readsSource ? data : undefined;
 
   let text: string;
-  if (state === 'deleted') text = t('chat.forkDivider.deleted');
-  else if (state === 'unavailable') text = t('chat.forkDivider.unavailable');
+  if (state === 'deleted') text = t('chatView:chat.forkDivider.deleted');
+  else if (state === 'unavailable') text = t('chatView:chat.forkDivider.unavailable');
   else if (source) {
     const title = source.title || t('nav.untitledThread');
-    text = t(state === 'changed' ? 'chat.forkDivider.changed' : 'chat.forkDivider.shown', { title });
-  } else text = t(state === 'changed' ? 'chat.forkDivider.changedUntitled' : 'chat.forkDivider.shownUntitled');
-  const hint = t(`chat.forkDivider.hint.${state}`);
+    text = t(state === 'changed' ? 'chatView:chat.forkDivider.changed' : 'chatView:chat.forkDivider.shown', { title });
+  } else text = t(state === 'changed' ? 'chatView:chat.forkDivider.changedUntitled' : 'chatView:chat.forkDivider.shownUntitled');
+  const hint = t(`chatView:chat.forkDivider.hint.${state}`);
   // The line waits for the title rather than changing under the reader.
   const waiting = readsSource && isPending && !error;
 
@@ -73,7 +73,7 @@ export function ForkDivider({ divider }: { divider: ForkDividerEvent }): React.R
             className="tap-target shrink-0 whitespace-nowrap underline-offset-2 hover:underline"
             style={{ color: 'var(--color-text-secondary)' }}
           >
-            {t('chat.forkDivider.open')}
+            {t('chatView:chat.forkDivider.open')}
           </button>
         )}
       </p>

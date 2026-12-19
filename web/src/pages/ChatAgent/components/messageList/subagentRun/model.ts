@@ -141,7 +141,7 @@ function memberDetail(
       }
       const between = telemetry?.between;
       if (!between) return { text: '' };
-      return { text: t(between === 'writing' ? 'chat.subagentRun.writing' : 'chat.subagentRun.thinking'), between: true };
+      return { text: t(between === 'writing' ? 'chatView:chat.subagentRun.writing' : 'chatView:chat.subagentRun.thinking'), between: true };
     }
     case 'done':
       return { text: resultLine(telemetry?.lastText) };
@@ -153,7 +153,7 @@ function memberDetail(
       return { text: reason && telemetry?.stopReasonType !== CREDIT_STOP_ERROR_TYPE ? clampReason(reason) : '' };
     }
     case 'refused': {
-      if (task.launchRefusal === 'subagents_off') return { text: t('chat.subagentRun.subagentsOff') };
+      if (task.launchRefusal === 'subagents_off') return { text: t('chatView:chat.subagentRun.subagentsOff') };
       // Cut from mid-sentence, so it starts lower case; here it starts a line.
       const reason = refusalReason(task.result);
       return { text: reason.charAt(0).toUpperCase() + reason.slice(1) };
@@ -196,7 +196,7 @@ export function describeMember(
     type: task.type,
     kind,
     rawStatus: task.status,
-    title: summarize(task.description || task.prompt) || t('chat.subagentCard.titleFallback'),
+    title: summarize(task.description || task.prompt) || t('chatView:chat.subagentCard.titleFallback'),
     fullTitle: task.description || task.prompt,
     detail: memberDetail(kind, task, telemetry, root, t),
     startMs,
@@ -251,12 +251,12 @@ export function runElapsed(views: readonly SubagentRowView[], now: number): numb
  * a narrow header cuts the rest of its line first.
  */
 const TALLY: ReadonlyArray<{ key: string; kinds: readonly SubagentRowKind[]; wrong?: boolean }> = [
-  { key: 'chat.subagentRun.tally.working', kinds: ['starting', 'working', 'pausing'] },
-  { key: 'chat.subagentRun.tally.done', kinds: ['done'] },
-  { key: 'chat.subagentRun.tally.failed', kinds: ['failed', 'refused'], wrong: true },
-  { key: 'chat.subagentRun.tally.stopped', kinds: ['stopped'], wrong: true },
-  { key: 'chat.subagentRun.tally.updated', kinds: ['updated'] },
-  { key: 'chat.subagentRun.tally.resumed', kinds: ['resumed'] },
+  { key: 'chatView:chat.subagentRun.tally.working', kinds: ['starting', 'working', 'pausing'] },
+  { key: 'chatView:chat.subagentRun.tally.done', kinds: ['done'] },
+  { key: 'chatView:chat.subagentRun.tally.failed', kinds: ['failed', 'refused'], wrong: true },
+  { key: 'chatView:chat.subagentRun.tally.stopped', kinds: ['stopped'], wrong: true },
+  { key: 'chatView:chat.subagentRun.tally.updated', kinds: ['updated'] },
+  { key: 'chatView:chat.subagentRun.tally.resumed', kinds: ['resumed'] },
 ];
 
 /** A group header's line: the spinner while any member works, the tally, and
@@ -273,8 +273,8 @@ export function groupSummary(
   if (finished) {
     parts.push({
       text: elapsed != null
-        ? t('chat.subagentRun.finishedIn', { duration: formatTook(elapsed, t) })
-        : t('chat.subagentRun.finished'),
+        ? t('chatView:chat.subagentRun.finishedIn', { duration: formatTook(elapsed, t) })
+        : t('chatView:chat.subagentRun.finished'),
     });
   }
   for (const { key, kinds, wrong } of TALLY) {

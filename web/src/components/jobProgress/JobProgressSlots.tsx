@@ -111,11 +111,11 @@ function GenericSlotLine({ record, stale, density, barColumn, quietFor, t, local
         {label && <span className="max-w-full truncate">{label}</span>}
         {amount && <span className="max-w-full truncate whitespace-nowrap tabular-nums">{amount}</span>}
         {message && <span className="max-w-full truncate text-(--color-text-tertiary)">{message}</span>}
-        {failed && <span className="text-(--color-icon-danger)">{t('chat.progress.failed')}</span>}
-        {finished && <span className="text-(--color-text-tertiary)">{t('chat.progress.done')}</span>}
+        {failed && <span className="text-(--color-icon-danger)">{t('chatView:chat.progress.failed')}</span>}
+        {finished && <span className="text-(--color-text-tertiary)">{t('chatView:chat.progress.done')}</span>}
         {stale && (
           <span className="whitespace-nowrap tabular-nums">
-            {t('chat.progress.stale', { duration: formatRunLength(quietFor, t) })}
+            {t('chatView:chat.progress.stale', { duration: formatRunLength(quietFor, t) })}
           </span>
         )}
       </span>
@@ -232,7 +232,7 @@ export function JobProgressSlots({ job, density, className, id, plain = false }:
         );
       })}
       {more > 0 && (
-        <span className="text-(--color-text-tertiary) tabular-nums">{t('chat.progress.more', { count: more })}</span>
+        <span className="text-(--color-text-tertiary) tabular-nums">{t('chatView:chat.progress.more', { count: more })}</span>
       )}
     </span>
   );

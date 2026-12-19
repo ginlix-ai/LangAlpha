@@ -114,7 +114,7 @@ function LayerRow({ layer }: { layer: PublishedLayer }): React.ReactElement {
               onClick={() => setOpen((v) => !v)}
               className="tap-target mt-1 inline-flex items-center gap-1 text-[0.6875rem] text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
             >
-              {open ? t('chat.chartLayerCard.showLess') : t('chat.chartLayerCard.showMore')}
+              {open ? t('chatView:chat.chartLayerCard.showLess') : t('chatView:chat.chartLayerCard.showMore')}
               <ChevronDown size={11} className={cn('transition-transform', open && 'rotate-180')} />
             </button>
           )}
@@ -153,8 +153,8 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
       (!activeTimeframe || activeTimeframe === timeframe);
     const canJump = !!onJumpToChart && !isActiveInstance;
     const title = canJump
-      ? t('chat.chartLayerCard.chipJumpTitle', { symbol, timeframe: interval })
-      : t('chat.chartLayerCard.chipShownTitle');
+      ? t('chatView:chat.chartLayerCard.chipJumpTitle', { symbol, timeframe: interval })
+      : t('chatView:chat.chartLayerCard.chipShownTitle');
     const count = layers.length;
     return (
       <button
@@ -179,8 +179,8 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
           <span className="font-semibold text-[var(--color-text-primary)]">{symbol}</span>
           {` · ${interval} · `}
           {canJump
-            ? t('chat.chartLayerCard.chipViewCount', { count })
-            : t('chat.chartLayerCard.chipShownCount', { count })}
+            ? t('chatView:chat.chartLayerCard.chipViewCount', { count })
+            : t('chatView:chat.chartLayerCard.chipShownCount', { count })}
         </span>
         {canJump && <ArrowRight size={13} className="shrink-0 text-[var(--color-accent-primary)]" />}
       </button>
@@ -190,7 +190,7 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
   // A transcript mounted with no workspace is a share: the chart it opens
   // carries none of these layers, so the card must not promise them.
   const pricesOnly = ctxWorkspaceId === null;
-  const name = t('chat.chartLayerCard.name', { symbol, interval });
+  const name = t('chatView:chat.chartLayerCard.name', { symbol, interval });
   return (
     <section
       aria-label={name}
@@ -216,11 +216,11 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
           }}
           {...buttonSlot('outline')}
           aria-label={pricesOnly
-            ? t('chat.chartLayerCard.openAriaPricesOnly', { name })
-            : t('chat.chartLayerCard.openAria', { name })}
+            ? t('chatView:chat.chartLayerCard.openAriaPricesOnly', { name })
+            : t('chatView:chat.chartLayerCard.openAria', { name })}
           className="press tap-target inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--color-border-muted)] px-2.5 py-1 text-xs text-[var(--color-text-primary)] hover:bg-[var(--color-bg-surface)]"
         >
-          {t('chat.chartLayerCard.open')}
+          {t('chatView:chat.chartLayerCard.open')}
           <ArrowRight size={12} aria-hidden="true" />
         </button>
       </header>

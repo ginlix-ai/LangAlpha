@@ -141,7 +141,7 @@ describe('FeedRail attention row', () => {
     expect(within(row).getByText(label('automation:keyRejectedReason'))).toBeInTheDocument();
     expect(buttons).toEqual([label('automation:resume'), label('automation:dismiss'), label('automation:openThread')]);
     expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
-      [label('chat.modelSelector.manageModels'), '/settings?tab=model'],
+      [label('chatView:chat.modelSelector.manageModels'), '/settings?tab=model'],
     ]);
 
     fireEvent.click(within(row).getByRole('button', { name: label('automation:resume') }));

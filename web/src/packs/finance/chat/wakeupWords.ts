@@ -16,15 +16,15 @@ import type { WakeNotice } from '@/types/wakeups';
 export function orderText(notice: WakeNotice, t: TFunction, locale: string): string {
   const order = notice.order;
   if (!order) return notice.label ?? notice.short_id;
-  return orderOutcomeLabel(order, t, locale) ?? t('chat.wakeups.labelOrder', { order: order.summary });
+  return orderOutcomeLabel(order, t, locale) ?? t('chatView:chat.wakeups.labelOrder', { order: order.summary });
 }
 
 /** `205.12 at 1:05 PM`, or whichever half is known. */
 function pricedAt(price: number | null, at: string | null, t: TFunction, locale: string): string {
   const ms = epochMs(at);
   const priced = price !== null ? priceFormat(price, locale) : null;
-  if (priced && ms !== null) return t('chat.marketAlert.pricedAt', { price: priced, time: clockTime(ms, locale) });
-  if (ms !== null) return t('chat.marketAlert.at', { time: clockTime(ms, locale) });
+  if (priced && ms !== null) return t('chatView:chat.marketAlert.pricedAt', { price: priced, time: clockTime(ms, locale) });
+  if (ms !== null) return t('chatView:chat.marketAlert.at', { time: clockTime(ms, locale) });
   return priced ?? '';
 }
 
@@ -38,20 +38,20 @@ export function priceSentence(notice: WakeNotice, t: TFunction, locale: string):
     const condition = conditionLabel(kind, value, locale);
     const ms = epochMs(price.expires_at);
     return ms !== null
-      ? t('chat.marketAlert.expiring', { symbol, condition, time: clockTime(ms, locale) })
-      : t('chat.marketAlert.expiringSoon', { symbol, condition });
+      ? t('chatView:chat.marketAlert.expiring', { symbol, condition, time: clockTime(ms, locale) })
+      : t('chatView:chat.marketAlert.expiringSoon', { symbol, condition });
   }
   let what: string;
   if (kind === 'above' || kind === 'below') {
     const level = priceFormat(value, locale);
     what = kind === 'above'
-      ? t('chat.marketAlert.crossedAbove', { symbol, level })
-      : t('chat.marketAlert.crossedBelow', { symbol, level });
+      ? t('chatView:chat.marketAlert.crossedAbove', { symbol, level })
+      : t('chatView:chat.marketAlert.crossedBelow', { symbol, level });
   } else {
     const move = conditionLabel(kind, value, locale);
     what = price.pct_from === 'now'
-      ? t('chat.marketAlert.movedFromSet', { symbol, move })
-      : t('chat.marketAlert.movedFromClose', { symbol, move });
+      ? t('chatView:chat.marketAlert.movedFromSet', { symbol, move })
+      : t('chatView:chat.marketAlert.movedFromClose', { symbol, move });
   }
   const detail = pricedAt(price.fired_price, notice.fired_at || null, t, locale);
   return detail ? `${what} · ${detail}` : what;
@@ -83,7 +83,7 @@ export function priceAlertSymbol(arrival: WakeupArrival): string | null {
 export function priceAlertText(arrival: WakeupArrival, t: TFunction, locale: string): string {
   const text = arrival.notices.map((n) => priceSentence(n, t, locale)).filter(Boolean).join('; ');
   if (arrival.source === 'wake') {
-    return text ? t('chat.marketAlert.woke', { alert: text }) : t('chat.marketAlert.wokeGeneric');
+    return text ? t('chatView:chat.marketAlert.woke', { alert: text }) : t('chatView:chat.marketAlert.wokeGeneric');
   }
-  return text || t('chat.marketAlert.generic');
+  return text || t('chatView:chat.marketAlert.generic');
 }

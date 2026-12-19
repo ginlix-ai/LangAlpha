@@ -178,9 +178,9 @@ export function useMediumAction(computerId: string | null | undefined): MediumAc
 /** A Claude Code model's picker row on a computer too small for it, by what
  *  picking it does. */
 const MEDIUM_HOLD: Readonly<Record<MediumAction['kind'], string>> = {
-  resize: 'chat.modelSelector.claudeCodeNeedsMedium',
-  plan: 'chat.modelSelector.claudeCodeNeedsMediumPlan',
-  resizing: 'chat.modelSelector.claudeCodeNeedsMediumResizing',
+  resize: 'chatView:chat.modelSelector.claudeCodeNeedsMedium',
+  plan: 'chatView:chat.modelSelector.claudeCodeNeedsMediumPlan',
+  resizing: 'chatView:chat.modelSelector.claudeCodeNeedsMediumResizing',
 };
 
 /** The hold a picker puts on Claude Code's models while `computerId` is too

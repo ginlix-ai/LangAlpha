@@ -99,7 +99,7 @@ describe('turn fold — reading a turn\'s start time', () => {
     expect(foldState(container)).toBe('collapsed');
     // Both ends of the turn were read, so the header carries a duration rather
     // than the bare `chat.worked` a turn with no end time falls back to.
-    expect(container.querySelector('[data-turn-fold] button')?.textContent).toContain('chat.workedFor');
+    expect(container.querySelector('[data-turn-fold] button')?.textContent).toContain('chatView:chat.workedFor');
   });
 });
 
@@ -170,7 +170,7 @@ describe('turn fold — a stamp on a bubble the list never paints', () => {
     ]);
 
     expect(foldState(container)).toBe('collapsed');
-    expect(container.querySelector('[data-turn-fold] button')?.textContent).toContain('chat.workedFor');
+    expect(container.querySelector('[data-turn-fold] button')?.textContent).toContain('chatView:chat.workedFor');
   });
 });
 
@@ -300,12 +300,12 @@ describe('turn fold — the bubble reads the turn\'s liveness, not its own', () 
     // Rating an answer a running task can still change asks about a reply that
     // does not exist yet, and regenerate would race the task.
     const running = renderList(withDeliverable(true), false, { onRegenerate: vi.fn(), onThumbUp: vi.fn() });
-    expect(reachable(running.container, 'chat.actions.goodResponse')).toBe(false);
-    expect(reachable(running.container, 'chat.actions.regenerate')).toBe(false);
+    expect(reachable(running.container, 'chatView:chat.actions.goodResponse')).toBe(false);
+    expect(reachable(running.container, 'chatView:chat.actions.regenerate')).toBe(false);
 
     const landed = renderList(withDeliverable(false), false, { onRegenerate: vi.fn(), onThumbUp: vi.fn() });
-    expect(reachable(landed.container, 'chat.actions.goodResponse')).toBe(true);
-    expect(reachable(landed.container, 'chat.actions.regenerate')).toBe(true);
+    expect(reachable(landed.container, 'chatView:chat.actions.goodResponse')).toBe(true);
+    expect(reachable(landed.container, 'chatView:chat.actions.regenerate')).toBe(true);
   });
 });
 

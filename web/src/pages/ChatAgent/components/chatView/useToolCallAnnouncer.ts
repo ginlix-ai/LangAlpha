@@ -33,8 +33,8 @@ export function useToolCallAnnouncer(messages: readonly MessageRecord[], root?: 
     if (!next) return;
     const currentT = tRef.current;
     const tail = next.failed
-      ? currentT('chat.a11y.toolCallFailed', 'failed')
-      : currentT('chat.a11y.toolCallCompleted', 'completed');
+      ? currentT('chatView:chat.a11y.toolCallFailed', 'failed')
+      : currentT('chatView:chat.a11y.toolCallCompleted', 'completed');
     setRecentlyCompletedAnnouncement(`${next.label} ${tail}`);
     announcementClearTimerRef.current = setTimeout(() => {
       announcementClearTimerRef.current = null;

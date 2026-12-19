@@ -34,7 +34,7 @@ export function useThreadMessageAction({
   // A discard prompt may outlive the thread or the right to send into it.
   const deliver = useStableHandler((workspace: string, thread: Chat['threadId'], message: string) => {
     if (!available || workspace !== workspaceId || thread !== chat.threadId) {
-      toast({ description: t('chat.sendInterrupted') });
+      toast({ description: t('chatView:chat.sendInterrupted') });
       return;
     }
     reveal?.();

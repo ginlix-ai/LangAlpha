@@ -49,10 +49,10 @@ export function useSlashCommands({
     const q = query.toLowerCase();
     const items: SlashCommand[] = [
       ...(sideChatAvailable && !message.slice(0, slashStart).trim()
-        ? [{ type: 'side-chat', name: 'btw', aliases: ['side'], description: t('chat.slashCommand.btwDesc') }]
+        ? [{ type: 'side-chat', name: 'btw', aliases: ['side'], description: t('chatView:chat.slashCommand.btwDesc') }]
         : []),
-      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }) })),
-      ...BUILTIN_SLASH_COMMANDS.map((c) => ({ ...c, description: t(`chat.slashCommand.${c.name}Desc`) })),
+      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chatView:chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }) })),
+      ...BUILTIN_SLASH_COMMANDS.map((c) => ({ ...c, description: t(`chatView:chat.slashCommand.${c.name}Desc`) })),
     ];
     return items
       .filter((item) => !slashCommands.some((c) => c.name === item.name))

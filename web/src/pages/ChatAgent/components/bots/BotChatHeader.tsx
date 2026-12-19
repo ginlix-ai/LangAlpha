@@ -32,7 +32,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop }: {
     return (
       <div className="flex min-w-0 flex-col items-start">
         <h1 className={cn(nameClass, 'leading-5')} style={{ color: 'var(--color-text-primary)' }}>
-          <button type="button" className="block max-w-full truncate text-left" title={t('chat.scrollToTop')} onClick={onScrollToTop}>
+          <button type="button" className="block max-w-full truncate text-left" title={t('chatView:chat.scrollToTop')} onClick={onScrollToTop}>
             {name}
           </button>
         </h1>

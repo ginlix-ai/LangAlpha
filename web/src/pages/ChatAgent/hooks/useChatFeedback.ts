@@ -94,9 +94,9 @@ export function useChatFeedback(threadId: string) {
       setFeedbackByTurn((prev) => ({ ...prev, [turnIndex]: result }));
       // The rating is saved either way; say whether the team has it too.
       if (result.report_status === 'accepted' || result.report_status === 'duplicate') {
-        toast({ description: consentHumanReview ? t('report.thumbsSentReview') : t('report.thumbsSent') });
+        toast({ description: consentHumanReview ? t('chatView:report.thumbsSentReview') : t('chatView:report.thumbsSent') });
       } else if (result.report_status) {
-        toast({ description: t('report.followUp.notSent') });
+        toast({ description: t('chatView:report.followUp.notSent') });
       }
       return { rating: 'thumbs_down' };
     } catch (e) {

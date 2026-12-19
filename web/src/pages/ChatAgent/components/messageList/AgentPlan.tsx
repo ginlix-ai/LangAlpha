@@ -22,9 +22,9 @@ interface AgentPlanProps {
 
 /** What a step's glyph says, for a reader who does not see it. */
 const STEP_STATUS: Record<PlanStep['status'], string> = {
-  completed: 'chat.plan.stepDone',
-  in_progress: 'chat.plan.stepRunning',
-  pending: 'chat.plan.stepPending',
+  completed: 'chatView:chat.plan.stepDone',
+  in_progress: 'chatView:chat.plan.stepRunning',
+  pending: 'chatView:chat.plan.stepPending',
 };
 
 /** The plan the agent shows the reader, as the heading of its work in the
@@ -38,10 +38,10 @@ export function AgentPlan({ steps, state, heading = false, dense = false }: Agen
   const live = state === 'live';
 
   return (
-    <section aria-label={t('chat.plan.label')} data-agent-plan="" className="flex flex-col gap-0.5">
+    <section aria-label={t('chatView:chat.plan.label')} data-agent-plan="" className="flex flex-col gap-0.5">
       {heading && (
         <div className="text-xs font-medium text-(--color-text-tertiary) tabular-nums">
-          {t('chat.plan.heading', { progress: planHeading(steps, state, t) })}
+          {t('chatView:chat.plan.heading', { progress: planHeading(steps, state, t) })}
         </div>
       )}
       <ol className="flex flex-col">
@@ -49,8 +49,8 @@ export function AgentPlan({ steps, state, heading = false, dense = false }: Agen
           const title = stepTitle(step, i);
           const running = step.status === 'in_progress';
           const note = step.status === 'completed' || state === 'live' ? null
-            : state === 'ended' ? t('chat.plan.notDone')
-              : running ? t('chat.plan.waiting') : null;
+            : state === 'ended' ? t('chatView:chat.plan.notDone')
+              : running ? t('chatView:chat.plan.waiting') : null;
           return (
             <li
               key={`${i}-${title}`}

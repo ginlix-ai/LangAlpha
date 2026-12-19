@@ -698,7 +698,7 @@ describe('useChatMessages — an edit open while the view follows a turn started
     const { result } = await followWithEditOpen(['question 0', 'question 1 from elsewhere']);
     expect(result.current.editDrafts.get({ turnIndex: 1, original: 'question 1' })).toBeUndefined();
     expect(result.current.returnedEdit).toBe('question 1 half typed');
-    expect(result.current.messageError).toEqual({ message: 'chat.forkStaleEdit', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleEdit', kind: 'notice' });
   });
 
   it('lets go of a box left as it opened when its message is gone', async () => {

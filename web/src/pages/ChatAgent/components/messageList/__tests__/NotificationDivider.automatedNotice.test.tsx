@@ -14,7 +14,7 @@ const STORED = '<digest kind="earnings">\nThree holdings report this week.\n</di
 function noticeRow(over: Partial<NotificationMessage> = {}): NotificationMessage {
   return {
     id: 'history-notice-0', role: 'notification', variant: 'info', content: '',
-    labelKey: 'chat.automatedNotice', timestamp: new Date(0), isHistory: true,
+    labelKey: 'chatView:chat.automatedNotice', timestamp: new Date(0), isHistory: true,
     detail: STORED, detailKind: 'message', ...over,
   };
 }

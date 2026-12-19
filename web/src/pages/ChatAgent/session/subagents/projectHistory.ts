@@ -180,7 +180,7 @@ export function projectSubagentHistory(
         const returned = returnedTaskInstruction(event);
         if (returned) {
           returnTaskInstruction(
-            tempSubagentStateRefs[taskId], returned, rt.t('chat.taskSteeringReturnedNotification'),
+            tempSubagentStateRefs[taskId], returned, rt.t('chatView:chat.taskSteeringReturnedNotification'),
           );
         }
       } else if (eventType === 'context_window') {
@@ -192,14 +192,14 @@ export function projectSubagentHistory(
           let text;
           let detail: string | undefined;
           if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chat.compactedNotification', { from: event.original_message_count });
+            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
             detail = (event.summary_text as string | undefined) || undefined;
           } else if (action === 'offload' && event.signal === 'complete') {
             const args = event.offloaded_args || 0;
             const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chat.offloadedArgsNotification', { count: args });
+            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
+            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
+            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
           }
           if (text) {
             const taskRefsLocal = tempSubagentStateRefs[taskId];

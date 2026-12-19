@@ -1069,7 +1069,7 @@ export function useChatMessages(
   // Stable handlers, as the recovery below is built once: each reads the
   // language shown when its refusal comes.
   const staleForkMessage = useStableHandler((kind: ForkCut['kind']): StructuredError => ({
-    message: t(kind === 'edit' ? 'chat.forkStaleEdit' : 'chat.forkStaleRegenerate'),
+    message: t(kind === 'edit' ? 'chatView:chat.forkStaleEdit' : 'chatView:chat.forkStaleRegenerate'),
     kind: 'notice',
   }));
   const busyRefusalMessage = useStableHandler((code: BusyCode): StructuredError => ({
@@ -1083,7 +1083,7 @@ export function useChatMessages(
     kind: 'notice',
   }));
   const resendMessage = useStableHandler((givenBack: boolean): StructuredError => ({
-    message: t(givenBack ? 'chat.resendRequired' : 'chat.resendLastMessage'),
+    message: t(givenBack ? 'chatView:chat.resendRequired' : 'chatView:chat.resendLastMessage'),
     kind: 'notice',
   }));
   // Reloads the thread, once a stream has let go of it.
@@ -1990,7 +1990,7 @@ export function useChatMessages(
       // so saying nothing would leave the two sides silently diverged. The
       // remaining no-op states genuinely had nothing left to stop.
       if (!outcome || outcome.state === 'another_run_active') {
-        toast({ description: t('chat.stopFailed'), variant: 'destructive' });
+        toast({ description: t('chatView:chat.stopFailed'), variant: 'destructive' });
       }
       giveBackStoppedSteers(outcome?.returned_steers ?? [], unsent, atStop);
       // The aborted reader never hears the run_end that rereads the plan.
@@ -2400,7 +2400,7 @@ export function useChatMessages(
     else if (!refusedKey || !sideChatOptions?.onRefused(refusedKey)) return false;
     heldRetriesRef.current.delete(bubbles.assistantId);
     setMessages((prev) => prev.filter((m) => m.id !== bubbles.userId && m.id !== bubbles.assistantId));
-    setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chat.sendReturned')));
+    setMessageError(holdsDraft ? null : banner ?? (artifactComments ? null : t('chatView:chat.sendReturned')));
     return true;
   };
 
@@ -3249,7 +3249,7 @@ export function useChatMessages(
   useEffect(() => subscribeThreadCompactions(({ threadId, originalMessageCount, summaryText }) => {
     if (threadId !== threadIdRef.current) return;
     if (isStreamingRef.current || historyLoadingRef.current || isLoadingRef.current) return;
-    landCompaction({ notice: t('chat.compactedNotification', { from: originalMessageCount }), detail: summaryText || undefined });
+    landCompaction({ notice: t('chatView:chat.compactedNotification', { from: originalMessageCount }), detail: summaryText || undefined });
   }), [landCompaction, t]);
 
   // =====================================================================
@@ -3304,7 +3304,7 @@ export function useChatMessages(
   const abandonForkPreflight = (cut: ForkCut) => {
     setIsLoading(false);
     setMessages([...cut.transcript]);
-    setMessageError(t('chat.requestFailed'));
+    setMessageError(t('chatView:chat.requestFailed'));
     if (cut.draft) returnEditDraft(cut.draft);
     historyWindow.release();
     releaseStreamOwnership();
@@ -3720,8 +3720,8 @@ export function useChatMessages(
         wasStoppedRef,
         sessionEpochRef,
         threadIdRef,
-        failedText: t('chat.errorInternalHeadline'),
-        exhaustedText: t('chat.autoRetryExhausted'),
+        failedText: t('chatView:chat.errorInternalHeadline'),
+        exhaustedText: t('chatView:chat.autoRetryExhausted'),
       },
       notice,
       bubbleId,
@@ -3777,7 +3777,7 @@ export function useChatMessages(
     // them; this guards every other caller.
     const editTarget = transcript[msgIndex];
     if (isSteeringUserMessage(editTarget)) {
-      setMessageError(t('chat.steeringNotEditable'));
+      setMessageError(t('chatView:chat.steeringNotEditable'));
       return;
     }
 

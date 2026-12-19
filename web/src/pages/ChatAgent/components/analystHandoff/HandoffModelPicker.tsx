@@ -50,11 +50,11 @@ export function HandoffModelPicker({
   const inheritedEffort = destination === null ? null
     : resolveEffort(destination?.effort ?? effective.reasoning_effort ?? '', levels);
   const shown = effort ? level : inheritedEffort;
-  const levelLabel = effort && !level ? t('chat.analystCard.requestedEffort', { effort: effortLabelFor(t, effort) ?? effort })
-    : shown === 'none' ? t('chat.analystCard.reasoningOff')
-    : shown ? t('chat.analystCard.atEffort', { effort: effortLabelFor(t, shown) })
-    : t(continuing ? 'chat.analystCard.threadEffort' : 'chat.analystCard.defaultEffort');
-  const inheritLabel = t(continuing ? 'chat.analystCard.threadModel' : 'chat.analystCard.defaultModel');
+  const levelLabel = effort && !level ? t('chatView:chat.analystCard.requestedEffort', { effort: effortLabelFor(t, effort) ?? effort })
+    : shown === 'none' ? t('chatView:chat.analystCard.reasoningOff')
+    : shown ? t('chatView:chat.analystCard.atEffort', { effort: effortLabelFor(t, shown) })
+    : t(continuing ? 'chatView:chat.analystCard.threadEffort' : 'chatView:chat.analystCard.defaultEffort');
+  const inheritLabel = t(continuing ? 'chatView:chat.analystCard.threadModel' : 'chatView:chat.analystCard.defaultModel');
   const locked = disabled || isLoading;
   return (
     <div className="my-1.5 flex">
@@ -67,7 +67,7 @@ export function HandoffModelPicker({
         onClick={() => setOpen(!open)}
         className="tap-target inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg [--tap-target-h:2rem] border border-(--color-border-default) bg-(--color-bg-subtle) px-2 py-1 text-xs font-medium text-(--color-text-primary) hover:bg-(--color-bg-tag) aria-expanded:bg-(--color-bg-tag) disabled:cursor-default disabled:opacity-60"
       >
-        <span className="sr-only">{t('chat.analystCard.selectModel')}</span>
+        <span className="sr-only">{t('chatView:chat.analystCard.selectModel')}</span>
         <MarkedModelName
           provider={current ? metadata[current]?.provider : undefined}
           name={current ? getModelDisplayName(current, metadata) : inheritLabel}
@@ -93,14 +93,14 @@ export function HandoffModelPicker({
         }}
         {...list}
         recent={model && validModelNames.has(model) && !favorites.includes(model) ? [model] : []}
-        recentLabel={t('chat.modelSelector.current')}
+        recentLabel={t('chatView:chat.modelSelector.current')}
         onManage={() => navigate('/settings?tab=model')}
         onPick={onModelChange}
         tuning={{
           fastMode: null,
           reasoningEffort: level ?? (effort || null),
           defaultEffort: inheritedEffort,
-          inheritLabel: t(continuing ? 'chat.analystCard.threadEffort' : 'chat.modelSelector.defaultBadge'),
+          inheritLabel: t(continuing ? 'chatView:chat.analystCard.threadEffort' : 'chatView:chat.modelSelector.defaultBadge'),
           onReasoningEffortChange: (next) => onEffortChange(next ?? ''),
         }}
       />

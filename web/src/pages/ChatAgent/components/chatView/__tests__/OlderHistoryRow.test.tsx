@@ -117,14 +117,14 @@ describe('OlderHistoryRow', () => {
 
   it('names the load while a page is on its way', () => {
     render(<OlderHistoryRow {...props({ canLoad: false, status: 'loading' })} />);
-    expect(screen.getByRole('status', { name: 'chat.loadingOlderHistory' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'chatView:chat.loadingOlderHistory' })).toBeInTheDocument();
   });
 
   it('offers a retry after a page failed', () => {
     const p = props({ canLoad: false, status: 'failed' });
     render(<OlderHistoryRow {...p} />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('chat.olderHistoryFailed');
+    expect(screen.getByRole('alert')).toHaveTextContent('chatView:chat.olderHistoryFailed');
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
     expect(p.onLoad).toHaveBeenCalledTimes(1);
   });

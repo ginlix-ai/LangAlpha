@@ -71,14 +71,14 @@ describe('computerAway', () => {
 
   it('tells a turn how to bring its machine back', () => {
     expect(unreachableTurnCopy(t, 'not_connected', remoteMac)).toEqual({
-      title: 'chat.computerUnreachable.titleMac', detail: 'chat.computerUnreachable.remoteControl',
+      title: 'chatView:chat.computerUnreachable.titleMac', detail: 'chatView:chat.computerUnreachable.remoteControl',
     });
-    expect(unreachableTurnCopy(t, 'timeout', sshMac).detail).toBe('chat.computerUnreachable.checkMac');
+    expect(unreachableTurnCopy(t, 'timeout', sshMac).detail).toBe('chatView:chat.computerUnreachable.checkMac');
     expect(unreachableTurnCopy(t, 'unreachable', linux)).toEqual({
-      title: 'chat.computerUnreachable.titleNamed:lab-box', detail: 'chat.computerUnreachable.checkNamed:lab-box',
+      title: 'chatView:chat.computerUnreachable.titleNamed:lab-box', detail: 'chatView:chat.computerUnreachable.checkNamed:lab-box',
     });
     expect(unreachableTurnCopy(t, 'gateway_unreachable', remoteMac)).toEqual({
-      title: 'chat.computerUnreachable.titleService', detail: 'chat.computerUnreachable.checkService',
+      title: 'chatView:chat.computerUnreachable.titleService', detail: 'chatView:chat.computerUnreachable.checkService',
     });
   });
 });

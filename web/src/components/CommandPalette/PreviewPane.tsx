@@ -16,7 +16,7 @@ import { withCopy } from '@/i18n';
 // load, the first time it shows a turn, so the palette opens without it.
 // Until it arrives the turn shows as plain text, and stays so if it cannot.
 const MarkdownBody = lazy<ComponentType<TurnBodyProps>>(() => withCopy(() => import('./PreviewMarkdown'), [
-  'filePanel',
+  'chatView', 'filePanel',
 ])().catch(() => ({ default: PlainBody })));
 
 interface PaneProps {

@@ -33,8 +33,8 @@ export interface TurnFailure {
  *  reader's language: the link's label, and the message where it is fixed. */
 const WORDED_LINK_REFUSALS: Partial<Record<string, { labelKey: string; messageKey?: string }>> = {
   oauth_reauth_required: { labelKey: 'chat.errorLinkReconnect' },
-  oauth_plan_no_api_access: { labelKey: 'chat.errorLinkAddApiKey' },
-  model_required: { labelKey: 'chat.errorLinkChooseModel', messageKey: 'chat.modelRequired' },
+  oauth_plan_no_api_access: { labelKey: 'chatView:chat.errorLinkAddApiKey' },
+  model_required: { labelKey: 'chatView:chat.errorLinkChooseModel', messageKey: 'chatView:chat.modelRequired' },
 };
 
 /**
@@ -105,7 +105,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   }
   // Refused before the server saw it, so none of the server's 403s below apply.
   const edge = edgeBlockOf(err);
-  if (edge) return answer(t(edge === 'content' ? 'chat.sendBlocked' : 'chat.sendChallenged'), false);
+  if (edge) return answer(t(edge === 'content' ? 'chatView:chat.sendBlocked' : 'chatView:chat.sendChallenged'), false);
   if (errObj.status === 403) {
     return answer({ message: message || 'Access denied.', links: [{ url: '/setup/method', label: 'Configure providers' }] }, true);
   }

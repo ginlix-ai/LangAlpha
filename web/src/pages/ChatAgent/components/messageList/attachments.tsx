@@ -78,7 +78,7 @@ export function AttachmentCard({ attachment }: AttachmentCardProps): React.React
     return (
       <div
         role="img"
-        aria-label={t('chat.composer.attachment.notReceivedLabel', { name: att.name })}
+        aria-label={t('chatView:chat.composer.attachment.notReceivedLabel', { name: att.name })}
         title={att.name}
         className="relative shrink-0 w-24 h-24 rounded-xl overflow-hidden opacity-60"
         style={{ border: '1px dashed var(--color-border-muted)', background: 'var(--color-bg-input)' }}
@@ -91,7 +91,7 @@ export function AttachmentCard({ attachment }: AttachmentCardProps): React.React
           </div>
           <div className="space-y-0.5">
             <p className="text-xs font-medium truncate" style={{ color: 'var(--color-text-tertiary)' }}>{att.name}</p>
-            <p className="text-[0.625rem]" style={{ color: 'var(--color-text-tertiary)' }}>{t('chat.composer.attachment.notReceived')}</p>
+            <p className="text-[0.625rem]" style={{ color: 'var(--color-text-tertiary)' }}>{t('chatView:chat.composer.attachment.notReceived')}</p>
           </div>
         </div>
       </div>
@@ -105,7 +105,7 @@ export function AttachmentCard({ attachment }: AttachmentCardProps): React.React
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); setPreviewOpen(true); }}
-          aria-label={t('chat.composer.attachment.preview', { name: att.name })}
+          aria-label={t('chatView:chat.composer.attachment.preview', { name: att.name })}
           className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden cursor-zoom-in"
           style={{ border: '1px solid var(--color-border-muted)', background: 'var(--color-bg-input)' }}
         >

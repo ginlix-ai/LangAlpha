@@ -128,7 +128,7 @@ export function useThreadModel({
   const saveModel = useThreadFieldSave({
     threadId: liveThreadId,
     field: 'llm_model',
-    failedMessage: t('chat.threadModel.pickFailed'),
+    failedMessage: t('chatView:chat.threadModel.pickFailed'),
     // The row moving back carries the composer with it. With no row cached
     // there is nothing to move, so the held pick is put back directly, unless
     // the model has moved on since for another reason.
@@ -144,7 +144,7 @@ export function useThreadModel({
       // What the next call sends is the new model's.
       if (liveThreadId) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.context(liveThreadId) });
       const to = saved.llm_model || startsOn;
-      const key = saved.brief_handoff ? 'chat.threadModel.brief' : saved.summary_handoff ? 'chat.threadModel.handoff' : null;
+      const key = saved.brief_handoff ? 'chatView:chat.threadModel.brief' : saved.summary_handoff ? 'chatView:chat.threadModel.handoff' : null;
       if (!key || !to) return;
       toast({ description: t(key, { model: modelLabel(to, metadata) }) });
     },

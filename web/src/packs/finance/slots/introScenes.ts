@@ -3,11 +3,11 @@ import type { IntroScenesPart, SceneMap } from '@/packs/slots/introScenes';
 import type { FinanceIntroVisualId } from '../introScenes/visuals';
 
 const threadChart = withCopy(() => import('../introScenes/threadChart').then((m): SceneMap => m.threadChartScenes), [
-  'pageViewer', 'toolArtifact', 'marketView',
+  'chatView', 'marketView', 'pageViewer', 'toolArtifact',
 ]);
-const dashboard = withCopy(() => import('../introScenes/dashboard').then((m): SceneMap => m.dashboardScenes), ['dashboard']);
+const dashboard = withCopy(() => import('../introScenes/dashboard').then((m): SceneMap => m.dashboardScenes), ['chatView', 'dashboard']);
 const market = withCopy(() => import('../introScenes/market').then((m): SceneMap => m.marketScenes), [
-  'pageViewer', 'toolArtifact', 'marketView',
+  'chatView', 'marketView', 'pageViewer', 'toolArtifact',
 ]);
 
 const introScenes: IntroScenesPart = {

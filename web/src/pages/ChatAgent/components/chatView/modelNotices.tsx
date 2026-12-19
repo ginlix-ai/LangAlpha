@@ -26,7 +26,7 @@ export function LapsedSignInNotice({ reason }: { reason: SignInGap['reason'] }):
   return (
     <NoticeBody>
       <NoticeAction onClick={() => navigate('/settings?tab=model')}>
-        {t(reason === 'missing' ? 'chat.threadModel.connect' : 'modelAccess.reconnect')}
+        {t(reason === 'missing' ? 'chatView:chat.threadModel.connect' : 'modelAccess.reconnect')}
       </NoticeAction>
     </NoticeBody>
   );
@@ -69,7 +69,7 @@ export function DefaultModelOfferNotice({ model, label }: {
         disabled={saving}
         autoFocus={asked}
       >
-        {t('chat.threadModel.makeDefault')}
+        {t('chatView:chat.threadModel.makeDefault')}
       </NoticeAction>
     </NoticeBody>
   );
@@ -93,7 +93,7 @@ export function SubagentsOfferNotice({ allowed }: { allowed: boolean }): React.R
   return (
     <NoticeBody>
       <NoticeAction onClick={accept} disabled={updatePreferences.isPending}>
-        {t(allowed ? 'chat.threadSubagents.makeOnDefault' : 'chat.threadSubagents.makeOffDefault')}
+        {t(allowed ? 'chatView:chat.threadSubagents.makeOnDefault' : 'chatView:chat.threadSubagents.makeOffDefault')}
       </NoticeAction>
     </NoticeBody>
   );

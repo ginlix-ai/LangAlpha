@@ -262,7 +262,7 @@ export function useSubagentTabs({
     const task = prepareTask(agentId, info);
     // Workflows keep their progress console and drill-down history.
     if (openChat && task.type !== WORKFLOW_TASK_TYPE && activeAgentIdRef.current === 'main') {
-      const title = task.description.trim() || getAgent(agentId)?.name || t('chat.worker');
+      const title = task.description.trim() || getAgent(agentId)?.name || t('chatView:chat.worker');
       openChat({ chatId: agentId, title });
       return;
     }

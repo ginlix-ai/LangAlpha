@@ -90,7 +90,7 @@ export function useChatCommentSends({ threadId, workspaceId, running, watch, cha
       sends.clear(ids);
     } else {
       const said = typeof outcome.refused === 'string' ? outcome.refused : outcome.refused?.message;
-      reason = said || t('chat.artifactComments.sendFailed');
+      reason = said || t('chatView:chat.artifactComments.sendFailed');
       sends.refused(ids, reason);
     }
     if (moved) {

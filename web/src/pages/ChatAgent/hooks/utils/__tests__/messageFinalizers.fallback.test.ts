@@ -30,7 +30,7 @@ describe('buildModelFallbackSegment', () => {
     const segment = buildModelFallbackSegment(
       { from_model: 'alpha', to_model: 'beta', status_code: 503, attempts_on_from: 2, error: ' upstream down ' }, t, 3,
     );
-    expect(segment.detail).toBe('HTTP 503 · chat.modelFallbackAttempts {"count":2}\nupstream down');
+    expect(segment.detail).toBe('HTTP 503 · chatView:chat.modelFallbackAttempts {"count":2}\nupstream down');
     expect(segment.detailKind).toBe('error');
   });
 });

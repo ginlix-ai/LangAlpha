@@ -121,7 +121,7 @@ function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, tim
   if (kind === 'notice') {
     const notice: NotificationMessage = {
       id: `history-notice-${pairIndex}`, role: 'notification', variant: 'info',
-      content: '', labelKey: 'chat.automatedNotice', timestamp, isHistory: true,
+      content: '', labelKey: 'chatView:chat.automatedNotice', timestamp, isHistory: true,
     };
     return text ? { ...notice, detail: text, detailKind: 'message' } : notice;
   }

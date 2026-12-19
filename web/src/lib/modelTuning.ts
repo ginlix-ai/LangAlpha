@@ -152,8 +152,8 @@ export const DEFAULT_GUIDANCE: GuidanceLevel = 'detailed';
 /** Speed reads the same words in the composer menu and the settings matrix, so
  *  the two resolve one vocabulary rather than each naming the keys by hand. */
 export const SPEED_LABELS: Record<'standard' | 'fast', string> = {
-  standard: 'chat.modelSelector.speedStandard',
-  fast: 'chat.modelSelector.speedFast',
+  standard: 'chatView:chat.modelSelector.speedStandard',
+  fast: 'chatView:chat.modelSelector.speedFast',
 };
 
 /** What a field falls back to when the profile is silent. Never null for the

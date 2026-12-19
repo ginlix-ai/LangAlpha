@@ -123,9 +123,9 @@ const NO_CANDIDATES: ReturnType<typeof analystCandidates> = [];
  * who usually reports back here.
  */
 export function owedReportKey(kinds: readonly OwedReportKind[] | null, isHome: boolean): string | null {
-  if (!kinds?.length) return isHome ? 'agents.reportBackPending' : 'chat.taskReportBackPending';
+  if (!kinds?.length) return isHome ? 'agents.reportBackPending' : 'chatView:chat.taskReportBackPending';
   if (kinds.includes('analyst')) return 'agents.reportBackPending';
-  if (kinds.includes('task')) return 'chat.taskReportBackPending';
+  if (kinds.includes('task')) return 'chatView:chat.taskReportBackPending';
   return null;
 }
 

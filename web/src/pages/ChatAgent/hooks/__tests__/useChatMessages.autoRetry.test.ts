@@ -267,7 +267,7 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     // Failed rather than settled empty: `error` is what puts Retry on the bubble.
     const replies = assistants(result.current.messages);
     expect(replies).toHaveLength(1);
-    expect(replies[0]).toMatchObject({ isStreaming: false, error: true, structuredError: { message: 'chat.autoRetryExhausted' } });
+    expect(replies[0]).toMatchObject({ isStreaming: false, error: true, structuredError: { message: 'chatView:chat.autoRetryExhausted' } });
     expect(result.current.isLoading).toBe(false);
     expect(published.some(settledEmpty)).toBe(false);
 
@@ -697,7 +697,7 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
     expect(assistants(result.current.messages)[0]).toMatchObject({
       isStreaming: false,
       error: true,
-      structuredError: { message: 'chat.autoRetryExhausted' },
+      structuredError: { message: 'chatView:chat.autoRetryExhausted' },
     });
   });
 
@@ -848,7 +848,7 @@ describe('useChatMessages: a turn the server ends with `retry`', () => {
       expect(sendPosts()).toHaveLength(4);
       // No reload: the reply is only on this page, and its Retry with it.
       expect(mockReplay.mock.calls.length).toBe(replaysAtMount);
-      expect(assistants(result.current.messages)[0]).toMatchObject({ isStreaming: false, error: true, structuredError: { message: 'chat.autoRetryExhausted' } });
+      expect(assistants(result.current.messages)[0]).toMatchObject({ isStreaming: false, error: true, structuredError: { message: 'chatView:chat.autoRetryExhausted' } });
       expect(result.current.isLoading).toBe(false);
     });
 

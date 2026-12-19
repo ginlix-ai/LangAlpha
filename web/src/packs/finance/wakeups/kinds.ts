@@ -37,7 +37,7 @@ export const priceKind: WakeupKindEntry = {
 export const orderKind: WakeupKindEntry = {
   // Each surface composes an order's words with what it knows of the order.
   trigger: () => '',
-  label: (w, t) => t('chat.wakeups.labelOrder', { order: w.order?.summary ?? '' }),
+  label: (w, t) => t('chatView:chat.wakeups.labelOrder', { order: w.order?.summary ?? '' }),
   lapsesAs: 'expired',
   firedDetail: (w, t, locale) => (w.order ? orderOutcomeLabel(w.order, t, locale) : null),
 };

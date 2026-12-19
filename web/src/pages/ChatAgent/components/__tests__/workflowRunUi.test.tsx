@@ -54,17 +54,17 @@ describe('formatRunDuration', () => {
 
 describe('workflowChildLabelKey', () => {
   it('maps each child status onto its own label key', () => {
-    expect(workflowChildLabelKey('running')).toBe('chat.workflowRun.childRunning');
-    expect(workflowChildLabelKey('ok')).toBe('chat.workflowRun.childDone');
-    expect(workflowChildLabelKey('invalid_schema')).toBe('chat.workflowRun.childInvalid');
-    expect(workflowChildLabelKey('cancelled')).toBe('chat.workflowRun.childStopped');
-    expect(workflowChildLabelKey('timeout')).toBe('chat.workflowRun.childTimedOut');
-    expect(workflowChildLabelKey('error')).toBe('chat.workflowRun.childFailed');
+    expect(workflowChildLabelKey('running')).toBe('chatView:chat.workflowRun.childRunning');
+    expect(workflowChildLabelKey('ok')).toBe('chatView:chat.workflowRun.childDone');
+    expect(workflowChildLabelKey('invalid_schema')).toBe('chatView:chat.workflowRun.childInvalid');
+    expect(workflowChildLabelKey('cancelled')).toBe('chatView:chat.workflowRun.childStopped');
+    expect(workflowChildLabelKey('timeout')).toBe('chatView:chat.workflowRun.childTimedOut');
+    expect(workflowChildLabelKey('error')).toBe('chatView:chat.workflowRun.childFailed');
   });
 
   it('falls back to the failure key for a status outside the union', () => {
     expect(workflowChildLabelKey('exploded' as WorkflowChildStatus)).toBe(
-      'chat.workflowRun.childFailed',
+      'chatView:chat.workflowRun.childFailed',
     );
   });
 });

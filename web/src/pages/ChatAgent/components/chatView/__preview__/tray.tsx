@@ -185,7 +185,7 @@ const LINK_CHIEF: LinkedItem = { kind: 'startedBy', threadId: 'l0', title: null,
 const LINK_MESSAGED: LinkedItem = { kind: 'messaged', row: LINK_ROW, title: LINK_ROW.title };
 const LINK_AUTOMATION: LinkedItem = { kind: 'reports', automationId: 'au1', name: 'Morning market brief' };
 
-const RB_KEY = 'chat.taskReportBackPending';
+const RB_KEY = 'chatView:chat.taskReportBackPending';
 
 const SCENARIOS: Scenario[] = [
   { id: 'plan-long-en', group: 'plan', label: 'Plan, very long English title', contents: { plan: PLAN_LONG_EN } },

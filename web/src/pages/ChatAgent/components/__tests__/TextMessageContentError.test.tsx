@@ -36,13 +36,13 @@ describe('TurnErrorCard routing', () => {
     renderWithProviders(<TurnErrorCard err={structured} />);
 
     // Headline comes from the status-aware key.
-    expect(screen.getByText('chat.errorUpstreamHeadlineStatus:401')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorUpstreamHeadlineStatus:401')).toBeInTheDocument();
     expect(screen.getByText('Error code: 401 - login fail')).toBeInTheDocument();
     // Each hint renders its i18n key (identity mock).
-    expect(screen.getByText('chat.errorHintApiKey')).toBeInTheDocument();
-    expect(screen.getByText('chat.errorHintModelAccess')).toBeInTheDocument();
-    expect(screen.getByText('chat.errorHintProviderStatus')).toBeInTheDocument();
-    expect(screen.getByText('chat.errorHintTryAnotherModel')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintApiKey')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintModelAccess')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintProviderStatus')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintTryAnotherModel')).toBeInTheDocument();
   });
 
   it('words a failure on credits generically, without the provider text', () => {
@@ -56,10 +56,10 @@ describe('TurnErrorCard routing', () => {
       model: 'deepseek-flash',
       hints: ['try_another_model', 'retry_later', 'new_thread'],
     }} />);
-    expect(screen.getByText('chat.errorPlatformHeadlineModel')).toBeInTheDocument();
-    expect(screen.getByText('chat.errorPlatformDetail')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorPlatformHeadlineModel')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorPlatformDetail')).toBeInTheDocument();
     expect(screen.queryByText(/Insufficient Balance/)).not.toBeInTheDocument();
-    expect(screen.getByText('chat.errorHintNewThread')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintNewThread')).toBeInTheDocument();
   });
 
   it('shows a failure on the user\'s own key in the provider\'s words, as theirs', () => {
@@ -71,23 +71,23 @@ describe('TurnErrorCard routing', () => {
       account: 'DeepSeek',
       hints: ['provider_balance', 'try_another_model'],
     }} />);
-    expect(screen.getByText('chat.errorUpstreamHeadlineStatus:402')).toBeInTheDocument();
-    expect(screen.getByText('chat.errorSourceOwnKeyNamed')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorUpstreamHeadlineStatus:402')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorSourceOwnKeyNamed')).toBeInTheDocument();
     expect(screen.getByText(/Insufficient Balance/)).toBeInTheDocument();
-    expect(screen.getByText('chat.errorHintProviderBalance')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorHintProviderBalance')).toBeInTheDocument();
   });
 
   it('parses an unclassified failure as before', () => {
     renderWithProviders(<TurnErrorCard err={{ message: "Error calling model 'gpt-5' (Bad Request): 400 Bad Request." }} />);
 
     // parseErrorMessage maps "Bad Request" → title; headline keys should NOT appear.
-    expect(screen.queryByText('chat.errorUpstreamHeadline')).not.toBeInTheDocument();
+    expect(screen.queryByText('chatView:chat.errorUpstreamHeadline')).not.toBeInTheDocument();
     expect(screen.getByText('Bad Request')).toBeInTheDocument();
   });
 
   it('titles an internal failure by its kind, never by keywords in its text', () => {
     renderWithProviders(<TurnErrorCard err={{ message: '', kind: 'internal' }} />);
-    expect(screen.getByText('chat.errorInternalHeadline')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorInternalHeadline')).toBeInTheDocument();
     expect(screen.queryByText('Rate limit exceeded')).not.toBeInTheDocument();
   });
 

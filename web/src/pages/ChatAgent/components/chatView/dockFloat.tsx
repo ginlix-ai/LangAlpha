@@ -92,8 +92,8 @@ export function DockFloat({ dock, float }: { dock: ComposerDock; float: DockFloa
             type="button"
             className="composer-float-fold tap-target"
             onClick={fold}
-            title={t('chat.dockMinimize')}
-            aria-label={t('chat.dockMinimize')}
+            title={t('chatView:chat.dockMinimize')}
+            aria-label={t('chatView:chat.dockMinimize')}
           >
             <ChevronDown className="h-3.5 w-3.5" />
           </button>

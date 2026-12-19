@@ -16,7 +16,7 @@ export function OpenThreadLink({ onOpen, className }: { onOpen: () => void; clas
   const { t } = useTranslation();
   return (
     <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className={cn(OPEN_LINK, className)}>
-      {t('chat.messageSlip.open')}
+      {t('chatView:chat.messageSlip.open')}
       <ArrowUpRight aria-hidden className="h-3 w-3" />
     </button>
   );

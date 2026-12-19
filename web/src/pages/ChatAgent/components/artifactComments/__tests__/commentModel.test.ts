@@ -135,7 +135,7 @@ describe('draftHeading', () => {
   it('names words by their place and quotes them, and an element by its own name alone', () => {
     expect(draftHeading(t, { kind: 'text', quote: 'Q3 revenue', label: 'Revenue' })).toEqual({
       label: 'pageViewer:comments.onLabel {"label":"Revenue"}',
-      quote: 'chat.artifactComments.message.quote {"quote":"Q3 revenue"}',
+      quote: 'chatView:chat.artifactComments.message.quote {"quote":"Q3 revenue"}',
     });
     expect(draftHeading(t, { kind: 'text' })).toEqual({ label: 'pageViewer:comments.onText', quote: null });
     expect(draftHeading(t, { kind: 'element', path: '#a', quote: 'Total' })).toEqual({ label: 'pageViewer:comments.onElement', quote: null });
@@ -151,7 +151,7 @@ describe('draftHeading', () => {
     const box = { page: 3, x: 0.1, y: 0.1, w: 0.5, h: 0.1 };
     expect(draftHeading(t, { kind: 'region', boxes: [{ ...box, quote: 'Revenue rose 12%.' }] })).toEqual({
       label: 'pageViewer:comments.onPage {"page":3}',
-      quote: 'chat.artifactComments.message.quote {"quote":"Revenue rose 12%."}',
+      quote: 'chatView:chat.artifactComments.message.quote {"quote":"Revenue rose 12%."}',
     });
     expect(draftHeading(t, { kind: 'region', boxes: [box] })).toEqual({ label: 'pageViewer:comments.onBoxOnPage {"page":3}', quote: null });
     expect(draftHeading(t, { kind: 'region', boxes: [{ ...box, quote: 'Revenue rose 12%.' }, box] })).toEqual({

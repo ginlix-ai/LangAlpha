@@ -169,7 +169,7 @@ export function ReportFailure({ error, threadId, unloaded = false }: {
         onClick={() => setOpen(true)}
         className="tap-target self-start text-xs underline underline-offset-2 opacity-90 hover:opacity-100"
       >
-        {t('report.bannerAction')}
+        {t('chatView:report.bannerAction')}
       </button>
       <ReportDialog
         open={open}
@@ -218,7 +218,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     if (stop) return <PlanStopRow stop={stop} className={className} settled={notice} />;
     // Worded by who pays the provider: see `upstreamFailureCopy`.
     const upstream = err.kind === 'upstream' ? upstreamFailureCopy(err, t, name) : null;
-    const headline = err.kind === 'internal' ? t('chat.errorInternalHeadline') : upstream?.headline;
+    const headline = err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline') : upstream?.headline;
     const message = upstream ? (upstream.detail ?? '') : err.message;
     const hasHints = err.kind === 'upstream' && err.hints && err.hints.length > 0;
     return (

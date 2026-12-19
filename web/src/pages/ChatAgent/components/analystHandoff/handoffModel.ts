@@ -64,27 +64,27 @@ interface PhaseLook {
  * surface: the spinner going away is the done state.
  */
 export const HANDOFF_PHASES: Readonly<Record<HandoffPhase, PhaseLook>> = {
-  starting: { labelKey: 'chat.analystCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chat.analystCard.summaryWorking' },
-  working: { labelKey: 'chat.analystCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chat.analystCard.summaryWorking' },
+  starting: { labelKey: 'chatView:chat.analystCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chatView:chat.analystCard.summaryWorking' },
+  working: { labelKey: 'chatView:chat.analystCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chatView:chat.analystCard.summaryWorking' },
   needs_input: {
-    labelKey: 'chat.analystCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chat.analystCard.summaryNeedsAnswer',
+    labelKey: 'chatView:chat.analystCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chatView:chat.analystCard.summaryNeedsAnswer',
   },
   // The same words whether or not its report is in: the report's own line
   // says it reported back, and the row's link goes down to it.
   finished: {
-    labelKey: 'chat.analystCard.finished', afterKey: 'chat.analystCard.finishedAfter', glyph: null, tally: 'chat.analystCard.summaryFinished',
-    reportKey: 'chat.provenance.reportedBack',
+    labelKey: 'chatView:chat.analystCard.finished', afterKey: 'chatView:chat.analystCard.finishedAfter', glyph: null, tally: 'chatView:chat.analystCard.summaryFinished',
+    reportKey: 'chatView:chat.provenance.reportedBack',
   },
   failed: {
-    labelKey: 'chat.analystCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chat.analystCard.summaryCouldntFinish', keep: true,
-    reportKey: 'chat.provenance.couldntFinish',
+    labelKey: 'chatView:chat.analystCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chatView:chat.analystCard.summaryCouldntFinish', keep: true,
+    reportKey: 'chatView:chat.provenance.couldntFinish',
   },
   stopped: {
-    labelKey: 'chat.analystCard.stopped', afterKey: 'chat.analystCard.stoppedAfter', glyph: 'stop', tally: 'chat.analystCard.summaryStopped', keep: true,
-    reportKey: 'chat.provenance.stopped',
+    labelKey: 'chatView:chat.analystCard.stopped', afterKey: 'chatView:chat.analystCard.stoppedAfter', glyph: 'stop', tally: 'chatView:chat.analystCard.summaryStopped', keep: true,
+    reportKey: 'chatView:chat.provenance.stopped',
   },
   not_started: {
-    labelKey: 'chat.analystCard.couldntStart', glyph: 'alert', danger: true, tally: 'chat.analystCard.summaryCouldntStart', keep: true,
+    labelKey: 'chatView:chat.analystCard.couldntStart', glyph: 'alert', danger: true, tally: 'chatView:chat.analystCard.summaryCouldntStart', keep: true,
   },
 };
 
