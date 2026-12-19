@@ -44,13 +44,17 @@ _MAX_RULE_HEADERS = 20
 _STATUS_PREFIX = re.compile(r"^(\d{3}): ")
 
 # E2B's proxy terminates TLS for every host with a rule, signing with a CA it
-# installs into the system store of every sandbox at boot. Python's certifi and
-# Node's bundled roots never read that store, so they are pointed at it. Set on
-# every sandbox, so one created before a catalog existed can take rules later.
+# adds to the system bundle at boot and on every resume. Python's certifi and
+# Node's bundled roots never read that bundle, so they are pointed at it, and
+# at the bundle rather than the CA's own file: E2B documents only the bundle,
+# and Node warns on every start when NODE_EXTRA_CA_CERTS names a missing file.
+# Set on every sandbox, so one created before a catalog existed can take rules
+# later.
+_SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 TLS_TRUST_ENV = {
-    "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
-    "REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt",
-    "NODE_EXTRA_CA_CERTS": "/usr/local/share/ca-certificates/e2b-ca.crt",
+    "SSL_CERT_FILE": _SYSTEM_CA_BUNDLE,
+    "REQUESTS_CA_BUNDLE": _SYSTEM_CA_BUNDLE,
+    "NODE_EXTRA_CA_CERTS": _SYSTEM_CA_BUNDLE,
 }
 
 

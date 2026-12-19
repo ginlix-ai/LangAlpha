@@ -662,7 +662,7 @@ class TestPlatformSecrets:
         assert kwargs["network"] is None
         assert kwargs["envs"]["SSL_CERT_FILE"] == "/etc/ssl/certs/ca-certificates.crt"
         assert kwargs["envs"]["REQUESTS_CA_BUNDLE"] == "/etc/ssl/certs/ca-certificates.crt"
-        assert kwargs["envs"]["NODE_EXTRA_CA_CERTS"].endswith("e2b-ca.crt")
+        assert kwargs["envs"]["NODE_EXTRA_CA_CERTS"] == "/etc/ssl/certs/ca-certificates.crt"
 
     @pytest.mark.asyncio
     async def test_a_remount_replaces_the_rules_and_never_touches_env(self):
