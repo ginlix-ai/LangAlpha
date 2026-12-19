@@ -241,6 +241,10 @@ def _lookup(call_id, command):
     [
         _lookup("l1", "la message targets"),
         _lookup("l1", "  la  message targets --json \n"),
+        # The program's other name, and the same read with its errors.
+        _lookup("l1", "langalpha message targets"),
+        _lookup("l1", "la message targets 2>&1"),
+        _lookup("l1", "langalpha message targets --json 2>&1"),
         # The tool the command replaced, which older runs still hold.
         _work("l1", name="list_message_targets"),
     ],
@@ -262,6 +266,8 @@ async def test_a_lookup_after_the_send_leaves_it_the_result(lookup):
     [
         "la message targets && python report.py",
         "la message targets > out.txt",
+        "la message targets 2>&1 | tee out.txt",
+        "ala message targets",
         "la message\ntargets",
         "la groups list",
     ],
