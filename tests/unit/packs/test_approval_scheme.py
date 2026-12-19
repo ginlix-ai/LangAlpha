@@ -19,7 +19,8 @@ from httpx import ASGITransport, AsyncClient
 from src.packs import Pack, PackError, ServerPart
 from src.server.models.mcp_server import catalog_row_to_response
 from src.server.services import connector_families, tool_binding
-from src.server.services.brokerage_capabilities import _CURATION, _ORDER_TOOLS
+from src.server.services.brokerage_capabilities import _ORDER_TOOLS
+from src.packs.finance.brokerage_curation import CURATION
 from src.server.services.connector_families import (
     Curation,
     GovernedAction,
@@ -121,10 +122,10 @@ def test_a_scheme_in_a_pack_that_does_not_run_is_not_counted(made_up):
 #: Every tool name finance curates, governs or has never seen, at every
 #: brokerage name and at a server that is none.
 _TOOLS = sorted(
-    {t for groups in _CURATION.values() for tools in groups.values() for t in tools}
+    {t for groups in CURATION.values() for tools in groups.values() for t in tools}
     | {"a_tool_added_later"}
 )
-_MEMBERS = [*sorted(_CURATION), "custom_server", None]
+_MEMBERS = [*sorted(CURATION), "custom_server", None]
 
 
 @pytest.mark.usefixtures("without_finance")
