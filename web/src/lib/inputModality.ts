@@ -178,6 +178,21 @@ export function focusWithoutRing(field: HTMLElement | null | undefined, options?
 }
 
 /**
+ * Focus for a field a view puts the person in as it opens. Taken from another
+ * text field they were writing in, as the Enter on a command that opens the
+ * view hands it over, the focus carries that action on and draws no ring; so
+ * does focus that had fallen to nowhere, as when opening the view moved that
+ * field away, since nobody walked to it. Taken from a control, a tab or a menu
+ * item, opening the view was navigation, and the device that did it decides.
+ */
+export function focusOnOpen(field: HTMLElement | null | undefined, options?: FocusOptions) {
+  if (!field) return;
+  const from = document.activeElement;
+  if (from !== field && (acceptsTextEntry(from) || focusIsLost())) focusWithoutRing(field, options);
+  else field.focus(options);
+}
+
+/**
  * Whether focus has fallen to nowhere, as it does when the element holding it
  * is removed. What restores focus asks this first, so it never takes focus
  * from wherever the user has since put it.
