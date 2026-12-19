@@ -255,6 +255,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["groups","list"],"operands":[],"flags":{}},
   {"words":["groups","read"],"operands":["chat?"],"flags":{"from":{"type":"string"},"grep":{"type":"string"},"context":{"type":"int","short":"C"},"since":{"type":"string"},"until":{"type":"string"},"after":{"type":"string"},"before":{"type":"string"},"around":{"type":"string"},"files":{"type":"bool"},"limit":{"type":"int"}}},
   {"words":["groups","get"],"operands":["message"],"flags":{"to":{"type":"string"}}},
+  {"words":["message","targets"],"operands":[],"flags":{}},
   {"words":["layouts","snapshot"],"operands":["file"],"flags":{"symbol":{"type":"string"},"view":{"type":"string"},"select":{"type":"string"},"width":{"type":"string"},"height":{"type":"string"},"theme":{"type":"string"}}},
   {"words":["layouts","inspect"],"operands":[],"flags":{"current":{"type":"bool"}}},
   {"words":["layouts","list"],"operands":[],"flags":{}},

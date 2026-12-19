@@ -171,6 +171,7 @@ langalpha vault delete <name>
 langalpha groups list
 langalpha groups read [chat] [--from WHO] [--grep TEXT] [-C N] [--since WHEN] [--until WHEN] [--after N] [--before N] [--around N] [--files] [--limit N]
 langalpha groups get <message> [--to DIR]
+langalpha message targets
 langalpha models list
 ```
 
