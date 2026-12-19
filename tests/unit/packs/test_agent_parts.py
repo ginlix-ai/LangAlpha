@@ -568,10 +568,18 @@ def test_a_server_class_with_no_switch_is_refused_at_install(installing):
         installing((part,))
 
 
-def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
+def _build(
+    *,
+    role: str = "analyst",
+    ceiling: Any = None,
+    mcp_registry: Any = None,
+    computers: Any = None,
+    **config: Any,
+) -> SimpleNamespace:
     """A main agent's build in order: its tools, each subagent's, the tools
     the asset gate lets past, and its middleware. Messaging is on, so the
-    main-only place has a neighbour after it."""
+    main-only place has a neighbour after it. ``ceiling`` is the build's
+    ``tool_ceiling``, ``computers`` its other computers' reach."""
     from langchain_core.tools import tool
 
     from harness.agent.agent import AgentBuilder
@@ -640,11 +648,13 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
             llm=client,
             thread_id="parts-thread",
             sandbox=sandbox,
-            mcp_registry=MagicMock(),
+            mcp_registry=mcp_registry if mcp_registry is not None else MagicMock(),
             user_id="parts-user",
             tool_summary="",
             claude_code_launcher=MagicMock(),
             role=role,
+            tool_ceiling=ceiling,
+            computers=computers,
         )
     return SimpleNamespace(
         tools=[t.name for t in built[0]["tools"]],
@@ -652,6 +662,7 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
         exempt=exempt,
         middleware=[type(m).__name__ for m in built[0]["middleware"]],
         prompt=str(built[0]["system_prompt"]),
+        built=built[0],
     )
 
 

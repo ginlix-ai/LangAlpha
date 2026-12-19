@@ -8,7 +8,9 @@ changed by a deploy, never by a per-turn input that may flip back, the context
 is at least ``floor_tokens``, and the provider's prompt cache has expired, so
 the turn's first call would write the whole context again in any case. A
 thread pinned below the build's ``rebuild_before`` is forced whatever its
-size or cache, and a build older than the pin, a rollback, forces nothing.
+size or cache, and so is one whose configuration changed (a bot's profile or
+tool switches, ``reconfigured``), which the user made and was told rebuilds
+the prompt once; a build older than the pin, a rollback, forces nothing else.
 
 In the middle of a turn, the main agent's summary on a due thread keeps no
 turn either: it ends right after the step under way, whose calls and results
@@ -58,6 +60,7 @@ from harness.agent.middleware.runtime_context.frozen_prompt import (
     STATE_SYSTEM_PIN,
     due,
     rebuild_pending,
+    reconfigured,
     sources_changed,
 )
 from harness.agent.middleware.runtime_context.state import as_dict, state_get
@@ -147,7 +150,9 @@ class RebuildPlan:
 
 class StalePinRebuilds:
     """A subagent's rebuilds: at a turn start, once its pin is stale. Its run
-    is bounded, and its pin is never forced."""
+    is bounded, and its pin is forced only where the turn's configuration
+    changed since it was kept: a resumed run would otherwise send the old
+    prompt for the whole run."""
 
     #: Whether ``plan`` reads ``first_call``, which a run's start then records
     #: (see ``CompactionMiddleware.abefore_agent``).
@@ -168,6 +173,8 @@ class StalePinRebuilds:
     ) -> RebuildPlan:
         """What a call of a turn does for a due prompt. ``first_call`` says the
         call is its run's first (see ``turn_start_cut``)."""
+        if reconfigured(request.state) and due(request, view) and (cut := turn_start_cut(view)):
+            return RebuildPlan(due=True, cut=cut, reason="reconfigured", forced=True)
         if not self.due(request, view):
             return RebuildPlan()
         return RebuildPlan(due=True, cut=turn_start_cut(view), reason="turn_start")
@@ -344,16 +351,21 @@ def forced_under_threshold(
     state: Any, tokens: int, floor_tokens: int, *, claude: bool, cold: bool
 ) -> tuple[bool, str]:
     """Whether a due turn start under the threshold is forced, and why:
-    ``urgent`` or ``deploy_cold``, or why it waits. ``claude``: Claude gave
-    the last answer; ``cold``: the prompt cache has expired.
+    ``reconfigured``, ``urgent`` or ``deploy_cold``, or why it waits.
+    ``claude``: Claude gave the last answer; ``cold``: the prompt cache has
+    expired.
 
     A thread whose last answer came from a fallback of another provider
     waits unless urgent: a fallback that does not bind its reasoning to the
     prefix leaves the pin where it was, so a summary that it answers after
     would leave the thread due, and force again next turn. An urgent one
     cannot loop: the summary leaves no bound thinking in view, and a thread
-    without any is not due.
+    without any is not due. Nor can a reconfigured one: the call after the
+    summary records the new configuration on the pin, whichever model
+    answers it (``answering_from_rebuild``).
     """
+    if claude and reconfigured(state):
+        return True, "reconfigured"
     pinned = as_dict(state_get(state, STATE_SYSTEM_PIN)).get("prompt_version") or 0
     if release.prompt_version() < pinned:
         return False, "rollback"
@@ -440,7 +452,8 @@ def next_summary(state: Any, *, settled_at: datetime | None) -> NextSummary | No
     own rules. A pin marked stale or built from other sources may be due,
     which the state alone cannot tell, so its cold summary reads as the
     rebuild a due thread would be forced into, if any (``rebuild``), whatever
-    the user's ``cold_tokens``: a send cannot skip that one. Only a call to a
+    the user's ``cold_tokens``: a send cannot skip that one. Read inside the
+    thread's own scope, as its turn is (``reconfigured``). Only a call to a
     Claude model waits for a summary to take a deploy, or summarizes a cold
     thread early; another model that binds its reasoning takes a deploy at
     its next call (see ``frozen_prompt``). The context is the last call's
@@ -462,10 +475,10 @@ def next_summary(state: Any, *, settled_at: datetime | None) -> NextSummary | No
     claude = bool(reading.get("claude"))
     ttl = reading.get("written_ttl") or reading.get("route_ttl") or route_ttl_seconds(None)
     at = cache_expires_at(ttl, state_get(state, "_last_model_response_at"), settled_at)
-    if rebuild_pending(state) or sources_changed(state):
+    if rebuild_pending(state) or sources_changed(state) or reconfigured(state):
         forced, why = forced_under_threshold(state, tokens, reading.get("floor_tokens") or 0, claude=claude, cold=True)
         if forced:
-            return {"reason": "rebuild"} if why == "urgent" else {"reason": "rebuild", "at": at}
+            return {"reason": "rebuild"} if why in ("urgent", "reconfigured") else {"reason": "rebuild", "at": at}
     if not claude or tokens < cold_threshold(threshold, reading.get("cold_tokens") or 0):
         return None
     return {"reason": "cold", "at": at}

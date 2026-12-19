@@ -139,7 +139,7 @@ async def test_a_handle_another_of_the_persons_bots_holds_is_a_409(
 
 @pytest.mark.asyncio
 async def test_settings_take_only_known_keys_and_values(client, bots_on):
-    for settings in ({"tone": "warm"}, {"work_style": "sometimes"}):
+    for settings in ({"mood": "warm"}, {"work_style": "sometimes"}, {"tone": "sarcastic"}):
         resp = await client.patch(f"/api/v1/bots/{BOT_ID}", json={"settings": settings})
         assert resp.status_code == 422, settings
 
@@ -162,6 +162,10 @@ async def test_a_settings_change_merges_only_the_keys_sent(client, bots_on):
         "work_style": "auto",
         "reply_style": "messages",
         "keeps_description": False,
+        "avatar": None,
+        "profile": None,
+        "tone": None,
+        "tools": None,
     }
 
 

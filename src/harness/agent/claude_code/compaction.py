@@ -351,8 +351,9 @@ class CompactionRules:
 
     def _move(self, records: SessionRecords, tokens: int, *, expired: bool) -> tuple[bool, str]:
         """Whether a session on another pin moves at a turn start that sends
-        ``tokens``, by the turn-start rebuild's reasons, and ``threshold`` for
-        one the CLI would compact anyway. One the CLI compacted on its old
+        ``tokens``, by the turn-start rebuild's reasons (a changed
+        configuration, ``reconfigured``, whatever its size or cache), and
+        ``threshold`` for one the CLI would compact anyway. One the CLI compacted on its old
         pin moves at its launch instead (``next_launch``)."""
         kept = records.get("pinned") or {}
         if not self.enabled:
@@ -361,6 +362,10 @@ class CompactionRules:
             return True, "threshold"
         if records.get("repin_due"):
             return False, "next_launch"
+        # A pin that recorded no configuration predates the record, when
+        # every turn ran unscoped (``release.configuration_of``).
+        if release.configuration_of(kept.get("configuration")) != release.configuration():
+            return True, "reconfigured"
         pinned = kept.get("prompt_version") or 0
         if release.prompt_version() < pinned:
             return False, "rollback"

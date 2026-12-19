@@ -27,7 +27,7 @@ def _thread(*, build=None, ask=None):
         built.attach_only = attaching_only()
         built.kwargs = kwargs
         state = MagicMock(values={"messages": []})
-        return ThreadAgent(thread_id, MagicMock(), state, [], "ws-1", None, ProjectContext("ws-1", "Macro"))
+        return ThreadAgent(thread_id, MagicMock(), state, [], "ws-1", None, ProjectContext("ws-1", "Macro"), None)
 
     built.attach_only = None
     resolved = AsyncMock(
@@ -82,7 +82,7 @@ def _claude_code_thread(parts):
         graph = MagicMock(turn=MagicMock(return_value=turn))
         built.turn = turn
         return ThreadAgent(
-            thread_id, graph, MagicMock(values={"messages": []}), [], "ws-1", None, None, claude_code=True
+            thread_id, graph, MagicMock(values={"messages": []}), [], "ws-1", None, None, None, claude_code=True
         )
 
     return built

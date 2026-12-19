@@ -24,6 +24,7 @@ from src.server.handlers.idle_compaction import (
     fire,
 )
 from harness.config.agent import CompactionConfig, IdleCompactConfig
+from src.server.services.agent_profiles import EVERY_PART
 from src.server.utils.checkpoint_helpers import INTERRUPT_CHANNEL
 
 ROW = {
@@ -36,7 +37,7 @@ ROW = {
 }
 
 #: What ``_precheck`` passes on for a thread whose computer runs.
-ON_RUNNING = SimpleNamespace(computer={"status": "running"}, runs_in="ws-1")
+ON_RUNNING = SimpleNamespace(computer={"status": "running"}, runs_in="ws-1", scope=EVERY_PART)
 
 
 #: The next turn's config on an API model.
@@ -337,7 +338,9 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
 # -- the workspace's computer a summary uses -------------------------------------
 
 
-ON_STOPPED = SimpleNamespace(computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
+ON_STOPPED = SimpleNamespace(
+    computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1", scope=EVERY_PART
+)
 ON_SWEPT = SimpleNamespace(computer={"status": "running", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
 
 
@@ -543,6 +546,37 @@ async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_se
     with pytest.raises(_Skip) as skip:
         await handler._session_due(row, _cc_config(model))
     assert skip.value.reason == reason
+
+
+@pytest.mark.asyncio
+async def test_a_claude_code_firing_reads_the_sessions_pin_in_the_threads_scope(session_at):
+    """As its arm and its turn start do: an unchanged bot's session is not
+    due a move, one whose switches changed since is."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.services.agent_profiles import TurnScope
+
+    bot = TurnScope(None, ToolCeiling.of(["web"], None))
+    with bot.bound():
+        recorded = release.configuration()
+    stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 990, "cache_creation_input_tokens": 0, "output_tokens": 0,
+             "cache_creation": {"ephemeral_1h_input_tokens": 10}}
+    pin = {"system_prompt": "p", "tools": [], "source_digest": release.source_digest(),
+           "prompt_version": release.prompt_version(), "configuration": recorded}
+    row = await session_at({
+        "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
+        "claude_session": [{"session_id": "s-1", "pinned": pin,
+                            "entries": [{"type": "assistant", "timestamp": stamp, "message": {"usage": usage}}]}],
+        "_claude_code_rules": {"model": "claude-sonnet-5-5", "effort": None, "at": 1.0},
+    })
+
+    with pytest.raises(_Skip) as skip:
+        await handler._session_due(row, _cc_config(), scope=bot)
+    assert skip.value.reason != "reconfigured"
+    await handler._session_due(row, _cc_config())
 
 
 @pytest.mark.asyncio

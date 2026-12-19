@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from harness.agent.roles import AgentRole
 
-from .builtins import builtin_subagents
+from .builtins import absent_subagents, builtin_subagents
 from .compiler import SubagentCompiler
 from .definition import SubagentDefinition
 from .registry import SubagentRegistry
@@ -28,8 +28,16 @@ def create_subagents(
     compiler: SubagentCompiler,
     role: AgentRole,
 ) -> list[dict[str, Any]]:
-    """Compile the roster's enabled subagents for ``role`` into SubAgent TypedDicts."""
-    return [compiler.compile(defn) for defn in roster.for_role(role)]
+    """Compile the roster's enabled subagents for ``role`` into SubAgent
+    TypedDicts. A part's built-in that the turn's parts scope leaves out
+    (``absent_subagents``) is left out of it: the roster was resolved for
+    every installed part."""
+    absent = absent_subagents()
+    return [
+        compiler.compile(defn)
+        for defn in roster.for_role(role)
+        if defn.source == "custom" or defn.name not in absent
+    ]
 
 
 __all__ = [

@@ -21,6 +21,9 @@ describe('botCreateBody', () => {
     replyStyle: 'messages',
     model: null,
     effort: null,
+    profile: null,
+    tone: null,
+    tools: null,
   };
 
   it('sends only what the default path always sent', () => {
@@ -55,6 +58,17 @@ describe('botCreateBody', () => {
       model: 'deepseek-flash',
       effort: 'high',
     });
+  });
+
+  it('sends the look it showed, and a profile, tone and tools only when picked', () => {
+    const avatar = {
+      kind: 'character' as const, shape: 'bean' as const, hue: 'teal' as const, eyes: 'dots' as const,
+      accessory: 'glasses' as const, face: true, kit: 'standard' as const,
+    };
+    expect(botCreateBody({ ...draft, avatar }).settings).toEqual({ avatar });
+    expect(botCreateBody({
+      ...draft, profile: 'general', tone: 'warm', tools: { words_off: ['code'] },
+    }).settings).toEqual({ profile: 'general', tone: 'warm', tools: { words_off: ['code'] } });
   });
 
   it('keeps the hand-off workspace of a bot that works in its chat', () => {

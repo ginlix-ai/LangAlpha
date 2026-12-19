@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type { ReactNode } from 'react';
 import type { Bot, SeatedBot, ThreadPost } from '@/types/bots';
@@ -86,6 +86,19 @@ describe('two people’s bots of one name in one chat', () => {
     expect(screen.getAllByTestId('bot-post-name').map((e) => e.dataset.mine ?? null)).toEqual([null, 'true']);
   });
 
+  it("draws another person's bot with the look its owner set, as its owner sees it", async () => {
+    const look = { kind: 'photo', url: 'https://example.com/bo-ada.png' };
+    const post = answer(BO, 'b-ada');
+    const drawn = { ...post, author: { ...post.author, bot_avatar: look } };
+    const looks = () => screen.getAllByTestId('bot-avatar').map((e) => e.dataset.look);
+    const { unmount } = render(<ThreadPostRow post={drawn} />, { wrapper: chat('u-alan', { seated: [{ ...seated('b-ada', 'Ada', 'ada', BO, 'u-alan'), avatar: look }] }) });
+    await waitFor(() => expect(looks()).toEqual(['photo']));
+    unmount();
+    // Taken out of the chat since: the post's own look still draws it.
+    render(<ThreadPostRow post={drawn} />, { wrapper: chat('u-alan', { seated: [] }) });
+    await waitFor(() => expect(looks()).toEqual(['photo']));
+  });
+
   it('adds the handle to the byline only where one owner has two bots of that name here', () => {
     const twins = [seated('a-ada', 'Ada', 'ada', ALAN, 'u-bo'), seated('a-ada2', 'Ada', 'ada2', ALAN, 'u-bo'), seated('b-ada', 'Ada', 'ada', BO, 'u-bo')];
     render(<><ThreadPostRow post={answer(ALAN, 'a-ada2', 'Ada', 'ada2')} /><ThreadPostRow post={answer(BO, 'b-ada')} /></>, { wrapper: chat('u-bo', { seated: twins }) });
@@ -144,6 +157,12 @@ describe('the bot card', () => {
     expect(gone.queryByTestId('bot-card-open-chat')).toBeNull();
   });
 
+  it("draws another person's bot with the look the chat's list gives it", async () => {
+    const look = { kind: 'photo', url: 'https://example.com/bo-ada.png' };
+    const c = card(ref('b-ada', BO), 'u-alan', { seated: [{ ...seated('b-ada', 'Ada', 'ada', BO, 'u-alan'), avatar: look }] });
+    await waitFor(() => expect(c.getByTestId('bot-avatar').dataset.look).toBe('photo'));
+  });
+
   it('gives a renamed bot its name now', () => {
     const c = card(ref('b-ada', BO, 'Ada'), 'u-alan', { seated: [seated('b-ada', 'Augusta', 'ada', BO, 'u-alan')] });
     expect(c.getByTestId('bot-card-name').textContent).toBe('Augusta');
@@ -190,5 +209,24 @@ describe('the @ menu with two Adas', () => {
     expect(rows[0].textContent).toContain('Your bot');
     expect(rows[1].querySelector('[data-testid=bot-owner-badge]')).toBeTruthy();
     expect(rows[1].textContent).not.toContain('Your bot');
+  });
+});
+
+describe('a renamed bot with no saved look', () => {
+  const body = (el: ParentNode) => el.querySelector('[data-part="body"]')?.getAttribute('d');
+
+  it('draws its comment face from its current name, as its card does', async () => {
+    const { BotCommentFace } = await import('../BotRow');
+    const { BotAvatar } = await import('../../bots/BotAvatarView');
+    // Posted as "Ada", renamed since to "Wren"; no look saved.
+    const ref: BotRef = { botId: 'a-ada', name: 'Ada', handle: 'ada', owner: { userId: ALAN.user_id, name: ALAN.name } };
+    const { container } = render(<BotCommentFace bot={ref} size={24} />, {
+      wrapper: chat('u-alan', { seated: [], mine: [{ ...own('a-ada', 'Wren', 'wren') }] }),
+    });
+    await screen.findByTestId('bot-character');
+    const now = render(<BotAvatar name="Wren" size={24} />).container;
+    const then = render(<BotAvatar name="Ada" size={24} />).container;
+    expect(body(now)).not.toBe(body(then));
+    expect(body(container)).toBe(body(now));
   });
 });

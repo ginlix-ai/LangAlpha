@@ -177,20 +177,21 @@ class TestRetryBehavior:
     @pytest.mark.asyncio
     async def test_a_fallback_attempt_is_marked_for_the_middleware_inside(self, events):
         """What the primary's reasoning is bound to stays put while a fallback answers."""
-        from harness.agent.middleware.model_resilience import answering_as_fallback
+        from harness.agent.middleware.model_resilience import answering_as_fallback, answering_for
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
         seen = []
 
         async def handler(req):
-            seen.append((req.model is client, answering_as_fallback()))
+            seen.append((req.model is client, answering_as_fallback(), answering_for()))
             if req.model is client:
                 raise _status_error("Error code: 404 - model not found", status=404)
             return ModelResponse(result=[AIMessage("ok")])
 
         await mw.awrap_model_call(_FakeRequest(client), handler)
-        assert seen == [(True, False), (False, True)]
+        # A fallback names the primary it answers for, whose pin it may write.
+        assert seen == [(True, False, None), (False, True, client)]
         assert answering_as_fallback() is False
 
     @pytest.mark.asyncio

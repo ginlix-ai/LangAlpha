@@ -239,8 +239,9 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     gates: list = []
     real_gate = credit_gate_port.build_run_credit_gate
     stack.enter_context(patch(f"{AGENT_RUN}.build_run_credit_gate", side_effect=lambda *a, **k: gates.append(real_gate(*a, **k)) or gates[-1]))
-    inputs = MagicMock(project=None)
+    inputs = MagicMock(project=None, parts_scope=None)
     inputs.direct_mcp.drive = lambda g: g
+    inputs.scoped = lambda g: g
 
     def _kwargs(turn=None):
         # The packs make their turn inputs from the ids the turn hands its build.
@@ -380,7 +381,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
     config = _make_agent_config()
     state = MagicMock(values={"messages": [MagicMock(id="m1")], "_summarization_event": None})
     graph = MagicMock(aget_state=AsyncMock(return_value=state))
-    inputs = MagicMock(project=None)
+    inputs = MagicMock(project=None, parts_scope=None)
     inputs.build_kwargs.return_value = {}
 
     async def _ask(*_a, **_k):

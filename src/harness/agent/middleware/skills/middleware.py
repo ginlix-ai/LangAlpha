@@ -53,6 +53,7 @@ from harness.agent.middleware.skills.discovery import (
     SkillMetadata,
     adiscover_skills,
 )
+from harness.agent.parts import process_parts
 from harness.agent.middleware.skills.registry import (
     SkillDefinition,
     absent_skills,
@@ -276,9 +277,11 @@ class SkillsMiddleware(AgentMiddleware):
             # Disabled names ride along because a disabled user-tier skill is in
             # neither set, while its directory may still be on a stale sandbox,
             # as a skill of a pack this deployment does not run may be.
+            # Every part's, the process's: a turn's scope leaves a part's
+            # skills out of its registry, not off the computer.
             registry_owned = (
                 set(self.skill_registry)
-                | set(builtin_skills())
+                | set(builtin_skills(process_parts()[0]))
                 | absent_skills()
                 | self._disabled_skills
             )

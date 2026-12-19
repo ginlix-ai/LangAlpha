@@ -4,7 +4,7 @@
  */
 import { api } from '@/api/client';
 import type {
-  Bot, BotCreate, BotPatch, BotsResponse, BotSuggestMore, BotSuggestResponse, SeatedBotsResponse,
+  Bot, BotCreate, BotOptions, BotPatch, BotsResponse, BotSuggestMore, BotSuggestResponse, SeatedBotsResponse,
 } from '@/types/bots';
 import type { ThreadsResponse } from '@/types/api';
 
@@ -40,6 +40,22 @@ export async function createBot(body: BotCreate): Promise<Bot> {
 
 export async function updateBot(botId: string, patch: BotPatch): Promise<Bot> {
   const { data } = await api.patch<Bot>(one(botId), patch);
+  return data;
+}
+
+/** What a bot can be set to here: its profiles, their tools, and whether
+ *  and what photo can be stored. */
+export async function getBotOptions(signal?: AbortSignal): Promise<BotOptions> {
+  const { data } = await api.get<BotOptions>(`${BASE}/options`, { signal });
+  return data;
+}
+
+/** Sets the bot's photo (a type and size `getBotOptions` lists, checked by
+ *  the server by its bytes). Back to a character is a settings save. */
+export async function uploadBotPhoto(botId: string, file: File): Promise<Bot> {
+  const body = new FormData();
+  body.append('file', file);
+  const { data } = await api.post<Bot>(`${one(botId)}/avatar`, body);
   return data;
 }
 

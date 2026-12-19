@@ -211,3 +211,40 @@ async def test_a_claude_code_threads_session_is_replayed_from_its_checkpoints(mo
     assert "claude_session" not in thread_status.extract_state_values(await saver.aget_tuple(config))
     assert [e["uuid"] for e in (await checkpoint_helpers.read_claude_session("t-cc", None))["entries"]] == ["a", "b"]
 
+
+
+def _bot_scope():
+    """A bot's scope (switches off), and the configuration its turns record."""
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.services.agent_profiles import TurnScope
+
+    bot = TurnScope(None, ToolCeiling.of(["web"], None))
+    with bot.bound():
+        return bot, release.configuration()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claude_code", [False, True], ids=["api", "claude-code"])
+async def test_a_bots_thread_is_read_in_its_own_scope_as_its_next_turn_start_reads_it(monkeypatch, claude_code):
+    """Unchanged, it reads as any thread does, never as due a rebuild; with
+    its switches changed since, as the rebuild its turn start is forced into."""
+    from unittest.mock import AsyncMock
+
+    from src.server.services.agent_profiles import EVERY_PART
+
+    bot, recorded = _bot_scope()
+    scope = AsyncMock(return_value=bot)
+    monkeypatch.setattr("src.server.services.agent_profiles.read_thread_scope", scope)
+    if claude_code:
+        session = _claude_session(COLD)
+        session["pinned"]["configuration"] = recorded
+        monkeypatch.setattr(thread_status, "read_claude_session", AsyncMock(return_value=session))
+        values = _claude_code_values()
+    else:
+        values = _values(COLD)
+        values[STATE_SYSTEM_PIN] = {**values[STATE_SYSTEM_PIN], "configuration": recorded}
+
+    assert await thread_status.read_next_summary("t-1", latest={}, values=values) == {
+        "reason": "cold", "at": 1_300_000, "now": 1_250_000}
+    scope.return_value = EVERY_PART
+    assert await thread_status.read_next_summary("t-1", latest={}, values=values) == {"reason": "rebuild"}

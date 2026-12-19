@@ -694,3 +694,31 @@ async def test_the_paragraph_is_stated_once_and_never_taken_back():
         assert "do not apply" not in text
     # A wake runs under what was stated last and states nothing.
     assert "Surface web" not in wake
+
+
+@pytest.mark.parametrize("tone", ["brief", "warm", "formal"])
+def test_a_tone_reads_in_the_block_and_as_a_field(tone):
+    from src.server.services.bots.profile import TONES
+
+    turn = BotTurn.of_row({**ROW, "settings": {"tone": tone}})
+    added = turn.profile("chief_of_staff")
+    assert TONES[tone] in _block({**PROFILE, **added})
+    assert _fields(added)["Your tone"] == TONES[tone]
+    assert len(TONES[tone].split()) <= 25
+
+
+def test_a_bot_with_no_tone_has_no_tone_line():
+    turn = BotTurn.of_row({**ROW, "settings": {}})
+    added = turn.profile("chief_of_staff")
+    assert "tone" not in added[BOT_KEY]
+    assert "Your tone" not in _fields(added)
+
+
+def test_a_turn_reads_its_profile_tone_and_tools():
+    turn = BotTurn.of_row(
+        {**ROW, "settings": {"profile": "general", "tone": "brief", "tools": {"switches_off": ["connectors"]}}}
+    )
+    assert (turn.profile_name, turn.tone) == ("general", "brief")
+    assert turn.tools.switches_off == ["connectors"] and turn.tools.words_off is None
+    bare = BotTurn.of_row({**ROW, "settings": {}})
+    assert (bare.profile_name, bare.tone, bare.tools) == (None, None, None)

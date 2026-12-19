@@ -39,6 +39,7 @@
     "submit": "Create bot",
     "creating": "Creating…",
     "failed": "Couldn't create the bot. Try again.",
+    "optionsFailed": "Couldn't load what this bot can be set to. Try again.",
     "learnChoice": "Not sure yet. Let it work this out as you talk.",
     "learnNote": "After your first few messages it writes down what it's for and keeps that up to date. You can read or change it in its settings.",
     "learnsSummary": "No description yet. It writes one after your first few messages.",
@@ -54,7 +55,32 @@
     "whereAll": "All workspaces",
     "shortNote": "Where it works can't be changed later. Work it hands off runs on your default model.",
     "shortNoteInWorkspace": "Where it works can't be changed later.",
-    "whereAllHint": "Works across all your workspaces and hands work to the one that fits."
+    "whereAllHint": "Works across all your workspaces and hands work to the one that fits.",
+    "presetsLabel": "Start from",
+    "presets": {
+      "general": {
+        "label": "General assistant",
+        "starter": "Keep my week in order: triage my inbox, draft replies and plan trips. Keep answers short, and ask before sending anything."
+      },
+      "writer": {
+        "label": "Writing partner",
+        "starter": "Help me write and edit: first drafts, rewrites and honest feedback, in my own voice."
+      },
+      "researcher": {
+        "label": "Researcher",
+        "starter": "Research questions in depth: find good sources, read them, and write up what they say with links."
+      }
+    },
+    "lookLabel": "Look",
+    "changeLook": "Change look",
+    "lookFor": "{{name}}'s look",
+    "doneLook": "Done",
+    "startsProfile": "Built from the {{profile}} profile",
+    "startsTone": "Replies in a {{tone}} tone",
+    "startsTools": "Uses only {{tools}}",
+    "startsNoTools": "Uses no tools beyond its files",
+    "profileLabel": "Profile",
+    "toneLabel": "Tone"
   },
   "fields": {
     "name": "Name",
@@ -135,7 +161,32 @@
       "noneToAdd": "No shared workspaces yet",
       "noneAllow": "No shared workspace lets members bring bots yet",
       "failed": "Couldn't change where this bot is. Try again."
-    }
+    },
+    "look": "Look",
+    "photoFailed": "Couldn't change the photo. Try again.",
+    "photoType": "Use a JPEG, PNG, GIF or WebP image.",
+    "photoTooLarge": "The photo can be at most {{size}} MB.",
+    "brief": "Brief",
+    "briefDesc": "What it is built from and how it sounds.",
+    "profile": {
+      "label": "Profile",
+      "desc": "The prompt, tools and skills it is built from.",
+      "rebuildNote": "A change rebuilds its conversation's prompt once, on its next turn."
+    },
+    "tone": {
+      "label": "Tone",
+      "desc": "How its replies read.",
+      "default": "Default",
+      "defaultDesc": "No set tone. It follows its description.",
+      "brief": "Brief",
+      "briefDesc": "Short replies that lead with the answer.",
+      "warm": "Warm",
+      "warmDesc": "Friendly and personal, like a colleague who knows you.",
+      "formal": "Formal",
+      "formalDesc": "Measured and complete, with no casual phrasing."
+    },
+    "tools": "Tools",
+    "toolsDesc": "What it can use. Off means it can't, and neither can the subagents it starts. Work it hands to a workspace runs with that workspace's tools."
   },
   "deliverables": {
     "files": {
@@ -402,5 +453,126 @@
       "open": "Open {{file}} at: {{words}}",
       "onFile": "on {{file}}"
     }
+  },
+  "profiles": {
+    "general": {
+      "label": "General",
+      "desc": "Works on anything: the web, code and files, with no specialist tools or wording."
+    },
+    "all": {
+      "label": "Everything",
+      "desc": "Every area this deployment runs: all of its tools, skills and wording."
+    }
+  },
+  "tools": {
+    "words": {
+      "web": {
+        "label": "Web search and fetch",
+        "desc": "Searches the web and reads pages."
+      },
+      "code": {
+        "label": "Code and files",
+        "desc": "Runs Python on its computer."
+      },
+      "shell": {
+        "label": "Shell",
+        "desc": "Runs commands on its computer."
+      }
+    },
+    "switches": {
+      "connectors": {
+        "label": "Connectors",
+        "desc": "Your connected apps and data servers."
+      }
+    }
+  },
+  "studio": {
+    "state": "State",
+    "states": {
+      "idle": "Idle",
+      "thinking": "Thinking",
+      "working": "Working",
+      "waiting": "Waiting",
+      "done": "Done",
+      "listening": "Listening",
+      "speaking": "Speaking",
+      "sleeping": "Sleeping",
+      "blocked": "Blocked"
+    },
+    "stateHints": {
+      "idle": "Breathes, blinks and glances around now and then, on a rhythm that never visibly repeats.",
+      "thinking": "Eyes up and a slow sway: it is reading or deciding before it acts.",
+      "working": "Bobs with narrowed eyes while an orb circles it: tools are running.",
+      "waiting": "Tilts and looks up at you, with a hop now and then: it needs your answer.",
+      "done": "A happy hop, then it settles, as the reply lands.",
+      "listening": "Looks down toward the message box while you type.",
+      "speaking": "A small bounce in time with its voice.",
+      "sleeping": "Eyes shut, slow breath, a drifting z: its computer is stopped. Your next message wakes it.",
+      "blocked": "Flat eyes and a slump: something failed and it can't carry on alone."
+    },
+    "shuffle": "Shuffle",
+    "describe": "Describe it",
+    "describePlaceholder": "a calm blue bean with glasses",
+    "apply": "Apply",
+    "describeNoMatch": "No parts matched. Try a color, a shape or an accessory, like blue, bean or glasses.",
+    "describeSame": "The look already matches.",
+    "body": "Body",
+    "color": "Color",
+    "eyes": "Eyes",
+    "accessory": "Accessory",
+    "face": "Face",
+    "faceOn": "Face",
+    "faceOff": "No face",
+    "kit": "Kit",
+    "kits": {
+      "standard": "Standard",
+      "panda": "Panda"
+    },
+    "shapes": {
+      "pebble": "Pebble",
+      "bean": "Bean",
+      "drop": "Drop",
+      "capsule": "Capsule",
+      "block": "Block",
+      "cloud": "Cloud",
+      "gem": "Gem",
+      "tri": "Triangle"
+    },
+    "hues": {
+      "teal": "Teal",
+      "blue": "Blue",
+      "violet": "Violet",
+      "rose": "Rose",
+      "clay": "Clay",
+      "ochre": "Ochre",
+      "moss": "Moss",
+      "graphite": "Graphite",
+      "snow": "Snow",
+      "ink": "Ink"
+    },
+    "eyeKinds": {
+      "dots": "Dots",
+      "strokes": "Strokes",
+      "ovals": "Ovals",
+      "calm": "Calm"
+    },
+    "accessories": {
+      "none": "None",
+      "glasses": "Glasses",
+      "headphones": "Headphones",
+      "antenna": "Antenna",
+      "sprout": "Sprout",
+      "beanie": "Beanie",
+      "cap": "Cap",
+      "bowtie": "Bow tie",
+      "spark": "Spark",
+      "bamboo": "Bamboo"
+    },
+    "photo": "Photo",
+    "uploadPhoto": "Upload a photo",
+    "changePhoto": "Change photo",
+    "useCharacter": "Use a character instead",
+    "photoHint": "The photo shows wherever the bot appears. Use a character to build one from parts again.",
+    "uploading": "Uploading…"
   }
 }

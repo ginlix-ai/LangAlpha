@@ -127,7 +127,7 @@ def _stub_thread_agent():
         _stub.captured_user_id = user_id
         _stub.captured_role = route.role if route else "analyst"
         _stub.captured_owner_id = route.owner_id if route else None
-        return ThreadAgent(thread_id, graph, state, messages, "ws-1", backend, PROJECT, recorded_as=user_id)
+        return ThreadAgent(thread_id, graph, state, messages, "ws-1", backend, PROJECT, None, recorded_as=user_id)
 
     _stub.captured_config = None
     _stub.captured_checkpointer = None
@@ -1257,7 +1257,7 @@ class TestSessionAcquireIdentity:
         assert built["role"] == "chief_of_staff"
         # A session with no sandbox has no folder to bind.
         assert built["project"] is None and agent.project is None
-        bind.assert_awaited_once_with(session, user_id="user-1", workspace_id="ws-1", view=view)
+        bind.assert_awaited_once_with(session, user_id="user-1", workspace_id="ws-1", view=view, servers=None)
 
 
 class TestTheBackendsFolder:

@@ -266,7 +266,8 @@ def create_execute_bash_tool(
         file_tools_only: Directories under the sandbox root only the file
             tools reach; a command naming one is refused before it runs
         allowed_servers: The only MCP servers a script it runs may call, for
-            a subagent the user limited; None leaves the workspace's whole set
+            a subagent the user limited or a turn's reach (``turn_reach``); None
+            leaves the workspace's whole set
         hand_off: The main agent's thread, which a command still running at
             the wait is handed to. None for a subagent, whose call waits until
             the command ends.

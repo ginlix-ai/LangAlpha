@@ -1,0 +1,24 @@
+{
+  "profiles": {
+    "finance": {
+      "label": "Finance",
+      "desc": "Everything the markets tools bring: market data, filings, charts and investment research wording.",
+      "preset": "Markets analyst",
+      "starter": "Every morning, tell me what moved in the stocks I follow, and why."
+    }
+  },
+  "tools": {
+    "words": {
+      "market_data": {
+        "label": "Market data and filings",
+        "desc": "Prices, fundamentals, filings and macro data."
+      }
+    },
+    "switches": {
+      "brokerages": {
+        "label": "Brokerage accounts",
+        "desc": "Your connected brokerage accounts."
+      }
+    }
+  }
+}

@@ -339,7 +339,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     # ignored so a config file can't mark one as an (untrusted) workspace
     # server. ``headers`` passes through as a model field (built-ins may
     # declare http/sse headers too).
-    mcp_servers, unserved = read_bundled_servers()
+    mcp_servers, unserved, _ = read_bundled_servers()
     bundled = len(mcp_servers)
     overridden = 0
     index = {s.name: i for i, s in enumerate(mcp_servers)}

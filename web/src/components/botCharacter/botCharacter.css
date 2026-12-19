@@ -1,0 +1,146 @@
+/* A bot's character (BotCharacter.tsx): each state's pose, and its loops.
+
+   A loop here says the bot is live (DESIGN.md § Motion), so a character
+   moves only where it is: in its own chat, and elsewhere while the pointer or
+   focus is on its row (BotAvatar's `hover`). Every period below is the
+   character's own rhythm, which no motion token names, so each carries an
+   exemption; the periods are mutually prime-ish (breath 3.6s, blink 5.2s,
+   glance 9s), so together they never visibly repeat. Reduced motion stops
+   them all in styles/animations.css, and each state still reads from its
+   pose and eyes, which are set here outside any animation. */
+
+.bot-ch {
+  overflow: visible;
+  flex: none;
+}
+.bot-ch .bc-bd { transform-origin: 50px 90px; transform-box: view-box; }
+.bot-ch .bc-e,
+.bot-ch .bc-ex,
+.bot-ch .bc-tw,
+.bot-ch .bc-bulb { transform-box: fill-box; transform-origin: center; }
+.bot-ch .bc-orb { transform-origin: 50px 55px; transform-box: view-box; }
+.bot-ch .bc-gnd { transform-origin: 52px 89.5px; transform-box: view-box; }
+.bot-ch .bc-sway { transform-origin: 50% 100%; transform-box: fill-box; }
+.bot-ch .bc-zz { font-family: var(--font-ui); font-weight: 600; }
+.bot-ch .bc-zz text { opacity: 0.7; transform-box: fill-box; }
+.bot-ch .bc-zz text + text { transform: translate(6px, -12px); }
+
+/* --- Poses: what each state looks like standing still --- */
+.bc-st-thinking .bc-ey { transform: translate(2px, -4px); }
+.bc-st-working .bc-ex { transform: scaleY(0.5); }
+.bc-st-waiting .bc-ex { transform: scale(1.18); }
+.bc-st-waiting .bc-ey { transform: translateY(-2.5px); }
+.bc-st-waiting .bc-bd { transform: rotate(6deg); }
+.bc-st-blocked .bc-bd { transform: scale(1.03, 0.94); }
+.bc-st-listening .bc-ey { transform: translate(2.5px, 3.5px); }
+.bc-st-listening .bc-ex { transform: scale(1.08); }
+.bc-st-listening .bc-bd { transform: rotate(-3deg); }
+.bc-st-sleeping .bc-bd { transform: scale(1.02, 0.97); }
+
+/* --- Loops --- */
+.bc-st-idle .bc-bd { animation: bc-breathe 3.6s ease-in-out infinite; } /* motion-exempt: breath */
+.bc-st-idle .bc-ey { animation: bc-glance 9s ease-in-out infinite; } /* motion-exempt: glance */
+.bc-st-idle .bc-e,
+.bc-st-thinking .bc-e,
+.bc-st-waiting .bc-e { animation: bc-blink 5.2s infinite; } /* motion-exempt: blink */
+.bc-st-idle .bc-tw,
+.bc-st-working .bc-tw,
+.bc-st-thinking .bc-tw { animation: bc-twinkle 2.8s ease-in-out infinite; } /* motion-exempt: twinkle */
+.bc-st-idle .bc-sway { animation: bc-sway 4.2s ease-in-out infinite; } /* motion-exempt: leaf sway */
+.bc-st-thinking .bc-bd { animation: bc-ponder 3.2s ease-in-out infinite; } /* motion-exempt: ponder */
+.bc-st-thinking .bc-ey { animation: bc-lookup 3.2s ease-in-out infinite; } /* motion-exempt: ponder */
+.bc-st-thinking .bc-bulb { animation: bc-pulse 2.4s ease-in-out infinite; } /* motion-exempt: bulb */
+.bc-st-working .bc-bd { animation: bc-bob 0.72s ease-in-out infinite; } /* motion-exempt: work bob */
+.bc-st-working .bc-orb { animation: bc-spin 1.5s linear infinite; } /* motion-exempt: orb orbit */
+.bc-st-working .bc-bulb { animation: bc-pulse 0.9s ease-in-out infinite; } /* motion-exempt: bulb */
+.bc-st-waiting .bc-bd { animation: bc-hey 2.6s ease-in-out infinite; } /* motion-exempt: hop for attention */
+.bc-st-done .bc-bd { animation: bc-hop 3.2s ease-out infinite; } /* motion-exempt: happy hop */
+.bc-st-blocked .bc-bd { animation: bc-slump 4.5s ease-in-out infinite; } /* motion-exempt: slump */
+.bc-st-listening .bc-e { animation: bc-blink 6s infinite; } /* motion-exempt: blink */
+.bc-st-speaking .bc-bd { animation: bc-talk 0.42s ease-in-out infinite; } /* motion-exempt: speech beat */
+.bc-st-speaking .bc-e { animation: bc-blink 4.4s infinite; } /* motion-exempt: blink */
+.bc-st-sleeping .bc-bd { animation: bc-snooze 4.8s ease-in-out infinite; } /* motion-exempt: sleep breath */
+.bc-st-sleeping .bc-zz text { animation: bc-zz 3.6s ease-out infinite; } /* motion-exempt: drifting z */
+
+/* The contact shadow answers the body's motion. */
+.bc-st-idle .bc-gnd { animation: bc-gbreathe 3.6s ease-in-out infinite; } /* motion-exempt: breath */
+.bc-st-thinking .bc-gnd { animation: bc-gponder 3.2s ease-in-out infinite; } /* motion-exempt: ponder */
+.bc-st-working .bc-gnd { animation: bc-gbob 0.72s ease-in-out infinite; } /* motion-exempt: work bob */
+.bc-st-waiting .bc-gnd { animation: bc-ghey 2.6s ease-in-out infinite; } /* motion-exempt: hop for attention */
+.bc-st-done .bc-gnd { animation: bc-ghop 3.2s ease-out infinite; } /* motion-exempt: happy hop */
+.bc-st-speaking .bc-gnd { animation: bc-gbreathe 0.42s ease-in-out infinite; } /* motion-exempt: speech beat */
+
+/* The one hop as the pointer reaches it. BotAvatar holds the hello until
+   the body's animation ends, so --bc-hello is its only length. */
+.bot-ch { --bc-hello: 0.9s; }
+.bc-st-hello .bc-bd { animation: bc-hop var(--bc-hello) ease-out 1; } /* motion-exempt: hello hop */
+.bc-st-hello .bc-gnd { animation: bc-ghop var(--bc-hello) ease-out 1; } /* motion-exempt: hello hop */
+
+/* Compact: the body holds still; only the eyes blink. */
+.bc-cp .bc-bd,
+.bc-cp .bc-ey,
+.bc-cp .bc-sway,
+.bc-cp .bc-tw,
+.bc-cp .bc-bulb { animation: none !important; }
+
+/* Where the body may not hop (compact, and reduced motion, which
+   styles/animations.css stops), the hello is its eyes alone, held as long
+   as a hop by an animation that moves nothing, so it still ends. */
+.bot-ch.bc-cp.bc-st-hello .bc-bd { animation: bc-hold var(--bc-hello) 1 !important; }
+@media (prefers-reduced-motion: reduce) {
+  .bot-ch.bc-st-hello .bc-bd { animation: bc-hold var(--bc-hello) 1 !important; }
+}
+
+/* Each bot's loops start at its own point, so two side by side do not
+   breathe or blink in step. After the shorthands above, which reset the
+   delay; the hello hop starts at once. */
+.bot-ch.bot-ch * { animation-delay: var(--bot-phase, 0s); }
+.bot-ch.bot-ch .bc-tw2 { animation-delay: calc(var(--bot-phase, 0s) - 1.4s); } /* motion-exempt: spark offset */
+.bot-ch.bot-ch .bc-zz text + text { animation-delay: calc(var(--bot-phase, 0s) - 1.8s); } /* motion-exempt: z offset */
+.bot-ch.bc-st-hello * { animation-delay: 0s; }
+
+@keyframes bc-breathe { 50% { transform: scale(1.03, 0.98); } }
+@keyframes bc-hold { to { opacity: 1; } }
+@keyframes bc-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.08); } }
+@keyframes bc-glance {
+  0%, 38% { transform: none; }
+  46%, 60% { transform: translate(-2.6px, -1px); }
+  68%, 84% { transform: translate(2.2px, 0.5px); }
+  92%, 100% { transform: none; }
+}
+@keyframes bc-twinkle { 50% { transform: scale(0.6) rotate(20deg); } }
+@keyframes bc-ponder { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes bc-lookup { 0%, 100% { transform: translate(-2.4px, -4px); } 50% { transform: translate(2.6px, -4.6px); } }
+@keyframes bc-bob {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-4px) scale(0.98, 1.03); }
+  70% { transform: translateY(0) scale(1.03, 0.97); }
+}
+@keyframes bc-spin { to { transform: rotate(360deg); } }
+@keyframes bc-hey {
+  0%, 58%, 100% { transform: rotate(6deg); }
+  68% { transform: rotate(6deg) translateY(-6px); }
+  78% { transform: rotate(6deg) translateY(0) scale(1.03, 0.97); }
+  86% { transform: rotate(6deg); }
+}
+@keyframes bc-hop {
+  0% { transform: none; }
+  10% { transform: translateY(-8px) scale(0.96, 1.05); }
+  22% { transform: translateY(0) scale(1.06, 0.94); }
+  30%, 100% { transform: none; }
+}
+@keyframes bc-slump { 0%, 100% { transform: scale(1.03, 0.94) rotate(-2deg); } 50% { transform: scale(1.03, 0.94) rotate(2deg); } }
+@keyframes bc-talk { 50% { transform: scale(1.035, 0.965); } }
+@keyframes bc-snooze { 50% { transform: scale(1.05, 0.95); } }
+@keyframes bc-zz {
+  0% { opacity: 0; transform: translate(0, 0); }
+  20% { opacity: 0.7; }
+  100% { opacity: 0; transform: translate(10px, -20px); }
+}
+@keyframes bc-sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes bc-pulse { 50% { transform: scale(1.3); } }
+@keyframes bc-gbreathe { 50% { transform: scaleX(1.03); } }
+@keyframes bc-gbob { 35% { transform: scale(0.9); opacity: 0.75; } }
+@keyframes bc-ghey { 68% { transform: scale(0.82); opacity: 0.7; } 78% { transform: scaleX(1.04); } }
+@keyframes bc-ghop { 10% { transform: scale(0.74); opacity: 0.6; } 22% { transform: scaleX(1.06); } 30%, 100% { transform: none; } }
+@keyframes bc-gponder { 0%, 100% { transform: translateX(-1.5px); } 50% { transform: translateX(1.5px); } }

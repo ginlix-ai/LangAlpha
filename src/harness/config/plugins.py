@@ -24,9 +24,10 @@ from __future__ import annotations
 import functools
 import json
 import logging
-from collections.abc import Mapping, Set
+from collections.abc import Collection, Mapping, Set
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
@@ -83,6 +84,9 @@ class ServerMeta(BaseModel):
     audience: MCPAudience | None = None
     identity_headers: dict[str, str] = Field(default_factory=dict)
     save_results: bool = False
+    # Bundles only: the tool word whose switch takes the server off a turn
+    # with the word's tools (``server_tool_words``).
+    tool_word: str | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -231,12 +235,17 @@ class Bundle:
 def _off(on_disk: list[Bundle]) -> list[Bundle]:
     """The bundles of ``on_disk`` the packs this process does not run would
     ship: those an absent agent part names, and those in the own folder of a
-    pack no installed part is named after."""
-    # Lazy: the agent package imports this module while it loads.
-    from harness.agent.parts import absent, installed
+    pack no installed part is named after.
 
-    named = {name for part in absent() if part.bundles is not None for name in part.bundles()}
-    running = {part.name for part in installed()}
+    The process's packs, never a turn's scope of them: a computer is given
+    these bundles' servers and skills, and every turn on it shares them
+    (``harness.agent.parts.process_parts``)."""
+    # Lazy: the agent package imports this module while it loads.
+    from harness.agent.parts import process_parts
+
+    installed, absent = process_parts()
+    named = {name for part in absent if part.bundles is not None for name in part.bundles()}
+    running = {part.name for part in installed}
     return [
         bundle
         for bundle in on_disk
@@ -300,7 +309,9 @@ def _expand(value: Any) -> Any:
     return value
 
 
-def _server_metas(block: dict[str, Any], bundle: str) -> dict[str, ServerMeta | None]:
+def _server_metas(
+    block: dict[str, Any], bundle: str, log: logging.Logger = logger
+) -> dict[str, ServerMeta | None]:
     """Each declared server's meta, None for one whose block does not validate.
 
     None rather than a blank meta: the block can carry the server's ``auth``
@@ -320,7 +331,7 @@ def _server_metas(block: dict[str, Any], bundle: str) -> dict[str, ServerMeta | 
                 raise ValueError("audience is null; list users or roles, or leave the key out")
             metas[key] = ServerMeta(**payload)
         except (TypeError, ValueError) as e:
-            logger.warning(
+            log.warning(
                 "bundled plugin %s: server %r has an unusable meta block, so it "
                 "is not loaded: %s",
                 bundle, key, e,
@@ -383,13 +394,23 @@ def _staged_entrypoint(server: MCPServerConfig) -> str | None:
     return Path(args[2]).name
 
 
+class ServerOwner(NamedTuple):
+    """The bundle whose declaration of a server was read in, by its package
+    name, and the tool word that declaration names."""
+
+    package: str | None
+    tool_word: str | None
+
+
 class BundledServers(NamedTuple):
-    """The servers the loaded bundles declare, and the names of those left
-    out because no credential this process can attach stands behind their
-    ``auth`` word."""
+    """The servers the loaded bundles declare, the names of those left out
+    because no credential this process can attach stands behind their
+    ``auth`` word, and the bundle each server read in is from: a name two
+    bundles declare is the declaration read in, not the last one written."""
 
     servers: list[MCPServerConfig]
     unserved: frozenset[str]
+    owners: Mapping[str, ServerOwner] = MappingProxyType({})
 
 
 @functools.cache
@@ -401,7 +422,9 @@ def _say_no_host() -> None:
     )
 
 
-def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
+def _unserved(
+    bundle: str, key: str, server: MCPServerConfig, log: logging.Logger = logger
+) -> bool:
     """Whether a word ``server`` names (its ``auth``, its ``host_arguments``,
     its audience's ``role_source``, its ``identity_headers``' values) leaves
     it out here, said at the level its cause deserves: a pack that does not
@@ -428,24 +451,89 @@ def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
         return False
     words = host().mcp_words
     if words is None:
-        _say_no_host()
+        if log is logger:
+            _say_no_host()
         return True
     for field, word in named:
         refusal = words.refusal(field, word)
         if refusal is None:
             continue
         if words.declared_by_absent(field, word):
-            logger.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
+            log.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
         else:
-            logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+            log.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
         return True
     # The audience's one check, its word, was asked above; what is left is
     # what a word asks of the server beside it.
     refusal = host_arguments_refusal(server.host_arguments) or identity_headers_refusal(server)
     if refusal is not None:
-        logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+        log.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
         return True
     return False
+
+
+def _tool_words() -> tuple[frozenset[str], frozenset[str] | None]:
+    """The tool words the agent and the process's installed parts define,
+    and those only its absent parts define: None where the process has no
+    part installed or absent, as an agent built alone, which cannot tell a
+    pack's word from a mistake."""
+    # Lazy: the agent package imports this module while it loads.
+    from harness.agent.parts import process_parts
+    from harness.agent.subagents.tool_sets import tool_words_of
+
+    installed, absent = process_parts()
+    on = tool_words_of(installed)
+    if not installed and not absent:
+        return on, None
+    return on, frozenset(
+        word for part in absent if part.tool_words is not None for word in part.tool_words()
+    ) - on
+
+
+def _word_unknown(bundle: str, key: str, word: str, log: logging.Logger = logger) -> bool:
+    """Whether the tool word a server names leaves it out: one neither the
+    agent nor a pack on disk defines is a fault, said as one. A word only a
+    pack that does not run defines is ignored, and the server loads."""
+    on, absent = _tool_words()
+    if absent is None or word in on or word in absent:
+        return False
+    log.error(
+        "bundled plugin %s: server %r names the tool word %r, which neither the "
+        "agent nor any pack defines, so it is not loaded",
+        bundle, key, word,
+    )
+    return True
+
+
+def server_tool_words() -> Mapping[str, str]:
+    """Each bundled server that names a tool word (``tool_word`` in its
+    block) the agent or a running part defines, with that word: a turn whose
+    ceiling switches the word off reaches none of them, through code, a
+    subagent or a direct tool (``harness.agent.subagents.ceiling.turn_reach``).
+    A word only a pack that does not run defines is ignored. The word is the
+    one the declaration read in names (``BundledServers.owners``)."""
+    from harness.agent.parts import process_parts
+
+    on, _ = _tool_words()
+    return MappingProxyType({
+        name: owner.tool_word
+        for name, owner in _accepted(*process_parts()).items()
+        if owner.tool_word is not None and owner.tool_word in on
+    })
+
+
+#: What a second read of the bundles logs to: the read at config load has
+#: said everything there is to say about them.
+_QUIET = logging.getLogger(f"{__name__}.again")
+_QUIET.addHandler(logging.NullHandler())
+_QUIET.propagate = False
+
+
+@functools.lru_cache(maxsize=8)
+def _accepted(installed: tuple[Any, ...], absent: tuple[Any, ...]) -> Mapping[str, ServerOwner]:
+    # Keyed on the parts, which decide what ``bundles`` reads and which words
+    # there are: every build asks, so the bundles are read once per set.
+    return _read_bundled_servers(_QUIET).owners
 
 
 def bundled_mcp_servers() -> list[MCPServerConfig]:
@@ -455,23 +543,30 @@ def bundled_mcp_servers() -> list[MCPServerConfig]:
 
 def read_bundled_servers() -> BundledServers:
     """The servers the bundles declare, in bundle then declaration order,
-    and the ones left out for their ``auth`` word.
+    the ones left out for their ``auth`` word, and the bundle each is from.
 
     A bundle whose manifests are unreadable is skipped with a log line
     rather than taking the process down at startup; only two bundles of one
     name stop it (``BundleError``).
     """
+    return _read_bundled_servers(logger)
+
+
+def _read_bundled_servers(log: logging.Logger) -> BundledServers:
     servers: list[MCPServerConfig] = []
     unserved: set[str] = set()
     staged: dict[str, str] = {}
     claimed_names: dict[str, str] = {}
+    owners: dict[str, ServerOwner] = {}
     for bundle in bundles():
-        metas = _server_metas(bundle.namespace, bundle.name)
+        metas = _server_metas(bundle.namespace, bundle.name, log)
         for key, entry in bundle.servers.items():
             if not isinstance(key, str) or not isinstance(entry, dict):
                 continue
             meta = metas.get(key, ServerMeta())
             if meta is None:
+                continue
+            if meta.tool_word is not None and _word_unknown(bundle.name, key, meta.tool_word, log):
                 continue
             try:
                 server = _server(key, entry, meta)
@@ -485,20 +580,20 @@ def read_bundled_servers() -> BundledServers:
                     or meta.audience is not None
                     or bool(meta.identity_headers)
                 )
-                (logger.error if asked_for_relay else logger.warning)(
+                (log.error if asked_for_relay else log.warning)(
                     "bundled plugin %s: server %r is unusable: %s",
                     bundle.name, key, e,
                 )
                 continue
             if server is None:
-                logger.warning(
+                log.warning(
                     "bundled plugin %s: server %r declares unknown transport %r",
                     bundle.name, key, entry.get("type"),
                 )
                 continue
             # Its credential is the server's whole reach: read without one
             # the relay can attach, it would be offered and every call fail.
-            if _unserved(bundle.name, key, server):
+            if _unserved(bundle.name, key, server, log):
                 unserved.add(server.name)
                 continue
             # Two bundles whose entry points share a file name stage to the
@@ -515,7 +610,7 @@ def read_bundled_servers() -> BundledServers:
             # the bundle that actually ships it removes nothing, and disabling
             # the other removes a server it does not own.
             if (owner := claimed_names.get(server.name)) is not None:
-                logger.error(
+                log.error(
                     "bundled plugin %s: server %r is already declared by %s; "
                     "dropping it",
                     bundle.name, key, owner,
@@ -523,7 +618,7 @@ def read_bundled_servers() -> BundledServers:
                 continue
             if (filename := _staged_entrypoint(server)) is not None:
                 if (owner := staged.get(filename)) is not None:
-                    logger.error(
+                    log.error(
                         "bundled plugin %s: server %r stages its entry point "
                         "as %s, which %s already claimed; dropping it",
                         bundle.name, key, filename, owner,
@@ -531,8 +626,9 @@ def read_bundled_servers() -> BundledServers:
                     continue
                 staged[filename] = f"{bundle.name}/{key}"
             claimed_names[server.name] = f"{bundle.name}/{key}"
+            owners[server.name] = ServerOwner(bundle.package, meta.tool_word)
             servers.append(server)
-    return BundledServers(servers, frozenset(unserved))
+    return BundledServers(servers, frozenset(unserved), MappingProxyType(owners))
 
 
 def absent_server_names() -> frozenset[str]:
@@ -547,6 +643,32 @@ def absent_server_names() -> frozenset[str]:
         for bundle in _off(bundles_on_disk())
         for key in bundle.servers
         if isinstance(key, str)
+    )
+
+
+def bundle_servers(names: Collection[str]) -> frozenset[str]:
+    """The servers the bundles named ``names`` (their packages) ship: those
+    whose declaration read in is theirs (``BundledServers.owners``), so a
+    name another bundle owns is not taken with them.
+
+    For a turn that reaches less than its computer carries, because its
+    scope leaves a part out (``harness.agent.parts.left_out``)."""
+    from harness.agent.parts import process_parts
+
+    return frozenset(
+        name for name, owner in _accepted(*process_parts()).items() if owner.package in names
+    )
+
+
+def bundle_skills(names: Collection[str]) -> frozenset[str]:
+    """The skills, by folder name, the bundles named ``names`` carry, for a
+    turn that reads less than its computer carries (``bundle_servers``)."""
+    return frozenset(
+        skill.name
+        for bundle in bundles_on_disk()
+        if bundle.package in names and (folder := bundle.path / "skills").is_dir()
+        for skill in folder.iterdir()
+        if skill.is_dir()
     )
 
 
@@ -608,11 +730,11 @@ def skill_needs() -> dict[str, SkillNeeds]:
     cannot limit another bundle's skill; a declaration for any other name is
     logged and ignored. Read once per set of parts, which decides the
     bundles: ``plugins/`` is not written while the server runs, and every
-    turn asks.
+    turn asks. The process's parts, as ``bundles`` reads them.
     """
-    from harness.agent.parts import absent, installed
+    from harness.agent.parts import process_parts
 
-    return dict(_skill_needs(installed(), absent()))
+    return dict(_skill_needs(*process_parts()))
 
 
 def skills_needing_own_data() -> frozenset[str]:

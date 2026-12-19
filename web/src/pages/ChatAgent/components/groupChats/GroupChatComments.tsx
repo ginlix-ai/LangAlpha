@@ -15,15 +15,19 @@ import { chatTime } from '@/lib/format';
 import type { ThreadPostAuthor, ThreadPostComments } from '@/types/bots';
 import { OwnedBotAvatar } from '../bots/OwnedBotAvatar';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
+import { ChatBotsContext, currentRef } from '../threadPosts/chatBots';
 
 /** A writer's face on a message's comment line. */
 function Face({ author }: { author: ThreadPostAuthor }) {
   const view = useContext(SharedThreadContext);
+  const dir = useContext(ChatBotsContext);
   const size = 20;
+  const mine = author.kind === 'bot' && view?.me.userId === author.user_id;
   if (author.kind === 'bot') {
-    const mine = view?.me.userId === author.user_id;
     const owner = { name: author.owner_name ?? view?.names[author.user_id] ?? null, avatarUrl: view?.avatars[author.user_id] ?? null };
-    return <OwnedBotAvatar name={author.bot_name || author.bot_handle || ''} owner={owner} mine={mine} size={size} />;
+    const named = author.bot_name || author.bot_handle || '';
+    const now = currentRef(dir, { botId: author.bot_id ?? null, name: named, handle: author.bot_handle ?? '', owner: { userId: author.user_id, name: null }, avatar: author.bot_avatar });
+    return <OwnedBotAvatar name={now.name || named} owner={owner} mine={mine} size={size} look={now.avatar} />;
   }
   return <PersonAvatar name={author.name ?? view?.names[author.user_id] ?? null} avatarUrl={view?.avatars[author.user_id] ?? null} size={size} />;
 }

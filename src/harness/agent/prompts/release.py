@@ -19,7 +19,8 @@ from typing import Any
 
 import yaml
 
-from harness.agent.parts import AgentPart, installed
+from harness.agent import parts as agent_parts
+from harness.agent.parts import AgentPart
 from harness.config.plugins import bundle_folders
 from src.config import product
 from src.config.features import feature_catalog, system_flag
@@ -90,7 +91,45 @@ def _site_dirs() -> list[Path]:
 
 
 def source_digest() -> str:
-    return _source_digest(installed())
+    """The deploy's digest: over every part the process installed, whatever
+    turn's scope asks, so a bot's profile never reads as a deploy and a
+    reader between turns, outside any scope, computes the turn's value."""
+    return _source_digest(agent_parts.process_parts()[0])
+
+
+def configuration() -> str:
+    """The turn's configuration, which a pin records beside the digest: the
+    names of the parts its scope keeps (None for every installed part) and
+    its tool ceiling's off lists. The same for every turn outside a bot's
+    scope; a change is a deliberate one (a bot's profile or switches, a
+    fork out of a bot's conversation), which rebuilds the prompt once at the
+    next turn start (``frozen_prompt.reconfigured``)."""
+    names = (
+        tuple(part.name for part in agent_parts.installed()) if agent_parts.left_out() else None
+    )
+    ceiling = agent_parts.ceiling()
+    words, switches = (
+        (sorted(ceiling.words_off), sorted(ceiling.switches_off)) if ceiling is not None else ([], [])
+    )
+    return _configuration(names, words, switches)
+
+
+def _configuration(names: tuple[str, ...] | None, words: list[str], switches: list[str]) -> str:
+    return hashlib.sha256(repr((names, words, switches)).encode()).hexdigest()[:16]
+
+
+#: The configuration of every turn outside a bot's scope: every installed
+#: part, no ceiling.
+UNSCOPED = _configuration(None, [], [])
+
+
+def configuration_of(stored: Any) -> str:
+    """The configuration a pin or epoch was built under, from what it
+    recorded: one that recorded none predates the record, when every turn
+    ran with every installed part and no ceiling (``UNSCOPED``). So a thread
+    that runs so still reads as unchanged, and a bot's thread whose profile
+    was set since reads as changed."""
+    return stored if isinstance(stored, str) else UNSCOPED
 
 
 @functools.cache
@@ -113,9 +152,12 @@ def _source_digest(parts: tuple[AgentPart, ...]) -> str:
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
-    for key in sorted(feature_catalog()):
-        digest.update(repr((key, *system_flag(key))).encode())
-    digest.update(repr(("product.identity", product.get_product().identity)).encode())
+    # The catalog follows the scope it is read in; cached, the digest would
+    # follow whichever turn computed it first.
+    with agent_parts.scope(None):
+        for key in sorted(feature_catalog()):
+            digest.update(repr((key, *system_flag(key))).encode())
+        digest.update(repr(("product.identity", product.get_product().identity)).encode())
     return digest.hexdigest()
 
 

@@ -11,9 +11,11 @@ import '@testing-library/jest-dom';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { queryKeys } from '@/lib/queryKeys';
+import { publishLocalRunning, resetThreadLifecycle } from '@/lib/threadLifecycle/store';
 import { resetNavPrefs, setNavPrefs } from '../../../utils/navPrefs';
 import { resetNavPanelExpansion, toggleBotFold } from '../../navExpansionStore';
 import { loadNavTreeKit } from '../../navTreeKit';
+import { BOT_WAKE_ATTR } from '../botAvatarLoad';
 import { BotsSection } from '../BotsSection';
 import { useBotsLead } from '../useBotsLead';
 import { botsClient, makeBot } from './fixtures';
@@ -58,7 +60,9 @@ function renderSection(client: QueryClient, currentThreadId: string | null = nul
 describe('BotsSection', () => {
   // The section folds with the tree's interactive kit once it has loaded; had
   // first, no swap remounts the rows partway through a test.
-  beforeAll(() => loadNavTreeKit());
+  // The run's model label is a lazy chunk: loaded once here, so a busy run
+  // does not spend findBy's wait on the import.
+  beforeAll(() => Promise.all([loadNavTreeKit(), import('../../messageList/RunModelLabel')]));
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -190,19 +194,45 @@ describe('BotsSection', () => {
     expect(screen.getByTestId('bot-row')).toHaveAttribute('aria-current', 'page');
   });
 
-  it("starts its threads' titles under the bot's name, their glyphs in the column before", async () => {
+  it("hangs its threads from the avatar as a tree, their titles under the bot's name", async () => {
     renderSection(botsClient({ bots: [makeBot()] }));
     const nested = await screen.findByTestId('bot-threads');
-    // The bot row: 10px in, a 20px avatar, 8px to its name.
+    // The bot row: 10px in, a 24px avatar, 8px to its name (42px in, 48 from the section's edge).
     const botRow = screen.getByTestId('bot-row');
     expect(botRow.parentElement).toHaveStyle({ paddingLeft: '10px' });
+    // The whole row wakes its avatar, not only the button holding it.
+    expect(botRow.parentElement).toHaveAttribute(BOT_WAKE_ATTR, '');
     expect(botRow).toHaveStyle({ gap: '8px' });
+    // From a row's edge, which the stylesheet sets 6px in: the line runs
+    // under the avatar's centre (22, so 28 from the section's edge), and the
+    // rows start at 34 (40), titles 8px in; a branch ends 3px short of them.
+    expect(nested).toHaveClass('bot-tree');
+    expect(nested.style.getPropertyValue('--bot-tree-spine')).toBe('22px');
+    expect(nested.style.getPropertyValue('--bot-tree-row-start')).toBe('34px');
     const rows = [...nested.querySelectorAll<HTMLElement>('.nav-panel-row:not(button)')];
     expect(rows).toHaveLength(3);
-    for (const row of rows) expect(row).toHaveStyle({ paddingLeft: '38px' });
-    // "Show N more": its 16px icon in the glyph column (18px in), 4px to its words at 38.
+    for (const row of rows) {
+      expect(row).toHaveStyle({ paddingLeft: '8px' });
+      expect(row.parentElement).toHaveClass('bot-tree-item');
+    }
+    // "Show N more" is the last branch, its words where the titles start.
     const more = within(nested).getByRole('button', { name: 'Show 5 more' });
-    expect(more).toHaveStyle({ paddingLeft: '18px', gap: '4px' });
+    expect(more).toHaveStyle({ paddingLeft: '8px' });
+    expect(more.parentElement).toBe(nested.lastElementChild);
+  });
+
+  it("shows a thread's run state at its row's end, the gutter being the tree's", async () => {
+    publishLocalRunning('w-1');
+    try {
+      renderSection(botsClient({ bots: [makeBot()] }));
+      const nested = await screen.findByTestId('bot-threads');
+      const row = nested.querySelector<HTMLElement>('.nav-panel-row')!;
+      const mark = within(row).getByLabelText('Running').closest('span.h-4')!;
+      expect(mark).not.toHaveClass('absolute');
+      expect(row.lastElementChild).toBe(mark);
+    } finally {
+      resetThreadLifecycle();
+    }
   });
 
   describe("folding a bot's threads", () => {
@@ -234,6 +264,31 @@ describe('BotsSection', () => {
       expect(screen.getByRole('button', { name: 'Options for Scout' })).toBeInTheDocument();
       await userEvent.click(screen.getByTestId('bot-row'));
       expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/t-bot');
+    });
+
+    it("folds from the name on the bot's open chat, and opens folded threads with its chat", async () => {
+      const client = botsClient({ bots: [makeBot()] });
+      const view = renderSection(client, 't-bot', '/chat/t/t-bot');
+      await screen.findByText('Work 1');
+      // On its open chat the name is a fold control too, and says so.
+      expect(screen.getByTestId('bot-row')).toHaveAttribute('aria-expanded', 'true');
+      await userEvent.click(screen.getByTestId('bot-row'));
+      await gone('Work 1');
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByTestId('bot-row')).toHaveAttribute('aria-expanded', 'false');
+      await userEvent.click(screen.getByTestId('bot-row'));
+      expect(await screen.findByText('Work 1')).toBeInTheDocument();
+
+      // From elsewhere, the name opens the chat and the threads it folded.
+      await userEvent.click(fold());
+      await gone('Work 1');
+      view.unmount();
+      renderSection(client);
+      // Elsewhere the name opens the chat, and is no fold control.
+      expect(screen.getByTestId('bot-row')).not.toHaveAttribute('aria-expanded');
+      await userEvent.click(screen.getByTestId('bot-row'));
+      expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/t-bot');
+      expect(await screen.findByText('Work 1')).toBeInTheDocument();
     });
 
     it('toggles from the keyboard', async () => {

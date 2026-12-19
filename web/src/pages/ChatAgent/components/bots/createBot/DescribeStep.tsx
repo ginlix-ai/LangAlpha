@@ -11,10 +11,17 @@ import { Loader } from '@/components/ui/loader';
 import { isImeComposing } from '@/lib/ime';
 import { BOT_DESCRIPTION_MAX } from '@/lib/bots';
 import { FIELD_LABEL, StickyFooter } from './layout';
+import type { BotPreset } from './presets';
 
-export function DescribeStep({ description, onDescription, asking, onContinue, onNotSure, onCancel }: {
+export function DescribeStep({
+  description, onDescription, presets, preset, onPreset, asking, onContinue, onNotSure, onCancel,
+}: {
   description: string;
   onDescription: (description: string) => void;
+  /** Starting points that fill the fields; `preset` is the one last picked. */
+  presets: readonly BotPreset[];
+  preset: string | null;
+  onPreset: (preset: BotPreset) => void;
   /** The first names being asked for, and for which path. */
   asking: 'described' | 'learns' | null;
   onContinue: () => void;
@@ -22,12 +29,40 @@ export function DescribeStep({ description, onDescription, asking, onContinue, o
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const ids = { description: useId(), learnNote: useId() };
+  const ids = { description: useId(), learnNote: useId(), presets: useId() };
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={(e) => { e.preventDefault(); onContinue(); }}
     >
+      {presets.length > 0 && (
+        <div className="mb-2 flex flex-col gap-2">
+          <span id={ids.presets} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
+            {t('bots:create.presetsLabel')}
+          </span>
+          <div role="group" aria-labelledby={ids.presets} className="flex flex-wrap gap-1.5">
+            {presets.map((p) => {
+              const on = preset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={!!asking}
+                  onClick={() => onPreset(p)}
+                  className="press tap-target rounded-full border px-3 py-1 text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
+                  style={{
+                    color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                    borderColor: on ? 'var(--color-text-primary)' : 'var(--color-border-default)',
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <label htmlFor={ids.description} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
         {t('bots:create.whatLabel')}
       </label>

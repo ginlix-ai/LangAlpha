@@ -1,5 +1,6 @@
-"""What the sample adds to an agent: its tool, a routing line, a focus, a
-skill, the pages a job's code found, and a Python package on the computer."""
+"""What the sample adds to an agent: its tool and the word a bot's tool
+settings switch it with, a routing line, a focus, a skill, the pages a job's
+code found, and a Python package on the computer."""
 
 from __future__ import annotations
 
@@ -36,19 +37,29 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     )
 
 
+def _tool_words() -> Mapping[str, str]:
+    """``reading`` switches the set, for a bot's tools and a custom
+    subagent's. A bundled server goes off with it by naming it in its
+    ``plugin.json`` block (``"tool_word": "reading"``), as finance's market
+    data servers name ``market_data``."""
+    return {"reading": "example"}
+
+
 def _prompt_defaults() -> Mapping[str, Any]:
     return {
         # After the product's sentence on the prompt's first line, so it
         # opens with its own space.
         "agent_focus": " You help the user keep a reading list.",
-        # The main agent binds the tool; a subagent only when it asks for
-        # the set by name.
+        # A build says whether its agent binds the tool (``_prompt_vars``);
+        # a render with none behind it reads it bound.
         "reading_list_enabled": True,
     }
 
 
 def _prompt_vars(build: PromptBuild) -> Mapping[str, Any]:
-    return {"reading_list_enabled": build.main_agent or "example" in build.tool_sets}
+    # The sets the agent binds: a subagent's, or the main agent's under its
+    # turn's ceiling, which takes the set off with the ``reading`` word.
+    return {"reading_list_enabled": "example" in build.tool_sets}
 
 
 def _prompt_templates() -> Path:
@@ -96,6 +107,7 @@ def _sandbox_wheels() -> tuple[SandboxWheel, ...]:
 AGENT = AgentPart(
     name="example",
     tool_sets=_tool_sets,
+    tool_words=_tool_words,
     prompt_defaults=_prompt_defaults,
     prompt_vars=_prompt_vars,
     prompt_templates=_prompt_templates,

@@ -7,19 +7,44 @@ A bot is a named colleague with one conversation that keeps going. Its
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from src.llms.reasoning import ReasoningLevel
 from src.server.models.conversation import WorkspaceThreadListItem
 
+logger = logging.getLogger(__name__)
+
 BotReach = Literal["all", "workspace"]
 WorkStyle = Literal["hand_off", "in_chat", "auto"]
 ReplyStyle = Literal["messages", "one_answer"]
+BotTone = Literal["brief", "warm", "formal"]
+
+AvatarShape = Literal["pebble", "bean", "drop", "capsule", "block", "cloud", "gem", "tri"]
+AvatarHue = Literal[
+    "teal", "blue", "violet", "rose", "clay", "ochre", "moss", "graphite", "snow", "ink"
+]
+AvatarEyes = Literal["dots", "strokes", "ovals", "calm"]
+AvatarAccessory = Literal[
+    "none", "glasses", "headphones", "antenna", "sprout", "beanie", "cap", "bowtie", "spark", "bamboo"
+]
+AvatarKit = Literal["standard", "panda"]
+#: Hues and accessories only the panda kit has.
+PANDA_ONLY_HUES = ("snow", "ink")
+PANDA_ONLY_ACCESSORIES = ("bamboo",)
 
 NAME_MAX = 40
 DESCRIPTION_MAX = 2000
@@ -86,8 +111,103 @@ BotHandle = Annotated[str, AfterValidator(clean_handle)]
 BotDescription = Annotated[str, AfterValidator(clean_description)]
 
 
+class CharacterAvatar(BaseModel):
+    """A look drawn from parts. The web draws it; nothing is stored as an image."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["character"] = "character"
+    shape: AvatarShape
+    hue: AvatarHue
+    eyes: AvatarEyes
+    accessory: AvatarAccessory = "none"
+    face: bool = True
+    kit: AvatarKit = "standard"
+
+    @model_validator(mode="after")
+    def _kit_parts(self) -> CharacterAvatar:
+        if self.kit != "panda":
+            if self.hue in PANDA_ONLY_HUES:
+                raise ValueError(f"The {self.hue} hue belongs to the panda kit.")
+            if self.accessory in PANDA_ONLY_ACCESSORIES:
+                raise ValueError(f"The {self.accessory} accessory belongs to the panda kit.")
+        return self
+
+
+class PhotoAvatar(BaseModel):
+    """The person's own photo. Written by the avatar upload route alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["photo"] = "photo"
+    url: str = Field(min_length=1, max_length=2000)
+
+
+BotAvatar = Annotated[Union[CharacterAvatar, PhotoAvatar], Field(discriminator="kind")]
+
+
+class BotToolsSettings(BaseModel):
+    """What the bot's own agent may not use; nothing off is every tool. A
+    ceiling: its subagents never exceed it. A name the bot's profile does not
+    have is kept and does nothing at run time, so a word turned off under one
+    profile is off again when the bot goes back to it. Unknown keys are
+    refused: read as nothing off, a misspelt list would turn every tool on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    words_off: Optional[list[str]] = Field(
+        None, description="Tool words (a profile's tool_words, GET /bots/options) turned off."
+    )
+    switches_off: Optional[list[str]] = Field(
+        None, description="Switches (a profile's switches) turned off."
+    )
+
+    @field_validator("words_off", "switches_off")
+    @classmethod
+    def _once_each(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        return (list(dict.fromkeys(value)) or None) if value is not None else None
+
+    def is_empty(self) -> bool:
+        return not self.words_off and not self.switches_off
+
+    def stored(self) -> Optional[dict[str, list[str]]]:
+        """As ``settings.tools`` keeps it: the lists with something off, or
+        None when nothing is."""
+        kept = {k: v for k, v in self.model_dump().items() if v}
+        return kept or None
+
+
+def stored_tools(value: object) -> Optional[dict[str, list[str]]]:
+    """A stored ``tools`` read field by field: each list keeps its names and
+    drops anything else, and a bare name reads as a list of one, so one bad
+    value never turns every tool back on. What is dropped is logged. Writes
+    go through ``BotToolsSettings``, which refuses all of it."""
+    if not isinstance(value, Mapping):
+        if value is not None:
+            logger.warning("[bots] stored tools is not an object; dropped: %r", value)
+        return None
+    extra = sorted(str(k) for k in value if k not in BotToolsSettings.model_fields)
+    if extra:
+        logger.warning("[bots] stored tools held unknown keys; dropped %s", extra)
+    kept: dict[str, list[str]] = {}
+    for field in BotToolsSettings.model_fields:
+        names = value.get(field)
+        if names is None:
+            continue
+        if isinstance(names, str):
+            # One name written bare is that name off, not every tool on.
+            names = [names]
+        good = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+        if not isinstance(names, list) or len(good) != len(names):
+            logger.warning("[bots] stored tools.%s held other than names; kept %s", field, good)
+        if good:
+            kept[field] = good
+    return kept or None
+
+
 class BotSettings(BaseModel):
-    """How a bot works. Unknown keys are refused."""
+    """How a bot works. Unknown keys are refused. A key of the look, profile,
+    tone and tools sent as null goes back to its default."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -107,6 +227,25 @@ class BotSettings(BaseModel):
         "conversation rather than by the person. Writing a description turns "
         "it off.",
     )
+    avatar: Optional[BotAvatar] = Field(
+        None,
+        description="Its look: a character drawn from parts, or the person's photo. "
+        "A client sets only a character (or null); a photo comes from "
+        "POST /bots/{bot_id}/avatar. Null: the app draws one from the name.",
+    )
+    profile: Optional[str] = Field(
+        None,
+        description="A profile name from GET /bots/options. Null: the deployment's default.",
+    )
+    tone: Optional[BotTone] = Field(None, description="How replies read. Null: no tone line.")
+    tools: Optional[BotToolsSettings] = Field(
+        None, description="What is off. Null, or nothing in either list: every tool."
+    )
+
+    @field_validator("tools")
+    @classmethod
+    def _nothing_off_is_null(cls, value: Optional[BotToolsSettings]) -> Optional[BotToolsSettings]:
+        return None if value is None or value.is_empty() else value
 
 
 def settings_of(row: Mapping[str, Any]) -> BotSettings:
@@ -114,8 +253,28 @@ def settings_of(row: Mapping[str, Any]) -> BotSettings:
     unset ones at their defaults, and its ``keeps_description`` column."""
     stored = row.get("settings") or {}
     picked = {k: v for k, v in stored.items() if k in BotSettings.model_fields}
+    if "tools" in picked:
+        picked["tools"] = stored_tools(picked["tools"])
     picked["keeps_description"] = bool(row.get("keeps_description"))
-    return BotSettings.model_validate(picked)
+    try:
+        return BotSettings.model_validate(picked)
+    except ValidationError as e:
+        # A stored look or tone an older build wrote and this one no longer
+        # reads is the default, not a bot the list cannot show. The web reads
+        # a look part by part (``readLook``), so a look this build refuses
+        # whole is still drawn from what it can.
+        for error in e.errors():
+            logger.warning("[bots] stored settings.%s unreadable; default used", error["loc"][0])
+            picked.pop(error["loc"][0], None)
+        return BotSettings.model_validate(picked)
+
+
+def stored_look(settings: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
+    """The look a bot's stored ``settings`` hold, as every bot payload sends
+    it (``avatar``), so each viewer draws anyone's bot the same; None draws
+    one from its name."""
+    avatar = settings_of({"settings": settings or {}}).avatar
+    return avatar.model_dump() if avatar is not None else None
 
 
 #: Where a bot sits in a shared workspace: the whole of it, or some chats.
@@ -141,6 +300,22 @@ class BotSeat(BaseModel):
         description="workspace: the whole workspace; chats: only the chats listed."
     )
     chats: list[BotSeatChat] = Field(default_factory=list)
+
+
+class BotProfileOption(BaseModel):
+    name: str
+    tool_words: list[str]
+    switches: list[str]
+
+
+class BotOptionsOut(BaseModel):
+    profiles: list[BotProfileOption] = Field(
+        description="Never empty: general at least, then the running packs' profiles."
+    )
+    default_profile: str = Field(description="The profile a bot with none runs under.")
+    photo_upload: bool = Field(description="Whether POST /bots/{bot_id}/avatar can store a photo.")
+    photo_max_bytes: int = Field(description="The largest photo it takes.")
+    photo_types: list[str] = Field(description="The image types it takes, checked by their bytes.")
 
 
 class BotOut(BaseModel):
@@ -199,6 +374,9 @@ class WorkspaceBot(BaseModel):
         description="workspace: in the whole workspace; chats: in some of its chats."
     )
     chat_count: int = Field(0, description="How many chats it is in; 0 for the whole workspace.")
+    avatar: Optional[BotAvatar] = Field(
+        None, description="Its look, as its owner set it; null draws one from its name."
+    )
 
 
 class WorkspaceBotsOut(BaseModel):

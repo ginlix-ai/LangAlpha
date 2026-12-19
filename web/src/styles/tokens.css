@@ -290,6 +290,56 @@ html {
   --color-art-term-ink: #C9C8C4;
   --color-art-term-prompt: #7FBF8E;
 
+  /* Bot characters (components/botCharacter/). An illustration, so one set
+     for both themes (the light theme inherits these): a flat body in its hue,
+     the hue's shade for its edge and the orb's ring, its light for the
+     accessories' highlights. Snow and ink are the panda kit's. The ink parts
+     (eyes, gear, eye patches) stay near black on either ground, and the
+     contact shadow is black at the opacities the drawing gives it. */
+  --color-bot-teal: #3F8F84;
+  --color-bot-teal-shade: #2C6B63;
+  --color-bot-teal-light: #7CC2B7;
+  --color-bot-blue: #4A78B5;
+  --color-bot-blue-shade: #35598A;
+  --color-bot-blue-light: #86AADB;
+  --color-bot-violet: #7C66B8;
+  --color-bot-violet-shade: #5C4891;
+  --color-bot-violet-light: #AB9ADE;
+  --color-bot-rose: #C2607E;
+  --color-bot-rose-shade: #94445D;
+  --color-bot-rose-light: #E597AE;
+  --color-bot-clay: #C46D4E;
+  --color-bot-clay-shade: #964F37;
+  --color-bot-clay-light: #E9A385;
+  --color-bot-ochre: #C99A3A;
+  --color-bot-ochre-shade: #9A7426;
+  --color-bot-ochre-light: #ECC878;
+  --color-bot-moss: #5F9250;
+  --color-bot-moss-shade: #466F3A;
+  --color-bot-moss-light: #93C283;
+  --color-bot-graphite: #6C717B;
+  --color-bot-graphite-shade: #4F535B;
+  --color-bot-graphite-light: #A0A5AE;
+  --color-bot-snow: #F1EEE7;
+  --color-bot-snow-shade: #CBC4B6;
+  --color-bot-snow-light: #FFFFFF;
+  --color-bot-ink: #3A3B40;
+  --color-bot-ink-shade: #26272B;
+  --color-bot-ink-light: #606269;
+  --color-bot-eye: #18191B;
+  --color-bot-eye-light: #F6F5F1;
+  --color-bot-glint: #FFFFFF;
+  --color-bot-gear: #2B2C30;
+  --color-bot-patch: #2A2B2E;
+  --color-bot-patch-edge: #595A5C;
+  --color-bot-snow-edge: #F4F2EC;
+  --color-bot-leaf: #6AA35A;
+  --color-bot-leaf-light: #7FB86E;
+  --color-bot-leaf-stem: #4F8A43;
+  --color-bot-bamboo: #5F9A4F;
+  --color-bot-bamboo-node: #3F7A35;
+  --color-bot-ground: #000000;
+
   /* Identity tiles (Plugins rows): a name hashes to one of these eight muted
      tints, so every server/skill/plugin keeps a recognizable mark across
      surfaces. Identity is meaning — the one sanctioned hue system outside

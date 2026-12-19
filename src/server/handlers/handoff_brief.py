@@ -187,6 +187,7 @@ async def brief_for_turn(
                 agent = ThreadAgent(
                     thread_id=thread_id, graph=built, state=None, messages=values["messages"],
                     workspace_id=inputs.workspace_id, backend=None, project=inputs.project,
+                    parts_scope=inputs.parts_scope, ceiling=inputs.scope.ceiling,
                     recorded_as=inputs.identity.recorded_as,
                 )
                 if (brief := await _write(agent, writer, values)) is not None:

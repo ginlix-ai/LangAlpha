@@ -5,7 +5,10 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
 
 - `pack.py`: the pack, with its routes, what it keeps of a user and its file
   in the profile folder.
-- `agent.py`: the tool, a line of prompt guidance in a slot
+- `agent.py`: the tool and its word, `reading`, which a bot's tool settings
+  and a custom subagent switch it with (a bundled server that names the word
+  in its `plugin.json` block, `"tool_word": "reading"`, goes off with it), a
+  line of prompt guidance in a slot
   (`prompts/slots/`), the agent's focus, the plugin bundle it ships, the
   outbox records it takes, and a Python wheel the skill normalizes addresses
   with (`rfc3986`, pinned with its digest), which every Docker, Daytona and

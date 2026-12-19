@@ -36,6 +36,7 @@ Tier 1.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import dataclasses
 import functools
@@ -103,6 +104,7 @@ from harness.agent.middleware.compaction.measure import (
 from harness.agent.middleware.compaction.model import max_input_tokens
 from harness.agent.middleware.compaction.parts import ahead_parts
 from harness.agent.middleware.runtime_context.baseline import block_of
+from harness.agent.middleware.runtime_context.state import answering_from_rebuild
 from harness.agent.middleware.compaction.summarize import (
     is_other_model,
     summary_text,
@@ -493,7 +495,15 @@ class CompactionMiddleware(AgentMiddleware):
         # for, so its messages are fitted by estimate like any others. The
         # note and the carried step go into history ahead of the answer
         # produced behind them.
-        fitted = await fit.send(request, handler, [*compaction.messages, *rows])
+        # A rebuild keeps no turn, so nothing the call sends binds the old
+        # system message or baseline block: the call takes the build's, and
+        # the block a rebuild waited on, whichever model answers it.
+        with (
+            answering_from_rebuild({"_summarization_event": compaction.event})
+            if plan.cut
+            else contextlib.nullcontext()
+        ):
+            fitted = await fit.send(request, handler, [*compaction.messages, *rows])
         if rows:
             fitted = fitted._replace(
                 response=dataclasses.replace(fitted.response, result=[*rows, *fitted.response.result])

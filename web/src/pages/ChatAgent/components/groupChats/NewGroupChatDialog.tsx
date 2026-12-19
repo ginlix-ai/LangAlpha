@@ -173,7 +173,7 @@ export default function NewGroupChatDialog({ open, workspaceId, workspaceName, o
                     id: bot.bot_id,
                     content: (
                       <>
-                        <BotAvatar name={bot.name} size={22} filled={false} />
+                        <BotAvatar name={bot.name} size={22} look={bot.settings?.avatar} />
                         <span className="flex min-w-0 items-baseline gap-1.5">
                           <span className="max-w-[12rem] shrink-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{bot.name}</span>
                           <span className="min-w-0 truncate font-mono text-xs" style={{ color: 'var(--color-text-tertiary)' }}>@{bot.handle}</span>

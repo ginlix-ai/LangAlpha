@@ -1244,6 +1244,7 @@ async def test_a_seated_bot_posts_reads_once_called_and_outlives_its_delete(
     assert answer.post.author.model_dump() == {
         "kind": "bot", "user_id": MAYA, "name": "Mira", "bot_id": s.mira,
         "bot_name": "Mira", "bot_handle": "mira", "owner_name": "St-Maya",
+        "bot_avatar": None,
     }
     assert [p["text"] for p in (await posts_db.page(s.shared, limit=1))[0]] == [
         "Margins held at 61%."

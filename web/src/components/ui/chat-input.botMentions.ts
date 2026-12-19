@@ -10,6 +10,7 @@
  */
 import { escapeToken } from './chat-input.quoteTokens';
 import type { BotOwnerFace } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
+import type { StoredBotLook } from '@/types/bots';
 
 /** A bot the composer can offer, as the thread's workspace seats it. */
 export interface MentionBot {
@@ -24,8 +25,11 @@ export interface MentionBot {
   /** The person writing owns it, so may call it. */
   mine: boolean;
   /** The person writing owns it, whether or not they may call it now: their
-   *  own is drawn solid. */
+   *  own carries no owner's badge. */
   yours?: boolean;
+  /** Its look as its owner set it, as the server sends it; none draws one
+   *  from its name. */
+  avatar?: StoredBotLook;
   /** One of the person's bots that is not in this chat: calling it adds it
    *  to the chat as the message is sent. */
   joins?: boolean;

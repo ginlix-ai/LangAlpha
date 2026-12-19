@@ -11,6 +11,7 @@ import pytest
 from harness.agent.middleware.skills import SkillsMiddleware
 from harness.agent.middleware.skills.registry import build_effective_skill_registry
 from src.server.handlers.chat.request_prep import turn_skill_names
+from src.server.services.agent_profiles import EVERY_PART
 from tests.unit.packs.deployment import runs
 from src.server.services.user_skills import Audience, computer_withheld_skills, skill_audience
 from src.server.services.user_skills.audience import shipped_skill_needs
@@ -42,8 +43,8 @@ def test_registry_and_slash_commands_leave_them_out():
     # A skill that requires one still stays; only the withheld one goes.
     assert "interactive-dashboard" in shared
 
-    assert turn_skill_names(types.SimpleNamespace()) == set(personal)
-    assert turn_skill_names(types.SimpleNamespace(withheld_skills=OWN_DATA)) == set(shared)
+    assert turn_skill_names(types.SimpleNamespace(), EVERY_PART) == set(personal)
+    assert turn_skill_names(types.SimpleNamespace(withheld_skills=OWN_DATA), EVERY_PART) == set(shared)
 
 
 @pytest.mark.asyncio

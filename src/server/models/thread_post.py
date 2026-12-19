@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from src.server.contracts.group_chat import ANCHOR_MAX_BYTES
+from src.server.models.bot import BotAvatar, stored_look
 
 
 #: The longest post; migration 179 holds the same check.
@@ -193,6 +194,11 @@ class ThreadPostAuthor(BaseModel):
     bot_id: Optional[str] = Field(None, description="Null once the bot is deleted.")
     bot_name: Optional[str] = Field(None, description="The bot's name as of posting.")
     bot_handle: Optional[str] = Field(None, description="The bot's handle as of posting.")
+    bot_avatar: Optional[BotAvatar] = Field(
+        None,
+        description="The bot's look as its owner set it now; null draws one from its name, "
+        "as for a deleted bot.",
+    )
     owner_name: Optional[str] = Field(None, description="For a bot's post, its owner's name.")
 
 
@@ -209,6 +215,9 @@ class ThreadPostBot(BaseModel):
         None,
         description="Whose bot it is. Names and handles may repeat across owners, so "
         "a reader tells two bots apart by this.",
+    )
+    avatar: Optional[BotAvatar] = Field(
+        None, description="Its look, as its owner set it; null draws one from its name."
     )
 
 
@@ -346,6 +355,12 @@ class ThreadCommentsOut(BaseModel):
     )
 
 
+def _look(look: Any) -> Optional[dict[str, Any]]:
+    """A bot's look as a read selects it (``settings->'avatar'``), checked
+    as its owner's own list reads it."""
+    return stored_look({"avatar": look}) if look is not None else None
+
+
 def post_author(row: Mapping[str, Any], prefix: str = "") -> ThreadPostAuthor:
     """The writer of a post read as ``database.thread_posts`` reads it, its
     columns under ``prefix`` (``quote_`` for the quoted post's)."""
@@ -357,6 +372,7 @@ def post_author(row: Mapping[str, Any], prefix: str = "") -> ThreadPostAuthor:
         bot_id=row.get(f"{prefix}bot_id") if bot else None,
         bot_name=row.get(f"{prefix}bot_name") if bot else None,
         bot_handle=row.get(f"{prefix}bot_handle") if bot else None,
+        bot_avatar=_look(row.get(f"{prefix}bot_look")) if bot else None,
         owner_name=row.get(f"{prefix}user_name") if bot else None,
     )
 
@@ -445,6 +461,7 @@ def called_bot(row: Mapping[str, Any]) -> Optional[ThreadPostBot]:
         bot_id=row["to_bot_id"],
         name=row["to_bot_name"],
         handle=row["to_bot_handle"],
+        avatar=_look(row.get("to_bot_look")),
         owner=ThreadPostOwner(user_id=owner_id, name=row.get("to_bot_owner_name"))
         if owner_id
         else None,

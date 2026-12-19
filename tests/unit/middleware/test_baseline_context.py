@@ -2256,3 +2256,53 @@ def test_a_summary_written_before_the_block_went_alone_restates_nothing():
 
     assert _compaction_note(event(alone=True)) == "pointers"
     assert _compaction_note(event()) is None
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_after_a_summary_whose_note_the_call_carries_sends_it_once():
+    """Compaction adds a native summary's note row to the call that answers
+    from a summary keeping no turn, ahead of the history the state holds; the
+    rebuild that call answers reads it there and restates no second note."""
+    from harness.agent.middleware.runtime_context.durable import written_row
+    from harness.agent.middleware.runtime_context.restate import summary_note_row
+    from harness.agent.middleware.runtime_context.state import answering_from_rebuild
+    from src.llms.provider_compaction import SIDECAR_KEY
+
+    carried = {
+        "block": {"type": "compaction", "content": "x"},
+        "origin": "anthropic",
+        "text": "pointers",
+        "alone": True,
+    }
+    summary = HumanMessage(
+        "[Context Summary] s", id="sum-1", additional_kwargs={SIDECAR_KEY: carried}
+    )
+    event = {"cutoff_index": 1, "anchor_message_id": "new", "summary_message": summary}
+    new = HumanMessage("Get b.", id="new")
+    note = written_row(summary_note_row("pointers", "sum-1", datetime(2026, 12, 19, tzinfo=UTC)))
+    # Built in a bot's scope the turn has since left, so a rebuild is due.
+    epoch = BaselineEpoch(stored=True, configuration="general").to_state()
+    mw = _middleware()
+
+    def call(sending):
+        return ModelRequest(
+            model=MagicMock(spec=ChatAnthropic),
+            messages=sending,
+            system_prompt="Static system prompt.",
+            state={"messages": [HumanMessage("Get a.", id="old"), new], STATE_BASELINE: epoch},
+            tools=[],
+        )
+
+    with answering_from_rebuild({"_summarization_event": event}):
+        alone = await mw._rebuilt_after_summary(call([summary, new]))
+        beside = await mw._rebuilt_after_summary(call([summary, new, note]))
+
+    def stated(rows):
+        return [
+            update.provenance.get("note")
+            for row in rows
+            if (update := runtime_update_from_message(row)) is not None
+        ]
+
+    assert alone is not None and stated(alone[1]) == ["pointers"]
+    assert beside is not None and stated(beside[1]) == []

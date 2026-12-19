@@ -51,7 +51,7 @@
 {% include 'components/subagent_coordination.md.j2' %}
 </subagent_coordination>
 {% endif %}
-{% if section_data_processing | default(false) %}
+{% if section_data_processing | default(false) and code_enabled | default(true) %}
 
 <data_processing>
 {% include 'components/data_processing.md.j2' %}

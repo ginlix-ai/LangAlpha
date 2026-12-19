@@ -5,10 +5,10 @@
  * it only with the `bots` feature on (`useBotsLead`), so off, the sidebar is
  * as it always was.
  */
-import { lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useMatch, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, ChevronsDown, MoreHorizontal, Plus, Settings2 } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Plus, Settings2 } from 'lucide-react';
 import { useBotConversation, useBots, useBotThreads } from '@/hooks/useBots';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { withCopy } from '@/i18n';
@@ -23,11 +23,13 @@ import { botSettingsPath } from '../../utils/chatRoutes';
 import { useLiveThread } from '../../utils/threadQueries';
 import { useRemoveThread } from '../../hooks/useRemoveThread';
 import { keepFoldedBots, toggleBotFold, unfoldBot, useBotFolded } from '../navExpansionStore';
-import { CHEVRON_CLASS, GLYPH_GAP, GLYPH_SIZE, ThreadStateMark } from '../navRowMarks';
+import { CHEVRON_CLASS, ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
 import { ThreadHoverCard, ThreadTreeRow } from '../navThreadRow';
 import { BotAvatar } from './BotAvatar';
+import { BOT_WAKE_ATTR, preloadBotAvatar } from './botAvatarLoad';
+import { useBotTurnState } from './useBotTurnState';
 import '@/components/Sidebar/Sidebar.css';
 import '../NavigationPanel.css';
 
@@ -39,14 +41,30 @@ export const BOT_THREADS_SHOWN = 3;
 /** How many more each "Show more" brings. */
 export const BOT_THREADS_PAGE = 10;
 
-// A bot row: its avatar, then its name. The threads under it start their
-// titles where its name starts, their run-state glyphs in the column before.
+// A bot row: its avatar, then its name. Its threads hang from the avatar as
+// a tree: a line down from its centre in a gutter of its own, and a short
+// branch to each thread, whose row starts just past it with its title under
+// the bot's name. A thread's run state sits at its row's end, as the bot's
+// does, since the gutter is the line's.
 const ROW_PAD = 10;
-const AVATAR_SIZE = 20;
+const AVATAR_SIZE = 24;
 const AVATAR_GAP = 8;
-/** Where a bot's name starts in its row, and so its threads' titles. */
-const BOT_NESTED_INDENT = ROW_PAD + AVATAR_SIZE + AVATAR_GAP;
-const GLYPH_COLUMN = BOT_NESTED_INDENT - GLYPH_GAP - GLYPH_SIZE;
+/** Where a bot's name starts in its row. */
+const NAME_START = ROW_PAD + AVATAR_SIZE + AVATAR_GAP;
+/** Where the tree's line runs, from a row's edge: under the avatar's centre. */
+const TREE_SPINE = ROW_PAD + AVATAR_SIZE / 2;
+/** Where a thread's row starts, past the line and its branch. */
+const TREE_ROW_START = TREE_SPINE + 12;
+/** Where a thread's title starts in its row: under the bot's name. */
+const BOT_THREAD_INDENT = NAME_START - TREE_ROW_START;
+/** The tree's geometry from a row's edge, which follows from the avatar.
+ *  NavigationPanel.css adds the row's own inset (`--nav-row-inset`). */
+const TREE_STYLE = {
+  '--bot-tree-spine': `${TREE_SPINE}px`,
+  '--bot-tree-row-start': `${TREE_ROW_START}px`,
+} as CSSProperties;
+/** The sidebar row wakes its avatar, not only the button holding it. */
+const WAKES = { [BOT_WAKE_ATTR]: '' };
 /** The most the server lists in one read. */
 const BOT_THREADS_MAX = 100;
 /** A finger's box for the chevron and the options, kept to the room they
@@ -93,6 +111,9 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
     ownerRef.current = owner;
     if (owner) unfoldBot(owner);
   }, [owner]);
+
+  // The avatars' drawing loads while the list does, not after it.
+  useEffect(preloadBotAvatar, []);
 
   // The list is whole, so a fold of a bot no longer in it is of a deleted bot.
   useEffect(() => {
@@ -172,6 +193,7 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
   const isMobile = useIsMobile();
   const { kit } = useNavTree();
   const conversation = useBotConversation(bot.thread_id);
+  const turnState = useBotTurnState(bot.thread_id);
   const [menuOpen, setMenuOpen] = useState(false);
   const openSettings = () => {
     navigate(botSettingsPath(bot.bot_id));
@@ -206,13 +228,23 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
     if (!folded && listRef.current?.contains(document.activeElement)) chevronRef.current?.focus();
     toggleBotFold(bot.bot_id);
   };
+  // The name opens the bot's chat and its threads with it; on the chat
+  // already open, there is nothing to open, so it folds and unfolds them as
+  // a workspace's name does.
+  const nameFolds = !!bot.thread_id && !!bot.thread_workspace_id && bot.thread_id === currentThreadId && foldable;
+  const openRow = () => {
+    if (!bot.thread_id || !bot.thread_workspace_id) return openSettings();
+    if (nameFolds) return toggleFold();
+    if (folded) unfoldBot(bot.bot_id);
+    onOpenThread(bot.thread_workspace_id, bot.thread_id);
+  };
 
   return (
     <div role="group" aria-label={bot.name} data-bot-id={bot.bot_id}>
       <ContextMenu onOpenChange={setMenuOpen}>
         <ThreadHoverCard thread={conversation} title={bot.name} disabled={menuOpen}>
           <ContextMenuTrigger asChild>
-            <div className={cn('nav-panel-row relative', isCurrent && 'nav-panel-row-active', menuOpen && 'is-menu-open')} style={{ paddingLeft: ROW_PAD }}>
+            <div className={cn('nav-panel-row relative', isCurrent && 'nav-panel-row-active', menuOpen && 'is-menu-open')} style={{ paddingLeft: ROW_PAD }} {...WAKES}>
               <button
                 type="button"
                 data-testid="bot-row"
@@ -221,9 +253,10 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
                 className="flex min-w-0 flex-1 items-center self-stretch text-left"
                 style={{ gap: AVATAR_GAP }}
                 aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => (bot.thread_id && bot.thread_workspace_id ? onOpenThread(bot.thread_workspace_id, bot.thread_id) : openSettings())}
+                aria-expanded={nameFolds ? !folded : undefined}
+                onClick={openRow}
               >
-                <BotAvatar name={bot.name} size={AVATAR_SIZE} filled={isCurrent} />
+                <BotAvatar name={bot.name} size={AVATAR_SIZE} look={bot.settings?.avatar} state={turnState} />
                 <span
                   className="text-sm font-medium truncate"
                   style={{ color: isCurrent ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
@@ -239,8 +272,8 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
                 />
               )}
               {/* The chevron and options float over the name's tail on hover, as
-                  a workspace row's do, in the same columns: the empty slot is
-                  where a workspace row has its new-thread button. */}
+                  a workspace row's do; a bot has no new-thread button, so the
+                  chevron sits beside the options. */}
               <div className={isMobile ? 'flex shrink-0 items-center gap-0.5' : 'nav-panel-row-actions'}>
                 {foldable && (
                   <button
@@ -259,7 +292,6 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
                   </button>
                 )}
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
                   <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
                     <DropdownMenuTrigger asChild>
                       <button
@@ -321,35 +353,36 @@ function BotThreads({ botId, page, isFetching, onMore, currentThreadId, isMobile
   const more = Math.max(0, (page?.total ?? 0) - threads.length);
   if (!threads.length) return null;
   return (
-    <div data-testid="bot-threads">
+    <div data-testid="bot-threads" className="bot-tree" style={TREE_STYLE}>
       {threads.map((thread) => (
-        <ThreadTreeRow
-          key={thread.thread_id}
-          wsId={thread.workspace_id}
-          thread={thread}
-          isCurrentThread={thread.thread_id === currentThreadId}
-          isMobile={isMobile}
-          indent={BOT_NESTED_INDENT}
-          onNavigateThread={onOpenThread}
-        />
+        <div key={thread.thread_id} className="bot-tree-item">
+          <ThreadTreeRow
+            wsId={thread.workspace_id}
+            thread={thread}
+            isCurrentThread={thread.thread_id === currentThreadId}
+            isMobile={isMobile}
+            indent={BOT_THREAD_INDENT}
+            statePlacement="end"
+            onNavigateThread={onOpenThread}
+          />
+        </div>
       ))}
       {/* Past the server's one-read most, the rest are in their workspaces. */}
       {more > 0 && threads.length < BOT_THREADS_MAX && (
-        <button
-          type="button"
-          data-nav-key={`bot:${botId}:more`}
-          className="nav-panel-row"
-          style={{ paddingLeft: GLYPH_COLUMN, gap: GLYPH_GAP }}
-          disabled={isFetching}
-          onClick={() => onMore(Math.min(threads.length + BOT_THREADS_PAGE, BOT_THREADS_MAX))}
-        >
-          <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
-            <ChevronsDown className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-          </span>
-          <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('nav.bots.showMore', { count: more })}
-          </span>
-        </button>
+        <div className="bot-tree-item">
+          <button
+            type="button"
+            data-nav-key={`bot:${botId}:more`}
+            className="nav-panel-row"
+            style={{ paddingLeft: BOT_THREAD_INDENT }}
+            disabled={isFetching}
+            onClick={() => onMore(Math.min(threads.length + BOT_THREADS_PAGE, BOT_THREADS_MAX))}
+          >
+            <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+              {t('nav.bots.showMore', { count: more })}
+            </span>
+          </button>
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ChatBots, MyBotPlace } from '@/hooks/useBotSeats';
 import type { Bot, SeatedBot } from '@/types/bots';
@@ -68,6 +68,15 @@ describe('ChatBotsButton: who sees it', () => {
     const every = within(screen.getByRole('list', { name: 'In every group chat in this workspace' }));
     expect(every.getAllByRole('listitem')).toHaveLength(1);
     expect(every.getByText('Ada')).toBeInTheDocument();
+  });
+
+  it("draws a teammate's bot with the look its owner set", async () => {
+    const look = { kind: 'photo', url: 'https://example.com/kai.png' };
+    chat = chatBots({ here: [seated('Kai', { mine: false, owner: { user_id: 'bo', name: 'Bo Bell' }, place: 'chats', avatar: look })] });
+    render(<ChatBotsButton workspaceId="w" threadId="t1" />);
+    await userEvent.click(button()!);
+    const row = screen.getByTestId('bots-panel-row');
+    await waitFor(() => expect(within(row).getByTestId('bot-avatar').dataset.look).toBe('photo'));
   });
 
   it('says none was added where the only bots are those in every chat', async () => {

@@ -89,13 +89,15 @@ class SessionPin(TypedDict):
     changes the prompt or a tool reaches a session only where its prefix is
     rewritten anyway, at a compaction. The build's prompt sources and
     ``prompt_version`` are kept beside them, to tell a deploy's change from
-    a change of per-turn inputs (``compaction.py``).
+    a change of per-turn inputs, and the turn's configuration, whose change
+    moves the session at its next turn start (``compaction.py``).
     """
 
     system_prompt: str
     tools: list[ToolDefinition]
     source_digest: NotRequired[str]
     prompt_version: NotRequired[int]
+    configuration: NotRequired[str]
 
 
 class SessionRecords(TypedDict, total=False):

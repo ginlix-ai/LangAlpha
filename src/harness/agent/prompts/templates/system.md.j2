@@ -62,9 +62,11 @@
 {% include 'components/time_rules.md.j2' %}
 </time_rules>
 
+{% if code_enabled | default(true) %}
 <data_processing>
 {% include 'components/data_processing.md.j2' %}
 </data_processing>
+{% endif %}
 <visualizations>
 {% include 'components/visualizations.md.j2' %}
 </visualizations>

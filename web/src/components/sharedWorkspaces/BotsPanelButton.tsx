@@ -45,6 +45,7 @@ function chatRow(bot: SeatedBot, face: BotOwnerFace | undefined): PanelBot {
     owner: face ?? { name: bot.owner.name, avatarUrl: null },
     place: bot.place === 'workspace' ? 'workspace' : 'chat',
     options: CHAT_OPTIONS,
+    avatar: bot.avatar,
   };
 }
 
@@ -118,6 +119,7 @@ export function WorkspaceBotsButton({ workspaceId, className }: { workspaceId: s
       place: whole ? 'workspace' : 'chats',
       options: whole ? WHOLE_OPTIONS : CHATS_OPTIONS,
       chatCount: seat?.chats.length ?? 0,
+      avatar: bot.settings?.avatar,
     });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name));

@@ -34,6 +34,13 @@
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
+  /* A bot's character (components/botCharacter/) stops outright rather than
+     ticking once: its state reads from the pose and eyes it holds at rest.
+     It keeps only the hello's hold, which moves nothing and says when the
+     hello ends (botCharacter.css). */
+  .bot-ch, .bot-ch * {
+    animation: none !important;
+  }
 }
 
 /* === Press ===

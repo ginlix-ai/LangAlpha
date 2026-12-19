@@ -7,7 +7,7 @@
  * for the chat) and the bots its posts name.
  */
 import { createContext } from 'react';
-import type { Bot, SeatedBot, ThreadPost } from '@/types/bots';
+import type { Bot, SeatedBot, StoredBotLook, ThreadPost } from '@/types/bots';
 
 export interface BotOwner {
   userId: string;
@@ -21,6 +21,9 @@ export interface BotRef {
   name: string;
   handle: string;
   owner: BotOwner;
+  /** Its look as its owner set it, as the server sends it for every viewer;
+   *  none draws one from the name. */
+  avatar?: StoredBotLook;
 }
 
 /** Where a bot is, seen from this chat: in it alone, in the whole workspace,
@@ -51,6 +54,7 @@ export function authorRef(post: ThreadPost): BotRef | null {
     name: author.bot_name || author.name || author.bot_handle || '',
     handle: author.bot_handle ?? '',
     owner: { userId: author.user_id, name: author.owner_name ?? null },
+    avatar: author.bot_avatar,
   };
 }
 
@@ -62,7 +66,7 @@ export function calledRef(post: ThreadPost): BotRef | null {
   const owner = bot.owner
     ? { userId: bot.owner.user_id, name: bot.owner.name }
     : { userId: post.author.user_id, name: post.author.name };
-  return { botId: bot.bot_id, name: bot.name, handle: bot.handle, owner };
+  return { botId: bot.bot_id, name: bot.name, handle: bot.handle, owner, avatar: bot.avatar };
 }
 
 const seatedRef = (bot: SeatedBot): BotRef => ({
@@ -70,6 +74,7 @@ const seatedRef = (bot: SeatedBot): BotRef => ({
   name: bot.name,
   handle: bot.handle,
   owner: { userId: bot.owner.user_id, name: bot.owner.name },
+  avatar: bot.avatar,
 });
 
 export function chatBotDirectory({ seated, seatedRead, posts, mine, meId }: {
@@ -117,8 +122,13 @@ export function currentRef(dir: ChatBotDirectory | undefined, ref: BotRef): BotR
   const seated = dir.seated.get(ref.botId);
   if (seated) return seatedRef(seated);
   const own = ref.owner.userId === dir.meId ? dir.mine?.get(ref.botId) : undefined;
-  return own ? { ...ref, name: own.name, handle: own.handle } : ref;
+  return own ? { ...ref, name: own.name, handle: own.handle, avatar: own.settings?.avatar } : ref;
 }
+
+/** The name a bot's generated character is seeded from: its current one, so
+ *  every place that draws it draws the same one after a rename. */
+export const avatarNameOf = (dir: ChatBotDirectory | undefined, ref: BotRef): string =>
+  currentRef(dir, ref).name || ref.name;
 
 export function botWhere(dir: ChatBotDirectory | undefined, ref: BotRef): BotWhere {
   if (!ref.botId) return 'deleted';

@@ -1,62 +1,88 @@
 /**
- * How a new bot starts, as a short summary that Customize opens into a form:
- * how it works (across workspaces only), where it hands work, and how it
- * replies. Where it works and its model have controls of their own above.
+ * How a new bot starts, as a short summary whose Customize opens a page of
+ * its own in the dialog (``CustomizePage``): how it works (across workspaces
+ * only), where it hands work, and how it replies. Where it works and its
+ * model have controls of their own above.
  */
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { Select } from '@/components/ui/select';
-import { Disclosure } from '@/components/ui/Disclosure';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { cn } from '@/lib/utils';
-import type { BotReplyStyle, BotWorkStyle } from '@/types/bots';
+import { formatList } from '@/lib/format';
+import { useLocale } from '@/hooks/useLocale';
+import type { TFunction } from 'i18next';
+import type { BotOptions, BotReplyStyle, BotTone, BotWorkStyle } from '@/types/bots';
+import {
+  BOT_TONES, effectiveProfile, profileDesc, profileLabel, profileValue, toolSwitches, toolWordLabel,
+} from '@/pages/Bots/botBrief';
 import { BOT_REPLY_STYLES, BOT_WORK_STYLES } from '../botStyles';
 import { BotWorkspaceSelect } from '../BotWorkspaceSelect';
 import type { BotSetup } from './draft';
 import { FIELD_LABEL, QUIET_CONTROL } from './layout';
+import { SubPage } from './SubPage';
 
-export function StartOptions({ look, onChange, customizing, onCustomizing }: {
-  look: BotSetup;
-  onChange: (patch: Partial<BotSetup>) => void;
-  /** Customize is open. Held by the form, so it stays as it was across a
-   *  visit back to the description. */
-  customizing: boolean;
-  onCustomizing: (open: boolean) => void;
+export function StartOptions({ setup, options, onCustomize, focusCustomize, disabled }: {
+  setup: BotSetup;
+  /** What the server lets a bot be set to; its profiles add a Profile line. */
+  options: BotOptions | undefined;
+  onCustomize: () => void;
+  /** Back from Customize's page: its button takes focus again. */
+  focusCustomize?: boolean;
+  /** Create has taken the setup: it can no longer be edited. */
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const optionsId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusCustomize) buttonRef.current?.focus();
+  }, [focusCustomize]);
   return (
     <div className="flex flex-col border-t pt-3" style={{ borderColor: 'var(--color-border-muted)' }}>
-      <div className="flex items-start gap-3">
+      <div className="flex items-baseline gap-3">
         <p className="min-w-0 flex-1 text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t(customizing ? 'bots:create.optionsIntro' : 'bots:create.startsIntro')}
+          {t('bots:create.startsIntro')}
         </p>
         <button
+          ref={buttonRef}
           type="button"
-          aria-expanded={customizing}
-          aria-controls={optionsId}
-          onClick={() => onCustomizing(!customizing)}
-          className={cn(QUIET_CONTROL, '-my-0.5 gap-1')}
+          onClick={onCustomize}
+          disabled={disabled}
+          className={cn(QUIET_CONTROL, 'gap-0.5')}
           style={{ color: 'var(--color-text-secondary)' }}
         >
           {t('bots:create.customize')}
-          <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', customizing && 'rotate-180')} />
+          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </div>
-      <Disclosure open={!customizing}>
-        <StartsSummary {...look} />
-      </Disclosure>
-      <Disclosure open={customizing} id={optionsId}>
-        <StartsForm look={look} onChange={onChange} />
-      </Disclosure>
+      <StartsSummary setup={setup} options={options} />
     </div>
   );
 }
 
-/** How the bot works, in a line each, reflecting whatever was customized. */
-function StartsSummary({ livesIn, handsTo, workStyle, replyStyle }: BotSetup) {
+/** Customize's page: the summary's lines as a short form, Done keeping
+ *  what it shows. */
+export function CustomizePage({ setup, options, onChange, onCancel, onDone }: {
+  setup: BotSetup;
+  options: BotOptions | undefined;
+  onChange: (patch: Partial<BotSetup>) => void;
+  onCancel: () => void;
+  onDone: () => void;
+}) {
   const { t } = useTranslation();
+  return (
+    <SubPage title={t('bots:create.customize')} intro={t('bots:create.optionsIntro')} onCancel={onCancel} onDone={onDone}>
+      <StartsForm look={setup} options={options} onChange={onChange} />
+    </SubPage>
+  );
+}
+
+/** How the bot works, in a line each, reflecting whatever was customized. */
+function StartsSummary({ setup, options }: { setup: BotSetup; options: BotOptions | undefined }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const { livesIn, handsTo, workStyle, replyStyle } = setup;
   const { data: handsToWorkspace } = useWorkspace(livesIn ? null : handsTo);
   const handsToName = handsTo ? handsToWorkspace?.name : undefined;
   const lines: string[] = [];
@@ -71,6 +97,7 @@ function StartsSummary({ livesIn, handsTo, workStyle, replyStyle }: BotSetup) {
     }
   }
   lines.push(replyStyle === 'one_answer' ? t('bots:create.startsOneAnswer') : t('bots:create.startsReplies'));
+  lines.push(...briefLines(setup, options, t, locale));
   return (
     <ul className="flex flex-col gap-0.5 pt-1.5 text-[0.8125rem]" style={{ color: 'var(--color-text-secondary)' }}>
       {lines.map((line) => (
@@ -83,17 +110,43 @@ function StartsSummary({ livesIn, handsTo, workStyle, replyStyle }: BotSetup) {
   );
 }
 
+/** The summary's lines for the profile (where there is a choice), a tone
+ *  and narrowed tools. */
+function briefLines(setup: BotSetup, options: BotOptions | undefined, t: TFunction, locale: string): string[] {
+  const lines: string[] = [];
+  const profile = effectiveProfile(options, setup.profile);
+  if (profile && (options?.profiles.length ?? 0) > 1) {
+    lines.push(t('bots:create.startsProfile', { profile: profileLabel(profile.name, t) }));
+  }
+  if (setup.tone) lines.push(t('bots:create.startsTone', { tone: t(`bots:settings.tone.${setup.tone}`).toLocaleLowerCase() }));
+  const words = profile ? toolSwitches(profile, setup.tools).words : [];
+  if (words.some((w) => !w.on)) {
+    const on = words.filter((w) => w.on).map((w) => toolWordLabel(w.word, t));
+    lines.push(on.length
+      ? t('bots:create.startsTools', { tools: formatList(on, locale) })
+      : t('bots:create.startsNoTools'));
+  }
+  return lines;
+}
+
 /** Customize: the summary's lines as a short form. */
-function StartsForm({ look, onChange }: { look: BotSetup; onChange: (patch: Partial<BotSetup>) => void }) {
+function StartsForm({ look, options, onChange }: {
+  look: BotSetup;
+  options: BotOptions | undefined;
+  onChange: (patch: Partial<BotSetup>) => void;
+}) {
   const { t } = useTranslation();
   const ids = {
     work: useId(), workNote: useId(), handsTo: useId(), replies: useId(), repliesNote: useId(),
+    profile: useId(), profileNote: useId(), tone: useId(), toneNote: useId(),
   };
+  const profile = effectiveProfile(options, look.profile);
+  const profiles = options?.profiles ?? [];
   const across = !look.livesIn;
   const workDesc = BOT_WORK_STYLES.find((c) => c.value === look.workStyle)?.desc;
   const replyDesc = BOT_REPLY_STYLES.find((c) => c.value === look.replyStyle)?.desc;
   return (
-    <div className="flex flex-col gap-3 pt-3">
+    <div className="flex flex-col gap-3">
       {across && (
         <OptionRow label={t('bots:settings.workStyle.label')} htmlFor={ids.work} noteId={ids.workNote} note={workDesc && t(workDesc)}>
           <Select
@@ -125,6 +178,40 @@ function StartsForm({ look, onChange }: { look: BotSetup; onChange: (patch: Part
           onChange={(e) => onChange({ replyStyle: e.target.value as BotReplyStyle })}
         >
           {BOT_REPLY_STYLES.map((c) => <option key={c.value} value={c.value}>{t(c.label)}</option>)}
+        </Select>
+      </OptionRow>
+      {profile && profiles.length > 1 && (
+        <OptionRow
+          label={t('bots:create.profileLabel')}
+          htmlFor={ids.profile}
+          noteId={ids.profileNote}
+          note={profileDesc(profile.name, t) || undefined}
+        >
+          <Select
+            id={ids.profile}
+            value={profile.name}
+            aria-describedby={ids.profileNote}
+            // What is off stays: a word the new profile lacks does nothing there.
+            onChange={(e) => onChange({ profile: profileValue(options, e.target.value) })}
+          >
+            {profiles.map((p) => <option key={p.name} value={p.name}>{profileLabel(p.name, t)}</option>)}
+          </Select>
+        </OptionRow>
+      )}
+      <OptionRow
+        label={t('bots:create.toneLabel')}
+        htmlFor={ids.tone}
+        noteId={ids.toneNote}
+        note={t(`bots:settings.tone.${look.tone ?? 'default'}Desc`)}
+      >
+        <Select
+          id={ids.tone}
+          value={look.tone ?? ''}
+          aria-describedby={ids.toneNote}
+          onChange={(e) => onChange({ tone: (e.target.value || null) as BotTone | null })}
+        >
+          <option value="">{t('bots:settings.tone.default')}</option>
+          {BOT_TONES.map((tone) => <option key={tone} value={tone}>{t(`bots:settings.tone.${tone}`)}</option>)}
         </Select>
       </OptionRow>
     </div>

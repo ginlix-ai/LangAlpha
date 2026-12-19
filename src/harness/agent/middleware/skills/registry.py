@@ -6,7 +6,7 @@ agent reads its SKILL.md or a turn requests it; any tools it gates are
 pre-registered but hidden until then.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from types import MappingProxyType
@@ -15,10 +15,10 @@ from typing import Any, Callable, Literal
 from harness.agent.parts import (
     AgentPart,
     PlacedSkill,
-    absent,
     installed,
     merge_by_part,
     place_by_anchor,
+    process_parts,
 )
 from src.config.features import is_feature_enabled_system
 from src.config.settings import get_workflow_orchestration_config
@@ -57,6 +57,9 @@ class SkillDefinition:
             required skill survives a disable of its own for as long as one
             skill declaring it is not itself disabled (see
             ``resolve_disabled_skills``).
+        tool_set: The switchable tool set whose tools this skill teaches. A
+            turn whose tool ceiling takes the set off binds none of them, so
+            its registry leaves the skill out.
     """
 
     name: str
@@ -74,6 +77,7 @@ class SkillDefinition:
     source_dir: str | None = None
     origin: Literal["platform", "user"] = "platform"
     requires: tuple[str, ...] = ()
+    tool_set: str | None = None
 
     def listed_tool_names(self) -> list[str]:
         """Every tool this skill's switch governs, for listings."""
@@ -290,8 +294,10 @@ def part_skills(parts: tuple[AgentPart, ...]) -> Mapping[str, SkillDefinition]:
 def absent_skills() -> frozenset[str]:
     """The skills the packs this process does not run would add. Their
     folders may sit in a bundle the deployment loads, so every reader of a
-    skill folder leaves these out."""
-    return frozenset(part_skills(absent()))
+    skill folder leaves these out. The process's, whatever turn's scope asks
+    (``process_parts``): a turn's own registry already leaves out the skills
+    of the parts it does not run."""
+    return frozenset(part_skills(process_parts()[1]))
 
 
 # Built-ins only the retired Flash agent loaded. Threads it started still name
@@ -366,6 +372,7 @@ def build_effective_skill_registry(
     user_skill_dir: str | None = None,
     workspace_skill_dir: str | None = None,
     withheld: Iterable[str] = (),
+    tool_sets_off: Collection[str] = (),
 ) -> dict[str, SkillDefinition]:
     """Assemble the per-build registry every agent surface consumes.
 
@@ -375,11 +382,17 @@ def build_effective_skill_registry(
     which no ``requires`` keeps), plus the user's uploaded skills. Both are
     taken from the built-ins before the user's skills merge, so a user's own
     skill of the same name stays, as it shadows the built-in where nothing is
-    withheld. The one assembly path shared by the agent build, the subagent
-    compiler and the server's per-turn checks, so a gate applied in one can't
-    be missed in another.
+    withheld. The skills that teach a tool set the turn's ceiling takes off
+    (``tool_sets_off``, see ``SkillDefinition.tool_set``) are left out too.
+    The one assembly path
+    shared by the agent build, the subagent compiler and the server's per-turn
+    checks, so a gate applied in one can't be missed in another.
     """
-    registry = get_skill_registry(feature_resolver=feature_resolver)
+    registry = {
+        name: skill
+        for name, skill in get_skill_registry(feature_resolver=feature_resolver).items()
+        if skill.tool_set is None or skill.tool_set not in tool_sets_off
+    }
     for name in resolve_disabled_skills(disabled_skills) | set(withheld):
         registry.pop(name, None)
     registry.update(
@@ -390,6 +403,62 @@ def build_effective_skill_registry(
         )
     )
     return registry
+
+
+def turn_skill_registry(
+    config: Any,
+    ceiling: Any,
+    *,
+    reach: Collection[str] | None,
+    connected: Collection[str] | None,
+    direct_tools: Iterable[Any] = (),
+) -> tuple[dict[str, SkillDefinition], frozenset[str]]:
+    """The registry of one turn's build under its ``ceiling`` and its parts
+    scope, before the build's own trims (a gate's tool it did not register,
+    what a part withholds), and the skills it withholds from the built-ins:
+    the agent build and a slash command's detection (``turn_skill_names`` in
+    the server) both read it, so a command never matches a skill the build
+    then refuses.
+
+    Beside ``build_effective_skill_registry``'s gates, the skills of the
+    bundles the scope leaves out go, and so does a skill whose servers
+    (``config.skill_servers``) the agent cannot call. Through its code it
+    calls the servers in ``reach`` (``turn_reach``), or with that None every
+    one ``connected`` names (every one, with that None too); where the
+    ceiling takes code off, it calls the servers of its ``direct_tools``
+    alone.
+    """
+    from harness.agent.middleware.direct_mcp import direct_tool_meta
+    from harness.agent.subagents.ceiling import left_out_bundles, sets_off
+    from harness.config.plugins import bundle_skills, unavailable_skills
+
+    withheld = frozenset(getattr(config, "withheld_skills", None) or ())
+    if left_bundles := left_out_bundles():
+        withheld |= bundle_skills(left_bundles)
+    off = sets_off(ceiling)
+    if skill_servers := getattr(config, "skill_servers", None):
+        available = (
+            (reach if reach is not None else connected)
+            if "execute_code" not in off
+            else {
+                server
+                for tool in direct_tools
+                if (server := (direct_tool_meta(tool) or {}).get("server")) is not None
+                and (reach is None or server in reach)
+            }
+        )
+        if available is not None:
+            withheld |= unavailable_skills(skill_servers, frozenset(available))
+    registry = build_effective_skill_registry(
+        feature_resolver=getattr(config, "feature_enabled", None),
+        disabled_skills=getattr(config, "disabled_skills", None) or (),
+        user_skills=getattr(config, "user_skills", None) or (),
+        user_skill_dir=getattr(config, "user_skill_dir", None),
+        workspace_skill_dir=getattr(config, "workspace_skill_dir", None),
+        withheld=withheld,
+        tool_sets_off=off,
+    )
+    return registry, withheld
 
 
 def get_skill_registry(
@@ -421,11 +490,12 @@ def skills_outside_sandbox() -> frozenset[str]:
     one reaches the agent only as a body injected from the host. A skill of a
     pack this process does not run is in it too (``absent_skills``). The
     sandbox sync leaves these out and a summary does not send the agent back
-    to them. A user's skill is never in it.
+    to them. A user's skill is never in it. The process's parts, whatever
+    turn's scope asks: every turn on a computer shares what it carries.
     """
     return absent_skills() | frozenset(
         name
-        for name, skill in builtin_skills().items()
+        for name, skill in builtin_skills(process_parts()[0]).items()
         if skill.hidden or not _is_enabled(skill)
     )
 

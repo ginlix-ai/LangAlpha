@@ -83,6 +83,8 @@ SKILLS: tuple[PlacedSkill, ...] = (
             command="market-watch",
             feature="market_watch",
             requires=("research-conventions",),
+            # It teaches watch_market, of the finance set.
+            tool_set="finance",
         ),
         after=None,
     ),

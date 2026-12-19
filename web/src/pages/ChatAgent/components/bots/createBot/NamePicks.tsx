@@ -12,7 +12,6 @@ import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { BOT_NAME_NOTE_MAX, BOT_NAME_STYLES } from './draft';
 import type { BotNameStyle, BotNameSuggestion } from '@/types/bots';
-import { BotAvatar } from '../BotAvatar';
 import { FIELD_LABEL, QUIET_CONTROL } from './layout';
 import type { NameSuggestionsApi } from './useNameSuggestions';
 
@@ -83,13 +82,12 @@ export function NamePicks({ names, name, handle, onPick }: {
               // person is at the controls that asked for them.
               autoFocus={i === 0 && !redrawn}
               onClick={() => onPick(s)}
-              className="press flex w-full min-w-0 items-center gap-2 rounded-lg border py-1.5 pl-2 pr-3 text-left text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover)"
+              className="press flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover)"
               style={{
                 color: 'var(--color-text-primary)',
                 borderColor: chosen ? 'var(--color-text-primary)' : 'var(--color-border-default)',
               }}
             >
-              <BotAvatar name={s.name} size={22} filled={chosen} />
               <span className="min-w-0 truncate">{s.name}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>@{s.handle}</span>
             </button>

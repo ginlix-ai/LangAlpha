@@ -321,3 +321,18 @@ async def test_a_shared_threads_briefs_name_its_members(monkeypatch):
     await rules.digest_brief("t-1", state)
 
     assert seen == {"thread": True, "digest": True}
+
+
+def test_a_changed_configuration_moves_the_session_whatever_its_size_or_cache():
+    """A bot's profile or switches changed, or a fork took a bot's session
+    into another thread: the session's next turn start moves it to the
+    build's prompt and tools. A pin from before pins recorded one is
+    unchanged; idle, the move is due as at the turn start."""
+    changed = records(minutes_ago=1, tokens=1_000, source_digest="build-2", configuration="a bot's earlier profile")
+    assert CompactionRules(150_000).repin_plan(changed, CURRENT, NOW) == (True, "reconfigured")
+    assert CompactionRules(150_000, threshold=300_000).idle_plan(changed) == (True, "reconfigured")
+
+    same = records(minutes_ago=1, tokens=1_000, source_digest="build-2", configuration=compaction.release.configuration())
+    assert CompactionRules(150_000).repin_plan(same, CURRENT, NOW) == (False, "inputs_only")
+    legacy = records(minutes_ago=1, tokens=1_000, source_digest="build-2")
+    assert CompactionRules(150_000).repin_plan(legacy, CURRENT, NOW) == (False, "inputs_only")

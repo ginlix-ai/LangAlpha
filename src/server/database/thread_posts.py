@@ -85,14 +85,15 @@ _FILES = """
 _POST_SELECT = f"""
     SELECT p.post_id::text AS post_id, p.thread_id::text AS thread_id, p.post_seq, p.number,
            p.author_kind, p.user_id, u.name AS user_name, p.bot_id::text AS bot_id, p.bot_name,
-           p.bot_handle, p.to_bot_id::text AS to_bot_id, tb.name AS to_bot_name,
-           tb.handle AS to_bot_handle, tb.user_id::text AS to_bot_owner_id,
-           tu.name AS to_bot_owner_name, p.text, p.created_at,
+           p.bot_handle, ab.settings->'avatar' AS bot_look, p.to_bot_id::text AS to_bot_id,
+           tb.name AS to_bot_name, tb.handle AS to_bot_handle, tb.user_id::text AS to_bot_owner_id,
+           tu.name AS to_bot_owner_name, tb.settings->'avatar' AS to_bot_look, p.text, p.created_at,
            p.parent_post_id::text AS parent_id, pp.number AS parent_number,
            p.quote_post_id::text AS quote_post_id, p.quote_text, q.number AS quote_number,
            q.author_kind AS quote_author_kind, q.user_id AS quote_user_id,
            qu.name AS quote_user_name, q.bot_id::text AS quote_bot_id,
            q.bot_name AS quote_bot_name, q.bot_handle AS quote_bot_handle,
+           qb.settings->'avatar' AS quote_bot_look,
            left(q.text, {QUOTED_CHARS}) AS quote_post_text, char_length(q.text) AS quote_post_chars,
            sp.post_id::text AS spot_root_id, sp.number AS spot_root_number,
            sp.anchor AS spot_anchor, (p.anchor IS NOT NULL) AS spot_opens,
@@ -103,20 +104,23 @@ _POST_SELECT = f"""
            fp.created_at AS spot_on_created_at, fp.author_kind AS spot_on_author_kind,
            fp.user_id AS spot_on_user_id, fu.name AS spot_on_user_name,
            fp.bot_id::text AS spot_on_bot_id, fp.bot_name AS spot_on_bot_name,
-           fp.bot_handle AS spot_on_bot_handle,
+           fp.bot_handle AS spot_on_bot_handle, fb.settings->'avatar' AS spot_on_bot_look,
            {_FILES}
       FROM thread_posts p
       LEFT JOIN users u ON u.user_id = p.user_id
+      LEFT JOIN bots ab ON ab.bot_id = p.bot_id
       LEFT JOIN bots tb ON tb.bot_id = p.to_bot_id
       LEFT JOIN users tu ON tu.user_id = tb.user_id
       LEFT JOIN thread_posts pp ON pp.post_id = p.parent_post_id
       LEFT JOIN thread_posts q ON q.post_id = p.quote_post_id
       LEFT JOIN users qu ON qu.user_id = q.user_id
+      LEFT JOIN bots qb ON qb.bot_id = q.bot_id
       LEFT JOIN thread_posts sp
              ON sp.post_id = COALESCE(p.parent_post_id, p.post_id) AND sp.anchor IS NOT NULL
       LEFT JOIN thread_post_files sf ON sf.file_id = sp.file_id
       LEFT JOIN thread_posts fp ON fp.post_id = sf.post_id
       LEFT JOIN users fu ON fu.user_id = fp.user_id
+      LEFT JOIN bots fb ON fb.bot_id = fp.bot_id
 """
 
 #: Why a write was refused under its locks; ``seat`` for a bot is also its
@@ -413,7 +417,8 @@ _SUMMARIES_SQL = f"""
       JOIN LATERAL (
           SELECT COALESCE(jsonb_agg(jsonb_build_object(
                      'author_kind', d.author_kind, 'user_id', d.user_id, 'user_name', u.name,
-                     'bot_id', d.bot_id::text, 'bot_name', d.bot_name, 'bot_handle', d.bot_handle
+                     'bot_id', d.bot_id::text, 'bot_name', d.bot_name, 'bot_handle', d.bot_handle,
+                     'bot_look', cb.settings->'avatar'
                  ) ORDER BY d.created_at DESC, d.post_id DESC), '[]'::jsonb) AS people
             FROM (
                 SELECT * FROM (
@@ -427,6 +432,7 @@ _SUMMARIES_SQL = f"""
                 ORDER BY writers.created_at DESC, writers.post_id DESC LIMIT {COMMENT_PEOPLE}
             ) d
             LEFT JOIN users u ON u.user_id = d.user_id
+            LEFT JOIN bots cb ON cb.bot_id = d.bot_id
       ) w ON TRUE
 """
 

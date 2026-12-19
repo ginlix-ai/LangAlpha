@@ -639,6 +639,8 @@ async def _handle_send_message(
         from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
+        from src.server.services.agent_profiles import TurnBot
+        from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
         from harness.config.agent import CredentialSource
 
@@ -649,6 +651,9 @@ async def _handle_send_message(
         held_model = thread_meta.get("llm_model") if thread_meta else None
         thread_picks = ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
 
+        # The bot whose own conversation it is, read once for the turn: its
+        # config is resolved under the scope its agent is built and run with.
+        turn_bot = await TurnBot.read(conversation_bot_id(thread_meta), user_id=identity.owner)
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
@@ -661,6 +666,7 @@ async def _handle_send_message(
             reasoning_effort=getattr(request, "reasoning_effort", None),
             fast_mode=getattr(request, "fast_mode", None),
             enabled_subagents=request.subagents_enabled,
+            bot=turn_bot,
         )
 
         # A report-back or a channel message has nobody at a client to
@@ -749,6 +755,7 @@ async def _handle_send_message(
         ),
         extra_configurable=_automation_configurable(request),
         setup_over=setup_over,
+        bot=turn_bot,
     )
 
     if not is_dispatch:

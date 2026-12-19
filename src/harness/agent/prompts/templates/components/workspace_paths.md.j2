@@ -39,8 +39,8 @@ Always organize data and charts into their subdirectories, never scatter loose f
 
 ## Path Rules
 
-Always use RELATIVE paths for ExecuteCode and File tools{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which stay absolute{% endif %}. Bash accepts both.
-{% if guidance | default("detailed") == "detailed" %}
+Always use RELATIVE paths for {% if code_enabled | default(true) %}ExecuteCode and {% endif %}File tools{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which stay absolute{% endif %}.{% if bash_enabled | default(true) %} Bash accepts both.{% endif +%}
+{% if guidance | default("detailed") == "detailed" and code_enabled | default(true) %}
 
 ```python
 # Task work — data and charts in subdirs
@@ -61,10 +61,10 @@ Two different rules for embedding a chart, depending on the document:
 {% endif %}
 - **HTML** (`.html` served in the file panel): paths resolve from the document's own directory, so write the short path — `<img src="charts/revenue_trend.png">`.
 
-A path relative to the working directory starts with its folder (`<task_name>/`, `{{ workspace_paths.data }}/`), never with a slash: the file tools quietly read `/<task_name>/` as relative to the working directory, but `open()` in ExecuteCode and a path in Bash go to the real filesystem root, where none of these exist. Nothing here lives under `/workspace/`.
+A path relative to the working directory starts with its folder (`<task_name>/`, `{{ workspace_paths.data }}/`), never with a slash{% if code_enabled | default(true) or bash_enabled | default(true) %}: the file tools quietly read `/<task_name>/` as relative to the working directory, but {% if code_enabled | default(true) and bash_enabled | default(true) %}`open()` in ExecuteCode and a path in Bash go{% elif code_enabled | default(true) %}`open()` in ExecuteCode goes{% else %}a path in Bash goes{% endif %} to the real filesystem root, where none of these exist{% endif %}. Nothing here lives under `/workspace/`.
 {% if legacy_layout %}
 
 ## Older Files Here
 
-This workspace predates the current layout. Its files used to live directly under `{{ legacy_root }}/` and are now under `{{ working_directory }}/`; tool docs moved from `{{ legacy_tools_docs }}/` to `{{ workspace_paths.tools_docs }}/`. Scripts, `{{ workspace_paths.agent_md }}`, memory entries and older thread results may still spell the old paths. The file tools read the old absolute spelling correctly; `open()` in code and a path in Bash do not, so rewrite a stale path when you touch the file.
+This workspace predates the current layout. Its files used to live directly under `{{ legacy_root }}/` and are now under `{{ working_directory }}/`; tool docs moved from `{{ legacy_tools_docs }}/` to `{{ workspace_paths.tools_docs }}/`. Scripts, `{{ workspace_paths.agent_md }}`, memory entries and older thread results may still spell the old paths. The file tools read the old absolute spelling correctly{% if code_enabled | default(true) or bash_enabled | default(true) %}; {% if code_enabled | default(true) and bash_enabled | default(true) %}`open()` in code and a path in Bash do not{% elif code_enabled | default(true) %}`open()` in code does not{% else %}a path in Bash does not{% endif %}, so rewrite a stale path when you touch the file{% endif %}.
 {% endif %}

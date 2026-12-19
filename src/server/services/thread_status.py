@@ -94,6 +94,7 @@ async def read_next_summary(
     ``UNREAD`` rather than fail or hold up its caller."""
     from src.server.contracts.run_times import run_settled_at
     from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.agent_profiles import read_thread_scope
     from src.server.services.runs.pending_input import cache_clock_attempt
     from harness.agent.claude_code.session import claude_code_rules
     from harness.agent.middleware.compaction.rebuild import next_summary
@@ -108,16 +109,19 @@ async def read_next_summary(
                 values = extract_state_values(await get_checkpoint_tuple(thread_id, base))
             rules = claude_code_rules(values)
             records = await read_claude_session(thread_id, base) if rules else None
-            clock = await cache_clock_attempt(thread_id, latest)
+            clock, scope = await asyncio.gather(cache_clock_attempt(thread_id, latest), read_thread_scope(thread_id))
         settled_at = run_settled_at(clock)
-        if rules:
-            # Only a Claude Code thread loads the SDK, which a backend without
-            # the claude-code extra lacks (see the package docstring).
-            from harness.agent.claude_code import compaction as claude_code
+        # In the thread's scope: its pin is compared with the configuration
+        # its next turn runs with, as that turn start compares it.
+        with scope.bound():
+            if rules:
+                # Only a Claude Code thread loads the SDK, which a backend without
+                # the claude-code extra lacks (see the package docstring).
+                from harness.agent.claude_code import compaction as claude_code
 
-            found = claude_code.next_summary(rules, records, settled_at=settled_at)
-        else:
-            found = next_summary(values, settled_at=settled_at)
+                found = claude_code.next_summary(rules, records, settled_at=settled_at)
+            else:
+                found = next_summary(values, settled_at=settled_at)
     except Exception:
         logger.debug("next summary read failed for thread %s", thread_id, exc_info=True)
         return UNREAD

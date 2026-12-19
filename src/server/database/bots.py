@@ -94,36 +94,51 @@ async def hold_live_workspace(conn, workspace_id: str) -> None:
         raise WorkspaceGone()
 
 
-async def _delete_bots(cur, where: str, params: tuple) -> None:
+async def _delete_bots(cur, where: str, params: tuple) -> list[dict[str, Any]]:
     """Delete the bots ``where`` picks, first clearing both marks on every
     thread each had, its conversation and the work it handed off, so they
     stay as ordinary threads: the foreign key would clear ``bot_id`` alone.
     The bots are locked first, so a hand-off marking a thread meanwhile
-    either commits before the clear reads, or fails on the deleted bot."""
+    either commits before the clear reads, or fails on the deleted bot.
+
+    Each deleted bot's ``bot_id`` and the look it had (``avatar``), read by
+    the delete itself, so the caller can delete its photo once the
+    transaction has committed (``services.bots.avatar.drop_removed``)."""
     await cur.execute(f"SELECT 1 FROM bots WHERE {where} FOR UPDATE", params)
     await cur.execute(
         "UPDATE conversation_threads SET bot_id = NULL, bot_role = NULL"
         f" WHERE bot_id IN (SELECT bot_id FROM bots WHERE {where})",
         params,
     )
-    await cur.execute(f"DELETE FROM bots WHERE {where}", params)
+    await cur.execute(
+        f"DELETE FROM bots WHERE {where} RETURNING bot_id, settings->'avatar' AS avatar",
+        params,
+    )
+    return [
+        {"bot_id": str(row["bot_id"]), "avatar": row["avatar"]}
+        for row in await cur.fetchall() or ()
+    ]
 
 
-async def retire_for_workspace(cur, workspace_id: str) -> None:
+async def retire_for_workspace(cur, workspace_id: str) -> list[dict[str, Any]]:
     """In a workspace's delete, under its row's lock: delete the bots that
     live there and clear it on the bots that hand work to it. A deleted
     workspace is never restored, so a bot living there could never be
     opened again. Its conversation is one of the workspace's threads, which
     the delete already ends for good, so it is left unmarked rather than
     archived, like the threads the bot handed work to. The bots seated on
-    it leave it, as the foreign key would take their seats with the row."""
+    it leave it, as the foreign key would take their seats with the row.
+    The deleted bots, as ``_delete_bots`` returns them, for their photos."""
     await cur.execute("DELETE FROM bot_seats WHERE workspace_id = %s", (workspace_id,))
-    await _delete_bots(cur, "workspace_id = %s AND reach = 'workspace'", (workspace_id,))
+    removed = await _delete_bots(
+        cur, "workspace_id = %s AND reach = 'workspace'", (workspace_id,)
+    )
     await cur.execute(
         "UPDATE bots SET workspace_id = NULL, updated_at = NOW()"
         " WHERE workspace_id = %s AND reach = 'all'",
         (workspace_id,),
     )
+    return removed
 
 
 def _bot(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -183,6 +198,21 @@ async def get_bot(bot_id: str, user_id: str, *, conn=None) -> Optional[dict[str,
                 (bot_id, user_id),
             )
             return _bot_row(cur, await cur.fetchone())
+
+
+async def get_bot_look_locked(bot_id: str, user_id: str) -> Any:
+    """The person's bot's look, None when it has none or is gone, read under a
+    share lock on its row: a write still in flight on the row is waited out,
+    so what is read is what that write left, never the look it replaces."""
+    async with pool.get_db_connection() as db:
+        async with db.cursor(row_factory=tuple_row) as cur:
+            await cur.execute(
+                "SELECT settings -> 'avatar' FROM bots"
+                " WHERE bot_id = %s AND user_id = %s FOR SHARE",
+                (bot_id, user_id),
+            )
+            row = await cur.fetchone()
+    return row[0] if row else None
 
 
 async def has_bot(bot_id: str, user_id: str, *, conn=None) -> bool:
@@ -263,6 +293,7 @@ async def update_bot(
     settings: Optional[dict[str, Any]] = None,
     keeps_description: Optional[bool] = None,
     workspace_id: Any = _UNSET,
+    replaced_look: Optional[list[Any]] = None,
 ) -> Optional[dict[str, Any]]:
     """Apply what is given in one transaction and return the bot, or None
     when it is not the person's. ``settings`` is merged key by key into what
@@ -270,7 +301,12 @@ async def update_bot(
     start over (``notes_messages``) when keeping is turned on or the
     description is cleared while kept; the database refuses an empty
     description on a bot that does not keep its own. Raises ``HandleTaken``,
-    ``DescriptionRequired``, ``WorkspaceFixed`` or ``WorkspaceGone``."""
+    ``DescriptionRequired``, ``WorkspaceFixed`` or ``WorkspaceGone``.
+
+    ``replaced_look``, when given and ``settings`` sets a look, receives the
+    look the write replaced, read under the row's lock in the same
+    transaction: of two writes at once, the second sees the first's look, so
+    no photo is left that no look shows."""
     sets = ["updated_at = NOW()"]
     params: dict[str, Any] = {"bot": bot_id, "user": user_id}
     for column, value in (("name", name), ("handle", handle), ("description", description)):
@@ -303,6 +339,15 @@ async def update_bot(
     async with pool.get_db_connection() as conn, conn.transaction():
         if workspace_id is not _UNSET and workspace_id is not None:
             await hold_live_workspace(conn, workspace_id)
+        if replaced_look is not None and settings and "avatar" in settings:
+            held = await (
+                await conn.execute(
+                    f"SELECT settings->'avatar' FROM bots WHERE {where} FOR UPDATE",
+                    params,
+                )
+            ).fetchone()
+            if held is not None:
+                replaced_look.append(held[0])
         try:
             cur = await conn.execute(
                 f"UPDATE bots SET {', '.join(sets)} WHERE {where}", params
@@ -322,13 +367,16 @@ async def update_bot(
         return await get_bot(bot_id, user_id, conn=conn)
 
 
-async def delete_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
+async def delete_bot(
+    bot_id: str, user_id: str
+) -> Optional[tuple[dict[str, Any], list[dict[str, Any]]]]:
     """Archive the bot's conversation and delete the bot, in one
     transaction, leaving every thread it had as an ordinary one
     (``_delete_bots``). The archived thread's ``thread_id`` and
     ``workspace_id``, empty when the bot had no thread, for the caller to
-    end what archiving ends once this has committed; None when the bot is
-    not the person's."""
+    end what archiving ends once this has committed, and the deleted bot as
+    ``_delete_bots`` returns it, for its photo; None when the bot is not the
+    person's."""
     async with pool.get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -359,8 +407,8 @@ async def delete_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
                 row = await cur.fetchone()
                 if row is not None:
                     archived = {k: str(v) for k, v in row.items()}
-            await _delete_bots(cur, "bot_id = %s", (bot_id,))
-    return archived
+            removed = await _delete_bots(cur, "bot_id = %s", (bot_id,))
+    return archived, removed
 
 
 #: A query row the person typed into their bot's conversation: a send of

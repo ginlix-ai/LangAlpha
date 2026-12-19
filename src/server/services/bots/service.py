@@ -33,7 +33,13 @@ from src.server.database.workspace import (
     get_or_create_home_workspace,
     get_workspace,
 )
-from src.server.models.bot import DESCRIPTION_REQUIRED, BotCreateIn, BotUpdateIn
+from src.server.models.bot import (
+    DESCRIPTION_REQUIRED,
+    BotCreateIn,
+    BotSettings,
+    BotUpdateIn,
+    stored_tools,
+)
 from src.server.services.features import user_feature_enabled
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_handles import issue_new
@@ -44,8 +50,87 @@ logger = logging.getLogger(__name__)
 FEATURE = "bots"
 
 
-def _refuse(status: int, type: str, message: str) -> NoReturn:
-    raise HTTPException(status_code=status, detail={"type": type, "message": message})
+def _refuse(status: int, type: str, message: str, field: str | None = None) -> NoReturn:
+    detail = {"type": type, "message": message}
+    if field:
+        detail["field"] = field
+    raise HTTPException(status_code=status, detail=detail)
+
+
+def _sent_settings(settings: BotSettings | None) -> dict[str, Any]:
+    """The keys of ``settings`` the client sent, a look whole: its defaults
+    are part of the look the person saw, so they are stored with it. Tools
+    go as stored: only the lists with something off, null for nothing."""
+    if settings is None:
+        return {}
+    sent = settings.model_dump(exclude_unset=True)
+    if sent.get("avatar") is not None and settings.avatar is not None:
+        sent["avatar"] = settings.avatar.model_dump()
+    if "tools" in sent:
+        sent["tools"] = settings.tools.stored() if settings.tools is not None else None
+    return sent
+
+
+def profiles_module() -> Any:
+    from src.server.services import agent_profiles
+
+    return agent_profiles
+
+
+def _check_look_and_tools(
+    settings: dict[str, Any], stored: dict[str, Any] | None = None
+) -> None:
+    """Refuse the picks of a profile, a look and tools that cannot hold, each
+    with the ``field`` the web shows it on. ``settings`` holds the keys sent,
+    ``stored`` the bot's settings before them.
+
+    A tool name is checked against every profile of the deployment, not the
+    bot's own: a name its profile lacks is kept and does nothing, so it comes
+    back with the profile that has it. A name the bot already has off is
+    taken too, even when no profile running has it (its pack was taken
+    away): it does nothing, and a client resending the list it read must
+    not be refused for it."""
+    avatar = settings.get("avatar")
+    if avatar is not None and avatar.get("kind") == "photo":
+        _refuse(
+            422,
+            "avatar_photo_upload_only",
+            "A photo is set by uploading it, not by sending its address.",
+            "avatar",
+        )
+    tools = settings.get("tools")
+    if settings.get("profile") is None and not tools:
+        return
+    profiles = profiles_module()
+    names = [p.name for p in profiles.profiles()]
+    if settings.get("profile") is not None and settings["profile"] not in names:
+        _refuse(
+            422,
+            "unknown_profile",
+            f"Unknown profile: {settings['profile']}. Use {', '.join(names)}.",
+            "profile",
+        )
+    if not tools:
+        return
+    kept = stored_tools((stored or {}).get("tools")) or {}
+    for field, kind, known_of in (
+        ("words_off", "tool", profiles.tool_words),
+        ("switches_off", "switch", profiles.switches),
+    ):
+        sent = tools.get(field)
+        if not sent:
+            continue
+        known = list(dict.fromkeys(n for name in names for n in known_of(name)))
+        unknown = [n for n in sent if n not in known and n not in kept.get(field, ())]
+        if unknown:
+            _refuse(
+                422,
+                f"unknown_{kind}",
+                f"Unknown {kind}: {', '.join(unknown)}. Use {', '.join(known) or 'none'}.",
+                f"tools.{field}",
+            )
+        # Canonical order, then the names kept from before.
+        tools[field] = [n for n in known if n in sent] + [n for n in sent if n not in known]
 
 
 def _not_found() -> NoReturn:
@@ -121,7 +206,8 @@ async def create_bot(user_id: str, body: BotCreateIn) -> dict[str, Any]:
             _refuse(403, "forbidden", "Forbidden")
         thread_workspace_id = str(home["workspace_id"])
 
-    settings = body.settings.model_dump(exclude_unset=True) if body.settings else {}
+    settings = _sent_settings(body.settings)
+    _check_look_and_tools(settings)
     keeps = bool(settings.pop("keeps_description", False))
     bot_id, thread_id = str(uuid.uuid4()), str(uuid.uuid4())
     try:
@@ -179,11 +265,14 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
         for field in ("name", "handle", "description")
         if field in sent and getattr(body, field) is not None
     }
-    settings = (
-        body.settings.model_dump(exclude_unset=True)
-        if "settings" in sent and body.settings is not None
-        else {}
+    settings = _sent_settings(body.settings) if "settings" in sent else {}
+    # What the tools check compares against.
+    before = (
+        await bots_db.get_bot(bot_id, user_id)
+        if settings.get("tools") or "avatar" in settings
+        else None
     )
+    _check_look_and_tools(settings, (before or {}).get("settings"))
     keeps = settings.pop("keeps_description", None)
     if keeps is None and changes.get("description"):
         keeps = False
@@ -197,6 +286,10 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
             if body.workspace_id is None
             else await own_workspace_id(user_id, body.workspace_id)
         )
+    # The look a new one replaces, read by the write itself.
+    replaced: list[Any] = []
+    if "avatar" in settings:
+        changes["replaced_look"] = replaced
     try:
         row = await bots_db.update_bot(bot_id, user_id, **changes)
     except bots_db.HandleTaken:
@@ -209,6 +302,10 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
         _workspace_not_found()
     if row is None:
         _not_found()
+    if "avatar" in settings:
+        from src.server.services.bots.avatar import drop_replaced
+
+        await drop_replaced(bot_id, (replaced or [None])[0], row)
     conversation = row.get("conversation")
     if "name" in changes and conversation is not None:
         from src.server.services.thread_feed import publish_thread_title
@@ -227,12 +324,15 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
 async def delete_bot(user_id: str, bot_id: str) -> None:
     """Archive the bot's conversation and delete the bot in one transaction,
     then end what archiving a thread ends (its wakeups and background
-    commands). The threads it handed work to stay where they are, unmarked."""
+    commands), and delete its photo. The threads it handed work to stay
+    where they are, unmarked."""
+    from src.server.services.bots.avatar import drop_removed
     from src.server.services.thread_archive import thread_archived
 
-    archived = await bots_db.delete_bot(_bot_id(bot_id), user_id)
-    if archived is None:
+    deleted = await bots_db.delete_bot(_bot_id(bot_id), user_id)
+    if deleted is None:
         _not_found()
+    archived, removed = deleted
     if archived:
         await thread_archived(
             user_id=user_id,
@@ -240,6 +340,9 @@ async def delete_bot(user_id: str, bot_id: str) -> None:
             workspace_id=archived["workspace_id"],
         )
     logger.info("[bots] deleted bot_id=%s", bot_id)
+    # Last: a slow or failed storage call must not hold up or skip what
+    # archiving ends, and a photo left behind is only storage.
+    await drop_removed(removed)
 
 
 async def bot_work_threads(
@@ -255,3 +358,18 @@ async def bot_work_threads(
     return await get_threads_for_user(
         user_id, limit=limit, offset=offset, sort_by="created_at", work_of_bot=bot_id
     )
+
+
+async def set_avatar(
+    user_id: str, bot_id: str, avatar: dict[str, Any]
+) -> tuple[dict[str, Any], Any]:
+    """Store ``avatar``, a photo the upload made, as the bot's look, and
+    return the bot and the look it replaced. The person's own bot only; any
+    other look is a settings write."""
+    replaced: list[Any] = []
+    row = await bots_db.update_bot(
+        _bot_id(bot_id), user_id, settings={"avatar": avatar}, replaced_look=replaced
+    )
+    if row is None:
+        _not_found()
+    return row, (replaced or [None])[0]

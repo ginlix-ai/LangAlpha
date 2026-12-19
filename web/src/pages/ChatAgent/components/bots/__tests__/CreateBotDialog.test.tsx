@@ -13,6 +13,7 @@ import '@testing-library/jest-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { queryKeys } from '@/lib/queryKeys';
+import type { BotOptions } from '@/types/bots';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { closeComputersPanel, useComputersHost } from '../../../hooks/computerPanelStore';
 import { createWorkspace } from '../../../utils/api';
@@ -26,6 +27,7 @@ vi.mock('@/api/bots', () => ({
   createBot: vi.fn(),
   updateBot: vi.fn(),
   deleteBot: vi.fn(),
+  getBotOptions: vi.fn(),
 }));
 const WORKSPACES = [
   { workspace_id: 'ws-semis', name: 'Semis coverage' },
@@ -70,7 +72,12 @@ vi.mock('@/hooks/useAccount', () => ({
     setterName: () => ({ start: '', mid: '' }),
   }),
 }));
-import { createBot, suggestBot } from '@/api/bots';
+vi.mock('@/components/botCharacter/BotStudio', () => ({
+  BotStudio: ({ look, onChange }: { look: { kind: string }; onChange: (look: unknown) => void }) => (
+    <button type="button" onClick={() => onChange({ ...look, hue: 'rose' })}>Make it rose</button>
+  ),
+}));
+import { createBot, getBotOptions, suggestBot } from '@/api/bots';
 const mockSuggest = vi.mocked(suggestBot);
 const mockCreate = vi.mocked(createBot);
 
@@ -79,9 +86,22 @@ function Where() {
   return <div data-testid="where">{useLocation().pathname}</div>;
 }
 
-function renderDialog() {
+const OPTIONS: BotOptions = {
+  profiles: [
+    { name: 'general', tool_words: ['web', 'code', 'shell'], switches: ['connectors'] },
+    { name: 'area', tool_words: ['web', 'code', 'shell', 'area_data'], switches: ['connectors'] },
+  ],
+  default_profile: 'area',
+  photo_upload: false,
+  photo_max_bytes: 5 * 1024 * 1024,
+  photo_types: ['image/png'],
+};
+
+/** `options: null` leaves the options to be read from the server. */
+function renderDialog({ options }: { options?: BotOptions | null } = {}) {
   const onOpenChange = vi.fn();
   const client = botsClient({ bots: [] });
+  if (options !== null) client.setQueryData(queryKeys.bots.options(), options ?? { ...OPTIONS, profiles: [OPTIONS.profiles[0]], default_profile: 'general' });
   for (const ws of WORKSPACES) client.setQueryData(queryKeys.workspaces.detail(ws.workspace_id), ws);
   render(
     <QueryClientProvider client={client}>
@@ -119,6 +139,9 @@ function level(label: string) {
   if (!found) throw new Error(`no level labelled ${label}`);
   return found;
 }
+
+/** The look the dialog showed, which create stores. */
+const LOOK = expect.objectContaining({ kind: 'character' });
 
 const nameField = () => screen.getByLabelText('Name') as HTMLInputElement;
 const handleField = () => screen.getByLabelText('Handle') as HTMLInputElement;
@@ -210,6 +233,7 @@ describe('CreateBotDialog', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(mockCreate).toHaveBeenCalledWith({
       description: 'Watch the chip names I follow', name: 'Scout', handle: 'semis-scout', workspace_id: 'ws-semis',
+      settings: { avatar: LOOK },
     });
     expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/t-new');
   });
@@ -223,7 +247,7 @@ describe('CreateBotDialog', () => {
     expect(screen.getByText('No description yet. It writes one after your first few messages.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
-      name: 'Remy', handle: 'remy', settings: { keeps_description: true },
+      name: 'Remy', handle: 'remy', settings: { keeps_description: true, avatar: LOOK },
     }));
   });
 
@@ -250,7 +274,7 @@ describe('CreateBotDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
       description: 'Watch the chip names I follow', name: 'Ledger', handle: 'ledger',
-      reach: 'workspace', workspace_id: 'ws-new',
+      reach: 'workspace', workspace_id: 'ws-new', settings: { avatar: LOOK },
     }));
   });
 
@@ -365,6 +389,7 @@ describe('CreateBotDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
     expect(screen.queryByLabelText('Work style')).toBeNull();
     expect(screen.queryByLabelText('Hands work to')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
@@ -373,6 +398,7 @@ describe('CreateBotDialog', () => {
       handle: 'semis-scout',
       reach: 'workspace',
       workspace_id: 'ws-banks',
+      settings: { avatar: LOOK },
       model: 'deepseek-pro',
       effort: 'high',
     }));
@@ -409,6 +435,7 @@ describe('CreateBotDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith({
       description: 'Watch the chip names I follow', name: 'Scout', handle: 'semis-scout', workspace_id: 'ws-semis',
+      settings: { avatar: LOOK },
     }));
   });
 
@@ -586,5 +613,199 @@ describe('CreateBotDialog', () => {
       expect(handleField().value).toBe('quarterly-earnings');
     });
   });
-});
 
+  describe('presets', () => {
+    const box = () => screen.getByLabelText('What should it do for you?') as HTMLTextAreaElement;
+
+    it("offers the base's starting points and one per other profile, with no profile they have none", async () => {
+      renderDialog({ options: OPTIONS });
+      const group = screen.getByRole('group', { name: 'Start from' });
+      expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+        'General assistant', 'Writing partner', 'Researcher', 'Area',
+      ]);
+    });
+
+    it('only fills the fields: the description, profile, tone and the look', async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      renderDialog({ options: OPTIONS });
+      await userEvent.click(screen.getByRole('button', { name: 'Researcher' }));
+      expect(screen.getByRole('button', { name: 'Researcher' })).toHaveAttribute('aria-pressed', 'true');
+      expect(box().value).toMatch(/^Research questions in depth/);
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      expect(screen.getByText('Built from the General profile')).toBeInTheDocument();
+      expect(screen.getByText('Replies in a formal tone')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+      expect(mockCreate.mock.calls[0][0].settings).toEqual({
+        avatar: expect.objectContaining({ kind: 'character', accessory: 'glasses' }),
+        profile: 'general',
+        tone: 'formal',
+      });
+    });
+
+    it("narrows the writer's tools", async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      renderDialog({ options: OPTIONS });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      expect(screen.getByText('Uses only Web search and fetch')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+      expect(mockCreate.mock.calls[0][0].settings).toEqual({
+        avatar: expect.objectContaining({ accessory: 'sprout' }), profile: 'general', tone: 'warm', tools: { words_off: ['code', 'shell'] },
+      });
+    });
+
+    it("replaces an earlier preset's fields, and the default profile saves none", async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      renderDialog({ options: OPTIONS });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Area' }));
+      expect(box().value).toBe('');
+      await userEvent.type(box(), 'Track my area');
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+      expect(mockCreate.mock.calls[0][0].settings).toEqual({ avatar: LOOK });
+    });
+
+    it('fills a preset picked before the options come once they do, and never guesses the default', async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      let answer!: (options: BotOptions) => void;
+      vi.mocked(getBotOptions).mockReturnValueOnce(new Promise((r) => { answer = r; }));
+      renderDialog({ options: null });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await act(async () => { answer(OPTIONS); });
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+      expect(mockCreate.mock.calls[0][0].settings).toMatchObject({
+        profile: 'general', tone: 'warm', tools: { words_off: ['code', 'shell'] },
+      });
+    });
+
+    it('holds the dialog busy while Create waits on the options for a preset', async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      let answer!: (options: BotOptions) => void;
+      vi.mocked(getBotOptions)
+        .mockRejectedValueOnce(new Error('down'))
+        .mockReturnValueOnce(new Promise((r) => { answer = r; }));
+      renderDialog({ options: null });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: /Creating/ })).toBeDisabled());
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Customize' })).toBeDisabled();
+      await act(async () => { answer(OPTIONS); });
+      await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    });
+
+    it("keeps a waiting preset's profile and tools through a Customize Cancel", async () => {
+      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+      let answer!: (options: BotOptions) => void;
+      vi.mocked(getBotOptions).mockReturnValueOnce(new Promise((r) => { answer = r; }));
+      renderDialog({ options: null });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+      // The options come while Customize is open, then the person cancels it.
+      await act(async () => { answer(OPTIONS); });
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+      expect(mockCreate.mock.calls[0][0].settings).toMatchObject({
+        profile: 'general', tone: 'warm', tools: { words_off: ['code', 'shell'] },
+      });
+    });
+
+    it('asks for the options again on Create where they never came, and says so', async () => {
+      vi.mocked(getBotOptions).mockRejectedValue(Object.assign(new Error('nope'), { response: { status: 400, data: {} } }));
+      renderDialog({ options: null });
+      await userEvent.click(screen.getByRole('button', { name: 'Writing partner' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+      expect(await screen.findByText("Couldn't load what this bot can be set to. Try again.")).toBeInTheDocument();
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
+
+    it("keeps the person's own words", async () => {
+      renderDialog({ options: OPTIONS });
+      await userEvent.type(box(), 'My own words');
+      await userEvent.click(screen.getByRole('button', { name: 'General assistant' }));
+      expect(box().value).toBe('My own words');
+    });
+  });
+
+  it('opens the look and Customize as pages of their own, and Cancel puts back what they opened on', async () => {
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: 'Change look' }));
+    // The page replaces the form rather than growing under it.
+    expect(screen.queryByRole('button', { name: 'Create bot' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Make it rose' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Create bot' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    expect(screen.queryByRole('button', { name: 'Create bot' })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Tone'), 'warm');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/warm tone/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Customize' })).toHaveFocus();
+  });
+
+  it('gives focus back to the page button only on the way back from its page', async () => {
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: 'Change look' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.getByRole('button', { name: 'Change look' })).toHaveFocus();
+    // Out to the description and on again: the first name, as at first.
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('button', { name: /Scout/ })).toHaveFocus();
+  });
+
+  it('takes Escape on the look or Customize page for its Cancel, keeping the draft', async () => {
+    const { onOpenChange } = renderDialog();
+    await describeIt();
+    // Ledger's own look is moss.
+    await userEvent.click(screen.getByRole('button', { name: /Ledger/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Change look' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Make it rose' }));
+    await userEvent.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Change look' })).toHaveFocus();
+    expect(nameField().value).toBe('Ledger');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    await userEvent.selectOptions(screen.getByLabelText('Tone'), 'warm');
+    await userEvent.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.queryByText(/warm tone/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Customize' })).toHaveFocus();
+
+    // The look it shows is still the name's: the rose was put back.
+    mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+    expect(mockCreate.mock.calls[0][0].settings?.avatar).toEqual(expect.objectContaining({ hue: 'moss' }));
+  });
+
+  it('stores the look changed in the studio', async () => {
+    mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: 'Change look' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Make it rose' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    // Back on the name step, Change look has focus again.
+    expect(screen.getByRole('button', { name: 'Change look' })).toHaveFocus();
+    // A new name keeps the look the person made.
+    await userEvent.click(screen.getByRole('button', { name: /Ledger/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+    expect(mockCreate.mock.calls[0][0].settings?.avatar).toEqual(expect.objectContaining({ kind: 'character', hue: 'rose' }));
+  });
+});

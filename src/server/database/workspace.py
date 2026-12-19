@@ -1755,6 +1755,7 @@ async def delete_workspace(
     *,
     bound_to: Optional[str] = None,
     keep_folder: bool = False,
+    retired_bots: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Project deletion must leave the shared computer alone.
 
@@ -1767,6 +1768,10 @@ async def delete_workspace(
     with ``folder_kept`` and nothing queues its removal. That choice depends on
     the computer, so ``bound_to`` names the one it was made for, and a row a
     move has bound elsewhere since is refused rather than decided wrongly.
+
+    ``retired_bots``, when given, receives the bots the delete retired
+    (``bots.retire_for_workspace``), so the caller can drop their photos once
+    the delete has committed.
     """
     from src.server.database.egress_grants import (
         lock_user_egress_state,
@@ -1854,7 +1859,9 @@ async def delete_workspace(
                     )
                     from src.server.database.bots import retire_for_workspace
 
-                    await retire_for_workspace(cur, workspace_id)
+                    retired = await retire_for_workspace(cur, workspace_id)
+                    if retired_bots is not None:
+                        retired_bots.extend(retired)
 
         if result:
             logger.info(f"Deleted workspace: {workspace_id}")

@@ -26,6 +26,8 @@ if TYPE_CHECKING:
         TurnContext,
     )
     from harness.agent.middleware.skills.registry import SkillDefinition
+    from harness.agent.prompts import RegistryTools
+    from harness.agent.subagents.ceiling import CeilingPlan
     from harness.config.agent import Admitted, AgentConfig, TaskModel
     from harness.core.project_context import ProjectContext
 
@@ -56,6 +58,9 @@ def subagent_compiler(
     prompt_vars: Mapping[str, bool] | None = None,
     shared: bool = False,
     drive: DriveView | None = None,
+    ceiling: CeilingPlan | None = None,
+    reach: frozenset[str] | None = None,
+    registry: Callable[[], RegistryTools | None] | None = None,
 ) -> SubagentCompiler:
     """What compiles the turn's subagents into the specs ``SubAgentMiddleware``
     takes (``create_subagents``), and one of them again on a model a Task
@@ -78,6 +83,10 @@ def subagent_compiler(
     ``drive`` is what of the Drive the main agent's prompt names; the
     knowledge bases are named even with no Drive of its own in a shared
     workspace's build.
+    ``ceiling`` and ``reach`` are the turn's ceiling as its build planned it
+    and the servers it leaves the turn (``turn_reach``), which no subagent
+    goes above; ``registry`` reads the build's MCP registry, once for the
+    build and its subagents.
     """
     tool_sets: dict[str, list[Any]] = {
         "execute_code": [execute_code],
@@ -108,6 +117,9 @@ def subagent_compiler(
         sandbox_tools=sandbox_tools,
         prompt_vars=prompt_vars,
         drive=drive,
+        ceiling=ceiling,
+        reach=reach,
+        registry=registry,
         context=SubagentContext.build(
             turn_context=turn_context,
             user_profile=user_profile,

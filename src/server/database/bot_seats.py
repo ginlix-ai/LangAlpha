@@ -50,7 +50,8 @@ _CHAT_OPEN = chat_open_sql("bs", "ct")
 _SEAT_SELECT = f"""
     SELECT {SHARED_COLS}, bs.bot_id::text AS bot_id, bs.thread_id::text AS thread_id,
            bs.added_at, ct.title AS thread_title, {_CHAT_OPEN} AS chat_open,
-           b.name AS bot_name, b.handle AS bot_handle, b.user_id AS owner_id,
+           b.name AS bot_name, b.handle AS bot_handle, b.settings->'avatar' AS bot_look,
+           b.user_id AS owner_id,
            u.name AS owner_name, w.name AS workspace_name, m.role AS owner_role
       FROM bot_seats bs
       JOIN bots b ON b.bot_id = bs.bot_id

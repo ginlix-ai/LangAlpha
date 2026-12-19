@@ -71,6 +71,19 @@ def switchable_tool_sets() -> frozenset[str]:
     return _vocabulary(installed()).switchable
 
 
+def tool_words_of(parts: tuple[AgentPart, ...]) -> frozenset[str]:
+    """Every word a user switches with ``parts`` installed: the agent's own
+    and theirs. A bundled server names one of them to go off with it
+    (``harness.config.plugins.server_tool_words``)."""
+    return frozenset(_vocabulary(parts).words)
+
+
+def own_tool_sets() -> tuple[str, ...]:
+    """The agent's own sets, in the order they bind: every build binds them,
+    ``web_search`` only where a part gives the web tools."""
+    return (*_SETS_BEFORE_PARTS, *_SETS_AFTER_PARTS)
+
+
 def tool_set_order(parts: tuple[AgentPart, ...] | None = None) -> tuple[str, ...]:
     """Every set a word binds, and ``filesystem``, in the order a subagent
     binds them, with ``parts`` installed (the installed ones by default).

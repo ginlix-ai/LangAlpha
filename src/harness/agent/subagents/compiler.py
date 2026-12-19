@@ -10,9 +10,7 @@ The compiler handles:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import fields
-from functools import cached_property, lru_cache
-from types import MappingProxyType
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
@@ -22,11 +20,8 @@ from harness.agent.middleware.runtime_context.profile import turn_keys
 from harness.agent.middleware.skills.content import load_skill_content
 from harness.agent.middleware.skills.registry import SkillDefinition
 from harness.agent.parts import (
-    AgentPart,
     FeatureEnabled,
     PromptBuild,
-    installed,
-    merge_by_part,
     web_tools,
 )
 from harness.agent.prompts import (
@@ -38,6 +33,12 @@ from harness.agent.prompts import (
     read_registry_tools,
     resolve_prompt_guidance,
     workspace_path_vars,
+)
+from harness.agent.subagents.ceiling import (
+    CeilingPlan,
+    server_classes,
+    servers_allowed,
+    shell_reach,
 )
 from harness.agent.subagents.definition import SubagentDefinition
 from harness.config.plugins import unavailable_skills
@@ -65,35 +66,6 @@ _SECTION_DEFAULTS: dict[str, bool] = {
     "workspace_context": False,
     "ask_user_guidelines": False,
 }
-
-@lru_cache(maxsize=8)
-def _server_classes(
-    parts: tuple[AgentPart, ...],
-) -> Mapping[str, Callable[[str | None], bool]]:
-    # Keyed on the parts, as the tool words are: every subagent compile reads it.
-    named = [
-        (part.name, part.server_classes())
-        for part in parts
-        if part.server_classes is not None
-    ]
-    # A subagent reads the switch of each class's name off its definition, so
-    # a name with no switch there would fail every subagent build.
-    switches = {f.name for f in fields(SubagentDefinition)}
-    for part, classes in named:
-        for name in classes:
-            if name not in switches:
-                raise ValueError(
-                    f"the agent part {part!r} names the server class {name!r}, "
-                    "but a subagent definition has no switch of that name"
-                )
-    return MappingProxyType(merge_by_part("server class", named))
-
-
-def server_classes() -> Mapping[str, Callable[[str | None], bool]]:
-    """Each class of server the installed parts tell apart by address, by
-    the name of the subagent switch that allows it."""
-    return _server_classes(installed())
-
 
 def _with_preloaded(prompt: str, preloaded: str) -> str:
     """A standalone prompt closed by the block ``subagent_base.md.j2`` ends
@@ -186,6 +158,8 @@ def _tool_gates(bound: frozenset[str]) -> dict[str, bool]:
         "show_widget_enabled": "show_widget" in bound,
         "web_enabled": "web_search" in bound and web_tools() is not None,
         "bash_enabled": "bash" in bound,
+        # The code-only text, which the templates gate as the main agent's.
+        "code_enabled": "execute_code" in bound,
     }
 
 
@@ -195,6 +169,9 @@ class SubagentCompiler:
     Instances are created once per ``AgentBuilder.build()`` call and hold
     the runtime context (sandbox, tools, time, etc.) shared across all subagents.
     """
+
+    _ceiling: CeilingPlan | None = None
+    _reach: frozenset[str] | None = None
 
     def __init__(
         self,
@@ -215,8 +192,17 @@ class SubagentCompiler:
         context: SubagentContext | None = None,
         prompt_vars: Mapping[str, bool] | None = None,
         drive: DriveView | None = None,
+        ceiling: CeilingPlan | None = None,
+        reach: frozenset[str] | None = None,
+        registry: Callable[[], RegistryTools | None] | None = None,
     ) -> None:
         self._sandbox = sandbox
+        # The turn's ceiling, as its build planned it, and the servers it
+        # leaves the turn (``turn_reach``): no subagent goes above either.
+        self._ceiling = ceiling
+        self._reach = reach
+        # The build's one read of the registry, shared with its own summary.
+        self._read_registry = registry
         # What the prompts may point at of the person's own
         # (``IdentityGates.prompt_vars``); a bare build leaves the templates'
         # defaults, which point at all of it.
@@ -287,6 +273,8 @@ class SubagentCompiler:
         ``client`` and ``guidance`` run it on a model one Task names, over
         the client and scaffolding its definition would get.
         """
+        if self._ceiling is not None:
+            definition = self._ceiling.cap(definition)
         if guidance is None:
             guidance = self._guidance(definition)
         # A credentialed user's resolved client outranks the definition's
@@ -465,10 +453,13 @@ class SubagentCompiler:
     @cached_property
     def _registry(self) -> RegistryTools | None:
         """This build's registry, read on first use and shared by every subagent."""
+        if self._read_registry is not None:
+            return self._read_registry()
         return read_registry_tools(self._mcp_registry)
 
     def _allowed_servers(self, defn: SubagentDefinition) -> frozenset[str] | None:
-        """The servers this subagent's code may call, or None for all of them.
+        """The servers this subagent's code may call, or None for all of them,
+        never past the turn's reach (``turn_reach``).
 
         Taken from this turn's registry, which already holds only what the
         workspace selected. A class of server, such as a brokerage
@@ -479,20 +470,18 @@ class SubagentCompiler:
         classes = server_classes()
         switched_on = {name for name in classes if getattr(defn, name) != "off"}
         if defn.connectors and switched_on == classes.keys():
-            return None
+            return self._reach
         registry = self._registry
         if registry is None:
             return frozenset()
-        allowed: set[str] = set()
-        for name in {*registry.tools_by_server, *registry.server_configs}:
-            url = getattr(registry.server_configs.get(name), "url", None)
-            of = {cls for cls, belongs in classes.items() if belongs(url)}
-            if of:
-                if of <= switched_on:
-                    allowed.add(name)
-            elif defn.connectors:
-                allowed.add(name)
-        return frozenset(allowed)
+        allowed = servers_allowed(
+            registry.servers(),
+            classes,
+            classes_on=switched_on,
+            connectors=defn.connectors,
+            keep_builtin=False,
+        )
+        return allowed if self._reach is None else allowed & self._reach
 
     def _build_tool_summary(self, defn: SubagentDefinition) -> str | None:
         """The MCP tool summary this subagent reads, or None when it can reach
@@ -565,9 +554,8 @@ class SubagentCompiler:
         if self._make_sandbox_tools is not None and (
             "execute_code" in defn.tools or "bash" in defn.tools
         ):
-            # Connectors are a Code capability, as the settings show them: a
-            # shell alone reaches none, though it could start Python.
-            allowed = self._allowed_servers(defn) if "execute_code" in defn.tools else frozenset()
+            code = "execute_code" in defn.tools
+            allowed = shell_reach(self._allowed_servers(defn) if code else None, code=code)
             # A command a message cuts short is set aside for Bash's
             # ``wait_for``, so with no shell to reach it the code is waited on.
             sets_aside = "bash" in defn.tools

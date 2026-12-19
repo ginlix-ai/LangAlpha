@@ -40,6 +40,22 @@ describe('who a post names', () => {
   });
 });
 
+describe("a bot's look", () => {
+  const look = { kind: 'photo', url: 'https://example.com/ada.png' };
+
+  it('comes with the bot from the post, the call and the seat, whoever owns it', () => {
+    const post = botPost('b1', 'Ada', 'ada', BO);
+    expect(authorRef({ ...post, author: { ...post.author, bot_avatar: look } })?.avatar).toEqual(look);
+    const called: ThreadPost = {
+      ...botPost(null, '', ''), author: { kind: 'member', user_id: BO.user_id, name: BO.name },
+      to_bot: { bot_id: 'b1', name: 'Ada', handle: 'ada', owner: { user_id: BO.user_id, name: BO.name }, avatar: look },
+    };
+    expect(calledRef(called)?.avatar).toEqual(look);
+    const d = dir({ seated: [{ ...seated('b1', 'Ada', 'ada', BO), avatar: look }] });
+    expect(currentRef(d, ref('b1', 'Ada', 'ada', BO)).avatar).toEqual(look);
+  });
+});
+
 describe('where a bot is, seen from the chat', () => {
   it('is in this chat or the whole workspace while the chat lists it', () => {
     const d = dir({ seated: [seated('b1', 'Ada', 'ada', ALAN, 'chats'), seated('b2', 'Kai', 'kai', BO)] });

@@ -63,8 +63,11 @@ export interface ThreadEntry {
 /* The row's keyboard stop: Enter opens the thread, and Shift+F10 or the Menu
    key opens the row's menu. The title takes it, not the row, so no control
    sits inside a button (the row holds the pin and archive buttons). */
-function ThreadRowTitle({ tid, title, active, onActivate }: {
-  tid: string; title: string; active: boolean; onActivate: () => void;
+function ThreadRowTitle({ tid, title, active, fill, onActivate }: {
+  tid: string; title: string; active: boolean;
+  /** Takes the row's free room, so what follows it sits at the row's end. */
+  fill?: boolean;
+  onActivate: () => void;
 }) {
   const fading = useTitleFade(title);
   const draft = useWaitingDraft(draftKeys.thread(tid));
@@ -79,7 +82,7 @@ function ThreadRowTitle({ tid, title, active, onActivate }: {
         e.preventDefault();
         onActivate();
       }}
-      className={cn('text-sm truncate', fading && 'animate-fade-in', active && 'rail-prompt')}
+      className={cn('text-sm truncate', fill && 'min-w-0 flex-1', fading && 'animate-fade-in', active && 'rail-prompt')}
       style={{ color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
     >
       {draft !== null && <><DraftMark prefix />{' '}</>}
@@ -194,12 +197,18 @@ export interface ThreadTreeRowProps {
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
   onShareThread?: (wsId: string, threadId: string) => void;
   onDeleteThread?: (wsId: string, threadId: string, title: string) => void;
-  /** Drawn in the gutter in place of the run state: a group chat's glyph. */
+  /** Drawn in the gutter in place of the run state: a group chat's glyph.
+   *  Only where the run state sits in the gutter. */
   mark?: React.ReactNode;
   /** Drawn after the title: a group chat's unread mark. */
   trailing?: React.ReactNode;
   /** Hovering opens the metadata card; off for a row with no turns to tell of. */
   card?: boolean;
+  /** Where the run state sits: in the gutter (the default, or `mark` in its
+   *  place), or at the row's end, the title filling the row, for a bot's
+   *  threads, whose gutter holds their tree's line; that row draws no
+   *  `mark`, so the two never show at once. */
+  statePlacement?: 'gutter' | 'end';
 }
 
 /** The thread's own address in the app, for a new tab or the clipboard. */
@@ -299,6 +308,7 @@ function ThreadTreeRowImpl({
   mark,
   trailing,
   card = true,
+  statePlacement = 'gutter',
 }: ThreadTreeRowProps) {
   const { t } = useTranslation();
   const { kit } = useNavTree();
@@ -381,8 +391,9 @@ function ThreadTreeRowImpl({
                 input (shown even on the current thread), dot = finished
                 off-screen, unseen until opened. Subscribed per thread: a
                 run event re-renders just this gutter span, never the
-                panel tree. */}
-            {mark ? (
+                panel tree. A row whose state sits at its end draws
+                nothing here. */}
+            {statePlacement === 'end' ? null : mark ? (
               <span
                 aria-hidden
                 className="absolute top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
@@ -417,7 +428,7 @@ function ThreadTreeRowImpl({
                 aria-label={t('nav.threadTitle')}
               />
             ) : (<>
-              <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} onActivate={activateRow} />
+              <ThreadRowTitle tid={tid} title={title} active={isCurrentThread} fill={statePlacement === 'end'} onActivate={activateRow} />
               {trailing}
               {(colleague || sharedMark) && (
                 <SharedThreadTrailing tid={tid} isCurrentThread={isCurrentThread} name={colleague} sharedMark={sharedMark} />
@@ -432,6 +443,14 @@ function ThreadTreeRowImpl({
                   className={`h-3 w-3 ${colleague || sharedMark ? '' : 'ml-auto '}shrink-0 transition-opacity group-hover:opacity-0`}
                   fill="currentColor"
                   style={{ color: 'var(--color-text-quaternary)' }}
+                />
+              )}
+              {/* The title fills the row, so this sits at its end, past what follows the title. */}
+              {statePlacement === 'end' && (
+                <ThreadStateMark
+                  tid={tid}
+                  isCurrentThread={isCurrentThread}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center"
                 />
               )}
               {(onPinThread || onArchiveThread) && (

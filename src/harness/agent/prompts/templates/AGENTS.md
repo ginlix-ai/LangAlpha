@@ -285,7 +285,10 @@ must render the same at both levels.
   `rebuild_before` to the new value: every thread pinned below it rebuilds at
   its next turn start, whatever its size, at one summary each. Leave both
   alone for any other change. A build whose `prompt_version` is below a
-  thread's pin, a rollback, never forces that rebuild.
+  thread's pin, a rollback, never forces that rebuild. A change of the turn's
+  configuration (a bot's profile or tool switches, `release.configuration`)
+  forces it once at the next turn start; the deploy digest (`source_digest`)
+  covers every installed part, whatever a turn's scope.
 
 ## `templates/envelope/`
 

@@ -265,13 +265,17 @@ async def _claude_code_firing(
     compact it on a cold cache (``CompactionRules.idle_plan``), from the
     request behind that answer, which wrote the session's newest cache entry
     (``rules``, the turn's ``ClaudeTurn.reading``), as ``plan_firing`` times
-    its entries."""
+    its entries. Judged in the thread's scope, whose configuration the
+    session's pin is compared with, as its turn start compares it."""
+    from src.server.services.agent_profiles import read_thread_scope
     from src.server.utils.checkpoint_helpers import read_claude_session
 
     # Only a Claude Code thread loads the SDK (see ``read_next_summary``).
     from harness.agent.claude_code.compaction import CompactionRules
 
-    due, reason = CompactionRules.from_reading(rules).idle_plan(await read_claude_session(thread_id, pointer))
+    records, scope = await asyncio.gather(read_claude_session(thread_id, pointer), read_thread_scope(thread_id))
+    with scope.bound():
+        due, reason = CompactionRules.from_reading(rules).idle_plan(records)
     if not due:
         return reason
     requested_at = float(rules["requested_at"])

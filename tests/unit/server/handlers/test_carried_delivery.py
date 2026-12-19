@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.handlers.chat.request_prep import PriorThread
+from src.server.services.agent_profiles import NO_BOT
 from src.server.models.chat import ChatRequest
 from src.server.services import automation_delivery
 from src.server.services.automation_delivery import DELIVERY_KEY, Delivery, Target
@@ -135,6 +136,7 @@ async def _stamped(
         patch(f"{AGENT_RUN}.runtime"),
         patch(f"{AGENT_RUN}.WorkspaceManager") as workspaces,
         patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=prior or PriorThread())),
+        patch(f"{AGENT_RUN}.TurnBot.read", new=AsyncMock(return_value=NO_BOT)),
         patch(f"{AGENT_RUN}.wait_or_steer", new=AsyncMock(return_value=(True, None))),
         patch(f"{AGENT_RUN}.read_disk_notice", new=AsyncMock(return_value=(None, False))),
         patch("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", new=AsyncMock(return_value=None)),

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -20,10 +20,12 @@ from fastapi import HTTPException
 from harness.core.project_context import ProjectContext
 from src.server.ports.workspace_layout import resolve_project_placement
 from src.server.contracts.message_refs import OwnChat
+from src.server.services.agent_profiles import EVERY_PART, NO_BOT, TurnBot, TurnScope
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
+    from harness.agent.parts import AgentPart
     from harness.agent.middleware.member_context import MemberContext
     from harness.agent.roles import AgentRole
     from harness.agent.transcript import TranscriptOrigin
@@ -53,6 +55,7 @@ def thread_resolver(
     reasoning_effort: str | None = None,
     fast_mode: bool | None = None,
     enabled_subagents: list[str] | None = None,
+    bot: TurnBot | None = None,
 ) -> Callable[[str | None], Awaitable[AgentConfig]]:
     """Maps a model name (None for the account default) to the config a turn
     on the thread runs it under, in the route's workspace and role.
@@ -61,28 +64,41 @@ def thread_resolver(
     Settings. A client sends what its composer shows, so the row decides only
     for a turn no composer started: a report-back, a resume after a reload, a
     call between turns.
+
+    A bot's own conversation resolves under the bot's profile
+    (``agent_profiles.TurnScope``): the subagent roster names the tool sets
+    of the parts its turns run. ``bot`` is the turn's read of it, which its
+    build and run take too (``AgentInputs.read``); with none, the resolver
+    reads it once.
     """
     from src.server import runtime
+    from src.server.models.bot import conversation_bot_id
     from src.server.services.llm.config import resolve_llm_config
 
     row = thread or {}
     effort = reasoning_effort or row.get("reasoning_effort")
     fast = fast_mode if fast_mode is not None else row.get("fast_mode")
+    read: list[TurnBot] = [bot] if bot is not None else []
 
     async def resolve(model: str | None) -> AgentConfig:
-        return await resolve_llm_config(
-            runtime.agent_config,
-            user_id,
-            model,
-            is_byok,
-            reasoning_effort=effort,
-            fast_mode=fast,
-            thread_id=thread_id,
-            enabled_subagents=enabled_subagents,
-            workspace_id=route.workspace_id,
-            identity=identity,
-            role=route.role,
-        )
+        if not read:
+            # The bot whose own conversation it is: a thread a bot handed
+            # work to runs with every part.
+            read.append(await TurnBot.read(conversation_bot_id(row), user_id=identity.owner))
+        with read[0].scope.bound():
+            return await resolve_llm_config(
+                runtime.agent_config,
+                user_id,
+                model,
+                is_byok,
+                reasoning_effort=effort,
+                fast_mode=fast,
+                thread_id=thread_id,
+                enabled_subagents=enabled_subagents,
+                workspace_id=route.workspace_id,
+                identity=identity,
+                role=route.role,
+            )
 
     return resolve
 
@@ -179,6 +195,14 @@ class AgentInputs:
     bot: BotTurn | None = None
     #: That conversation's thread handle, which opens its messages' ids.
     chat_handle: str | None = None
+    #: The agent parts and the tool ceiling the bot's profile and switches
+    #: run with, every installed part and none for any other thread: the
+    #: build and the run both take it (``build_kwargs``, ``scoped``).
+    scope: TurnScope = EVERY_PART
+
+    @property
+    def parts_scope(self) -> tuple[AgentPart, ...] | None:
+        return self.scope.parts
 
     @classmethod
     async def read(
@@ -193,19 +217,19 @@ class AgentInputs:
         acting_for: str | None = None,
         member_context: MemberContext | None = None,
         fork: ForkLineage | None = None,
-        bot_id: str | None = None,
+        bot: TurnBot = NO_BOT,
         answers: str | None = None,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
-        stand-in). ``fork`` is the thread's lineage, and ``bot_id`` the bot
-        whose own conversation the thread is, both read by the caller with
-        its row. A failed read of that bot raises: the turn is refused
-        rather than run as an ordinary agent. ``answers`` is the group chat
-        post whose call the turn answers, which the bot's posts name."""
+        stand-in). ``fork`` is the thread's lineage, read by the caller with
+        its row, and ``bot`` the turn's one read of the bot whose own
+        conversation the thread is (``TurnBot.read``), which its config was
+        resolved under. ``answers`` is the group chat post whose call the
+        turn answers, which the bot's posts name."""
         from dataclasses import replace
 
-        from src.server.services.bots.profile import read_bot_turn
+        from harness.agent.subagents.ceiling import registry_servers, turn_reach
         from src.server.services.egress.direct_tools import direct_tools_for_turn
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
@@ -232,26 +256,36 @@ class AgentInputs:
             )
             return project, history
 
+        # The bot's scope and ceiling decide the servers the direct tools may
+        # bind: one out of the turn's reach spends none of the budget and
+        # opens no client.
+        scope = bot.scope
+        with scope.bound():
+            reach = turn_reach(registry_servers(tool_view.mcp_registry), scope.ceiling)
         # Independent reads; a failed one raises out of the gather.
-        (project, thread_history), bot, direct_mcp, chat_handle = await asyncio.gather(
+        (project, thread_history), direct_mcp, chat_handle = await asyncio.gather(
             project_reads(),
-            read_bot_turn(bot_id, user_id=identity.owner),
             # The connectors are the workspace owner's, as on the computer.
             direct_tools_for_turn(
-                session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
+                session,
+                user_id=identity.owner,
+                workspace_id=workspace_id,
+                view=tool_view,
+                servers=reach,
             ),
-            _chat_handle(thread_id if bot_id else None),
+            _chat_handle(thread_id if bot.bot_id else None),
         )
+        own_bot = bot.bot
         # Off the resolve, not the bind, so it moves only when a setting does.
         user_profile = with_pack_profile(user_profile, tool_view.turn_profile)
-        if bot is not None:
+        if own_bot is not None:
             # A new dict: the profile read may be the cached one, shared.
-            user_profile = {**(user_profile or {}), **bot.profile(role)}
-            if bot.group_bot is not None:
+            user_profile = {**(user_profile or {}), **own_bot.profile(role)}
+            if own_bot.group_bot is not None:
                 # Its files are read from where the turn runs.
-                bot = replace(
-                    bot,
-                    group_bot=replace(bot.group_bot, workspace_id=workspace_id, answers=answers),
+                own_bot = replace(
+                    own_bot,
+                    group_bot=replace(own_bot.group_bot, workspace_id=workspace_id, answers=answers),
                 )
         return cls(
             identity=identity,
@@ -266,8 +300,9 @@ class AgentInputs:
             thread_history=thread_history,
             transcript_origin=start.origin,
             member_context=member_context,
-            bot=bot,
+            bot=own_bot,
             chat_handle=chat_handle,
+            scope=scope,
         )
 
     def own_chat(self, turn_index: int | None = None) -> OwnChat | None:
@@ -309,8 +344,32 @@ class AgentInputs:
             # A seated bot reads the group chats it is called in, and one
             # that speaks in messages posts in them.
             "group_bot": self.bot.group_bot if self.bot is not None else None,
-            "part_inputs": turn_inputs(turn) if turn is not None else {},
+            "part_inputs": self._in_scope(turn_inputs(turn)) if turn is not None else {},
+            "parts_scope": self.scope.parts,
+            "tool_ceiling": self.scope.ceiling,
         }
+
+    def _in_scope(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        """The packs' turn inputs, less those of the packs the turn's scope
+        leaves out, which nothing in its build reads."""
+        if self.parts_scope is None:
+            return inputs
+        running = {part.name for part in self.parts_scope}
+        return {name: value for name, value in inputs.items() if name in running}
+
+    async def scoped(self, stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
+        """Drive a run's stream with the turn's agent parts
+        (``harness.agent.parts.scope``), in the run's own task, so the
+        middleware reads, as it runs, the parts the agent was built with;
+        what the run starts inherits them. Every turn sets it, a thread with
+        no bot to every installed part, so a turn started from another's
+        task never runs with that one's."""
+        from contextlib import aclosing
+
+        with self.scope.bound():
+            async with aclosing(stream):
+                async for event in stream:
+                    yield event
 
     def claude_code_launcher(
         self, sandbox: Sandbox, admitted: Admitted, queue: CliQueue | None = None, *,

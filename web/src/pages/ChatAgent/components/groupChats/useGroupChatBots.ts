@@ -28,13 +28,14 @@ function mentionBotOf(bot: SeatedBot, canAct: boolean, face: BotOwnerFace | null
     owner: face,
     mine: bot.mine && canAct,
     yours: bot.mine,
+    avatar: bot.avatar,
   };
 }
 
 /** One of the person's bots not in the chat, as the composer offers it: it
  *  joins the chat when the message that calls it is sent. */
 function joiningBotOf(bot: Bot, ownerName: string | null): MentionBot {
-  return { bot_id: bot.bot_id, name: bot.name, handle: bot.handle, ownerName, mine: true, yours: true, joins: true };
+  return { bot_id: bot.bot_id, name: bot.name, handle: bot.handle, ownerName, mine: true, yours: true, joins: true, avatar: bot.settings?.avatar };
 }
 
 const NO_BOTS: MentionBot[] = [];
@@ -61,13 +62,13 @@ export function useGroupChatBots({ workspaceId, threadId, posts, people }: {
   const chat = useChatBots(workspaceId, threadId, { shared: true });
   const canCall = chat.access.act && chat.switchOn;
   const me = user?.name ?? null;
+  const { data: myBots } = useBots();
   const mentionBots = useMemo(() => {
     if (!canCall) return NO_BOTS;
     const face = (bot: SeatedBot): BotOwnerFace => ownerFace(people, bot.owner.user_id) ?? { name: bot.owner.name, avatarUrl: null };
     const all = [...chat.here.map((bot) => mentionBotOf(bot, true, face(bot))), ...chat.others.map((bot) => joiningBotOf(bot, me))];
     return all.length ? all : NO_BOTS;
   }, [canCall, chat.here, chat.others, me, people]);
-  const { data: myBots } = useBots();
   const meId = user?.user_id ?? null;
   const seatedRead = !chat.isPending && !chat.isError;
   const directory = useMemo(

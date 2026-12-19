@@ -3,7 +3,7 @@
  * the sidebar. Each row saves on its own, at once, and puts the old value
  * back if the server refuses it.
  */
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -13,13 +13,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleSwitch } from '@/components/ui/switch';
-import { RadioChoice } from '@/components/ui/choice';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 import { botRefusal } from '@/api/botRefusal';
-import { apiErrorDetailMessage, apiErrorObject } from '@/api/errors';
-import { useBot, useBotConversation, useDeleteBot, useUpdateBot } from '@/hooks/useBots';
+import { useBot, useBotConversation, useBotOptions, useDeleteBot, useUpdateBot } from '@/hooks/useBots';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import {
   BOT_DESCRIPTION_MAX, BOT_NAME_MAX, isValidBotHandle, keepsDescription,
@@ -40,6 +38,9 @@ import { BotWorkspaceSelect } from '@/pages/ChatAgent/components/bots/BotWorkspa
 import { botChatPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import '@/pages/Settings/Settings.css';
 import { BotSeatsRow } from './BotSeatsRow';
+import { ChoiceRow, RowError, refusalLine, type Choice } from './rowParts';
+import { BriefGroup, ToolsGroup } from './BotBriefGroups';
+import { LookGroup } from './BotLookGroup';
 
 export default function BotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
@@ -77,6 +78,7 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
   const navigate = useNavigate();
   const update = useUpdateBot(bot.bot_id);
   const remove = useDeleteBot();
+  const { data: options } = useBotOptions();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [rowErrors, setRowErrors] = useState<Readonly<Record<string, string>>>({});
   const setRowError = (row: string, message: string | null) => setRowErrors(({ [row]: _, ...rest }) => (
@@ -86,10 +88,16 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
   /** Saves one row; the list shows the new value at once (useUpdateBot). A
    *  row given `onTaken` says a taken handle itself. Each save is answered
    *  on its own promise: a later save made meanwhile would take over the
-   *  mutation's per-call callbacks. Resolves whether it was saved. */
+   *  mutation's per-call callbacks, and only the latest save of a row may
+   *  leave its error. Resolves whether it was saved. */
+  const latest = useRef<Record<string, number>>({});
   const save = (row: string, patch: BotPatch, onTaken?: () => void): Promise<boolean> => {
     setRowError(row, null);
+    const mine = (latest.current[row] ?? 0) + 1;
+    latest.current[row] = mine;
     return update.mutateAsync(patch).then(() => true, (err: unknown) => {
+      // An older save's refusal says nothing of a row a newer save took over.
+      if (latest.current[row] !== mine) return false;
       if (botRefusal(err)?.field === 'handle' && onTaken) onTaken();
       else setRowError(row, refusalLine(err, t));
       return false;
@@ -111,7 +119,7 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
           {t('bots:settings.backToChat', { name: bot.name })}
         </button>}
         <div className="flex items-center gap-4">
-          <BotAvatar name={bot.name} size={48} />
+          <BotAvatar name={bot.name} size={64} look={bot.settings.avatar} />
           <div className="min-w-0">
             <h1 className="page-head-title truncate">{bot.name}</h1>
             <p className="settings-head-def font-mono">@{bot.handle}</p>
@@ -120,6 +128,8 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
       </header>
 
       <div className="settings-content">
+        <LookGroup bot={bot} options={options} save={save} errorFor={errorFor} />
+
         <SettingsGroup title={t('bots:settings.about')}>
           <NameRow bot={bot} error={errorFor('name')} onSave={(name) => save('name', { name })} />
           <HandleRow bot={bot} error={errorFor('handle')} onSave={(handle, onTaken) => save('handle', { handle }, onTaken)} />
@@ -131,6 +141,10 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
             onKeep={(keeps_description) => void save('description', { settings: { keeps_description } })}
           />
         </SettingsGroup>
+
+        <BriefGroup bot={bot} options={options} save={save} errorFor={errorFor} />
+
+        <ToolsGroup bot={bot} options={options} save={save} errorFor={errorFor} />
 
         <SettingsGroup title={t('bots:settings.where')}>
           <ReachRow bot={bot} />
@@ -146,18 +160,18 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
 
         <SettingsGroup title={t('bots:settings.experiments')} description={t('bots:settings.experimentsDesc')}>
           {/* Only a bot working across workspaces has a thread to hand work to. */}
-          {bot.reach === 'all' && <StyleRow
+          {bot.reach === 'all' && <ChoiceRow
             label={t('bots:settings.workStyle.label')}
             description={t('bots:settings.workStyle.desc')}
-            choices={BOT_WORK_STYLES}
+            choices={styleChoices(BOT_WORK_STYLES, t)}
             value={botWorkStyle(bot)}
             error={errorFor('work_style')}
             onSave={(work_style) => save('work_style', { settings: { work_style } })}
           />}
-          <StyleRow
+          <ChoiceRow
             label={t('bots:settings.replyStyle.label')}
             description={t('bots:settings.replyStyle.desc')}
-            choices={BOT_REPLY_STYLES}
+            choices={styleChoices(BOT_REPLY_STYLES, t)}
             value={botReplyStyle(bot)}
             error={errorFor('reply_style')}
             onSave={(reply_style) => save('reply_style', { settings: { reply_style } })}
@@ -191,20 +205,6 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
       />
     </div>
   );
-}
-
-/** What a row says when its save is refused: the server's reason when it
- *  gave one meant for the person (a workspace it cannot take, a model it
- *  cannot run, a description it needs), else the plain line. */
-function refusalLine(err: unknown, t: TFunction): string {
-  const refusal = botRefusal(err);
-  const reason = (refusal && 'message' in refusal ? refusal.message : null)
-    ?? (apiErrorObject(err) ? apiErrorDetailMessage(err, t) : null);
-  return reason ? `${reason} ${t('bots:settings.valueBack')}` : t('bots:settings.saveFailed');
-}
-
-function RowError({ message }: { message: string }) {
-  return <p role="alert" className="mt-1 text-xs" style={{ color: 'var(--color-loss)' }}>{message}</p>;
 }
 
 /**
@@ -470,41 +470,6 @@ function HandsToRow({ bot, error, onSave }: { bot: Bot; error: string | null; on
   );
 }
 
-function StyleRow<T extends string>({ label, description, choices, value, error, onSave }: {
-  label: string;
-  description: string;
-  choices: readonly BotStyleChoice<T>[];
-  value: T;
-  error: string | null;
-  onSave: (style: T) => void;
-}) {
-  const { t } = useTranslation();
-  const labelId = useId();
-  const name = useId();
-  return (
-    <>
-      <SettingRow label={label} description={description} labelId={labelId} />
-      <SettingsCardBody className="pb-3">
-        <div role="radiogroup" aria-labelledby={labelId} className="flex flex-col gap-1">
-          {choices.map((choice) => (
-            <RadioChoice
-              key={choice.value}
-              name={name}
-              value={choice.value}
-              checked={value === choice.value}
-              onSelect={(next) => { if (next !== value) onSave(next as T); }}
-              className="items-start gap-2.5 rounded-md px-2 py-1.5 hover:bg-(--color-bg-hover)"
-              markClassName="mt-0.5"
-            >
-              <span className="flex flex-col">
-                <span className="text-[0.8125rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>{t(choice.label)}</span>
-                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t(choice.desc)}</span>
-              </span>
-            </RadioChoice>
-          ))}
-        </div>
-        {error && <RowError message={error} />}
-      </SettingsCardBody>
-    </>
-  );
+function styleChoices<T extends string>(choices: readonly BotStyleChoice<T>[], t: TFunction): Choice<T>[] {
+  return choices.map((c) => ({ value: c.value, label: t(c.label), desc: t(c.desc) }));
 }
