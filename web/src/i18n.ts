@@ -2,6 +2,7 @@ import i18n, { type BackendModule, type Resource, type ResourceKey } from 'i18ne
 import { initReactI18next } from 'react-i18next';
 import packNamespaces from 'virtual:packs/locales';
 import { BRAND_NAME } from './config/brand';
+import { importAgain } from './lib/importAgain';
 import { detectLocale, isSupported, type Locale } from './lib/locale';
 
 // Locale resolution (cookie → browser language → English) lives in ./lib/locale,
@@ -48,6 +49,12 @@ for (const [ns, files] of Object.entries(packNamespaces)) {
   for (const [lng, load] of Object.entries(files)) if (isSupported(lng)) (NAMESPACES[ns] ??= {})[lng] = load;
 }
 
+// Each loader fetches its file again when asked after a failure, which the
+// browser's own import does not do in Chromium (lib/importAgain.ts).
+for (const files of Object.values(NAMESPACES)) {
+  for (const [lng, load] of Object.entries(files)) files[lng as Locale] = importAgain(load);
+}
+
 const loaderFor = (lng: string, ns: string) => (isSupported(lng) ? NAMESPACES[ns]?.[lng] : undefined);
 
 // The error a namespace's read failed with, so `loadCopy` can hand the import
@@ -65,8 +72,8 @@ const catalogBackend: BackendModule = {
     }
     // A failed import is marked retryable: with `maxRetries: 0` i18next gives
     // up on it at once rather than retrying for seconds, but reads it again the
-    // next time anything asks, so a dropped connection is not the end of that
-    // namespace. A deploy that retired the file is lib/staleBuild.tsx's.
+    // next time anything asks, and the loader fetches it again then, so a
+    // dropped connection is not the end of that namespace. A deploy that retired the file is lib/staleBuild.tsx's.
     load().then(
       (m) => callback(null, m.default),
       (err: unknown) => {

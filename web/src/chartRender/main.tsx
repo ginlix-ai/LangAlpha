@@ -27,13 +27,18 @@ async function boot(): Promise<void> {
   applyCardStyle('balanced');
   document.cookie = `locale=${payload.locale}; path=/`;
   document.body.style.margin = '0';
-  await Promise.all([initI18n(), loadFonts()]);
-  if (payload.layout) {
-    const copy = payload.locale === 'zh-CN'
-      ? await import('@/packs/finance/locales/marketView/zh-CN.json')
-      : await import('@/packs/finance/locales/marketView/en-US.json');
-    i18n.addResourceBundle(payload.locale, 'marketView', copy.default);
-  }
+  // The chart's own copy and the dashboard's embed words it draws are finance's
+  // namespaces, which nothing else on this page loads; the build holds the page
+  // to reading no other (`entryLoads` in vite.chart-render.config.js).
+  const zh = payload.locale === 'zh-CN';
+  const [, , marketView, dashboard] = await Promise.all([
+    initI18n(),
+    loadFonts(),
+    zh ? import('@/packs/finance/locales/marketView/zh-CN.json') : import('@/packs/finance/locales/marketView/en-US.json'),
+    zh ? import('@/packs/finance/locales/dashboard/zh-CN.json') : import('@/packs/finance/locales/dashboard/en-US.json'),
+  ]);
+  i18n.addResourceBundle(payload.locale, 'marketView', marketView.default);
+  i18n.addResourceBundle(payload.locale, 'dashboard', dashboard.default);
   // No refetching: a snapshot is one frame of one answer.
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: Infinity } },

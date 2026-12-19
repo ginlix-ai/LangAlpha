@@ -18,7 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { CATALOG_URL } from './locale-preload.ts'
-import { EXCEPTIONS, readExceptions, strayMainKeys } from './catalog-reads.mjs'
+import { hashStripper, readExceptions, reportStray, strayMainKeys } from './catalog-reads.mjs'
 
 // `rolldown-runtime` is the bundler's shared module runtime (under 1 kB gz).
 // Rolldown emits it whenever the build has more than one chunk, and no config
@@ -143,7 +143,7 @@ if (preloadingEntry.length) {
   process.exit(1)
 }
 
-const stripHash = (/** @type {string} */ f) => f.replace(/\.(js|css)$/, '').replace(/-[A-Za-z0-9_-]{8}$/, '')
+const stripHash = hashStripper(entryFile ?? '')
 
 const eager = [...new Set(assets.filter((f) => f.endsWith('.js')).map(stripHash))].sort()
 const expected = [...EXPECTED].sort()
@@ -236,22 +236,9 @@ try {
   process.exit(1)
 }
 if (mainKeys.stray.length) {
-  const { stray } = mainKeys
-  console.error(`\n✗ ${stray.length} main-catalog key(s) the entry does not read\n`)
-  console.error('  Every visitor downloads the main catalog before first paint, so copy')
-  console.error('  that only lazy code reads belongs in a namespace folder:\n')
-  for (const { key, chunks } of stray.slice(0, 40)) {
-    console.error(`    ${key}  ${chunks.length ? `read by ${chunks.join(', ')}` : 'read by nothing'}`)
-  }
-  if (stray.length > 40) console.error(`    … and ${stray.length - 40} more (node scripts/catalog-reads.mjs ${outDir} lists them all)`)
-  console.error('\n  Move a key to the namespace of the chunk that reads it (locales/<ns>/,')
-  console.error("  a pack's in its own namespace or +<ns>/) in both locales, and spell each")
-  console.error("  read `ns:key`; the build then names the withCopy list to extend. Delete a")
-  console.error('  key nothing reads. One that has to stay (its chunk is imported with no')
-  console.error('  namespace list, or the entry reads it only under another config) goes in')
-  console.error(`  ${EXCEPTIONS.replace(`${process.cwd()}/`, '')} with why.\n`)
+  reportStray(mainKeys.stray, outDir, 40)
   process.exit(1)
 }
 
 console.log(`✓ critical path: ${eager.join(', ')} + ${catalog.locale} catalog — ${kb.toFixed(1)} kB gz, ${zlib} (ceiling ${MAX_EAGER_KB} kB)`)
-console.log(`✓ main catalog: ${mainKeys.keyCount} keys, each read by the entry or excused (${mainKeys.entryCount} by the entry)`)
+console.log(`✓ main catalog: ${mainKeys.keyCount} keys, each read by the entry or excused (${mainKeys.entryCount} by the entry, ${mainKeys.chunkCount} by an excepted chunk's code)`)

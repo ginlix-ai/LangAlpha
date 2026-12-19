@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResolvedTheme } from '@/contexts/ThemeContext';
+import { importAgain } from '@/lib/importAgain';
 
 interface MermaidDiagramProps {
   code: string;
@@ -28,6 +29,9 @@ function withoutLabelMarkup(svg: string): string {
 // fence that asks for it. The result is a picture: what the model wrote can run
 // no script, and `inert` takes every link and control in it out of reach, since
 // a click there would skip what a link in the message gets.
+// A fence drawn after a failed load asks again (lib/importAgain.ts).
+const importMermaid = importAgain(() => import('mermaid'));
+
 export default function MermaidDiagram({ code, theme, fallback }: MermaidDiagramProps): ReactNode {
   const { t } = useTranslation();
   const id = `mermaid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -36,7 +40,7 @@ export default function MermaidDiagram({ code, theme, fallback }: MermaidDiagram
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const { default: mermaid } = await import('mermaid');
+      const { default: mermaid } = await importMermaid();
       mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: theme === 'light' ? 'neutral' : 'dark' });
       const { svg } = await mermaid.render(id, code);
       if (!cancelled) setDrawn({ code, svg: withoutLabelMarkup(svg) });

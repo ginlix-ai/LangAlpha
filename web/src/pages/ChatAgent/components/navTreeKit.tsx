@@ -32,6 +32,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { DragEndEvent, DragStartEvent, Modifier } from '@dnd-kit/core';
+import { importAgain } from '@/lib/importAgain';
 import { whenIdle } from '@/lib/whenIdle';
 import { LANDING_ATTR } from './loadMoreFocus';
 
@@ -162,18 +163,12 @@ export function useNavTree(): NavTreeValue {
 }
 
 let loadedKit: NavTreeKit | null = null;
-let loadingKit: Promise<NavTreeKit> | null = null;
+// Joined while under way, and asked again after a failure (lib/importAgain.ts).
+const importKit = importAgain(() => import('./navTreeKitInteractive'));
 
-/** Starts or joins the interactive kit's download. A failed load clears itself, so the next trigger retries. */
+/** Starts or joins the interactive kit's download; the next trigger after a failed one tries again. */
 export function loadNavTreeKit(): Promise<NavTreeKit> {
-  loadingKit ??= import('./navTreeKitInteractive').then(
-    (module) => (loadedKit = module.default),
-    (error: unknown) => {
-      loadingKit = null;
-      throw error;
-    },
-  );
-  return loadingKit;
+  return importKit().then((module) => (loadedKit = module.default));
 }
 
 const IDLE_TIMEOUT_MS = 2000;

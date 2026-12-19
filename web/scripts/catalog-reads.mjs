@@ -17,8 +17,14 @@
 // any chunk completes with a suffix (`` `${key}Unnamed` ``). A lone section
 // name is never a read of the whole section, since words like `chat` are
 // everywhere; a reader of a whole section is an exception.
+//
+// An excepted chunk keeps in main the copy it reads itself. What a chunk it
+// loads reads stays only where the exceptions file lists the key: a module it
+// shares with lazy pages also holds code only those pages call, and the
+// bundle cannot say whose a read is, so each such key is a reviewed decision
+// and a new one fails until it is made.
 
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseAst } from 'vite'
@@ -31,8 +37,22 @@ export const EXCEPTIONS = join(import.meta.dirname, 'main-catalog-exceptions.jso
 /** @param {unknown} v @returns {v is AstNode} */
 const isNode = (v) => typeof v === 'object' && v !== null && typeof (/** @type {AstNode} */ (v)).type === 'string'
 
-/** A chunk's file name without its content hash. @param {string} file */
-const chunkName = (file) => file.replace(/\.js$/, '').replace(/-[A-Za-z0-9_-]{8}$/, '')
+/**
+ * Names a build's files without their content hash. Every file name of a build
+ * carries a hash of one length, and the entry is named `index` after the
+ * build's input (index.html), so the entry's file says how long the hash is
+ * rather than this assuming it.
+ * @param {string} entryFile
+ */
+export function hashStripper(entryFile) {
+  const hash = /^index-([A-Za-z0-9_-]+)\.js$/.exec(entryFile)?.[1]
+  if (!hash) throw new Error(`the entry ${entryFile} is not named index-<hash>.js`)
+  const cut = hash.length + 1
+  return (/** @type {string} */ file) => {
+    const base = file.replace(/\.[a-z]+$/, '')
+    return base.length > cut && base[base.length - cut] === '-' ? base.slice(0, -cut) : base
+  }
+}
 
 /**
  * The strings a chunk holds (literals and template text), the heads of its
@@ -111,7 +131,8 @@ export async function catalogReads(outDir) {
     for (const key of leaves(catalog)) keySet.add(key)
   }
   const keys = [...keySet].sort()
-  const sections = new Set(keys.map((k) => k.slice(0, k.indexOf('.'))))
+  const sections = new Set(keys.filter((k) => k.includes('.')).map((k) => k.slice(0, k.indexOf('.'))))
+  const topLevel = keys.filter((k) => !k.includes('.'))
 
   /** Keys starting with `prefix`, from the sorted list. @param {string} prefix */
   const startingWith = (prefix) => {
@@ -143,7 +164,9 @@ export async function catalogReads(outDir) {
   // Only a chunk holding something key-like is parsed: most of the bundle is
   // vendor code and syntax grammars, and parsing all of it costs seconds.
   const escape = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const keyish = new RegExp(`["'\`](?:${[...sections].map(escape).join('|')})\\.|\\$\\{[^}\`]*\\}[A-Za-z]`)
+  // A top-level key (`t('title')`) is key-like only as the whole string.
+  const whole = topLevel.length ? `|["'\`](?:${topLevel.map(escape).join('|')})["'\`]` : ''
+  const keyish = new RegExp(`["'\`](?:${[...sections].map(escape).join('|')})\\.|\\$\\{[^}\`]*\\}[A-Za-z]${whole}`)
   const catalogChunks = new Set(catalogFiles.map((c) => c.file))
   const files = new Set(readdirSync(assets).filter((f) => f.endsWith('.js') && !catalogChunks.has(f)))
   /** @type {Map<string, ReturnType<typeof scanChunk>>} */
@@ -194,34 +217,44 @@ export async function catalogReads(outDir) {
   /** @type {Set<string>} */
   const entry = new Set()
   for (const [key, chunks] of readers) if ([...chunks].some((c) => entryFiles.has(c))) entry.add(key)
-  return { keys, entry, readers, entryFiles, files, closure }
+  return { keys, entry, readers, entryFiles, files, closure, nameOf: hashStripper(entries[0]) }
 }
 
-/** @typedef {{ chunks: Record<string, string>, keys: Record<string, string> }} Exceptions */
+/** @typedef {{ why: string, keys: string[] }} KeyList */
+/** @typedef {{ chunks: Record<string, string>, keys: Record<string, string>, shared: KeyList, backlog: KeyList }} Exceptions */
 
 /**
  * The main keys a build has no reason to carry: the entry does not read them
- * and no exception covers them. An exception names a chunk, whose keys (its
- * static imports' included) stay in main, or a key, or a group as `prefix.*`.
+ * and no exception covers them. An exception names a chunk, which keeps what
+ * it reads itself in main, or a key, or a group as `prefix.*`. `shared` and
+ * `backlog` list whole keys that a chunk an excepted chunk loads reads: the
+ * excepted code's own, and copy only lazy pages read that is to move.
  * @param {string} outDir
  * @param {Exceptions} exceptions
  */
 export async function strayMainKeys(outDir, exceptions) {
-  const { keys, entry, readers, files, closure } = await catalogReads(outDir)
+  const { keys, entry, readers, files, closure, nameOf } = await catalogReads(outDir)
   // An exception can name a chunk or a key a build with other packs or
   // another host mode does not have, so one that matches nothing is no error.
-  const excused = closure([...files].filter((f) => Object.hasOwn(exceptions.chunks, chunkName(f))))
+  const excepted = [...files].filter((f) => Object.hasOwn(exceptions.chunks, nameOf(f)))
+  const own = new Set(excepted)
+  const loaded = closure(excepted)
+  const listed = new Set([...exceptions.shared.keys, ...exceptions.backlog.keys])
   const patterns = Object.keys(exceptions.keys)
   const matches = (/** @type {string} */ p, /** @type {string} */ key) => (p.endsWith('.*') ? key.startsWith(p.slice(0, -1)) : key === p)
   /** @type {{ key: string, chunks: string[] }[]} */
   const stray = []
+  let byChunks = 0
   for (const key of keys) {
     if (entry.has(key) || patterns.some((p) => matches(p, key))) continue
     const chunks = [...(readers.get(key) ?? [])]
-    if (chunks.some((c) => excused.has(c))) continue
-    stray.push({ key, chunks: [...new Set(chunks.map(chunkName))].sort() })
+    if (chunks.some((c) => own.has(c) || (listed.has(key) && loaded.has(c)))) {
+      byChunks++
+      continue
+    }
+    stray.push({ key, chunks: [...new Set(chunks.map(nameOf))].sort() })
   }
-  return { stray, keyCount: keys.length, entryCount: entry.size }
+  return { stray, keyCount: keys.length, entryCount: entry.size, chunkCount: byChunks }
 }
 
 /**
@@ -237,14 +270,49 @@ export function readExceptions(file = EXCEPTIONS) {
       throw new Error(`${file}: "${part}" must map each name to the reason it stays in the main catalog`)
     }
   }
+  for (const part of ['shared', 'backlog']) {
+    const list = parsed[part]
+    if (typeof list?.why !== 'string' || !list.why.trim() || !Array.isArray(list.keys)
+      || list.keys.some((/** @type {unknown} */ key) => typeof key !== 'string' || key.endsWith('.*'))) {
+      throw new Error(`${file}: "${part}" must give one reason and list whole keys`)
+    }
+  }
   return parsed
 }
 
-// `node scripts/catalog-reads.mjs [dist]` runs the check alone and lists every stray key.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/**
+ * Says what to do about stray keys, on stderr.
+ * @param {{ key: string, chunks: string[] }[]} stray @param {string} outDir @param {number} [limit]
+ */
+export function reportStray(stray, outDir, limit = Infinity) {
+  console.error(`\n✗ ${stray.length} main-catalog key(s) the entry does not read\n`)
+  console.error('  Every visitor downloads the main catalog before first paint, so copy')
+  console.error('  that only lazy code reads belongs in a namespace folder:\n')
+  for (const { key, chunks } of stray.slice(0, limit)) {
+    console.error(`    ${key}  ${chunks.length ? `read by ${chunks.join(', ')}` : 'read by nothing'}`)
+  }
+  if (stray.length > limit) console.error(`    … and ${stray.length - limit} more (node scripts/catalog-reads.mjs ${outDir} lists them all)`)
+  console.error('\n  Move a key to the namespace of the chunk that reads it (locales/<ns>/,')
+  console.error("  a pack's in its own namespace or +<ns>/) in both locales, and spell each")
+  console.error("  read `ns:key`; the build then names the withCopy list to extend. Delete a")
+  console.error('  key nothing reads. One that has to stay (its chunk is imported with no')
+  console.error('  namespace list, or the entry reads it only under another config) goes in')
+  console.error(`  ${EXCEPTIONS.replace(`${process.cwd()}/`, '')} with why; one an excepted`)
+  console.error("  chunk's own code reads through a module it shares with lazy pages goes in")
+  console.error('  its `shared` list.\n')
+}
+
+// `node scripts/catalog-reads.mjs [dist]` runs the check alone and lists every
+// stray key; scripts/build-checked.mjs runs it on the builds it makes.
+// Node runs a script by its real path, so a symlinked one (macOS's /tmp)
+// is compared by that, or the check would quietly not run.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const started = Date.now()
-  const { stray, keyCount, entryCount } = await strayMainKeys(process.argv[2] || 'dist', readExceptions())
-  console.log(`${keyCount} main keys, ${entryCount} read by the entry, ${stray.length} stray (${Date.now() - started} ms)`)
-  for (const { key, chunks } of stray) console.log(`  ${key}  ${chunks.length ? `read by ${chunks.join(', ')}` : 'read by nothing'}`)
-  process.exit(stray.length ? 1 : 0)
+  const outDir = process.argv[2] || 'dist'
+  const { stray, keyCount, entryCount, chunkCount } = await strayMainKeys(outDir, readExceptions())
+  if (stray.length) {
+    reportStray(stray, outDir)
+    process.exit(1)
+  }
+  console.log(`✓ main catalog: ${keyCount} keys, each read by the entry or excused (${entryCount} by the entry, ${chunkCount} by an excepted chunk's code; ${Date.now() - started} ms)`)
 }
