@@ -80,8 +80,10 @@ function importsWithCopy(code: string, defines: ReadonlyMap<string, string[]>): 
 }
 
 /** `localesDirs`: base's `src/locales` first, then each selected pack's `locales`,
- *  whose folders are the namespaces (a pack's `+<ns>` fragments merge into base's). */
-export function copyNamespaces(localesDirs: readonly string[]): Plugin {
+ *  whose folders are the namespaces (a pack's `+<ns>` fragments merge into base's).
+ *  `entryLoads`: namespaces a page's entry loads itself before it renders, as
+ *  the chart render page does; the app's entry loads none. */
+export function copyNamespaces(localesDirs: readonly string[], { entryLoads = [] }: { entryLoads?: readonly string[] } = {}): Plugin {
   const dirs = localesDirs.map((dir) => path.resolve(dir));
   /** Each deferred namespace and a pattern for its keys in emitted code. */
   let readers = new Map<string, RegExp>();
@@ -175,6 +177,7 @@ export function copyNamespaces(localesDirs: readonly string[]): Plugin {
         const spare = new Set<string>();
         for (const entry of entryChunks(bundle)) {
           for (const ns of closureOf(entry).ns) {
+            if (entryLoads.includes(ns)) continue;
             problems.push(`the entry reads deferred namespace "${ns}" (${readersOf(entry, ns).join(', ')}); nothing loads it before first paint`);
           }
         }

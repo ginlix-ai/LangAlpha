@@ -3,6 +3,7 @@ import path from 'path'
 import { reactPlugins } from './scripts/react-plugins.ts'
 import { packs } from './scripts/vite-plugins/packs.ts'
 import { brand } from './scripts/vite-plugins/brand.ts'
+import { copyNamespaces } from './scripts/vite-plugins/copyNamespaces.ts'
 
 /**
  * The chart render page: the app's MarketChart alone, which chartkit loads in
@@ -37,8 +38,27 @@ export default defineConfig({
     // environment names (no .env is read here), the app's own without one.
     brand(process.env.VITE_BRAND_ASSETS, undefined, import.meta.dirname),
     ...reactPlugins(),
+    // The page loads the main catalog and finance's marketView and dashboard
+    // before it renders (src/chartRender/main.tsx), so its code may read no
+    // other namespace. Finance's count though no pack is selected: the chart
+    // is finance's code, imported by path.
+    copyNamespaces(
+      [path.resolve(import.meta.dirname, 'src/locales'), path.resolve(import.meta.dirname, 'src/packs/finance/locales')],
+      { entryLoads: ['marketView', 'dashboard'] },
+    ),
   ],
-  resolve: { tsconfigPaths: true },
+  resolve: {
+    tsconfigPaths: true,
+    alias: [
+      // MarketChart is given no comments host here, so its comment UI never
+      // draws; the stub returns what the hook does then, and keeps that UI's
+      // code and its namespaced copy off the page.
+      {
+        find: /^(?:\.\.\/hooks|@\/pages\/MarketView\/hooks)\/useChartComments$/,
+        replacement: path.resolve(import.meta.dirname, 'src/chartRender/noChartComments.ts'),
+      },
+    ],
+  },
   build: {
     outDir: process.env.CHART_RENDER_OUT_DIR
       || path.resolve(import.meta.dirname, '../libs/chartkit/chartkit/render'),
