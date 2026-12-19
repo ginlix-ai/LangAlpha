@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState, u
 import { useQueryClient } from '@tanstack/react-query';
 import { TranscriptDisplayContext, useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { isImeComposing } from '@/lib/ime';
+import { focusOnOpen } from '@/lib/inputModality';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { queryKeys } from '@/lib/queryKeys';
 import { useTranslation } from 'react-i18next';
@@ -240,7 +241,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
   }, [side]);
   const sendFromPane = (message: string, retry = false) => side.send(chat.handleSendMessage, message, () => mounted.current === side, retry);
   useEffect(() => {
-    if (active) input.current?.focus({ preventScroll: true });
+    if (active) focusOnOpen(input.current, { preventScroll: true });
   }, [active]);
   const actions = useStableActions({
     onOpenFile,
@@ -363,7 +364,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
       )}
       <div className="mx-3 mb-3 flex items-end gap-2 rounded-2xl border border-(--color-border-muted) p-2">
         <textarea ref={input} rows={2} value={draft} placeholder={t('sideChat:placeholder')}
-          aria-label={t('sideChat:placeholder')} className="min-w-0 flex-1 resize-none bg-transparent p-1 text-sm outline-none"
+          aria-label={t('sideChat:placeholder')} className="owns-its-edge min-w-0 flex-1 resize-none bg-transparent p-1 text-sm"
           onChange={(event) => updateDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || isImeComposing(event)) return;
