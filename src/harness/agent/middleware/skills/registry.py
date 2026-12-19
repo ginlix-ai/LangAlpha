@@ -225,10 +225,9 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
             "revenue and KPIs, as-reported statements, analyst ratings and consensus, "
             "unusual options activity, 'why is it moving' notes, 10-K/10-Q item text, "
             "13F/13D/Form 4 ownership, FedWatch rate probabilities, Commitments of "
-            "Traders positioning, senators' trades, federal contracts, private funding "
-            "rounds, executive podcast appearances, search interest, web traffic, "
-            "prediction markets. Triggers on any of these, or when a request needs a "
-            "dataset the built-in tools lack."
+            "Traders positioning, federal contracts, private funding rounds, executive "
+            "podcast appearances. Triggers on any of these, or when a request needs a "
+            "dataset neither the built-in tools nor the alt-data channels cover."
         ),
         skill_md_path="skills/data-catalog/SKILL.md",
     ),
