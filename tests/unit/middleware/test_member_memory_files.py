@@ -293,7 +293,7 @@ class TestOnlyReadAndGlobReachIt:
             assert await files.aglob_paths(pattern, path) == [f"{ROOT}/report.md"]
             listed = await tools["Glob"].ainvoke({"pattern": pattern, "path": path})
             # The tool echoes the pattern; what it lists is the folder's own.
-            assert listed.splitlines()[1:] == ["report.md"]
+            assert listed.splitlines()[1:] == [f"{ROOT}/report.md"]
         for path in (ROOT, ".agents", parent):
             found = await files.agrep_rich("PERIWINKLE", path, output_mode="content")
             assert SECRET not in repr(found)
@@ -626,7 +626,7 @@ class TestEveryEntryGoesByAnAlias:
         assert len(listed) <= MEMORY_READ_CHARS
         assert listed.startswith("Found 1000 file(s)")
         shown = listed.split("\n")[1:-2]
-        assert len(shown) > 100 and all(line.startswith(FOLDER) for line in shown)
+        assert len(shown) > 100 and all(line.startswith(f"{ROOT}/{FOLDER}") for line in shown)
         assert f"[showing first {len(shown)} of 1000 matches" in listed
         assert listed.endswith("of 1000 matches \u2014 narrow the pattern or pass a subdirectory path to see the rest]")
 

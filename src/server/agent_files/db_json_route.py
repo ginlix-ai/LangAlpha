@@ -46,7 +46,7 @@ from harness.agent.backends.results import (
     WriteTextResult,
 )
 from harness.agent.backends.sandbox import SandboxBackend
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.core.sandbox.livefs_mount import CallContext
 from src.observability.private_errors import failure
 from src.server.database.pool import get_db_connection
@@ -956,7 +956,7 @@ class DbJsonRoute:
             names = await self.names(self._user_id)
         except Exception as e:
             logger.exception("db json route listing failed", path=self._root_prefix)
-            shown = self.virtualize_path(self._root_prefix.rstrip("/")).lstrip("/")
+            shown = lexical_path(self._root_prefix)
             raise RouteUnavailable(
                 f"[{shown} could not be listed just now, so none of its files are "
                 "listed here. Search it again shortly.]"

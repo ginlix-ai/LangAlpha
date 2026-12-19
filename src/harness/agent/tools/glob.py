@@ -6,7 +6,7 @@ from langchain_core.tools import BaseTool
 from harness.agent.backends import FilesystemBackend
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.core.sandbox.glob_runtime import TooManyPatterns, expand_braces
 from src.observability.private_errors import failure
 
@@ -91,12 +91,12 @@ def create_glob_tool(backend: FilesystemBackend) -> BaseTool:
                 return f"No files matching pattern '{pattern}' found in '{search_path}'{notes}"
 
             # Cap the number of paths returned to the model (see GLOB_MATCH_LIMIT),
-            # virtualizing only the shown slice so a pathological match set doesn't pay
-            # full virtualization cost before truncation. The header keeps the true
-            # total, or its floor where the search itself was cut (its note says so).
+            # each shown absolute, as Bash and ExecuteCode read it too. The header
+            # keeps the true total, or its floor where the search itself was cut
+            # (its note says so).
             total = len(matches)
             truncated = total > GLOB_MATCH_LIMIT
-            shown = [backend.virtualize_path(m) for m in matches[:GLOB_MATCH_LIMIT]]
+            shown = [lexical_path(m) for m in matches[:GLOB_MATCH_LIMIT]]
             at_least = "at least " if getattr(matches, "cut", False) else ""
 
             # Line breaks in the pattern are shown escaped, so the header stays one line.

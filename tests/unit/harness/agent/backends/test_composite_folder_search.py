@@ -301,8 +301,8 @@ class TestGlobFromTheFolder:
 
         printed = await glob.ainvoke({"pattern": ".agents/user/memory/*"})
 
-        assert printed.splitlines()[1:] == ["/.agents/user/memory/memory.md"]
-        assert await files.aread_text("/.agents/user/memory/memory.md") == (
+        assert printed.splitlines()[1:] == [USER_MEMORY]
+        assert await files.aread_text(USER_MEMORY) == (
             "Prefers ZEPH over MSFT."
         )
 
@@ -705,7 +705,8 @@ class TestGrepFilterMatchesFromTheFolder:
     ):
         """rg searches the computer root's ``.agents`` from the root, as it
         searches the computer tier below it, so a filter matches a file there
-        as Grep prints it, ``/.agents/...``, and not as spelled from the path."""
+        as spelled from the turn's folder, ``.agents/...``, and not as spelled
+        from the path."""
         assert await _grep(files, "ZEPH|MSFT", f"{ROOT}/.agents", glob=glob) == found
         if not found:
             for fetch in profile_rows.values():
@@ -844,8 +845,8 @@ class TestGrepFromAboveARoute:
 
         printed = await grep.ainvoke({"pattern": "Prefers", "path": ".agents/user"})
 
-        assert printed.splitlines()[1:] == ["/.agents/user/memory/memory.md"]
-        assert await files.aread_text("/.agents/user/memory/memory.md") == (
+        assert printed.splitlines()[1:] == [USER_MEMORY]
+        assert await files.aread_text(USER_MEMORY) == (
             "Prefers ZEPH over MSFT."
         )
 
@@ -1574,11 +1575,11 @@ class TestGrepNamesAFileByItsWholeName:
             {"pattern": "ZEPH", "path": ".agents/user/memory", "output_mode": "content"}
         )
 
-        assert printed.splitlines()[2:] == ["/q-1-a: b.md-1-a", "/q-1-a: b.md:2:ZEPH"]
+        assert printed.splitlines()[2:] == [f"{own}-1-a", f"{own}:2:ZEPH"]
         assert sorted(in_route.splitlines()[2:]) == sorted(
             [
-                *(f"/.agents/user/memory/{name}:2:ZEPH" for name in self.NAMES),
-                "/.agents/user/memory/memory.md:1:Prefers ZEPH over MSFT.",
+                *(f"{ROOT}/.agents/user/memory/{name}:2:ZEPH" for name in self.NAMES),
+                f"{USER_MEMORY}:1:Prefers ZEPH over MSFT.",
             ]
         )
 
@@ -2243,7 +2244,7 @@ class TestARouteThatRefusesThePattern:
 
         assert printed == (
             "No matches found for pattern '(?x) ZEPH' in '.agents/user/profile'\n\n"
-            + self.REFUSED.format(path="/.agents/user/profile")
+            + self.REFUSED.format(path=PROFILE.rstrip("/"))
         )
 
     @pytest.mark.asyncio
@@ -2263,5 +2264,5 @@ class TestARouteThatRefusesThePattern:
         assert found == [on_disk]
         assert len(below) > 1
         assert sorted(found.notes) == sorted(
-            self.REFUSED.format(path=path[len(ROOT) :]) for path in below
+            self.REFUSED.format(path=path) for path in below
         )

@@ -11,7 +11,7 @@ from langchain_core.tools import BaseTool
 from harness.agent.backends import FilesystemBackend
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.core.sandbox.grep_render import GrepLine
 from src.observability.private_errors import failure
 
@@ -159,14 +159,14 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
                 logger.info("No matches found", path=logged_path(search_path))
                 return f"No matches found for pattern '{pattern}' in '{search_path}'{notes}"
 
-            # Format output based on mode, virtualizing paths for agent
+            # Format output based on mode, each path absolute, as Bash and
+            # ExecuteCode read it too.
             if output_mode == "files_with_matches":
                 # A search that was cut found at least these; its note says so.
                 at_least = "at least " if getattr(results, "cut", False) else ""
                 result = f"Found matches in {at_least}{len(results)} file(s):\n"
                 for file_path in results:
-                    virtual_path = backend.virtualize_path(file_path)
-                    result += f"{virtual_path}\n"
+                    result += f"{lexical_path(file_path)}\n"
             elif output_mode == "content":
                 result = f"Matches for pattern '{pattern}':\n\n"
                 for entry in results:
@@ -174,13 +174,12 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
                     # may hold the `:` or `-` that ends it in the text. A
                     # group's `--` and an error name none.
                     if isinstance(entry, GrepLine):
-                        entry = entry.at(backend.virtualize_path(entry.path))
+                        entry = entry.at(lexical_path(entry.path))
                     result += f"{entry}\n"
             elif output_mode == "count":
                 result = f"Match counts for pattern '{pattern}':\n"
                 for file_path, count in results:
-                    virtual_path = backend.virtualize_path(file_path)
-                    result += f"{virtual_path}: {count}\n"
+                    result += f"{lexical_path(file_path)}: {count}\n"
             else:
                 result = str(results)
 

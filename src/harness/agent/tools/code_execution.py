@@ -95,9 +95,7 @@ job_progress.track(items, label="Download"): ... For several bars, read
 
 Args:
     code: Python code to execute. Print a summary to stdout. It runs in
-        your workspace folder, so use RELATIVE paths (<task>/,
-        data/); a leading slash is the real filesystem root,
-        where none of those exist.
+        your workspace folder.
     description: Brief description (5-10 words, active voice)
 
 Returns:

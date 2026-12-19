@@ -125,9 +125,9 @@ stripped** — it is not a second text to keep in sync. The split is:
 | **Coaching** the model may already know | Inside a guidance fence | Worked examples, numbered procedures, rules of thumb, anti-patterns that only restate the rule above them |
 
 A frontier model needs the facts exactly as much as a small one does. Only the
-coaching varies. Anti-patterns split on the same test: the root-relative path rule in
-`workspace_paths.md.j2` names paths this sandbox does not have and why they fail,
-so it stays unconditional; a "don't do X" that only inverts the rule above it
+coaching varies. Anti-patterns split on the same test: the path rule in
+`workspace_paths.md.j2` says which paths are relative and why a rename breaks an
+absolute one in kept code, so it stays unconditional; a "don't do X" that only inverts the rule above it
 is coaching. A rule the model must not break still names the target first and
 gives its reason in a clause; capitals and `NEVER` are kept for the few hard
 rules, since text that shouts everywhere ranks nothing.

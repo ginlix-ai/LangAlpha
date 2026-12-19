@@ -275,7 +275,6 @@ def build_filesystem_backend(
         else None
     )
     layout = layout or SandboxLayout(sandbox_root).for_workspace(None)
-    workspace_memory_dir = WorkspaceLayout.MEMORY_DIR
     user_memory, workspace_memory = memory_prefixes(backend, layout)
 
     # INVARIANT: these closures capture identity at agent-creation time
@@ -348,16 +347,17 @@ def build_filesystem_backend(
             routes.append(prebuilt_route)
 
     # A tier the gates left without a namespace has nowhere to read from, so
-    # it is left out rather than carried as a source that always fails.
+    # it is left out rather than carried as a source that always fails. Each
+    # shows its real path, as the file tools print it.
     tier_factories = (
         {
             "user": (
                 user_namespace_factory,
-                f"{MEMORY_USER_DIR}/{MEMORY_INDEX_FILENAME}",
+                f"{user_memory}{MEMORY_INDEX_FILENAME}",
             ),
             "workspace": (
                 workspace_namespace_factory,
-                f"{workspace_memory_dir}/{MEMORY_INDEX_FILENAME}",
+                f"{workspace_memory}{MEMORY_INDEX_FILENAME}",
             ),
         }
         if gates.memory

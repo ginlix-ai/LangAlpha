@@ -90,7 +90,7 @@ def test_a_wide_character_weighs_three():
 async def test_a_small_write_says_nothing_extra():
     write, _edit = _tools(_make_backend())
     result = await write.ainvoke({"file_path": MEMORY, "content": "x" * 100})
-    assert result == "Wrote 100 bytes to /.agents/user/memory/memory.md"
+    assert result == "Wrote 100 bytes to /home/workspace/.agents/user/memory/memory.md"
 
 
 @pytest.mark.asyncio

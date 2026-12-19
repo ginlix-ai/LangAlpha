@@ -81,16 +81,16 @@ When the user asks about earlier work, a result, a file, or what a workspace fou
 {% if bash_enabled | default(true) %}
 - `la threads list -w <workspace>` finds a thread, and `la threads output` returns what its agent wrote.
 {% endif %}
-- A workspace on another computer: read its `agent.md` at `<root>/<folder>/agent.md`, with the root `<activity>` gives that computer, passing that computer as `computer`.
+- A workspace on another computer: its folder's whole path is `<root>/<folder>`, with the root `<activity>` gives that computer, and `<activity>` gives that whole path as the folder of a workspace it lists. Read its `agent.md` there, passing that computer as `computer`.
 
 ## Linking files
 
-The user can open a file only by clicking a link to it in your reply, so link every file you mention, never just its name in backticks. Link it by its absolute path, which names the folder the file is in, so the link opens the same file wherever it sits: in a reply, or in a note deep in a task directory, where a relative path would point somewhere else. The tools still take relative paths; only links are absolute{% if scratchpad_enabled | default(false) %}, and paths into your scratchpad{% endif %}.
+The user can open a file only by clicking a link to it in your reply, so link every file you mention, never just its name in backticks. Link it by its absolute path, which names the folder the file is in, so the link opens the same file wherever it sits: in a reply, or in a note deep in a task directory, where a relative path would point somewhere else.
 
 {% if bash_enabled | default(true) %}
-- A file in a workspace's folder: `[report.md]({{ computer_root }}/{{ terms.workspace | default("Research") }}/{{ terms.task | default("analysis") }}/report.md)`, with the folder `<activity>` or `ls ..` gives. A path in that workspace's `agent.md` starts inside its folder, so put `{{ computer_root }}/<folder>/` before it.
+- A file in a workspace's folder: `[report.md]({{ computer_root }}/{{ terms.workspace | default("Research") }}/{{ terms.task | default("analysis") }}/report.md)`, with the folder `<activity>` or `ls ..` gives. A relative path in that workspace's `agent.md` starts inside its folder, so put the folder's whole path before it (`{{ computer_root }}/<folder>/` on this computer); use an absolute path as it is.
 {% else %}
-- A file in a workspace's folder: `[report.md]({{ computer_root }}/{{ terms.workspace | default("Research") }}/{{ terms.task | default("analysis") }}/report.md)`, with the folder `<activity>` gives. A path in that workspace's `agent.md` starts inside its folder, so put `{{ computer_root }}/<folder>/` before it.
+- A file in a workspace's folder: `[report.md]({{ computer_root }}/{{ terms.workspace | default("Research") }}/{{ terms.task | default("analysis") }}/report.md)`, with the folder `<activity>` gives. A relative path in that workspace's `agent.md` starts inside its folder, so put the folder's whole path before it (`{{ computer_root }}/<folder>/` on this computer); use an absolute path as it is.
 {% endif %}
 - A chart from a workspace: `![revenue]({{ computer_root }}/{{ terms.workspace | default("Research") }}/charts/revenue.png)`.
 - A file in Home: `[digest.md]({{ working_directory }}/{{ terms.home_task | default("digest") }}/digest.md)`.

@@ -101,10 +101,13 @@ from harness.agent.middleware.runtime_context.turn import (
 from harness.agent.prompts import release
 from harness.agent.roles import AgentRole
 from harness.agent.tools.context_file_policy import AGENT_MD, MEMORY_INDEX
-from harness.core.paths import MEMORY_INDEX_FILENAME
+from harness.core.paths import MEMORY_INDEX_FILENAME, lexical_path
 
 logger = logging.getLogger(__name__)
 
+# agent.md's identity in a row's provenance, and the path an epoch frozen
+# before the block printed the real one still renders. What the model reads is
+# the absolute path the read resolved, as the file tools print it.
 AGENT_MD_PATH = "/agent.md"
 
 # The sections rendered from a file read, keyed by its read kind: agent.md's,
@@ -508,9 +511,13 @@ class BaselineContextMiddleware(AgentMiddleware):
         writer = take_writer() if callable(take_writer) else None
         if isinstance(writer, dict) and writer:
             provenance = {**provenance, **writer}
+        path = AGENT_MD_PATH
         try:
+            location = _sandbox_location(self._session, "agent.md")
+            if location is not None:
+                path = lexical_path(location)
             content = await asyncio.wait_for(
-                _read_sandbox_text(self._session, "agent.md"),
+                _read_sandbox_text(self._session, location),
                 timeout=self._read_timeout_s,
             )
         except Exception:  # noqa: BLE001 - a failed read is not an empty file
@@ -518,7 +525,7 @@ class BaselineContextMiddleware(AgentMiddleware):
             return SourceRead(
                 kind="agent_md",
                 update_kind="agent_md_changed",
-                path=AGENT_MD_PATH,
+                path=path,
                 available=False,
                 provenance=provenance,
                 cap=AGENT_MD,
@@ -526,7 +533,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         return SourceRead(
             kind="agent_md",
             update_kind="agent_md_changed",
-            path=AGENT_MD_PATH,
+            path=path,
             text=content,
             provenance=provenance,
             cap=AGENT_MD,
@@ -882,16 +889,23 @@ def _compaction_note(event: Any) -> str | None:
     return deferred_text(event.get("summary_message") if isinstance(event, dict) else None)
 
 
-async def _read_sandbox_text(session: Any, relative_path: str) -> str | None:
+def _sandbox_location(session: Any, relative_path: str) -> str | None:
+    """Where one workspace file sits on the computer, or None with no sandbox."""
+    sandbox = getattr(session, "sandbox", None)
+    if sandbox is None:
+        return None
+    return sandbox.normalize_path(relative_path)
+
+
+async def _read_sandbox_text(session: Any, location: str | None) -> str | None:
     """One workspace file's text, or None when the file does not exist.
 
     A session without a sandbox (a test double) reads as absent rather
     than as an error, since there is no file for it to have.
     """
-    sandbox = getattr(session, "sandbox", None)
-    if sandbox is None:
+    if location is None:
         return None
-    return await sandbox.aread_file_text(sandbox.normalize_path(relative_path))
+    return await session.sandbox.aread_file_text(location)
 
 
 def _content_from_value(value: Any) -> str | None:

@@ -72,7 +72,7 @@ ENVELOPE_CASES: dict[str, dict] = {
         }
     },
     "envelope/baseline_agentmd.md.j2": {
-        "path": "/agent.md",
+        "path": "/home/workspace/research/agent.md",
         "content": "# Notes\n- a thing",
     },
     "envelope/baseline_memory.md.j2": {
@@ -257,7 +257,7 @@ class TestBaselineDeterminism:
     def test_baseline_blocks_keep_their_wrapper_tags(self):
         """The tag names are the trust boundary `baseline_files` and
         `time_rules` name by hand; renaming one silently unlabels the content."""
-        assert '<agentmd path="/agent.md">' in _render(
+        assert '<agentmd path="/home/workspace/research/agent.md">' in _render(
             "envelope/baseline_agentmd.md.j2", "detailed"
         )
         assert '<memory path=".agents/user/memory/memory.md">' in _render(
@@ -324,7 +324,9 @@ class TestBaselineDeterminism:
         block, not as nothing: the model needs to know the file is missing."""
         loader = init_loader()
         agentmd = loader.render(
-            "envelope/baseline_agentmd.md.j2", path="/agent.md", content=""
+            "envelope/baseline_agentmd.md.j2",
+            path="/home/workspace/research/agent.md",
+            content="",
         )
         assert "<agentmd" in agentmd and "No agent.md exists yet" in agentmd
         memory = loader.render(
@@ -510,7 +512,7 @@ class TestStaticComponentsReachTheSystemPrompt:
 
         block = BaselineContextMiddleware(guidance="lean")._render_block(
             BaselineEpoch.from_state(
-                {"agent_md": {"path": "/agent.md", "text": "# Notes\n- a thing"}}
+                {"agent_md": {"path": "/home/workspace/research/agent.md", "text": "# Notes\n- a thing"}}
             )
         )
 

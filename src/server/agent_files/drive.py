@@ -30,7 +30,7 @@ from harness.agent.backends.results import (
 from harness.agent.backends.read_window import MAX_READ_CHARS
 from harness.agent.backends.text_grep import PageGrep
 from harness.agent.middleware.utils import run_ids
-from harness.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, name_fold
+from harness.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, lexical_path, name_fold
 from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
 from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.livefs_mount import CallContext
@@ -322,9 +322,9 @@ class DriveRoute:
 
     # -- paths ------------------------------------------------------------
 
-    def _shown(self, path: str) -> str:
-        virtual = self._sandbox.virtualize_path(path)
-        return virtual.lstrip("/") if virtual != path else path
+    @staticmethod
+    def _shown(path: str) -> str:
+        return lexical_path(path)
 
     def _split(self, path: str) -> tuple[str | None, str]:
         """The space folder ``path`` is in and the path inside it; no space

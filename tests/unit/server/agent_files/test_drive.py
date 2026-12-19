@@ -202,7 +202,7 @@ class TestParallelCalls:
             edit.ainvoke({"file_path": NOTE, "old_string": "beta", "new_string": "BETA"}),
         )
 
-        assert all(o.startswith(f"Edited {NOTE}") for o in outs), outs
+        assert all(o.startswith(f"Edited {ROOT}/{NOTE}") for o in outs), outs
         assert fake.files["notes/a.md"] == b"ALPHA\nBETA\n"
 
     @pytest.mark.asyncio
@@ -215,7 +215,7 @@ class TestParallelCalls:
 
         out = await edit.ainvoke({"file_path": NOTE, "old_string": "edit", "new_string": "note"})
 
-        assert out.startswith(f"Edited {NOTE}")
+        assert out.startswith(f"Edited {ROOT}/{NOTE}")
         assert fake.writes[0]["if_match"] == hashlib.sha256(b"the person's edit\n").hexdigest()
 
     @pytest.mark.asyncio
@@ -230,7 +230,7 @@ class TestParallelCalls:
         )
         out = await write.ainvoke({"file_path": NOTE, "content": "third\n"})
 
-        assert out.startswith(f"Saved 6 bytes to {NOTE}")
+        assert out.startswith(f"Saved 6 bytes to {ROOT}/{NOTE}")
         assert fake.files["notes/a.md"] == b"third\n"
 
 
@@ -246,7 +246,7 @@ class TestRefusals:
         out = await write.ainvoke({"file_path": NOTE, "content": "stale\n"})
 
         assert out == (
-            f"ERROR: {NOTE} changed in the Drive since you last read it, so it was "
+            f"ERROR: {ROOT}/{NOTE} changed in the Drive since you last read it, so it was "
             "not saved. Read it again and make your change on what it holds now."
         )
         assert fake.files["notes/a.md"] == b"the person's edit\n"
@@ -270,7 +270,7 @@ class TestRefusals:
         _, _, (_read, write, _edit) = _tools()
         run("run-1")
         out = await write.ainvoke({"file_path": NOTE, "content": "new\n"})
-        assert out.startswith(f"Saved 4 bytes to {NOTE} in the Drive")
+        assert out.startswith(f"Saved 4 bytes to {ROOT}/{NOTE} in the Drive")
         assert fake.writes[0]["if_match"] is None
 
     @pytest.mark.asyncio
@@ -279,8 +279,8 @@ class TestRefusals:
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/x.md", "content": "x"})
         assert out == (
-            "ERROR: .agents/drive/x.md is not a file in the Drive: its files go "
-            "under .agents/drive/personal/."
+            f"ERROR: {ROOT}/.agents/drive/x.md is not a file in the Drive: its files go "
+            f"under {ROOT}/.agents/drive/personal/."
         )
 
     @pytest.mark.asyncio
@@ -293,7 +293,7 @@ class TestRefusals:
         run("run-1")
         out = await write.ainvoke({"file_path": NOTE, "content": "x"})
         assert out == (
-            f"ERROR: {NOTE} was not saved: a file is at most 50 MB in one save. Write it in the "
+            f"ERROR: {ROOT}/{NOTE} was not saved: a file is at most 50 MB in one save. Write it in the "
             "workspace, then copy it in with `cp` where Bash reaches the Drive, or `la drive put`."
         )
 
@@ -332,7 +332,7 @@ class TestRefusals:
         _, _, (_read, write, _edit) = _tools()
         run("run-1")
         out = await write.ainvoke({"file_path": NOTE, "content": "x"})
-        assert out.startswith(f"ERROR: {NOTE}") or out.startswith("ERROR: The Drive")
+        assert out.startswith(f"ERROR: {ROOT}/{NOTE}") or out.startswith("ERROR: The Drive")
         assert says in out
 
     @pytest.mark.parametrize(
@@ -397,7 +397,7 @@ class TestLargeFiles:
         out = await read.ainvoke({"file_path": ".agents/drive/personal/data/big.jsonl"})
 
         assert out == (
-            "ERROR: Line 1 of .agents/drive/personal/data/big.jsonl is longer than Read shows "
+            f"ERROR: Line 1 of {ROOT}/.agents/drive/personal/data/big.jsonl is longer than Read shows "
             "at once (160000 characters). Copy it into the workspace with "
             "`la drive get data/big.jsonl`, then read it in parts with code."
         )
@@ -429,7 +429,7 @@ class TestLargeFiles:
         )
 
         assert out == (
-            "ERROR: Line 40001 of .agents/drive/personal/data/big.jsonl is past the first 16.0 MB, "
+            f"ERROR: Line 40001 of {ROOT}/.agents/drive/personal/data/big.jsonl is past the first 16.0 MB, "
             "as far into a Drive file as Read goes. Copy it into the workspace with "
             "`la drive get data/big.jsonl`, then read that part with code, such as DuckDB or a few "
             "lines of Python."
@@ -470,7 +470,7 @@ class TestLargeFiles:
         )
 
         assert out == (
-            "ERROR: .agents/drive/personal/data/big.jsonl is 400.0 MB, more than the file tools "
+            f"ERROR: {ROOT}/.agents/drive/personal/data/big.jsonl is 400.0 MB, more than the file tools "
             "take whole from the Drive (16.0 MB); Read pages through only its first 16.0 MB. Copy "
             "it into the workspace with `la drive get data/big.jsonl`, change it with code, and "
             "send it back with `la drive put`."
@@ -488,7 +488,7 @@ class TestSearch:
         inside = await grep.ainvoke({"pattern": "ZEPH", "path": ".agents/drive/personal", "glob": "*.md"})
         from_folder = await grep.ainvoke({"pattern": "ZEPH"})
 
-        assert inside.splitlines()[1:] == ["/.agents/drive/personal/notes/a.md"]
+        assert inside.splitlines()[1:] == [f"{ROOT}/.agents/drive/personal/notes/a.md"]
         assert from_folder.startswith("No matches found")
 
     @pytest.mark.asyncio
@@ -500,7 +500,7 @@ class TestSearch:
         out = await create_grep_tool(backend).ainvoke({"pattern": "ZEPH", "path": ".agents/drive/personal"})
 
         assert out.endswith(
-            "[Grep does not search Drive data files (.agents/drive/personal/data/p.parquet); "
+            f"[Grep does not search Drive data files ({ROOT}/.agents/drive/personal/data/p.parquet); "
             "query them with code if they may hold the match.]"
         )
         assert "x.png" not in out
@@ -520,7 +520,7 @@ class TestSearch:
             for at in (0, 1)
         ]
 
-        assert pages == [["/.agents/drive/personal/notes/a.md"], ["/.agents/drive/personal/notes/z.md"]]
+        assert pages == [[f"{ROOT}/.agents/drive/personal/notes/a.md"], [f"{ROOT}/.agents/drive/personal/notes/z.md"]]
 
     @pytest.mark.asyncio
     async def test_a_search_of_one_folder_reads_only_that_folder(self, fake, run):
@@ -535,8 +535,8 @@ class TestSearch:
             {"pattern": "ZEPH", "path": ".agents/drive/personal/notes"}
         )
 
-        assert globbed.splitlines()[1:] == ["/.agents/drive/personal/notes/a.md"]
-        assert grepped.splitlines()[1:] == ["/.agents/drive/personal/notes/a.md"]
+        assert globbed.splitlines()[1:] == [f"{ROOT}/.agents/drive/personal/notes/a.md"]
+        assert grepped.splitlines()[1:] == [f"{ROOT}/.agents/drive/personal/notes/a.md"]
         assert fake.trees == ["notes", "notes"]
         assert fake.unders == ["notes"]
 

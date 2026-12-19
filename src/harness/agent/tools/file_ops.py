@@ -27,7 +27,7 @@ from harness.agent.tools.context_file_policy import (
 )
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from harness.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
@@ -348,7 +348,7 @@ def create_filesystem_tools(
         """Write content to a file. Overwrites existing.
 
         Args:
-            file_path: Path to the file, relative to the workspace.
+            file_path: Path to the file, absolute or relative to the working directory.
             content: The complete file contents. There is no append mode — to add to
                 a file, Read it and write back the full text.
         """
@@ -403,8 +403,7 @@ def create_filesystem_tools(
                 message = str(result["message"])
             else:
                 bytes_written = len(content.encode("utf-8"))
-                virtual_path = backend.virtualize_path(normalized_path)
-                message = f"Wrote {bytes_written} bytes to {virtual_path}"
+                message = f"Wrote {bytes_written} bytes to {lexical_path(normalized_path)}"
             return _with_note(message, admission)
 
         except Exception as e:
@@ -419,7 +418,7 @@ def create_filesystem_tools(
         """Replace exact string in a file. Must Read file first.
 
         Args:
-            file_path: Path to the file.
+            file_path: Path to the file, absolute or relative to the working directory.
             old_string: Text to replace, never empty (to create or overwrite a
                 whole file, use Write). Must match the file exactly, including
                 indentation, and must be unique unless replace_all is set.

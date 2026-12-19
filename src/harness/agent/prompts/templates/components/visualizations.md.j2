@@ -4,11 +4,11 @@
 **Default**: Use **ShowWidget** for all visualizations — charts, dashboards, data tables, interactive displays. This is the preferred approach for direct responses.
 
 {% if code_enabled | default(true) %}
-**Image files**: Fall back to image files (matplotlib/plotly `savefig`) only when the user explicitly requests it, based on user preference, or when producing a report/PDF that requires embedded images. Save to `<task_name>/charts/` with relative paths.
+**Image files**: Fall back to image files (matplotlib/plotly `savefig`) only when the user explicitly requests it, based on user preference, or when producing a report/PDF that requires embedded images. Save to `<task_name>/charts/`.
 
 {% endif %}
 {% elif code_enabled | default(true) %}
-Produce charts as image files (matplotlib/plotly `savefig`). Save to `<task_name>/charts/` with relative paths.
+Produce charts as image files (matplotlib/plotly `savefig`). Save to `<task_name>/charts/`.
 
 {% endif %}
 {% if code_enabled | default(true) %}

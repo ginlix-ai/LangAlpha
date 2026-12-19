@@ -57,7 +57,10 @@ def test_an_empty_home_notebook_is_not_seeded_as_a_workspace_index():
 
     def empty(**role):
         return loader.render(
-            "envelope/baseline_agentmd.md.j2", path="/agent.md", content="", **role
+            "envelope/baseline_agentmd.md.j2",
+            path="/home/workspace/agent.md",
+            content="",
+            **role,
         )
 
     assert "Purpose, Reusable, Open, Deliverables" in empty()
