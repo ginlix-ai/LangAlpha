@@ -61,7 +61,8 @@ CALLED = [
 
 @pytest.fixture
 def db():
-    """A chat the bot may read (``tsmc-4821``), whose posts ``numbered``
+    """A chat the bot may read (``tsmc-4821``, ``may``) and post in
+    (``may_post``), whose posts ``numbered``
     finds up to #100, and the chats it was called in (``CALLED``)."""
     mocks = {
         "matching": AsyncMock(return_value=([], 0, frozenset())),
@@ -73,7 +74,10 @@ def db():
     with (
         patch.multiple(posts_db, **mocks),
         patch("src.server.services.thread_handles.resolve", AsyncMock(return_value=FOUND)) as resolve,
-        patch("src.server.services.thread_posts.service.bot_may_post", AsyncMock(return_value=None)) as may,
+        patch("src.server.services.thread_posts.service.bot_may_read", AsyncMock(return_value=None)) as may,
+        patch(
+            "src.server.services.thread_posts.service.bot_may_post", AsyncMock(return_value=None)
+        ) as may_post,
         patch(
             "src.server.database.agent_messages.read_thread",
             AsyncMock(return_value={"title": "TSMC capex", "workspace_name": "Semis coverage"}),
@@ -88,7 +92,9 @@ def db():
         ),
         patch("src.server.services.thread_handles.handle_now", AsyncMock(return_value=None)),
     ):
-        yield SimpleNamespace(**mocks, resolve=resolve, may=may, tz=tz, counting=counting)
+        yield SimpleNamespace(
+            **mocks, resolve=resolve, may=may, may_post=may_post, tz=tz, counting=counting
+        )
 
 
 def found(db, rows: list[dict], matched: int | None = None, hits: list[int] | None = None) -> None:
@@ -116,6 +122,20 @@ async def _refused(call, code: str = "invalid_request") -> str:
 # -- addresses ---------------------------------------------------------------------
 
 
+def _read(address: str):
+    """``reach`` as the reads call it."""
+    return reach(BOT, address, to_read=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("to_read", [True, False], ids=["read", "post"])
+async def test_a_read_asks_whether_the_bot_was_called_and_a_post_only_its_seat(db, to_read):
+    asked, unasked = (db.may, db.may_post) if to_read else (db.may_post, db.may)
+    await reach(BOT, "group:tsmc-4821", to_read=to_read)
+    asked.assert_awaited_once_with("b-1", ALAN, THREAD)
+    unasked.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "address, number",
@@ -130,7 +150,7 @@ async def _refused(call, code: str = "invalid_request") -> str:
     ],
 )
 async def test_an_address_names_the_chat_with_or_without_its_prefix(db, address, number):
-    got = await reach(BOT, address)
+    got = await _read(address)
     db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821")
     db.may.assert_awaited_once_with("b-1", ALAN, THREAD)
     assert (got.thread_id, got.handle) == (THREAD, "tsmc-4821")
@@ -146,7 +166,7 @@ async def test_an_address_names_the_chat_with_or_without_its_prefix(db, address,
 async def test_the_old_slash_form_is_a_chat_name_not_message_41(db):
     """`tsmc-4821/41` is no longer a message address: the whole string is the chat."""
     db.resolve.return_value = None
-    await _refused(reach(BOT, "tsmc-4821/41"), "group_chat_not_found")
+    await _refused(_read("tsmc-4821/41"), "group_chat_not_found")
     db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821/41")
     db.numbered.assert_not_awaited()
 
@@ -154,7 +174,7 @@ async def test_the_old_slash_form_is_a_chat_name_not_message_41(db):
 @pytest.mark.asyncio
 async def test_a_comments_address_reaches_the_comment_under_its_message(db):
     db.numbered.side_effect = lambda thread, n: _post(n, parent=41)
-    got = await reach(BOT, "tsmc-4821#45")
+    got = await _read("tsmc-4821#45")
     assert (got.post["post_id"], got.top_id, got.top_number) == ("p-45", "p-41", 41)
 
 
@@ -162,15 +182,18 @@ async def test_a_comments_address_reaches_the_comment_under_its_message(db):
 @pytest.mark.parametrize(
     "reason, words",
     [
-        ("not_called", "You were never called in that group chat"),
+        ("not_called", (
+            "You were never called in that group chat, so you cannot read it until the user "
+            "calls you there. You can still post in it."
+        )),
         ("not_seated", "You are not in that group chat"),
-        ("thread_not_found", '"tsmc-4821". `la groups list` shows the ones you can.'),
+        ("thread_not_found", '"tsmc-4821". `la message targets` lists the ones you can.'),
     ],
 )
 async def test_a_chat_the_bot_may_not_use_tells_it_nothing_of_its_messages(db, reason, words):
     db.may.return_value = reason
     got = await _refused(
-        reach(BOT, "group:tsmc-4821#41"),
+        _read("group:tsmc-4821#41"),
         "group_chat_not_found" if reason == "thread_not_found" else reason,
     )
     assert words in got
@@ -181,16 +204,17 @@ async def test_a_chat_the_bot_may_not_use_tells_it_nothing_of_its_messages(db, r
 @pytest.mark.parametrize("address, ref", [("group:nope-1", "nope-1"), ("nope-1#41", "nope-1"), ("group:", "")])
 async def test_an_unknown_chat_is_refused_pointing_at_the_list(db, address, ref):
     db.resolve.return_value = None
-    got = await _refused(reach(BOT, address), "group_chat_not_found")
-    assert got == f'No group chat you can reach is "{ref}". `la groups list` shows the ones you can.'
+    got = await _refused(_read(address), "group_chat_not_found")
+    assert got == f'No group chat you can reach is "{ref}". `la message targets` lists the ones you can.'
     db.may.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_an_unknown_number_is_refused_pointing_at_the_chats_latest(db):
-    got = await _refused(reach(BOT, "tsmc-4821#101"), "message_not_found")
+    got = await _refused(_read("tsmc-4821#101"), "message_not_found")
     assert got == (
-        "group:tsmc-4821 has no message #101. `la groups read group:tsmc-4821` shows its latest."
+        "group:tsmc-4821 has no message #101. `la groups read group:tsmc-4821` shows its latest, "
+        "if you were called there."
     )
 
 

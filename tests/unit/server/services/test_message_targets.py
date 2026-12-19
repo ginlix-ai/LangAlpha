@@ -38,8 +38,10 @@ DM = [
 GROUP_HEAD = [
     "== LangAlpha group chats ==",
     "Every member of a chat's shared workspace reads what you post.",
-    "You read and post in a chat once the user has called you there with @ada.",
+    "You can post in every chat listed, and read one with `la groups` once the user has "
+    "called you there with @ada.",
 ]
+POST_ONLY = "  not called yet, so post only:"
 REACHES = (
     "Your Bash, ExecuteCode and file tools reach a workspace's folder when you pass its "
     "`computer`."
@@ -160,7 +162,7 @@ def _seat(workspace_id: str, name: str | None) -> dict:
 
 
 def _chat(n: int, workspace_id: str, *, title: str | None = "Chat", called: bool = True,
-          uncalled: int = 0, handle: str | None = None) -> dict:
+          handle: str | None = None) -> dict:
     return {
         "thread_id": f"t-{workspace_id[:2]}-{n}",
         "handle": handle or f"chat-{n}",
@@ -168,7 +170,6 @@ def _chat(n: int, workspace_id: str, *, title: str | None = "Chat", called: bool
         "updated_at": datetime(2026, 12, 1, tzinfo=UTC),
         "workspace_id": workspace_id,
         "called": called,
-        "uncalled": uncalled,
     }
 
 
@@ -342,16 +343,19 @@ async def test_with_no_gateway_and_no_chat_to_post_in_messaging_is_not_set_up(
 async def test_each_workspace_names_its_computer_and_folder_once(world):
     """Workspaces by name. Their names and the chats' titles are people's
     words, so each is quoted; the computer and folder print raw, since the
-    bot passes them back as tool arguments."""
+    bot passes them back as tool arguments. In a block the chats it may read
+    come first and the post-only ones after one heading, each kind in the
+    order the read gave; a block with none of the latter has no heading."""
     _bot_thread(world)
     world.seats.return_value = [_seat(SEMIS, "M&A desk"), _seat(DESK, 'Deals "desk"')]
     world.folders = {SEMIS: ("M&A desk", "/home/workspace/M&A desk")}
+    # Latest active first, called or not, as ``seat_chats`` returns them.
     world.chats.return_value = [
-        _chat(1, SEMIS, title="Memory desk", uncalled=2, handle="memory-desk-2291"),
-        _chat(2, SEMIS, title='Capex "watch"', uncalled=2, handle="capex-watch-7310"),
-        _chat(3, SEMIS, called=False, uncalled=2),
-        _chat(4, DESK, title=None, uncalled=1, handle="deals-1"),
-        _chat(5, DESK, called=False, uncalled=1),
+        _chat(1, SEMIS, title="Memory desk", handle="memory-desk-2291"),
+        _chat(2, SEMIS, title='Capex "watch"', called=False, handle="capex-watch-7310"),
+        _chat(3, SEMIS, title=None),
+        _chat(4, SEMIS, title=None, called=False),
+        _chat(5, DESK, title=None, handle="deals-1"),
     ]
 
     got = await mt.listing(_asker())
@@ -367,24 +371,25 @@ async def test_each_workspace_names_its_computer_and_folder_once(world):
             "",
             "\"Deals 'desk'\"",
             "  group:deals-1",
-            "  not called yet: 1 other group chat",
             "",
             '"M&amp;A desk"',
             "  computer: M&A desk",
             "  folder:   /home/workspace/M&A desk",
             '  group:memory-desk-2291   "Memory desk"',
+            "  group:chat-3",
+            POST_ONLY,
             "  group:capex-watch-7310   \"Capex 'watch'\"",
-            "  not called yet: 2 other group chats",
+            "  group:chat-4",
             "",
             *NO_APPS,
         ]
     )
     world.seats.assert_awaited_once_with(USER, BOT)
     world.chats.assert_awaited_once_with(
-        BOT, world.seats.return_value, called_per_workspace=mt.CHATS_PER_WORKSPACE + 1
+        BOT, world.seats.return_value, per_workspace=mt.CHATS_PER_WORKSPACE + 1
     )
     (rows,) = world.named.await_args.args
-    assert sorted(r["thread_id"] for r in rows) == ["t-22-1", "t-22-2", "t-33-4"]
+    assert sorted(r["thread_id"] for r in rows) == ["t-22-1", "t-22-2", "t-22-3", "t-22-4", "t-33-5"]
 
 
 @pytest.mark.asyncio
@@ -407,38 +412,77 @@ async def test_with_no_folder_anywhere_the_folder_sentence_is_left_out(world, fo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("uncalled", "line"),
+    ("chats", "lines"),
     [
-        (1, "  not called yet: 1 group chat"),
-        (3, "  not called yet: 3 group chats"),
-        (0, "  no group chats yet"),
+        ([], ["  no group chats yet"]),
+        (
+            [_chat(1, SEMIS, title="Memory desk", called=False, handle="memory-desk-2291"),
+             _chat(2, SEMIS, title=None, called=False)],
+            [POST_ONLY, '  group:memory-desk-2291   "Memory desk"', "  group:chat-2"],
+        ),
     ],
+    ids=["no-chat", "never-called"],
 )
-async def test_a_workspace_with_no_chat_it_was_called_in(world, uncalled, line):
+async def test_a_workspace_with_no_chat_it_was_called_in(world, chats, lines):
+    """A seat posts in every chat it covers, so one it was never called in
+    is still listed, post only."""
     _bot_thread(world)
     world.seats.return_value = [_seat(SEMIS, "Semis coverage")]
-    world.chats.return_value = (
-        [_chat(1, SEMIS, called=False, uncalled=uncalled)] if uncalled else []
-    )
+    world.folders = {SEMIS: ("Semis coverage", "/home/workspace/Semis coverage")}
+    world.chats.return_value = chats
 
     got = await mt.listing(_asker())
 
-    assert _sections(got)[3] == ['"Semis coverage"', line]
+    assert _sections(got)[3] == [
+        '"Semis coverage"',
+        "  computer: Semis coverage",
+        "  folder:   /home/workspace/Semis coverage",
+        *lines,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_chats_two_people_gave_one_handle_are_listed_by_id(world):
+    """A handle is one person's to draw, so two chats may share one, and it
+    then names one of them or neither. Each is listed by its id instead."""
+    _bot_thread(world)
+    world.seats.return_value = [_seat(SEMIS, "Semis coverage")]
+    world.chats.return_value = [
+        _chat(1, SEMIS, title="Capex", handle="capex-1234"),
+        _chat(2, SEMIS, title="Capex", handle="capex-1234"),
+        _chat(3, SEMIS, title="Memory desk", handle="memory-desk-2291"),
+    ]
+
+    got = await mt.listing(_asker())
+
+    one, two = (f"t-{SEMIS[:2]}-{n}" for n in (1, 2))
+    width = len("group:memory-desk-2291") + 3
+    assert _sections(got)[3] == [
+        '"Semis coverage"',
+        f'  {f"group:{one}".ljust(width)}"Capex"',
+        f'  {f"group:{two}".ljust(width)}"Capex"',
+        '  group:memory-desk-2291   "Memory desk"',
+    ]
 
 
 @pytest.mark.asyncio
 async def test_past_twenty_chats_the_older_ones_are_not_listed_or_named(world):
-    """Naming a chat may draw its handle, so only those the block shows are."""
+    """Naming a chat may draw its handle, so only those the block shows are:
+    the first twenty the read gave, called or not."""
     _bot_thread(world)
     world.seats.return_value = [_seat(SEMIS, "Semis coverage")]
-    world.chats.return_value = [_chat(n, SEMIS, title=None) for n in range(1, 22)]
+    world.chats.return_value = [
+        _chat(n, SEMIS, title=None, called=n % 2 == 1) for n in range(1, 22)
+    ]
 
     got = await mt.listing(_asker())
 
     block = _sections(got)[3]
-    assert block[1:3] == ["  group:chat-1", "  group:chat-2"]
-    assert len(block) == 1 + mt.CHATS_PER_WORKSPACE + 1
-    assert block[-1] == "  older ones not listed"
+    called = [f"  group:chat-{n}" for n in range(1, 21, 2)]
+    post_only = [f"  group:chat-{n}" for n in range(2, 21, 2)]
+    assert block == [
+        '"Semis coverage"', *called, POST_ONLY, *post_only, "  older ones not listed"
+    ]
     (rows,) = world.named.await_args.args
     assert rows == world.chats.return_value[: mt.CHATS_PER_WORKSPACE]
 

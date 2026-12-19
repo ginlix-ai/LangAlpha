@@ -696,11 +696,12 @@ async def test_every_chat_a_bot_was_called_in_is_read_when_no_limit_is_given(
     assert len(await posts_db.called_threads(s.mira, counted, limit=1)) == 1
 
 
-async def test_a_seats_chats_are_read_called_first_with_the_rest_counted(
+async def test_a_seats_chats_are_read_latest_active_first_called_or_not(
     patched_get_db_connection, cleanup_tables, accounts
 ):
     """``la message targets`` reads, in one query, the chats a bot may post
-    in by workspace, cut where asked, and how many it was never called in."""
+    in by workspace, latest active first and cut where asked, each saying
+    whether it was called there."""
     from src.server.database import bot_seats as seats_db
     from src.server.database import thread_posts as posts_db
     from src.server.services.bots import seats
@@ -710,21 +711,27 @@ async def test_a_seats_chats_are_read_called_first_with_the_rest_counted(
     assert await seats_db.place_bot(s.mira, MAYA, s.ws) is True
     counted = await seats.counting_seats_of_bot(MAYA, s.mira)
 
-    # Never called: one row stands for both group chats.
-    (row,) = await posts_db.seat_chats(s.mira, counted, called_per_workspace=5)
-    assert (row["called"], row["uncalled"], row["workspace_id"]) == (False, 2, s.ws)
+    # Never called, both are listed: the seat alone lets it post. Seeded in
+    # one transaction, they are equally recent.
+    rows = await posts_db.seat_chats(s.mira, counted, per_workspace=5)
+    assert sorted((r["thread_id"], r["called"], r["workspace_id"]) for r in rows) == sorted(
+        [(s.shared, False, s.ws), (s.other, False, s.ws)]
+    )
 
     assert await _write(s.ws, s.other, MAYA, calls=s.mira) is None
-    rows = await posts_db.seat_chats(s.mira, counted, called_per_workspace=5)
-    assert [(r["thread_id"], r["called"], r["uncalled"]) for r in rows] == [
-        (s.other, True, 1),
-        (s.shared, False, 1),
-    ]
+    rows = await posts_db.seat_chats(s.mira, counted, per_workspace=5)
+    assert [(r["thread_id"], r["called"]) for r in rows] == [(s.other, True), (s.shared, False)]
+
+    # Activity orders them, not the call: a post that calls no one moves
+    # its chat first.
+    assert await _write(s.ws, s.shared, MAYA) is None
+    rows = await posts_db.seat_chats(s.mira, counted, per_workspace=5)
+    assert [(r["thread_id"], r["called"]) for r in rows] == [(s.shared, False), (s.other, True)]
 
     assert await _write(s.ws, s.shared, MAYA, calls=s.mira) is None
-    rows = await posts_db.seat_chats(s.mira, counted, called_per_workspace=1)
-    # The latest active first, the other cut; none left uncalled.
-    assert [(r["thread_id"], r["called"], r["uncalled"]) for r in rows] == [(s.shared, True, 0)]
+    rows = await posts_db.seat_chats(s.mira, counted, per_workspace=1)
+    # The latest active first, the other cut.
+    assert [(r["thread_id"], r["called"]) for r in rows] == [(s.shared, True)]
 
 
 async def _converses(conn, s, bot_id: str) -> str:
@@ -1195,7 +1202,7 @@ async def test_a_group_chat_stays_shared_with_its_workspace(
         }
 
 
-async def test_a_bot_posts_where_it_was_called_and_outlives_its_delete(
+async def test_a_seated_bot_posts_reads_once_called_and_outlives_its_delete(
     patched_get_db_connection, cleanup_tables, accounts, feed
 ):
     from src.server.database import bots as bots_db
@@ -1207,16 +1214,20 @@ async def test_a_bot_posts_where_it_was_called_and_outlives_its_delete(
         s = await _seed(conn)
     await seats.seat_bot(MAYA, s.mira, s.ws)
 
-    assert await service.bot_may_post(s.mira, MAYA, s.shared) == "not_called"
+    # The seat alone lets it post; reading the chat waits for a call.
+    assert await service.bot_may_post(s.mira, MAYA, s.shared) is None
+    assert await service.bot_may_read(s.mira, MAYA, s.shared) == "not_called"
     assert await service.bot_may_post(s.mira, LEE, s.shared) == "not_seated"
+    assert await service.bot_may_read(s.mira, LEE, s.shared) == "not_seated"
     assert await service.bot_may_post(s.lex, LEE, s.shared) == "not_seated"
     # A regular thread is no place for a bot's post, its seat on the desk
     # notwithstanding.
     assert await service.bot_may_post(s.mira, MAYA, s.open) == "thread_not_found"
-    with pytest.raises(service.BotMayNotPost):
-        await service.write_bot_post(_bot(s.mira, MAYA), s.shared, "unasked")
+    unasked = await service.write_bot_post(_bot(s.mira, MAYA), s.shared, "Watching margins.")
+    assert unasked.created and unasked.post.number == 1
 
     call = await service.post_as_member(MAYA, s.shared, _post("@mira margins?", s.mira))
+    assert await service.bot_may_read(s.mira, MAYA, s.shared) is None
     assert not await posts_db.answered(s.mira, call.post.post_id)
     # What the same turn posts in another chat leaves this one owed its answer.
     await service.post_as_member(MAYA, s.other, _post("@mira capex?", s.mira))
@@ -1227,7 +1238,7 @@ async def test_a_bot_posts_where_it_was_called_and_outlives_its_delete(
     )
     assert answer.created
     # Each chat counts its own posts, a bot's among them.
-    assert (call.post.number, answer.post.number) == (1, 2)
+    assert (call.post.number, answer.post.number) == (2, 3)
     assert await posts_db.answered(s.mira, call.post.post_id)
     assert not await posts_db.answered(s.lex, call.post.post_id)
     assert answer.post.author.model_dump() == {
@@ -1240,9 +1251,11 @@ async def test_a_bot_posts_where_it_was_called_and_outlives_its_delete(
 
     await bots_db.delete_bot(s.mira, MAYA)
     posts = (await service.read_posts(LEE, s.shared)).posts
-    assert [p.post_id for p in posts] == [call.post.post_id, answer.post.post_id]
-    assert posts[0].to_bot is None
-    assert posts[1].author.bot_id is None and posts[1].author.name == "Mira"
+    assert [p.post_id for p in posts] == [
+        unasked.post.post_id, call.post.post_id, answer.post.post_id
+    ]
+    assert posts[1].to_bot is None
+    assert all(p.author.bot_id is None and p.author.name == "Mira" for p in (posts[0], posts[2]))
     async with patched_get_db_connection() as conn:
         cur = await conn.execute("SELECT count(*) AS n FROM bot_seats")
         assert (await cur.fetchone())["n"] == 0

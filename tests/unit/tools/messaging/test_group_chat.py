@@ -63,6 +63,12 @@ def reach():
     with (
         patch("src.server.services.thread_handles.resolve", AsyncMock(return_value=FOUND)) as resolve,
         patch("src.server.services.thread_posts.service.bot_may_post", AsyncMock(return_value=None)) as may,
+        # A post never asks whether the bot may read: were it asked, the bot
+        # was never called.
+        patch(
+            "src.server.services.thread_posts.service.bot_may_read",
+            AsyncMock(return_value="not_called"),
+        ) as may_read,
         patch("src.server.services.thread_posts.service.write_bot_post", write),
         patch.object(
             posts_db, "numbered", AsyncMock(side_effect=lambda thread, n: POSTS.get(n))
@@ -74,7 +80,8 @@ def reach():
         ),
     ):
         yield SimpleNamespace(
-            resolve=resolve, may=may, write=write, numbered=numbered, moved_on=moved_on
+            resolve=resolve, may=may, may_read=may_read, write=write, numbered=numbered,
+            moved_on=moved_on,
         )
 
 
@@ -99,6 +106,8 @@ async def test_a_post_to_a_group_chat_says_where_it_went_and_its_number(reach):
     }
     reach.resolve.assert_awaited_once_with("u-alan", "tsmc-4821")
     reach.may.assert_awaited_once_with("b-1", "u-alan", THREAD)
+    # The seat alone lets it post: whether it was called is never read.
+    reach.may_read.assert_not_awaited()
     reach.numbered.assert_not_awaited()
     # The call's id is the post's request key: a retried call writes one post.
     reach.write.assert_awaited_once_with(
@@ -127,7 +136,7 @@ async def test_a_post_refused_before_it_is_written(reach, text, files, line):
 def _unreached(ref: str) -> tuple[str, None]:
     return _failed(
         "group_chat_not_found",
-        f'No group chat you can reach is "{ref}". `la groups list` shows the ones you can.',
+        f'No group chat you can reach is "{ref}". `la message targets` lists the ones you can.',
     )
 
 
@@ -135,10 +144,6 @@ REFUSED = {
     "not_seated": (
         "You are not in that group chat. The user can add you if its workspace allows "
         "members' bots."
-    ),
-    "not_called": (
-        "You were never called in that group chat, so you cannot read it or post in it until "
-        "the user calls you there."
     ),
 }
 
@@ -155,7 +160,7 @@ async def test_an_address_no_group_chat_answers_to(reach):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["not_seated", "not_called", "thread_not_found"])
+@pytest.mark.parametrize("reason", ["not_seated", "thread_not_found"])
 @pytest.mark.parametrize("where", ["reach", "write"])
 async def test_each_refusal_says_what_to_do(reach, reason, where):
     """The same words whether the reach refuses before the write or the
@@ -175,7 +180,8 @@ async def test_each_refusal_says_what_to_do(reach, reason, where):
 def _no_message(number: int) -> tuple[str, None]:
     return _failed(
         "message_not_found",
-        f"group:tsmc-4821 has no message #{number}. `la groups read group:tsmc-4821` shows its latest.",
+        f"group:tsmc-4821 has no message #{number}. `la groups read group:tsmc-4821` shows its latest, "
+        "if you were called there.",
     )
 
 
@@ -188,9 +194,9 @@ async def test_a_number_that_is_no_message_says_how_to_read_the_chat(reach):
 
 @pytest.mark.asyncio
 async def test_a_bot_that_may_not_use_the_chat_learns_nothing_of_its_messages(reach):
-    reach.may.return_value = "not_called"
+    reach.may.return_value = "not_seated"
     got = await group_chat.post_to_group(BOT, "group:tsmc-4821#53", "hi", None, "c")
-    assert got == _failed("not_called", REFUSED["not_called"])
+    assert got == _failed("not_seated", REFUSED["not_seated"])
     reach.numbered.assert_not_awaited()
 
 
@@ -539,7 +545,7 @@ def test_send_message_for_a_seated_bot_names_group_chats_and_quote(gateway, role
     assert "group:<handle>#<number>" in props["target"]["description"]
     assert "`la groups`" in props["target"]["description"]
     assert props["quote"]["description"]
-    assert "group chat you were called in" in tool.description
+    assert "group chat you are in" in tool.description
     assert "`la message targets`" in props["target"]["description"]
     if gateway:
         assert tool.description == conv.CONVERSATION_APPS_OR_GROUP_DESCRIPTION
