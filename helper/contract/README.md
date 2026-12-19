@@ -174,7 +174,8 @@ process limit (124 or 137) are retryable within the worker's retry budget.
 The helper renames `.preparing` to `.bootstrap` after verification. If the
 installer dies first, the next helper request can reclaim the unfinished
 directory under the lock. It keeps any directory a computer or a pending
-package carry still uses.
+package carry still uses. After replacing `runtime.full`, the helper also
+removes the previous prepared environment if no computer or carry needs it.
 
 An older helper can refuse the subsystem before the backend sends data.
 Only that refusal selects the existing installer for this request. After

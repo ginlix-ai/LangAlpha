@@ -240,7 +240,7 @@ def test_reuse_excludes_failed_carry_and_other_recipes(tmp_path, monkeypatch):
         (candidate / ".bootstrap").write_text("stale" if i == 0 else plan["target"])
         if i == 1:
             (candidate / ".carry-pending").touch()
-    assert prepare.reusable(tmp_path / "runtime.full", plan) == candidate
+    assert prepare.reusable("", plan) == candidate
     assert verify == [candidate]
 
 
@@ -276,3 +276,49 @@ def test_retry_reclaims_only_interrupted_helper_builds(tmp_path, monkeypatch):
         "prep-Shared01",
         "prep-Source01",
     ]
+
+
+@pytest.mark.parametrize(
+    "holder", [None, "runtime", "runtime.full", "carry", "symlink"]
+)
+def test_replacing_a_pin_preserves_every_other_reader(
+    plans, tmp_path, monkeypatch, holder
+):
+    installer, release, _, plan = plans
+    source = release.plan(installer.runtime._choice, system_python=False).fingerprint
+    payload = _ssh_prepare.request(COMPUTER, OP, source, ACTIVE, release, plan, {})
+    folder = tmp_path / "computers" / COMPUTER
+    sibling = tmp_path / "computers" / OP
+    folder.mkdir(parents=True)
+    sibling.mkdir()
+    runtimes = tmp_path / "runtime"
+    active = runtimes / ACTIVE
+    active.mkdir(parents=True)
+    (active / ".bootstrap").write_text(source)
+    (folder / "runtime").write_text(ACTIVE)
+    old = runtimes / "prep-Former01"
+    if holder == "symlink":
+        old.symlink_to(active, target_is_directory=True)
+    else:
+        old.mkdir()
+        (old / ".bootstrap").write_text("old")
+    (folder / "runtime.full").write_text(old.name + "\n")
+    if holder in ("runtime", "runtime.full"):
+        (sibling / holder).write_text(old.name + "\n")
+    elif holder == "carry":
+        (active / ".bootstrap.layers").write_text(f"from={old}\n")
+    replacement = runtimes / "prep-NewEnv01"
+    replacement.mkdir()
+    (replacement / ".bootstrap").write_text(plan.fingerprint)
+    monkeypatch.setattr(prepare, "ROOT", tmp_path)
+    monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
+    monkeypatch.setattr(prepare, "verify", lambda *_: None)
+
+    assert (
+        prepare.prepare(COMPUTER, ACTIVE, json.loads(payload.splitlines()[1]))
+        == replacement.name
+    )
+    assert (folder / "runtime.full").read_text().strip() == replacement.name
+    assert (active / ".bootstrap").read_text() == source
+    assert (old / ".bootstrap").exists() == (holder is not None)
+    assert old.exists() == (holder is not None)

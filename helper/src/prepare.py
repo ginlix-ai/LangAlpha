@@ -198,6 +198,23 @@ def acquire(lock, seconds=1770):
             time.sleep(0.2)
 
 
+def held(candidate):
+    """An older bootstrap can repurpose even an unstamped directory in place."""
+    for folder in (ROOT / "computers").iterdir():
+        if not folder.is_dir():
+            continue
+        for name in ("runtime", "runtime.full"):
+            try:
+                if (folder / name).read_bytes().strip() == candidate.name.encode():
+                    return True
+            except FileNotFoundError:
+                pass
+    return any(
+        os.fsencode(f"from={candidate}") in layers.read_bytes().splitlines()
+        for layers in RUNTIMES.glob("*/.bootstrap.layers")
+    )
+
+
 def reclaim_interrupted():
     """Only an unfinished helper build has this marker under the bootstrap lock."""
     for marker in RUNTIMES.glob("prep-????????/.preparing"):
@@ -206,24 +223,28 @@ def reclaim_interrupted():
             continue
         if candidate.is_symlink() or (candidate / ".bootstrap").exists():
             continue
-        # An older bootstrap can repurpose an unstamped directory in place.
-        if any(
-            record.read_bytes().strip() == candidate.name.encode()
-            for record in (ROOT / "computers").glob("*/runtime*")
-            if record.name in ("runtime", "runtime.full")
-        ):
-            continue
-        if any(
-            os.fsencode(f"from={candidate}") in layers.read_bytes().splitlines()
-            for layers in RUNTIMES.glob("*/.bootstrap.layers")
-        ):
-            continue
+        if not held(candidate):
+            shutil.rmtree(candidate)
+
+
+def retire(name):
+    """After publication, only the displaced pin can have lost its last reader."""
+    if not re.fullmatch("prep-[a-zA-Z0-9]{8}", name):
+        return
+    candidate = RUNTIMES / name
+    try:
+        if candidate.is_symlink() or held(candidate):
+            return
+        # Withdraw the stamp before removing any files.
+        (candidate / ".bootstrap").replace(candidate / ".preparing")
         shutil.rmtree(candidate)
+    except OSError:
+        # Cleanup cannot invalidate the replacement. Bootstrap also collects orphans.
+        pass
 
 
-def reusable(record, plan):
+def reusable(preferred, plan):
     """Match prepare-only joins, including a sibling that just released the lock."""
-    preferred = record.read_text().strip() if record.is_file() else ""
     for candidate in sorted(
         RUNTIMES.glob("prep-????????"), key=lambda p: p.name != preferred
     ):
@@ -282,26 +303,29 @@ def prepare(computer, previous, plan):
         acquire(lock)
         unchanged()
         reclaim_interrupted()
-        candidate = reusable(record, plan)
+        preferred = record.read_text().strip() if record.is_file() else ""
+        candidate = reusable(preferred, plan)
         if candidate:
             unchanged()
             publish(candidate)
-            return candidate.name
-        # Use the same ID grammar as the SSH collector. venv scripts contain absolute paths.
-        name = subprocess.check_output(
-            ["/usr/bin/mktemp", "-d", RUNTIMES / "prep-XXXXXXXX"], text=True
-        ).strip()
-        candidate = Path(name)
-        try:
-            marker = candidate / ".preparing"
-            marker.write_text(plan["target"] + "\n")
-            install(plan, candidate)
-            unchanged()
-            marker.replace(candidate / ".bootstrap")
-            publish(candidate)
-        except BaseException:
-            shutil.rmtree(candidate, ignore_errors=True)
-            raise
+        else:
+            # Use the same ID grammar as the SSH collector. venv scripts contain absolute paths.
+            name = subprocess.check_output(
+                ["/usr/bin/mktemp", "-d", RUNTIMES / "prep-XXXXXXXX"], text=True
+            ).strip()
+            candidate = Path(name)
+            try:
+                marker = candidate / ".preparing"
+                marker.write_text(plan["target"] + "\n")
+                install(plan, candidate)
+                unchanged()
+                marker.replace(candidate / ".bootstrap")
+                publish(candidate)
+            except BaseException:
+                shutil.rmtree(candidate, ignore_errors=True)
+                raise
+        if preferred != candidate.name:
+            retire(preferred)
         return candidate.name
 
 
