@@ -201,6 +201,23 @@ async def test_a_bot_that_may_not_use_the_chat_learns_nothing_of_its_messages(re
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "target, where",
+    [
+        (f"group:{THREAD}", f"group:{THREAD}"),
+        (f"group:{THREAD}#53", f"the comments on group:{THREAD}#53"),
+    ],
+)
+async def test_a_chat_named_by_its_id_is_reported_by_its_id(reach, target, where):
+    """The listing names a chat by id when another shares its handle, and
+    the address the bot reads back must reach the same chat. The message's
+    own id keeps the handle, as every message id does."""
+    text, artifact = await group_chat.post_to_group(BOT, target, "agreed", None, "c")
+    assert text == f"status: sent\nto: {where}, as tsmc-4821#57"
+    assert artifact["thread_handle"] == "tsmc-4821"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["group:tsmc-4821#53", "GROUP: tsmc-4821 #53", "group:tsmc-4821#60"])
 async def test_a_message_or_comment_address_comments_under_the_message(reach, target):
     """``#60`` is a comment on #53: the post goes under #53, as comments
@@ -542,11 +559,13 @@ def _schema(tool) -> dict:
 def test_send_message_for_a_seated_bot_names_group_chats_and_quote(gateway, role):
     tool = _send(gateway=gateway, role=role, groups=True)
     props = _schema(tool)["properties"]
-    assert "group:<handle>#<number>" in props["target"]["description"]
-    assert "`la groups`" in props["target"]["description"]
+    target = props["target"]["description"]
+    assert "`group:<handle>`" in target and "`#<number>` to comment" in target
+    assert "`la message targets`" in target
     assert props["quote"]["description"]
-    assert "group chat you are in" in tool.description
-    assert "`la message targets`" in props["target"]["description"]
+    # Which group chats is the listing's to say: a seat covers ones the bot
+    # was never called in, and it cannot tell that it is "in" those.
+    assert "group chat `la message targets` lists" in tool.description
     if gateway:
         assert tool.description == conv.CONVERSATION_APPS_OR_GROUP_DESCRIPTION
 

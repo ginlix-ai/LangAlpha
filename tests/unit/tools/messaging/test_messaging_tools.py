@@ -1045,8 +1045,19 @@ class TestTheDeliveryArtifact:
 
 
 class TestTheDescription:
-    def test_it_names_the_preferred_chat(self):
-        assert "that app's preferred chat" in messaging.SEND_MESSAGE_DESCRIPTION
+    def test_it_says_where_the_preferred_chat_is_named(self):
+        """Only the listing marks the preferred chat: an app name alone is
+        the DM, whichever chat the user prefers."""
+        assert (
+            "send to the chat `la message targets` marks preferred for it"
+            in messaging.SEND_MESSAGE_DESCRIPTION
+        )
+
+    def test_it_ends_on_the_one_rule_about_the_status(self):
+        assert messaging.SEND_MESSAGE_DESCRIPTION.endswith(
+            "Returns:\n    The delivery status: sent, partial, failed or unknown.\n\n"
+            "Tell the user something was sent only when the status is sent."
+        )
 
     def test_it_names_the_dm_by_address(self):
         assert (
