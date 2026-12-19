@@ -158,7 +158,6 @@
     "logoutConfirmMsg": "Are you sure you want to log out?"
   },
   "nav": {
-    "pin": "Pin panel",
     "minimize": "Minimize panel",
     "displayOptions": "Display options",
     "newThread": "New thread",
@@ -328,7 +327,6 @@
     },
     "loadingWorkspaces": "Loading workspaces...",
     "backToThreads": "Back to threads",
-    "updated": "Updated {{time}}",
     "createAndSelect": "Create and select",
     "createNewWorkspace": "Create New Workspace",
     "workspaceName": "Workspace Name",
@@ -341,11 +339,8 @@
     "clickToBrowse": "click to browse",
     "workspaceReady": "Workspace Ready",
     "creating": "Creating...",
-    "creatingWorkspace": "Creating Workspace",
     "uploadingFiles": "Uploading files",
     "ready": "Ready",
-    "filesUploaded": "{{count}} file(s) uploaded",
-    "filesFailed": "· {{count}} failed",
     "openWorkspace": "Open Workspace",
     "fileTooLarge": "{{name}} is too large to upload ({{size}} MB).",
     "cosWorksOn": "Works on",
@@ -459,10 +454,6 @@
     },
     "workspaceCount_one": "{{count}} workspace",
     "workspaceCount_other": "{{count}} workspaces",
-    "stopComputer": "Stop computer",
-    "startComputer": "Start computer",
-    "onComputer": "On {{name}}",
-    "sharedActionWarning": "Starting or stopping this computer affects every workspace on it.",
     "statusCreating": "Creating",
     "statusStarting": "Starting",
     "statusRunning": "Running",
@@ -769,32 +760,9 @@
     },
     "overview": {
       "state": {
-        "archiving": "Archiving",
-        "archived": "Archived",
-        "restoring": "Restoring",
-        "resizing": "Resizing",
-        "destroying": "Destroying",
-        "destroyed": "Destroyed",
-        "pausing": "Pausing",
-        "paused": "Paused",
-        "resuming": "Resuming",
-        "snapshotting": "Snapshotting",
-        "forking": "Forking",
-        "build_failed": "Build failed",
-        "pending_build": "Pending build",
-        "building_snapshot": "Building snapshot",
-        "pulling_snapshot": "Pulling snapshot",
-        "unknown": "Unknown"
+        "archived": "Archived"
       },
-      "memory": "Memory",
-      "disk": "Disk",
-      "transition": "{{state}}...",
-      "created": "Created {{date}}",
-      "autoStop": "Auto-stop: {{minutes}}m",
-      "refreshAria": "Refresh sandbox status",
-      "refresh": "Refresh status",
-      "archive": "Archive",
-      "sandboxId": "Sandbox ID:"
+      "archive": "Archive"
     },
     "ssh": {
       "filesBackup": "Back up workspace files",
@@ -1232,7 +1200,6 @@
     "titleLength": "{{length}}/{{max}} characters",
     "renaming": "Renaming...",
     "viewAll": "View all",
-    "shared": "Shared",
     "archive": "Archive",
     "unarchive": "Unarchive",
     "archived": "Archived",
@@ -1256,9 +1223,6 @@
     "statusLoadFailed": "Couldn't load the sharing settings."
   },
   "shareLink": {
-    "title": "Share {{file}}",
-    "copy": "Copy",
-    "copied": "Copied",
     "copiedPrivate": "Link copied. Only you can open it.",
     "shareFailed": "Couldn't change sharing. Please try again.",
     "reason": {
@@ -1548,7 +1512,6 @@
     "workingFor": "Working for {{duration}}",
     "workedFor": "Worked for {{duration}}",
     "worked": "Worked",
-    "thinking": "Thinking",
     "stopFailed": "Couldn't stop the run — it may still be running.",
     "errorUpstreamHeadline": "The model provider returned an error",
     "errorUpstreamHeadlineStatus": "The model provider returned an error ({{status}})",
@@ -1772,7 +1735,6 @@
       "sentMessage": "{{sender}} sent a message",
       "sentMessages_other": "{{sender}} sent {{count}} messages",
       "messagesFromAgents_other": "{{count}} messages from {{agents}} agents",
-      "openMessage": "Open message",
       "showAll": "Show all",
       "messageWords_one": "{{count}} word",
       "messageWords_other": "{{count}} words",
@@ -2011,7 +1973,6 @@
     "olderHistoryFailed": "Couldn't load earlier messages.",
     "workspaceFiles": "Workspace Files",
     "computerSettings": "Computer settings",
-    "agents": "Agents",
     "questionStarted": "Question started",
     "questionDeclined": "Question declined",
     "pastPlan": {
@@ -3832,8 +3793,6 @@
       "everyoneOn": "Anyone in the organization can open it.",
       "everyoneOff": "Only the people listed can open it.",
       "addLabel": "Add someone by email",
-      "addPlaceholder": "Email address",
-      "add": "Add",
       "optionsFor": "Options for {{name}}",
       "makeManager": "Make manager",
       "makeMember": "Make member",
@@ -3850,7 +3809,6 @@
       "addPeople": "Add people",
       "inheritedAccess": "Your team or organization may still give you access after you leave.",
       "leaveConfirm": "Leave {{workspace}}? You’ll lose access unless your team or organization also gives you access.",
-      "removeConfirm": "Remove {{name}}? A turn of theirs running here stops.",
       "deleteConfirm": "Delete {{workspace}} for everyone? Its threads, files and computer go with it.",
       "noLongerActive": "No longer in the organization",
       "everyoneOffTeam": "Only {{team}} and the people added here can open it."
@@ -3875,8 +3833,7 @@
       "startedBy": "Started by {{name}}",
       "startedByMe": "Started by you",
       "lastBy": "Last message from {{name}}",
-      "lastByMe": "Last message from you",
-      "mine": "Mine"
+      "lastByMe": "Last message from you"
     },
     "otherWorkspace": "This conversation belongs to another workspace. Open it from that workspace to send.",
     "rewrite": {
@@ -3886,8 +3843,7 @@
     },
     "othersTurn": {
       "running": "{{name}}'s turn is running here. You can send when it finishes.",
-      "waiting": "Waiting for {{name}} to answer. You can send when their turn finishes.",
-      "check": "Check again"
+      "waiting": "Waiting for {{name}} to answer. You can send when their turn finishes."
     },
     "gone": {
       "title": "You're no longer in this workspace",
@@ -3949,21 +3905,13 @@
     "team": {
       "label": "Teams",
       "individually": "People added individually",
-      "none": "No team",
-      "noneBody": "Choose one of your teams and everyone in it can open this workspace.",
       "unnamed": "A team",
-      "unnamedLower": "its team",
       "people_one": "{{count}} person · its admins manage this workspace",
       "people_other": "{{count}} people · its admins manage this workspace",
       "loadFailed": "Its people can't be loaded right now.",
-      "change": "Change",
       "placeholder": "@ Search by team name",
       "noMatches": "No matching teams.",
-      "optionsLabel": "Team options",
-      "current": "Current team",
-      "remove": "Remove team",
       "alsoIn": "Also in {{team}}",
-      "removeConfirmInTeam": "Remove {{name}} from the people added here? They are also in {{team}}, so they keep this workspace through the team.",
       "everyoneClears": "Anyone in the organization can open it. Turning this on removes all selected teams."
     },
     "bots": {

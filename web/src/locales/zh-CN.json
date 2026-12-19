@@ -158,7 +158,6 @@
     "logoutConfirmMsg": "确定要退出登录吗？"
   },
   "nav": {
-    "pin": "固定面板",
     "minimize": "最小化面板",
     "displayOptions": "显示选项",
     "newThread": "新建对话",
@@ -328,7 +327,6 @@
     },
     "loadingWorkspaces": "加载工作区中...",
     "backToThreads": "返回对话列表",
-    "updated": "更新于 {{time}}",
     "createAndSelect": "创建并选择",
     "createNewWorkspace": "创建新工作区",
     "workspaceName": "工作区名称",
@@ -341,11 +339,8 @@
     "clickToBrowse": "点击浏览",
     "workspaceReady": "工作区已就绪",
     "creating": "正在创建...",
-    "creatingWorkspace": "正在创建工作区",
     "uploadingFiles": "正在上传文件",
     "ready": "就绪",
-    "filesUploaded": "已上传 {{count}} 个文件",
-    "filesFailed": "· {{count}} 个失败",
     "openWorkspace": "打开工作区",
     "fileTooLarge": "{{name}} 太大了（{{size}} MB），无法上传。",
     "cosWorksOn": "运行于",
@@ -456,10 +451,6 @@
     },
     "workspaceCount_one": "{{count}} 个工作区",
     "workspaceCount_other": "{{count}} 个工作区",
-    "stopComputer": "停止计算机",
-    "startComputer": "启动计算机",
-    "onComputer": "位于 {{name}}",
-    "sharedActionWarning": "启动或停止这台计算机，会影响它上面的所有工作区。",
     "statusCreating": "创建中",
     "statusStarting": "启动中",
     "statusRunning": "运行中",
@@ -766,32 +757,9 @@
     },
     "overview": {
       "state": {
-        "archiving": "归档中",
-        "archived": "已归档",
-        "restoring": "还原中",
-        "resizing": "调整规格中",
-        "destroying": "销毁中",
-        "destroyed": "已销毁",
-        "pausing": "暂停中",
-        "paused": "已暂停",
-        "resuming": "恢复中",
-        "snapshotting": "创建快照中",
-        "forking": "复制中",
-        "build_failed": "构建失败",
-        "pending_build": "等待构建",
-        "building_snapshot": "构建快照中",
-        "pulling_snapshot": "拉取快照中",
-        "unknown": "未知"
+        "archived": "已归档"
       },
-      "memory": "内存",
-      "disk": "磁盘",
-      "transition": "{{state}}",
-      "created": "创建于 {{date}}",
-      "autoStop": "自动停止：{{minutes}} 分钟",
-      "refreshAria": "刷新沙箱状态",
-      "refresh": "刷新状态",
-      "archive": "归档",
-      "sandboxId": "沙箱 ID："
+      "archive": "归档"
     },
     "ssh": {
       "filesBackup": "备份工作区文件",
@@ -1225,7 +1193,6 @@
     "titleLength": "{{length}}/{{max}} 个字符",
     "renaming": "正在重命名...",
     "viewAll": "查看全部",
-    "shared": "已分享",
     "archive": "归档",
     "unarchive": "取消归档",
     "archived": "已归档",
@@ -1249,9 +1216,6 @@
     "statusLoadFailed": "无法加载分享设置。"
   },
   "shareLink": {
-    "title": "分享 {{file}}",
-    "copy": "复制",
-    "copied": "已复制",
     "copiedPrivate": "链接已复制，只有你可以打开。",
     "shareFailed": "无法更改分享设置，请重试。",
     "reason": {
@@ -1534,7 +1498,6 @@
     "workingFor": "工作中 {{duration}}",
     "workedFor": "已工作 {{duration}}",
     "worked": "工作过程",
-    "thinking": "思考中",
     "stopFailed": "无法停止本次运行，它可能仍在运行。",
     "errorUpstreamHeadline": "模型提供商返回错误",
     "errorUpstreamHeadlineStatus": "模型提供商返回错误 ({{status}})",
@@ -1756,7 +1719,6 @@
       "sentMessage": "{{sender}} 发来消息",
       "sentMessages_other": "{{sender}} 发来 {{count}} 条消息",
       "messagesFromAgents_other": "{{agents}} 个 Agent 发来 {{count}} 条消息",
-      "openMessage": "打开消息",
       "showAll": "展开全文",
       "messageWords_other": "{{count}} 字",
       "stoppedRunning": "已停止运行"
@@ -1988,7 +1950,6 @@
     "olderHistoryFailed": "无法加载更早的消息。",
     "workspaceFiles": "工作区文件",
     "computerSettings": "计算机设置",
-    "agents": "Agent",
     "questionStarted": "问题已开始",
     "questionDeclined": "问题已跳过",
     "pastPlan": {
@@ -3801,8 +3762,6 @@
       "everyoneOn": "组织里的任何人都可以打开。",
       "everyoneOff": "只有列出的成员可以打开。",
       "addLabel": "通过邮箱添加成员",
-      "addPlaceholder": "邮箱地址",
-      "add": "添加",
       "optionsFor": "{{name}} 的选项",
       "makeManager": "设为管理者",
       "makeMember": "设为成员",
@@ -3819,7 +3778,6 @@
       "addPeople": "添加成员",
       "inheritedAccess": "退出后，你可能仍可通过团队或组织访问此工作区。",
       "leaveConfirm": "要退出 {{workspace}} 吗？如果你的团队或组织仍授予你访问权限，你依然可以打开此工作区。",
-      "removeConfirm": "要移除 {{name}} 吗？对方正在这里运行的轮次会停止。",
       "deleteConfirm": "要为所有人删除 {{workspace}} 吗？它的对话、文件和电脑都会一并删除。",
       "noLongerActive": "已不在组织中",
       "everyoneOffTeam": "只有 {{team}} 和这里单独添加的成员可以打开。"
@@ -3844,8 +3802,7 @@
       "startedBy": "由 {{name}} 发起",
       "startedByMe": "由你发起",
       "lastBy": "最新消息来自 {{name}}",
-      "lastByMe": "最新消息来自你",
-      "mine": "我的"
+      "lastByMe": "最新消息来自你"
     },
     "otherWorkspace": "此对话属于另一个工作区，请从那个工作区打开后再发送。",
     "rewrite": {
@@ -3855,8 +3812,7 @@
     },
     "othersTurn": {
       "running": "{{name}} 的轮次正在这里运行，结束后你就可以发送。",
-      "waiting": "正在等待 {{name}} 回答，对方的轮次结束后你即可发送。",
-      "check": "再检查一次"
+      "waiting": "正在等待 {{name}} 回答，对方的轮次结束后你即可发送。"
     },
     "gone": {
       "title": "你已不在这个工作区中",
@@ -3917,21 +3873,13 @@
     "team": {
       "label": "团队",
       "individually": "单独添加的成员",
-      "none": "不指定团队",
-      "noneBody": "指定一个你所在的团队，团队里的每个人都能打开这个工作区。",
       "unnamed": "一个团队",
-      "unnamedLower": "它的团队",
       "people_one": "{{count}} 人 · 团队管理员可以管理这个工作区",
       "people_other": "{{count}} 人 · 团队管理员可以管理这个工作区",
       "loadFailed": "暂时无法加载团队成员。",
-      "change": "更换",
       "placeholder": "@ 按团队名称搜索",
       "noMatches": "没有匹配的团队。",
-      "optionsLabel": "团队选项",
-      "current": "当前团队",
-      "remove": "移除团队",
       "alsoIn": "也在 {{team}} 中",
-      "removeConfirmInTeam": "要把 {{name}} 从单独添加的成员中移除吗？对方也在 {{team}} 中，仍可通过团队使用这个工作区。",
       "everyoneClears": "组织里的任何人都可以打开。开启后会移除所有已选团队。"
     },
     "bots": {
