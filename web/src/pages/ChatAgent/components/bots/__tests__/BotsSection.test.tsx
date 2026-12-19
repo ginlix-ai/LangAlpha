@@ -13,10 +13,11 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { queryKeys } from '@/lib/queryKeys';
 import { publishLocalRunning, resetThreadLifecycle } from '@/lib/threadLifecycle/store';
 import { resetNavPrefs, setNavPrefs } from '../../../utils/navPrefs';
-import { resetNavPanelExpansion, toggleBotFold } from '../../navExpansionStore';
+import { expandedWorkspaces, resetNavPanelExpansion, toggleBotFold } from '../../navExpansionStore';
 import { loadNavTreeKit } from '../../navTreeKit';
 import { BOT_WAKE_ATTR } from '../botAvatarLoad';
 import { BotsSection } from '../BotsSection';
+import { NavThreadActionsContext } from '../../navThreadActions';
 import { useBotsLead } from '../useBotsLead';
 import { botsClient, makeBot } from './fixtures';
 
@@ -158,6 +159,60 @@ describe('BotsSection', () => {
     expect(nested.queryByRole('button', { name: /more/ })).toBeNull();
   });
 
+  it('pages in more of its threads until the open one shows, marked as current', async () => {
+    const client = botsClient({ bots: [makeBot()] });
+    client.setQueryData(queryKeys.threads.detail('w-7'), work(7)[6]);
+    renderSection(client, 'w-7');
+    const group = screen.getByRole('group', { name: 'Scout' });
+    const row = await within(group).findByText('Work 7');
+    expect(row.closest('.nav-panel-row')).toHaveClass('nav-panel-row-active');
+    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 13);
+  });
+
+  it('pages in nothing for an archived thread of its, which its list never holds', async () => {
+    const client = botsClient({ bots: [makeBot()] });
+    client.setQueryData(queryKeys.threads.detail('w-gone'), {
+      ...work(1)[0], thread_id: 'w-gone', archived_at: '2026-12-02T00:00:00Z',
+    });
+    renderSection(client, 'w-gone');
+    const group = screen.getByRole('group', { name: 'Scout' });
+    await within(group).findByText('Work 3');
+    expect(mockListBotThreads).toHaveBeenCalledTimes(1);
+    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 3);
+  });
+
+  it('offers Show in workspace on its threads, which opens and asks for that workspace', async () => {
+    renderSection(botsClient({ bots: [makeBot()] }));
+    const group = screen.getByRole('group', { name: 'Scout' });
+    const title = await within(group).findByText('Work 2');
+    await userEvent.pointer({ target: title, keys: '[MouseRight]' });
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Show in workspace' }));
+    expect(expandedWorkspaces.has('ws-semis')).toBe(true);
+  });
+
+  it("gives its threads the panel's thread actions, all but pin", async () => {
+    const onArchiveThread = vi.fn();
+    const client = botsClient({ bots: [makeBot()] });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <NavThreadActionsContext value={{ onArchiveThread, onRenameThread: vi.fn(), onShareThread: vi.fn(), onDeleteThread: vi.fn() }}>
+            <BotsSection currentThreadId={null} />
+          </NavThreadActionsContext>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const title = await within(screen.getByRole('group', { name: 'Scout' })).findByText('Work 2');
+    await userEvent.pointer({ target: title, keys: '[MouseRight]' });
+    const menu = await screen.findByRole('menu');
+    for (const name of ['Rename', 'Share…', 'Archive', 'Delete']) {
+      expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
+    }
+    expect(within(menu).queryByRole('menuitem', { name: /pin/i })).toBeNull();
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Archive' }));
+    expect(onArchiveThread).toHaveBeenCalledWith('ws-semis', 'w-2');
+  });
+
   it('opens the conversation from the bot row', async () => {
     renderSection(botsClient({ bots: [makeBot()] }));
     await userEvent.click(screen.getByTestId('bot-row'));
@@ -170,7 +225,7 @@ describe('BotsSection', () => {
   });
 
   it('keeps the threads out from under the bot when the display option is off', async () => {
-    setNavPrefs({ groupBotThreads: false });
+    setNavPrefs({ botThreadsIn: 'workspace' });
     renderSection(botsClient({ bots: [makeBot()] }));
     expect(screen.getByTestId('bot-row')).toBeInTheDocument();
     expect(screen.queryByTestId('bot-threads')).toBeNull();

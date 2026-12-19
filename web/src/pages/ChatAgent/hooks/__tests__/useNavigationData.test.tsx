@@ -19,7 +19,7 @@ import type { WorkspacesResponse } from '@/types/api';
 import { useNavigationData, applyStableOrder, applyStableOrderBy } from '../useNavigationData';
 import { resetStableNavOrder, bumpThreadNavOrder } from '../navOrderFreeze';
 import { pinThreadRow } from '../threadRowMutations';
-import { resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
+import { getNavThreadsSnapshot, resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
 import { isArchivedThreadsKey, patchThreadRows } from '@/lib/threadRowActions';
 import { isCacheOnlyMeta, queryKeys } from '@/lib/queryKeys';
 import { resetNavPrefs, setNavPrefs } from '../../utils/navPrefs';
@@ -154,13 +154,13 @@ describe('useNavigationData — stable thread ordering', () => {
     // cached page instead of fetching the newly-requested size.
     const { idsFor } = setup();
     await waitFor(() => expect(idsFor('ws-1')).toEqual(['t-3', 't-1', 't-2']));
-    expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 10, 0);
+    expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 10, 0, null, false, false);
 
     await act(async () => {
       setNavPrefs({ threadPageSize: 20 });
     });
 
-    await waitFor(() => expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 20, 0));
+    await waitFor(() => expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 20, 0, null, false, false));
   });
 
   it('page-0 observers opt into the lifecycle-feed thaw', async () => {
@@ -327,6 +327,19 @@ describe('useNavigationData — stable thread ordering', () => {
     // Panel B sees A's load through the shared store — no empty flash.
     await waitFor(() => expect(b.idsFor('ws-2')).toEqual(['u-2', 'u-1']));
     expect(a.idsFor('ws-2')).toEqual(['u-2', 'u-1']);
+  });
+
+  it('writes nothing from a read that lands after the lists were reset', async () => {
+    // A switch of where the bots' threads are listed resets the store while a
+    // folder's read is out: that read holds the other filter's rows.
+    const a = setup('ws-1');
+    await waitFor(() => expect(a.idsFor('ws-1')).toEqual(['t-3', 't-1', 't-2']));
+    let land!: (data: unknown) => void;
+    mockGetWorkspaceThreads.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+    act(() => a.result.current.expandWorkspace('ws-2'));
+    act(() => resetSharedWorkspaceThreads());
+    await act(async () => { land({ threads: threads('u-2', 'u-1'), total: 2 }); });
+    expect(getNavThreadsSnapshot()['ws-2']).toBeUndefined();
   });
 });
 
@@ -979,7 +992,7 @@ describe('useNavigationData — thread paging', () => {
     const { entry } = setup();
 
     await waitFor(() => expect(entry()?.threads.length).toBe(2));
-    expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 5, 0);
+    expect(mockGetWorkspaceThreads).toHaveBeenCalledWith('ws-1', 5, 0, null, false, false);
     expect(entry()?.total).toBe(2);
   });
 
@@ -1001,7 +1014,7 @@ describe('useNavigationData — thread paging', () => {
 
     await waitFor(() => expect(entry()?.threads.length).toBe(5));
     expect(entry()?.threads.map((t) => t.thread_id)).toEqual(['t-3', 't-1', 't-2', 't-old-1', 't-old-2']);
-    expect(mockGetWorkspaceThreads).toHaveBeenLastCalledWith('ws-1', 13, 0);
+    expect(mockGetWorkspaceThreads).toHaveBeenLastCalledWith('ws-1', 13, 0, null, false, false);
   });
 
   it('loadMoreThreads surfaces threads created above a stale head and honors the fresh total', async () => {
@@ -1131,5 +1144,36 @@ describe('useNavigationData — thread paging', () => {
     const grownPrefixCalls = mockGetWorkspaceThreads.mock.calls.filter(([, limit]) => limit === 13);
     expect(grownPrefixCalls.length).toBe(1);
     await waitFor(() => expect(entry()?.threads.length).toBe(5));
+  });
+
+  it('loadMoreThreads starts afresh after a reset while one from before is still out', async () => {
+    let answerStale: (value: unknown) => void = () => {};
+    let grown = 0;
+    mockGetWorkspaceThreads.mockImplementation((_wsId: string, limit: number) => {
+      if (limit === 10) return Promise.resolve({ threads: threads('t-3', 't-1', 't-2'), total: 5 });
+      grown += 1;
+      // The first grown read hangs past the reset; the one after it answers.
+      return grown === 1
+        ? new Promise((resolve) => { answerStale = resolve; })
+        : Promise.resolve({ threads: threads('t-3', 't-1', 't-2', 't-old-1', 't-old-2'), total: 5 });
+    });
+    const { entry, result } = setup();
+    await waitFor(() => expect(entry()?.threads.length).toBe(3));
+
+    let stale: Promise<void> = Promise.resolve();
+    act(() => { stale = result.current.loadMoreThreads('ws-1'); });
+    act(() => resetSharedWorkspaceThreads());
+    await act(async () => {
+      await result.current.loadMoreThreads('ws-1');
+    });
+
+    expect(grown).toBe(2);
+    await waitFor(() => expect(entry()?.threads.length).toBe(5));
+    await act(async () => {
+      answerStale({ threads: threads('t-3'), total: 1 });
+      await stale;
+    });
+    // The stale answer lands on lists it no longer extends, and writes nothing.
+    expect(entry()?.threads.length).toBe(5);
   });
 });
