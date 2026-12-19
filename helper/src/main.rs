@@ -26,6 +26,8 @@ mod login_env;
 mod marker;
 mod pair;
 mod power;
+#[cfg(target_os = "linux")]
+mod prepare;
 mod process;
 mod report;
 mod server;

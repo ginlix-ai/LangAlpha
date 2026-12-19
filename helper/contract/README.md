@@ -130,3 +130,54 @@ and version come from dpkg when available. The `apt` flag indicates
 apt-get and dpkg-query are present. It conveys no permission to install.
 The UI derives suggested commands from a fixed map. No response field is
 executed. Add a new subsystem version for incompatible changes.
+
+## Linux package preparation
+
+The backend opens the SSH subsystem `langalpha-prepare-v1` using the
+computer's authenticated login. This operation only builds a Python
+environment. The backend still stages release files and controls activation.
+The helper runs as the login user and invokes its embedded installer with
+the current managed Python. The installer uses local files only.
+
+The request starts with the 32 lowercase hex characters of the computer's
+runtime ID and a newline. Up to 256 KiB of JSON follows, terminated by EOF.
+The backend encoder in `_ssh_prepare.py` supplies the following fields.
+
+- `revision` must be 2. A different recipe layout requires a new subsystem.
+  Until then the backend uses its own installer for other revisions.
+- `operation` is the durable upgrade ID. `active` names the expected runtime.
+  `source`, `target` and `layer` are the prior and requested recipe stamps
+  and the package layer stamp.
+- `tools` pins the archive containing uv, uvx and ripgrep by SHA-256.
+  The helper installs these files from the verified archive even when
+  the running environment has working copies.
+- `packs` maps each archive SHA-256 to wheel names and accepted SHA-256
+  values. A second digest allows the release's deterministic rebuild when
+  the user opted into reuse. `requirements` and `imports` come from the
+  selected groups. `receipt` records their transfer sources and sizes.
+
+Under the bootstrap lock, the helper checks the active ID, source stamp
+and absence of a repair before building and again before publication.
+It verifies the selected bytes, installs in a new directory, checks
+dependencies and imports, then atomically replaces `runtime.full`. It
+leaves `runtime` alone. Computers sharing a login can reuse a verified
+`prep-*` directory with the same target stamp. An interrupted package
+carry disqualifies it. Each request keeps its own operation ID, even
+when it reuses a candidate. Exit zero returns the operation ID, target
+stamp and candidate name separated by spaces.
+
+The helper accepts the complete request within ten seconds before launching
+Python. Closing the channel before EOF discards the request. After EOF the
+installer runs independently of the channel and holds off helper updates
+until it exits. Lock contention (75), an input timeout (124) and the 30 minute
+process limit (124 or 137) are retryable within the worker's retry budget.
+The helper renames `.preparing` to `.bootstrap` after verification. If the
+installer dies first, the next helper request can reclaim the unfinished
+directory under the lock. It keeps any directory a computer or a pending
+package carry still uses.
+
+An older helper can refuse the subsystem before the backend sends data.
+Only that refusal selects the existing installer for this request. After
+a lost reply, the durable worker checks for a verified candidate under the
+normal join rules before asking for another build. Activation still requires
+the backend's policy, idle and ownership checks.
