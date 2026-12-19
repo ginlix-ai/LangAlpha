@@ -27,6 +27,7 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    backfill_user_name as db_backfill_user_name,
     refresh_sign_in as db_refresh_sign_in,
     claim_legacy_user,
     create_user as db_create_user,
@@ -193,6 +194,20 @@ def _note_replaced_email(
     )
 
 
+def _sign_in_name(name: str | None) -> str | None:
+    """The name a sign-in brings, or None for a blank one."""
+    return (name or "").strip()[:255] or None
+
+
+async def _fill_missing_name(user_id: str, stored: str | None, sign_in: str | None) -> None:
+    """Give an account with no name (one a sign-in that carried none made)
+    the name this sign-in brings, such as a linked Google identity's.
+    Settings never saves a blank name, so a blank one is never a choice."""
+    if (name := _sign_in_name(sign_in)) and not (stored or "").strip():
+        if await db_backfill_user_name(user_id, name, replacing=stored):
+            await invalidate_user_profile_cache(user_id)
+
+
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
 @handle_api_exceptions("sync user", logger)
 async def sync_user(
@@ -234,6 +249,7 @@ async def sync_user(
         # "no preference; use browser locale via the frontend detector".
         if body.timezone and not existing.get("timezone"):
             updates["timezone"] = body.timezone
+        await _fill_missing_name(user_id, existing.get("name"), body.name)
         # The sign-in server owns the address of an account it signed up, so
         # a change made there arrives here; the provider is backfilled where
         # the row has none. An account a pack wrote under a provider it
@@ -274,7 +290,8 @@ async def sync_user(
         return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
     # 2. A pre-sign-in account registered under the token's email?
-    if email and await claim_legacy_user(email, user_id, auth_provider):
+    if email and (claimed := await claim_legacy_user(email, user_id, auth_provider)):
+        await _fill_missing_name(user_id, claimed.get("name"), body.name)
         result = await get_user_with_preferences(user_id)
         if not result:
             raise_not_found("User")
@@ -290,7 +307,7 @@ async def sync_user(
     user = await create_user_from_auth(
         user_id=user_id,
         email=email,
-        name=body.name,
+        name=_sign_in_name(body.name),
         avatar_url=body.avatar_url,
         auth_provider=auth_provider,
         timezone=body.timezone,

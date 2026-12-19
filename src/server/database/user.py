@@ -482,6 +482,19 @@ async def refresh_sign_in(
     return dict(row) if row else None
 
 
+async def backfill_user_name(user_id: str, name: str, *, replacing: str | None) -> bool:
+    """Name an account whose name the caller read as ``replacing`` (none, or
+    a blank one). Decided at write time, so a name saved after that read is
+    never overwritten. Whether it wrote."""
+    async with get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE users SET name = %s, updated_at = NOW()"
+            " WHERE user_id = %s AND name IS NOT DISTINCT FROM %s",
+            (name, user_id, replacing),
+        )
+        return cur.rowcount > 0
+
+
 async def upsert_user(
     user_id: str,
     email: Optional[str] = None,
