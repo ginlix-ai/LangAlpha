@@ -72,8 +72,8 @@ function BotItem({ row, active, onSelect, onHover }: {
       onMouseEnter={() => { if (blocked === null) onHover(); }}
     >
       {bot.owner || bot.yours
-        ? <OwnedBotAvatar name={bot.name} owner={bot.owner ?? null} mine={!!bot.yours} size={22} />
-        : <BotAvatar name={bot.name} size={20} filled={false} />}
+        ? <OwnedBotAvatar name={bot.name} owner={bot.owner ?? null} mine={!!bot.yours} size={22} look={bot.avatar} />
+        : <BotAvatar name={bot.name} size={20} look={bot.avatar} />}
       <span className="bot-name">
         <span className="file-name">{bot.name}</span>
         <span className="bot-handle">@{bot.handle}</span>

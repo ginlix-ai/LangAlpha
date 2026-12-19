@@ -16,7 +16,7 @@ import { ElapsedClock } from '../messageList/runCard';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
 import { SENDER_GAP, SENDER_LINE, SENDER_NAME, SENDER_PICTURE_PX, useSenderPicturePx } from '../messageList/senderLayout';
 import { BotCard } from './BotCard';
-import { ChatBotsContext, ownNameTwin, type BotRef } from './chatBots';
+import { avatarNameOf, ChatBotsContext, currentRef, ownNameTwin, type BotRef } from './chatBots';
 import '../bots/botSurface.css';
 import '../bots/BotTurn.css';
 
@@ -34,13 +34,17 @@ function useNamedBot(bot: BotRef) {
     name: bot.owner.name ?? view?.names[bot.owner.userId] ?? null,
     avatarUrl: view?.avatars[bot.owner.userId] ?? null,
   };
-  // Said for another person's bot; the viewer's own is told by its solid
-  // avatar, and in words to a screen reader.
+  // Said for another person's bot; the viewer's own is told by carrying no
+  // owner's badge, and in words to a screen reader.
   const owner = yours ? null : face.name ? t('bots:threadPost.ownersBot', { owner: face.name }) : null;
   // One person's two bots of one name: the handle tells which.
   const handle = bot.handle && ownNameTwin(dir, bot) ? bot.handle : null;
   const label = [name, handle && `@${handle}`, yours ? t('bots:threadPost.yourBot') : owner].filter(Boolean).join(', ');
-  return { name, yours, face, owner, handle, label };
+  // Its look as it is now, the same for every viewer.
+  const look = currentRef(dir, bot).avatar;
+  // The character drawn from the name is drawn from the current one.
+  const avatarName = avatarNameOf(dir, bot) || name;
+  return { name, avatarName, yours, face, owner, handle, label, look };
 }
 
 /** Its avatar, the pointer's way to its card. */
@@ -49,7 +53,7 @@ export function BotCommentFace({ bot, size }: {
   /** A comment's picture, unless given. */
   size?: number;
 }) {
-  const { name, yours, face } = useNamedBot(bot);
+  const { avatarName, yours, face, look } = useNamedBot(bot);
   const flat = useSenderPicturePx();
   const px = size ?? flat;
   return (
@@ -62,7 +66,7 @@ export function BotCommentFace({ bot, size }: {
         style={{ width: px, height: px }}
         data-testid="bot-post-avatar"
       >
-        <OwnedBotAvatar name={name} owner={face} mine={yours} size={px} />
+        <OwnedBotAvatar name={avatarName} owner={face} mine={yours} size={px} look={look} />
       </button>
     </BotCard>
   );
@@ -106,7 +110,7 @@ export function BotRow({ bot, continues, children, ...rest }: {
 }
 
 const refOf = ({ bot }: ThreadPostCall): BotRef => ({
-  botId: bot.bot_id, name: bot.name, handle: bot.handle, owner: { userId: bot.owner?.user_id ?? '', name: bot.owner?.name ?? null },
+  botId: bot.bot_id, name: bot.name, handle: bot.handle, owner: { userId: bot.owner?.user_id ?? '', name: bot.owner?.name ?? null }, avatar: bot.avatar,
 });
 
 /** What a bot still at work says: that it works, or whom it waits for. */
@@ -168,7 +172,7 @@ export function BotAtWork({ call, continues = false, flat = false }: {
 
 /** Under a message, a bot at work on an answer in its comments; opens them. */
 export function CommentAtWork({ call, onOpen }: { call: ThreadPostCall; onOpen: (from: HTMLElement) => void }) {
-  const { name, yours, face, label } = useNamedBot(refOf(call));
+  const { avatarName, yours, face, label, look } = useNamedBot(refOf(call));
   const work = useWorkLabel(call);
   return (
     <button
@@ -178,7 +182,7 @@ export function CommentAtWork({ call, onOpen }: { call: ThreadPostCall; onOpen: 
       aria-label={`${label}, ${work}`}
       data-testid="comment-at-work"
     >
-      <span aria-hidden className="flex shrink-0"><OwnedBotAvatar name={name} owner={face} mine={yours} size={20} /></span>
+      <span aria-hidden className="flex shrink-0"><OwnedBotAvatar name={avatarName} owner={face} mine={yours} size={20} look={look} state={call.state} /></span>
       <span aria-hidden className="min-w-0 truncate text-sm text-(--color-text-tertiary)">{work}</span>
       {call.state === 'working' && <Loader size={12} className="shrink-0" style={{ color: 'var(--color-accent-primary)' }} />}
     </button>

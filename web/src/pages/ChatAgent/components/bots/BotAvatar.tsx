@@ -1,31 +1,30 @@
-import type { CSSProperties } from 'react';
-import { botInitial } from '@/lib/bots';
+import { lazy, Suspense } from 'react';
+import type { BotAvatarProps } from './BotAvatarView';
+import { loadBotAvatarView } from './botAvatarLoad';
 
-const FILLED: CSSProperties = {
-  backgroundColor: 'var(--color-btn-primary-bg)',
-  color: 'var(--color-btn-primary-text)',
-};
-const QUIET: CSSProperties = {
-  backgroundColor: 'var(--color-bg-elevated)',
-  color: 'var(--color-text-primary)',
-  border: '1px solid var(--color-border-default)',
-};
+export type { BotAvatarProps } from './BotAvatarView';
 
 /**
- * A bot's round avatar: the first letter of its name. Filled where the bot is
- * the subject (its chat, its settings, the one open in the sidebar) and where
- * the viewer's own sits among other people's (`OwnedBotAvatar`), quiet beside
- * other rows. Decorative: the name always sits beside it.
+ * The drawing (`BotAvatarView`: the character renderer, its stylesheet and
+ * the hover wake) loads apart from the entry, since the sidebar that shows
+ * bots is on first paint. Its rows wait on the bots list from the server, so
+ * the sidebar asks for the drawing as it mounts (`preloadBotAvatar`) and it
+ * is almost always in by the time a row draws.
  */
-export function BotAvatar({ name, size = 22, filled = true }: { name: string; size?: number; filled?: boolean }) {
+const View = lazy(() => loadBotAvatarView().then((m) => ({ default: m.BotAvatar })));
+
+/**
+ * A bot's avatar: its character, or its own photo, round. Decorative: the
+ * name always sits beside it. Until its drawing has loaded it holds its box,
+ * empty, so nothing beside it moves.
+ */
+export function BotAvatar(props: BotAvatarProps) {
+  const size = props.size ?? 22;
   return (
-    <span
-      aria-hidden="true"
-      data-testid="bot-avatar"
-      className="inline-grid shrink-0 place-items-center rounded-full font-semibold leading-none select-none"
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.48), ...(filled ? FILLED : QUIET) }}
+    <Suspense
+      fallback={<span aria-hidden="true" data-testid="bot-avatar-pending" className="inline-block shrink-0" style={{ width: size, height: size }} />}
     >
-      {botInitial(name)}
-    </span>
+      <View {...props} />
+    </Suspense>
   );
 }

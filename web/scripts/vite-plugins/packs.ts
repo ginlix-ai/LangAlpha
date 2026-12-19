@@ -19,10 +19,11 @@ const LOCALES = 'locales';
 /**
  * The server loads a pack by the same rule (`src/packs/__init__.py`), so a
  * name runs on both sides or on neither. `base` is the owner merge errors give
- * the app's own entries, and `runtime` names the server's own part of the agent.
+ * the app's own entries, `runtime` names the server's own part of the agent,
+ * and `general` and `all` name the bot profiles that are not one pack's.
  */
 const NAME = /^[a-z][a-z0-9_]*$/;
-const RESERVED = new Set(['base', 'runtime']);
+const RESERVED = new Set(['base', 'runtime', 'general', 'all']);
 /** A slot is named like the part it fills (`settingsMeta`). */
 const SLOT = /^[a-z][a-zA-Z0-9]*$/;
 /** A folder under src/packs/ that holds base's side of the seam, not a pack. */
@@ -220,7 +221,7 @@ export function packs(srcDir: string, names: readonly string[], roots: readonly 
   const folders = selectedFolders(srcDir, names, roots);
   for (const name of names) {
     if (!isPackName(name)) {
-      throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base" or "runtime"`);
+      throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base", "runtime", "general" or "all"`);
     }
     if (seen.has(name)) throw new Error(`[packs] VITE_PACKS names "${name}" twice`);
     seen.add(name);

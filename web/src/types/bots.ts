@@ -15,6 +15,35 @@ export type BotWorkStyle = 'hand_off' | 'in_chat' | 'auto';
 /** Whether it talks in messages it sends as it works, or gives one answer a turn. */
 export type BotReplyStyle = 'messages' | 'one_answer';
 
+/** How its replies read; none adds no tone line. Kept equal to the server's
+ *  `BotTone` (`tests/unit/server/models/test_bot_lists_match_web.py`). */
+export const BOT_TONES = ['brief', 'warm', 'formal'] as const;
+export type BotTone = (typeof BOT_TONES)[number];
+
+/**
+ * A bot's look as the server stores and sends it. Unknown on purpose: it may
+ * be older or newer than this build, so `readLook` (`components/botCharacter`)
+ * is the only way to a look the app can draw.
+ */
+export type StoredBotLook = unknown;
+
+/** A switch beside the tool words: `connectors`, or one a pack's profile
+ *  lists (`BotProfileOption.switches`). */
+export type BotToolSwitch = string;
+
+/**
+ * What the bot's own agent may not use, a ceiling its subagents never
+ * exceed. Absent or null is every tool on. A name its profile does not have
+ * is kept and does nothing, so a word turned off under one profile is off
+ * again when the bot goes back to it.
+ */
+export interface BotTools {
+  words_off?: string[] | null;
+  switches_off?: BotToolSwitch[] | null;
+}
+
+/** Each key of the look, profile, tone and tools saved as null goes back to
+ *  its default; a save replaces a key's whole value. */
 export interface BotSettings {
   work_style?: BotWorkStyle;
   reply_style?: BotReplyStyle;
@@ -22,6 +51,35 @@ export interface BotSettings {
    *  rather than by the person. Saving a description without this key turns
    *  it off on the server. */
   keeps_description?: boolean;
+  /** None: the app draws a look from the name. A client saves a character
+   *  (or null); a photo comes from the avatar upload. */
+  avatar?: StoredBotLook;
+  /** A profile name from `GET /bots/options`; none is the deployment's default. */
+  profile?: string | null;
+  tone?: BotTone | null;
+  tools?: BotTools | null;
+}
+
+/** One profile a bot can be built from, with the tool words and switches
+ *  its Tools section offers. */
+export interface BotProfileOption {
+  name: string;
+  tool_words: string[];
+  switches: BotToolSwitch[];
+}
+
+/** What a bot can be set to on this server (`GET /bots/options`). */
+export interface BotOptions {
+  /** Never empty: `general` at least. */
+  profiles: BotProfileOption[];
+  /** The profile a bot with none runs under; one of `profiles`. */
+  default_profile: string;
+  /** Whether a photo can be stored. */
+  photo_upload: boolean;
+  /** The largest photo the server takes, in bytes. */
+  photo_max_bytes: number;
+  /** The image types it takes (checked again by their bytes). */
+  photo_types: string[];
 }
 
 export interface Bot {
@@ -90,6 +148,9 @@ export interface SeatedBot {
   place: SeatPlace;
   /** The chats it is in for `chats`; 0 for `workspace`. */
   chat_count: number;
+  /** Its look as its owner set it, the same for every viewer; null draws
+   *  one from the name. Absent from an older server. */
+  avatar?: StoredBotLook;
 }
 
 export interface SeatedBotsResponse {
@@ -109,6 +170,9 @@ export interface ThreadPostAuthor {
   bot_id?: string | null;
   bot_name?: string | null;
   bot_handle?: string | null;
+  /** For a bot's post, the bot's look now; null draws one from its name
+   *  (as for a deleted bot). */
+  bot_avatar?: StoredBotLook;
   owner_name?: string | null;
 }
 
@@ -123,7 +187,14 @@ export interface ThreadPost {
   text: string;
   /** The bot a member's post calls, named as it is now; null once deleted.
    *  `owner` is absent from an older server. */
-  to_bot: { bot_id: string; name: string; handle: string; owner?: { user_id: string; name: string | null } | null } | null;
+  to_bot: {
+    bot_id: string;
+    name: string;
+    handle: string;
+    owner?: { user_id: string; name: string | null } | null;
+    /** Its look as its owner set it; null draws one from the name. */
+    avatar?: StoredBotLook;
+  } | null;
   created_at: string;
   /** Rises with every message; a reader's cursor is in the same order. */
   seq?: number;

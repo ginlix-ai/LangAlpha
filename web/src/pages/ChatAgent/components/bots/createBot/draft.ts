@@ -4,8 +4,12 @@
  * request it sends.
  */
 import { handleFromName } from '@/lib/bots';
-import type { BotCreate, BotNameStyle, BotNameSuggestion, BotReplyStyle, BotSettings, BotWorkStyle } from '@/types/bots';
+import type { CharacterLook } from '@/components/botCharacter/look';
+import type {
+  BotCreate, BotNameStyle, BotNameSuggestion, BotReplyStyle, BotSettings, BotTone, BotTools, BotWorkStyle,
+} from '@/types/bots';
 import { DEFAULT_REPLY_STYLE, DEFAULT_WORK_STYLE } from '../botStyles';
+import type { PresetIntent } from './presets';
 
 /** The server's caps on a request for other names: the note's length, and
  *  how many names already shown it may name. */
@@ -51,6 +55,15 @@ export interface BotSetup {
   /** Null follows the person's default. */
   model: string | null;
   effort: string | null;
+  /** The profile it is built from; null is the deployment's default. */
+  profile: string | null;
+  tone: BotTone | null;
+  /** What it may use; null is everything. */
+  tools: BotTools | null;
+  /** A preset picked before the server's options came, whose profile and
+   *  tools are still to be filled from them. Part of the setup, so a page's
+   *  Cancel that puts back an older setup puts the wait back with it. */
+  presetWaiting?: PresetIntent | null;
 }
 
 /** What the create form holds when the person presses Create. */
@@ -59,6 +72,8 @@ export interface BotDraft extends BotSetup {
   description: string | null;
   name: string;
   handle: string;
+  /** The look the dialog showed, which the bot keeps. */
+  avatar?: CharacterLook | null;
 }
 
 export const DEFAULT_BOT_SETUP: BotSetup = {
@@ -68,6 +83,9 @@ export const DEFAULT_BOT_SETUP: BotSetup = {
   replyStyle: DEFAULT_REPLY_STYLE,
   model: null,
   effort: null,
+  profile: null,
+  tone: null,
+  tools: null,
 };
 
 /**
@@ -80,6 +98,10 @@ export function botCreateBody(draft: BotDraft): BotCreate {
   if (draft.replyStyle !== DEFAULT_REPLY_STYLE) settings.reply_style = draft.replyStyle;
   const description = draft.description?.trim() ?? '';
   if (!description) settings.keeps_description = true;
+  if (draft.avatar) settings.avatar = draft.avatar;
+  if (draft.profile) settings.profile = draft.profile;
+  if (draft.tone) settings.tone = draft.tone;
+  if (draft.tools) settings.tools = draft.tools;
   // A bot that works in its chat may still hand work off, so it keeps the workspace.
   const workspaceId = draft.livesIn ?? draft.handsTo;
   return {

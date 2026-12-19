@@ -10,6 +10,13 @@
   border-right: 1px solid var(--color-border-muted);
 }
 
+/* A row's margin from its panel's edge. A bot's thread tree measures its
+   line from it too, so the two cannot drift apart. */
+.nav-panel-row,
+.bot-tree {
+  --nav-row-inset: 6px;
+}
+
 /* The open thread, the hovered one and one with its menu open share a tint
    and sit a collapsed 1px apart. */
 .nav-panel-row {
@@ -20,7 +27,6 @@
   gap: 8px;
   padding-inline: 10px;
   cursor: pointer;
-  --nav-row-inset: 6px;
   margin: 1px var(--nav-row-inset);
   transition: background-color var(--motion-quick) var(--ease-out);
   min-height: 28px;
@@ -192,4 +198,47 @@ button.nav-panel-row {
 }
 [data-theme='light'] .subagent-avatar-glyph {
   filter: brightness(0) saturate(100%);
+}
+
+/* A bot's threads hang from its avatar (BotsSection): a line down from the
+   avatar's centre, in a gutter left of the rows, through every row but the
+   last, and a short rounded branch to each row, which starts just past it
+   and 3px short of it. The geometry comes from the list's --bot-tree-*
+   properties, measured from a row's edge, past its inset. Each item
+   holds its row's margins, so the line runs unbroken between rows. The
+   colour is translucent, so the line past a branch starts where the
+   branch's corner does rather than doubling over its upright. */
+.bot-tree-item {
+  position: relative;
+  display: flow-root;
+}
+.bot-tree-item > .nav-panel-row {
+  margin-inline-start: calc(var(--nav-row-inset) + var(--bot-tree-row-start));
+}
+.bot-tree-item > button.nav-panel-row {
+  width: calc(100% - var(--bot-tree-row-start) - 2 * var(--nav-row-inset));
+}
+.bot-tree-item::before,
+.bot-tree-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--nav-row-inset) + var(--bot-tree-spine));
+  border-left: 1px solid var(--color-border-strong);
+  pointer-events: none;
+}
+.bot-tree-item::before {
+  height: 50%;
+  width: calc(var(--bot-tree-row-start) - 3px - var(--bot-tree-spine));
+  border-bottom: 1px solid var(--color-border-strong);
+  border-bottom-left-radius: 5px;
+}
+/* The line starts a little below the avatar, not against it. */
+.bot-tree-item:first-child::before {
+  top: 3px;
+  height: calc(50% - 3px);
+}
+.bot-tree-item:not(:last-child)::after {
+  top: calc(50% - 5px);
+  bottom: 0;
 }

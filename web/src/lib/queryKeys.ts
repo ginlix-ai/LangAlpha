@@ -76,6 +76,10 @@ export const queryKeys = {
   bots: {
     all:  ['bots'],
     list: () => [...queryKeys.bots.all, 'list'],
+    /** What a bot can be set to on this server (`/bots/options`). */
+    options: () => [...queryKeys.bots.all, 'options'],
+    /** A bot's saves, as a mutation key (`useUpdateBot`, `useUploadBotPhoto`). */
+    save: (botId: string) => [...queryKeys.bots.all, 'save', botId],
   },
   // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
   // handle lowercased. Not under `threads`: a handle keeps naming its thread,

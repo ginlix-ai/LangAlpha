@@ -18,6 +18,7 @@ import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
 import { OwnedBotAvatar, type BotOwnerFace } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
 import { LookupFailure } from './LookupFailure';
 import { MentionField } from './MentionField';
+import type { StoredBotLook } from '@/types/bots';
 
 /** Where one of the person's bots is, as its menu offers it: this chat, the
  *  whole workspace, some chats of it (the workspace panel's), or out. */
@@ -32,14 +33,17 @@ export interface PanelBot {
   /** Its owner's name, for another person's. */
   ownerName: string | null;
   /** Its owner's picture, badged on another person's bot where more than one
-   *  person's bots are listed (a chat's panel, where the person's own are
-   *  solid); absent where all are the person's. */
+   *  person's bots are listed (a chat's panel, where the person's own carry
+   *  none); absent where all are the person's. */
   owner?: BotOwnerFace | null;
   place: PanelPlace;
   /** The places its menu offers, `place` among them. */
   options: readonly PanelPlace[];
   /** The chats it is in, for `chats`. */
   chatCount?: number;
+  /** Its look as its owner set it, as the server sends it; none draws one
+   *  from its name. */
+  avatar?: StoredBotLook;
 }
 
 /** A bot the field can add. */
@@ -47,6 +51,8 @@ export interface AddableBot {
   bot_id: string;
   name: string;
   handle: string;
+  /** A bot's own record carries its look here. */
+  settings?: { avatar?: StoredBotLook };
 }
 
 /** Rows the field shows at once; typing finds the rest. */
@@ -110,8 +116,8 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
       data-testid="bots-panel-row"
     >
       {bot.owner
-        ? <OwnedBotAvatar name={bot.name} owner={bot.owner} mine={bot.mine} size={phone ? 32 : 28} />
-        : <BotAvatar name={bot.name} size={phone ? 32 : 28} filled={false} />}
+        ? <OwnedBotAvatar name={bot.name} owner={bot.owner} mine={bot.mine} size={phone ? 32 : 28} look={bot.avatar} />
+        : <BotAvatar name={bot.name} size={phone ? 32 : 28} look={bot.avatar} />}
       <BotName name={bot.name} handle={bot.handle} yours={!!bot.owner && bot.mine} grow />
       {bot.mine ? (
         <Select
@@ -163,7 +169,7 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
               id: bot.bot_id,
               content: (
                 <>
-                  <BotAvatar name={bot.name} size={22} filled={false} />
+                  <BotAvatar name={bot.name} size={22} look={bot.settings?.avatar} />
                   <BotName name={bot.name} handle={bot.handle} />
                   <span className="ml-auto shrink-0 ps-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('workspaces:sharedWorkspace.bots.add')}</span>
                 </>
@@ -211,7 +217,7 @@ function BotName({ name, handle, yours, grow }: { name: string; handle: string; 
     <span className={cn('flex min-w-0 items-baseline gap-1.5', grow && 'flex-1')}>
       <span className="max-w-[12rem] shrink-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
       <span className="min-w-0 truncate font-mono text-xs" style={{ color: 'var(--color-text-tertiary)' }}>@{handle}</span>
-      {/* Told by its solid avatar; said to a screen reader. */}
+      {/* Told by carrying no owner's badge; said to a screen reader. */}
       {yours && <span className="sr-only">{t('bots:threadPost.yourBot')}</span>}
     </span>
   );

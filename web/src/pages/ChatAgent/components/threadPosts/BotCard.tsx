@@ -49,7 +49,7 @@ export function BotCardBody({ bot, onOpenChat }: { bot: BotRef; onOpenChat?: () 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="bot-card">
       <div className="flex min-w-0 items-center gap-2.5">
-        <BotAvatar name={now.name} size={32} filled={yours} />
+        <BotAvatar name={now.name} size={32} look={now.avatar} />
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-sm font-medium leading-5 text-(--color-text-primary)" data-testid="bot-card-name">{now.name}</span>
           {now.handle && <span className="truncate font-mono text-xs leading-4 text-(--color-text-tertiary)">@{now.handle}</span>}

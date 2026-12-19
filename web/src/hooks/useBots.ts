@@ -6,7 +6,9 @@
 import {
   keepPreviousData, queryOptions, skipToken, useMutation, useQuery, useQueryClient, type QueryCache, type QueryClient,
 } from '@tanstack/react-query';
-import { createBot, deleteBot, listBotThreads, listBots, updateBot } from '@/api/bots';
+import {
+  createBot, deleteBot, getBotOptions, listBotThreads, listBots, updateBot, uploadBotPhoto,
+} from '@/api/bots';
 import { applyBotPatch, conversationBotOf, revertBotPatch } from '@/lib/bots';
 import { queryKeys } from '@/lib/queryKeys';
 import { retryUnlessClientError } from '@/api/errors';
@@ -144,7 +146,7 @@ export function useCreateBot() {
     mutationFn: (body: BotCreate) => createBot(body),
     onMutate: () => ({ mark: cacheMark(queryClient) }),
     onSuccess: (bot, _body, context) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
       if (!sameCache(queryClient, context.mark)) return;
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) =>
         list && !list.some((b) => b.bot_id === bot.bot_id) ? [...list, bot] : list);
@@ -154,9 +156,23 @@ export function useCreateBot() {
 }
 
 /**
+ * One bot's saves go out one at a time, in the order made (a photo's too):
+ * each sends a whole key, so two in flight at once could land in either
+ * order and the older undo the newer.
+ */
+const botSaves = (botId: string) => ({ scope: { id: `bot:${botId}` }, mutationKey: queryKeys.bots.save(botId) });
+
+/** Another save of the bot is still to land, whose answer is the newer. */
+function laterSave(queryClient: QueryClient, botId: string): boolean {
+  return queryClient.isMutating({ mutationKey: queryKeys.bots.save(botId) }) > 1;
+}
+
+/**
  * Saves part of a bot. The list shows the change at once and takes back that
  * change alone if the server refuses it, so another save made meanwhile
- * stands; the caller reads the refusal off the mutation.
+ * stands; the caller reads the refusal off the mutation. A save's answer
+ * replaces the bot only when no later save of it is queued behind, so it
+ * never draws over a newer change still on its way.
  */
 export function useUpdateBot(botId: string) {
   const queryClient = useQueryClient();
@@ -165,6 +181,7 @@ export function useUpdateBot(botId: string) {
     (list) => list?.map((b) => (b.bot_id === botId ? map(b) : b)),
   );
   return useMutation({
+    ...botSaves(botId),
     mutationFn: (patch: BotPatch) => updateBot(botId, patch),
     onMutate: async (patch) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.bots.list() });
@@ -178,11 +195,52 @@ export function useUpdateBot(botId: string) {
     },
     onSuccess: (bot, _patch, context) => {
       if (!sameCache(queryClient, context.mark)) return;
-      queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
       putConversation(queryClient, bot);
+      if (laterSave(queryClient, botId)) return;
+      queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+    },
+  });
+}
+
+/**
+ * What a bot can be set to on this server: its profiles with their tool
+ * words and switches, the default profile, and whether a photo can be
+ * stored. Read while the feature is on; it changes only with a deploy.
+ */
+export function useBotOptions() {
+  const enabled = useFeatureEnabled(BOTS_FEATURE);
+  return useQuery({
+    queryKey: queryKeys.bots.options(),
+    queryFn: ({ signal }) => getBotOptions(signal),
+    enabled,
+    staleTime: 10 * 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Sets a bot's photo, in turn with its other saves; the bot the server
+ *  answers with takes its place in the list. A list read in flight is
+ *  stopped first, as a save's is, so it cannot land over the photo. */
+export function useUploadBotPhoto(botId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...botSaves(botId),
+    mutationFn: (file: File) => uploadBotPhoto(botId, file),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.bots.list() });
+      return { mark: cacheMark(queryClient) };
+    },
+    onSuccess: (bot, _file, context) => {
+      if (!sameCache(queryClient, context.mark)) return;
+      putConversation(queryClient, bot);
+      if (laterSave(queryClient, botId)) return;
+      queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
+    },
+    onSettled: () => {
+      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
     },
   });
 }
@@ -199,7 +257,7 @@ export function useDeleteBot() {
         threads: data.threads.filter((t) => t.thread_id !== bot.thread_id),
       });
       queryClient.removeQueries({ queryKey: queryKeys.threads.byBot(bot.bot_id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
       if (bot.thread_id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(bot.thread_id) });
     },
   });

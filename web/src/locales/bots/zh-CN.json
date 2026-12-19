@@ -39,6 +39,7 @@
     "submit": "创建 Bot",
     "creating": "正在创建…",
     "failed": "创建失败，请重试。",
+    "optionsFailed": "无法加载机器人的可选设置，请重试。",
     "learnChoice": "还没想好，让它在聊天中慢慢弄清楚。",
     "learnNote": "聊过几条消息后，它会写下自己要做什么，并随时更新。你可以在它的设置里查看或修改。",
     "learnsSummary": "还没有描述。聊过几条消息后，它会自己写一段。",
@@ -54,7 +55,32 @@
     "whereAll": "所有工作区",
     "shortNote": "工作范围创建后无法更改。它交出去的工作使用你的默认模型。",
     "shortNoteInWorkspace": "工作范围创建后无法更改。",
-    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。"
+    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。",
+    "presetsLabel": "从这里开始",
+    "presets": {
+      "general": {
+        "label": "通用助理",
+        "starter": "帮我安排好这一周：整理收件箱、起草回复、规划行程。回答简短，发送任何内容前先问我。"
+      },
+      "writer": {
+        "label": "写作伙伴",
+        "starter": "帮我写作和修改：初稿、改写和直接的反馈，保持我自己的语气。"
+      },
+      "researcher": {
+        "label": "研究员",
+        "starter": "深入研究问题：找到可靠来源，读完后写出它们的要点，并附上链接。"
+      }
+    },
+    "lookLabel": "形象",
+    "changeLook": "更换形象",
+    "lookFor": "{{name}} 的形象",
+    "doneLook": "完成",
+    "startsProfile": "使用{{profile}}配置",
+    "startsTone": "以{{tone}}的语气回复",
+    "startsTools": "只使用{{tools}}",
+    "startsNoTools": "除文件外不使用工具",
+    "profileLabel": "配置",
+    "toneLabel": "语气"
   },
   "fields": {
     "name": "名称",
@@ -134,7 +160,32 @@
       "noneToAdd": "还没有共享工作区",
       "noneAllow": "还没有共享工作区允许成员带入 Bot",
       "failed": "没能修改这个 Bot 所在的工作区，请重试。"
-    }
+    },
+    "look": "形象",
+    "photoFailed": "无法更改照片，请重试。",
+    "photoType": "请使用 JPEG、PNG、GIF 或 WebP 图片。",
+    "photoTooLarge": "照片最大为 {{size}} MB。",
+    "brief": "设定",
+    "briefDesc": "它由什么构成，以及说话的方式。",
+    "profile": {
+      "label": "配置",
+      "desc": "构成它的提示词、工具和技能。",
+      "rebuildNote": "更改后，它的对话提示词会在下一轮重建一次。"
+    },
+    "tone": {
+      "label": "语气",
+      "desc": "它回复的风格。",
+      "default": "默认",
+      "defaultDesc": "不设语气，按它的描述来。",
+      "brief": "简洁",
+      "briefDesc": "回复简短，先给答案。",
+      "warm": "亲切",
+      "warmDesc": "友好、有人情味，像熟悉你的同事。",
+      "formal": "正式",
+      "formalDesc": "措辞稳重完整，不用口语。"
+    },
+    "tools": "工具",
+    "toolsDesc": "它能使用的工具。关闭后它不能用，它启动的子 Agent 也不能用。交给工作区的工作，使用该工作区的工具。"
   },
   "deliverables": {
     "files": {
@@ -394,5 +445,126 @@
       "open": "打开 {{file}}，定位到：{{words}}",
       "onFile": "在 {{file}}"
     }
+  },
+  "profiles": {
+    "general": {
+      "label": "通用",
+      "desc": "什么都能做：网络、代码和文件，不带任何专门领域的工具和措辞。"
+    },
+    "all": {
+      "label": "全部",
+      "desc": "本部署运行的所有领域：它们的全部工具、技能和措辞。"
+    }
+  },
+  "tools": {
+    "words": {
+      "web": {
+        "label": "网络搜索与抓取",
+        "desc": "搜索网络并读取网页。"
+      },
+      "code": {
+        "label": "代码与文件",
+        "desc": "在它的计算机上运行 Python。"
+      },
+      "shell": {
+        "label": "Shell",
+        "desc": "在它的计算机上运行命令。"
+      }
+    },
+    "switches": {
+      "connectors": {
+        "label": "连接器",
+        "desc": "你连接的应用和数据服务。"
+      }
+    }
+  },
+  "studio": {
+    "state": "状态",
+    "states": {
+      "idle": "空闲",
+      "thinking": "思考中",
+      "working": "工作中",
+      "waiting": "等你回复",
+      "done": "完成",
+      "listening": "倾听",
+      "speaking": "说话",
+      "sleeping": "休眠",
+      "blocked": "受阻"
+    },
+    "stateHints": {
+      "idle": "呼吸、眨眼，时不时四处看看，节奏不会明显重复。",
+      "thinking": "抬眼慢慢摇晃：它在阅读或拿主意，还没动手。",
+      "working": "眯着眼上下轻晃，一颗小球绕着它转：工具正在运行。",
+      "waiting": "歪着头抬眼看你，不时跳一下：它需要你的回复。",
+      "done": "开心地跳一下，然后安静下来，回复也到了。",
+      "listening": "你打字时，它低头看向输入框。",
+      "speaking": "随着说话的节奏轻轻弹动。",
+      "sleeping": "闭眼慢慢呼吸，飘着一个 z：它的电脑已停止。你的下一条消息会唤醒它。",
+      "blocked": "眼睛眯成一条线，身子一沉：出了问题，它自己没法继续。"
+    },
+    "shuffle": "随机",
+    "describe": "描述一下",
+    "describePlaceholder": "戴眼镜的蓝色豆子，眼神平静",
+    "apply": "应用",
+    "describeNoMatch": "没有匹配到部件。试试颜色、形状或配饰，比如蓝、豆子、眼镜。",
+    "describeSame": "当前外观已经符合。",
+    "body": "身体",
+    "color": "颜色",
+    "eyes": "眼睛",
+    "accessory": "配饰",
+    "face": "脸",
+    "faceOn": "有脸",
+    "faceOff": "无脸",
+    "kit": "套件",
+    "kits": {
+      "standard": "标准",
+      "panda": "熊猫"
+    },
+    "shapes": {
+      "pebble": "鹅卵石",
+      "bean": "豆子",
+      "drop": "水滴",
+      "capsule": "胶囊",
+      "block": "方块",
+      "cloud": "云朵",
+      "gem": "宝石",
+      "tri": "三角"
+    },
+    "hues": {
+      "teal": "青绿",
+      "blue": "蓝",
+      "violet": "紫",
+      "rose": "玫瑰",
+      "clay": "陶土",
+      "ochre": "赭黄",
+      "moss": "苔绿",
+      "graphite": "石墨",
+      "snow": "雪白",
+      "ink": "墨黑"
+    },
+    "eyeKinds": {
+      "dots": "圆点",
+      "strokes": "竖线",
+      "ovals": "大眼",
+      "calm": "平静"
+    },
+    "accessories": {
+      "none": "无",
+      "glasses": "眼镜",
+      "headphones": "耳机",
+      "antenna": "天线",
+      "sprout": "嫩芽",
+      "beanie": "毛线帽",
+      "cap": "鸭舌帽",
+      "bowtie": "领结",
+      "spark": "闪光",
+      "bamboo": "竹子"
+    },
+    "photo": "照片",
+    "uploadPhoto": "上传照片",
+    "changePhoto": "更换照片",
+    "useCharacter": "改用角色",
+    "photoHint": "这张照片会出现在机器人出现的每个地方。改用角色即可重新用部件拼一个。",
+    "uploading": "正在上传…"
   }
 }

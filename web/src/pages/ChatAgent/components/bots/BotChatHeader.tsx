@@ -8,6 +8,7 @@ import { ThreadSharePopoverContent } from '../ShareButton';
 import { botSettingsPath } from '../../utils/chatRoutes';
 import { BotAvatar } from './BotAvatar';
 import { useBotReachLine } from './useBotReachLine';
+import { useBotTurnState } from './useBotTurnState';
 import { cn } from '@/lib/utils';
 import type { Bot } from '@/types/bots';
 
@@ -27,6 +28,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop }: {
 }) {
   const { t } = useTranslation();
   const reach = useBotReachLine(bot);
+  const turnState = useBotTurnState(bot?.thread_id);
   const nameClass = 'min-w-0 max-w-full title-font text-[length:var(--cs-text-heading,1rem)] font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate';
   if (isMobile) {
     return (
@@ -46,7 +48,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop }: {
   }
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <BotAvatar name={name} size={28} />
+      <BotAvatar name={name} size={32} look={bot?.settings?.avatar} motion="live" state={turnState} />
       <h1 className={cn(nameClass, 'leading-6')} style={{ color: 'var(--color-text-primary)' }}>
         {name}
       </h1>
