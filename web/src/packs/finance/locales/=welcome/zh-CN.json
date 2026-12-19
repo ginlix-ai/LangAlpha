@@ -1,0 +1,13 @@
+{
+  "onboarding": {
+    "welcome": {
+      "agent": {
+        "proactivity": {
+          "when_needed": {
+            "desc": "只在需要你留意时提醒，比如持仓大幅波动。"
+          }
+        }
+      }
+    }
+  }
+}

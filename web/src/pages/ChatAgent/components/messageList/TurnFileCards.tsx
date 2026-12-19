@@ -140,8 +140,8 @@ function TurnFileDeck({ files, entering = false, onOpenFile, onDownloadFile, onR
                   type="button"
                   className="turn-file-hit"
                   aria-label={summarizing
-                    ? t('chat.turnFiles.expand', { count: n, name })
-                    : t('chat.turnFiles.openTitle', { path: file.path })}
+                    ? t('chatView:chat.turnFiles.expand', { count: n, name })
+                    : t('chatView:chat.turnFiles.openTitle', { path: file.path })}
                   title={summarizing ? undefined : file.path}
                   onClick={() => (summarizing ? fan() : open())}
                 >
@@ -157,14 +157,14 @@ function TurnFileDeck({ files, entering = false, onOpenFile, onDownloadFile, onR
                   <span className="turn-file-actions">
                     <span className="turn-file-open" aria-hidden="true">
                       <PanelRight className="h-3.5 w-3.5" />
-                      {t('chat.turnFiles.open')}
+                      {t('chatView:chat.turnFiles.open')}
                     </span>
                     <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
                           className="turn-file-more"
-                          aria-label={t('chat.turnFiles.moreActions')}
+                          aria-label={t('chatView:chat.turnFiles.moreActions')}
                         >
                           <ChevronDown className="h-3.5 w-3.5" />
                         </button>

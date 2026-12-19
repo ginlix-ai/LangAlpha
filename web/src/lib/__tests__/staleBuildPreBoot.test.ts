@@ -44,6 +44,8 @@ interface Harness {
     __LA_RECOVER__?: (reason: string) => void;
   };
   reloadsScheduled: () => number;
+  /** Fires the jittered timers the script scheduled, as the clock would. */
+  runTimers: () => void;
 }
 
 function boot({
@@ -57,10 +59,12 @@ function boot({
   });
   const win = dom.window as unknown as Harness['win'];
   let scheduled = 0;
+  const timers: Array<() => void> = [];
   // The reload is jittered through setTimeout, so counting the scheduling is
   // equivalent and sidesteps jsdom's non-configurable location.reload.
-  (win as unknown as { setTimeout: unknown }).setTimeout = () => {
+  (win as unknown as { setTimeout: unknown }).setTimeout = (fn: () => void) => {
     scheduled++;
+    timers.push(fn);
     return 0;
   };
   // rawStamp writes the string as stored, which JSON.stringify cannot express:
@@ -70,7 +74,7 @@ function boot({
   else if (stamp !== undefined) win.sessionStorage.setItem(KEY, JSON.stringify(stamp));
   if (booted) win.__LA_BOOTED__ = true;
   (win as unknown as { eval: (s: string) => void }).eval(iife!);
-  return { win, reloadsScheduled: () => scheduled };
+  return { win, reloadsScheduled: () => scheduled, runTimers: () => timers.splice(0).forEach((fn) => fn()) };
 }
 
 function firePreloadError(win: Harness['win'], message: string): void {
@@ -304,6 +308,33 @@ describe('before boot it reloads, but a bounded number of times', () => {
 
     expect(reloadsScheduled()).toBe(1);
     expect(JSON.parse(win.sessionStorage.getItem(KEY)!).n).toBe(1);
+  });
+
+  it('hands the reload to the app when the app boots before it fires', () => {
+    // An asset that fails ahead of boot without being one the first render
+    // needs (an optional chunk asked for early) schedules a reload, and the
+    // app boots inside the jitter. markBooted() clears the count, so reloading
+    // anyway lands on a document that fails the same way with a fresh bound:
+    // a reload loop, each turn discarding what the user had started.
+    const { win, reloadsScheduled, runTimers } = boot();
+    let detail: unknown;
+    win.addEventListener('la:stale-build', (e) => (detail = (e as CustomEvent).detail));
+    firePreloadError(win, deadChunk);
+    expect(reloadsScheduled()).toBe(1);
+    // Flagged at once, so a URL-less chunk error the booted app meets before
+    // the timer is still read as stale rather than unmounting the page.
+    expect(win.__LA_STALE_BUILD__).toBe('preload');
+    __resetStaleBuildForTests();
+    window.__LA_STALE_BUILD__ = win.__LA_STALE_BUILD__;
+    expect(isStaleBuildError(new Error('Importing a module script failed.'))).toBe(true);
+    __resetStaleBuildForTests();
+
+    win.__LA_BOOTED__ = true;
+    win.sessionStorage.removeItem(KEY);
+    runTimers();
+
+    expect(detail).toBe('preload');
+    expect(win.__LA_STALE_BUILD__).toBe('preload');
   });
 
   it('takes a boot failure the app hands it, on the same bound', () => {

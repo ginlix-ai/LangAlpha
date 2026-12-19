@@ -38,7 +38,7 @@ describe('orderOutcomeLabel price', () => {
 
   it('reports a confirmed fill even without its execution price', () => {
     expect(orderOutcomeLabel({ ...filled, avg_fill_price: null }, ((key: string) => key) as unknown as TFunction, 'en-US'))
-      .toBe('chat.wakeups.orderFilledWithoutPrice');
+      .toBe('chatView:chat.wakeups.orderFilledWithoutPrice');
   });
 
   it('prices a fill in the order currency', () => {
@@ -59,10 +59,10 @@ describe('orderOutcomeLabel staged ends', () => {
   // A lapse, a confirmation and a silent hand-off are three different ends,
   // and none of them is the failure every unnamed end used to read as.
   it.each([
-    ['partial_expired', 'chat.wakeups.orderPartialExpired'],
-    ['expired', 'chat.wakeups.orderExpired'],
-    ['confirmed', 'chat.wakeups.orderConfirmed'],
-    ['handed_off', 'chat.wakeups.orderHandedOff'],
+    ['partial_expired', 'chatView:chat.wakeups.orderPartialExpired'],
+    ['expired', 'chatView:chat.wakeups.orderExpired'],
+    ['confirmed', 'chatView:chat.wakeups.orderConfirmed'],
+    ['handed_off', 'chatView:chat.wakeups.orderHandedOff'],
   ] as const)('names %s in its own words', (outcome, key) => {
     expect(orderOutcomeLabel({ ...base, outcome }, t, 'en-US')).toBe(key);
   });

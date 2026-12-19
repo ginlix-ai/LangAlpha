@@ -305,7 +305,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
           <Trash2 size={15} />
         </button>
       </div>
-      {upload === 'failed' && !!files?.length && <ErrorBanner error={t('chat.composer.attachment.failed')} />}
+      {upload === 'failed' && !!files?.length && <ErrorBanner error={t('chatView:chat.composer.attachment.failed')} />}
       {retryMessage && !isLoading && (
         <div className="mx-4 flex items-center gap-3 text-sm">
           <span className="max-h-24 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-words">{retryMessage}</span>
@@ -353,7 +353,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
             <li key={index} className="flex max-w-full items-center gap-2 rounded-lg border border-(--color-border-muted) bg-(--color-bg-elevated) pl-2 text-xs">
               <span className="truncate">{file.name}</span>
               <button type="button" className="tap-target grid size-7 shrink-0 place-items-center pointer-coarse:size-11"
-                aria-label={`${t('chat.composer.remove')} ${file.name}`}
+                aria-label={`${t('chatView:chat.composer.remove')} ${file.name}`}
                 onClick={() => { side.removeOpeningFile(index); save(); }}>
                 <X size={14} />
               </button>
@@ -379,7 +379,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
           }} />
         <button type="button" disabled={!isLoading && !ready}
           className="tap-target grid size-8 shrink-0 place-items-center rounded-full bg-(--color-text-primary) text-(--color-bg-page) disabled:opacity-35"
-          aria-label={isLoading ? t('chat.stop') : t('sideChat:send')}
+          aria-label={isLoading ? t('chatView:chat.stop') : t('sideChat:send')}
           onPointerDown={(event) => {
             // Blurring can move the button between pointer down and click.
             if (document.activeElement === input.current && onScreenKeyboardUp()) event.preventDefault();

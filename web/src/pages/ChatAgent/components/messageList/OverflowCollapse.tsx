@@ -97,7 +97,7 @@ export function OverflowCollapse({ enabled, maxHeight, children }: OverflowColla
           className="press self-start mt-2 text-xs text-(--color-text-quaternary) hover:text-(--color-text-tertiary)"
           style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
         >
-          {expanded ? t('chat.collapseResult') : t('chat.expandResult')}
+          {expanded ? t('chatView:chat.collapseResult') : t('chatView:chat.expandResult')}
         </button>
       )}
     </div>

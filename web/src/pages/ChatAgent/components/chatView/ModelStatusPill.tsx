@@ -20,14 +20,14 @@ export function ModelStatusPill({ modelStatus, isLoading }: {
   return (
     <StatusLine glyph={<Loader size={14} className="text-(--color-accent-primary)" />}>
       {modelStatus.kind === 'retrying'
-        ? t('chat.modelRetrying', {
+        ? t('chatView:chat.modelRetrying', {
             model: name(modelStatus.model),
             attempt: modelStatus.attempt + 1,
             total: modelStatus.maxRetries + 1,
           })
         : payer
-          ? t('chat.modelFallingBackPaid', { model: name(modelStatus.toModel), payer })
-          : t('chat.modelFallingBack', { model: name(modelStatus.toModel) })}
+          ? t('chatView:chat.modelFallingBackPaid', { model: name(modelStatus.toModel), payer })
+          : t('chatView:chat.modelFallingBack', { model: name(modelStatus.toModel) })}
     </StatusLine>
   );
 }

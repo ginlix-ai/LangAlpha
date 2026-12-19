@@ -83,7 +83,7 @@ export function ReconnectingChip() {
   return (
     <div className={cn(CHIP, 'absolute bottom-full left-4 -translate-y-2')} role="status" aria-live="polite">
       <RunGlyph kind="live" />
-      {t('chat.reconnecting', 'Reconnecting…')}
+      {t('chatView:chat.reconnecting', 'Reconnecting…')}
     </div>
   );
 }
@@ -133,7 +133,7 @@ function PlanChip({ value: steps, face }: ChipProps<'plan'>) {
         <FaceButton face={face} />
       </PopoverTrigger>
       {/* The chip stands only while the turn runs, so its plan is live. */}
-      <TrayList heading={t('chat.plan.heading', { progress: planHeading(steps, 'live', t) })} section="plan" list={false}>
+      <TrayList heading={t('chatView:chat.plan.heading', { progress: planHeading(steps, 'live', t) })} section="plan" list={false}>
         <AgentPlan steps={steps} state="live" dense />
       </TrayList>
     </Popover>
@@ -147,7 +147,7 @@ function PlanChip({ value: steps, face }: ChipProps<'plan'>) {
  */
 function WakeupsChip({ value: list, face, status, ctx }: ChipProps<'wakeups'>) {
   return (
-    <ListChip face={face} heading={ctx.t('chat.wakeups.panelTitle')} section="wakeups">
+    <ListChip face={face} heading={ctx.t('chatView:chat.wakeups.panelTitle')} section="wakeups">
       <WakeupListRows threadId={status.threadId} wakeups={list.items} now={ctx.now} userTimezone={list.userTimezone} />
     </ListChip>
   );
@@ -158,7 +158,7 @@ function WakeupsChip({ value: list, face, status, ctx }: ChipProps<'wakeups'>) {
 function CommandsChip({ value: rows, face, status }: ChipProps<'commands'>) {
   const { t } = useTranslation();
   return (
-    <ListChip face={face} heading={t('chat.tray.commandsHeading')} section="working">
+    <ListChip face={face} heading={t('chatView:chat.tray.commandsHeading')} section="working">
       <CommandListRows rows={rows} onOpen={status.onOpenCommand} />
     </ListChip>
   );
@@ -170,7 +170,7 @@ function TasksChip({ value: { rows }, face, status }: ChipProps<'tasks'>) {
   if (face.kind === 'button') return <FaceButton face={face} onClick={() => status.onOpenTask(rows[0].id)} />;
   const section = workSection(status.work, 'tasks');
   return (
-    <ListChip face={face} heading={t('chat.tray.tasksHeading')} section={section}>
+    <ListChip face={face} heading={t('chatView:chat.tray.tasksHeading')} section={section}>
       {rows.map((row) => (
         <li key={row.id}>
           <TaskRow row={row} onOpen={status.onOpenTask} />
@@ -206,7 +206,7 @@ function LinkedChip({ value: items, face }: ChipProps<'linked'>) {
   // The face names a lone link.
   if (face.kind === 'button') return <FaceButton face={face} onClick={() => open(items[0])} />;
   return (
-    <ListChip face={face} heading={t('chat.status.linked')} section="linked">
+    <ListChip face={face} heading={t('chatView:chat.status.linked')} section="linked">
       {items.map((item) => (
         <li key={linkedItemKey(item)}>
           <LinkedItemRow item={item} />
@@ -258,7 +258,7 @@ function TrayList({ heading, section, list = true, children }: {
             className="mt-0.5 flex w-full cursor-pointer items-center gap-1.5 rounded-none border-t border-(--color-border-muted) px-2 pt-1.5 pb-1 text-left text-xs text-(--color-text-tertiary) outline-hidden transition-colors hover:text-(--color-text-secondary) focus-visible:text-(--color-text-secondary)"
             onClick={() => status.onOpenStatus(section)}
           >
-            {t('chat.status.openInPanel')}
+            {t('chatView:chat.status.openInPanel')}
             <ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" />
           </button>
         </PopoverClose>

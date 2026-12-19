@@ -109,23 +109,23 @@ export function CardGrid({ workspaces, canDrag, saving, refreshing, onMove, labe
     const announcements: Announcements = {
       onDragStart: ({ active: a }) => {
         leftSlotRef.current = false;
-        return t('workspace.dragPickedUp', { name: nameOf(a.id) });
+        return t('workspaces:workspace.dragPickedUp', { name: nameOf(a.id) });
       },
       onDragOver: ({ active: a, over }) => {
         if (!over) return undefined;
-        if (over.id === a.id) return leftSlotRef.current ? t('workspace.dragInPlace', { name: nameOf(a.id) }) : undefined;
+        if (over.id === a.id) return leftSlotRef.current ? t('workspaces:workspace.dragInPlace', { name: nameOf(a.id) }) : undefined;
         leftSlotRef.current = true;
-        return t('workspace.dragOver', { name: nameOf(a.id), over: nameOf(over.id) });
+        return t('workspaces:workspace.dragOver', { name: nameOf(a.id), over: nameOf(over.id) });
       },
       onDragEnd: ({ active: a, over }) => {
-        if (!over || over.id === a.id) return t('workspace.dragNotMoved', { name: nameOf(a.id) });
+        if (!over || over.id === a.id) return t('workspaces:workspace.dragNotMoved', { name: nameOf(a.id) });
         return takenRef.current
-          ? t('workspace.dragDropped', { name: nameOf(a.id), over: nameOf(over.id) })
-          : t('workspace.dragStillSaving', { name: nameOf(a.id) });
+          ? t('workspaces:workspace.dragDropped', { name: nameOf(a.id), over: nameOf(over.id) })
+          : t('workspaces:workspace.dragStillSaving', { name: nameOf(a.id) });
       },
-      onDragCancel: ({ active: a }) => t('workspace.dragCancelled', { name: nameOf(a.id) }),
+      onDragCancel: ({ active: a }) => t('workspaces:workspace.dragCancelled', { name: nameOf(a.id) }),
     };
-    return { announcements, screenReaderInstructions: { draggable: t('workspace.dragInstructions') } };
+    return { announcements, screenReaderInstructions: { draggable: t('workspaces:workspace.dragInstructions') } };
   }, [nameOf, t]);
 
   const handleDragStart = (event: DragStartEvent) => setActiveId(event.active.id);

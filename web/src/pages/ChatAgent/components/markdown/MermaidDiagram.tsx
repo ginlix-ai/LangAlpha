@@ -46,7 +46,7 @@ export default function MermaidDiagram({ code, theme, fallback }: MermaidDiagram
 
   if (drawn?.code !== code) return fallback;
   return (
-    <div className="markdown-mermaid" role="img" aria-label={t('chat.diagram')}>
+    <div className="markdown-mermaid" role="img" aria-label={t('chatView:chat.diagram')}>
       <div inert dangerouslySetInnerHTML={{ __html: drawn.svg }} />
     </div>
   );

@@ -139,7 +139,7 @@ function ReportLineParts({
       </span>
       {onOpen && (
         <button type="button" aria-describedby={labelId} onClick={onOpen} className={cn(OPEN_ACTION, 'ml-2')}>
-          {t('chat.analystCard.open')}
+          {t('chatView:chat.analystCard.open')}
           <ArrowUpRight aria-hidden className="h-3 w-3" />
         </button>
       )}
@@ -180,7 +180,7 @@ function AnalystReportRow({
   return (
     <ReportLineParts
       lead={<Inbox aria-hidden className="h-3 w-3 shrink-0" />}
-      name={workspaceName ? t('chat.provenance.analyst', { name: workspaceName }) : t('chat.provenance.analystUnnamed')}
+      name={workspaceName ? t('chatView:chat.provenance.analyst', { name: workspaceName }) : t('chatView:chat.provenance.analystUnnamed')}
       glyph={glyph}
       outcomeKey={key}
       onOpen={threadId && !readOnly ? () => openDispatchedThread(threadId, workspaceId) : undefined}
@@ -210,7 +210,7 @@ function TaskReportRow({ provenance, readOnly, taskThreadId }: {
       )}
       name={summarize(description ?? undefined) || displayId}
       glyph={failed ? 'alert' : null}
-      outcomeKey={failed ? 'chat.provenance.taskFailed' : 'chat.provenance.taskFinished'}
+      outcomeKey={failed ? 'chatView:chat.provenance.taskFailed' : 'chatView:chat.provenance.taskFinished'}
       onOpen={taskId && onOpenSubagentTask && !readOnly
         ? () => {
           const task = { subagentId: `task:${taskId}`, description: description ?? undefined };
@@ -285,9 +285,9 @@ function AutomationStoppedRow({ provenance, readOnly }: { provenance: Automation
   return (
     <ReportLineParts
       lead={<CirclePause aria-hidden className="h-3.5 w-3.5 shrink-0 text-(--color-text-tertiary)" />}
-      name={t('chat.provenance.automationNamed', { name })}
+      name={t('chatView:chat.provenance.automationNamed', { name })}
       glyph={null}
-      outcomeKey="chat.provenance.stoppedRunning"
+      outcomeKey="chatView:chat.provenance.stoppedRunning"
       onOpen={!readOnly ? () => guardLeave(() => navigate(`/automations?id=${encodeURIComponent(automationId)}`)) : undefined}
     />
   );

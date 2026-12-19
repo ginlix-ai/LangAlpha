@@ -90,7 +90,7 @@ export function useMessageView(proc: MessageCallRecord, readOnly: boolean, settl
   const openThread = useOpenLinkedThread();
   const lookup = !readOnly && !call.title && call.opens;
   const { data: thread } = useQuery({ ...threadDetailQuery(call.threadId ?? ''), enabled: lookup && !!call.threadId });
-  const title = call.title ?? (lookup ? thread?.title : null) ?? t('chat.messageSlip.aConversation');
+  const title = call.title ?? (lookup ? thread?.title : null) ?? t('chatView:chat.messageSlip.aConversation');
   // Each open takes a ticket from the counter every thread link shares; one
   // whose read lands after a later open of any of them, or after its view
   // unmounted, is dropped, so the last click is the one that opens (and the
@@ -111,11 +111,11 @@ export function useMessageView(proc: MessageCallRecord, readOnly: boolean, settl
       }
     : undefined;
   const words = call.status === 'sending'
-    ? t('chat.messageSlip.sending')
+    ? t('chatView:chat.messageSlip.sending')
     : call.status === 'sent'
-      ? t(asReport ? 'chat.messageSlip.sentAsReport' : 'chat.messageSlip.sent')
+      ? t(asReport ? 'chatView:chat.messageSlip.sentAsReport' : 'chatView:chat.messageSlip.sent')
       : call.reason
-        ? t('chat.messageSlip.notSentReason', { reason: t(`chat.messageSlip.reasons.${call.reason}`) })
-        : t('chat.messageSlip.notSent');
+        ? t('chatView:chat.messageSlip.notSentReason', { reason: t(`chatView:chat.messageSlip.reasons.${call.reason}`) })
+        : t('chatView:chat.messageSlip.notSent');
   return { call, title, words, look: STATUS_LOOK[call.status], onOpen };
 }

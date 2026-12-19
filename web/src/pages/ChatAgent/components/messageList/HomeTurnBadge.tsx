@@ -17,7 +17,7 @@ export function HomeTurnBadge({ fallback }: { fallback: HomeFallback }) {
       style={{ color: 'var(--color-text-tertiary)' }}
     >
       <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      <span>{t('homePlacement.ranOn', { cloud: fallback.cloud_name })}</span>
+      <span>{t('computers:homePlacement.ranOn', { cloud: fallback.cloud_name })}</span>
     </div>
   );
 }

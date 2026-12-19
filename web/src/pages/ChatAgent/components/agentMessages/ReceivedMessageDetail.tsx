@@ -18,7 +18,7 @@ export function ReceivedMessageDetail({ message }: { message: ReceivedMessage })
   const { threadId, workspaceId, text } = message;
   return (
     <AgentMessageFrame
-      title={t('chat.provenance.sentMessage', { sender: agentMessageSender(message, t) })}
+      title={t('chatView:chat.provenance.sentMessage', { sender: agentMessageSender(message, t) })}
       onOpen={threadId && !readOnly ? () => openThread(threadId, workspaceId) : undefined}
       text={text?.trim() ?? ''}
     />

@@ -13,8 +13,8 @@ function useCheckTip(check: PlanCheck): string {
   const { t } = useTranslation();
   const clock = usePlanClock();
   return check.state === 'held' && check.until
-    ? t('claudeCodePlan.check.held', { time: planTime(new Date(check.until).toISOString(), clock) })
-    : t('claudeCodePlan.check.tip');
+    ? t('models:claudeCodePlan.check.held', { time: planTime(new Date(check.until).toISOString(), clock) })
+    : t('models:claudeCodePlan.check.tip');
 }
 
 const ownKeys = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -31,7 +31,7 @@ const ownKeys = (event: KeyboardEvent<HTMLButtonElement>) => {
 export function CheckNowButton({ check, icon = false }: { check: PlanCheck; icon?: boolean }) {
   const { t } = useTranslation();
   const tip = useCheckTip(check);
-  const label = t(check.state === 'running' ? 'claudeCodePlan.check.running' : 'claudeCodePlan.check.now');
+  const label = t(check.state === 'running' ? 'models:claudeCodePlan.check.running' : 'models:claudeCodePlan.check.now');
   const held = check.state !== 'idle';
   return (
     <TooltipProvider delayDuration={300}>
@@ -87,7 +87,7 @@ export function CheckNowMenuItem({ check }: { check: PlanCheck }) {
               else check.run();
             }}
           >
-            {t(check.state === 'running' ? 'claudeCodePlan.check.running' : 'claudeCodePlan.check.now')}
+            {t(check.state === 'running' ? 'models:claudeCodePlan.check.running' : 'models:claudeCodePlan.check.now')}
           </DropdownMenuItem>
         </TooltipTrigger>
         <TooltipContent side="left" className="max-w-64">{tip}</TooltipContent>

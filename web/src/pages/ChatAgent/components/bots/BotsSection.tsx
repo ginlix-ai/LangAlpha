@@ -32,7 +32,7 @@ import '@/components/Sidebar/Sidebar.css';
 import '../NavigationPanel.css';
 
 // Off first load: it opens only from the section's "+" or its empty row.
-const CreateBotDialog = lazy(withCopy(() => import('./CreateBotDialog'), ['bots', 'settings']));
+const CreateBotDialog = lazy(withCopy(() => import('./CreateBotDialog'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
 
 /** Handed-off threads shown under a bot before "Show N more". */
 export const BOT_THREADS_SHOWN = 3;

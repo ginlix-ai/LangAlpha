@@ -120,7 +120,7 @@ export function PlanStopRow({ stop, className, actions, settled = transcriptNoti
 }): React.ReactElement {
   const { t } = useTranslation();
   const { title, text, settled: reset } = planStopCopy(t, stop, usePlanClock());
-  const retryLabel = t('claudeCodePlan.retryNow');
+  const retryLabel = t('models:claudeCodePlan.retryNow');
   if (reset) {
     const retry = actions && (
       <button type="button" onClick={actions.retry} className="tap-target underline underline-offset-2 font-medium">
@@ -131,7 +131,7 @@ export function PlanStopRow({ stop, className, actions, settled = transcriptNoti
   }
   const buttons = actions && (
     <>
-      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('claudeCodePlan.otherModel')}</Button>}
+      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('models:claudeCodePlan.otherModel')}</Button>}
       <Button size="sm" variant="outline" onClick={actions.retry}>{retryLabel}</Button>
     </>
   );
@@ -169,7 +169,7 @@ export function ReportFailure({ error, threadId, unloaded = false }: {
         onClick={() => setOpen(true)}
         className="tap-target self-start text-xs underline underline-offset-2 opacity-90 hover:opacity-100"
       >
-        {t('report.bannerAction')}
+        {t('chatView:report.bannerAction')}
       </button>
       <ReportDialog
         open={open}
@@ -218,7 +218,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     if (stop) return <PlanStopRow stop={stop} className={className} settled={notice} />;
     // Worded by who pays the provider: see `upstreamFailureCopy`.
     const upstream = err.kind === 'upstream' ? upstreamFailureCopy(err, t, name) : null;
-    const headline = err.kind === 'internal' ? t('chat.errorInternalHeadline') : upstream?.headline;
+    const headline = err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline') : upstream?.headline;
     const message = upstream ? (upstream.detail ?? '') : err.message;
     const hasHints = err.kind === 'upstream' && err.hints && err.hints.length > 0;
     return (

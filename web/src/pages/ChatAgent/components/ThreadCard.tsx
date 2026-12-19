@@ -111,8 +111,8 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {!!thread.is_shared && (
             <span
               role="img"
-              aria-label={t('share.anyoneWithLink')}
-              title={t('share.anyoneWithLink')}
+              aria-label={t('filePanel:share.anyoneWithLink')}
+              title={t('filePanel:share.anyoneWithLink')}
               className="inline-flex shrink-0"
               style={{ color: 'var(--color-accent-primary)' }}
             >
@@ -125,8 +125,8 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
             <PersonAvatar name={byline.starter.name} size={14} />
             <span className="min-w-0 truncate">
               {hasDraft && <><DraftMark /> · </>}
-              {byline.starter.mine ? t('sharedWorkspace.threads.startedByMe') : t('sharedWorkspace.threads.startedBy', { name: personLabel(t, byline.starter) })}
-              {byline.last && <> · {byline.last.mine ? t('sharedWorkspace.threads.lastByMe') : t('sharedWorkspace.threads.lastBy', { name: personLabel(t, byline.last) })}</>}
+              {byline.starter.mine ? t('workspaces:sharedWorkspace.threads.startedByMe') : t('workspaces:sharedWorkspace.threads.startedBy', { name: personLabel(t, byline.starter) })}
+              {byline.last && <> · {byline.last.mine ? t('workspaces:sharedWorkspace.threads.lastByMe') : t('workspaces:sharedWorkspace.threads.lastBy', { name: personLabel(t, byline.last) })}</>}
               {date && <> · {date}</>}
             </span>
           </p>

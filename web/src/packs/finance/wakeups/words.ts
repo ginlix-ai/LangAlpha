@@ -105,13 +105,13 @@ export function distanceLabel(distance: PriceDistance, showTarget: boolean, t: T
     target: centsFormat(distance.target, locale),
     away: awayFormat(distance.away, locale),
   };
-  if (distance.away === 0) return t('chat.wakeups.distanceReached', values);
-  return showTarget ? t('chat.wakeups.distanceToTarget', values) : t('chat.wakeups.distance', values);
+  if (distance.away === 0) return t('chatView:chat.wakeups.distanceReached', values);
+  return showTarget ? t('chatView:chat.wakeups.distanceToTarget', values) : t('chatView:chat.wakeups.distance', values);
 }
 
 /** The chip's few words on the same distance. */
 export function awayLabel(distance: PriceDistance, t: TFunction, locale: string): string {
-  return t('chat.wakeups.away', { away: awayPercent(distance, locale) });
+  return t('chatView:chat.wakeups.away', { away: awayPercent(distance, locale) });
 }
 
 /** The distance alone, `17.9%`, for a tray chip with room for nothing else. */
@@ -129,10 +129,10 @@ export function priceConditionLabel(
   if (price.kind === 'above' || price.kind === 'below') return condition;
   if (price.pct_from === 'now') {
     return price.armed_price !== null
-      ? t('chat.marketWatch.pctFromPrice', { move: condition, price: priceFormat(price.armed_price, locale) })
-      : t('chat.marketWatch.pctFromSet', { move: condition });
+      ? t('chatView:chat.marketWatch.pctFromPrice', { move: condition, price: priceFormat(price.armed_price, locale) })
+      : t('chatView:chat.marketWatch.pctFromSet', { move: condition });
   }
-  return t('chat.marketWatch.pctFromClose', { move: condition });
+  return t('chatView:chat.marketWatch.pctFromClose', { move: condition });
 }
 
 /** An order's ending in words, for a row or a chat line. */
@@ -144,26 +144,26 @@ export function orderOutcomeLabel(order: WakeupOrder, t: TFunction, locale: stri
   switch (order.outcome) {
     case 'filled':
       return order.avg_fill_price != null
-        ? t('chat.wakeups.orderFilled', { order: name, price: orderPrice(order.avg_fill_price, order.currency, locale) })
-        : t('chat.wakeups.orderFilledWithoutPrice', { order: name });
+        ? t('chatView:chat.wakeups.orderFilled', { order: name, price: orderPrice(order.avg_fill_price, order.currency, locale) })
+        : t('chatView:chat.wakeups.orderFilledWithoutPrice', { order: name });
     case 'partial':
-      return t('chat.wakeups.orderPartial', quantities);
+      return t('chatView:chat.wakeups.orderPartial', quantities);
     case 'partial_cancelled':
-      return t('chat.wakeups.orderPartialCancelled', quantities);
+      return t('chatView:chat.wakeups.orderPartialCancelled', quantities);
     case 'cancelled':
-      return t('chat.wakeups.orderCancelled', { order: name });
+      return t('chatView:chat.wakeups.orderCancelled', { order: name });
     case 'rejected':
-      return t('chat.wakeups.orderRejected', { order: name });
+      return t('chatView:chat.wakeups.orderRejected', { order: name });
     case 'failed':
-      return t('chat.wakeups.orderFailed', { order: name });
+      return t('chatView:chat.wakeups.orderFailed', { order: name });
     case 'partial_expired':
-      return t('chat.wakeups.orderPartialExpired', quantities);
+      return t('chatView:chat.wakeups.orderPartialExpired', quantities);
     case 'expired':
-      return t('chat.wakeups.orderExpired', { order: name });
+      return t('chatView:chat.wakeups.orderExpired', { order: name });
     case 'confirmed':
-      return t('chat.wakeups.orderConfirmed', { order: name });
+      return t('chatView:chat.wakeups.orderConfirmed', { order: name });
     case 'handed_off':
-      return t('chat.wakeups.orderHandedOff', { order: name });
+      return t('chatView:chat.wakeups.orderHandedOff', { order: name });
     default:
       return null;
   }

@@ -501,14 +501,14 @@ export function QueuedDeck({ at, words, place }: { at: number; words: string; pl
         />
         <span className="flex min-w-0 items-baseline gap-[3px]">
           <span className="shrink-0 font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {t('chat.artifactComments.deck.queuedCount', { count: 1 })}
+            {t('chatView:chat.artifactComments.deck.queuedCount', { count: 1 })}
           </span>
           <span className="truncate" style={muted}>
-            {t('chat.artifactComments.deck.onFile', { title: ON_CHART })}
+            {t('chatView:chat.artifactComments.deck.onFile', { title: ON_CHART })}
           </span>
         </span>
         <span className="whitespace-nowrap" style={muted}>
-          {t('chat.artifactComments.deck.keepAsNotes')}
+          {t('chatView:chat.artifactComments.deck.keepAsNotes')}
         </span>
       </span>
       <span className={cn(lead, 'h-[14px] min-w-0 pl-[1px] pr-[2px]')}>
@@ -534,7 +534,7 @@ export function QueuedDeck({ at, words, place }: { at: number; words: string; pl
 /** The placeholder the composer takes while a comment waits in its queue. */
 export function useDeckPlaceholder(): string {
   const { t } = useTranslation();
-  return t('chat.artifactComments.deck.placeholder', { count: 1 });
+  return t('chatView:chat.artifactComments.deck.placeholder', { count: 1 });
 }
 
 /**
@@ -554,7 +554,7 @@ export function SentComment({ at, words, place }: { at: number; words: string; p
           className="text-[6.5px] leading-none"
           style={{ color: 'var(--color-text-secondary)' }}
         >
-          {t('chat.artifactComments.message.head', { count: 1, title: ON_CHART })}
+          {t('chatView:chat.artifactComments.message.head', { count: 1, title: ON_CHART })}
         </span>
         <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-[4px]">
           <CommentPin n={1} state="sent" size={9} />
@@ -591,7 +591,7 @@ export function CommentReplyLine({ at, read, text }: { at: number; read: number;
         style={{ color: unread ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
       >
         <Trans
-          i18nKey="chat.artifactComments.reply.replied"
+          i18nKey="chatView:chat.artifactComments.reply.replied"
           count={1}
           values={{ title: ON_CHART }}
           components={{

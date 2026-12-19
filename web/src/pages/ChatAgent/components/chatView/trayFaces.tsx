@@ -214,7 +214,7 @@ export function statusFace(label: string, density: TrayDensity): ChipFace {
 
 /** The way to the Status panel, counting the chips moved into it. */
 export function openStatusFace(more: number, { t, locale }: Pick<FaceContext, 't' | 'locale'>): ChipFace {
-  const label = more > 0 ? t('chat.status.openPanelMore', { count: more }) : t('chat.status.openPanel');
+  const label = more > 0 ? t('chatView:chat.status.openPanelMore', { count: more }) : t('chatView:chat.status.openPanel');
   return {
     kind: 'button',
     className: cn(CHIP_BUTTON, 'shrink-0 gap-1 px-1.5'),
@@ -261,7 +261,7 @@ function planFace(steps: PlanStep[], density: TrayDensity, { t }: FaceContext): 
         >
           {title}
         </span>
-        <span className="sr-only">{t('chat.plan.heading', { progress: planHeading(steps, 'live', t) })}</span>
+        <span className="sr-only">{t('chatView:chat.plan.heading', { progress: planHeading(steps, 'live', t) })}</span>
         {tight && (
           <span aria-hidden="true" className="shrink-0 tabular-nums text-(--color-text-secondary)">
             {shown + 1}/{total}
@@ -289,7 +289,7 @@ function wakeupsFace(list: WakeupList, density: TrayDensity, { t, locale, now, r
     : density === 'compact' ? (away ?? short)
       : nearest ? nearest.short : integer(list.items.length, locale);
   const name = withDistance(chipLabel(list.items, t, locale, now, list.userTimezone));
-  const title = t('chat.wakeups.chipTitle');
+  const title = t('chatView:chat.wakeups.chipTitle');
   return listFace({
     label,
     name,
@@ -306,16 +306,16 @@ function commandsFace(rows: CommandRun[], density: TrayDensity, { t, locale, com
   if (count === 1 && commandPercent != null) {
     const shown = percent(commandPercent / 100, locale);
     return listFace({
-      label: density === 'tight' ? shown : t('chat.tray.commandsPercent', { count, percent: shown }),
-      name: t('chat.commands.chipPercent', { count, percent: shown }),
+      label: density === 'tight' ? shown : t('chatView:chat.tray.commandsPercent', { count, percent: shown }),
+      name: t('chatView:chat.commands.chipPercent', { count, percent: shown }),
       icon: density === 'tight' && icon,
       working: true,
     });
   }
   return countListFace({
     count,
-    label: t('chat.tray.commands', { count }),
-    name: t('chat.commands.chip', { count }),
+    label: t('chatView:chat.tray.commands', { count }),
+    name: t('chatView:chat.commands.chip', { count }),
     icon,
     working: true,
   }, density, locale);
@@ -323,7 +323,7 @@ function commandsFace(rows: CommandRun[], density: TrayDensity, { t, locale, com
 
 function tasksFace({ rows, unnamedRunning }: TrayTasks, density: TrayDensity, { t, locale }: FaceContext): ChipFace {
   // Running, but nothing the roster names.
-  if (rows.length === 0) return statusFace(t('chat.backgroundTasksRunning'), density);
+  if (rows.length === 0) return statusFace(t('chatView:chat.backgroundTasksRunning'), density);
   // A lone task the chip opens, unless it also spins for a task it cannot name.
   if (rows.length === 1 && !unnamedRunning) {
     const [lone] = rows;
@@ -331,11 +331,11 @@ function tasksFace({ rows, unnamedRunning }: TrayTasks, density: TrayDensity, { 
     return loneRowFace({ glyph: <TaskGlyph row={lone} />, label, title: label }, density);
   }
   const running = rows.filter((row) => row.running).length;
-  const count = t('chat.tray.tasks', { count: rows.length });
+  const count = t('chatView:chat.tray.tasks', { count: rows.length });
   return countListFace({
     count: rows.length,
     label: count,
-    name: running > 0 ? t('chat.tray.tasksRunning', { count: rows.length, running }) : count,
+    name: running > 0 ? t('chatView:chat.tray.tasksRunning', { count: rows.length, running }) : count,
     icon: <SubagentGlyph type={undefined} className="h-3 w-3 shrink-0" />,
     working: running > 0 || unnamedRunning,
   }, density, locale);
@@ -370,13 +370,13 @@ function linkedLabel(item: LinkedItem, t: TFunction): { glyph: ReactNode; label:
     case 'startedBy': {
       const glyph = <CornerUpLeft aria-hidden="true" className={GLYPH} />;
       const starter = starterName(item, t);
-      if (starter) return { glyph, label: t('chat.tray.linkedFrom', { name: starter }) };
+      if (starter) return { glyph, label: t('chatView:chat.tray.linkedFrom', { name: starter }) };
       return { glyph, label: item.title ?? linkedThreadFallback(item, t) };
     }
     case 'messaged':
       return { glyph: <ArrowLeftRight aria-hidden="true" className={GLYPH} />, label: item.title ?? linkedThreadFallback(item, t) };
     case 'startedByAutomation':
-      return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name ?? t('chat.provenance.automation') };
+      return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name ?? t('chatView:chat.provenance.automation') };
     case 'reports':
       return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name };
   }
@@ -388,7 +388,7 @@ function linkedFace(items: LinkedItem[], density: TrayDensity, { t, locale }: Fa
     const { glyph, label } = linkedLabel(items[0], t);
     return loneRowFace({ glyph, label, title: label }, density);
   }
-  const count = t('chat.tray.linked', { count: items.length });
+  const count = t('chatView:chat.tray.linked', { count: items.length });
   return countListFace({
     count: items.length,
     label: count,

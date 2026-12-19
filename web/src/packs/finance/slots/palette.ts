@@ -10,11 +10,11 @@ const palette: PalettePart = {
   kinds: {
     [TICKERS]: {
       words: (t) => ({
-        kind: t('palette.scope.kinds.tickers'),
-        prefix: t('palette.prefixes.tickers'),
-        placeholder: t('palette.scope.placeholders.tickers'),
-        group: t('palette.group.tickers'),
-        hint: t('palette.scope.tickersHint'),
+        kind: t('commandPalette:palette.scope.kinds.tickers'),
+        prefix: t('commandPalette:palette.prefixes.tickers'),
+        placeholder: t('commandPalette:palette.scope.placeholders.tickers'),
+        group: t('commandPalette:palette.group.tickers'),
+        hint: t('commandPalette:palette.scope.tickersHint'),
       }),
       useFind: useTickers,
       Mark: TickerMark,
@@ -23,9 +23,9 @@ const palette: PalettePart = {
       about: {
         row: (symbol, v) => tickerRow(symbol, '', undefined, v, { inView: true }),
         words: (symbol, t) => ({
-          head: t('palette.group.ticker'),
-          threads: t('palette.group.threadsOn', { symbol }),
-          placeholder: t('palette.narrowPlaceholder', { symbol }),
+          head: t('commandPalette:palette.group.ticker'),
+          threads: t('commandPalette:palette.group.threadsOn', { symbol }),
+          placeholder: t('commandPalette:palette.narrowPlaceholder', { symbol }),
         }),
       },
     },

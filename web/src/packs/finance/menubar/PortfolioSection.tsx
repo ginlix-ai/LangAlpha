@@ -31,7 +31,7 @@ export function PortfolioSection({ active }: SectionProps) {
       type="button"
       className="mb-icon-btn"
       onClick={toggleHidden}
-      aria-label={hidden ? t('menubar.portfolio.showValues') : t('menubar.portfolio.hideValues')}
+      aria-label={hidden ? t('settings:menubar.portfolio.showValues') : t('settings:menubar.portfolio.hideValues')}
       aria-pressed={hidden}
     >
       {hidden ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -40,10 +40,10 @@ export function PortfolioSection({ active }: SectionProps) {
 
   if (loaded && count === 0) {
     return (
-      <Section title={t('menubar.portfolio.title')}>
-        <p className="mb-empty">{t('menubar.portfolio.empty')}</p>
+      <Section title={t('settings:menubar.portfolio.title')}>
+        <p className="mb-empty">{t('settings:menubar.portfolio.empty')}</p>
         <button type="button" className="mb-link" onClick={() => openInMain('/dashboard')}>
-          {t('menubar.portfolio.add')}
+          {t('settings:menubar.portfolio.add')}
         </button>
       </Section>
     );
@@ -55,7 +55,7 @@ export function PortfolioSection({ active }: SectionProps) {
       : `${day.dayChange > 0 ? '+' : day.dayChange < 0 ? '-' : ''}${formatPortfolioMoney(Math.abs(day.dayChange), day.currency, locale)}`;
 
   return (
-    <Section title={t('menubar.portfolio.title')} aside={count > 0 ? eye : undefined}>
+    <Section title={t('settings:menubar.portfolio.title')} aside={count > 0 ? eye : undefined}>
       {day == null ? (
         (!loaded && !isError) || quotesPending ? (
           <div className="mb-hero-row" aria-busy="true">
@@ -87,7 +87,7 @@ export function PortfolioSection({ active }: SectionProps) {
               <QuoteRowButton
                 key={h.symbol}
                 symbol={h.symbol}
-                aside={<span className="mb-weight mb-num">{t('menubar.portfolio.weight', { pct: integer(h.weight, locale) })}</span>}
+                aside={<span className="mb-weight mb-num">{t('settings:menubar.portfolio.weight', { pct: integer(h.weight, locale) })}</span>}
                 price={formatMoney(h.price, h.currency, locale)}
                 pct={h.changePercent}
                 ext={h.ext}
@@ -99,9 +99,9 @@ export function PortfolioSection({ active }: SectionProps) {
         </>
       )}
       <p className="mb-note">
-        {t('menubar.portfolio.manualNote')}
+        {t('settings:menubar.portfolio.manualNote')}
         {day && day.otherCurrencies.length > 0 && (
-          <> · {t('menubar.portfolio.otherCurrencies', { list: day.otherCurrencies.join(', ') })}</>
+          <> · {t('settings:menubar.portfolio.otherCurrencies', { list: day.otherCurrencies.join(', ') })}</>
         )}
       </p>
     </Section>

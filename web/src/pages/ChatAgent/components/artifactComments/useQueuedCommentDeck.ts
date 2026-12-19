@@ -68,8 +68,8 @@ export function useQueuedCommentDeck({ threadId, running, sends }: {
   let placeholder: string | null = null;
   if (ready.length > 0) {
     placeholder = running
-      ? t('chat.artifactComments.deck.placeholderRunning')
-      : t('chat.artifactComments.deck.placeholder', { count: ready.length });
+      ? t('chatView:chat.artifactComments.deck.placeholderRunning')
+      : t('chatView:chat.artifactComments.deck.placeholder', { count: ready.length });
   }
 
   // The send that carries them marks them on their way as the chat takes or
@@ -93,7 +93,7 @@ export function useQueuedCommentDeck({ threadId, running, sends }: {
     ).then((results) => {
       // 409 is a comment a send took first: nothing is left to hold back.
       const failed = results.some((r) => r.status === 'rejected' && apiErrorStatus(r.reason) !== 409);
-      if (failed) setKeepError({ threadId, message: t('chat.artifactComments.deck.keepFailed') });
+      if (failed) setKeepError({ threadId, message: t('chatView:chat.artifactComments.deck.keepFailed') });
       const files = new Map(targets.map((c) => [c.artifact_id, { artifactId: c.artifact_id, workspaceId: c.workspace_id, kind: c.kind }]));
       refreshArtifactComments(queryClient, [...files.values()], threadId);
     });

@@ -24,7 +24,7 @@ function DownloadItem({ file, onDownloadFile }: {
   return (
     <DropdownMenuItem onSelect={() => onDownloadFile(file.path, file.workspaceId)} disabled={state !== 'idle'}>
       <Download className="h-3.5 w-3.5" />
-      {downloadLabel(state, t('chat.turnFiles.download'), t)}
+      {downloadLabel(state, t('chatView:chat.turnFiles.download'), t)}
     </DropdownMenuItem>
   );
 }
@@ -46,7 +46,7 @@ export function TurnFileMenuItems({ file, onOpenFile, onDownloadFile, onPublishi
     <>
       <DropdownMenuItem onSelect={() => onOpenFile(file.path, file.workspaceId, file.location)}>
         <PanelRight className="h-3.5 w-3.5" />
-        {t('chat.turnFiles.open')}
+        {t('chatView:chat.turnFiles.open')}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => onOpenFile(file.path, file.workspaceId, file.location, { pin: true })}>
         <PanelRight className="h-3.5 w-3.5" />
@@ -61,7 +61,7 @@ export function TurnFileMenuItems({ file, onOpenFile, onDownloadFile, onPublishi
           }}
         >
           <Link2 className="h-3.5 w-3.5" />
-          {t('artifact.publishEllipsis')}
+          {t('filePanel:artifact.publishEllipsis')}
         </DropdownMenuItem>
       )}
     </>

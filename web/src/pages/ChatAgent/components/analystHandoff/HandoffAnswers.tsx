@@ -60,7 +60,7 @@ export function HandoffBrief({ question, className }: { question: string; classN
           onClick={() => setExpanded((open) => !open)}
           className="mt-1.5 inline-flex cursor-pointer items-center gap-[3px] rounded-sm text-xs font-medium text-(--color-text-primary) underline-offset-2 hover:underline"
         >
-          {expanded ? t('chat.analystCard.briefLess') : t('chat.analystCard.briefMore')}
+          {expanded ? t('chatView:chat.analystCard.briefLess') : t('chatView:chat.analystCard.briefMore')}
           <ChevronDown aria-hidden className={cn('h-3 w-3 transition-transform motion-reduce:transition-none', expanded && 'rotate-180')} />
         </button>
       )}
@@ -112,7 +112,7 @@ export function HandoffAnswers({ proposal, always, onApprove, onReject, classNam
         >
           {reportBack && <Check className="h-[11px] w-[11px] stroke-[2.5]" />}
         </span>
-        {t('chat.analystCard.reportBack')}
+        {t('chatView:chat.analystCard.reportBack')}
       </label>
       <span className="ml-auto flex items-center gap-1.5">
         <Button
@@ -122,7 +122,7 @@ export function HandoffAnswers({ proposal, always, onApprove, onReject, classNam
           onClick={() => onReject?.()}
           className={cn(ANSWER, 'px-2.5 text-(--color-text-secondary) hover:bg-transparent hover:text-(--color-text-primary)')}
         >
-          {t('chat.analystCard.decline')}
+          {t('chatView:chat.analystCard.decline')}
         </Button>
         {children({ approve, approveAlways: () => approveAlways(approve), saving })}
       </span>

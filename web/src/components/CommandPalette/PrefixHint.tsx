@@ -12,7 +12,7 @@ export function PrefixHint() {
   const offered = useServerPacks();
   return (
     <p className="command-palette-prefixes">
-      <span className="sr-only">{t('palette.prefixes.label')}</span>
+      <span className="sr-only">{t('commandPalette:palette.prefixes.label')}</span>
       {KINDS.filter((kind) => kindOffered(kind, offered)).map((kind) => (
         <span key={kind}>
           <kbd>{PREFIXES.get(kind)}</kbd>

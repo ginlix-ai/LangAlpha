@@ -1,0 +1,167 @@
+{
+  "workspace": {
+    "sortBy": "Sort by",
+    "filterByComputer": "Filter by computer",
+    "manageComputerMenu": "Manage computer…",
+    "customSortHint": "Drag cards to arrange",
+    "dragInstructions": "To pick up a workspace, press Space. Use the arrow keys to move it, Space again to drop it, or Escape to cancel.",
+    "dragPickedUp": "Picked up {{name}}.",
+    "dragOver": "{{name}} is over {{over}}.",
+    "dragInPlace": "{{name}} is back in its place.",
+    "dragDropped": "{{name}} was dropped over {{over}}.",
+    "dragNotMoved": "{{name}} was dropped in its place.",
+    "dragCancelled": "Moving {{name}} was cancelled.",
+    "dragStillSaving": "{{name}} was not moved: the last move is still being saved.",
+    "reorderFailed": "Couldn't save the new order",
+    "renameDescription": "Give this workspace a new name.",
+    "restoreOffer": {
+      "missing": "This workspace's folder is missing on {{computer}}.",
+      "missingUnnamed": "This workspace's folder is missing.",
+      "prompt": "Restore it from the backup taken {{time}}?",
+      "promptUndated": "Restore it from its backup?",
+      "restore": "Restore files",
+      "keepEmpty": "Keep it empty",
+      "restoring": "Restoring files…",
+      "keeping": "Keeping the folder empty…",
+      "keepEmptyTitle": "Keep the folder empty?",
+      "keepEmptyBody": "The backup then follows the folder as it is now, so the files in it can't be restored afterwards.",
+      "keepEmptyConfirm": "Keep it empty",
+      "failed": "Couldn't restore the files"
+    },
+    "noWorkspacesFound": "No workspaces found",
+    "noWorkspacesMatch": "No workspaces match “{{query}}”.",
+    "clearSearch": "Clear search",
+    "emptyTitle": "No workspaces yet",
+    "emptyDesc": "A workspace keeps a project's threads, files and computer together, with an Analyst of its own. Your Chief of Staff can set one up for you, or start one here.",
+    "cosRecent": "Recent",
+    "cosAllThreads": "All threads",
+    "createWorkspace": "Create Workspace",
+    "failedLoadWorkspaces": "Failed to load workspaces. Please refresh the page.",
+    "loadingWorkspaces": "Loading workspaces...",
+    "backToThreads": "Back to threads",
+    "createAndSelect": "Create and select",
+    "enterWorkspaceName": "Enter workspace name",
+    "workspaceNameRequired": "Workspace name is required",
+    "enterWorkspaceDesc": "Enter workspace description",
+    "workspaceReady": "Workspace Ready",
+    "creating": "Creating...",
+    "uploadingFiles": "Uploading files",
+    "ready": "Ready",
+    "openWorkspace": "Open Workspace",
+    "fileTooLarge": "{{name}} is too large to upload ({{size}} MB).",
+    "cosComputerHint": "{{name}} works on your primary computer, in a Home folder beside your workspaces. Make another computer primary and it moves there."
+  },
+  "sharedWorkspace": {
+    "reviewOthersTurn": "Only the member who sent this turn can ask for a human review. Send your report without it.",
+    "new": "New shared workspace",
+    "personal": "Personal",
+    "createPersonal": "Create personal workspace",
+    "createShared": "Create shared workspace",
+    "newPersonal": "New personal workspace",
+    "personalTitle": "Personal workspace",
+    "personalBody": "Keep your project’s files and conversations in one place with your own Analyst.",
+    "sharedTitle": "Shared workspace",
+    "empty": "Invite people and teams at {{organization}} to work on the same files and share conversations.",
+    "peopleCount_one": "{{count}} person",
+    "peopleCount_other": "{{count}} people",
+    "badge": "Shared",
+    "create": {
+      "title": "New shared workspace",
+      "discardBody": "Your workspace hasn’t been created. Discard this draft?",
+      "unavailable": "You no longer have permission to create a shared workspace. Your draft will stay here while this panel is open.",
+      "description": "A workspace on its own cloud computer for people in {{organization}}. Each person's turns use their own seat and rules.",
+      "everyoneBody": "Anyone in the organization can open it and work in it.",
+      "alsoManagers": "People to list by name",
+      "submit": "Create",
+      "creating": "Creating…",
+      "teamHint": "Everyone on the selected teams can open this workspace."
+    },
+    "members": {
+      "openLabel": "People in this workspace"
+    },
+    "threads": {
+      "startedBy": "Started by {{name}}",
+      "startedByMe": "Started by you",
+      "lastBy": "Last message from {{name}}",
+      "lastByMe": "Last message from you"
+    },
+    "otherWorkspace": "This conversation belongs to another workspace. Open it from that workspace to send.",
+    "rewrite": {
+      "edit": "Another member sent a message after this one, so it can't be edited. Your text is in the message box to send as a new message.",
+      "redo": "Another member sent a message after this reply, so it can't be redone. Send a new message instead.",
+      "answer": "Only the person whose turn this is can answer it."
+    },
+    "othersTurn": {
+      "running": "{{name}}'s turn is running here. You can send when it finishes.",
+      "waiting": "Waiting for {{name}} to answer. You can send when their turn finishes."
+    },
+    "gone": {
+      "title": "You're no longer in this workspace",
+      "body": "A manager removed you, you're no longer in its team, or your access through the organization ended.",
+      "back": "Back to workspaces"
+    },
+    "deleted": {
+      "title": "This shared workspace was deleted",
+      "body": "Its threads and files went with it."
+    },
+    "unavailable": "Not available in a shared workspace",
+    "share": {
+      "membersOnly": "Links from a shared workspace open only to members of your organization."
+    },
+    "threadDeleted": {
+      "title": "This thread was deleted",
+      "body": "It was deleted while you had it open."
+    },
+    "threadPrivate": {
+      "title": "This conversation is now private",
+      "body": "The person who started it made it private while you had it open."
+    },
+    "anotherMembersTask": "This task is part of another member's turn. Only they can instruct it.",
+    "privacy": {
+      "onlyYou": "Only you",
+      "sharedWith": "Shared with {{workspace}}",
+      "share": "Share with the workspace",
+      "makePrivate": "Make private",
+      "note": "The conversation is yours alone. Files it saves are in {{workspace}}, where everyone in the workspace can open them.",
+      "linkTurnedOff": "Its link was turned off.",
+      "confirmTitle": "Share this conversation with {{workspace}}?",
+      "confirmBody": "Everyone in the workspace will see it from the first message, and can send their own turns in it. You can make it private again until someone else writes in it.",
+      "confirmShare": "Share",
+      "chipPrivate": "Private",
+      "chipPrivateTitle": "Only you see this conversation",
+      "chipSharedTitle": "Everyone in {{workspace}} sees this conversation",
+      "shareFailed": "Couldn't share this conversation. Try again.",
+      "privateFailed": "Couldn't make this conversation private. Try again.",
+      "othersSent": "Someone else has written in this conversation, so it can't be made private."
+    },
+    "teamAndPeople_one": "{{team}} and {{count}} person",
+    "teamAndPeople_other": "{{team}} and {{count}} people",
+    "bots": {
+      "button": "Bots {{count}}",
+      "buttonNone": "Bots",
+      "chatTitle": "Bots in this group chat",
+      "workspaceTitle": "Your bots in this workspace",
+      "addLabel": "Add a bot",
+      "addPlaceholder": "Add one of your bots",
+      "add": "Add",
+      "noMatch": "No other bot of yours by that name.",
+      "allHere": "All your bots are here.",
+      "placeLabel": "Where {{name}} is",
+      "thisChat": "This group chat",
+      "onlyThisChat": "Only this group chat",
+      "everyChat": "Every group chat",
+      "addedHere": "Added to this group chat",
+      "everyChatHeading": "In every group chat in this workspace",
+      "inChats_one": "In {{count}} group chat",
+      "inChats_other": "In {{count}} group chats",
+      "takeOut": "Take out",
+      "takeOutEverywhere": "Take out of every chat",
+      "ownersBot": "{{owner}}'s bot",
+      "emptyChat": "None added yet.",
+      "emptyWorkspace": "None of your bots are in this workspace yet.",
+      "addFailed": "Couldn't add {{name}}. Try again.",
+      "moveFailed": "Couldn't move {{name}}. Try again.",
+      "loadFailed": "Couldn't load the bots here."
+    }
+  }
+}

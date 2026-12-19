@@ -34,20 +34,20 @@ function CreateWorkspaceCard({ proposalData, onApprove, onReject }: CreateWorksp
   return (
     <ProposalCard
       icon={FolderPlus}
-      title={t('chat.createWorkspaceCard.title')}
+      title={t('chatView:chat.createWorkspaceCard.title')}
       status={status}
       settledLabel={
         status === 'approved'
-          ? t('chat.createWorkspaceCard.created', { name: workspace_name })
-          : t('chat.createWorkspaceCard.declined')
+          ? t('chatView:chat.createWorkspaceCard.created', { name: workspace_name })
+          : t('chatView:chat.createWorkspaceCard.declined')
       }
-      approveLabel={t('chat.createWorkspaceCard.create')}
-      rejectLabel={t('chat.createWorkspaceCard.decline')}
+      approveLabel={t('chatView:chat.createWorkspaceCard.create')}
+      rejectLabel={t('chatView:chat.createWorkspaceCard.decline')}
       onApprove={onApprove}
       onReject={onReject}
       approveAlways={{
-        label: t('chat.createWorkspaceCard.alwaysApprove'),
-        hint: t('chat.createWorkspaceCard.alwaysApproveHint'),
+        label: t('chatView:chat.createWorkspaceCard.alwaysApprove'),
+        hint: t('chatView:chat.createWorkspaceCard.alwaysApproveHint'),
         onClick: () => approveAlways(() => onApprove?.()),
       }}
       busy={saving}

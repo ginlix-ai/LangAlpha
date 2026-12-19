@@ -49,14 +49,14 @@ export function ComputerRefusal({ refusal, message, onOpen, alert = false, disab
   const ways: { label: string; panel: ComputersPanelView }[] = [];
   if (refusal.kind === 'needsBackup') {
     ways.push({
-      label: t('homePlacement.openComputer', { name: refusal.name }),
+      label: t('computers:homePlacement.openComputer', { name: refusal.name }),
       panel: { view: 'details', computerId: refusal.computerId },
     });
   } else {
     if (refusal.kind === 'needsComputer' && canAddThisMac()) {
-      ways.push({ label: t('homePlacement.setUpThisMac'), panel: { view: 'create', pick: 'thisMac' } });
+      ways.push({ label: t('computers:homePlacement.setUpThisMac'), panel: { view: 'create', pick: 'thisMac' } });
     }
-    ways.push({ label: t('homePlacement.addComputer'), panel: { view: 'create' } });
+    ways.push({ label: t('computers:homePlacement.addComputer'), panel: { view: 'create' } });
   }
 
   if (message === undefined) {

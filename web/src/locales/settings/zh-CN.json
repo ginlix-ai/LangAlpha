@@ -554,5 +554,29 @@
   "portal": {
     "unavailable": "账户页面无法在此处打开。",
     "openInNewTab": "在新标签页中打开"
+  },
+  "menubar": {
+    "open": "打开 {{brand}}",
+    "settings": "桌面应用设置",
+    "agent": {
+      "title": "Agent",
+      "running": "运行中",
+      "needsInput": "等待输入",
+      "finished": "已完成，未查看",
+      "untitled": "未命名对话",
+      "empty": "没有正在运行或等待您处理的任务。",
+      "more": "还有 {{count}} 个"
+    },
+    "signedOut": {
+      "title": "登录 {{brand}}",
+      "body": "登录后，这里会显示 Agent 的工作进度。",
+      "action": "登录"
+    }
+  },
+  "desktopApp": {
+    "untitledThread": "未命名对话"
+  },
+  "vendorTerms": {
+    "notification": "你的 Agent 需要你接受 {{name}} 的服务条款"
   }
 }

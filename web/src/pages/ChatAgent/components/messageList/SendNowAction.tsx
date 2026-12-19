@@ -39,10 +39,10 @@ export function SendNowAction({ id, onSendNow }: {
   };
 
   const label = state === 'sending'
-    ? t('chat.actions.sendingNow')
+    ? t('chatView:chat.actions.sendingNow')
     : state === 'sent'
-      ? t('chat.actions.sentNow')
-      : t('chat.actions.sendNow');
+      ? t('chatView:chat.actions.sentNow')
+      : t('chatView:chat.actions.sendNow');
   return (
     <button
       type="button"
@@ -50,7 +50,7 @@ export function SendNowAction({ id, onSendNow }: {
       // Kept focusable once pressed, so the focus stays where the reader left
       // it while the label says what happened.
       aria-disabled={busy || undefined}
-      title={t('chat.actions.sendNowHint')}
+      title={t('chatView:chat.actions.sendNowHint')}
       data-testid="send-now"
       className={cn(
         'press tap-target inline-flex items-center gap-1.5 min-h-8 -mt-1 px-2 rounded-md text-xs transition-colors text-(--color-text-tertiary)',

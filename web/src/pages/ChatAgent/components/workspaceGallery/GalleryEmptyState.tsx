@@ -34,7 +34,7 @@ export function GalleryEmptyState({
     return (
       <div className="flex flex-col items-center gap-2.5 text-center">
         <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-          {query ? t('workspace.noWorkspacesMatch', { query }) : t('workspace.noWorkspacesFound')}
+          {query ? t('workspaces:workspace.noWorkspacesMatch', { query }) : t('workspaces:workspace.noWorkspacesFound')}
         </p>
         {query && onClearSearch && (
           <button
@@ -43,7 +43,7 @@ export function GalleryEmptyState({
             className="text-sm underline underline-offset-[3px] transition-opacity hover:opacity-80"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            {t('workspace.clearSearch')}
+            {t('workspaces:workspace.clearSearch')}
           </button>
         )}
       </div>
@@ -53,7 +53,7 @@ export function GalleryEmptyState({
   const welcome = welcomeOffer && (
     <Button variant="outline" size="sm" onClick={() => welcomeOffer.open()} className="gap-2 rounded-lg bg-background px-4">
       <SlidersHorizontal aria-hidden size={16} />
-      {t('onboarding.welcome.entry')}
+      {t('welcome:onboarding.welcome.entry')}
     </Button>
   );
   if (personal) {
@@ -62,9 +62,9 @@ export function GalleryEmptyState({
         <div className={onNewSharedWorkspace ? 'grid gap-4 @min-[40rem]:grid-cols-2' : undefined}>
           <WorkspaceStart
             icon={<UserRound aria-hidden size={22} />}
-            title={t('sharedWorkspace.personalTitle')}
-            description={t('sharedWorkspace.personalBody')}
-            action={t('sharedWorkspace.createPersonal')}
+            title={t('workspaces:sharedWorkspace.personalTitle')}
+            description={t('workspaces:sharedWorkspace.personalBody')}
+            action={t('workspaces:sharedWorkspace.createPersonal')}
             onCreate={onNewWorkspace}
           >
             {welcome}
@@ -76,9 +76,9 @@ export function GalleryEmptyState({
   }
   return (
     <WorkspaceStart
-      title={t('workspace.emptyTitle')}
-      description={t('workspace.emptyDesc')}
-      action={t('workspace.createWorkspace')}
+      title={t('workspaces:workspace.emptyTitle')}
+      description={t('workspaces:workspace.emptyDesc')}
+      action={t('workspaces:workspace.createWorkspace')}
       onCreate={onNewWorkspace}
     >
       {welcome}
@@ -92,9 +92,9 @@ export function SharedStart({ onCreate }: { onCreate: () => void }) {
   return (
     <WorkspaceStart
       icon={<Users aria-hidden size={22} />}
-      title={t('sharedWorkspace.sharedTitle')}
-      description={t('sharedWorkspace.empty', { organization: organizationLabel })}
-      action={t('sharedWorkspace.createShared')}
+      title={t('workspaces:sharedWorkspace.sharedTitle')}
+      description={t('workspaces:sharedWorkspace.empty', { organization: organizationLabel })}
+      action={t('workspaces:sharedWorkspace.createShared')}
       onCreate={onCreate}
     />
   );

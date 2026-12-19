@@ -56,8 +56,8 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
   // What the turn is asked to run on, so a costly level is seen before it is approved.
   const effortLabel = effortLabelFor(t, effort);
   const runsOn = [
-    model ? t('chat.analystCard.onModel', { model: modelName(model) }) : null,
-    effortLabel ? t('chat.analystCard.atEffort', { effort: effortLabel }) : null,
+    model ? t('chatView:chat.analystCard.onModel', { model: modelName(model) }) : null,
+    effortLabel ? t('chatView:chat.analystCard.atEffort', { effort: effortLabel }) : null,
   ].filter(Boolean);
   const summary = runsOn.length > 0 && (
     <p className="text-xs text-(--color-text-secondary)">{runsOn.join(' · ')}</p>
@@ -74,12 +74,12 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
             <span className="min-w-0">
               {name ? (
                 <Trans
-                  i18nKey="chat.analystCard.handOffTo"
+                  i18nKey="chatView:chat.analystCard.handOffTo"
                   values={{ name }}
                   components={{ ws: <span className="font-normal text-(--color-text-secondary)" /> }}
                 />
               ) : (
-                t('chat.analystCard.handOffToAnalyst')
+                t('chatView:chat.analystCard.handOffToAnalyst')
               )}
             </span>
           </p>
@@ -98,7 +98,7 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
         </div>
         <span className="flex h-7 items-center gap-1.5 text-xs text-(--color-text-secondary)">
           <RunGlyph kind="pending" />
-          <span className="@max-md:sr-only">{t('chat.analystCard.waitingForYou')}</span>
+          <span className="@max-md:sr-only">{t('chatView:chat.analystCard.waitingForYou')}</span>
         </span>
       </div>
 
@@ -116,14 +116,14 @@ function HandoffApprovalCard({ proposal, onApprove, onReject }: HandoffApprovalP
               type="button"
               variant="outline"
               disabled={saving}
-              title={t('chat.analystCard.alwaysApproveHint')}
+              title={t('chatView:chat.analystCard.alwaysApproveHint')}
               onClick={approveAlways}
               className={cn(ANSWER, 'border-(--color-border-default) bg-(--color-bg-card) text-(--color-text-primary)')}
             >
-              {t('chat.analystCard.alwaysApprove')}
+              {t('chatView:chat.analystCard.alwaysApprove')}
             </Button>
             <Button type="button" disabled={saving} onClick={approve} className={ANSWER}>
-              {t('chat.analystCard.handOff')}
+              {t('chatView:chat.analystCard.handOff')}
             </Button>
           </>
         )}

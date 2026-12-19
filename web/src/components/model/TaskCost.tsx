@@ -22,14 +22,14 @@ export function TaskCostFigure({ cost, className }: { cost: TaskCost | null; cla
   const value = formatCostMultiple(cost.value, locale);
   return (
     <span
-      title={cost.measured ? undefined : t('chat.modelSelector.taskCostUnmeasured')}
+      title={cost.measured ? undefined : t('chatView:chat.modelSelector.taskCostUnmeasured')}
       className={cn(
         'flex-none text-xs tabular-nums',
         cost.measured ? 'text-(--color-text-tertiary)' : 'text-(--color-text-quaternary)',
         className,
       )}
     >
-      {t(cost.measured ? 'chat.modelSelector.taskCost' : 'chat.modelSelector.taskCostAtMost', { value })}
+      {t(cost.measured ? 'chatView:chat.modelSelector.taskCost' : 'chatView:chat.modelSelector.taskCostAtMost', { value })}
     </span>
   );
 }
@@ -72,7 +72,7 @@ export function TaskCostHeading({ note, className }: { note: string; className?:
             tabIndex={0}
             className={cn('inline-flex flex-none cursor-help items-center gap-1 rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-ring', className)}
           >
-            {t('chat.modelSelector.taskCostHeader')}
+            {t('chatView:chat.modelSelector.taskCostHeader')}
             <Info aria-hidden className="h-3 w-3" />
           </span>
         </TooltipTrigger>

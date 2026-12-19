@@ -133,7 +133,7 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
       </div>
       {calledBot?.joins && (
         <p className="text-xs text-(--color-text-tertiary)" data-testid="spot-joins-note">
-          {t('chat.mention.joinsNote', { name: calledBot.name })}
+          {t('chatView:chat.mention.joinsNote', { name: calledBot.name })}
         </p>
       )}
       <div className="flex min-h-7 flex-wrap items-center gap-1">

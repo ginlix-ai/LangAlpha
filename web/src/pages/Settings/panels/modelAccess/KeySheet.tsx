@@ -44,7 +44,7 @@ export function KeySheet({ option, group, configured, onSaved, onCancel, onBack 
                 if (saved) onSaved(saved, fresh);
               }}
             >
-              {form.saving ? t('modelAccess.apiKey.saving') : form.saved ? t('modelAccess.apiKey.update') : t('modelAccess.apiKey.save')}
+              {form.saving ? t('models:modelAccess.apiKey.saving') : form.saved ? t('models:modelAccess.apiKey.update') : t('models:modelAccess.apiKey.save')}
             </Button>
           </>
         );

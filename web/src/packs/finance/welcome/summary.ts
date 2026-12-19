@@ -49,9 +49,9 @@ export function brokerageSummary(
   { connected, elsewhere }: { connected: string[]; elsewhere: boolean },
 ): string {
   if (connected.length > 0) {
-    return t('onboarding.welcome.chat.summary.connected', { brokerage: formatList(connected, locale) });
+    return t('welcome:onboarding.welcome.chat.summary.connected', { brokerage: formatList(connected, locale) });
   }
-  return elsewhere ? t('onboarding.welcome.brokerage.elsewhereAction') : t('onboarding.welcome.chat.summary.skipped');
+  return elsewhere ? t('welcome:onboarding.welcome.brokerage.elsewhereAction') : t('welcome:onboarding.welcome.chat.summary.skipped');
 }
 
 /** The turn for a user who connected none: where they invest, and how their
@@ -65,13 +65,13 @@ export function elsewhereSummary(
   const how =
     method === 'screenshot'
       ? shots.length > 0
-        ? t('onboarding.welcome.chat.summary.screenshots', { count: shots.length })
+        ? t('welcome:onboarding.welcome.chat.summary.screenshots', { count: shots.length })
         : null
       : method === 'search'
-        ? t('onboarding.welcome.chat.summary.search')
+        ? t('welcome:onboarding.welcome.chat.summary.search')
         : null;
   return (
     join([list(brokerageNames(t, profile.brokerages, otherName), locale), how]) ||
-    t('onboarding.welcome.chat.summary.skipped')
+    t('welcome:onboarding.welcome.chat.summary.skipped')
   );
 }

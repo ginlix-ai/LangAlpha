@@ -455,5 +455,29 @@
   "portal": {
     "unavailable": "Your account pages could not open here.",
     "openInNewTab": "Open in a new tab"
+  },
+  "menubar": {
+    "open": "Open {{brand}}",
+    "settings": "Desktop app settings",
+    "agent": {
+      "title": "Agent",
+      "running": "Running",
+      "needsInput": "Needs input",
+      "finished": "Finished",
+      "untitled": "Untitled thread",
+      "empty": "Nothing running or waiting for you.",
+      "more": "{{count}} more"
+    },
+    "signedOut": {
+      "title": "Sign in to {{brand}}",
+      "body": "Your agent's work shows here once you're signed in.",
+      "action": "Sign in"
+    }
+  },
+  "desktopApp": {
+    "untitledThread": "Untitled thread"
+  },
+  "vendorTerms": {
+    "notification": "Your agent needs you to accept {{name}}'s terms"
   }
 }

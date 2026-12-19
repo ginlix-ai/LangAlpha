@@ -30,7 +30,7 @@ function noticeTrigger(notice: WakeNotice, t: TFunction, locale: string, now: nu
 export function noticeName(notice: WakeNotice, t: TFunction, locale: string, now: number, zone: string): string {
   const name = notice.label?.trim() || noticeTrigger(notice, t, locale, now, zone) || notice.short_id;
   if (notice.total <= 1) return name;
-  const check = t('chat.wakeups.check', { n: notice.seq, total: notice.total });
+  const check = t('chatView:chat.wakeups.check', { n: notice.seq, total: notice.total });
   return name ? `${name} · ${check}` : check;
 }
 
@@ -44,11 +44,11 @@ export function wakeupRowText(arrival: WakeupArrival, t: TFunction, locale: stri
   if (notices.length === 0) return t('toolArtifact:tool.scheduleWakeup');
   const names = notices.map((n) => packWakeupKind(n.kind)?.clause?.(n, t, locale) ?? noticeName(n, t, locale, now, zone));
   const label = formatList(names, locale);
-  if (arrival.source === 'delivered') return t('chat.wakeups.arrived', { label });
+  if (arrival.source === 'delivered') return t('chatView:chat.wakeups.arrived', { label });
   // A wake of one kind's notices alone reads in that kind's words, if it has its own.
   const [first] = notices;
   const woke = notices.every((n) => n.kind === first.kind) ? packWakeupKind(first.kind)?.woke : undefined;
-  return woke ? woke(label, t) : t('chat.wakeups.woke', { labels: label });
+  return woke ? woke(label, t) : t('chatView:chat.wakeups.woke', { labels: label });
 }
 
 /** A check's time, on this device's clock as the rest of the transcript's
@@ -68,7 +68,7 @@ export function checkAt(check: QuietCheck): number | undefined {
  *  checked when it ended quietly. */
 export function quietEntryText(check: QuietCheck, t: TFunction, locale: string, now: number, zone: string): string {
   const { end } = check;
-  return t(`chat.wakeups.${end.kind}Entry`, {
+  return t(`chatView:chat.wakeups.${end.kind}Entry`, {
     time: checkTime(checkAt(check), locale, now),
     labels: formatList(check.notices.map((n) => noticeName(n, t, locale, now, zone)), locale),
     ...(end.kind === 'quiet' && { status: end.status }),
@@ -83,6 +83,6 @@ export function quietHeaderText(checks: readonly QuietCheck[], t: TFunction, loc
   const { kind } = last.end;
   const time = checkTime(checkAt(last), locale, now);
   return checks.length === 1
-    ? t(`chat.wakeups.${kind}_one`, { time })
-    : t(`chat.wakeups.${kind}_other`, { count: checks.length, time });
+    ? t(`chatView:chat.wakeups.${kind}_one`, { time })
+    : t(`chatView:chat.wakeups.${kind}_other`, { count: checks.length, time });
 }

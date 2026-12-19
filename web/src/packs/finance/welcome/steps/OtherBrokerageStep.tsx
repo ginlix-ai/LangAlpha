@@ -95,13 +95,13 @@ export function OtherBrokerageStep({
       {picked.includes('other') && (
         <div className="wizard-fade-in mt-3 sm:max-w-[320px]">
           <label htmlFor={otherId} className="sr-only">
-            {t('onboarding.welcome.elsewhere.otherLabel')}
+            {t('welcome:onboarding.welcome.elsewhere.otherLabel')}
           </label>
           <Input
             id={otherId}
             value={otherName}
             onChange={(e) => onAnswers((a) => ({ ...a, otherName: e.target.value }))}
-            placeholder={t('onboarding.welcome.elsewhere.otherPlaceholder')}
+            placeholder={t('welcome:onboarding.welcome.elsewhere.otherPlaceholder')}
             autoComplete="off"
             maxLength={80}
             data-testid="welcome-elsewhere-other"
@@ -114,7 +114,7 @@ export function OtherBrokerageStep({
           className="wizard-fade-in mt-3 text-[0.8125rem] text-(--color-text-secondary)"
         >
           <Trans
-            i18nKey="onboarding.welcome.elsewhere.connectable"
+            i18nKey="welcome:onboarding.welcome.elsewhere.connectable"
             values={{ brokerages: formatList(connectable.map((b) => b.label), locale) }}
             components={{
               connect: (
@@ -130,9 +130,9 @@ export function OtherBrokerageStep({
       )}
 
       <WizardSection
-        title={t('onboarding.welcome.elsewhere.holdingsTitle')}
+        title={t('welcome:onboarding.welcome.elsewhere.holdingsTitle')}
         titleId={methodsId}
-        hint={t('onboarding.welcome.optional')}
+        hint={t('welcome:onboarding.welcome.optional')}
         className="mt-10"
       >
         <OptionGroup<HoldingsMethod>
@@ -146,8 +146,8 @@ export function OtherBrokerageStep({
               key={value}
               value={value}
               icon={METHOD_ICONS[value]}
-              title={t(`onboarding.welcome.elsewhere.methods.${value}.title`)}
-              description={t(`onboarding.welcome.elsewhere.methods.${value}.desc`)}
+              title={t(`welcome:onboarding.welcome.elsewhere.methods.${value}.title`)}
+              description={t(`welcome:onboarding.welcome.elsewhere.methods.${value}.desc`)}
               testId={`welcome-method-${value}`}
             />
           ))}

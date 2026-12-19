@@ -1,0 +1,165 @@
+{
+  "workspace": {
+    "sortBy": "排序",
+    "filterByComputer": "按计算机筛选",
+    "manageComputerMenu": "管理计算机…",
+    "customSortHint": "拖动卡片来排列",
+    "dragInstructions": "按空格键拿起工作区，用方向键移动，再按空格键放下，按 Esc 取消。",
+    "dragPickedUp": "已拿起 {{name}}。",
+    "dragOver": "{{name}} 位于 {{over}} 上方。",
+    "dragInPlace": "{{name}} 回到了原位。",
+    "dragDropped": "{{name}} 已放到 {{over}} 的位置。",
+    "dragNotMoved": "{{name}} 已放回原位。",
+    "dragCancelled": "已取消移动 {{name}}。",
+    "dragStillSaving": "{{name}} 未移动：上一次移动仍在保存。",
+    "reorderFailed": "无法保存新的排列顺序",
+    "renameDescription": "为该工作区设置新名称。",
+    "restoreOffer": {
+      "missing": "{{computer}} 上找不到此工作区的文件夹。",
+      "missingUnnamed": "找不到此工作区的文件夹。",
+      "prompt": "要从{{time}}的备份恢复吗？",
+      "promptUndated": "要从备份恢复吗？",
+      "restore": "恢复文件",
+      "keepEmpty": "保持为空",
+      "restoring": "正在恢复文件…",
+      "keeping": "正在保留空文件夹…",
+      "keepEmptyTitle": "保持文件夹为空？",
+      "keepEmptyBody": "之后备份会以文件夹的当前状态为准，其中原有的文件将无法再恢复。",
+      "keepEmptyConfirm": "保持为空",
+      "failed": "无法恢复文件"
+    },
+    "noWorkspacesFound": "未找到工作区",
+    "noWorkspacesMatch": "没有与“{{query}}”匹配的工作区。",
+    "clearSearch": "清除搜索",
+    "emptyTitle": "还没有工作区",
+    "emptyDesc": "工作区把一个项目的对话、文件和计算机放在一起，并配有专属的分析师。CoS Agent 可以帮你创建，也可以在这里新建。",
+    "cosRecent": "最近",
+    "cosAllThreads": "全部对话",
+    "createWorkspace": "创建工作区",
+    "failedLoadWorkspaces": "加载工作区失败，请刷新页面。",
+    "loadingWorkspaces": "加载工作区中...",
+    "backToThreads": "返回对话列表",
+    "createAndSelect": "创建并选择",
+    "enterWorkspaceName": "输入工作区名称",
+    "workspaceNameRequired": "工作区名称为必填项",
+    "enterWorkspaceDesc": "输入工作区描述",
+    "workspaceReady": "工作区已就绪",
+    "creating": "正在创建...",
+    "uploadingFiles": "正在上传文件",
+    "ready": "就绪",
+    "openWorkspace": "打开工作区",
+    "fileTooLarge": "{{name}} 太大了（{{size}} MB），无法上传。",
+    "cosComputerHint": "{{name}}在你的默认计算机上工作，使用工作区旁的 Home 文件夹。将另一台计算机设为默认后，它会随之迁移。"
+  },
+  "sharedWorkspace": {
+    "reviewOthersTurn": "只有发送这一轮的成员可以申请人工复核。请去掉该选项后再提交反馈。",
+    "new": "新建共享工作区",
+    "personal": "个人",
+    "createPersonal": "创建个人工作区",
+    "createShared": "创建共享工作区",
+    "newPersonal": "新建个人工作区",
+    "personalTitle": "个人工作区",
+    "personalBody": "与自己的分析师一起工作，将项目文件和对话集中在一处。",
+    "sharedTitle": "共享工作区",
+    "empty": "邀请 {{organization}} 的同事和团队共同处理文件、分享对话。",
+    "peopleCount_other": "{{count}} 人",
+    "badge": "共享",
+    "create": {
+      "title": "新建共享工作区",
+      "discardBody": "工作区尚未创建。要放弃这份草稿吗？",
+      "unavailable": "你已没有创建共享工作区的权限。只要此面板保持打开，草稿就会保留。",
+      "description": "供 {{organization}} 成员使用的工作区，运行在它自己的云端电脑上。每个人的轮次都使用本人的席位和规则。",
+      "everyoneBody": "组织里的任何人都可以打开并在其中工作。",
+      "alsoManagers": "另外单独列出的成员",
+      "submit": "创建",
+      "creating": "正在创建…",
+      "teamHint": "所选团队的所有成员都能打开这个工作区。"
+    },
+    "members": {
+      "openLabel": "这个工作区的成员"
+    },
+    "threads": {
+      "startedBy": "由 {{name}} 发起",
+      "startedByMe": "由你发起",
+      "lastBy": "最新消息来自 {{name}}",
+      "lastByMe": "最新消息来自你"
+    },
+    "otherWorkspace": "此对话属于另一个工作区，请从那个工作区打开后再发送。",
+    "rewrite": {
+      "edit": "这条消息之后有其他成员发过消息，所以无法编辑。你的内容已放回输入框，可作为新消息发送。",
+      "redo": "这条回复之后有其他成员发过消息，所以无法重新生成。请发送一条新消息。",
+      "answer": "只有这一轮的发送者可以回答。"
+    },
+    "othersTurn": {
+      "running": "{{name}} 的轮次正在这里运行，结束后你就可以发送。",
+      "waiting": "正在等待 {{name}} 回答，对方的轮次结束后你即可发送。"
+    },
+    "gone": {
+      "title": "你已不在这个工作区中",
+      "body": "管理者移除了你、你已不在它的团队中，或者你在组织中的访问已经结束。",
+      "back": "返回工作区"
+    },
+    "deleted": {
+      "title": "这个共享工作区已被删除",
+      "body": "其中的对话和文件也一并删除了。"
+    },
+    "unavailable": "共享工作区中不可用",
+    "share": {
+      "membersOnly": "共享工作区的链接只对组织成员开放。"
+    },
+    "threadDeleted": {
+      "title": "这个对话已被删除",
+      "body": "你打开它期间，它被删除了。"
+    },
+    "threadPrivate": {
+      "title": "这段对话已设为私密",
+      "body": "发起人在你打开它时把它设为了私密。"
+    },
+    "anotherMembersTask": "这个任务属于其他成员的轮次，只有他们可以给它下指令。",
+    "privacy": {
+      "onlyYou": "仅自己可见",
+      "sharedWith": "已共享给 {{workspace}}",
+      "share": "共享给工作区",
+      "makePrivate": "设为私密",
+      "note": "这段对话只有你能看到。它保存的文件位于 {{workspace}}，工作区里的每个人都能打开。",
+      "linkTurnedOff": "它的分享链接已关闭。",
+      "confirmTitle": "要把这段对话共享给 {{workspace}} 吗？",
+      "confirmBody": "工作区里的每个人都能从第一条消息开始看到它，也能在其中发送自己的消息。在其他人写下内容之前，你都可以把它重新设为私密。",
+      "confirmShare": "共享",
+      "chipPrivate": "私密",
+      "chipPrivateTitle": "只有你能看到这段对话",
+      "chipSharedTitle": "{{workspace}} 里的每个人都能看到这段对话",
+      "shareFailed": "未能共享这段对话，请重试。",
+      "privateFailed": "未能把这段对话设为私密，请重试。",
+      "othersSent": "已有其他人在这段对话里写过内容，因此无法设为私密。"
+    },
+    "teamAndPeople_one": "{{team}} 和 {{count}} 人",
+    "teamAndPeople_other": "{{team}} 和 {{count}} 人",
+    "bots": {
+      "button": "Bot {{count}}",
+      "buttonNone": "Bot",
+      "chatTitle": "此群聊中的 Bot",
+      "workspaceTitle": "你在此工作区的 Bot",
+      "addLabel": "添加 Bot",
+      "addPlaceholder": "添加你的 Bot",
+      "add": "添加",
+      "noMatch": "你没有其他叫这个名字的 Bot。",
+      "allHere": "你的 Bot 都在这里了。",
+      "placeLabel": "{{name}} 所在位置",
+      "thisChat": "此群聊",
+      "onlyThisChat": "仅此群聊",
+      "everyChat": "所有群聊",
+      "addedHere": "已加入此群聊",
+      "everyChatHeading": "在此工作区的所有群聊中",
+      "inChats_other": "在 {{count}} 个群聊中",
+      "takeOut": "移出",
+      "takeOutEverywhere": "从所有群聊移出",
+      "ownersBot": "{{owner}} 的 Bot",
+      "emptyChat": "还没有加入 Bot。",
+      "emptyWorkspace": "你的 Bot 还没有加入此工作区。",
+      "addFailed": "没能添加 {{name}}，请重试。",
+      "moveFailed": "没能移动 {{name}}，请重试。",
+      "loadFailed": "没能加载这里的 Bot。"
+    }
+  }
+}

@@ -154,11 +154,11 @@ export function starterName(item: Extract<LinkedItem, { kind: 'startedBy' }>, t:
 
 /** The title a link goes by when no read named it: who sent from there, or "a conversation". */
 export function linkedThreadFallback(item: LinkedItem, t: TFn): string {
-  if (item.kind === 'startedBy') return starterName(item, t) ?? t('chat.status.aConversation');
-  if (item.kind !== 'messaged') return t('chat.status.aConversation');
+  if (item.kind === 'startedBy') return starterName(item, t) ?? t('chatView:chat.status.aConversation');
+  if (item.kind !== 'messaged') return t('chatView:chat.status.aConversation');
   const { row } = item;
   const sender = row.senderKind
     ? agentMessageSender({ senderKind: row.senderKind, senderName: row.senderName, workspaceName: row.workspaceName }, t)
     : null;
-  return sender ?? t('chat.status.aConversation');
+  return sender ?? t('chatView:chat.status.aConversation');
 }

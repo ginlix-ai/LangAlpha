@@ -179,7 +179,7 @@ export function PostsPane({
         >
           {place.isPending ? (
             <div className="flex flex-1 items-center justify-center">
-              <Loader size={20} label={t('chat.loadingHistory')} />
+              <Loader size={20} label={t('chatView:chat.loadingHistory')} />
             </div>
           ) : place.isError ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm" style={{ color: 'var(--color-text-secondary)' }}>

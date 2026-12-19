@@ -111,12 +111,12 @@ export function AgentStep({ labelledBy, profile, onChange }: AgentStepProps) {
             value={depth}
             media={<DepthPage depth={depth} />}
             title={PROFILE_FIELDS.depth.label(t, depth)}
-            description={t(`onboarding.welcome.agent.depth.${depth}.desc`)}
+            description={t(`welcome:onboarding.welcome.agent.depth.${depth}.desc`)}
             testId={`welcome-depth-${depth}`}
           />
         ))}
       </OptionGroup>
-      <WizardSection title={t('onboarding.welcome.agent.deliverableTitle')} titleId={deliverableId}>
+      <WizardSection title={t('welcome:onboarding.welcome.agent.deliverableTitle')} titleId={deliverableId}>
         <OptionGroup<Deliverable>
           value={profile.deliverable}
           onChange={(deliverable) => onChange({ deliverable })}
@@ -130,14 +130,14 @@ export function AgentStep({ labelledBy, profile, onChange }: AgentStepProps) {
                 value={deliverable}
                 icon={<Icon className="h-4 w-4" />}
                 title={PROFILE_FIELDS.deliverable.label(t, deliverable)}
-                description={t(`onboarding.welcome.agent.deliverable.${deliverable}.desc`)}
+                description={t(`welcome:onboarding.welcome.agent.deliverable.${deliverable}.desc`)}
                 testId={`welcome-deliverable-${deliverable}`}
               />
             );
           })}
         </OptionGroup>
       </WizardSection>
-      <WizardSection title={t('onboarding.welcome.agent.proactivityTitle')} titleId={proactivityId}>
+      <WizardSection title={t('welcome:onboarding.welcome.agent.proactivityTitle')} titleId={proactivityId}>
         <OptionGroup<Proactivity>
           value={profile.proactivity}
           onChange={(proactivity) => onChange({ proactivity })}
@@ -151,7 +151,7 @@ export function AgentStep({ labelledBy, profile, onChange }: AgentStepProps) {
                 value={level}
                 icon={<Icon className="h-4 w-4" />}
                 title={PROFILE_FIELDS.proactivity.label(t, level)}
-                description={t(`onboarding.welcome.agent.proactivity.${level}.desc`)}
+                description={t(`welcome:onboarding.welcome.agent.proactivity.${level}.desc`)}
                 testId={`welcome-proactivity-${level}`}
               />
             );

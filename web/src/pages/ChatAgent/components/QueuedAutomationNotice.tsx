@@ -18,7 +18,7 @@ export function QueuedAutomationNotice({ runs }: { runs: AutomationRun[] }) {
     <div role="status" aria-live="polite">
       {runs.map((run) => {
         // Truncated beside the Skip button, so the whole line is its title.
-        const line = t('chat.automationWaiting', { name: run.automation_name });
+        const line = t('chatView:chat.automationWaiting', { name: run.automation_name });
         return (
           <StatusLine
             key={run.automation_execution_id}
@@ -35,7 +35,7 @@ export function QueuedAutomationNotice({ runs }: { runs: AutomationRun[] }) {
               disabled={busy}
               onClick={() => skip.mutate({ automationId: run.automation_id, executionId: run.automation_execution_id })}
             >
-              {t('chat.automationWaitingSkip')}
+              {t('chatView:chat.automationWaitingSkip')}
             </button>
           </StatusLine>
         );

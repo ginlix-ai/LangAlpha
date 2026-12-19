@@ -13,9 +13,9 @@ export function SharedGoneNotice({ className }: { className?: string }) {
   const { t } = useTranslation();
   const location = useLocation();
   const reason = readSharedGone(location.state);
-  const copy = reason === 'deleted' ? 'sharedWorkspace.deleted'
-    : reason === 'thread' ? 'sharedWorkspace.threadDeleted'
-      : reason === 'private' ? 'sharedWorkspace.threadPrivate' : 'sharedWorkspace.gone';
+  const copy = reason === 'deleted' ? 'workspaces:sharedWorkspace.deleted'
+    : reason === 'thread' ? 'workspaces:sharedWorkspace.threadDeleted'
+      : reason === 'private' ? 'workspaces:sharedWorkspace.threadPrivate' : 'workspaces:sharedWorkspace.gone';
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   if (!reason || dismissedKey === location.key) return null;
   return (

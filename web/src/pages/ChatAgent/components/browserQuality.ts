@@ -53,11 +53,11 @@ export function useBrowserQuality(computer: Computer | null | undefined): Browse
         ?.tiers?.find((s) => s.tier === effectiveTier(computer))?.cpu;
   const label = (choice: QualityChoice) =>
     ({
-      auto: t('computer.browserQuality.auto', 'Auto'),
-      light: t('computer.browserQuality.light', 'Light'),
-      standard: t('computer.browserQuality.standard', 'Standard'),
-      sharp: t('computer.browserQuality.sharp', 'Sharp'),
-      retina: t('computer.browserQuality.retina', 'Retina'),
+      auto: t('computers:computer.browserQuality.auto', 'Auto'),
+      light: t('computers:computer.browserQuality.light', 'Light'),
+      standard: t('computers:computer.browserQuality.standard', 'Standard'),
+      sharp: t('computers:computer.browserQuality.sharp', 'Sharp'),
+      retina: t('computers:computer.browserQuality.retina', 'Retina'),
     })[choice];
   return {
     value: computer?.browser?.quality ?? 'auto',

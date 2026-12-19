@@ -58,7 +58,7 @@ function sshFacts(t: Translate, ssh: ComputerSsh): ComputerFact[] {
     { key: 'address', node: <span className="min-w-0 truncate font-mono" title={address}>{address}</span> },
   ];
   // Whether it is connected is its status, said beside the drawing.
-  if (ssh.tunnel) facts.push({ key: 'tunnel', node: <span>{t('computer.ssh.tunnelBadge', 'tunnel')}</span> });
+  if (ssh.tunnel) facts.push({ key: 'tunnel', node: <span>{t('computers:computer.ssh.tunnelBadge', 'tunnel')}</span> });
   return facts;
 }
 
@@ -78,7 +78,7 @@ function helperFacts(t: Translate, ssh: ComputerSsh): ComputerFact[] {
   // Whether it is connected is its status; why it is not, when the server
   // knows, is a fact of its own.
   if (ssh.paired_elsewhere) {
-    facts.push({ key: 'elsewhere', node: <span>{t('computer.remoteControl.pairedElsewhere', 'Connected to another account')}</span> });
+    facts.push({ key: 'elsewhere', node: <span>{t('computers:computer.remoteControl.pairedElsewhere', 'Connected to another account')}</span> });
   }
   return facts;
 }

@@ -97,7 +97,7 @@ function ComponentRow({
   // "Already had one" is the whole story; the server's sentence for it only
   // says the same thing longer.
   const reason = result.withheld
-    ? t('organization.connectors.heldBackReason', { who: ownConnectors.who.start })
+    ? t('org:organization.connectors.heldBackReason', { who: ownConnectors.who.start })
     : result.status === 'exists' ? '' : capitalizeFirst(result.reason);
   return (
     <li className="flex flex-col gap-0.5 py-1.5">

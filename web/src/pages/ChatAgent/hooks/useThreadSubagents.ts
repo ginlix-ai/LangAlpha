@@ -98,7 +98,7 @@ export function useThreadSubagents({ threadId, landing = null }: UseThreadSubage
   const save = useThreadFieldSave({
     threadId: liveThreadId,
     field: 'subagents_allowed',
-    failedMessage: t('chat.pills.subagentsFailed'),
+    failedMessage: t('chatView:chat.pills.subagentsFailed'),
     // With no row cached the flip lives in the hold alone, so it goes back
     // there, unless the toggle has moved on since.
     onFailed: ({ value, before }) => {

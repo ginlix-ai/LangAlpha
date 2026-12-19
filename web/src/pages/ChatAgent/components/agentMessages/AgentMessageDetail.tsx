@@ -44,7 +44,7 @@ export function AgentMessageFrame({ title, meta, onOpen, text, streaming = false
             onClick={onOpen}
             className="tap-target inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-(--color-border-default) px-2 py-1 text-xs font-medium text-(--color-text-secondary) outline-hidden transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {t('chat.messageSlip.openConversation')}
+            {t('chatView:chat.messageSlip.openConversation')}
             <ArrowUpRight aria-hidden className="h-3 w-3" />
           </button>
         )}
@@ -68,7 +68,7 @@ export function AgentMessageDetail({ proc }: { proc: ToolCallProcessRecord }) {
 
   return (
     <AgentMessageFrame
-      title={t('chat.messageSlip.to', { title })}
+      title={t('chatView:chat.messageSlip.to', { title })}
       meta={(
         <>
           <RunStatus glyph={look.glyph} danger={look.danger} words={words} />

@@ -91,7 +91,7 @@ const bubble = (container: HTMLElement, id: string) =>
   container.querySelector(`[data-message-id="${id}"]`);
 
 const regenerateBtn = (container: HTMLElement, id: string) =>
-  bubble(container, id)?.querySelector('[title="chat.actions.regenerate"]') ?? null;
+  bubble(container, id)?.querySelector('[title="chatView:chat.actions.regenerate"]') ?? null;
 
 // The two formulas the projection replaced, verbatim in shape: the edit path
 // counted non-steering assistants BEFORE a user message; the feedback path
@@ -283,7 +283,7 @@ describe('turnProjection — stamped turns on a paged transcript', () => {
 });
 
 const retryBtn = (container: HTMLElement, id: string) =>
-  bubble(container, id)?.querySelector('[title="chat.actions.retry"]') ?? null;
+  bubble(container, id)?.querySelector('[title="chatView:chat.actions.retry"]') ?? null;
 
 describe('MessageList — a reply replay could not load', () => {
   const failure = { message: 'This response could not be loaded.', kind: 'internal' };
@@ -335,7 +335,7 @@ describe('MessageList — a turn that opened hidden', () => {
     const { container } = renderList(messages, { onRegenerate: vi.fn(), onRetry: vi.fn() });
 
     expect(regenerateBtn(container, 'a0')).toBeNull();
-    expect(bubble(container, 'a0')?.querySelector('[title="chat.actions.retry"]')).not.toBeNull();
+    expect(bubble(container, 'a0')?.querySelector('[title="chatView:chat.actions.retry"]')).not.toBeNull();
   });
 });
 
@@ -383,7 +383,7 @@ describe('MessageList — regenerate lands on the last visible bubble', () => {
     ];
     const { container } = renderList(messages, { onThumbUp });
 
-    const thumb = bubble(container, 'a1-continuation')?.querySelector('[title="chat.actions.goodResponse"]');
+    const thumb = bubble(container, 'a1-continuation')?.querySelector('[title="chatView:chat.actions.goodResponse"]');
     expect(thumb).not.toBeNull();
     await act(async () => { fireEvent.click(thumb as HTMLElement); });
 
@@ -398,16 +398,16 @@ describe('MessageList — regenerate lands on the last visible bubble', () => {
     ];
     const { container } = renderList(messages, { onEditMessage: vi.fn() });
 
-    expect(bubble(container, 'u0')?.querySelector('[title="chat.actions.editMessage"]')).not.toBeNull();
-    expect(bubble(container, 'u1-steering')?.querySelector('[title="chat.actions.editMessage"]')).toBeNull();
+    expect(bubble(container, 'u0')?.querySelector('[title="chatView:chat.actions.editMessage"]')).not.toBeNull();
+    expect(bubble(container, 'u1-steering')?.querySelector('[title="chatView:chat.actions.editMessage"]')).toBeNull();
   });
 });
 
 describe('MessageList — copying a turn into a new chat', () => {
   const forkBtn = (container: HTMLElement, id: string) =>
-    bubble(container, id)?.querySelector('[title="chat.actions.forkFromHere"]') ?? null;
+    bubble(container, id)?.querySelector('[title="chatView:chat.actions.forkFromHere"]') ?? null;
   const forkingBtn = (container: HTMLElement, id: string) =>
-    bubble(container, id)?.querySelector('[title="chat.actions.forking"]') ?? null;
+    bubble(container, id)?.querySelector('[title="chatView:chat.actions.forking"]') ?? null;
 
   it('forks through the turn from its last visible reply only', async () => {
     const onForkFromTurn = vi.fn().mockResolvedValue(undefined);
@@ -537,7 +537,7 @@ describe('turnProjection — a send the server never stored', () => {
 
 describe('MessageList — Retry on the newest reply only', () => {
   const retryBtn = (container: HTMLElement, id: string) =>
-    bubble(container, id)?.querySelector('[title="chat.actions.retry"]') ?? null;
+    bubble(container, id)?.querySelector('[title="chatView:chat.actions.retry"]') ?? null;
   const failed = (id: string, turnIndex: number) =>
     assistant(id, { turnIndex, error: true, content: '', contentSegments: [], structuredError: { message: 'Failed to send message. Please try again.' } });
 
@@ -579,8 +579,8 @@ describe('MessageList: a failed turn', () => {
     );
     expect(prose(container)).toEqual([PROSE]);
     expect(getAllByText(FAILURE)).toHaveLength(1);
-    expect(getAllByText('chat.errorUpstreamHeadlineStatus')).toHaveLength(1);
-    expect(bubble(container, 'a0')?.querySelector('[title="chat.actions.retry"]')).not.toBeNull();
+    expect(getAllByText('chatView:chat.errorUpstreamHeadlineStatus')).toHaveLength(1);
+    expect(bubble(container, 'a0')?.querySelector('[title="chatView:chat.actions.retry"]')).not.toBeNull();
   });
 
   it('draws no card for a failure the banner reports', () => {
@@ -589,8 +589,8 @@ describe('MessageList: a failed turn', () => {
       { onRetry: vi.fn() },
     );
     expect(prose(container)).toEqual([PROSE]);
-    expect(queryByText('chat.errorInternalHeadline')).toBeNull();
-    expect(bubble(container, 'a0')?.querySelector('[title="chat.actions.retry"]')).not.toBeNull();
+    expect(queryByText('chatView:chat.errorInternalHeadline')).toBeNull();
+    expect(bubble(container, 'a0')?.querySelector('[title="chatView:chat.actions.retry"]')).not.toBeNull();
   });
 
   it('shows the card in place of a reply when the turn produced nothing', () => {
@@ -599,7 +599,7 @@ describe('MessageList: a failed turn', () => {
       { onRetry: vi.fn() },
     );
     expect(prose(container)).toEqual([]);
-    expect(getAllByText('chat.errorInternalHeadline')).toHaveLength(1);
+    expect(getAllByText('chatView:chat.errorInternalHeadline')).toHaveLength(1);
   });
 });
 
@@ -653,15 +653,15 @@ describe('MessageList: a fork that borrows its earlier turns', () => {
 
     expect(order(container)).toEqual(['u0', 'a0', 'u1', 'a1', 'divider', 'u2', 'a2']);
     for (const id of ['a0', 'a1']) {
-      expect(button(container, id, 'chat.actions.copyMessage')).not.toBeNull();
-      expect(button(container, id, 'chat.actions.regenerate')).toBeNull();
-      expect(button(container, id, 'chat.actions.forkFromHere')).toBeNull();
-      expect(button(container, id, 'chat.actions.goodResponse')).toBeNull();
+      expect(button(container, id, 'chatView:chat.actions.copyMessage')).not.toBeNull();
+      expect(button(container, id, 'chatView:chat.actions.regenerate')).toBeNull();
+      expect(button(container, id, 'chatView:chat.actions.forkFromHere')).toBeNull();
+      expect(button(container, id, 'chatView:chat.actions.goodResponse')).toBeNull();
     }
-    expect(button(container, 'u1', 'chat.actions.editMessage')).toBeNull();
-    expect(button(container, 'a2', 'chat.actions.regenerate')).not.toBeNull();
-    expect(button(container, 'a2', 'chat.actions.forkFromHere')).not.toBeNull();
-    expect(button(container, 'u2', 'chat.actions.editMessage')).not.toBeNull();
+    expect(button(container, 'u1', 'chatView:chat.actions.editMessage')).toBeNull();
+    expect(button(container, 'a2', 'chatView:chat.actions.regenerate')).not.toBeNull();
+    expect(button(container, 'a2', 'chatView:chat.actions.forkFromHere')).not.toBeNull();
+    expect(button(container, 'u2', 'chatView:chat.actions.editMessage')).not.toBeNull();
   });
 
   it('draws it below the last row while the fork has no turn of its own', () => {

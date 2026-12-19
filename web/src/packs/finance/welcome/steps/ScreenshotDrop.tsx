@@ -56,9 +56,9 @@ const TILE =
   'relative aspect-square overflow-hidden rounded-lg border border-(--color-border-muted) bg-(--color-bg-card)';
 
 const FAILURE_KEYS: Record<ScreenshotFailure, string> = {
-  'not-image': 'onboarding.welcome.shots.notImage',
-  unreadable: 'onboarding.welcome.shots.unreadable',
-  'upload-failed': 'onboarding.welcome.shots.uploadFailed',
+  'not-image': 'welcome:onboarding.welcome.shots.notImage',
+  unreadable: 'welcome:onboarding.welcome.shots.unreadable',
+  'upload-failed': 'welcome:onboarding.welcome.shots.uploadFailed',
 };
 
 /** From the top: a phone capture is tall, and its header names the screen. */
@@ -101,7 +101,7 @@ export function ScreenshotDrop({ shots, onChange, onPreparing, active = true }: 
       const taken = files.slice(0, room);
       const notes: string[] = [];
       if (taken.length < files.length) {
-        notes.push(t('onboarding.welcome.shots.tooMany', { max: MAX_SCREENSHOTS }));
+        notes.push(t('welcome:onboarding.welcome.shots.tooMany', { max: MAX_SCREENSHOTS }));
       }
       setMessages(notes);
       if (taken.length === 0) return;
@@ -210,7 +210,7 @@ export function ScreenshotDrop({ shots, onChange, onPreparing, active = true }: 
   const openPicker = () => inputRef.current?.click();
   const empty = shots.length === 0 && pending === 0;
   const canAdd = shots.length + pending < MAX_SCREENSHOTS;
-  const addLabel = t('onboarding.welcome.shots.add');
+  const addLabel = t('welcome:onboarding.welcome.shots.add');
 
   return (
     <div onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
@@ -241,10 +241,10 @@ export function ScreenshotDrop({ shots, onChange, onPreparing, active = true }: 
         >
           <ImageUp aria-hidden="true" className="mb-1 h-6 w-6 text-(--color-text-tertiary)" />
           <span className="text-sm font-medium text-(--color-text-primary)">
-            {t('onboarding.welcome.shots.prompt')}
+            {t('welcome:onboarding.welcome.shots.prompt')}
           </span>
           <span className="text-[0.8125rem] text-(--color-text-tertiary)">
-            {t('onboarding.welcome.shots.hint', { max: MAX_SCREENSHOTS })}
+            {t('welcome:onboarding.welcome.shots.hint', { max: MAX_SCREENSHOTS })}
           </span>
         </button>
       ) : (
@@ -261,7 +261,7 @@ export function ScreenshotDrop({ shots, onChange, onPreparing, active = true }: 
               <button
                 type="button"
                 onClick={() => remove(shot.id)}
-                aria-label={t('onboarding.welcome.shots.remove', { name: shot.file.name })}
+                aria-label={t('welcome:onboarding.welcome.shots.remove', { name: shot.file.name })}
                 className={cn(
                   'absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-(--color-border-default) bg-(--color-bg-card) text-(--color-text-primary) press hover:bg-(--color-bg-hover)',
                   FOCUS,

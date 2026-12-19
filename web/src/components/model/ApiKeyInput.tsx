@@ -186,13 +186,13 @@ export function ApiKeyInput({
       {credits && credits.remaining != null && (
         <p className="text-xs" style={{ color: "var(--color-text-secondary)", fontVariantNumeric: "tabular-nums" }}>
           {credits.limit != null
-            ? t("modelAccess.apiKey.creditsLeft", { left: usd(credits.remaining, locale), total: usd(credits.limit, locale) })
-            : t("modelAccess.apiKey.creditsLeftNoLimit", { left: usd(credits.remaining, locale) })}
+            ? t("models:modelAccess.apiKey.creditsLeft", { left: usd(credits.remaining, locale), total: usd(credits.limit, locale) })
+            : t("models:modelAccess.apiKey.creditsLeftNoLimit", { left: usd(credits.remaining, locale) })}
         </p>
       )}
       {credits && credits.remaining == null && credits.usage != null && (
         <p className="text-xs" style={{ color: "var(--color-text-secondary)", fontVariantNumeric: "tabular-nums" }}>
-          {t("modelAccess.apiKey.creditsUsed", { used: usd(credits.usage, locale) })}
+          {t("models:modelAccess.apiKey.creditsUsed", { used: usd(credits.usage, locale) })}
         </p>
       )}
       {testState === "error" && testResult?.error && (

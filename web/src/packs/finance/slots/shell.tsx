@@ -4,8 +4,8 @@ import { withCopy } from '@/i18n';
 import { useOrdersVisible } from '@/hooks/useOrdersVisible';
 import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { draftKeys } from '@/lib/composerDrafts';
-import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/saved';
-import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
+import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/savedKey';
+import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPointers';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
 import { LOADING_WALL } from '../shell/loadingWall';
 
@@ -31,7 +31,7 @@ const shell: ShellPart = {
       section: 'dashboard',
       paths: ['/dashboard'],
       load: withCopy(() => import('../../../pages/Dashboard/Dashboard'), [
-        'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'settings',
+        'automation', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'models', 'org', 'settings', 'welcome', 'workspaces',
       ]),
       warm: 'start',
     },
@@ -39,7 +39,7 @@ const shell: ShellPart = {
       section: 'market',
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
-        'automation', 'bots', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'toolArtifact',
+        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces',
       ]),
       warm: { after: 'chat' },
     },

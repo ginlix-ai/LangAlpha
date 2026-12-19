@@ -123,7 +123,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
       if (change.state === 'succeeded') {
         toast({
           title: t('workspace.specUpdated', 'Computer spec updated'),
-          description: t('computer.spec.succeeded', '{{name}} now runs at {{tier}}.', {
+          description: t('computers:computer.spec.succeeded', '{{name}} now runs at {{tier}}.', {
             name: computer.name,
             tier: tierLabel(t, normalizeTier(change.target_tier)),
           }),
@@ -139,7 +139,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
       const files = specErrorFiles(error.files, t, locale);
       toast({
         variant: 'destructive',
-        title: t('computer.spec.failedTitle', 'Could not change the spec of {{name}}', { name: computer.name }),
+        title: t('computers:computer.spec.failedTitle', 'Could not change the spec of {{name}}', { name: computer.name }),
         description: files.length > 0 ? `${error.message} ${files.join(', ')}` : error.message,
       });
     }
@@ -153,16 +153,16 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
     for (const { computer, ready } of outcomes.preparations) {
       if (ready) {
         toast({
-          title: t('computer.prepare.readyTitle', '{{name}} is ready', { name: computer.name }),
-          description: t('computer.prepare.readyDesc', 'You can create workspaces on it now.'),
+          title: t('computers:computer.prepare.readyTitle', '{{name}} is ready', { name: computer.name }),
+          description: t('computers:computer.prepare.readyDesc', 'You can create workspaces on it now.'),
         });
         continue;
       }
       const reason = failures.get(computer.computer_id);
-      const retry = t('computer.prepare.retryHint', 'Start it to try again.');
+      const retry = t('computers:computer.prepare.retryHint', 'Start it to try again.');
       toast({
         variant: 'destructive',
-        title: t('computer.prepare.failedTitle', "Couldn't prepare {{name}}", { name: computer.name }),
+        title: t('computers:computer.prepare.failedTitle', "Couldn't prepare {{name}}", { name: computer.name }),
         // The server's reason is its own sentence, so the hint gets a line of its own.
         description: reason ? <>{reason}<br />{retry}</> : retry,
       });

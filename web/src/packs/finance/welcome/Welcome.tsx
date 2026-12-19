@@ -147,7 +147,7 @@ function LoadFailed({ retrying, onRetry }: { retrying: boolean; onRetry: () => v
       data-testid="welcome-load-failed"
       className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-(--color-bg-page) px-4 text-center"
     >
-      <p className="text-sm text-(--color-text-secondary)">{t('onboarding.welcome.loadFailed')}</p>
+      <p className="text-sm text-(--color-text-secondary)">{t('welcome:onboarding.welcome.loadFailed')}</p>
       <button
         type="button"
         onClick={onRetry}
@@ -424,7 +424,7 @@ export function WelcomeFlow({
       toast({
         variant: 'destructive',
         title: t('common.error'),
-        description: t('onboarding.welcome.saveFailed'),
+        description: t('welcome:onboarding.welcome.saveFailed'),
       });
       return false;
     }
@@ -499,7 +499,7 @@ export function WelcomeFlow({
       toast({
         variant: 'destructive',
         title: t('common.error'),
-        description: t('onboarding.welcome.start.failed'),
+        description: t('welcome:onboarding.welcome.start.failed'),
       });
       return;
     }
@@ -515,7 +515,7 @@ export function WelcomeFlow({
       toast({
         variant: 'destructive',
         title: t('common.error'),
-        description: t('onboarding.welcome.start.failed'),
+        description: t('welcome:onboarding.welcome.start.failed'),
       });
       return;
     }
@@ -531,7 +531,7 @@ export function WelcomeFlow({
         brief: marketBrief,
       },
       i18n.resolvedLanguage ?? i18n.language,
-      t('onboarding.kickoff.threadTitle'),
+      t('welcome:onboarding.kickoff.threadTitle'),
     );
     const { model, reasoningEffort, fastMode, reasoningEffortOverride, fastModeOverride, subagentsAllowed } = written.options;
     clearWelcomeDraft(userId);
@@ -643,18 +643,18 @@ export function WelcomeFlow({
   const greeting =
     mode === 'new'
       ? firstName
-        ? t('onboarding.welcome.chat.greeting', { name: firstName })
-        : t('onboarding.welcome.chat.greetingNoName')
+        ? t('welcome:onboarding.welcome.chat.greeting', { name: firstName })
+        : t('welcome:onboarding.welcome.chat.greetingNoName')
       : undefined;
 
   /** The agent's line for a turn; the first one opens the conversation. In a
    *  new one, who the agent is and that questions follow are paragraphs of
    *  their own, so the first question stands apart from both. */
   function line(id: TurnId): string {
-    const ask = t(`onboarding.welcome.chat.lead.${id}`);
+    const ask = t(`welcome:onboarding.welcome.chat.lead.${id}`);
     if (id !== steps[0]) return ask;
-    if (mode === 'edit') return `${t('onboarding.welcome.chat.editIntro')}\n\n${ask}`;
-    return `${t('onboarding.welcome.chat.intro')}\n\n${t('onboarding.welcome.chat.introNext')}\n\n${ask}`;
+    if (mode === 'edit') return `${t('welcome:onboarding.welcome.chat.editIntro')}\n\n${ask}`;
+    return `${t('welcome:onboarding.welcome.chat.intro')}\n\n${t('welcome:onboarding.welcome.chat.introNext')}\n\n${ask}`;
   }
 
   /** What the user is shown as having answered a turn. */
@@ -680,7 +680,7 @@ export function WelcomeFlow({
     switch (id) {
       case 'brokerage':
         return (
-          <TurnCard footer={connected ? proceed(t('onboarding.welcome.continue')) : null}>
+          <TurnCard footer={connected ? proceed(t('welcome:onboarding.welcome.continue')) : null}>
             <BrokerageStep
               labelledBy={currentTextId}
               onElsewhere={() => arrive('elsewhere')}
@@ -690,7 +690,7 @@ export function WelcomeFlow({
         );
       case 'elsewhere':
         return (
-          <TurnCard footer={proceed(t('onboarding.welcome.continue'))}>
+          <TurnCard footer={proceed(t('welcome:onboarding.welcome.continue'))}>
             <OtherBrokerageStep
               labelledBy={currentTextId}
               profile={profile}
@@ -704,32 +704,32 @@ export function WelcomeFlow({
         );
       case 'experience':
         return (
-          <TurnCard footer={proceed(t('onboarding.welcome.continue'))}>
+          <TurnCard footer={proceed(t('welcome:onboarding.welcome.continue'))}>
             <ExperienceStep labelledBy={currentTextId} profile={profile} onChange={change} />
           </TurnCard>
         );
       case 'risk':
         return (
-          <TurnCard footer={proceed(t('onboarding.welcome.continue'))}>
+          <TurnCard footer={proceed(t('welcome:onboarding.welcome.continue'))}>
             <RiskStep labelledBy={currentTextId} profile={profile} onChange={change} />
           </TurnCard>
         );
       case 'markets':
         return (
-          <TurnCard footer={proceed(t('onboarding.welcome.continue'))}>
+          <TurnCard footer={proceed(t('welcome:onboarding.welcome.continue'))}>
             <MarketsStep labelledBy={currentTextId} profile={profile} onChange={change} />
           </TurnCard>
         );
       case 'style':
         return (
-          <TurnCard footer={proceed(t('onboarding.welcome.continue'))}>
+          <TurnCard footer={proceed(t('welcome:onboarding.welcome.continue'))}>
             <StyleStep labelledBy={currentTextId} profile={profile} otherSectors={otherSectors} onChange={change} />
           </TurnCard>
         );
       case 'agent':
         return (
           <TurnCard
-            footer={proceed(mode === 'edit' ? t('onboarding.welcome.save') : t('onboarding.welcome.start.submit'))}
+            footer={proceed(mode === 'edit' ? t('welcome:onboarding.welcome.save') : t('welcome:onboarding.welcome.start.submit'))}
           >
             <AgentStep labelledBy={currentTextId} profile={profile} onChange={change} />
           </TurnCard>
@@ -737,7 +737,7 @@ export function WelcomeFlow({
     }
   }
 
-  const editLabel = t('onboarding.welcome.chat.edit');
+  const editLabel = t('welcome:onboarding.welcome.chat.edit');
   // The composer is where the agent will be talked to, so it is there from
   // the first turn, shut until the last is answered, where a first task can
   // be written in place of the agent's suggestions. Editing the profile from
@@ -751,7 +751,7 @@ export function WelcomeFlow({
         inHome
         disabled={!composerOpen}
         placeholder={t(
-          composerOpen ? 'onboarding.welcome.chat.composer.start' : 'onboarding.welcome.chat.composer.waiting',
+          composerOpen ? 'welcome:onboarding.welcome.chat.composer.start' : 'welcome:onboarding.welcome.chat.composer.waiting',
         )}
         onSend={({ message, files, modelOptions }) => {
           if (composerOpen) void handOff({ task: message.trim(), attachments: files, options: modelOptions });
@@ -765,7 +765,7 @@ export function WelcomeFlow({
       arriving={arrived}
       exit={
         <WizardExit
-          label={mode === 'edit' ? t('onboarding.welcome.cancel') : t('onboarding.welcome.skip')}
+          label={mode === 'edit' ? t('welcome:onboarding.welcome.cancel') : t('welcome:onboarding.welcome.skip')}
           onClick={exit}
           testId="welcome-exit"
         />
@@ -813,7 +813,7 @@ export function WelcomeFlow({
             )}
             <AgentPending label={t('common.loading')} testId="welcome-pending">
               {handoff.waitingFor.length > 0
-                ? t('onboarding.welcome.start.waiting', { brokerage: formatList(handoff.waitingFor, locale) })
+                ? t('welcome:onboarding.welcome.start.waiting', { brokerage: formatList(handoff.waitingFor, locale) })
                 : null}
             </AgentPending>
           </div>

@@ -518,14 +518,14 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     if (!realThreadId) return;
     const thread = forThread(realThreadId);
 
-    const surfaceActionError = (err: unknown, fallbackKey: string, busyKey = 'chat.compactBusy') => {
+    const surfaceActionError = (err: unknown, fallbackKey: string, busyKey = 'chatView:chat.compactBusy') => {
       const resp = (err as { response?: { status?: number; data?: unknown } } | undefined)?.response;
       const detail = ((resp?.data ?? undefined) as { detail?: unknown } | undefined)?.detail;
       if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
         const obj = detail as { code?: string; message?: string };
         // A user Stop cancels the backend call; the shared cancellation wrapper
         // returns 409 {code: "request_cancelled"} — report a clean stop, not an error.
-        if (obj.code === 'request_cancelled') { thread.insertNotification(t('chat.compactionStopped'), 'info'); return; }
+        if (obj.code === 'request_cancelled') { thread.insertNotification(t('chatView:chat.compactionStopped'), 'info'); return; }
         if (obj.code === 'workflow_active') { thread.insertNotification(t(busyKey), 'warning'); return; }
         if (typeof obj.message === 'string' && obj.message.length > 0) { thread.insertNotification(obj.message, 'warning'); return; }
         thread.insertNotification(t(fallbackKey), 'warning');
@@ -541,25 +541,25 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
           thread.landCompaction({
-            notice: t('chat.compactedNotification', { from: data.original_message_count }),
+            notice: t('chatView:chat.compactedNotification', { from: data.original_message_count }),
             detail: (data.summary_text as string | undefined) || undefined,
           });
         })
-        .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError'); setIsCompacting?.(false); });
+        .catch((err: unknown) => { surfaceActionError(err, 'chatView:chat.compactionError'); setIsCompacting?.(false); });
     } else if (cmd.name === 'offload') {
       setIsCompacting?.('offload');
       offloadThread(realThreadId)
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
           thread.landCompaction({
-            notice: t('chat.offloadedNotification', {
+            notice: t('chatView:chat.offloadedNotification', {
               args: (data.offloaded_args as number) || 0,
               reads: (data.offloaded_reads as number) || 0,
             }),
             nextSummary: (data.next_summary as NextSummary | null | undefined) ?? null,
           });
         })
-        .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError', 'chat.offloadBusy'); setIsCompacting?.(false); });
+        .catch((err: unknown) => { surfaceActionError(err, 'chatView:chat.compactionError', 'chatView:chat.offloadBusy'); setIsCompacting?.(false); });
     }
   }, [realThreadId, setIsCompacting, forThread, t]);
 
@@ -833,7 +833,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                 <span style={{ position: 'absolute', display: 'inline-flex', height: '100%', width: '100%', borderRadius: '9999px', background: 'var(--color-accent-primary)', opacity: 0.6 }} className="animate-ping motion-reduce:animate-none" />
                 <span style={{ position: 'relative', display: 'inline-flex', borderRadius: '9999px', height: 8, width: 8, background: 'var(--color-accent-primary)' }} />
               </span>
-              <span>{t('chat.backgroundTasksRunning')}</span>
+              <span>{t('chatView:chat.backgroundTasksRunning')}</span>
             </div>
           )}
           {workspaceStarting && (
@@ -841,7 +841,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <span aria-hidden="true" style={{ flexShrink: 0 }}>
                 <Loader size={14} className="text-(--color-accent-primary)" />
               </span>
-              <span>{t(workspaceStarting === 'archived' ? 'chat.workspaceRestoring' : 'chat.workspaceStarting')}</span>
+              <span>{t(workspaceStarting === 'archived' ? 'chatView:chat.workspaceRestoring' : 'chatView:chat.workspaceStarting')}</span>
             </div>
           )}
           {cliQueue && <CliQueueLine wait={cliQueue} />}
@@ -850,10 +850,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <span aria-hidden="true" style={{ flexShrink: 0 }}>
                 <Loader size={14} className="text-(--color-accent-primary)" />
               </span>
-              <span>{t(isCompacting === 'offload' ? 'chat.offloading' : 'chat.compacting')}</span>
+              <span>{t(isCompacting === 'offload' ? 'chatView:chat.offloading' : 'chatView:chat.compacting')}</span>
               {isCompacting === 'summarize' && compactionTokens != null && (
                 <span className="tabular-nums" style={{ color: 'var(--color-text-quaternary)' }}>
-                  {t('chat.compactingTokens', { value: compactNumber(compactionTokens, locale) })}
+                  {t('chatView:chat.compactingTokens', { value: compactNumber(compactionTokens, locale) })}
                 </span>
               )}
             </div>
@@ -905,7 +905,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         )}
         placeholder={
           wasStopped && !isLoading && !pendingInterrupt
-            ? t('chat.placeholderStopped')
+            ? t('chatView:chat.placeholderStopped')
             : (commentDeck.placeholder ?? placeholder ?? t('marketView:chatPanel.defaultPlaceholder'))
         }
         threadModels={threadModels}

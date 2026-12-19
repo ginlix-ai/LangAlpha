@@ -89,7 +89,7 @@ export function WatchStatusSection({ status, hasOther }: StatusSectionProps): Re
 
   const updatedCaption =
     timestamp != null
-      ? t('chat.marketWatch.panelUpdated', {
+      ? t('chatView:chat.marketWatch.panelUpdated', {
           time: mediumTime(timestamp * 1000, locale),
           defaultValue: 'Updated {{time}}',
         })
@@ -98,12 +98,12 @@ export function WatchStatusSection({ status, hasOther }: StatusSectionProps): Re
   return (
     <StatusSection
       id="watch"
-      title={t('chat.marketWatch.panelTitle', { defaultValue: 'Market watch' })}
-      caption={quoted ? (watchLive ? t('chat.marketWatch.live') : t(marketPhaseKey(quotes.phase))) : updatedCaption}
+      title={t('chatView:chat.marketWatch.panelTitle', { defaultValue: 'Market watch' })}
+      caption={quoted ? (watchLive ? t('chatView:chat.marketWatch.live') : t(marketPhaseKey(quotes.phase))) : updatedCaption}
     >
       {symbols.length === 0 ? (
         <p className="text-sm" style={TERTIARY}>
-          {t('chat.marketWatch.panelEmpty', { defaultValue: 'No tickers are being watched.' })}
+          {t('chatView:chat.marketWatch.panelEmpty', { defaultValue: 'No tickers are being watched.' })}
         </p>
       ) : quoted ? (
         <>
@@ -132,7 +132,7 @@ export function WatchStatusSection({ status, hasOther }: StatusSectionProps): Re
             <QuoteBlock content={content} />
           ) : (
             <p className="mt-3 text-xs" style={TERTIARY}>
-              {t('chat.marketWatch.panelWaiting', {
+              {t('chatView:chat.marketWatch.panelWaiting', {
                 defaultValue: 'Live prices appear here while the agent is working.',
               })}
             </p>

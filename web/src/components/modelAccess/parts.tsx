@@ -14,20 +14,20 @@ export type AccessStatus = 'connected' | 'needs_reauth' | 'working' | 'unknown';
  *  where it is, a Claude plan used up), or it is not connected now (nothing added yet, its computer
  *  offline, off, no computer it can run on, or not known). */
 const DOTTED = {
-  connected: { key: 'modelAccess.status.connected', color: 'var(--color-success)' },
-  paired: { key: 'modelAccess.status.paired', color: 'var(--color-success)' },
-  needs_reauth: { key: 'modelAccess.status.needsReauth', color: 'var(--color-warning)' },
-  refused: { key: 'modelAccess.status.keyRefused', color: 'var(--color-warning)' },
-  withdrawn: { key: 'modelAccess.status.withdrawn', color: 'var(--color-warning)' },
-  unavailable: { key: 'modelAccess.status.unavailable', color: 'var(--color-warning)' },
-  limit_reached: { key: 'claudeCodePlan.limitReached', color: 'var(--color-warning)' },
-  not_connected: { key: 'modelAccess.status.notConnected', color: 'var(--color-text-quaternary)' },
-  offline: { key: 'modelAccess.status.offline', color: 'var(--color-text-quaternary)' },
-  off: { key: 'modelAccess.status.off', color: 'var(--color-text-quaternary)' },
-  needs_computer: { key: 'modelAccess.status.needsComputer', color: 'var(--color-text-quaternary)' },
-  unknown: { key: 'modelAccess.status.unknown', color: 'var(--color-text-quaternary)' },
+  connected: { key: 'models:modelAccess.status.connected', color: 'var(--color-success)' },
+  paired: { key: 'models:modelAccess.status.paired', color: 'var(--color-success)' },
+  needs_reauth: { key: 'models:modelAccess.status.needsReauth', color: 'var(--color-warning)' },
+  refused: { key: 'models:modelAccess.status.keyRefused', color: 'var(--color-warning)' },
+  withdrawn: { key: 'models:modelAccess.status.withdrawn', color: 'var(--color-warning)' },
+  unavailable: { key: 'models:modelAccess.status.unavailable', color: 'var(--color-warning)' },
+  limit_reached: { key: 'models:claudeCodePlan.limitReached', color: 'var(--color-warning)' },
+  not_connected: { key: 'models:modelAccess.status.notConnected', color: 'var(--color-text-quaternary)' },
+  offline: { key: 'models:modelAccess.status.offline', color: 'var(--color-text-quaternary)' },
+  off: { key: 'models:modelAccess.status.off', color: 'var(--color-text-quaternary)' },
+  needs_computer: { key: 'models:modelAccess.status.needsComputer', color: 'var(--color-text-quaternary)' },
+  unknown: { key: 'models:modelAccess.status.unknown', color: 'var(--color-text-quaternary)' },
   // Saved, and unused while a rule keeps the user's own access off.
-  not_allowed: { key: 'modelAccess.status.notAllowed', color: 'var(--color-text-quaternary)' },
+  not_allowed: { key: 'models:modelAccess.status.notAllowed', color: 'var(--color-text-quaternary)' },
 } as const;
 
 /** Any row's status. */
@@ -128,7 +128,7 @@ export function CopyButton({
   return (
     <Button type="button" variant="outline" size="sm" onClick={copy} className={cn('gap-1.5', className)}>
       {copied ? <Check aria-hidden="true" className="h-3.5 w-3.5" style={{ color: 'var(--color-success)' }} /> : <Copy aria-hidden="true" className="h-3.5 w-3.5" />}
-      {copied ? t('modelAccess.copied') : t('modelAccess.copy')}
+      {copied ? t('models:modelAccess.copied') : t('models:modelAccess.copy')}
     </Button>
   );
 }

@@ -601,14 +601,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           let text;
           let detail: string | undefined;
           if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chat.compactedNotification', { from: event.original_message_count });
+            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
             detail = (event.summary_text as string | undefined) || undefined;
           } else if (action === 'offload' && event.signal === 'complete') {
             const args = event.offloaded_args || 0;
             const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chat.offloadedArgsNotification', { count: args });
+            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
+            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
+            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
           }
           if (text) {
             appendTaskNotification(taskId, text, detail);
@@ -843,7 +843,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           if (returned) {
             // The notice goes up whether or not a bubble here was pending: the
             // frame is the server's word, and another tab may have sent it.
-            returnTaskInstruction(taskRefs, returned, rt.t('chat.taskSteeringReturnedNotification'));
+            returnTaskInstruction(taskRefs, returned, rt.t('chatView:chat.taskSteeringReturnedNotification'));
             rt.updateSubagentCard(taskId, { messages: taskRefs.messages });
           }
         } else if (eventType === 'error' || event.error) {
@@ -861,7 +861,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // transcript they have to open the task to see.
           appendTaskNoticeMessage(
             taskId,
-            rt.t(stopped ? 'chat.taskStoppedNotification' : 'chat.taskErrorNotification'),
+            rt.t(stopped ? 'chatView:chat.taskStoppedNotification' : 'chatView:chat.taskErrorNotification'),
             errMsg || undefined,
             errMsg
               ? { error: errMsg, ...(event.error_type ? { errorType: event.error_type } : {}) }
@@ -956,7 +956,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         : busyCode !== null
         ? rt.t(BUSY_REPLY_KEYS[busyCode])
         : typeof event.max_retries === 'number'
-          ? rt.t('chat.autoRetryExhausted')
+          ? rt.t('chatView:chat.autoRetryExhausted')
           : event.error || event.message || 'An error occurred while processing your request.';
       // Backend (stream_errors.error_event_data) enriches the event
       // with ``error_kind``, ``status_code`` and ``hints``. We route the

@@ -25,12 +25,12 @@ function ComposerGlyph({ kind }: { kind: ComposerGlyphKind }) {
 
 /** A run's own status, as the composer's report-back list shows it. */
 const STATUS_LOOK: Record<AnalystDispatchStatus, { labelKey: string; glyph: ComposerGlyphKind; labelColor: string }> = {
-  starting: { labelKey: 'chat.analystCard.statusStarting', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
-  running: { labelKey: 'chat.analystCard.statusWorking', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
-  needs_input: { labelKey: 'chat.analystCard.statusNeedsInput', glyph: 'ring', labelColor: 'var(--color-accent-primary)' },
-  completed: { labelKey: 'chat.analystCard.statusCompleted', glyph: 'check', labelColor: 'var(--color-text-tertiary)' },
-  failed: { labelKey: 'chat.analystCard.statusFailed', glyph: 'alert', labelColor: DANGER },
-  stopped: { labelKey: 'chat.analystCard.statusStopped', glyph: 'stop', labelColor: 'var(--color-text-tertiary)' },
+  starting: { labelKey: 'chatView:chat.analystCard.statusStarting', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
+  running: { labelKey: 'chatView:chat.analystCard.statusWorking', glyph: 'live', labelColor: 'var(--color-text-tertiary)' },
+  needs_input: { labelKey: 'chatView:chat.analystCard.statusNeedsInput', glyph: 'ring', labelColor: 'var(--color-accent-primary)' },
+  completed: { labelKey: 'chatView:chat.analystCard.statusCompleted', glyph: 'check', labelColor: 'var(--color-text-tertiary)' },
+  failed: { labelKey: 'chatView:chat.analystCard.statusFailed', glyph: 'alert', labelColor: DANGER },
+  stopped: { labelKey: 'chatView:chat.analystCard.statusStopped', glyph: 'stop', labelColor: 'var(--color-text-tertiary)' },
 };
 
 /** A dispatched run's glyph alone, beside a label that names the run. The

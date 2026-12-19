@@ -51,7 +51,7 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
     if (setIsCompacting) setIsCompacting(false);
     if (event.signal === 'complete') {
       setTokenUsage(afterCompaction);
-      const text = t('chat.compactedNotification', { from: event.original_message_count });
+      const text = t('chatView:chat.compactedNotification', { from: event.original_message_count });
       const detail = (event.summary_text as string | undefined) || undefined;
       const msgId = getMsgId();
       if (msgId) {
@@ -102,11 +102,11 @@ function handleContextWindowEvent(event: SSEEvent, { getMsgId, nextOrder, setMes
         const { args, reads, msgId } = batch.current;
         let text;
         if (args > 0 && reads > 0) {
-          text = t('chat.offloadedNotification', { args, reads });
+          text = t('chatView:chat.offloadedNotification', { args, reads });
         } else if (reads > 0) {
-          text = t('chat.offloadedReadsNotification', { count: reads });
+          text = t('chatView:chat.offloadedReadsNotification', { count: reads });
         } else if (args > 0) {
-          text = t('chat.offloadedArgsNotification', { count: args });
+          text = t('chatView:chat.offloadedArgsNotification', { count: args });
         }
 
         if (text) {

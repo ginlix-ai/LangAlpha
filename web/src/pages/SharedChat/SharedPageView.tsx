@@ -13,7 +13,7 @@ import './SharePage.css';
 
 // A visitor to an HTML version never loads the file viewers.
 const FileBody = React.lazy(withCopy(() => import('./SharedFileView').then((m) => ({ default: m.FileBody })), [
-  'pageViewer', 'toolArtifact',
+  'chatView', 'pageViewer', 'toolArtifact',
 ]));
 
 interface SharedPageViewProps {

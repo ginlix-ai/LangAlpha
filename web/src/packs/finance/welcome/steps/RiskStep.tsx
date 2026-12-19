@@ -92,12 +92,12 @@ export function RiskStep({ labelledBy, profile, onChange }: RiskStepProps) {
             value={level}
             media={<RideChart level={level} />}
             title={PROFILE_FIELDS.riskLevel.label(t, level)}
-            description={t(`onboarding.welcome.risk.levels.${level}.desc`)}
+            description={t(`welcome:onboarding.welcome.risk.levels.${level}.desc`)}
             testId={`welcome-risk-${level}`}
           />
         ))}
       </OptionGroup>
-      <WizardSection title={t('onboarding.welcome.risk.horizonTitle')} titleId={horizonId}>
+      <WizardSection title={t('welcome:onboarding.welcome.risk.horizonTitle')} titleId={horizonId}>
         <OptionGroup<Horizon>
           value={profile.horizon}
           onChange={(horizon) => onChange({ horizon })}

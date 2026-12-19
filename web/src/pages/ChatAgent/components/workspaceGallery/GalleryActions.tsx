@@ -14,7 +14,7 @@ interface GalleryActionsProps {
 /** Keep both creation paths in reach even when the shared list is below the fold. */
 export function GalleryActions({ onNewWorkspace, onNewSharedWorkspace, stacked }: GalleryActionsProps) {
   const { t } = useTranslation();
-  const personal = t(onNewSharedWorkspace ? 'sharedWorkspace.newPersonal' : 'workspace.newWorkspace');
+  const personal = t(onNewSharedWorkspace ? 'workspaces:sharedWorkspace.newPersonal' : 'workspace.newWorkspace');
   const button = cn('gap-1.5 rounded-lg whitespace-nowrap', stacked ? 'w-full px-2' : 'px-4');
   return (
     <div className={cn('gap-2', stacked ? 'grid grid-flow-col auto-cols-fr' : 'flex')}>
@@ -22,17 +22,17 @@ export function GalleryActions({ onNewWorkspace, onNewSharedWorkspace, stacked }
         <Plus aria-hidden size={16} />
         {onNewSharedWorkspace ? (
           <>
-            <span className="@min-[39rem]:hidden">{t('sharedWorkspace.personal')}</span>
+            <span className="@min-[39rem]:hidden">{t('workspaces:sharedWorkspace.personal')}</span>
             <span className="hidden @min-[39rem]:inline">{personal}</span>
           </>
         ) : personal}
       </Button>
       {onNewSharedWorkspace && (
-        <Button size="sm" variant="outline" className={button} onClick={onNewSharedWorkspace} aria-label={t('sharedWorkspace.new')}>
+        <Button size="sm" variant="outline" className={button} onClick={onNewSharedWorkspace} aria-label={t('workspaces:sharedWorkspace.new')}>
           <Users aria-hidden size={16} className="hidden @min-[39rem]:block" />
           <Plus aria-hidden size={16} className="@min-[39rem]:hidden" />
-          <span className="@min-[39rem]:hidden">{t('sharedWorkspace.badge')}</span>
-          <span className="hidden @min-[39rem]:inline">{t('sharedWorkspace.new')}</span>
+          <span className="@min-[39rem]:hidden">{t('workspaces:sharedWorkspace.badge')}</span>
+          <span className="hidden @min-[39rem]:inline">{t('workspaces:sharedWorkspace.new')}</span>
         </Button>
       )}
     </div>

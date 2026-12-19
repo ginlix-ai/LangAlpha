@@ -59,10 +59,10 @@ describe('HandoffApproval: always allow', () => {
 
     const model = screen.getByRole('button', { name: /chat.analystCard.selectModel/ });
     fireEvent.click(model);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'chat.modelSelector.defaultBadge' }));
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.defaultModel' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'chatView:chat.modelSelector.defaultBadge' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.defaultModel' }));
     fireEvent.click(model);
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.alwaysApprove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.alwaysApprove' }));
 
     expect(approveAlways.fn).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith({ report_back: true, model: '', effort: '' });
@@ -72,8 +72,8 @@ describe('HandoffApproval: always allow', () => {
     expect(model).toBeDisabled();
     expect(model).toHaveAttribute('aria-expanded', 'false');
 
-    expect(screen.getByRole('button', { name: 'chat.analystCard.handOff' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'chat.analystCard.alwaysApprove' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'chat.analystCard.decline' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.alwaysApprove' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chatView:chat.analystCard.decline' })).toBeDisabled();
   });
 });

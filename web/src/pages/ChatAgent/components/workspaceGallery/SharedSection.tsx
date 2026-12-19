@@ -35,8 +35,8 @@ function SharedCardPeople({ entry, organization }: { entry: SharedWorkspaceEntry
   const label = entry.shared.everyone
     ? t('sharedWorkspace.everyone', { organization })
     : teams.length
-      ? t('sharedWorkspace.teamAndPeople', { team: teams.map((team) => team.name ?? t('sharedWorkspace.team.unnamed')).join(', '), count })
-      : t('sharedWorkspace.peopleCount', { count });
+      ? t('workspaces:sharedWorkspace.teamAndPeople', { team: teams.map((team) => team.name ?? t('sharedWorkspace.team.unnamed')).join(', '), count })
+      : t('workspaces:sharedWorkspace.peopleCount', { count });
   return (
     <div className="mt-auto flex min-w-0 items-center gap-2 pt-2.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
       {people.length > 0 ? <AvatarStack people={people} total={count} size={18} /> : <Users aria-hidden="true" className="h-3.5 w-3.5" />}

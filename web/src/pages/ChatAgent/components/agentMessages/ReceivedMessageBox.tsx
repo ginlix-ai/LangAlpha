@@ -58,7 +58,7 @@ export function ReceivedMessageBox({ provenance, readOnly }: { provenance: Agent
   const tall = useTallerThanClip(clipRef, text);
   const [expanded, setExpanded] = useState(false);
   const clipped = tall && !expanded;
-  const caption = t('chat.provenance.sentMessage', { sender: agentMessageSender(provenance, t) });
+  const caption = t('chatView:chat.provenance.sentMessage', { sender: agentMessageSender(provenance, t) });
   const Icon = provenance.senderKind === 'automation' ? Clock : Bot;
   const content = (
     <>
@@ -104,10 +104,10 @@ export function ReceivedMessageBox({ provenance, readOnly }: { provenance: Agent
             className={cn(OPEN_ACTION, 'tap-target [--tap-target-h:28px]')}
             onClick={() => (onOpenAgentMessage ? onOpenAgentMessage(messageId) : setExpanded(true))}
           >
-            {t('chat.provenance.showAll')}
+            {t('chatView:chat.provenance.showAll')}
           </button>
           <span aria-hidden>·</span>
-          <span>{t('chat.provenance.messageWords', { count: countWords(text) })}</span>
+          <span>{t('chatView:chat.provenance.messageWords', { count: countWords(text) })}</span>
         </div>
       )}
     </div>

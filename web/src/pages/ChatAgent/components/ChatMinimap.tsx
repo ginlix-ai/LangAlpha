@@ -339,7 +339,7 @@ export default function ChatMinimap({ store, scrollAreaRef, turnInFlight, pinToM
 
   const focusIndex = ids.indexOf(shownEntry?.id ?? activeId ?? '');
   const resting = TICK_FALLOFF.length - 1;
-  const fallbackLabel = t('chat.minimap.untitledTurn');
+  const fallbackLabel = t('chatView:chat.minimap.untitledTurn');
 
   return (
     <div ref={rootRef} className="chat-minimap">
@@ -374,8 +374,8 @@ export default function ChatMinimap({ store, scrollAreaRef, turnInFlight, pinToM
             // the visible word is decoration beside it rather than a second
             // thing to read out.
             <div className="chat-minimap-card-live">
-              <Loader size={11} label={t('chat.minimap.replyPending')} style={{ color: 'inherit' }} />
-              <span aria-hidden="true">{t('chat.minimap.replyPending')}</span>
+              <Loader size={11} label={t('chatView:chat.minimap.replyPending')} style={{ color: 'inherit' }} />
+              <span aria-hidden="true">{t('chatView:chat.minimap.replyPending')}</span>
             </div>
           ) : shownEntry.reply ? (
             <div className="chat-minimap-card-reply">{shownEntry.reply}</div>

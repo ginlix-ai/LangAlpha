@@ -18,8 +18,8 @@ export function WelcomeBanner({ onDismiss }: { onDismiss: () => void }) {
       className="mb-6 flex items-center gap-3 rounded-lg border border-(--color-border-muted) bg-(--color-bg-card) px-4 py-3"
     >
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-(--color-text-primary)">{t('onboarding.welcome.banner.title')}</p>
-        <p className="mt-0.5 text-xs text-(--color-text-secondary)">{t('onboarding.welcome.banner.desc')}</p>
+        <p className="text-sm font-medium text-(--color-text-primary)">{t('welcome:onboarding.welcome.banner.title')}</p>
+        <p className="mt-0.5 text-xs text-(--color-text-secondary)">{t('welcome:onboarding.welcome.banner.desc')}</p>
       </div>
       <button
         type="button"

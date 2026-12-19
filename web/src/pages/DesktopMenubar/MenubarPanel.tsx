@@ -46,7 +46,7 @@ function PanelBody({ settings }: { settings: SectionProps['settings'] }) {
         })}
         <footer className="mb-footer">
           <button type="button" className="mb-open" onClick={() => openInMain(openingPathFor(offered))}>
-            {t('menubar.open')}
+            {t('settings:menubar.open')}
           </button>
           {menubarPartsFor(offered).footers.map(({ pack, Footer }) => (
             <Footer key={pack} active={active} />
@@ -55,8 +55,8 @@ function PanelBody({ settings }: { settings: SectionProps['settings'] }) {
             type="button"
             className="mb-icon-btn"
             onClick={() => openInMain(settingsPath)}
-            aria-label={t('menubar.settings')}
-            title={t('menubar.settings')}
+            aria-label={t('settings:menubar.settings')}
+            title={t('settings:menubar.settings')}
           >
             <Settings size={14} />
           </button>

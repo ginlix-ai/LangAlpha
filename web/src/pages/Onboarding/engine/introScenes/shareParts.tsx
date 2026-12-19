@@ -146,7 +146,7 @@ export function SharePopover({
             <Lock className="h-2 w-2" style={{ color: 'var(--color-text-tertiary)' }} />
           )}
           <span className={cn(sm, 'font-medium')} style={{ color: 'var(--color-text-primary)' }}>
-            {shared ? tr('share.publicLinkEnabled') : tr('share.shareConversation')}
+            {shared ? tr('filePanel:share.publicLinkEnabled') : tr('filePanel:share.shareConversation')}
           </span>
         </span>
         <Switch on={shared} offFill="var(--color-border-muted)" />
@@ -165,18 +165,18 @@ export function SharePopover({
         {/* what a visitor may do with its files */}
         <div className="flex flex-col gap-[4px] pt-[2px]">
           <span className={xs} style={{ color: 'var(--color-text-tertiary)' }}>
-            {tr('share.permissions')}
+            {tr('filePanel:share.permissions')}
           </span>
           <span className="flex items-center gap-[4px]">
             <CheckBox on={browse} />
             <span className={xs} style={{ color: 'var(--color-text-secondary)' }}>
-              {tr('share.allowFileBrowsing')}
+              {tr('filePanel:share.allowFileBrowsing')}
             </span>
           </span>
           <Appear at={files} className="ml-[8px] flex items-center gap-[4px]">
             <CheckBox on={false} />
             <span className={xs} style={{ color: 'var(--color-text-secondary)' }}>
-              {tr('share.allowFileDownload')}
+              {tr('filePanel:share.allowFileDownload')}
             </span>
           </Appear>
         </div>
@@ -184,7 +184,7 @@ export function SharePopover({
           className={cn('pt-[2px]', xs, 'leading-[1.35]')}
           style={{ color: 'var(--color-text-tertiary)' }}
         >
-          {tr('share.anyoneWithLink')}
+          {tr('filePanel:share.anyoneWithLink')}
         </span>
       </Appear>
     </div>

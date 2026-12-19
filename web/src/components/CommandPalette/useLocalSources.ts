@@ -51,14 +51,14 @@ export function useLocalSources(v: Verbs) {
       icon: isHome ? Layers : FolderOpen,
       title: name,
       keywords: isHome ? t('agents.home') : undefined,
-      meta: isHome ? t('agents.home') : t('palette.kind.workspace'),
+      meta: isHome ? t('agents.home') : t('commandPalette:palette.kind.workspace'),
       place: { kind: 'workspace', workspaceId: ws.workspace_id, name },
       actions: [
         runs('open', t('palette.do.open'), FolderOpen, () =>
           navigate(workspacePath(ws.workspace_id), { state: { workspaceName: name, workspaceStatus: ws.status ?? null } }),
         ),
         ...inNewTab(workspacePath(ws.workspace_id), v),
-        runs('new-thread', t('palette.do.newThreadIn', { workspace: name }), SquarePen, () => v.newThread(ws.workspace_id)),
+        runs('new-thread', t('commandPalette:palette.do.newThreadIn', { workspace: name }), SquarePen, () => v.newThread(ws.workspace_id)),
       ],
     };
   };
@@ -66,7 +66,7 @@ export function useLocalSources(v: Verbs) {
   // Only a skill with a command can be picked in the composer.
   const skillRow = (skill: SkillInfo): PaletteItem => {
     const detail = `/plugins?detail=${encodeURIComponent(`skill:${skill.name}`)}${skill.workspace_id ? `&dws=${skill.workspace_id}` : ''}`;
-    const plugins = runs('plugins', t('palette.do.openInPlugins'), Wand2, () => navigate(detail));
+    const plugins = runs('plugins', t('commandPalette:palette.do.openInPlugins'), Wand2, () => navigate(detail));
     const command = skill.command;
     return {
       id: `skill:${skill.workspace_id ?? ''}:${skill.name}`,
@@ -79,7 +79,7 @@ export function useLocalSources(v: Verbs) {
           ? [
               runs(
                 'use',
-                t('palette.do.useSkill'),
+                t('commandPalette:palette.do.useSkill'),
                 Sparkles,
                 () =>
                   v.newThread(undefined, {
@@ -101,8 +101,8 @@ export function useLocalSources(v: Verbs) {
     id: `page:${path}`,
     icon,
     title,
-    keywords: t('palette.kind.page'),
-    meta: t('palette.kind.page'),
+    keywords: t('commandPalette:palette.kind.page'),
+    meta: t('commandPalette:palette.kind.page'),
     actions: [runs('open', t('palette.do.open'), icon, () => navigate(path)), ...inNewTab(path, v)],
   }));
 
@@ -148,25 +148,25 @@ export function useLocalSources(v: Verbs) {
     id: `action:${name}`,
     icon,
     title,
-    keywords: t(`palette.keywords.${name}`),
+    keywords: t(`commandPalette:palette.keywords.${name}`),
     meta,
-    actions: [runs('run', t('palette.do.run'), icon, run, startsThread)],
+    actions: [runs('run', t('commandPalette:palette.do.run'), icon, run, startsThread)],
   });
   const actions = [
-    ...(newWork.canStartThread ? [action('newThread', t('palette.action.newThread'), SquarePen, () => v.newThread(undefined), newWork.where, true)] : []),
+    ...(newWork.canStartThread ? [action('newThread', t('commandPalette:palette.action.newThread'), SquarePen, () => v.newThread(undefined), newWork.where, true)] : []),
     // A turn later: the dialog's field takes focus as it mounts, and in the
     // same commit the palette's focus trap would take it back.
-    action('newWorkspace', t('palette.action.newWorkspace'), FolderPlus, () => window.setTimeout(() => openCreateWorkspace?.(), 0)),
+    action('newWorkspace', t('commandPalette:palette.action.newWorkspace'), FolderPlus, () => window.setTimeout(() => openCreateWorkspace?.(), 0)),
     // On the page already, the automation and run open there stay in the
     // address: a discard the page asks about first may be declined.
-    action('newAutomation', t('palette.action.newAutomation'), Timer, () => {
+    action('newAutomation', t('commandPalette:palette.action.newAutomation'), Timer, () => {
       const params = new URLSearchParams(location.pathname === '/automations' ? location.search : '');
       params.set('new', 'custom');
       navigate(`/automations?${params}`);
     }),
     action(
       'theme',
-      nextTheme === 'light' ? t('palette.action.lightTheme') : t('palette.action.darkTheme'),
+      nextTheme === 'light' ? t('commandPalette:palette.action.lightTheme') : t('commandPalette:palette.action.darkTheme'),
       nextTheme === 'light' ? Sun : Moon,
       () => void reportSaveFailure(pickTheme(nextTheme)),
     ),

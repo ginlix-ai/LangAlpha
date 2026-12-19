@@ -312,5 +312,61 @@
   "pageVersionName": "版本 {{seq}}",
   "pageUpdated": "已更新到 v{{seq}}",
   "pageVersions": "版本",
-  "reloadPage": "重新加载网页"
+  "reloadPage": "重新加载网页",
+  "share": {
+    "shareConversation": "分享对话",
+    "publicLinkEnabled": "公开链接已启用",
+    "permissions": "权限",
+    "allowFileBrowsing": "允许浏览文件",
+    "allowFileDownload": "允许下载文件",
+    "anyoneWithLink": "任何拥有此链接的人都可以查看对话。",
+    "sharedInWorkspace": "此工作区中已分享",
+    "sharedOn": "分享于 {{date}}",
+    "stop": "停止",
+    "statusLoadFailed": "无法加载分享设置。"
+  },
+  "artifact": {
+    "publish": "发布",
+    "publishEllipsis": "发布…",
+    "manage": "管理发布…",
+    "publishedVersion": "已发布 v{{seq}}",
+    "unsharedVersion": "未分享 · v{{seq}}",
+    "liveName": "实时文件",
+    "live": "实时",
+    "liveHint": "文件的当前内容，可添加评论",
+    "changedSince": "之后有改动",
+    "legacyRefused": "访问者无法打开",
+    "update": "更新",
+    "updatedTo": "已更新到 v{{seq}}",
+    "unchanged": "与最新版本相比没有改动。",
+    "updateFailed": "更新失败，请重试。",
+    "versionNotFoundHint": "这个版本可能尚未发布，实时文件是最新内容。",
+    "showLive": "查看实时文件",
+    "commentsGoTo": "评论发送至 {{thread}}",
+    "commentsGoHere": "评论发送至当前对话",
+    "commentsGoNew": "评论发送至新对话",
+    "unbind": "解除绑定",
+    "unbindFailed": "无法解除绑定。"
+  },
+  "memoryPanel": {
+    "backToList": "返回记忆列表",
+    "refresh": "刷新记忆",
+    "tierUser": "用户",
+    "tierWorkspace": "工作区",
+    "loading": "加载中…",
+    "loadingList": "正在加载记忆…",
+    "emptyUser": "暂无用户记忆。",
+    "emptyWorkspace": "暂无工作区记忆。",
+    "emptyHint": "当有值得记住的内容时，Agent 会创建 memory.md。",
+    "loadError": "记忆加载失败",
+    "readError": "记忆文件读取失败",
+    "notFound": "记忆 “{{key}}” 已不存在，已显示全部条目。",
+    "dismissNotFound": "关闭"
+  },
+  "linkMenu": {
+    "openInBrowser": "在 Agent 浏览器中打开",
+    "openInDrive": "在 Drive 中打开",
+    "openInNewTab": "在新标签页中打开",
+    "copyLink": "复制链接"
+  }
 }

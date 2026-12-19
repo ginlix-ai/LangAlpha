@@ -78,7 +78,7 @@ function WorkflowRunCard({
   const visibleChildren = hiddenCount > 0 ? children.slice(-MAX_VISIBLE_CHILDREN) : children;
   const latestLog = isRunning && run?.logs.length ? run.logs[run.logs.length - 1] : null;
 
-  const title = run?.description || description || run?.name || t('chat.workflowRun.titleFallback');
+  const title = run?.description || description || run?.name || t('chatView:chat.workflowRun.titleFallback');
 
   // A run that failed owns the account of why; a launch that was refused never
   // produced one, and its tool reply is all there is. The reply has to say so
@@ -96,16 +96,16 @@ function WorkflowRunCard({
 
   const metaParts: string[] = [];
   if (agentCount > 0) {
-    const agents = t('chat.workflowRun.agents', { count: agentCount });
+    const agents = t('chatView:chat.workflowRun.agents', { count: agentCount });
     metaParts.push(
       isRunning && children.length > 0
-        ? `${agents} · ${t('chat.workflowRun.done', { count: doneCount })}`
+        ? `${agents} · ${t('chatView:chat.workflowRun.done', { count: doneCount })}`
         : agents
     );
   }
   if (!isRunning && totalDuration) metaParts.push(totalDuration);
   if (run?.tokensSpent != null) {
-    metaParts.push(t('chat.workflowRun.tokens', { value: compactNumber(run.tokensSpent, locale) }));
+    metaParts.push(t('chatView:chat.workflowRun.tokens', { value: compactNumber(run.tokensSpent, locale) }));
   }
 
   const handleOpen = (): void => {
@@ -126,7 +126,7 @@ function WorkflowRunCard({
       eyebrow={`${WORKFLOW_TASK_TYPE}${run?.name ? ` · ${run.name}` : ''}`}
       statusKind={kind}
       title={title}
-      hint={onOpen ? t(isRunning ? 'chat.workflowRun.openRunning' : 'chat.workflowRun.openDetails') : undefined}
+      hint={onOpen ? t(isRunning ? 'chatView:chat.workflowRun.openRunning' : 'chatView:chat.workflowRun.openDetails') : undefined}
       onOpen={onOpen ? handleOpen : undefined}
       footer={metaParts.length > 0 ? <span data-testid="workflow-meta-band">{metaParts.join(' · ')}</span> : null}
     >
@@ -140,7 +140,7 @@ function WorkflowRunCard({
             letterSpacing: '0.02em',
           }}
         >
-          {t('chat.workflowRun.sharedUnavailable')}
+          {t('chatView:chat.workflowRun.sharedUnavailable')}
         </div>
       )}
       {(run?.phases.length ?? 0) > 0 && (
@@ -189,7 +189,7 @@ function WorkflowRunCard({
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {hiddenCount > 0 && (
             <div style={{ fontSize: '0.6875rem', color: 'var(--color-text-quaternary)' }}>
-              {t('chat.workflowRun.earlier', { count: hiddenCount })}
+              {t('chatView:chat.workflowRun.earlier', { count: hiddenCount })}
             </div>
           )}
           {visibleChildren.map((child) => (

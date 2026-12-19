@@ -146,7 +146,7 @@ export function unreachableTurnCopy(
   t: Translate, code: string | undefined, machine: AwayMachine,
 ): { title: string; detail: string } {
   const v = variant(code, machine);
-  const title = t(`chat.computerUnreachable.title${v}`, { name: machine.name });
-  if (v === 'Mac' && machine.remoteControl) return { title, detail: t('chat.computerUnreachable.remoteControl') };
-  return { title, detail: t(`chat.computerUnreachable.check${v}`, { name: machine.name }) };
+  const title = t(`chatView:chat.computerUnreachable.title${v}`, { name: machine.name });
+  if (v === 'Mac' && machine.remoteControl) return { title, detail: t('chatView:chat.computerUnreachable.remoteControl') };
+  return { title, detail: t(`chatView:chat.computerUnreachable.check${v}`, { name: machine.name }) };
 }

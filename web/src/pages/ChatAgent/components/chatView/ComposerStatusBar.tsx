@@ -64,7 +64,7 @@ function StartingChip({ archived }: { archived: boolean }) {
   return (
     <span role="status" className="inline-flex flex-none items-center gap-1.5">
       <span aria-hidden="true" className="inline-flex"><Loader size={10} className="text-(--color-accent-primary)" /></span>
-      <span>{t(archived ? 'chat.statusBar.restoring' : 'chat.statusBar.starting')}</span>
+      <span>{t(archived ? 'chatView:chat.statusBar.restoring' : 'chatView:chat.statusBar.starting')}</span>
     </span>
   );
 }
@@ -88,7 +88,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
         <button
           type="button"
           className={TRIGGER}
-          aria-label={computer ? t('chat.statusBar.computer', { name: computer.name }) : t('chat.statusBar.computerPanel')}
+          aria-label={computer ? t('chatView:chat.statusBar.computer', { name: computer.name }) : t('chatView:chat.statusBar.computerPanel')}
         >
           {computer && Icon && (
             <>
@@ -114,7 +114,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
         side="top"
         align="start"
         sideOffset={6}
-        aria-label={t('chat.statusBar.computerPanel')}
+        aria-label={t('chatView:chat.statusBar.computerPanel')}
         className={cn('w-72', PANEL)}
       >
         {computer && Icon && (
@@ -127,13 +127,13 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
           <>
             <div className="flex items-center gap-1.5 text-(--color-text-secondary)">
               <span aria-hidden="true" className="inline-flex"><Loader size={10} className="text-(--color-accent-primary)" /></span>
-              <span>{t(archived ? 'chat.workspaceStateArchivedTitle' : 'chat.workspaceStateStartingTitle')}</span>
+              <span>{t(archived ? 'chatView:chat.workspaceStateArchivedTitle' : 'chatView:chat.workspaceStateStartingTitle')}</span>
             </div>
             <p className="mt-2 leading-relaxed text-(--color-text-tertiary)">
-              {t(archived ? 'chat.workspaceStateArchivedBody' : 'chat.workspaceStateStartingBody')}
+              {t(archived ? 'chatView:chat.workspaceStateArchivedBody' : 'chatView:chat.workspaceStateStartingBody')}
             </p>
             {archived && (
-              <p className="mt-2 leading-relaxed text-(--color-text-tertiary)">{t('chat.workspaceStateArchivedFootnote')}</p>
+              <p className="mt-2 leading-relaxed text-(--color-text-tertiary)">{t('chatView:chat.workspaceStateArchivedFootnote')}</p>
             )}
           </>
         ) : computer && (
@@ -152,7 +152,7 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
                 onKeepAwake={() => openComputersPanel({ view: 'details', computerId: computer.computer_id, focus: 'keepAwake' })}
               />
             ) : (
-              <p className="mt-2 text-(--color-text-tertiary)">{t('chat.statusBar.computerNote')}</p>
+              <p className="mt-2 text-(--color-text-tertiary)">{t('chatView:chat.statusBar.computerNote')}</p>
             )}
           </>
         )}
@@ -181,7 +181,7 @@ function ComputerActions({ computer, starting, power: { powerBusy, power, error 
     )}
     <div className="mt-3 flex items-center justify-end gap-2">
       <Button size="sm" variant="outline" onClick={openDetails}>
-        {t('chat.statusBar.computerDetails')}
+        {t('chatView:chat.statusBar.computerDetails')}
       </Button>
       {!starting && (
         <>
@@ -213,8 +213,8 @@ function UsageButton({ query, tokenUsage, running }: {
     // Opening rereads it: a paid call can settle after its turn's end.
     <Popover onOpenChange={(open) => { if (open) void query.refetch(); }}>
       <PopoverTrigger asChild>
-        <button type="button" className={cn(TRIGGER, 'flex-none')} aria-label={t('chat.statusBar.usage')}>
-          <span>{t('chat.statusBar.tokens', { amount: compactNumber(tokens, locale) })}</span>
+        <button type="button" className={cn(TRIGGER, 'flex-none')} aria-label={t('chatView:chat.statusBar.usage')}>
+          <span>{t('chatView:chat.statusBar.tokens', { amount: compactNumber(tokens, locale) })}</span>
           {usage && usage.charged_credits > 0 && <Spend usage={usage} />}
           <ChevronUp aria-hidden="true" className="size-3 flex-none opacity-70" />
         </button>
@@ -223,7 +223,7 @@ function UsageButton({ query, tokenUsage, running }: {
         side="top"
         align="end"
         sideOffset={6}
-        aria-label={t('chat.statusBar.usage')}
+        aria-label={t('chatView:chat.statusBar.usage')}
         className={cn('w-[22rem] max-w-[calc(100vw-2rem)]', PANEL)}
       >
         <ThreadUsagePanel

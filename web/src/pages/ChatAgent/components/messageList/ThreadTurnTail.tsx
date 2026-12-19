@@ -79,10 +79,10 @@ export function ThreadTurnTail({ stopped, sources, turnLive, belowFiles, actions
                   backgroundColor: 'var(--color-bg-elevated)',
                   color: 'var(--color-text-secondary)',
                 }}
-                title={t('chat.sources.title')}
+                title={t('chatView:chat.sources.title')}
               >
                 <FileSearch className="h-3.5 w-3.5" />
-                {t('chat.sources.pill', { count: sources })}
+                {t('chatView:chat.sources.pill', { count: sources })}
               </button>
             </div>
           )}

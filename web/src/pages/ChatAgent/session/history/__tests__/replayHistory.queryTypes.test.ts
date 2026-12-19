@@ -115,7 +115,7 @@ describe('history replay: query types', () => {
       role: 'notification',
       variant: 'info',
       content: '',
-      labelKey: 'chat.automatedNotice',
+      labelKey: 'chatView:chat.automatedNotice',
       detail: stored,
       detailKind: 'message',
       isHistory: true,
@@ -125,7 +125,7 @@ describe('history replay: query types', () => {
   it('draws the label with nothing to expand for an unknown type with no text', async () => {
     const rows = await openerOf('earnings_digest', '   ');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ role: 'notification', labelKey: 'chat.automatedNotice' });
+    expect(rows[0]).toMatchObject({ role: 'notification', labelKey: 'chatView:chat.automatedNotice' });
     expect(rows[0].detail).toBeUndefined();
     expect(rows[0].detailKind).toBeUndefined();
   });

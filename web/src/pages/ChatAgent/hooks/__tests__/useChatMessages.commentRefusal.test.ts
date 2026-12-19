@@ -44,7 +44,7 @@ const SHOWN: ArtifactCommentsShown = {
   }],
 };
 
-const BUSY = { kind: 'notice', message: 'chat.busyRunning' };
+const BUSY = { kind: 'notice', message: 'chatView:chat.busyRunning' };
 
 /** Refused at admission, inside the stream: no run was started. */
 const refusedInStream = async (_m: string, _ws: string, _t: string, { onEvent }: { onEvent: Emit }) => {

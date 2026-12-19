@@ -147,8 +147,8 @@ export function planProgress(steps: readonly PlanStep[]): { done: number; total:
 export function planHeading(steps: readonly PlanStep[], state: PlanState, t: TFunction): string {
   const { done, total, current } = planProgress(steps);
   return state === 'live' && current >= 0
-    ? t('chat.plan.headingRunning', { current: current + 1, total })
-    : t('chat.plan.headingSettled', { done, total });
+    ? t('chatView:chat.plan.headingRunning', { current: current + 1, total })
+    : t('chatView:chat.plan.headingSettled', { done, total });
 }
 
 export function stepTitle(step: PlanStep, index: number): string {

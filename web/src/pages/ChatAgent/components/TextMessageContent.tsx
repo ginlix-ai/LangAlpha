@@ -134,7 +134,7 @@ function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
   if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} />;
   if (err.kind === 'internal') {
-    return <ErrorDisplay parsed={{ title: t('chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
+    return <ErrorDisplay parsed={{ title: t('chatView:chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
   return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
 }
@@ -145,7 +145,7 @@ function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions
 function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (model: string) => string): string {
   return err.kind === 'notice' || err.ruleStop ? err.message
     : err.kind === 'upstream' ? upstreamFailureCopy(err, t, modelName).headline
-      : err.kind === 'internal' ? t('chat.errorInternalHeadline')
+      : err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline')
         : parseErrorMessage(err.message).title;
 }
 
@@ -294,7 +294,7 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
         )}
         {alsoTried.length > 0 && (
           <div className="mt-1 text-xs" style={{ color: 'var(--color-text-quaternary)' }}>
-            {t('chat.errorAttemptedModels')}{' '}
+            {t('chatView:chat.errorAttemptedModels')}{' '}
             {alsoTried.map((m, i) => (
               <React.Fragment key={m.model}>
                 {i > 0 && ', '}

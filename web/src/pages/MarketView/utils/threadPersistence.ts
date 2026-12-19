@@ -1,7 +1,6 @@
 import { userLocalStorage } from '@/lib/userStorage';
 import { displaySpelling } from '@/lib/bars/exchanges';
-
-const PREFIX = 'marketview_thread_id_';
+import { MARKET_THREAD_PREFIX as PREFIX } from './threadPointers';
 
 function keyFor(workspaceId: string, symbol: string): string {
   return `${PREFIX}${workspaceId}_${displaySpelling(symbol)}`;
@@ -66,17 +65,4 @@ export function clearMarketThreadId(
   if (!workspaceId || !symbol) return;
   userLocalStorage.removeItem(keyFor(workspaceId, symbol));
   legacyKeysFor(workspaceId, symbol).forEach((key) => userLocalStorage.removeItem(key));
-}
-
-/**
- * Removes every marketview_thread_id entry for the given workspace, across all
- * symbols. Mirrors ChatAgent's `removeStoredThreadId(workspaceId)` cleanup —
- * call when a workspace is deleted so its symbol-specific pointers don't
- * outlive it.
- */
-export function clearAllMarketThreadsForWorkspace(
-  workspaceId: string | null | undefined,
-): void {
-  if (!workspaceId) return;
-  userLocalStorage.removeByPrefix(`${PREFIX}${workspaceId}_`);
 }

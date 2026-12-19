@@ -55,10 +55,10 @@ export function ComputerClis({ computerId, clis, automatic, chosen = true, max, 
       <span className="flex items-center gap-2">
         <span className="inline-flex items-center gap-1">
           <label htmlFor={id} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('modelAccess.claudeCode.computer.clis')}
+            {t('models:modelAccess.claudeCode.computer.clis')}
           </label>
-          <InfoHint name={t('modelAccess.claudeCode.computer.clis')} id={`${id}-help`}>
-            {t('modelAccess.claudeCode.computer.clisHelp')}
+          <InfoHint name={t('models:modelAccess.claudeCode.computer.clis')} id={`${id}-help`}>
+            {t('models:modelAccess.claudeCode.computer.clisHelp')}
           </InfoHint>
         </span>
         <Select
@@ -76,7 +76,7 @@ export function ComputerClis({ computerId, clis, automatic, chosen = true, max, 
           }}
         >
           {offersAutomatic && (
-            <option value={AUTOMATIC}>{t('modelAccess.claudeCode.computer.clisAutomatic', { count: automatic })}</option>
+            <option value={AUTOMATIC}>{t('models:modelAccess.claudeCode.computer.clisAutomatic', { count: automatic })}</option>
           )}
           {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
             <option key={n} value={n}>{n}</option>

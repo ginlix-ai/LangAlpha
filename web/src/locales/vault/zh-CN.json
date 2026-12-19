@@ -113,5 +113,13 @@
     "failedRetry": "未导入，请重试。",
     "done_other": "已导入 {{count}} 个密钥",
     "takenMeanwhile_other": "在此期间，{{names}} 已在别处保存，现在导入会替换已保存的值。"
+  },
+  "cliApproval": {
+    "secretPlaceholder": "粘贴或输入值",
+    "secretFailed": "未能保存密钥，请重试。",
+    "secretNotWaiting": "这个请求已经结束，密钥没有保存。",
+    "secretUndelivered": "已保存，但请求已经结束，Agent 没有收到通知。",
+    "secretLimit": "密钥已存满 {{max}}/{{max}} 个。请先删除一个不再使用的密钥，再保存这个。",
+    "secretTakenMeanwhile": "在此期间，“{{name}}”已在别处保存，现在保存会替换它。"
   }
 }

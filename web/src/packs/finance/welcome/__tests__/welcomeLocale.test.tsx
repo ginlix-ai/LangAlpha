@@ -154,42 +154,42 @@ describe('the welcome flow in another language', () => {
 
   it('a switch mid-flow rewrites everything already said, the card being asked and the composer', async () => {
     renderFlow();
-    expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(en('onboarding.welcome.chat.lead.markets'));
+    expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(en('welcome:onboarding.welcome.chat.lead.markets'));
     expect(screen.getByTestId('welcome-answer-experience')).toHaveTextContent('Individual investor');
 
     await pickLanguage('简体中文');
 
     // The line being asked, and the ones answered above it.
     await waitFor(() =>
-      expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(zh('onboarding.welcome.chat.lead.markets')),
+      expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(zh('welcome:onboarding.welcome.chat.lead.markets')),
     );
-    expect(screen.getByText(zh('onboarding.welcome.chat.lead.experience'))).toBeInTheDocument();
-    expect(screen.getByText(zh('onboarding.welcome.chat.lead.risk'))).toBeInTheDocument();
+    expect(screen.getByText(zh('welcome:onboarding.welcome.chat.lead.experience'))).toBeInTheDocument();
+    expect(screen.getByText(zh('welcome:onboarding.welcome.chat.lead.risk'))).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: zh('onboarding.welcome.chat.greeting', { name: 'Ada' }) }),
+      screen.getByRole('heading', { name: zh('welcome:onboarding.welcome.chat.greeting', { name: 'Ada' }) }),
     ).toBeVisible();
     // What the user answered, put back in the new language.
     expect(screen.getByTestId('welcome-answer-brokerage')).toHaveTextContent(
-      zh('onboarding.welcome.chat.summary.skipped'),
+      zh('welcome:onboarding.welcome.chat.summary.skipped'),
     );
     expect(screen.getByTestId('welcome-answer-experience')).toHaveTextContent(
-      zh('onboarding.welcome.experience.types.individual.title'),
+      zh('welcome:onboarding.welcome.experience.types.individual.title'),
     );
-    expect(screen.getByTestId('welcome-answer-risk')).toHaveTextContent(zh('onboarding.welcome.risk.horizons.years'));
+    expect(screen.getByTestId('welcome-answer-risk')).toHaveTextContent(zh('welcome:onboarding.welcome.risk.horizons.years'));
     // The card being asked, its way on, the composer and the way out.
-    expect(screen.getByRole('checkbox', { name: zh('onboarding.welcome.markets.names.us') })).toBeChecked();
-    expect(screen.getByTestId('welcome-continue')).toHaveTextContent(zh('onboarding.welcome.continue'));
+    expect(screen.getByRole('checkbox', { name: zh('welcome:onboarding.welcome.markets.names.us') })).toBeChecked();
+    expect(screen.getByTestId('welcome-continue')).toHaveTextContent(zh('welcome:onboarding.welcome.continue'));
     expect(screen.getByTestId('composer')).toHaveAttribute(
       'placeholder',
-      zh('onboarding.welcome.chat.composer.waiting'),
+      zh('welcome:onboarding.welcome.chat.composer.waiting'),
     );
-    expect(screen.getByTestId('welcome-exit')).toHaveTextContent(zh('onboarding.welcome.skip'));
-    expect(screen.queryByText(en('onboarding.welcome.chat.lead.experience'))).not.toBeInTheDocument();
+    expect(screen.getByTestId('welcome-exit')).toHaveTextContent(zh('welcome:onboarding.welcome.skip'));
+    expect(screen.queryByText(en('welcome:onboarding.welcome.chat.lead.experience'))).not.toBeInTheDocument();
 
     // And back again.
     await pickLanguage('English');
     await waitFor(() =>
-      expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(en('onboarding.welcome.chat.lead.markets')),
+      expect(screen.getByTestId('welcome-turn-markets')).toHaveTextContent(en('welcome:onboarding.welcome.chat.lead.markets')),
     );
     expect(screen.getByTestId('welcome-answer-experience')).toHaveTextContent('Individual investor');
   });
@@ -215,17 +215,17 @@ describe('the welcome flow in another language', () => {
     renderFlow({ initialStep: 'agent' });
     await pickLanguage('简体中文');
     await waitFor(() =>
-      expect(screen.getByTestId('welcome-turn-agent')).toHaveTextContent(zh('onboarding.welcome.chat.lead.agent')),
+      expect(screen.getByTestId('welcome-turn-agent')).toHaveTextContent(zh('welcome:onboarding.welcome.chat.lead.agent')),
     );
     const picked = (key: string) => screen.getByRole('radio', { name: new RegExp(`^${zh(key)}`) });
-    expect(screen.getByRole('heading', { name: zh('onboarding.welcome.agent.deliverableTitle') })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: zh('onboarding.welcome.agent.proactivityTitle') })).toBeInTheDocument();
-    expect(picked('onboarding.welcome.agent.depth.thorough.title')).toBeChecked();
-    expect(picked('onboarding.welcome.agent.depth.light.title')).not.toBeChecked();
-    expect(picked('onboarding.welcome.agent.deliverable.markdown.title')).toBeChecked();
-    expect(picked('onboarding.welcome.agent.proactivity.when_needed.title')).toBeChecked();
+    expect(screen.getByRole('heading', { name: zh('welcome:onboarding.welcome.agent.deliverableTitle') })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: zh('welcome:onboarding.welcome.agent.proactivityTitle') })).toBeInTheDocument();
+    expect(picked('welcome:onboarding.welcome.agent.depth.thorough.title')).toBeChecked();
+    expect(picked('welcome:onboarding.welcome.agent.depth.light.title')).not.toBeChecked();
+    expect(picked('welcome:onboarding.welcome.agent.deliverable.markdown.title')).toBeChecked();
+    expect(picked('welcome:onboarding.welcome.agent.proactivity.when_needed.title')).toBeChecked();
     // The last question's way on is the start, in the new language too.
-    expect(screen.getByTestId('welcome-continue')).toHaveTextContent(zh('onboarding.welcome.start.submit'));
+    expect(screen.getByTestId('welcome-continue')).toHaveTextContent(zh('welcome:onboarding.welcome.start.submit'));
   });
 
   it('the answers carried on after a switch are the ones given before it', async () => {
@@ -233,7 +233,7 @@ describe('the welcome flow in another language', () => {
     await pickLanguage('简体中文');
     fireEvent.click(screen.getByTestId('welcome-continue'));
     expect(screen.getByTestId('welcome-turn-style')).toBeInTheDocument();
-    expect(screen.getByTestId('welcome-answer-markets')).toHaveTextContent(zh('onboarding.welcome.markets.names.us'));
+    expect(screen.getByTestId('welcome-answer-markets')).toHaveTextContent(zh('welcome:onboarding.welcome.markets.names.us'));
   });
 });
 

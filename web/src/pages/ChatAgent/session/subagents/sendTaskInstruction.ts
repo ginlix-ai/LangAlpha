@@ -48,10 +48,10 @@ export async function sendTaskInstruction(
     // a return; in a shared workspace another member's task refuses it; any
     // other failure says only that it was not sent.
     const notice = apiErrorStatus(err) === 409
-      ? 'chat.taskSteeringReturnedNotification'
+      ? 'chatView:chat.taskSteeringReturnedNotification'
       : apiErrorObject(err)?.type === OTHERS_TASK
-        ? 'sharedWorkspace.anotherMembersTask'
-        : 'chat.taskSteeringNotSentNotification';
+        ? 'workspaces:sharedWorkspace.anotherMembersTask'
+        : 'chatView:chat.taskSteeringNotSentNotification';
     returnTaskInstruction(taskRefs, { inputId, content }, rt.t(notice));
     rt.updateSubagentCard(agentId, { messages: taskRefs.messages });
     return;

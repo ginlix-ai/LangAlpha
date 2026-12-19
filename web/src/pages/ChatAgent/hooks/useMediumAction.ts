@@ -64,7 +64,7 @@ export function planUrlFor(computerId: string, back = CLAUDE_CODE_CHOICE_URL, la
 export const claudeCodeSpecRequest = (computerId: string, back = CLAUDE_CODE_CHOICE_URL, largest?: ResourceTier | null): SpecRequest => ({
   tier: CLAUDE_CODE_MIN_TIER,
   planUrl: planUrlFor(computerId, back, largest),
-  leadKey: 'modelAccess.claudeCode.medium.rowPlan',
+  leadKey: 'models:modelAccess.claudeCode.medium.rowPlan',
 });
 
 /** Takes `RESIZE_PARAM` off the address and opens Change spec as Claude Code
@@ -119,7 +119,7 @@ export function useResizeParam() {
         openComputerSpec(computer.computer_id, {
           tier: wanted ?? effectiveTier(computer),
           planUrl: null,
-          leadKey: 'computer.spec.planLimited',
+          leadKey: 'computers:computer.spec.planLimited',
           planChanged: true,
         });
         return;
@@ -178,9 +178,9 @@ export function useMediumAction(computerId: string | null | undefined): MediumAc
 /** A Claude Code model's picker row on a computer too small for it, by what
  *  picking it does. */
 const MEDIUM_HOLD: Readonly<Record<MediumAction['kind'], string>> = {
-  resize: 'chat.modelSelector.claudeCodeNeedsMedium',
-  plan: 'chat.modelSelector.claudeCodeNeedsMediumPlan',
-  resizing: 'chat.modelSelector.claudeCodeNeedsMediumResizing',
+  resize: 'chatView:chat.modelSelector.claudeCodeNeedsMedium',
+  plan: 'chatView:chat.modelSelector.claudeCodeNeedsMediumPlan',
+  resizing: 'chatView:chat.modelSelector.claudeCodeNeedsMediumResizing',
 };
 
 /** The hold a picker puts on Claude Code's models while `computerId` is too

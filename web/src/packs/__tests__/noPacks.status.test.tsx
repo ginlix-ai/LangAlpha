@@ -84,7 +84,7 @@ describe('the Status panel with no pack', () => {
     ));
     const sections = () => [...container.querySelectorAll('[data-status-section]')].map((el) => el.getAttribute('data-status-section'));
     expect(sections()).toEqual(['wakeups']);
-    expect(container.textContent).toContain(i18n.t('chat.wakeups.panelEmpty'));
+    expect(container.textContent).toContain(i18n.t('chatView:chat.wakeups.panelEmpty'));
     rerender(wrap(
       <ThreadStatusContext value={{ ...statusOf({ wakeups: { items: [timedWakeup()], userTimezone: null } }, [timedWakeup()]), latestPlan: { steps: PLAN, state: 'live' } }}>
         <StatusPanel />

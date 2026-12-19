@@ -16,7 +16,7 @@ import { withCopy } from '@/i18n';
 // load, the first time it shows a turn, so the palette opens without it.
 // Until it arrives the turn shows as plain text, and stays so if it cannot.
 const MarkdownBody = lazy<ComponentType<TurnBodyProps>>(() => withCopy(() => import('./PreviewMarkdown'), [
-  'filePanel',
+  'chatView', 'filePanel',
 ])().catch(() => ({ default: PlainBody })));
 
 interface PaneProps {
@@ -96,7 +96,7 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
   if (failure) {
     return (
       <p className="command-palette-pane-note">
-        {failure === 'missing' ? t('palette.preview.missing') : failure === 'busy' ? t('palette.busy') : t('palette.preview.failed')}
+        {failure === 'missing' ? t('commandPalette:palette.preview.missing') : failure === 'busy' ? t('commandPalette:palette.busy') : t('commandPalette:palette.preview.failed')}
       </p>
     );
   }

@@ -122,8 +122,8 @@ export function ArtifactFrames({
       );
     } else if (view.versionView.missing) {
       versionNotice = (
-        <VersionNotice title={t('pageViewer:versionNotFound', { seq: version })} hint={t('artifact.versionNotFoundHint')}>
-          <Button variant="outline" size="sm" onClick={() => view.versionView.pick(null)}>{t('artifact.showLive')}</Button>
+        <VersionNotice title={t('pageViewer:versionNotFound', { seq: version })} hint={t('filePanel:artifact.versionNotFoundHint')}>
+          <Button variant="outline" size="sm" onClick={() => view.versionView.pick(null)}>{t('filePanel:artifact.showLive')}</Button>
         </VersionNotice>
       );
     }

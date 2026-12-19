@@ -24,12 +24,12 @@ function Tool({ item, select, checked }: {
   const row = <>
     <span className="min-w-0 flex-1">
       <strong className="block font-medium">{name}</strong>
-      <span className="text-[13px] text-[var(--color-text-secondary)]">{t(`computer.dependencies.${name}`)}</span>
+      <span className="text-[13px] text-[var(--color-text-secondary)]">{t(`computers:computer.dependencies.${name}`)}</span>
     </span>
     <span className="inline-flex items-center gap-1 text-[13px]" style={{
       color: status === 'failed' ? 'var(--color-icon-danger)' : 'var(--color-text-secondary)',
     }}>
-      {t(`computer.dependencies.${status}`)}
+      {t(`computers:computer.dependencies.${status}`)}
       {path && <ChevronRight size={14} className="shrink-0 group-open:rotate-90" />}
     </span>
   </>;
@@ -42,7 +42,7 @@ function Tool({ item, select, checked }: {
       <div className="space-y-2 pb-3 text-[13px] text-[var(--color-text-secondary)]">
         <code className="block break-all">{path}</code>
         {item.package && <p className="break-all">{item.package} {item.version}</p>}
-        {status === 'failed' && <p>{t(name === 'Xvfb' ? 'computer.dependencies.headless' : 'computer.dependencies.failedHelp')}</p>}
+        {status === 'failed' && <p>{t(name === 'Xvfb' ? 'computers:computer.dependencies.headless' : 'computers:computer.dependencies.failedHelp')}</p>}
       </div>
     </details>
   );
@@ -61,12 +61,12 @@ function Inventory({ data }: { data: SystemInventory }) {
   };
   return <>
     {missing.length > 0 && <p className="computer-detail-copy">
-      {t(data.apt ? 'computer.dependencies.select' : 'computer.dependencies.noApt')}
+      {t(data.apt ? 'computers:computer.dependencies.select' : 'computers:computer.dependencies.noApt')}
     </p>}
     {(['base', 'extras'] as const).map(group => {
       const items = data.programs.filter(item => (item.name === 'curl' || item.name === 'tar') === (group === 'base'));
       return items.length > 0 && <div key={group}>
-        <h3 className="text-[13px] font-medium text-[var(--color-text-secondary)]">{t(`computer.dependencies.${group}`)}</h3>
+        <h3 className="text-[13px] font-medium text-[var(--color-text-secondary)]">{t(`computers:computer.dependencies.${group}`)}</h3>
         <div className="divide-y divide-[var(--color-border-muted)]">
           {items.map(item => (
             <Tool key={item.name} item={item} checked={chosen.includes(item.name)}
@@ -78,12 +78,12 @@ function Inventory({ data }: { data: SystemInventory }) {
     {canInstall && (
       <div className="space-y-2">
         <Button type="button" size="sm" disabled={!selected.length} aria-expanded={review} onClick={() => setReview(!review)}>
-          {t('computer.dependencies.review')}
+          {t('computers:computer.dependencies.review')}
         </Button>
         {review && selected.length > 0 && (
           <div className="space-y-2 text-[13px]">
-            <p>{t('computer.dependencies.install')}</p>
-            <CopyBox text={`${checkHelperPolicy} && sudo apt-get install --reinstall ${selected.join(' ')}`} label={t('computer.dependencies.copy')} />
+            <p>{t('computers:computer.dependencies.install')}</p>
+            <CopyBox text={`${checkHelperPolicy} && sudo apt-get install --reinstall ${selected.join(' ')}`} label={t('computers:computer.dependencies.copy')} />
           </div>
         )}
       </div>
@@ -106,13 +106,13 @@ export function SystemDependencies({ id }: { id: string }) {
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--color-text-secondary)]">
         <p role={query.isError ? 'alert' : 'status'} className="min-w-0 flex-[1_1_220px]">
-          {query.isFetching ? t('computer.dependencies.checking')
-            : query.isError ? t('computer.dependencies.loadError')
-            : data ? t('computer.dependencies.scope', { version: data.helper_version })
-            : t('computer.dependencies.older')}
+          {query.isFetching ? t('computers:computer.dependencies.checking')
+            : query.isError ? t('computers:computer.dependencies.loadError')
+            : data ? t('computers:computer.dependencies.scope', { version: data.helper_version })
+            : t('computers:computer.dependencies.older')}
         </p>
         <Button type="button" size="sm" variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>
-          {t('computer.dependencies.check')}
+          {t('computers:computer.dependencies.check')}
         </Button>
       </div>
       {data && !query.isError && !query.isFetching && <Inventory key={id} data={data} />}

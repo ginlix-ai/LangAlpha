@@ -928,7 +928,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         parentId: panelThreadId, workspaceId, message: send.message, ...attachments,
         liveContext: isLoading ? liveSideContext(liveMessages.get()) : null,
         options: { ...options, subagentsAllowed: subagentsToSend, ...tuningToSend },
-      }, t('chat.sideChat.title'));
+      }, t('chatView:chat.sideChat.title'));
       rememberSideDraft(queryClient, panelThreadId, tab);
       return tab;
     });
@@ -986,7 +986,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
         const obj = detail as { code?: string; message?: string };
         if (obj.code === 'workflow_active') {
-          thread.insertNotification(t('chat.compactBusy'), 'warning');
+          thread.insertNotification(t('chatView:chat.compactBusy'), 'warning');
           return;
         }
         const planWords = planActionText(t, detail as Record<string, unknown>, { ...planReader.current, now: Date.now() });
@@ -1019,10 +1019,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       const code = compactionErrorCode(err);
       if (isUserStoppedCompaction({ userStopped: userStoppedCompactionRef.current, errorCode: code })) {
         userStoppedCompactionRef.current = false;
-        thread.insertNotification(t('chat.compactionStopped'), 'info');
+        thread.insertNotification(t('chatView:chat.compactionStopped'), 'info');
         return;
       }
-      surfaceActionError(err, 'chat.compactionError');
+      surfaceActionError(err, 'chatView:chat.compactionError');
     };
 
     // Snapshot the generation BEFORE the await so a superseded compaction's late
@@ -1044,7 +1044,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       (cmd.name === 'compact' || cmd.name === 'offload') &&
       isManualCompactionInFlight({ isCompacting, isLoading })
     ) {
-      thread.insertNotification(t('chat.compactBusy'), 'warning');
+      thread.insertNotification(t('chatView:chat.compactBusy'), 'warning');
       return;
     }
 
@@ -1057,7 +1057,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         .then((data: Record<string, unknown>) => {
           clearIfCurrent(myGeneration);
           thread.landCompaction({
-            notice: t('chat.compactedNotification', { from: data.original_message_count }),
+            notice: t('chatView:chat.compactedNotification', { from: data.original_message_count }),
             detail: (data.summary_text as string | undefined) || undefined,
           });
         })
@@ -1077,7 +1077,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         .then((data: Record<string, unknown>) => {
           clearIfCurrent(myGeneration);
           thread.landCompaction({
-            notice: t('chat.offloadedNotification', {
+            notice: t('chatView:chat.offloadedNotification', {
               args: (data.offloaded_args as number) || 0,
               reads: (data.offloaded_reads as number) || 0,
             }),
@@ -1735,7 +1735,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     return (
       <div className="flex items-center justify-center h-full" style={{ backgroundColor: 'var(--color-bg-page)' }}>
         <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('chat.missingWorkspaceOrThread')}
+          {t('chatView:chat.missingWorkspaceOrThread')}
         </p>
       </div>
     );
@@ -1802,13 +1802,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               title={
                 activeAgentId !== 'main'
                   ? activeAgent?.ownerTaskId
-                    ? t('chat.backToWorkflow', 'Back to workflow')
-                    : t('chat.backToMain', 'Back to main')
+                    ? t('chatView:chat.backToWorkflow', 'Back to workflow')
+                    : t('chatView:chat.backToMain', 'Back to main')
                   : state?.fromThreadId
                     ? (fromBotName
                       ? t('agents.backToBot', { name: fromBotName })
-                      : state.fromHome === false ? t('chat.backToConversation') : t('agents.backToChiefOfStaff'))
-                    : t('workspace.backToThreads')
+                      : state.fromHome === false ? t('chatView:chat.backToConversation') : t('agents.backToChiefOfStaff'))
+                    : t('workspaces:workspace.backToThreads')
               }
             >
               <ArrowLeft className="h-5 w-5" />
@@ -1832,7 +1832,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   cannot be one. The title is the same action as a real control,
                   named by the words on it, with what it does as its description. */}
               {isMobile ? (
-                <button type="button" className="block max-w-full truncate text-left" title={t('chat.scrollToTop')} onClick={scrollThreadToTop}>
+                <button type="button" className="block max-w-full truncate text-left" title={t('chatView:chat.scrollToTop')} onClick={scrollThreadToTop}>
                   {workspaceName || t('thread.workspace')}
                 </button>
               ) : <ChatBreadcrumb crumbs={crumbs} />}
@@ -1851,7 +1851,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             )}
             {isLoadingHistory ? (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('chat.loadingHistory')}
+                {t('chatView:chat.loadingHistory')}
               </span>
             ) : null}
           </div>
@@ -1890,8 +1890,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 aria-pressed={rightPanelType === 'file'}
                 className="transition-colors hover:bg-(--color-border-muted) p-2 rounded-md md:p-1.5 md:-mr-2 md:rounded-[4px]"
                 style={{ color: 'var(--color-text-primary)' }}
-                title={t('chat.workspaceFiles')}
-                aria-label={t('chat.workspaceFiles')}
+                title={t('chatView:chat.workspaceFiles')}
+                aria-label={t('chatView:chat.workspaceFiles')}
               >
                 <PanelRight className="size-5 md:size-4" />
               </button>
@@ -2062,7 +2062,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 // Active agent not found (may have been removed) - fallback
                 <div className="flex items-center justify-center h-full">
                   <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t('chat.agentNotFound')}
+                    {t('chatView:chat.agentNotFound')}
                   </p>
                 </div>
               )}

@@ -58,7 +58,7 @@ export function WorkspaceLine({ name, at, done }: { name: string; at: number; do
             className="truncate text-[8px] font-medium leading-none"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            {t('chat.createWorkspaceCard.title')}
+            {t('chatView:chat.createWorkspaceCard.title')}
           </span>
           <span className="ml-auto flex">
             <Loader color="var(--color-icon-muted)" className="text-[7px]" />
@@ -72,7 +72,7 @@ export function WorkspaceLine({ name, at, done }: { name: string; at: number; do
             className="truncate text-[8px] leading-none"
             style={{ color: 'var(--color-text-tertiary)' }}
           >
-            {t('chat.createWorkspaceCard.created', { name })}
+            {t('chatView:chat.createWorkspaceCard.created', { name })}
           </span>
         </>
       )}
@@ -111,14 +111,14 @@ export function HandoffSlip({
             className="block h-[4.5px] w-[4.5px] rounded-full border"
             style={{ borderColor: 'var(--color-text-tertiary)' }}
           />,
-          'chat.analystCard.statusStarting',
+          'chatView:chat.analystCard.statusStarting',
         ]
       : now < finished
         ? [
             <Loader key="live" color="var(--color-accent-primary)" className="text-[7px]" />,
-            'chat.analystCard.statusWorking',
+            'chatView:chat.analystCard.statusWorking',
           ]
-        : [null, 'chat.analystCard.finished'];
+        : [null, 'chatView:chat.analystCard.finished'];
   return (
     <Appear at={at} className="grid grid-cols-[16px_minmax(0,1fr)] items-center gap-x-[7px] py-[3px]">
       <span
@@ -185,7 +185,7 @@ export function Provenance({
     (`MessageProvenanceLabel`): `From the Chief of Staff`. */
 export function FromChiefOfStaff() {
   const { t } = useTranslation();
-  return <Provenance icon={Bot}>{t('chat.provenance.fromChiefOfStaff')}</Provenance>;
+  return <Provenance icon={Bot}>{t('chatView:chat.provenance.fromChiefOfStaff')}</Provenance>;
 }
 
 /** A chat app's mark, as the app draws it: the favicon of the app's site. */
@@ -199,7 +199,7 @@ export function ViaApp({ app }: { app: string }) {
   const { t } = useTranslation();
   return (
     <Provenance logo={<AppLogo app={app} />}>
-      {t('chat.provenance.viaChannel', { platform: messagingAppName(app) })}
+      {t('chatView:chat.provenance.viaChannel', { platform: messagingAppName(app) })}
     </Provenance>
   );
 }
@@ -288,12 +288,12 @@ export function WorkflowCard({
   const spent = Math.round(tokens * progress(now, at, done - at));
   const meta: string[] = [];
   if (sent.length > 0) {
-    const count = t('chat.workflowRun.agents', { count: sent.length });
-    meta.push(running ? `${count} · ${t('chat.workflowRun.done', { count: settled })}` : count);
+    const count = t('chatView:chat.workflowRun.agents', { count: sent.length });
+    meta.push(running ? `${count} · ${t('chatView:chat.workflowRun.done', { count: settled })}` : count);
   }
   if (!running) meta.push(took);
   if (spent > 0) {
-    meta.push(t('chat.workflowRun.tokens', { value: compactNumber(spent, locale) }));
+    meta.push(t('chatView:chat.workflowRun.tokens', { value: compactNumber(spent, locale) }));
   }
   const small = 'text-[6px] leading-none';
   return (
@@ -321,7 +321,7 @@ export function WorkflowCard({
             ) : (
               <Check className="intro-pop h-1.5 w-1.5" strokeWidth={2.5} style={rv(0)} />
             )}
-            {t(running ? 'chat.taskCard.statusRunning' : 'chat.taskCard.statusCompleted')}
+            {t(running ? 'chat.taskCard.statusRunning' : 'chatView:chat.taskCard.statusCompleted')}
           </span>
           <ChevronRight
             className="h-2 w-2 shrink-0"
@@ -362,7 +362,7 @@ export function WorkflowCard({
             <span className="flex flex-col gap-[3px]">
               {hidden > 0 && (
                 <span className={small} style={{ color: 'var(--color-text-quaternary)' }}>
-                  {t('chat.workflowRun.earlier', { count: hidden })}
+                  {t('chatView:chat.workflowRun.earlier', { count: hidden })}
                 </span>
               )}
               {sent.slice(hidden).map((agent) => {
@@ -506,7 +506,7 @@ function FileCard({
   const open = (
     <>
       <PanelRight className="h-1.5 w-1.5" />
-      {t('chat.turnFiles.open')}
+      {t('chatView:chat.turnFiles.open')}
     </>
   );
   return (
@@ -600,7 +600,7 @@ export function FileStack({
       label: ext,
       meta: (
         <>
-          {t(`chat.turnFiles.kind.${kind}`)} · {ext}
+          {t(`chatView:chat.turnFiles.kind.${kind}`)} · {ext}
         </>
       ),
     };

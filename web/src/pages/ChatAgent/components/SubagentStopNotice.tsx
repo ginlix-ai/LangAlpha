@@ -77,7 +77,7 @@ function CreditStopNotice({ reason }: { reason: string }): React.ReactElement {
       <div className="flex items-center gap-2">
         <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
         <span className="text-[0.9375rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('chat.creditStop.title')}
+          {t('chatView:chat.creditStop.title')}
         </span>
       </div>
       <div className="text-sm wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>

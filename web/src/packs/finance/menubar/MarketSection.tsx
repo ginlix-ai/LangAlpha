@@ -21,7 +21,7 @@ function useDuration() {
   return (minutes: number) => {
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
-    return h > 0 ? t('menubar.duration.hoursMinutes', { h, m }) : t('menubar.duration.minutes', { m });
+    return h > 0 ? t('settings:menubar.duration.hoursMinutes', { h, m }) : t('settings:menubar.duration.minutes', { m });
   };
 }
 
@@ -34,10 +34,10 @@ function MarketStatusLine({ phase, active }: { phase: MarketPhase; active: boole
     left == null
       ? null
       : phase === 'open'
-        ? t('menubar.market.closesIn', { time: duration(left) })
+        ? t('settings:menubar.market.closesIn', { time: duration(left) })
         : phase === 'pre'
-          ? t('menubar.market.opensIn', { time: duration(left) })
-          : t('menubar.market.endsIn', { time: duration(left) });
+          ? t('settings:menubar.market.opensIn', { time: duration(left) })
+          : t('settings:menubar.market.endsIn', { time: duration(left) });
   return (
     <div className="mb-status">
       <span className="mb-status-dot" data-phase={phase} aria-hidden="true" />
@@ -84,7 +84,7 @@ export function MarketSection({ active, settings }: SectionProps) {
   const marketStatus = usePanelMarketStatus();
   const tiles = useQuoteTiles(settings.panel.tiles, active, marketStatus, { lines: true });
   return (
-    <section className="mb-section mb-market" aria-label={t('menubar.market.title')}>
+    <section className="mb-section mb-market" aria-label={t('settings:menubar.market.title')}>
       <MarketStatusLine phase={marketPhase(marketStatus)} active={active} />
       {tiles.length > 0 && (
         <div className="mb-tiles">

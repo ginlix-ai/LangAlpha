@@ -292,7 +292,7 @@ describe('a dismissed run', () => {
 
   it('keeps the way back to a rejected key once dismissed', () => {
     const a = dismissed({ ...automation('cron', 'disabled', 'failed'), disable_reason: 'provider_auth' });
-    expect(attentionLinks(a).map((l) => l.labelKey)).toEqual(['chat.modelSelector.manageModels']);
+    expect(attentionLinks(a).map((l) => l.labelKey)).toEqual(['chatView:chat.modelSelector.manageModels']);
   });
 
   it('asks again when a newer run fails', () => {

@@ -5,7 +5,7 @@ import type { Workspace } from '@/types/api';
 import { withCopy } from '@/i18n';
 
 const CreateWorkspaceModal = lazy(withCopy(() => import('@/pages/ChatAgent/components/CreateWorkspaceModal'), [
-  'filePanel',
+  'chatView', 'computers', 'filePanel', 'workspaces',
 ]));
 
 /** Keep the opening form visible while the workspace dialog and its copy load. */

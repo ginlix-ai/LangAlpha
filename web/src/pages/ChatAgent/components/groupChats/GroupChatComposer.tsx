@@ -244,8 +244,8 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
             onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}
             disabled={disabled}
             className="press tap-target inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg text-(--color-icon-muted) hover:bg-foreground/5 hover:text-(--color-text-muted)"
-            aria-label={t('chat.composer.attachFile')}
-            title={t('chat.composer.attachFile')}
+            aria-label={t('chatView:chat.composer.attachFile')}
+            title={t('chatView:chat.composer.attachFile')}
             data-testid="group-chat-attach"
           >
             <Plus className="h-4 w-4" />
@@ -312,7 +312,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
       />
       {calledBot?.joins && (
         <p className="px-4 pt-1.5 text-xs text-(--color-text-tertiary)" data-testid="group-chat-joins-note">
-          {t('chat.mention.joinsNote', { name: calledBot.name })}
+          {t('chatView:chat.mention.joinsNote', { name: calledBot.name })}
         </p>
       )}
     </div>

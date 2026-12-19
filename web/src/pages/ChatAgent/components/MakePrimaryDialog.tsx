@@ -95,8 +95,8 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
         aria-busy={busy}
       >
         {asksBackup
-          ? t('computer.makePrimary.backupConfirm', 'Turn on and make primary')
-          : t('computer.makePrimary.button', 'Make primary')}
+          ? t('computers:computer.makePrimary.backupConfirm', 'Turn on and make primary')
+          : t('computers:computer.makePrimary.button', 'Make primary')}
       </Button>
     </div>
   );
@@ -105,8 +105,8 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
     <ModalShell
       labelId={titleId}
       title={asksBackup
-        ? t('computer.makePrimary.backupTitle', 'Turn on backup for {{name}}?', { name })
-        : t('computer.makePrimary.title', 'Make {{name}} primary?', { name })}
+        ? t('computers:computer.makePrimary.backupTitle', 'Turn on backup for {{name}}?', { name })
+        : t('computers:computer.makePrimary.title', 'Make {{name}} primary?', { name })}
       onClose={onClose}
       closeDisabled={busy}
       width="narrow"
@@ -117,7 +117,7 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
       {asksBackup && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           {t(
-            'computer.makePrimary.backupBody',
+            'computers:computer.makePrimary.backupBody',
             "Home will live on this computer. With backup on, Home can be restored if it's lost.",
           )}
         </p>
@@ -137,28 +137,28 @@ function MakePrimaryDialog({ computer, placement, onClose, onConfirm, busy, erro
 function copyText(copy: MakePrimaryCopy, { name, placement }: { name: string; placement: HomePlacement | undefined }, t: Translate) {
   switch (copy) {
     case 'homeStays':
-      return t('computer.makePrimary.body', 'New workspaces will be created on {{name}}.', { name });
+      return t('computers:computer.makePrimary.body', 'New workspaces will be created on {{name}}.', { name });
     case 'fromBackup':
       return t(
-        'computer.makePrimary.fromBackup',
+        'computers:computer.makePrimary.fromBackup',
         "{{from}} can't be reached, so Home is restored on {{name}} from its last backup.",
         { name, from: placement?.computer_name ?? '' },
       );
     case 'ownMachineStandIn':
       return t(
-        'computer.makePrimary.ownMachineStandIn',
+        'computers:computer.makePrimary.ownMachineStandIn',
         "New workspaces will be created on {{name}}, and Home moves there too. While {{name}} can't be reached, the Chief of Staff works on {{cloud}}, starting it if it's stopped, and copies what it writes back into Home when {{name}} returns.",
         { name, cloud: placement?.stand_in?.name ?? '' },
       );
     case 'ownMachineWaits':
       return t(
-        'computer.makePrimary.ownMachineWaits',
+        'computers:computer.makePrimary.ownMachineWaits',
         "New workspaces will be created on {{name}}, and Home moves there too. While {{name}} can't be reached, the Chief of Staff waits for it.",
         { name },
       );
     default:
       return t(
-        'computer.makePrimary.bodyHomeMoves',
+        'computers:computer.makePrimary.bodyHomeMoves',
         'New workspaces will be created on {{name}}, and Home, where the Chief of Staff keeps its files, moves there too.',
         { name },
       );
@@ -202,14 +202,14 @@ export function MakePrimaryButton({
         <span aria-hidden="true" className="inline-flex">
           <Loader size={12} className="text-(--color-accent-primary)" />
         </span>
-        {t('computer.makePrimary.movingHome', 'Moving Home…')}
+        {t('computers:computer.makePrimary.movingHome', 'Moving Home…')}
       </span>
     );
   }
   return (
     <Button variant="ghost" size="sm" className="gap-1.5" onClick={onClick} disabled={disabled} aria-describedby={describedBy}>
       <House className="h-3.5 w-3.5" />
-      {t('computer.makePrimary.button', 'Make primary')}
+      {t('computers:computer.makePrimary.button', 'Make primary')}
     </Button>
   );
 }

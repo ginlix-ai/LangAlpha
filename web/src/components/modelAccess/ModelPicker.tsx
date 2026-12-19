@@ -78,9 +78,9 @@ function ListedRow({ picker, model }: { picker: ModelPickerState; model: ListedM
   const { t } = useTranslation();
   const locale = useLocale();
   const parts: string[] = [];
-  if (model.context_window) parts.push(t('modelAccess.models.context', { size: compact(model.context_window, locale) }));
+  if (model.context_window) parts.push(t('models:modelAccess.models.context', { size: compact(model.context_window, locale) }));
   if (model.pricing?.input != null && model.pricing?.output != null) {
-    parts.push(t('modelAccess.models.price', { input: formatTokenPrice(model.pricing.input, locale), output: formatTokenPrice(model.pricing.output, locale) }));
+    parts.push(t('models:modelAccess.models.price', { input: formatTokenPrice(model.pricing.input, locale), output: formatTokenPrice(model.pricing.output, locale) }));
   }
   const name = picker.nameOf(model);
   return (
@@ -92,7 +92,7 @@ function ListedRow({ picker, model }: { picker: ModelPickerState; model: ListedM
         <>
           {/* A model the gateway's catalog describes runs tuned by it, known or not. */}
           {(model.known || !model.described) && (
-            <Tag>{t(model.known ? 'modelAccess.models.known' : 'modelAccess.models.notTuned')}</Tag>
+            <Tag>{t(model.known ? 'models:modelAccess.models.known' : 'models:modelAccess.models.notTuned')}</Tag>
           )}
           {parts.length > 0 && (
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
@@ -126,10 +126,10 @@ function CustomModelForm({ provider, onAdd, onClose }: { provider: string; onAdd
 }
 
 const FALLBACK_NOTE: Record<string, string> = {
-  needs_reauth: 'modelAccess.models.fallbackReauth',
-  refresh_unavailable: 'modelAccess.models.fallbackRetry',
-  unauthorized: 'modelAccess.models.fallbackRefused',
-  no_api_access: 'modelAccess.models.fallbackNoApiAccess',
+  needs_reauth: 'models:modelAccess.models.fallbackReauth',
+  refresh_unavailable: 'models:modelAccess.models.fallbackRetry',
+  unauthorized: 'models:modelAccess.models.fallbackRefused',
+  no_api_access: 'models:modelAccess.models.fallbackNoApiAccess',
 };
 
 /** The picker's view: what is ready, what is not on this connection, the
@@ -158,8 +158,8 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
   const noResults = !!picker.searchedFor && picker.results.length === 0 && !picker.searching;
   const searchRows = picker.searchedFor && !noResults ? picker.results.slice(0, RESULT_CAP) : knownSuggestions;
   const searchNote = noResults
-    ? t('modelAccess.models.noResults', { query: picker.searchedFor })
-    : !picker.searchedFor && knownSuggestions.length > 0 ? t('modelAccess.models.suggested') : null;
+    ? t('models:modelAccess.models.noResults', { query: picker.searchedFor })
+    : !picker.searchedFor && knownSuggestions.length > 0 ? t('models:modelAccess.models.suggested') : null;
 
   return (
     <div className="flex flex-col gap-4" role="group" aria-labelledby={labelledBy}>
@@ -169,13 +169,13 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
           {picker.listing ? (
             <StatusLabel status="working" />
           ) : picker.listFallback ? (
-            <QuietNote>{t(FALLBACK_NOTE[picker.fallbackReason ?? ''] ?? 'modelAccess.models.fallback')}</QuietNote>
+            <QuietNote>{t(FALLBACK_NOTE[picker.fallbackReason ?? ''] ?? 'models:modelAccess.models.fallback')}</QuietNote>
           ) : (
-            <QuietNote>{t('modelAccess.models.fromList')}</QuietNote>
+            <QuietNote>{t('models:modelAccess.models.fromList')}</QuietNote>
           )}
           <Button type="button" variant="ghost" size="sm" onClick={picker.refresh} disabled={picker.refreshing} className="h-7 gap-1.5 px-2 text-xs">
             <RefreshCw aria-hidden="true" className="h-3 w-3" />
-            {t('modelAccess.models.refresh')}
+            {t('models:modelAccess.models.refresh')}
           </Button>
         </div>
       )}
@@ -183,7 +183,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
       {picker.ready.length > 0 && (
         <section className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.models.ready')}</h4>
+            <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.models.ready')}</h4>
             {/* Once the list has settled, so it picks what the provider confirmed. */}
             {picker.ready.length > 1 && !picker.listing && (
               <Button
@@ -194,7 +194,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
                 disabled={picker.ready.every((r) => picker.selected.has(r.name))}
                 className="h-7 px-2 text-xs"
               >
-                {t('modelAccess.models.selectAll')}
+                {t('models:modelAccess.models.selectAll')}
               </Button>
             )}
           </div>
@@ -206,7 +206,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
 
       {picker.missing.length > 0 && (
         <QuietNote>
-          {t(isSubscriptionProvider(picker.provider) ? 'modelAccess.models.missingPlan' : 'modelAccess.models.missingKey', {
+          {t(isSubscriptionProvider(picker.provider) ? 'models:modelAccess.models.missingPlan' : 'models:modelAccess.models.missingKey', {
             models: picker.missing.map(label).join(', '),
           })}
         </QuietNote>
@@ -214,14 +214,14 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
 
       {picker.yours.length > 0 && (
         <section className="flex flex-col gap-1">
-          <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.models.yours')}</h4>
+          <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.models.yours')}</h4>
           {picker.yours.map((m) => (
             <PickRow
               key={m}
               checked={picker.selected.has(m)}
               onToggle={() => picker.toggle(m)}
               label={m}
-              meta={<Tag>{t('modelAccess.models.notTuned')}</Tag>}
+              meta={<Tag>{t('models:modelAccess.models.notTuned')}</Tag>}
               onRemove={() => picker.removeYours(m)}
               removeLabel={t('setup:removeModel', { model: m })}
             />
@@ -232,7 +232,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
       {picker.searchFirst ? (
         <section className="flex flex-col gap-2">
           <label htmlFor={searchId} className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('modelAccess.models.searchLabel')}
+            {t('models:modelAccess.models.searchLabel')}
           </label>
           <div className="relative">
             <Search aria-hidden="true" className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--color-text-tertiary)' }} />
@@ -241,7 +241,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               type="search"
               value={picker.query}
               onChange={(e) => picker.setQuery(e.target.value)}
-              placeholder={t('modelAccess.models.searchPlaceholder')}
+              placeholder={t('models:modelAccess.models.searchPlaceholder')}
               className="pl-8"
               autoComplete="off"
               spellCheck={false}
@@ -253,7 +253,7 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               {searchNote && <QuietNote>{searchNote}</QuietNote>}
               {searchRows.map((m) => <ListedRow key={m.id} picker={picker} model={m} />)}
               {picker.searchedFor && picker.results.length > RESULT_CAP && (
-                <QuietNote>{t('modelAccess.models.moreResults', { count: picker.results.length - RESULT_CAP })}</QuietNote>
+                <QuietNote>{t('models:modelAccess.models.moreResults', { count: picker.results.length - RESULT_CAP })}</QuietNote>
               )}
             </div>
           )}
@@ -270,18 +270,18 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
               style={{ color: 'var(--color-text-secondary)' }}
             >
               <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', showAll && 'rotate-180')} />
-              {t(showAll ? 'modelAccess.models.hideAll' : 'modelAccess.models.showAll', { count: visibleOthers.length })}
+              {t(showAll ? 'models:modelAccess.models.hideAll' : 'models:modelAccess.models.showAll', { count: visibleOthers.length })}
             </button>
           <Disclosure open={showAll} id={othersId}>
             <div className="flex flex-col gap-2 pt-2">
-              <QuietNote>{t('modelAccess.models.notTunedNote')}</QuietNote>
+              <QuietNote>{t('models:modelAccess.models.notTunedNote')}</QuietNote>
               {picker.others.length > 12 && (
                 <Input
                   type="search"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  placeholder={t('modelAccess.models.filterPlaceholder')}
-                  aria-label={t('modelAccess.models.filterPlaceholder')}
+                  placeholder={t('models:modelAccess.models.filterPlaceholder')}
+                  aria-label={t('models:modelAccess.models.filterPlaceholder')}
                   autoComplete="off"
                   spellCheck={false}
                 />

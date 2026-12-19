@@ -78,7 +78,7 @@ function ImageLoadFailed({ name }: { name: string | undefined }) {
   const { t } = useTranslation();
   return (
     <span className="text-xs my-2 inline-block" style={{ color: 'var(--color-text-tertiary)' }}>
-      {t('chat.imageLoadFailed', { name })}
+      {t('chatView:chat.imageLoadFailed', { name })}
     </span>
   );
 }

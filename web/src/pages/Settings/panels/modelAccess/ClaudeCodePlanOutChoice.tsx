@@ -15,8 +15,8 @@ import { ModeCard } from './ModeCard';
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage';
 
 const CHOICES: readonly { value: PlanOut; label: string; detail: string }[] = [
-  { value: 'stop', label: 'claudeCodePlan.runsOut.stop', detail: 'claudeCodePlan.runsOut.stopDetail' },
-  { value: 'credits', label: 'claudeCodePlan.runsOut.credits', detail: 'claudeCodePlan.runsOut.creditsDetail' },
+  { value: 'stop', label: 'models:claudeCodePlan.runsOut.stop', detail: 'models:claudeCodePlan.runsOut.stopDetail' },
+  { value: 'credits', label: 'models:claudeCodePlan.runsOut.credits', detail: 'models:claudeCodePlan.runsOut.creditsDetail' },
 ];
 
 /**
@@ -56,9 +56,9 @@ export function ClaudeCodePlanOutChoice({ tokenRows }: { tokenRows: TokenRow[] }
     <section aria-labelledby={headingId} className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1">
         <h3 id={headingId} className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('claudeCodePlan.runsOut.title')}
+          {t('models:claudeCodePlan.runsOut.title')}
         </h3>
-        <InfoHint name={t('claudeCodePlan.runsOut.title')} id={detailsId}>
+        <InfoHint name={t('models:claudeCodePlan.runsOut.title')} id={detailsId}>
           {CHOICES.map(({ value, label, detail }) => (
             <span key={value} className="block not-first:mt-1.5">
               <span className="font-medium">{t(label)}</span>: {t(detail)}{' '}
@@ -83,14 +83,14 @@ export function ClaudeCodePlanOutChoice({ tokenRows }: { tokenRows: TokenRow[] }
       </div>
       {creditsOn.length > 0 && (
         <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('claudeCodePlan.runsOut.note', { names: formatList(creditsOn, locale) })}{' '}
+          {t('models:claudeCodePlan.runsOut.note', { names: formatList(creditsOn, locale) })}{' '}
           <a
             href={CLAUDE_USAGE_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="tap-target inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
           >
-            {t('claudeCodePlan.runsOut.noteLink')}
+            {t('models:claudeCodePlan.runsOut.noteLink')}
             <ExternalLink aria-hidden="true" className="h-3 w-3" />
           </a>
         </p>

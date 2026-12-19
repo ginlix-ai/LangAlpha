@@ -140,8 +140,8 @@ describe('naming the organization', () => {
   const t = (key: string, opts?: Record<string, unknown>) => (opts ? `${key}:${JSON.stringify(opts)}` : key);
 
   it("names it in the key's own wording, or takes the unnamed variant", () => {
-    expect(orgWords(t, 'Northfield', 'organization.share.membersCanView')).toBe('organization.share.membersCanView:{"organization":"Northfield"}');
-    expect(orgWords(t, null, 'organization.share.membersCanView')).toBe('organization.share.membersCanViewUnnamed');
+    expect(orgWords(t, 'Northfield', 'org:organization.share.membersCanView')).toBe('org:organization.share.membersCanView:{"organization":"Northfield"}');
+    expect(orgWords(t, null, 'org:organization.share.membersCanView')).toBe('org:organization.share.membersCanViewUnnamed');
     expect(orgWords(t, null, 'k', { count: 2 })).toBe('kUnnamed:{"count":2}');
   });
 

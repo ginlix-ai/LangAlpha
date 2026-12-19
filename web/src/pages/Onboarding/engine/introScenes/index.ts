@@ -16,9 +16,9 @@ type SceneLoader = () => Promise<SceneMap>;
 // downloads none. Most intros take one module; the chat intro takes two and
 // the thread intro three, one for each part of the app they show, and more
 // where a pack adds a step with a module of its own.
-const chat = withCopy(() => import('./chat').then((m): SceneMap => m.chatScenes), ['filePanel', 'toolArtifact']);
+const chat = withCopy(() => import('./chat').then((m): SceneMap => m.chatScenes), ['chatView', 'filePanel', 'toolArtifact']);
 const share = withCopy(() => import('./share').then((m): SceneMap => m.shareScenes), [
-  'filePanel', 'publish', 'toolArtifact',
+  'chatView', 'filePanel', 'publish', 'toolArtifact',
 ]);
 const workspaces = () => import('./workspaces').then((m): SceneMap => m.workspaceScenes);
 const threadFiles = withCopy(() => import('./threadFiles').then((m): SceneMap => m.threadFileScenes), [

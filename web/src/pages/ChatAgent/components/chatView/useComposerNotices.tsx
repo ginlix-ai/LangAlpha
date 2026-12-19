@@ -110,8 +110,8 @@ function useLapsedNotice(lapsed: ThreadModel['lapsed'], label: Labels['name']): 
   const { t } = useTranslation();
   const reason = lapsed?.reason ?? null;
   const text = lapsed
-    ? t(reason === 'missing' ? 'chat.threadModel.notConnected' : 'chat.threadModel.lapsed', {
-      account: t(`modelAccess.${subscriptionKey(lapsed.provider)}.name`),
+    ? t(reason === 'missing' ? 'chatView:chat.threadModel.notConnected' : 'chatView:chat.threadModel.lapsed', {
+      account: t(`models:modelAccess.${subscriptionKey(lapsed.provider)}.name`),
       model: label(lapsed.model),
     })
     : null;
@@ -145,7 +145,7 @@ function usePlanNotice(
   const hidden = useNearingHidden();
   const near = claudeCode ? planNearing(plan, claudeCode, clock.now, hidden) : null;
   const text = claudeCode ? composerPlanLine(t, plan, planOut, claudeCode, clock, hidden) : null;
-  const hideLabel = t('claudeCodePlan.hideNearing');
+  const hideLabel = t('models:claudeCodePlan.hideNearing');
   // The notice is memoized over what it says, never over the plan's objects.
   const nearWindow = near?.window ?? null;
   const nearReset = near?.resetsAt ?? null;
@@ -183,7 +183,7 @@ function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault'], label: La
   // Only a Default the cloud steps would let run is one to set up here; held
   // for another reason (an own computer offline), the composer's model says it.
   const text = heldDefault && steps.status === 'pending'
-    ? t('modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
+    ? t('models:modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
     : null;
   const heldModel = heldDefault?.model ?? null;
   return useMemo<ComposerNotice | null>(
@@ -218,17 +218,17 @@ export function useFallbackNotice({ threadId, model, chat, pickModel, labels }: 
     // The provider distinguishes past routes without attributing the
     // reply to a key the user may only have added since.
     const label = distinctLabel(labels.name, labels.provider, from, to);
-    const answer = t('chat.modelFallbackAnswer', { to: label(to) });
+    const answer = t('chatView:chat.modelFallbackAnswer', { to: label(to) });
     const payer = labels.payer(to);
     return {
       key: `fallback:${threadId}:${from}:${to}`,
       tone: 'warning',
       fitContent: true,
-      title: t('chat.modelTroubleTitle', { from: label(from) }),
-      text: payer ? `${answer}\n${t('chat.switchModelPayer', { payer })}` : answer,
+      title: t('chatView:chat.modelTroubleTitle', { from: label(from) }),
+      text: payer ? `${answer}\n${t('chatView:chat.switchModelPayer', { payer })}` : answer,
       content: (
         <NoticeBody>
-          <NoticeAction onClick={onSwitch} closes>{t('chat.switchModel')}</NoticeAction>
+          <NoticeAction onClick={onSwitch} closes>{t('chatView:chat.switchModel')}</NoticeAction>
         </NoticeBody>
       ),
     };
@@ -260,8 +260,8 @@ export function useDefaultOfferNotice(
     return {
       key: `offer:${threadId}:${model}`,
       tone: 'offer',
-      title: t('chat.threadModel.offer', { model: label(model) }),
-      text: t('chat.threadModel.currentDefault', { defaultModel: label(previous) }),
+      title: t('chatView:chat.threadModel.offer', { model: label(model) }),
+      text: t('chatView:chat.threadModel.currentDefault', { defaultModel: label(previous) }),
       // Drop a pending scope question when either side of the change moves.
       content: <DefaultModelOfferNotice key={JSON.stringify([threadId, model, previous])} model={model} label={label} />,
       onDismiss: dismissOffer,
@@ -275,7 +275,7 @@ function useSubagentsOfferNotice(
   { offer, closeOffer, expireOffer }: ThreadSubagents,
 ): ComposerNotice | null {
   const { t } = useTranslation();
-  const text = offer === null ? null : t(offer ? 'chat.threadSubagents.offerOn' : 'chat.threadSubagents.offerOff');
+  const text = offer === null ? null : t(offer ? 'chatView:chat.threadSubagents.offerOn' : 'chatView:chat.threadSubagents.offerOff');
   return useMemo<ComposerNotice | null>(() => (offer === null || !text ? null : {
     // Keyed by the value, so an offer for the other side opens anew.
     key: `subagents:${threadId}:${offer}`,

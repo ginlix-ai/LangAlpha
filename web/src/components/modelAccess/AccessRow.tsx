@@ -67,7 +67,7 @@ export function AccessRow({
     <span className="flex min-w-0 items-baseline gap-2">
       <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
       {tag && <span className="shrink-0 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{tag}</span>}
-      {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('modelAccess.unverifiedTag')}</span>}
+      {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('models:modelAccess.unverifiedTag')}</span>}
     </span>
   );
   // A masked key reads as one in the code face; an account or URL does not.

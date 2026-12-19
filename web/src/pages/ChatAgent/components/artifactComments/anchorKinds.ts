@@ -71,7 +71,7 @@ function regionHeading(t: TFunction, a: RegionAnchor): Heading {
   if (a.boxes.length !== 1 || !box?.quote) return { label: regionPhrase(t, a), quote: null };
   return {
     label: box.page ? t('pageViewer:comments.onPage', { page: box.page }) : t('pageViewer:comments.onBox'),
-    quote: t('chat.artifactComments.message.quote', { quote: box.quote }),
+    quote: t('chatView:chat.artifactComments.message.quote', { quote: box.quote }),
   };
 }
 
@@ -106,7 +106,7 @@ const KINDS = {
     partLabels: () => null,
     heading: (t, a) => ({
       label: a.label ? onLabel(t, a.label) : a.page ? t('pageViewer:comments.onPage', { page: a.page }) : t('pageViewer:comments.onText'),
-      quote: a.quote ? t('chat.artifactComments.message.quote', { quote: a.quote }) : null,
+      quote: a.quote ? t('chatView:chat.artifactComments.message.quote', { quote: a.quote }) : null,
     }),
     phrase: (t, a) => (a.quote ? t('pageViewer:comments.onQuote', { quote: oneLine(a.quote, 36) }) : t('pageViewer:comments.onText')),
     outline: 'words',

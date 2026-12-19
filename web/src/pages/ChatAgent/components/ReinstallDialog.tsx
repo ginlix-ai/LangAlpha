@@ -89,15 +89,15 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   const choices: RadioCardOption<FolderChoice>[] = [
     {
       value: 'take_back',
-      title: t('computer.reinstall.takeBack', 'Take the folder back'),
+      title: t('computers:computer.reinstall.takeBack', 'Take the folder back'),
       description: failure?.owner
         ? t(
-            'computer.reinstall.takeBackOwned',
+            'computers:computer.reinstall.takeBackOwned',
             'Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.',
             { folder: root },
           )
         : t(
-            'computer.reinstall.takeBackDesc',
+            'computers:computer.reinstall.takeBackDesc',
             'Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.',
             { folder: root },
           ),
@@ -105,8 +105,8 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
     },
     {
       value: 'new',
-      title: t('computer.reinstall.newFolder', 'Use a new folder'),
-      description: t('computer.reinstall.newFolderDesc', 'Start again in another folder on this machine. The old folder is left as it is.'),
+      title: t('computers:computer.reinstall.newFolder', 'Use a new folder'),
+      description: t('computers:computer.reinstall.newFolderDesc', 'Start again in another folder on this machine. The old folder is left as it is.'),
       disabled: busy,
     },
   ];
@@ -118,7 +118,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
         {t('common.cancel')}
       </Button>
       <Button type="submit" form={formId} disabled={busy || !body} aria-busy={busy}>
-        {busy ? t('computer.reinstall.submitting', 'Reinstalling...') : t('computer.reinstall.submit', 'Reinstall')}
+        {busy ? t('computers:computer.reinstall.submitting', 'Reinstalling...') : t('computers:computer.reinstall.submit', 'Reinstall')}
       </Button>
     </div>
   );
@@ -126,9 +126,9 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.reinstall.title', 'Reinstall {{name}}', { name: computer.name })}
+      title={t('computers:computer.reinstall.title', 'Reinstall {{name}}', { name: computer.name })}
       subtitle={t(
-        'computer.reinstall.desc',
+        'computers:computer.reinstall.desc',
         'Choose the folder this computer works in on its machine. It starts again once that is set up.',
       )}
       onClose={onClose}
@@ -144,12 +144,12 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
           options={options}
           value={choice}
           onChange={setChoice}
-          label={t('computer.reinstall.folderLabel', 'Folder')}
+          label={t('computers:computer.reinstall.folderLabel', 'Folder')}
         />
         {choice === 'new' && (
           <div className="flex flex-col gap-1">
             <label htmlFor={folderId} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('computer.reinstall.newFolderLabel', 'New folder')}
+              {t('computers:computer.reinstall.newFolderLabel', 'New folder')}
             </label>
             <Input
               id={folderId}
@@ -164,9 +164,9 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
             />
             <span id={hintId} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {backupOn
-                ? t('computer.reinstall.newFolderBackup', 'Workspace files come back from their backup.')
+                ? t('computers:computer.reinstall.newFolderBackup', 'Workspace files come back from their backup.')
                 : t(
-                    'computer.reinstall.newFolderNoBackup',
+                    'computers:computer.reinstall.newFolderNoBackup',
                     'Backup is off for this computer, so workspace files stay in {{folder}}. Copy them over yourself if you need them.',
                     { folder: root },
                   )}
@@ -183,7 +183,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
             {takeNew && (
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {t(
-                  'computer.reinstall.takeNewNote',
+                  'computers:computer.reinstall.takeNewNote',
                   'Taking it stops that computer working there. The files in it stay. Or enter another folder.',
                 )}{' '}
                 <button
@@ -192,14 +192,14 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
                   style={{ color: 'var(--color-text-primary)' }}
                   onClick={() => send(takeNew)}
                 >
-                  {t('computer.reinstall.takeNew', 'Take this folder')}
+                  {t('computers:computer.reinstall.takeNew', 'Take this folder')}
                 </button>
               </p>
             )}
             {takeBackAgain && (
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {t(
-                  'computer.reinstall.takeBackAgainNote',
+                  'computers:computer.reinstall.takeBackAgainNote',
                   'Taking it back stops that computer working there. The files in it stay.',
                 )}{' '}
                 <button
@@ -208,7 +208,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
                   style={{ color: 'var(--color-text-primary)' }}
                   onClick={() => send(takeBackAgain)}
                 >
-                  {t('computer.reinstall.takeBackAgain', 'Take it back from that computer')}
+                  {t('computers:computer.reinstall.takeBackAgain', 'Take it back from that computer')}
                 </button>
               </p>
             )}

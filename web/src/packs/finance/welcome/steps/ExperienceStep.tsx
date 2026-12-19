@@ -53,13 +53,13 @@ export function ExperienceStep({ labelledBy, profile, onChange }: ExperienceStep
               value={type}
               icon={<Icon className="h-4 w-4" />}
               title={PROFILE_FIELDS.investorType.label(t, type)}
-              description={t(`onboarding.welcome.experience.types.${type}.desc`)}
+              description={t(`welcome:onboarding.welcome.experience.types.${type}.desc`)}
               testId={`welcome-investor-${type}`}
             />
           );
         })}
       </OptionGroup>
-      <WizardSection title={t('onboarding.welcome.experience.yearsTitle')} titleId={yearsId}>
+      <WizardSection title={t('welcome:onboarding.welcome.experience.yearsTitle')} titleId={yearsId}>
         <OptionGroup<ExperienceLevel>
           value={profile.experience}
           onChange={(experience) => onChange({ experience })}
@@ -78,9 +78,9 @@ export function ExperienceStep({ labelledBy, profile, onChange }: ExperienceStep
         </OptionGroup>
       </WizardSection>
       <WizardSection
-        title={t('onboarding.welcome.experience.instrumentsTitle')}
+        title={t('welcome:onboarding.welcome.experience.instrumentsTitle')}
         titleId={instrumentsId}
-        hint={t('onboarding.welcome.optional')}
+        hint={t('welcome:onboarding.welcome.optional')}
       >
         <ChipGroup<Instrument>
           labelledBy={instrumentsId}

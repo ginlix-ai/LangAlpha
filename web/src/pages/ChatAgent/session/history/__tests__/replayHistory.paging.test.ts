@@ -322,7 +322,7 @@ describe('history replay: an older page', () => {
       const older = await loadOlderHistoryPage(rt, olderRequest(73), page!.carry);
 
       expect(bubble(older!.messages, 'history-assistant-72').contentSegments).toContainEqual(
-        expect.objectContaining({ type: 'notification', content: 'chat.offloadedReadsNotification' }),
+        expect.objectContaining({ type: 'notification', content: 'chatView:chat.offloadedReadsNotification' }),
       );
       // Nothing is left to land on the transcript later, whether or not the page joins it.
       vi.runAllTimers();

@@ -65,7 +65,7 @@ export function TradingPermissionSection() {
       )}
 
       {tradingOff && (
-        <RuleNote>{t('organization.trading.off', { who: trading.who.start })}</RuleNote>
+        <RuleNote>{t('org:organization.trading.off', { who: trading.who.start })}</RuleNote>
       )}
 
       {loaded && !tradingOff && (

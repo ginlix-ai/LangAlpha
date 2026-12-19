@@ -1,0 +1,51 @@
+{
+  "onboarding": {
+    "settings": {
+      "sectionTitle": "Tips & guides",
+      "description": "Re-show the page tips and the getting-started guide.",
+      "replayGuides": "Show tips again",
+      "replayDone": "Page tips and the getting-started guide will show again.",
+      "reset": "Reset onboarding",
+      "resetDone": "Onboarding reset. Tips and the guide start fresh."
+    },
+    "welcome": {
+      "entry": "Set up investing profile",
+      "agent": {
+        "depth": {
+          "light": {
+            "title": "Quick answers",
+            "desc": "A short answer from a quick check. Deeper research only when you ask."
+          },
+          "adaptive": {
+            "title": "Depends on the question",
+            "desc": "Quick for simple questions, full research when a question needs it."
+          },
+          "thorough": {
+            "title": "Full research",
+            "desc": "Data and evidence checked before every answer. Takes longer and uses more credits."
+          }
+        },
+        "proactivity": {
+          "proactive": {
+            "title": "Regularly",
+            "desc": "Briefings, ideas and updates on what you hold, without waiting to be asked."
+          },
+          "when_needed": {
+            "title": "When it matters",
+            "desc": "Only when something needs your attention, like a result you were waiting for."
+          },
+          "on_request": {
+            "title": "Only when asked",
+            "desc": "No briefings or alerts unless you ask for them."
+          }
+        }
+      }
+    },
+    "chatApps": {
+      "title": "Ask from your chat apps too",
+      "body": "Slack, Telegram, Discord, iMessage, Feishu or email. Same Chief of Staff, same threads.",
+      "notNow": "Not now",
+      "connect": "Connect a chat app"
+    }
+  }
+}

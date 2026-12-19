@@ -250,7 +250,7 @@ export function usageLimitLinks(run: AutomationExecution): PageLinkSpec[] {
 const MODEL_SETTINGS_LINK: PageLinkSpec = {
   url: '/settings?tab=model',
   label: 'Manage models',
-  labelKey: 'chat.modelSelector.manageModels',
+  labelKey: 'chatView:chat.modelSelector.manageModels',
 };
 
 /** Where the reader fixes what stopped an automation's newest run: model

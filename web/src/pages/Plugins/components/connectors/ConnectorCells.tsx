@@ -115,7 +115,7 @@ export function ConnectorCell({
       : null;
 
   const trailing = heldBack ? (
-    <span className="surface-state-off">{t('organization.connectors.heldBack')}</span>
+    <span className="surface-state-off">{t('org:organization.connectors.heldBack')}</span>
   ) :
     state.kind === 'connect' ? (
       // The row's own connect button, drawn as the cell's action: the vendor

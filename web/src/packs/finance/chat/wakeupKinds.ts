@@ -16,5 +16,5 @@ export const priceWakeups: WakeupRowKind = {
 export const orderWakeups: WakeupRowKind = {
   trigger: (notice, t, locale) => (notice.order ? orderText(notice, t, locale) : ''),
   clause: orderText,
-  woke: (label, t) => t('chat.wakeups.wokeOrder', { label }),
+  woke: (label, t) => t('chatView:chat.wakeups.wokeOrder', { label }),
 };

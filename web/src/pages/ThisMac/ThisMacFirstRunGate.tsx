@@ -8,11 +8,12 @@ import { Suspense, useState, type ReactNode } from 'react';
 
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
+import { withCopy } from '@/i18n';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
 
 import { useComputerChoiceUnasked } from './computerChoiceGate';
 
-const ThisMacFirstRun = lazyWithMotion(() => import('./ThisMacFirstRun'));
+const ThisMacFirstRun = lazyWithMotion(withCopy(() => import('./ThisMacFirstRun'), ['computers']));
 
 export function ThisMacFirstRunGate({ children }: { children: ReactNode }) {
   const unasked = useComputerChoiceUnasked();

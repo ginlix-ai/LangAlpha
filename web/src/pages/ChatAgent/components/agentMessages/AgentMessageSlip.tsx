@@ -32,7 +32,7 @@ export function AgentMessageSlip({ proc, readOnly = false, isStreaming = false, 
       testId="agent-message-slip"
       state={call.status}
       lead={<Mail className="h-[14px] w-[14px]" />}
-      label={t('chat.messageSlip.to', { title })}
+      label={t('chatView:chat.messageSlip.to', { title })}
       title={title}
       press={onOpenDetail}
       meta={(

@@ -11,10 +11,10 @@ export function useStopWords(): (stop: TurnStop) => [LucideIcon, string] {
   const { t } = useTranslation();
   const { orgT } = useAccount();
   return (stop) => (stop === 'suspension'
-    ? [Building2, orgT('organization.suspended.turnStopped')]
+    ? [Building2, orgT('org:organization.suspended.turnStopped')]
     : stop === 'computer_lost'
-      ? [WifiOff, t('chat.computerLostChip')]
-      : [StopCircle, t('chat.stoppedChip')]);
+      ? [WifiOff, t('chatView:chat.computerLostChip')]
+      : [StopCircle, t('chatView:chat.stoppedChip')]);
 }
 
 /** The chip closing a stopped turn, in quiet ink, not red: none of its

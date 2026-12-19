@@ -25,7 +25,7 @@ export function TradingPermissionBlock() {
     return (
       <section className="detail-aside-block">
         <h3>{t('settings:tradingPermission.title')}</h3>
-        <RuleNote>{t('organization.trading.off', { who: trading.who.start })}</RuleNote>
+        <RuleNote>{t('org:organization.trading.off', { who: trading.who.start })}</RuleNote>
       </section>
     );
   }

@@ -106,7 +106,7 @@ export function InvestingProfilePanel() {
             onClick={editProfile}
             data-testid="settings-edit-profile"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" /> {t('onboarding.welcome.edit')}
+            <SlidersHorizontal className="h-3.5 w-3.5" /> {t('welcome:onboarding.welcome.edit')}
           </Button>
         )}
       >
@@ -141,7 +141,7 @@ export function InvestingProfilePanel() {
               onClick={welcomeOffer ? () => welcomeOffer.open() : editProfile}
               data-testid="settings-edit-profile"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" /> {welcomeOffer ? welcomeOffer.label : t('onboarding.welcome.banner.start')}
+              <SlidersHorizontal className="h-3.5 w-3.5" /> {welcomeOffer ? welcomeOffer.label : t('welcome:onboarding.welcome.banner.start')}
             </Button>
           </SettingsCardBody>
         )}

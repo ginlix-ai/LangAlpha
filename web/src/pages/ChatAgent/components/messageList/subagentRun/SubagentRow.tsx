@@ -124,7 +124,7 @@ export function SubagentRow({
           </SwapCell>
           {detail && (
             <span id={detailId} className="sr-only">
-              {more > 0 ? t('chat.subagentRun.stepWithMore', { step: detail, count: more }) : detail}
+              {more > 0 ? t('chatView:chat.subagentRun.stepWithMore', { step: detail, count: more }) : detail}
             </span>
           )}
         </span>
@@ -146,7 +146,7 @@ export function SubagentRow({
     <button
       type="button"
       data-testid="subagent-row"
-      aria-label={t('chat.subagentRun.openLabel', { title: view.title })}
+      aria-label={t('chatView:chat.subagentRun.openLabel', { title: view.title })}
       aria-describedby={[
         statusId,
         model ? modelId : null,

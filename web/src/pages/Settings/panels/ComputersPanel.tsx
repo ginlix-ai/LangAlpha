@@ -44,7 +44,7 @@ export function ComputersPanel() {
       {isLoading ? (
         <div className="settings-machine is-static" aria-busy="true">
           <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
-          <span className="settings-machine-desc">{t('computer.loading', 'Loading computers')}</span>
+          <span className="settings-machine-desc">{t('computers:computer.loading', 'Loading computers')}</span>
         </div>
       ) : isError && !data ? (
         <div className="settings-machine is-static">

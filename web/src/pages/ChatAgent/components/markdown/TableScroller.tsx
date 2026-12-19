@@ -38,7 +38,7 @@ export default function TableScroller({ children, className }: TableScrollerProp
         ref={ref}
         className="markdown-table-scroller overflow-x-auto"
         data-more={more || undefined}
-        {...(more ? { tabIndex: 0, role: 'region', 'aria-label': t('chat.scrollableTable') } : {})}
+        {...(more ? { tabIndex: 0, role: 'region', 'aria-label': t('chatView:chat.scrollableTable') } : {})}
       >
         {children}
       </div>

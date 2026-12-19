@@ -63,7 +63,7 @@ export function CommandListRows({ rows, limit, onOpen }: {
         );
       })}
       <li className="px-2 pt-1 pb-1 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('chat.commands.pickedUp', { count: rows.length })}
+        {t('chatView:chat.commands.pickedUp', { count: rows.length })}
       </li>
     </>
   );

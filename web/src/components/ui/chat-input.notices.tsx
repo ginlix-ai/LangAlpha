@@ -369,7 +369,7 @@ export function NoticePopover({ notice, anchorRef, blocked = false, align = 'end
       text: shown.text,
       wayOut: hide
         ? { label: hide.label, run: () => { close('dismiss'); hide.run(); } }
-        : { label: t('chat.composerNotice.notNow'), run: () => close('dismiss') },
+        : { label: t('chatView:chat.composerNotice.notNow'), run: () => close('dismiss') },
       close: () => close('expire'),
     }
     : null;

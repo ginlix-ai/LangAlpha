@@ -19,9 +19,9 @@ describe('readTurnFailure', () => {
     ['a suspension', { type: 'account_suspended', organization: 'Northfield' },
       { banner: { message: 'Server words.', ruleStop: { kind: 'suspended', organization: 'Northfield' } }, answered: true, holdsDraft: false, reread: null }],
     ['a thread under another workspace', { type: 'thread_in_another_workspace' },
-      { banner: { message: 'sharedWorkspace.otherWorkspace', kind: 'notice' }, answered: false, holdsDraft: false, reread: null }],
+      { banner: { message: 'workspaces:sharedWorkspace.otherWorkspace', kind: 'notice' }, answered: false, holdsDraft: false, reread: null }],
     ["another member's turn", { code: 'another_member', member: { user_id: 'u-maya', name: 'Maya Okafor' } },
-      { banner: { message: 'sharedWorkspace.othersTurn.running:Maya Okafor', kind: 'notice' }, answered: false, holdsDraft: true, reread: null }],
+      { banner: { message: 'workspaces:sharedWorkspace.othersTurn.running:Maya Okafor', kind: 'notice' }, answered: false, holdsDraft: true, reread: null }],
   ])('meets %s', (_name, errorInfo, expected) => {
     expect(failure(errorInfo)).toEqual(expected);
   });
@@ -39,7 +39,7 @@ describe('readTurnFailure', () => {
   it('words a turn with no model to run in the reader\'s language, with the way to choose one', () => {
     const link = { url: '/settings?tab=model', label: 'Choose a model' };
     expect(failure({ type: 'model_required', message: 'Choose a model to chat with.', link }, { status: 400 })).toEqual({
-      banner: { message: 'chat.modelRequired', links: [{ ...link, labelKey: 'chat.errorLinkChooseModel' }] },
+      banner: { message: 'chatView:chat.modelRequired', links: [{ ...link, labelKey: 'chatView:chat.errorLinkChooseModel' }] },
       answered: true,
       holdsDraft: false,
       reread: null,

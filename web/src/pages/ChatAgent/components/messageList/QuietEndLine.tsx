@@ -37,8 +37,8 @@ export function QuietEndLine({ end, entering }: QuietEndLineProps): ReactElement
   ), [enter, collapseClock]);
 
   const changes = [
-    ...end.set.map((w) => ({ id: `set-${w.wakeup_id}`, text: t('chat.wakeups.quietEndSet', { name: wakeupTitle(w, t, locale, now, zone) }) })),
-    ...end.cancelled.map((w) => ({ id: `cancelled-${w.wakeup_id}`, text: t('chat.wakeups.quietEndCancelled', { name: wakeupTitle(w, t, locale, now, zone) }) })),
+    ...end.set.map((w) => ({ id: `set-${w.wakeup_id}`, text: t('chatView:chat.wakeups.quietEndSet', { name: wakeupTitle(w, t, locale, now, zone) }) })),
+    ...end.cancelled.map((w) => ({ id: `cancelled-${w.wakeup_id}`, text: t('chatView:chat.wakeups.quietEndCancelled', { name: wakeupTitle(w, t, locale, now, zone) }) })),
   ];
 
   return (
@@ -46,7 +46,7 @@ export function QuietEndLine({ end, entering }: QuietEndLineProps): ReactElement
       <div className="flex items-baseline gap-2 text-sm">
         <span className="inline-flex shrink-0 items-center gap-1 self-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           <AlarmClock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          {t('chat.wakeups.quietEnd')}
+          {t('chatView:chat.wakeups.quietEnd')}
         </span>
         <span className="min-w-0 wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>{end.status}</span>
       </div>

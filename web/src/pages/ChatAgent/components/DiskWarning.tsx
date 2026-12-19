@@ -150,16 +150,16 @@ export function DiskWarning({ computer, className }: DiskWarningProps) {
     managesSpec && !canGrow && largerDiskTiers(tier, offer).some((id) => needsBiggerPlan(quota, id));
 
   const title = critical
-    ? t('computer.disk.criticalTitle', '{{name}} is almost out of disk space', { name: computer.name })
-    : t('computer.disk.warningTitle', '{{name}} is running low on disk space', { name: computer.name });
+    ? t('computers:computer.disk.criticalTitle', '{{name}} is almost out of disk space', { name: computer.name })
+    : t('computers:computer.disk.warningTitle', '{{name}} is running low on disk space', { name: computer.name });
   const body = critical
     ? t(
-        'computer.disk.criticalBody',
+        'computers:computer.disk.criticalBody',
         'Only {{free}} left. Saving files and running code will start to fail in every workspace on this computer.',
         { free: formatBytes(disk.free_bytes, locale) },
       )
     : t(
-        'computer.disk.warningBody',
+        'computers:computer.disk.warningBody',
         '{{free}} left, shared by every workspace on this computer. Free up space before it fills up.',
         { free: formatBytes(disk.free_bytes, locale) },
       );
@@ -182,7 +182,7 @@ export function DiskWarning({ computer, className }: DiskWarningProps) {
       onClick={() => openComputersPanel({ view: 'details', computerId: computer.computer_id })}
     >
       <HardDrive className="h-3.5 w-3.5" />
-      {t('computer.disk.openBreakdown', 'Open storage breakdown')}
+      {t('computers:computer.disk.openBreakdown', 'Open storage breakdown')}
     </Button>
   ) : null;
 
@@ -218,7 +218,7 @@ export function DiskWarning({ computer, className }: DiskWarningProps) {
           </p>
           {!specChange && planLimited && (
             <PlanUpgradeHint
-              lead={t('computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
+              lead={t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
               testId="disk-plan-cta"
               className="mt-1"
             />
@@ -236,7 +236,7 @@ export function DiskWarning({ computer, className }: DiskWarningProps) {
           type="button"
           className="-m-1 shrink-0 rounded p-1.5 hover:opacity-80"
           style={{ color: 'var(--color-text-tertiary)' }}
-          aria-label={t('computer.disk.dismiss', 'Dismiss')}
+          aria-label={t('computers:computer.disk.dismiss', 'Dismiss')}
           onClick={() => dismiss(computer.computer_id, level)}
         >
           <X className="h-4 w-4" />

@@ -57,7 +57,7 @@ export function useTickers({ query, view, verbs: v }: PaletteFindAsk): PaletteFo
   }
   return {
     hits: found.slice(0, SHOWN[scale]),
-    recent: recent.slice(0, RECENT[scale]).map((row) => ({ item: tickerRow(row.symbol, '', v.t('palette.kind.chart'), v), at: row.at })),
+    recent: recent.slice(0, RECENT[scale]).map((row) => ({ item: tickerRow(row.symbol, '', v.t('commandPalette:palette.kind.chart'), v), at: row.at })),
     loading,
     waits: !!typed && loading,
   };

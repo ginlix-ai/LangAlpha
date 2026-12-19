@@ -38,9 +38,9 @@ type Phase =
 
 /** What to say under the field for a paste that is not the code yet. */
 const SHAPE_HINT: Partial<Record<PasteShape, string>> = {
-  bare_page: 'modelAccess.claude.pasteBarePage',
-  code_only: 'modelAccess.claude.pasteCodeOnly',
-  unknown: 'modelAccess.claude.pasteUnknown',
+  bare_page: 'models:modelAccess.claude.pasteBarePage',
+  code_only: 'models:modelAccess.claude.pasteCodeOnly',
+  unknown: 'models:modelAccess.claude.pasteUnknown',
 };
 
 /**
@@ -152,7 +152,7 @@ export function ClaudeConnect({
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" onClick={start} disabled={!agreed || starting} aria-busy={starting} className="gap-1.5">
             {starting && <Loader size={14} className="text-current" />}
-            {starting ? t('modelAccess.claude.starting') : t('modelAccess.claude.start')}
+            {starting ? t('models:modelAccess.claude.starting') : t('models:modelAccess.claude.start')}
           </Button>
           {onCancel && (
             <Button type="button" variant="ghost" onClick={cancel} disabled={starting}>
@@ -172,13 +172,13 @@ export function ClaudeConnect({
     const closed = code === 'unavailable';
     return (
       <FlowFailure
-        title={t(`modelAccess.claude.fail.${code}`)}
-        detail={closed ? undefined : t(transient ? 'modelAccess.claude.failNextTransient' : 'modelAccess.claude.failNext')}
+        title={t(`models:modelAccess.claude.fail.${code}`)}
+        detail={closed ? undefined : t(transient ? 'models:modelAccess.claude.failNextTransient' : 'models:modelAccess.claude.failNext')}
         action={
           <>
             {!closed && (
               <Button type="button" size="sm" onClick={start}>
-                {t(transient ? 'modelAccess.tryAgain' : 'modelAccess.claude.restart')}
+                {t(transient ? 'models:modelAccess.tryAgain' : 'models:modelAccess.claude.restart')}
               </Button>
             )}
             {onCancel && (
@@ -194,7 +194,7 @@ export function ClaudeConnect({
 
   const check = checkClaudePaste(paste);
   const hintKey = refusal
-    ? `modelAccess.claude.fail.${CODES.has(refusal) ? refusal : 'unknown'}`
+    ? `models:modelAccess.claude.fail.${CODES.has(refusal) ? refusal : 'unknown'}`
     : paste.trim() ? SHAPE_HINT[check.shape] : undefined;
 
   return (
@@ -206,28 +206,28 @@ export function ClaudeConnect({
       }}
     >
       <div className="flex flex-col items-center gap-3 rounded-lg p-5" style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border-muted)' }}>
-        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.claude.signInLabel')}</span>
+        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.claude.signInLabel')}</span>
         <OpenProviderLink
           href={phase.authorizeUrl}
           used={phase.opened}
           onOpen={() => setPhase((p) => (p.kind === 'pasting' ? { ...p, opened: true } : p))}
         >
-          {t(phase.opened ? 'modelAccess.claude.openAgain' : 'modelAccess.claude.open')}
+          {t(phase.opened ? 'models:modelAccess.claude.openAgain' : 'models:modelAccess.claude.open')}
         </OpenProviderLink>
         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-          {t('modelAccess.claude.expiresIn', { time: countdown(phase.deadline - now) })}
+          {t('models:modelAccess.claude.expiresIn', { time: countdown(phase.deadline - now) })}
         </span>
       </div>
 
       <ol className="flex flex-col gap-2.5" aria-live="polite">
-        <StepRow state={phase.opened ? 'done' : 'active'}>{t('modelAccess.claude.stepOpen')}</StepRow>
-        <StepRow state={submitting ? 'done' : phase.opened ? 'active' : 'todo'}>{t('modelAccess.claude.stepPaste')}</StepRow>
-        <StepRow state={submitting ? 'active' : 'todo'}>{t('modelAccess.claude.stepConnect')}</StepRow>
+        <StepRow state={phase.opened ? 'done' : 'active'}>{t('models:modelAccess.claude.stepOpen')}</StepRow>
+        <StepRow state={submitting ? 'done' : phase.opened ? 'active' : 'todo'}>{t('models:modelAccess.claude.stepPaste')}</StepRow>
+        <StepRow state={submitting ? 'active' : 'todo'}>{t('models:modelAccess.claude.stepConnect')}</StepRow>
       </ol>
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fieldId} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('modelAccess.claude.pasteLabel')}
+          {t('models:modelAccess.claude.pasteLabel')}
         </label>
         <div className="flex gap-2">
           <Input
@@ -244,7 +244,7 @@ export function ClaudeConnect({
               e.preventDefault();
               take(text);
             }}
-            placeholder={t('modelAccess.claude.pastePlaceholder')}
+            placeholder={t('models:modelAccess.claude.pastePlaceholder')}
             aria-invalid={!!hintKey || undefined}
             aria-describedby={hintKey ? hintId : undefined}
             className="flex-1 font-mono text-sm"
@@ -255,12 +255,12 @@ export function ClaudeConnect({
           {check.ok || submitting ? (
             <Button type="submit" disabled={submitting} aria-busy={submitting} className="shrink-0 gap-1.5">
               {submitting && <Loader size={14} className="text-current" />}
-              {submitting ? t('modelAccess.claude.connecting') : t('modelAccess.claude.submit')}
+              {submitting ? t('models:modelAccess.claude.connecting') : t('models:modelAccess.claude.submit')}
             </Button>
           ) : (
             <Button type="button" variant="outline" onClick={pasteFromClipboard} className="shrink-0 gap-1.5">
               <ClipboardPaste aria-hidden="true" className="h-4 w-4" />
-              {t('modelAccess.claude.paste')}
+              {t('models:modelAccess.claude.paste')}
             </Button>
           )}
         </div>

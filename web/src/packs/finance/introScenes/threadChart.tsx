@@ -350,7 +350,7 @@ function LayerCard() {
             className="flex shrink-0 items-center gap-[2px] rounded-[3px] border px-[5px] py-[2px] text-[6px] leading-none"
             style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}
           >
-            {t('chat.chartLayerCard.open')}
+            {t('chatView:chat.chartLayerCard.open')}
             <ArrowRight className="h-[6px] w-[6px]" />
           </span>
         </div>

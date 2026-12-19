@@ -143,7 +143,7 @@ function MemoryList() {
   const { t } = useTranslation();
   const now = useSceneTime();
   const saved = now >= MEM.listed;
-  const tiers = [t('memoryPanel.tierUser'), t('memoryPanel.tierWorkspace')];
+  const tiers = [t('filePanel:memoryPanel.tierUser'), t('filePanel:memoryPanel.tierWorkspace')];
   return (
     <>
       <div

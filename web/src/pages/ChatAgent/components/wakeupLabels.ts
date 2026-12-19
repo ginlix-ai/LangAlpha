@@ -104,13 +104,13 @@ function isHomeZone(zone: string, userTimezone: string | null): boolean {
 export function triggerText(w: TriggerFields, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
   switch (w.kind) {
     case 'at':
-      return w.at ? t('chat.wakeups.labelAt', { time: whenLabel(w.at, userTimezone, locale, now) }) : '';
+      return w.at ? t('chatView:chat.wakeups.labelAt', { time: whenLabel(w.at, userTimezone, locale, now) }) : '';
     case 'cron': {
       if (!w.cron) return '';
       const schedule = cronToHuman(w.cron, t, locale);
       return w.timezone && !isHomeZone(w.timezone, userTimezone)
-        ? t('chat.wakeups.labelRepeatZone', { schedule, zone: zoneCity(w.timezone, locale) })
-        : t('chat.wakeups.labelRepeat', { schedule });
+        ? t('chatView:chat.wakeups.labelRepeatZone', { schedule, zone: zoneCity(w.timezone, locale) })
+        : t('chatView:chat.wakeups.labelRepeat', { schedule });
     }
     default: {
       const kind = wakeupKind(w.kind);
@@ -188,9 +188,9 @@ export function chipLabel(
 ): string {
   const count = pending.length;
   const next = nextFireAt(pending);
-  if (!next) return count === 1 ? t('chat.wakeups.chip_one_untimed') : t('chat.wakeups.chip_other_untimed', { count });
+  if (!next) return count === 1 ? t('chatView:chat.wakeups.chip_one_untimed') : t('chatView:chat.wakeups.chip_other_untimed', { count });
   const time = whenLabel(next, userTimezone, locale, now);
-  return count === 1 ? t('chat.wakeups.chip_one', { time }) : t('chat.wakeups.chip_other', { count, time });
+  return count === 1 ? t('chatView:chat.wakeups.chip_one', { time }) : t('chatView:chat.wakeups.chip_other', { count, time });
 }
 
 /** The chip's own line, the next time alone (`2 · 3:30 PM`); `chipLabel`
@@ -205,7 +205,7 @@ export function chipShortLabel(
   const next = nextFireAt(pending);
   if (!next) return chipLabel(pending, t, locale, now, userTimezone);
   const time = whenLabel(next, userTimezone, locale, now);
-  return t('chat.wakeups.chipShort', { count: pending.length, time });
+  return t('chatView:chat.wakeups.chipShort', { count: pending.length, time });
 }
 
 /** What sets the wakeup off, for the line under its name. */
@@ -215,11 +215,11 @@ export function triggerLabel(w: Wakeup, t: TFunction, locale: string, now: numbe
 
 /** The row's name: the agent's label, else what sets it off. */
 export function wakeupTitle(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
-  return w.label ? t('chat.wakeups.rowTitle', { label: w.label }) : triggerLabel(w, t, locale, now, userTimezone);
+  return w.label ? t('chatView:chat.wakeups.rowTitle', { label: w.label }) : triggerLabel(w, t, locale, now, userTimezone);
 }
 
 function firedLabel(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
-  const base = t('chat.wakeups.stateFired', { time: whenLabel(w.fired_at, userTimezone, locale, now) });
+  const base = t('chatView:chat.wakeups.stateFired', { time: whenLabel(w.fired_at, userTimezone, locale, now) });
   const detail = wakeupKind(w.kind)?.firedDetail?.(w, t, locale);
   return detail ? `${base} · ${detail}` : base;
 }
@@ -230,31 +230,31 @@ export function stateLabel(w: Wakeup, t: TFunction, locale: string, now: number,
     case 'armed': {
       if (lapsesAs(w)) {
         const when = relativeTime(w.expires_at, locale, now) || whenLabel(w.expires_at, userTimezone, locale, now);
-        return t('chat.wakeups.stateLapses', { when });
+        return t('chatView:chat.wakeups.stateLapses', { when });
       }
       const time = whenLabel(w.next_fire_at, userTimezone, locale, now);
       return w.fires_total > 1
-        ? t('chat.wakeups.stateProgress', { done: w.fires_done, total: w.fires_total, time })
-        : t('chat.wakeups.stateNext', { time });
+        ? t('chatView:chat.wakeups.stateProgress', { done: w.fires_done, total: w.fires_total, time })
+        : t('chatView:chat.wakeups.stateNext', { time });
     }
     case 'held':
-      return t('chat.wakeups.stateHeld');
+      return t('chatView:chat.wakeups.stateHeld');
     case 'held_usage':
-      return t('chat.wakeups.stateHeldUsage');
+      return t('chatView:chat.wakeups.stateHeldUsage');
     case 'held_plan':
       return w.plan_reset_at
-        ? t('chat.wakeups.stateHeldPlan', { time: whenLabel(w.plan_reset_at, userTimezone, locale, now) })
-        : t('chat.wakeups.stateHeldPlanUnknown');
+        ? t('chatView:chat.wakeups.stateHeldPlan', { time: whenLabel(w.plan_reset_at, userTimezone, locale, now) })
+        : t('chatView:chat.wakeups.stateHeldPlanUnknown');
     case 'fired':
       return firedLabel(w, t, locale, now, userTimezone);
     case 'finished':
-      return t('chat.wakeups.stateFinished');
+      return t('chatView:chat.wakeups.stateFinished');
     case 'lapsed':
-      return t('chat.wakeups.stateLapsed');
+      return t('chatView:chat.wakeups.stateLapsed');
     case 'expired':
-      return t('chat.wakeups.stateExpired');
+      return t('chatView:chat.wakeups.stateExpired');
     case 'cancelled':
-      return t('chat.wakeups.stateCancelled');
+      return t('chatView:chat.wakeups.stateCancelled');
     default:
       return w.state satisfies never;
   }

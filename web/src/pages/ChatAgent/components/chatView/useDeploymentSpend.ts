@@ -11,15 +11,15 @@ import { formatCredits, formatSpendUsd } from '@/lib/format';
 export const DEPLOYMENT_SHARE = isPlatformMode
   ? {
     inCredits: true,
-    title: 'chat.usagePanel.sections.credits',
-    aside: 'chat.usagePanel.charged',
-    amount: 'chat.usagePanel.chargedAmount',
+    title: 'chatView:chat.usagePanel.sections.credits',
+    aside: 'chatView:chat.usagePanel.charged',
+    amount: 'chatView:chat.usagePanel.chargedAmount',
   } as const
   : {
     inCredits: false,
-    title: 'chat.usagePanel.sections.serverKey',
-    aside: 'chat.usagePanel.spent',
-    amount: 'chat.usagePanel.spentAmount',
+    title: 'chatView:chat.usagePanel.sections.serverKey',
+    aside: 'chatView:chat.usagePanel.spent',
+    amount: 'chatView:chat.usagePanel.spentAmount',
   } as const;
 
 /** Reads a count of the deployment's credits in its own terms: credits on a
@@ -28,6 +28,6 @@ export function useDeploymentSpend(creditsPerUsd: number): (credits: number) => 
   const { t } = useTranslation();
   const locale = useLocale();
   return (credits) => (DEPLOYMENT_SHARE.inCredits
-    ? t('chat.usagePanel.credits', { amount: formatCredits(credits, locale) })
+    ? t('chatView:chat.usagePanel.credits', { amount: formatCredits(credits, locale) })
     : formatSpendUsd(credits / creditsPerUsd, locale));
 }

@@ -79,16 +79,16 @@ export type BusyCode = 'running' | 'stopping' | 'compacting';
  * follows may find it over.
  */
 export const BUSY_REFUSAL_KEYS: Readonly<Record<BusyCode, string>> = {
-  running: 'chat.busyRunning',
-  stopping: 'chat.busyStopping',
-  compacting: 'chat.busyCompacting',
+  running: 'chatView:chat.busyRunning',
+  stopping: 'chatView:chat.busyStopping',
+  compacting: 'chatView:chat.busyCompacting',
 };
 
 /** The same, in the failed reply of a send the refusal stopped, whose Retry
  *  sends the message again. */
 export const BUSY_REPLY_KEYS: Readonly<Record<BusyCode, string>> = {
   ...BUSY_REFUSAL_KEYS,
-  running: 'chat.busyRunningSend',
+  running: 'chatView:chat.busyRunningSend',
 };
 
 export const isBusyCode = (code: unknown): code is BusyCode =>

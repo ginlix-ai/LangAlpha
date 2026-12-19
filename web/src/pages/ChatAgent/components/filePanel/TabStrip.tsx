@@ -110,7 +110,7 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
     // Named as its slip is; the target's own title is the slip's to look up.
     const sent = readMessageCall(proc);
     return {
-      name: t('chat.messageSlip.to', { title: sent.title ?? t('chat.messageSlip.aConversation') }),
+      name: t('chatView:chat.messageSlip.to', { title: sent.title ?? t('chatView:chat.messageSlip.aConversation') }),
       Glyph: Mail,
       detail: null,
       failed: sent.status === 'not_sent' && !proc.isInProgress,
@@ -200,7 +200,7 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       // Named as its row's caption is; a message gone from the transcript keeps a plain name.
       const message = source as ReceivedMessage | undefined;
       return {
-        name: message ? t('chat.provenance.sentMessage', { sender: agentMessageSender(message, t) }) : t('chat.messageSlip.aMessage'),
+        name: message ? t('chatView:chat.provenance.sentMessage', { sender: agentMessageSender(message, t) }) : t('chatView:chat.messageSlip.aMessage'),
         Glyph: Mail,
         detail: null,
       };
@@ -670,8 +670,8 @@ export function TabStrip({
             onClick={(event) => onPanelClose(event.detail === 0 ? () => focusToggleWhenRendered('header') : undefined)}
             aria-pressed
             className="file-panel-icon-btn"
-            title={t('chat.workspaceFiles')}
-            aria-label={t('chat.workspaceFiles')}
+            title={t('chatView:chat.workspaceFiles')}
+            aria-label={t('chatView:chat.workspaceFiles')}
           >
             <PanelRight className="h-4 w-4" />
           </button>

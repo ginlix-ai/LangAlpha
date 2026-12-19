@@ -65,7 +65,7 @@ function SessionSparkline({ symbol, previousClose }: { symbol: string; previousC
       <Sparkline values={line.values} at={line.at} baseline={baseline} color={color} height={46} />
       <figcaption>
         <span>{clockTime(minuteOfDay(line.opens), locale)}</span>
-        <span>{today ? t('palette.preview.today') : formatCalendarMonthDay(line.date, locale)}</span>
+        <span>{today ? t('commandPalette:palette.preview.today') : formatCalendarMonthDay(line.date, locale)}</span>
         <span>{clockTime(minuteOfDay(line.closes), locale)}</span>
       </figcaption>
     </figure>

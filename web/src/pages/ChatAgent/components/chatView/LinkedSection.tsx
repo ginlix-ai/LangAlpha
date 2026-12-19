@@ -53,9 +53,9 @@ function LinkedRow({ icon, title, detail, onOpen }: {
 /** How many messages went each way, or nothing when none did. */
 function exchanged(row: Pick<LinkedThread, 'sent' | 'received'> | null | undefined, t: TFn): string | null {
   if (!row || (row.sent === 0 && row.received === 0)) return null;
-  if (row.received === 0) return t('chat.status.messagesSent', { sent: row.sent });
-  if (row.sent === 0) return t('chat.status.messagesReceived', { received: row.received });
-  return t('chat.status.messagesBoth', { sent: row.sent, received: row.received });
+  if (row.received === 0) return t('chatView:chat.status.messagesSent', { sent: row.sent });
+  if (row.sent === 0) return t('chatView:chat.status.messagesReceived', { received: row.received });
+  return t('chatView:chat.status.messagesBoth', { sent: row.sent, received: row.received });
 }
 
 /**
@@ -99,7 +99,7 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
           workspaceId={null}
           knownTitle={item.title}
           fallback={linkedThreadFallback(item, t)}
-          detail={joined(t('chat.status.startedBy'), item.chief && !item.bot ? t('agents.home') : null, exchanged(item.exchange, t))}
+          detail={joined(t('chatView:chat.status.startedBy'), item.chief && !item.bot ? t('agents.home') : null, exchanged(item.exchange, t))}
           agent="agent"
         />
       );
@@ -115,7 +115,7 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
           workspaceId={row.workspaceId}
           knownTitle={item.title}
           fallback={linkedThreadFallback(item, t)}
-          detail={joined(t('chat.status.messaged'), exchanged(row, t), place !== sender ? place : null)}
+          detail={joined(t('chatView:chat.status.messaged'), exchanged(row, t), place !== sender ? place : null)}
           agent={row.senderKind === 'automation' ? 'automation' : 'message'}
         />
       );
@@ -124,8 +124,8 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
       return (
         <LinkedRow
           icon={<Clock className="h-3 w-3" />}
-          title={item.name ? t('chat.provenance.automationNamed', { name: item.name }) : t('chat.provenance.automation')}
-          detail={t('chat.status.startedBy')}
+          title={item.name ? t('chatView:chat.provenance.automationNamed', { name: item.name }) : t('chatView:chat.provenance.automation')}
+          detail={t('chatView:chat.status.startedBy')}
           onOpen={() => open(item)}
         />
       );
@@ -133,8 +133,8 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
       return (
         <LinkedRow
           icon={<Clock className="h-3 w-3" />}
-          title={t('chat.provenance.automationNamed', { name: item.name })}
-          detail={t('chat.status.reportsHere')}
+          title={t('chatView:chat.provenance.automationNamed', { name: item.name })}
+          detail={t('chatView:chat.status.reportsHere')}
           onOpen={() => open(item)}
         />
       );
@@ -146,7 +146,7 @@ export function LinkedSection({ status }: StatusSectionProps): ReactElement | nu
   const items = status.contents?.linked;
   if (!items?.length) return null;
   return (
-    <StatusSection id="linked" title={t('chat.status.linked')} live={false}>
+    <StatusSection id="linked" title={t('chatView:chat.status.linked')} live={false}>
       <ul className="-mx-2.5 flex flex-col gap-0.5">
         {items.map((item) => (
           <li key={linkedItemKey(item)}>

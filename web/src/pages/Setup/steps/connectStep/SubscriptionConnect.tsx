@@ -26,8 +26,8 @@ export function SubscriptionConnect({ state }: { state: LocationState }) {
     <div>
       <WizardStepHeader
         titleId={headingId}
-        title={t('setup:connectTitle', { provider: t(`modelAccess.${key}.name`) })}
-        helper={t(`modelAccess.${key}.intro`)}
+        title={t('setup:connectTitle', { provider: t(`models:modelAccess.${key}.name`) })}
+        helper={t(`models:modelAccess.${key}.intro`)}
       />
       {provider === 'claude-oauth'
         ? <ClaudeConnect onConnected={done} />

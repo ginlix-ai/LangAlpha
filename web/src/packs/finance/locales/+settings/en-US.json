@@ -77,5 +77,42 @@
       "portfolio": "Portfolio",
       "watchlist": "Watchlist"
     }
+  },
+  "menubar": {
+    "market": {
+      "title": "Market",
+      "closesIn": "Closes in {{time}}",
+      "opensIn": "Opens in {{time}}",
+      "endsIn": "Ends in {{time}}"
+    },
+    "duration": {
+      "hoursMinutes": "{{h}}h {{m}}m",
+      "minutes": "{{m}}m"
+    },
+    "portfolio": {
+      "title": "Portfolio · today",
+      "showValues": "Show values",
+      "hideValues": "Hide values",
+      "weight": "{{pct}}%",
+      "manualNote": "From the holdings you entered",
+      "otherCurrencies": "{{list}} not included",
+      "empty": "No holdings yet.",
+      "add": "Add holdings in {{brand}}"
+    },
+    "watchlist": {
+      "title": "Watchlist",
+      "count": "{{shown}} of {{total}}",
+      "empty": "Your watchlist is empty.",
+      "add": "Add symbols in {{brand}}"
+    },
+    "tray": {
+      "portfolio": "Port"
+    },
+    "feed": {
+      "offline": "Offline",
+      "overdue": "Not updating",
+      "updated": "Updated {{time}}",
+      "more": "+{{count}} more"
+    }
   }
 }

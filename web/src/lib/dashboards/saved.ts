@@ -3,6 +3,7 @@ import * as z from 'zod/mini';
 import { readOtherPreference } from '@/lib/otherPreference';
 import { queryKeys } from '@/lib/queryKeys';
 import type { UserPreferences } from '@/types/api';
+import { SAVED_DASHBOARDS_KEY } from './savedKey';
 
 interface Entry {
   /** Its private `/a/` code, which names it on the list and keys what it may read. */
@@ -46,8 +47,7 @@ export interface SavedDashboards {
   list: SavedDashboard[];
 }
 
-/** A sibling of `other_preference.dashboard` (the built-in layout), whose writer replaces that key whole. */
-export const SAVED_DASHBOARDS_KEY = 'custom_dashboards';
+export { SAVED_DASHBOARDS_KEY };
 export const MAX_DASHBOARDS = 8;
 
 // Per-field recovery, and unknown fields ride through (`looseObject`), so a

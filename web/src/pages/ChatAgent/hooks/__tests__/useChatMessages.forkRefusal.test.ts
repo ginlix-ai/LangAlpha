@@ -63,7 +63,7 @@ type Emit = (e: Record<string, unknown>) => void;
 const REFUSAL = 'the branch moved';
 // A busy refusal shows in the view's words instead, keyed by its code.
 const BUSY = 'a turn is still running';
-const BUSY_NOTICE = { message: 'chat.busyRunning', kind: 'notice' };
+const BUSY_NOTICE = { message: 'chatView:chat.busyRunning', kind: 'notice' };
 
 /** Turns 0 to `to`; `latestRunId` is the newest run the server names, which
  *  a server too old to name one leaves out. */
@@ -161,7 +161,7 @@ describe('useChatMessages – a fork refused at admission', () => {
     expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1', 'question 2', 'question 3']);
     expect(texts(result.current.messages, 'assistant')).toEqual(['answer 0', 'answer 1', 'answer 2', 'answer 3']);
     // The view's own words, not the server's: the user did not see the chat change.
-    expect(result.current.messageError).toEqual({ message: action === 'edit' ? 'chat.forkStaleEdit' : 'chat.forkStaleRegenerate', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: action === 'edit' ? 'chatView:chat.forkStaleEdit' : 'chatView:chat.forkStaleRegenerate', kind: 'notice' });
     expect(result.current.isLoading).toBe(false);
     // An edit's text opens again in the box of the message it was typed over.
     expect(openEdit(result)).toBe(action === 'edit' ? 'question 1 rewritten' : undefined);
@@ -197,7 +197,7 @@ describe('useChatMessages – a fork refused at admission', () => {
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.returnedEdit).toBe('question 1 rewritten'));
     expect(openEdit(result)).toBeUndefined();
-    expect(result.current.messageError).toEqual({ message: 'chat.forkStaleEdit', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleEdit', kind: 'notice' });
     expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1 from elsewhere', 'question 2']);
   });
 
@@ -313,8 +313,8 @@ describe('useChatMessages – a fork refused at admission', () => {
   });
 
   it.each([
-    ['stopping', 'chat.busyStopping'],
-    ['compacting', 'chat.busyCompacting'],
+    ['stopping', 'chatView:chat.busyStopping'],
+    ['compacting', 'chatView:chat.busyCompacting'],
   ] as const)('says in its own words that the thread was %s once the reload finds the turn over', async (code, key) => {
     const { result } = await mountThread(pageOf(2));
     refusals.frame(code, 'the server says to wait');
@@ -336,12 +336,12 @@ describe('useChatMessages – a fork refused at admission', () => {
 
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
-    expect(result.current.messageError).toEqual({ message: 'zh:chat.busyRunning', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'zh:chatView:chat.busyRunning', kind: 'notice' });
   });
 
   it.each([
     ['running', BUSY, null],
-    ['stale_fork', REFUSAL, { message: 'chat.forkStaleEdit', kind: 'notice' }],
+    ['stale_fork', REFUSAL, { message: 'chatView:chat.forkStaleEdit', kind: 'notice' }],
   ] as const)('a refusal as %s whose reload follows the running turn', async (code, message, shown) => {
     const { result } = await mountThread(pageOf(2));
     // The turn the server named is still running when the reload reads it.
@@ -375,7 +375,7 @@ describe('useChatMessages – a fork refused at admission', () => {
     expect(mockReplay).toHaveBeenCalledTimes(1);
     expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1', 'question 2']);
     expect(texts(result.current.messages, 'assistant')).toEqual(['answer 0', 'answer 1', 'answer 2', '']);
-    expect(result.current.messages.at(-1)).toMatchObject({ error: true, structuredError: { message: 'chat.busyRunningSend', kind: 'notice' } });
+    expect(result.current.messages.at(-1)).toMatchObject({ error: true, structuredError: { message: 'chatView:chat.busyRunningSend', kind: 'notice' } });
     expect(result.current.messageError).toBeNull();
   });
 });
@@ -519,7 +519,7 @@ describe('useChatMessages – a fork names the newest run the view saw', () => {
       await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
       expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1', 'question 2', 'question 3']);
       expect(texts(result.current.messages, 'assistant')).toEqual(['answer 0', 'answer 1', 'answer 2', 'answer 3']);
-      expect(result.current.messageError).toEqual({ message: 'chat.forkStaleRegenerate', kind: 'notice' });
+      expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleRegenerate', kind: 'notice' });
       expect(result.current.isLoading).toBe(false);
     },
   );
@@ -632,7 +632,7 @@ describe('useChatMessages – an answer to a pause a fork replaced', () => {
     expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1', 'question 2', 'question 3 from elsewhere']);
     expect(texts(result.current.messages, 'assistant')).toEqual(['answer 0', 'answer 1', 'answer 2', 'answer 3']);
     expect(approvalCard(result.current.messages)).toBeUndefined();
-    expect(result.current.messageError).toEqual({ message: 'chat.forkStaleRegenerate', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleRegenerate', kind: 'notice' });
     expect(result.current.isLoading).toBe(false);
 
     // Nothing is owed to the replaced pause, so the next pause's answer goes out.
@@ -781,7 +781,7 @@ describe('useChatMessages – a Retry the server refuses', () => {
       await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(result.current.isLoadingHistory).toBe(false));
       expect(result.current.returnedEdit).toBe('question 3');
-      expect(result.current.messageError).toEqual({ message: 'chat.resendRequired', kind: 'notice' });
+      expect(result.current.messageError).toEqual({ message: 'chatView:chat.resendRequired', kind: 'notice' });
       expect(texts(result.current.messages, 'user')).toEqual(['question 0', 'question 1', 'question 2', 'question 3']);
       expect(result.current.isLoading).toBe(false);
     },
@@ -800,7 +800,7 @@ describe('useChatMessages – a Retry the server refuses', () => {
     });
 
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
-    expect(result.current.messageError).toEqual({ message: 'zh:chat.resendRequired', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'zh:chatView:chat.resendRequired', kind: 'notice' });
   });
 
   it('says to send the last message again when the reply answered a pause rather than the question', async () => {
@@ -833,6 +833,6 @@ describe('useChatMessages – a Retry the server refuses', () => {
 
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(2));
     expect(result.current.returnedEdit).toBeNull();
-    expect(result.current.messageError).toEqual({ message: 'chat.resendLastMessage', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.resendLastMessage', kind: 'notice' });
   });
 });

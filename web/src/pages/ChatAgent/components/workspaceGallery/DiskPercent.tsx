@@ -24,7 +24,7 @@ export function DiskPercent({ computer, className }: { computer: Computer; class
       title={diskTitle(t, level, computer.name)}
       data-testid="disk-percent"
     >
-      {t('computer.disk.percent', 'Disk {{percent}}%', {
+      {t('computers:computer.disk.percent', 'Disk {{percent}}%', {
         percent: Math.min(100, Math.round((disk.used_bytes / disk.total_bytes) * 100)),
       })}
     </span>
@@ -32,9 +32,9 @@ export function DiskPercent({ computer, className }: { computer: Computer; class
 }
 
 function diskTitle(t: Translate, level: string, name: string): string {
-  if (level === 'critical') return t('computer.disk.criticalTitle', '{{name}} is almost out of disk space', { name });
-  if (level === 'warning') return t('computer.disk.warningTitle', '{{name}} is running low on disk space', { name });
-  return t('computer.disk.lowTitle', 'Disk is getting full');
+  if (level === 'critical') return t('computers:computer.disk.criticalTitle', '{{name}} is almost out of disk space', { name });
+  if (level === 'warning') return t('computers:computer.disk.warningTitle', '{{name}} is running low on disk space', { name });
+  return t('computers:computer.disk.lowTitle', 'Disk is getting full');
 }
 
 export default DiskPercent;

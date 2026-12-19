@@ -17,8 +17,8 @@ describe('composerPlaceholder', () => {
 
   it('keeps an ordinary thread\'s words', () => {
     expect(composerPlaceholder(idle, t)).toBeUndefined();
-    expect(composerPlaceholder({ ...idle, running: true }, t)).toBe('chat.placeholderLoading');
-    expect(composerPlaceholder({ ...idle, stopped: true, botName: 'Ada' }, t)).toBe('chat.placeholderStopped');
-    expect(composerPlaceholder({ ...idle, subagentsRunning: true }, t)).toBe('chat.placeholderSubagentsRunning');
+    expect(composerPlaceholder({ ...idle, running: true }, t)).toBe('chatView:chat.placeholderLoading');
+    expect(composerPlaceholder({ ...idle, stopped: true, botName: 'Ada' }, t)).toBe('chatView:chat.placeholderStopped');
+    expect(composerPlaceholder({ ...idle, subagentsRunning: true }, t)).toBe('chatView:chat.placeholderSubagentsRunning');
   });
 });

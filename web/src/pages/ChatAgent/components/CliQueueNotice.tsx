@@ -22,8 +22,8 @@ export function CliQueueLine({ wait }: { wait: CliQueueWait }): React.ReactEleme
   const atMost = wait.settable && wait.cap >= wait.max;
   const { name, running: count } = wait;
   const text = name
-    ? atMost ? t('chat.cliQueue.waitingAtMost', { name, count }) : t('chat.cliQueue.waiting', { name, count })
-    : atMost ? t('chat.cliQueue.waitingHereAtMost', { count }) : t('chat.cliQueue.waitingHere', { count });
+    ? atMost ? t('chatView:chat.cliQueue.waitingAtMost', { name, count }) : t('chatView:chat.cliQueue.waiting', { name, count })
+    : atMost ? t('chatView:chat.cliQueue.waitingHereAtMost', { count }) : t('chatView:chat.cliQueue.waitingHere', { count });
   return (
     <StatusLine glyph={<Loader size={12} className="text-(--color-accent-primary)" />} action={runMore(wait)}>
       {text}
@@ -36,7 +36,7 @@ export function CliWaitNotice({ wait }: { wait: CliWait }): React.ReactElement {
   const { t } = useTranslation();
   const duration = formatTook(wait.waitedS * 1000, t);
   const message = wait.name
-    ? t('chat.cliQueue.waited', { name: wait.name, duration })
-    : t('chat.cliQueue.waitedHere', { duration });
+    ? t('chatView:chat.cliQueue.waited', { name: wait.name, duration })
+    : t('chatView:chat.cliQueue.waitedHere', { duration });
   return <NoticeLine message={message} action={runMore(wait)} className="py-1.5" />;
 }

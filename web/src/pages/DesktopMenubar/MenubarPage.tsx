@@ -50,10 +50,10 @@ function SignedOut() {
   }, []);
   return (
     <div className="mb-signed-out">
-      <h1 className="mb-signed-out-title title-font">{t('menubar.signedOut.title')}</h1>
-      <p className="mb-signed-out-body">{t('menubar.signedOut.body')}</p>
+      <h1 className="mb-signed-out-title title-font">{t('settings:menubar.signedOut.title')}</h1>
+      <p className="mb-signed-out-body">{t('settings:menubar.signedOut.body')}</p>
       <button type="button" className="mb-open" onClick={() => openInMain('/')}>
-        {t('menubar.signedOut.action')}
+        {t('settings:menubar.signedOut.action')}
       </button>
     </div>
   );

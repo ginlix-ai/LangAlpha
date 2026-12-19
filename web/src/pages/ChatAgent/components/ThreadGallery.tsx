@@ -481,7 +481,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 <HomeRowIcon className="w-10 h-10" style={{ color: 'var(--color-accent-primary)' }} />
               ) : openComputer ? (
                 <button type="button" className="tap-target cursor-pointer rounded-lg hover:bg-(--color-bg-hover)"
-                  onClick={openComputer} title={t('chat.computerSettings')} aria-label={t('chat.computerSettings')}>
+                  onClick={openComputer} title={t('chatView:chat.computerSettings')} aria-label={t('chatView:chat.computerSettings')}>
                   <img src={iconComputer} alt="" className="w-10 h-10" />
                 </button>
               ) : (

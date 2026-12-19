@@ -53,18 +53,18 @@ describe('the base strings finance rewords', () => {
       'automation:tagline',
       'bots:create.whatPlaceholder',
       'bots:groupChat.namePlaceholder',
+      'commandPalette:palette.label',
+      'commandPalette:palette.placeholder',
       'settings:desktop.menubarIconDesc',
       'settings:desktop.notifyStartedDesc',
       'settings:desktop.notifyWakeup',
       'settings:desktop.notifyWakeupDesc',
-      'translation:menubar.signedOut.body',
+      'settings:menubar.signedOut.body',
       'translation:onboarding.gettingStarted.tasks.firstChat.desc',
-      'translation:onboarding.welcome.agent.proactivity.when_needed.desc',
-      'translation:palette.label',
-      'translation:palette.placeholder',
       'translation:sharedWorkspace.create.namePlaceholder',
       'translation:workspace.cosStarter2',
       'translation:workspace.cosStarter3',
+      'welcome:onboarding.welcome.agent.proactivity.when_needed.desc',
     ]);
   });
 

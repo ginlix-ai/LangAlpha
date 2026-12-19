@@ -133,13 +133,13 @@ describe('model_fallback divider, error detail expander', () => {
     );
 
     // Error flavor, not the compaction summary flavor.
-    const toggle = screen.getByRole('button', { name: 'chat.viewErrorDetail' });
-    expect(screen.queryByRole('button', { name: 'chat.viewSummary' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'chatView:chat.viewErrorDetail' });
+    expect(screen.queryByRole('button', { name: 'chatView:chat.viewSummary' })).toBeNull();
     expect(screen.queryByText(/placeholder upstream error/)).toBeNull();
 
     fireEvent.click(toggle);
     expect(screen.getByText(/placeholder upstream error for model-b/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'chat.hideErrorDetail' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.hideErrorDetail' })).toBeInTheDocument();
   });
 
   it('keeps the summary labels for detail without detailKind (compaction)', () => {
@@ -152,8 +152,8 @@ describe('model_fallback divider, error detail expander', () => {
         ]}
       />,
     );
-    expect(screen.getByRole('button', { name: 'chat.viewSummary' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'chat.viewErrorDetail' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'chatView:chat.viewSummary' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'chatView:chat.viewErrorDetail' })).toBeNull();
   });
 });
 
@@ -171,8 +171,8 @@ describe('model_fallback divider, no inline switch action', () => {
     );
     const buttons = screen.getAllByRole('button');
     expect(buttons.map((b) => b.textContent)).toEqual([
-      'chat.viewErrorDetail',
-      'chat.viewErrorDetail',
+      'chatView:chat.viewErrorDetail',
+      'chatView:chat.viewErrorDetail',
     ]);
   });
 });

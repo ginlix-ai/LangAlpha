@@ -139,7 +139,7 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
             <span className="turn-file-name">{title}</span>
             <span className="turn-file-meta flex items-center gap-1.5">
               <Lock className="h-3 w-3 shrink-0" />
-              <span className="truncate">{t('chat.previewCard.private')}</span>
+              <span className="truncate">{t('chatView:chat.previewCard.private')}</span>
             </span>
           </span>
         </div>
@@ -160,29 +160,29 @@ export function InlinePreviewCard({ artifact, onClick }: InlineCardProps): React
         <button
           type="button"
           className="turn-file-hit"
-          aria-label={t('chat.previewCard.openTitle', { name: title })}
+          aria-label={t('chatView:chat.previewCard.openTitle', { name: title })}
           onClick={onClick}
         >
           <span className="turn-file-name">{title}</span>
           <span className="turn-file-meta flex items-center gap-1.5">
             <StatusGlyph health={health} />
-            <span className="truncate">{t(`chat.previewCard.${health}`)}</span>
+            <span className="truncate">{t(`chatView:chat.previewCard.${health}`)}</span>
           </span>
         </button>
         <span className="turn-file-actions">
           <span className="turn-file-open" aria-hidden="true">
-            {t('chat.turnFiles.open')}
+            {t('chatView:chat.turnFiles.open')}
           </span>
           <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="turn-file-more" aria-label={t('chat.turnFiles.moreActions')}>
+              <button type="button" className="turn-file-more" aria-label={t('chatView:chat.turnFiles.moreActions')}>
                 <ChevronDown className="h-3 w-3" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={4}>
               <DropdownMenuItem onSelect={() => onClick?.()}>
                 <PanelRight className="h-3.5 w-3.5" />
-                {t('chat.turnFiles.open')}
+                {t('chatView:chat.turnFiles.open')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!link}

@@ -119,7 +119,7 @@ function PostImage({ fileRef, single }: { fileRef: PostFileRef; single: boolean 
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); if (src) setOpen(true); }}
-        aria-label={t('chat.composer.attachment.preview', { name })}
+        aria-label={t('chatView:chat.composer.attachment.preview', { name })}
         title={name}
         className={cn(
           'relative shrink-0 overflow-hidden rounded-md border border-(--color-border-muted) bg-(--color-bg-elevated) outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
@@ -164,7 +164,7 @@ function PostFileChip({ fileRef, readable, post }: { fileRef: PostFileRef; reada
 
   const body = (
     <>
-      {busy ? <Loader size={16} label={t('chat.composer.attachment.saving')} className="shrink-0" /> : icon}
+      {busy ? <Loader size={16} label={t('chatView:chat.composer.attachment.saving')} className="shrink-0" /> : icon}
       <span className="flex min-w-0 flex-col items-start text-start">
         <span className="max-w-full truncate text-sm leading-5 text-(--color-text-primary)">{file.name}</span>
         {meta && <span className="max-w-full truncate text-xs leading-4 text-(--color-text-tertiary) tabular-nums">{meta}</span>}

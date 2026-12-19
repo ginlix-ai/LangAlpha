@@ -42,7 +42,7 @@ const POINTS: { key: string; fallback: string; icon: LucideIcon }[] = [
     icon: KeyRound,
   },
   {
-    key: 'computer.remoteControl.meansAccount',
+    key: 'computers:computer.remoteControl.meansAccount',
     fallback: 'Anyone who signs in to your {{brand}} account can direct it.',
     icon: Users,
   },
@@ -73,10 +73,10 @@ function Disclosure({ state, account, busy }: { state: RemoteControlSetupState; 
       </div>
 
       <div className="flex flex-col gap-1">
-        <h4 className="font-medium" style={primaryStyle}>{t('computer.remoteControl.stopLabel', 'Stopping it')}</h4>
+        <h4 className="font-medium" style={primaryStyle}>{t('computers:computer.remoteControl.stopLabel', 'Stopping it')}</h4>
         <p style={labelStyle}>
           {t(
-            'computer.remoteControl.stop',
+            'computers:computer.remoteControl.stop',
             'Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.',
           )}
         </p>
@@ -84,14 +84,14 @@ function Disclosure({ state, account, busy }: { state: RemoteControlSetupState; 
 
       <p style={mutedStyle}>
         {t(
-          'computer.remoteControl.folderPrompts',
+          'computers:computer.remoteControl.folderPrompts',
           "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
         )}
       </p>
 
       <PreviewNotice testId="remote-control-preview-notice">
         {t(
-          'computer.remoteControl.previewNotice',
+          'computers:computer.remoteControl.previewNotice',
           'Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.',
         )}
       </PreviewNotice>
@@ -107,7 +107,7 @@ function Disclosure({ state, account, busy }: { state: RemoteControlSetupState; 
       >
         <span>
           {t(
-            'computer.remoteControl.acknowledge',
+            'computers:computer.remoteControl.acknowledge',
             "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
             { account },
           )}
@@ -127,8 +127,8 @@ function Progress({ phase }: { phase: RemoteControlPhase }) {
         {phase.kind === 'working' && (
           <Working>
             {phase.stage === 'connecting'
-              ? t('computer.remoteControl.connecting', 'Connecting this Mac…')
-              : t('computer.remoteControl.turningOn', 'Turning on remote control…')}
+              ? t('computers:computer.remoteControl.connecting', 'Connecting this Mac…')
+              : t('computers:computer.remoteControl.turningOn', 'Turning on remote control…')}
           </Working>
         )}
         {phase.kind === 'approval' && (
@@ -136,7 +136,7 @@ function Progress({ phase }: { phase: RemoteControlPhase }) {
             <Settings aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" style={mutedStyle} />
             <span>
               {t(
-                'computer.remoteControl.needsApproval',
+                'computers:computer.remoteControl.needsApproval',
                 'macOS needs your OK. In System Settings, under General, Login Items, allow {{brand}} in the background, then continue.',
               )}
             </span>
@@ -207,7 +207,7 @@ export function remoteControlActionLabel(
   action: NonNullable<RemoteControlSetupState['action']>,
 ): string {
   if (action === 'turnOn') return t('computer.remoteControl.turnOn', 'Turn on remote control');
-  if (action === 'continue') return t('computer.remoteControl.continue', 'Continue');
+  if (action === 'continue') return t('computers:computer.remoteControl.continue', 'Continue');
   return t('computer.remoteControl.tryAgain', 'Try again');
 }
 

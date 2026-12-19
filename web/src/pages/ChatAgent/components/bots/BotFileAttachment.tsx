@@ -79,7 +79,7 @@ function BotFileRow({ file, onOpenFile, onDownloadFile }: {
       leadClassName="bot-att-icon"
       name={name}
       title={file.path}
-      label={t('chat.turnFiles.openTitle', { path: file.path })}
+      label={t('chatView:chat.turnFiles.openTitle', { path: file.path })}
       onOpen={() => onOpenFile(file.path, file.workspaceId, file.location)}
       meta={meta && <span className="bot-att-cut">{meta}</span>}
       actions={(

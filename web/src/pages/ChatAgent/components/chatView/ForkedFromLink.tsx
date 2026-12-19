@@ -33,7 +33,7 @@ export function ForkedFromLink({ threadId, onOpen }: {
     return (
       <span className={QUIET} data-testid="forked-from">
         <GitBranch aria-hidden className="h-3 w-3 shrink-0" />
-        <span className="truncate">{t('chat.forkedFromDeleted')}</span>
+        <span className="truncate">{t('chatView:chat.forkedFromDeleted')}</span>
       </span>
     );
   }
@@ -48,7 +48,7 @@ export function ForkedFromLink({ threadId, onOpen }: {
       data-testid="forked-from"
     >
       <GitBranch aria-hidden className="h-3 w-3 shrink-0" />
-      <span className="truncate">{t('chat.forkedFrom', { title })}</span>
+      <span className="truncate">{t('chatView:chat.forkedFrom', { title })}</span>
     </button>
   );
 }

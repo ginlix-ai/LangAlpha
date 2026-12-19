@@ -18,10 +18,10 @@ interface NotificationDividerProps {
 }
 
 const TOGGLE_LABELS: Record<NotificationDetailKind, readonly [string, string]> = {
-  summary: ['chat.viewSummary', 'chat.hideSummary'],
-  brief: ['chat.viewBrief', 'chat.hideBrief'],
-  error: ['chat.viewErrorDetail', 'chat.hideErrorDetail'],
-  message: ['chat.viewFullText', 'chat.hideFullText'],
+  summary: ['chatView:chat.viewSummary', 'chatView:chat.hideSummary'],
+  brief: ['chatView:chat.viewBrief', 'chatView:chat.hideBrief'],
+  error: ['chatView:chat.viewErrorDetail', 'chatView:chat.hideErrorDetail'],
+  message: ['chatView:chat.viewFullText', 'chatView:chat.hideFullText'],
 };
 
 /**
@@ -92,8 +92,8 @@ function ModelFallbackLabel({ notice }: { notice: ModelFallbackNotice }): string
   const to = name(notice.to);
   const payer = paidBy(notice.paidBy, notice.to, notice.provider);
   return payer
-    ? t('chat.modelFallbackNotificationPaid', { from, to, payer })
-    : t('chat.modelFallbackNotification', { from, to });
+    ? t('chatView:chat.modelFallbackNotificationPaid', { from, to, payer })
+    : t('chatView:chat.modelFallbackNotification', { from, to });
 }
 
 /** A hand-off's label, named from the catalog as a model switch's is. */
@@ -102,6 +102,6 @@ function HandOffLabel({ notice }: { notice: HandOffNotice }): string {
   const name = useModelName();
   const to = name(notice.to);
   return notice.from
-    ? t('chat.handOffNotification', { from: name(notice.from), to })
-    : t('chat.handOffNotificationDigest', { to });
+    ? t('chatView:chat.handOffNotification', { from: name(notice.from), to })
+    : t('chatView:chat.handOffNotificationDigest', { to });
 }

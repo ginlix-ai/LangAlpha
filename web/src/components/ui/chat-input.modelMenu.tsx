@@ -32,7 +32,7 @@ function TuningReadout({ level, fast }: { level: ReactNode; fast: boolean }) {
     <>
       {level && <span className="flex-none font-normal text-(--color-text-tertiary)">{level}</span>}
       {fast && <Zap aria-hidden className="h-3 w-3 flex-none" style={{ color: 'var(--color-accent-light)' }} />}
-      {fast && <span className="sr-only">{t('chat.modelSelector.speedFast')}</span>}
+      {fast && <span className="sr-only">{t('chatView:chat.modelSelector.speedFast')}</span>}
     </>
   );
 }
@@ -55,7 +55,7 @@ function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden =
     <>
       <MarkedModelName
         provider={provider}
-        name={getModelDisplayName(selectedModel, metadata) || t('chat.modelSelector.fallbackName')}
+        name={getModelDisplayName(selectedModel, metadata) || t('chatView:chat.modelSelector.fallbackName')}
         nameClassName={logoOnly ? 'sr-only' : cn('min-w-0 truncate', floor || nameHidden ? NAME_FLOOR : 'max-w-[120px]')}
         short
       />
@@ -213,7 +213,7 @@ export function ChatInputModelMenu({
     if (disabled) return null;
     return (
       <Pill onPress={toSettings}>
-        <span style={{ color: 'var(--color-text-secondary)' }}>{t('chat.modelSelector.setUpModel')}</span>
+        <span style={{ color: 'var(--color-text-secondary)' }}>{t('chatView:chat.modelSelector.setUpModel')}</span>
       </Pill>
     );
   }
@@ -225,7 +225,7 @@ export function ChatInputModelMenu({
         open={open}
         popup="dialog"
         onPress={() => changeOpen(!open)}
-        title={t('chat.modelSelector.select')}
+        title={t('chatView:chat.modelSelector.select')}
         disabled={disabled}
         warning={warning ? noticeLabel(warning) : undefined}
       >

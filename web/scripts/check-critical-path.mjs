@@ -18,6 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { CATALOG_URL } from './locale-preload.ts'
+import { EXCEPTIONS, readExceptions, strayMainKeys } from './catalog-reads.mjs'
 
 // `rolldown-runtime` is the bundler's shared module runtime (under 1 kB gz).
 // Rolldown emits it whenever the build has more than one chunk, and no config
@@ -218,4 +219,39 @@ if (added.length || removed.length || overBudget) {
   process.exit(1)
 }
 
+// --- what the main catalog holds -------------------------------------------
+//
+// The catalog counted above is the main one, and it holds every key the
+// entry reads; a key only lazy code reads is paid for there on every load
+// for nothing, which is how it grew to over half the first-load JSON. So each
+// main key has to be read by the entry graph or be excused in
+// main-catalog-exceptions.json (scripts/catalog-reads.mjs says how a read is
+// found). Anything this check cannot read fails it.
+/** @type {Awaited<ReturnType<typeof strayMainKeys>>} */
+let mainKeys
+try {
+  mainKeys = await strayMainKeys(outDir, readExceptions())
+} catch (err) {
+  console.error(`\n✗ could not check what the main catalog holds: ${err instanceof Error ? err.message : String(err)}\n`)
+  process.exit(1)
+}
+if (mainKeys.stray.length) {
+  const { stray } = mainKeys
+  console.error(`\n✗ ${stray.length} main-catalog key(s) the entry does not read\n`)
+  console.error('  Every visitor downloads the main catalog before first paint, so copy')
+  console.error('  that only lazy code reads belongs in a namespace folder:\n')
+  for (const { key, chunks } of stray.slice(0, 40)) {
+    console.error(`    ${key}  ${chunks.length ? `read by ${chunks.join(', ')}` : 'read by nothing'}`)
+  }
+  if (stray.length > 40) console.error(`    … and ${stray.length - 40} more (node scripts/catalog-reads.mjs ${outDir} lists them all)`)
+  console.error('\n  Move a key to the namespace of the chunk that reads it (locales/<ns>/,')
+  console.error("  a pack's in its own namespace or +<ns>/) in both locales, and spell each")
+  console.error("  read `ns:key`; the build then names the withCopy list to extend. Delete a")
+  console.error('  key nothing reads. One that has to stay (its chunk is imported with no')
+  console.error('  namespace list, or the entry reads it only under another config) goes in')
+  console.error(`  ${EXCEPTIONS.replace(`${process.cwd()}/`, '')} with why.\n`)
+  process.exit(1)
+}
+
 console.log(`✓ critical path: ${eager.join(', ')} + ${catalog.locale} catalog — ${kb.toFixed(1)} kB gz, ${zlib} (ceiling ${MAX_EAGER_KB} kB)`)
+console.log(`✓ main catalog: ${mainKeys.keyCount} keys, each read by the entry or excused (${mainKeys.entryCount} by the entry)`)

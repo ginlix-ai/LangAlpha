@@ -71,8 +71,8 @@ export function useThreadPrivacy(threadId: string | null | undefined, workspaceI
       toast({
         variant: 'destructive',
         title: othersSent
-          ? t('sharedWorkspace.privacy.othersSent')
-          : t(shared ? 'sharedWorkspace.privacy.shareFailed' : 'sharedWorkspace.privacy.privateFailed'),
+          ? t('workspaces:sharedWorkspace.privacy.othersSent')
+          : t(shared ? 'workspaces:sharedWorkspace.privacy.shareFailed' : 'workspaces:sharedWorkspace.privacy.privateFailed'),
       });
       if (threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) });
     },

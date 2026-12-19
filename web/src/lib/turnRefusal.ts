@@ -68,5 +68,5 @@ export function holdsDraft(refusal: TurnRefusal | null): boolean {
  *  that member when the refusal did. */
 export function othersTurnWords(t: Translate, member: string | null, waiting = false): string {
   const name = personLabel(t, { name: member, mine: false });
-  return t(waiting ? 'sharedWorkspace.othersTurn.waiting' : 'sharedWorkspace.othersTurn.running', { name });
+  return t(waiting ? 'workspaces:sharedWorkspace.othersTurn.waiting' : 'workspaces:sharedWorkspace.othersTurn.running', { name });
 }

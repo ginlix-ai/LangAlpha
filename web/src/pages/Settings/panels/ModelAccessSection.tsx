@@ -65,7 +65,7 @@ function SummaryTable({ on, children }: { on: boolean; children: React.ReactNode
 }
 
 const subscriptionName = (t: (k: string) => string, p: SubscriptionProvider) =>
-  t(`modelAccess.${subscriptionKey(p)}.name`);
+  t(`models:modelAccess.${subscriptionKey(p)}.name`);
 
 /** The list a key flow was opened from, which Back returns to: the API keys,
  *  or the subscriptions for a coding plan. */
@@ -225,10 +225,10 @@ export function ModelAccessSection() {
       <ProviderTitle name={name} markProvider={markProvider} title={t('setup:connectTitle', { provider: name })} />
     );
     switch (sheet.kind) {
-      case 'pick-subscription': return t('modelAccess.connectSubscription');
+      case 'pick-subscription': return t('models:modelAccess.connectSubscription');
       case 'connect-subscription': return t('setup:connectTitle', { provider: subscriptionName(t, sheet.provider) });
-      case 'pick-key': return t('modelAccess.addKey');
-      case 'pick-local': return t('modelAccess.addLocal');
+      case 'pick-key': return t('models:modelAccess.addKey');
+      case 'pick-local': return t('models:modelAccess.addLocal');
       case 'key': return providerTitle(sheet.group.name, sheet.group.markProvider);
       case 'local-key': return providerTitle(sheet.entry.display_name, sheet.entry.provider);
       case 'manage': return managed ? nameOf(managed) : null;
@@ -262,7 +262,7 @@ export function ModelAccessSection() {
     if (summary) return summary.limit ? limitDetail(t, summary.limit, clock) : summary.email ?? summary.name;
     if (steps.status === 'pending') return stepsMissing(t, steps);
     if (!setup && setupUnread) return null;
-    if (!setup?.on) return t(tokenRows.some(({ key }) => key === 'saved') ? 'modelAccess.claudeCode.optOut.saved' : 'modelAccess.claudeCode.optOut.computer');
+    if (!setup?.on) return t(tokenRows.some(({ key }) => key === 'saved') ? 'models:modelAccess.claudeCode.optOut.saved' : 'models:modelAccess.claudeCode.optOut.computer');
     if (setup.state === 'checking') return null;
     if (setup.state !== 'connected') return claudeCodeHeadline(t, setup, now).title;
     const working = setup.computers.filter((c) => computerTokenWorks(c, now)).map((c) => c.name);
@@ -270,7 +270,7 @@ export function ModelAccessSection() {
     if (custody?.runs_on) return t(CLAUDE_CODE_MODE_LABELS[custody.mode]);
     // Until the choice is read, it may be the stored token that connects it.
     if (custodyLoading || custodyUnread) return null;
-    return t('modelAccess.claudeCode.detail');
+    return t('models:modelAccess.claudeCode.detail');
   };
 
   /** The Claude sign-in's row says the day it stops working here, and once
@@ -280,8 +280,8 @@ export function ModelAccessSection() {
   const claudeCodeOffered = !!setup || setupUnread;
   const signInNotice = (p: ConfiguredProvider) => {
     if (p.provider !== 'claude-oauth') return null;
-    const line = signInEnd ? t('modelAccess.claude.endsOn', { date: signInEnd.date })
-      : signInLifecycle === 'legacy' && claudeCodeOffered ? t('modelAccess.claude.useClaudeCode')
+    const line = signInEnd ? t('models:modelAccess.claude.endsOn', { date: signInEnd.date })
+      : signInLifecycle === 'legacy' && claudeCodeOffered ? t('models:modelAccess.claude.useClaudeCode')
       : null;
     return line && (
       <>
@@ -295,7 +295,7 @@ export function ModelAccessSection() {
               style={{ color: 'var(--color-text-primary)' }}
               onClick={() => setSheet({ kind: 'claude-code' })}
             >
-              {t('modelAccess.claude.switchToClaudeCode')}
+              {t('models:modelAccess.claude.switchToClaudeCode')}
             </button>
           </>
         )}
@@ -308,12 +308,12 @@ export function ModelAccessSection() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.description')}</p>
+      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.description')}</p>
 
       <SummaryTable on={!!summary}>
-      <Group subgrid={!!summary} title={t('modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('modelAccess.status.unknownLong') : t('modelAccess.noneSubscriptions')}>
+      <Group subgrid={!!summary} title={t('models:modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
         {[
-          ...(summary ? [<UsageHeaderRow key="header" first={t('claudeCodePlan.table.account')} />] : []),
+          ...(summary ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
           ...subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
             <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ) : (
@@ -321,13 +321,13 @@ export function ModelAccessSection() {
               key={p.provider}
               provider={p.provider}
               name={nameOf(p)}
-              tag={p.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('modelAccess.claude.legacy') : null}
+              tag={p.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('models:modelAccess.claude.legacy') : null}
               detail={subscriptionDetail(p)}
               notice={signInNotice(p)}
               status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
               action={
                 <Button type="button" variant={p.state === 'needs_reauth' ? 'outline' : 'ghost'} size="sm" onClick={() => manage(p.provider)}>
-                  {p.state === 'needs_reauth' ? t('modelAccess.reconnect') : t('modelAccess.manage')}
+                  {p.state === 'needs_reauth' ? t('models:modelAccess.reconnect') : t('models:modelAccess.manage')}
                 </Button>
               }
             />
@@ -348,7 +348,7 @@ export function ModelAccessSection() {
               status={!ownSubscriptions ? 'not_allowed' : summary?.limit ? 'limit_reached' : setup?.on ? CLAUDE_CODE_SETUP_STATUS[setup.state] : setupUnread ? 'unknown' : 'off'}
               action={(
                 <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setSheet({ kind: 'claude-code' })}>
-                  {t('modelAccess.manage')}
+                  {t('models:modelAccess.manage')}
                 </Button>
               )}
             />
@@ -357,7 +357,7 @@ export function ModelAccessSection() {
       </Group>
       </SummaryTable>
 
-      <Group title={t('modelAccess.apiKeys')} empty={t('modelAccess.noneKeys')}>
+      <Group title={t('models:modelAccess.apiKeys')} empty={t('models:modelAccess.noneKeys')}>
         {[
           ...keyRows.map((p) => (
             <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
@@ -372,7 +372,7 @@ export function ModelAccessSection() {
               status="withdrawn"
               action={
                 <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(p)}>
-                  {t('modelAccess.remove.remove')}
+                  {t('models:modelAccess.remove.remove')}
                 </Button>
               }
             />
@@ -381,7 +381,7 @@ export function ModelAccessSection() {
       </Group>
 
       {!isPlatformMode && (
-        <Group title={t('modelAccess.localServers')} empty={t('modelAccess.noneLocal')}>
+        <Group title={t('models:modelAccess.localServers')} empty={t('models:modelAccess.noneLocal')}>
           {localRows.map((p) => (
             <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ))}
@@ -393,7 +393,7 @@ export function ModelAccessSection() {
         {ownSubscriptions && (
         <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-subscription' })}>
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-          {t('modelAccess.connectSubscription')}
+          {t('models:modelAccess.connectSubscription')}
         </Button>
         )}
         {ownKeys && (
@@ -402,13 +402,13 @@ export function ModelAccessSection() {
           setSheet({ kind: 'pick-key' });
         }}>
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-          {t('modelAccess.addKey')}
+          {t('models:modelAccess.addKey')}
         </Button>
         )}
         {!isPlatformMode && ownKeys && (
           <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-local' })}>
             <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-            {t('modelAccess.addLocal')}
+            {t('models:modelAccess.addLocal')}
           </Button>
         )}
       </div>
@@ -459,7 +459,7 @@ export function ModelAccessSection() {
                   className="text-xs underline underline-offset-2 hover:opacity-80"
                   style={{ color: 'var(--color-text-secondary)' }}
                 >
-                  {t('modelAccess.customProvider')}
+                  {t('models:modelAccess.customProvider')}
                 </button>
               )}
             >

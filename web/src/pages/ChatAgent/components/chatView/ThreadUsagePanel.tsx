@@ -50,7 +50,7 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
   if (!usage && failed) {
     return (
       <div role="alert" className="flex items-center justify-between gap-3">
-        <span className="text-(--color-text-secondary)">{t('chat.usagePanel.failed')}</span>
+        <span className="text-(--color-text-secondary)">{t('chatView:chat.usagePanel.failed')}</span>
         <Button size="sm" variant="outline" onClick={onRetry}>{t('common.retry')}</Button>
       </div>
     );
@@ -69,13 +69,13 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
       <div className="flex items-baseline justify-between gap-3">
         <span>
           <span className="text-base font-medium">{compactNumber(tokens.total, locale)}</span>
-          <span className="ml-1.5 text-(--color-text-tertiary)">{t('chat.usagePanel.tokens')}</span>
+          <span className="ml-1.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.tokens')}</span>
         </span>
         {hit !== null && (
-          <span className="text-(--color-text-tertiary)">{t('chat.usagePanel.cacheHit', { percent: percent(hit, locale) })}</span>
+          <span className="text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.cacheHit', { percent: percent(hit, locale) })}</span>
         )}
       </div>
-      {running && <p className="mt-1 text-(--color-text-tertiary)">{t('chat.usagePanel.runningNote')}</p>}
+      {running && <p className="mt-1 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.runningNote')}</p>}
 
       <div className="mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-(--color-border-muted)">
         {tokens.total > 0 && TOKEN_PARTS.map(({ key, fill }) => (
@@ -86,7 +86,7 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
         {TOKEN_PARTS.map(({ key, fill }) => (
           <div key={key} className="flex items-center gap-2">
             <span aria-hidden="true" className={cn('size-2 flex-none rounded-full', fill)} />
-            <dt className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chat.usagePanel.parts.${key}`)}</dt>
+            <dt className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.usagePanel.parts.${key}`)}</dt>
             <dd className="flex-none text-(--color-text-tertiary)">{compactNumber(tokens[key], locale)}</dd>
           </div>
         ))}
@@ -101,14 +101,14 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
           value={shown}
           onChange={setTab}
           size="compact"
-          label={t('chat.usagePanel.view')}
+          label={t('chatView:chat.usagePanel.view')}
           options={[
-            { value: 'breakdown', label: t('chat.usagePanel.breakdown') },
+            { value: 'breakdown', label: t('chatView:chat.usagePanel.breakdown') },
             {
               value: 'subagents',
               label: (
                 <>
-                  {t('chat.usagePanel.subagents')}
+                  {t('chatView:chat.usagePanel.subagents')}
                   <span className="text-(--color-text-tertiary)">{integer(subagentCount, locale)}</span>
                 </>
               ),
@@ -130,9 +130,9 @@ export function ThreadUsagePanel({ usage, running, failed, onRetry }: {
 /** What each payer's title reads, the deployment's by the host mode. */
 const PAYER_TITLES: Record<UsageBillingType, string> = {
   platform: DEPLOYMENT_SHARE.title,
-  byok: 'chat.usagePanel.sections.ownKeys',
-  oauth: 'chat.usagePanel.sections.plans',
-  member: 'chat.usagePanel.sections.members',
+  byok: 'chatView:chat.usagePanel.sections.ownKeys',
+  oauth: 'chatView:chat.usagePanel.sections.plans',
+  member: 'chatView:chat.usagePanel.sections.members',
 };
 
 /**
@@ -146,14 +146,14 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
   const { t } = useTranslation();
   const locale = useLocale();
   const spend = useDeploymentSpend(creditsPerUsd);
-  const tokens = (n: number) => t('chat.statusBar.tokens', { amount: compactNumber(n, locale) });
-  const calls = (n: number) => (n > 0 ? t('chat.usagePanel.calls', { count: n, amount: integer(n, locale) }) : undefined);
+  const tokens = (n: number) => t('chatView:chat.statusBar.tokens', { amount: compactNumber(n, locale) });
+  const calls = (n: number) => (n > 0 ? t('chatView:chat.usagePanel.calls', { count: n, amount: integer(n, locale) }) : undefined);
   if (!deployment && ownPaid.length === 0 && !others) return null;
   const split = deployment?.split ? deployment : null;
 
   return (
     <div className="mt-3 border-t border-(--color-border-muted) pt-2.5">
-      <p className="mb-1 text-(--color-text-tertiary)">{t('chat.usagePanel.paidBy')}</p>
+      <p className="mb-1 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.paidBy')}</p>
       <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1">
         {deployment && (
           <PaidByLine
@@ -164,10 +164,10 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
           />
         )}
         {split && split.models.tokens > 0 && (
-          <PaidByLine level="part" title={t('chat.usagePanel.models')} detail={tokens(split.models.tokens)} amount={spend(split.models.credits)} />
+          <PaidByLine level="part" title={t('chatView:chat.usagePanel.models')} detail={tokens(split.models.tokens)} amount={spend(split.models.credits)} />
         )}
         {split && split.tools.credits > 0 && (
-          <PaidByLine level="part" title={t('chat.usagePanel.web')} detail={calls(split.tools.calls)} amount={spend(split.tools.credits)} />
+          <PaidByLine level="part" title={t('chatView:chat.usagePanel.web')} detail={calls(split.tools.calls)} amount={spend(split.tools.credits)} />
         )}
         {split?.vendors.map((v) => (
           <PaidByLine key={v.vendor} level="part" title={v.label} detail={calls(v.calls)} amount={spend(v.credits)} />
@@ -178,7 +178,7 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
             level="payer"
             title={t(PAYER_TITLES[p.billing])}
             detail={tokens(p.tokens)}
-            amount={t('chat.usagePanel.estimate', { amount: formatSpendUsd(p.listValueUsd, locale) })}
+            amount={t('chatView:chat.usagePanel.estimate', { amount: formatSpendUsd(p.listValueUsd, locale) })}
           />
         ))}
         {/* What another member spent is theirs to see, so their calls are
@@ -187,7 +187,7 @@ function PaidBy({ summary: { deployment, ownPaid, others }, creditsPerUsd }: { s
           <PaidByLine level="payer" title={t(PAYER_TITLES.member)} detail={tokens(others.tokens)} amount="" />
         )}
       </dl>
-      {ownPaid.length > 0 && <p className="mt-1.5 text-balance text-(--color-text-tertiary)">{t('chat.usagePanel.estimateNote')}</p>}
+      {ownPaid.length > 0 && <p className="mt-1.5 text-balance text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.estimateNote')}</p>}
     </div>
   );
 }
@@ -223,18 +223,18 @@ function Breakdown({ summary: { payers, deployment }, creditsPerUsd }: { summary
   const tools = deployment && deployment.tools.credits > 0 ? deployment.tools : null;
   const vendors = deployment?.vendors ?? [];
   if (payers.length === 0 && !tools && vendors.length === 0) {
-    return <p className="py-2.5 text-(--color-text-tertiary)">{t('chat.usagePanel.empty')}</p>;
+    return <p className="py-2.5 text-(--color-text-tertiary)">{t('chatView:chat.usagePanel.empty')}</p>;
   }
 
   const amount = (m: ThreadUsageModel) => {
     if (m.billing_type === 'platform') return spend(m.charged_credits);
     if (m.billing_type === 'member') return '';
-    return t('chat.usagePanel.estimate', { amount: formatSpendUsd(m.list_value_usd, locale) });
+    return t('chatView:chat.usagePanel.estimate', { amount: formatSpendUsd(m.list_value_usd, locale) });
   };
   const aside = (billing: UsageBillingType) => {
     if (billing === 'platform') return t(DEPLOYMENT_SHARE.aside);
     if (billing === 'member') return '';
-    return t('chat.usagePanel.listValue');
+    return t('chatView:chat.usagePanel.listValue');
   };
 
   return (
@@ -264,10 +264,10 @@ function Breakdown({ summary: { payers, deployment }, creditsPerUsd }: { summary
         </Section>
       ))}
       {tools && (
-        <Section title={t('chat.usagePanel.sections.tools')} aside={spend(tools.credits)}>
+        <Section title={t('chatView:chat.usagePanel.sections.tools')} aside={spend(tools.credits)}>
           {tools.kinds.map(([kind, count]) => (
             <li key={kind} className="flex items-baseline gap-2">
-              <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chat.usagePanel.toolKinds.${kind}`)}</span>
+              <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.usagePanel.toolKinds.${kind}`)}</span>
               <span className="flex-none text-(--color-text-tertiary)">{integer(count, locale)}</span>
             </li>
           ))}
@@ -278,7 +278,7 @@ function Breakdown({ summary: { payers, deployment }, creditsPerUsd }: { summary
           {v.tools.map((c) => (
             <li key={c.tool} className="flex items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">
-                {t(`chat.usagePanel.dataTools.${c.tool}`, { defaultValue: c.tool })}
+                {t(`chatView:chat.usagePanel.dataTools.${c.tool}`, { defaultValue: c.tool })}
               </span>
               <span className="flex-none text-(--color-text-tertiary)">{integer(c.count, locale)}</span>
             </li>
@@ -318,7 +318,7 @@ function Subagents({ subagents, creditsPerUsd }: { subagents: ThreadUsageSubagen
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">
-                  {s.description || s.subagent_type || t('chat.usagePanel.subagent')}
+                  {s.description || s.subagent_type || t('chatView:chat.usagePanel.subagent')}
                 </span>
                 <span aria-hidden="true" className="h-1 w-14 flex-none overflow-hidden rounded-full bg-(--color-border-muted)">
                   <span
@@ -349,18 +349,18 @@ function SubagentPayer({ row }: { row: ThreadUsageSubagent }) {
   const label = (b: UsageBillingType) => {
     if (b === 'platform') return payerLabel(t, deploymentPayer());
     if (b === 'byok') return payerLabel(t, 'own_key');
-    return t('chat.usagePanel.payers.oauth');
+    return t('chatView:chat.usagePanel.payers.oauth');
   };
   // Another member's task comes with no payer: whose spend it was is theirs.
   const kinds = row.billing_types.filter((b) => b !== 'member');
-  const payer = kinds.length === 0 ? null : kinds.length === 1 ? label(kinds[0]) : t('chat.usagePanel.payers.mixed');
+  const payer = kinds.length === 0 ? null : kinds.length === 1 ? label(kinds[0]) : t('chatView:chat.usagePanel.payers.mixed');
   return <>{[row.subagent_type, payer].filter(Boolean).join(' · ')}</>;
 }
 
 function PanelSkeleton() {
   const { t } = useTranslation();
   return (
-    <div aria-busy="true" aria-label={t('chat.usagePanel.loading')} className="flex flex-col gap-2.5">
+    <div aria-busy="true" aria-label={t('chatView:chat.usagePanel.loading')} className="flex flex-col gap-2.5">
       <SkeletonBar className="w-28" />
       <div className="h-1.5 rounded-full bg-(--color-border-muted)" />
       <div className="grid grid-cols-2 gap-x-5 gap-y-2">

@@ -11,7 +11,7 @@ type AgentMessage = Extract<MessageProvenance, { kind: 'agent_message' }>;
 export function agentMessageSender(sender: Pick<AgentMessage, 'senderKind' | 'senderName' | 'workspaceName'>, t: TFn): string {
   const { senderKind, senderName, workspaceName } = sender;
   if (senderKind === 'automation') {
-    return senderName ? t('chat.provenance.automationNamed', { name: senderName }) : t('chat.provenance.automation');
+    return senderName ? t('chatView:chat.provenance.automationNamed', { name: senderName }) : t('chatView:chat.provenance.automation');
   }
   if (senderKind === 'home' || !workspaceName) return t('agents.home');
   return workspaceName;

@@ -938,7 +938,7 @@ export async function loadConversationHistory(
       // the text is a status line or the server's exception, so the view says
       // it in its own words too.
       rt.setMessageError(
-        isOnline() ? { message: rt.t('chat.historyLoadFailed'), kind: 'notice' } : i18n.t('chat.offlineHistoryLoad'),
+        isOnline() ? { message: rt.t('chatView:chat.historyLoadFailed'), kind: 'notice' } : i18n.t('chatView:chat.offlineHistoryLoad'),
       );
     }
     // Set with the flag below, so the render that ends the load says whether

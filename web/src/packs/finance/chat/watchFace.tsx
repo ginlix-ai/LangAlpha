@@ -32,9 +32,9 @@ export function watchFace(watch: MarketWatchState, density: TrayDensity, { t, lo
   const short = density !== 'full';
   const places = short ? 1 : 2;
   const updated = watch.timestamp
-    ? t('chat.marketWatch.chipTitleUpdated', { time: mediumTime(watch.timestamp * 1000, locale) })
-    : t('chat.marketWatch.chipTitle');
-  const watching = t('chat.marketWatch.watching', { symbols: watch.symbols.join(', ') });
+    ? t('chatView:chat.marketWatch.chipTitleUpdated', { time: mediumTime(watch.timestamp * 1000, locale) })
+    : t('chatView:chat.marketWatch.chipTitle');
+  const watching = t('chatView:chat.marketWatch.watching', { symbols: watch.symbols.join(', ') });
   const priced = watch.symbols.length <= WATCH_PRICED_MAX && watch.symbols.every((symbol) => quotes[symbol]?.price != null);
   const quoted = watch.symbols.some((symbol) => quotes[symbol]?.price != null);
   const line = watch.symbols.map((symbol) => {
@@ -45,7 +45,7 @@ export function watchFace(watch: MarketWatchState, density: TrayDensity, { t, lo
     kind: 'button',
     className: CHIP_BUTTON,
     title: short && quoted ? `${updated}\n${line}` : updated,
-    name: t('chat.marketWatch.chipAction'),
+    name: t('chatView:chat.marketWatch.chipAction'),
     content: (
       <>
         <PulseDot />

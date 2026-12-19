@@ -66,14 +66,14 @@ function ReportBack({ at, workspace }: { at: number; workspace: string }) {
       >
         <Inbox className="h-[7px] w-[7px] shrink-0" />
         <span className="truncate font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('chat.provenance.analyst', { name: workspace })}
+          {t('chatView:chat.provenance.analyst', { name: workspace })}
         </span>
-        <span className="shrink-0 whitespace-nowrap">{t('chat.provenance.reportedBack')}</span>
+        <span className="shrink-0 whitespace-nowrap">{t('chatView:chat.provenance.reportedBack')}</span>
         <span
           className="ml-[4.5px] flex shrink-0 items-center gap-[2px] font-medium"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          {t('chat.analystCard.open')}
+          {t('chatView:chat.analystCard.open')}
           <ArrowUpRight className="h-[7px] w-[7px]" />
         </span>
       </span>

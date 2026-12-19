@@ -31,7 +31,7 @@ export function SubagentGroup({
     <div data-testid="subagent-group">
       <RunGroup
         icon={<SubagentsRings className="h-3.5 w-3.5" />}
-        title={t('chat.subagentRun.count', { count: views.length })}
+        title={t('chatView:chat.subagentRun.count', { count: views.length })}
         lead={lead}
         parts={parts}
         clock={clock}

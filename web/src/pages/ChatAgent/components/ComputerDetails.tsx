@@ -135,22 +135,22 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
   const summary = [
-    machine?.cores && t('computer.page.cores', { count: machine.cores }),
-    machine?.memory_bytes && t('computer.machine.gb', { count: Math.round(machine.memory_bytes / 2 ** 30) }),
+    machine?.cores && t('computers:computer.page.cores', { count: machine.cores }),
+    machine?.memory_bytes && t('computers:computer.machine.gb', { count: Math.round(machine.memory_bytes / 2 ** 30) }),
   ].filter(Boolean).join(' · ');
   const labels = {
     overview: computer.name,
-    mcp: t('computer.page.mcp'),
-    skills: t('computer.page.skills'),
-    manage: t('computer.page.manage'),
+    mcp: t('computers:computer.page.mcp'),
+    skills: t('computers:computer.page.skills'),
+    manage: t('computers:computer.page.manage'),
     runtime: t('computer.ssh.runtime'),
-    dependencies: t('computer.dependencies.title'),
-    browser: t('computer.page.browser'),
-    connection: t('computer.connectionDetails.title'),
-    system: t('computer.page.system'),
-    storage: managesSpec ? t('computer.card.storage') : t('computer.page.storage'),
+    dependencies: t('computers:computer.dependencies.title'),
+    browser: t('computers:computer.page.browser'),
+    connection: t('computers:computer.connectionDetails.title'),
+    system: t('computers:computer.page.system'),
+    storage: managesSpec ? t('computers:computer.card.storage') : t('computers:computer.page.storage'),
     claude: CLAUDE_CODE_CONNECTION.display_name,
-    check: t('computer.page.installation'),
+    check: t('computers:computer.page.installation'),
   };
 
   useEffect(() => {
@@ -177,13 +177,13 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
       <div className="computer-details-head">
         <button ref={backRef} type="button" className="computer-details-back" onClick={overview ? onBack : () => setPage(parent)}>
           <ChevronLeft size={16} />
-          <span>{overview ? backLabel ?? t('computer.computers') : labels[parent]}</span>
+          <span>{overview ? backLabel ?? t('computers:computer.computers') : labels[parent]}</span>
         </button>
         {overview && (
           <div className="flex items-center gap-3">
             {index && !backLabel && (
               <span className="computer-rail-count">
-                {t('computer.card.position', { n: railOrdinal(index), total: railOrdinal(total) })}
+                {t('computers:computer.card.position', { n: railOrdinal(index), total: railOrdinal(total) })}
               </span>
             )}
             <button className="computer-more" type="button" data-open="manage"
@@ -231,7 +231,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
       {page === 'dependencies' && (
         canInspectSystem
           ? <SystemDependencies id={computer.computer_id} />
-          : <p role="status">{t('computer.dependencies.offline')}</p>
+          : <p role="status">{t('computers:computer.dependencies.offline')}</p>
       )}
       {page === 'runtime' && profile && !upgrading && <RuntimeSetting computer={computer} />}
       {(overview || page === 'runtime' || page === 'check' || browserPage) && (upgrading || phase === 'failed') && (
@@ -255,7 +255,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
 
       {overview && (
         <div className="computer-links settings-content">
-          <SettingsGroup title={t('computer.page.environment')}>
+          <SettingsGroup title={t('computers:computer.page.environment')}>
             {!profile && workspace && row('runtime', SquareTerminal, null)}
             {profile && computer.status !== 'starting' && row('runtime', SquareTerminal,
               computer.ssh?.runtime_options?.length ? t('computer.options.custom') : profile === 'full' ? t('computer.ssh.full') : t('computer.ssh.minimal'))}
@@ -264,13 +264,13 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             <ComputerClaudeCode computerId={computer.computer_id} actions={actions}
               summary={status => row('claude', Terminal, status)} />
           </SettingsGroup>
-          <SettingsGroup title={t('computer.page.computer')}>
+          <SettingsGroup title={t('computers:computer.page.computer')}>
             {computer.ssh && row('connection', Network, computer.ssh.helper
               ? t('computer.remoteControl.asAccount', { account: computer.ssh.username })
-              : t('computer.page.login', { user: computer.ssh.username }))}
+              : t('computers:computer.page.login', { user: computer.ssh.username }))}
             {row('storage', HardDrive, disk
               ? <span style={{ color: diskLevelColor(disk.level) }}>{formatBytes(disk.used_bytes, locale)} / {formatBytes(disk.total_bytes, locale)}</span>
-              : t('computer.disk.unknown'))}
+              : t('computers:computer.disk.unknown'))}
             {row('system', Cpu, summary || system)}
           </SettingsGroup>
           {workspaceId && (
@@ -292,7 +292,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           {computer.kind === 'daytona' && computer.status === 'stopped' && computer.provider_ref && (
             <Button variant="outline" size="sm" disabled={actions.powerBusy || !!specChange}
               onClick={() => actions.power('archive')}>
-              {t('computer.overview.archive')}
+              {t('computers:computer.overview.archive')}
             </Button>
           )}
           {removeHeld === 'preparing' && (
@@ -317,19 +317,19 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
                 // A preparing computer already says why, in its own hint.
                 aria-describedby={removeHeld === 'preparing' ? prepareHintId : removeHint ? removeHintId : undefined}
               >
-                {t('computer.remove', 'Remove')}
+                {t('computers:computer.remove', 'Remove')}
               </Button>
             </div>
           )}
           {/* Under the buttons, so its arriving moves none of them. */}
           {removable && primaryUnreachable && !actions.movingHome && (
             <p id={primaryHintId} className="computer-details-hint">
-              {t('computer.makePrimary.unreachable', "You can make it primary once it's connected.")}
+              {t('computers:computer.makePrimary.unreachable', "You can make it primary once it's connected.")}
             </p>
           )}
           {primaryDropped && (
             <p className="computer-details-hint" data-testid="computer-primary-dropped">
-              {t('computer.makePrimary.dropped', "{{name}} wasn't made primary. {{reason}}", {
+              {t('computers:computer.makePrimary.dropped', "{{name}} wasn't made primary. {{reason}}", {
                 name: computer.name,
                 reason: primaryDropped.error?.message ?? '',
               }).trim()}
@@ -349,14 +349,14 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           <ComputerSpecRows computer={computer} spec={false}>
             {!managesSpec && computer.root_dir && (
               <div>
-                <dt>{t('computer.machine.folder')}</dt>
+                <dt>{t('computers:computer.machine.folder')}</dt>
                 <dd className="break-all">{computer.root_dir}</dd>
               </div>
             )}
           </ComputerSpecRows>
           {managesSpec && computer.is_always_on && (
             <dl className="computer-card-spec">
-              <ToggleRow label={t('computer.alwaysOn')} checked onChange={actions.turnOffAlwaysOn}
+              <ToggleRow label={t('computers:computer.alwaysOn')} checked onChange={actions.turnOffAlwaysOn}
                 disabled={actions.alwaysOnBusy || isTransitional || computer.status === 'deleted'} />
             </dl>
           )}
@@ -385,7 +385,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           <StorageBreakdown computer={computer} />
           {!managesSpec && (
             <dl className="computer-card-spec">
-              <ToggleRow label={t('computer.filesBackup.label')} checked={computer.files_backup !== false}
+              <ToggleRow label={t('computers:computer.filesBackup.label')} checked={computer.files_backup !== false}
                 onChange={() => actions.setFilesBackup(computer.files_backup === false)}
                 disabled={actions.filesBackupBusy || computer.status === 'deleted'} />
             </dl>
@@ -427,20 +427,20 @@ function MachineFacts({ computer, onChangeSpec }: { computer: Computer; onChange
   const add = (key: string, label: string, value: string | null | undefined) => {
     if (value) rows.push({ key, label, value });
   };
-  const gb = (count: number) => t('computer.machine.gb', '{{count}} GB', { count });
+  const gb = (count: number) => t('computers:computer.machine.gb', '{{count}} GB', { count });
   const ssh = computer.kind === 'ssh' ? computer.ssh : computer.kind === 'local' ? localMachine(computer) : null;
   if (ssh) {
-    add('system', t('computer.machine.system', 'System'), ssh.distro || systemName(ssh.os));
-    add('processor', t('computer.machine.processor', 'Processor'), ssh.cpu || ssh.arch);
-    add('cores', t('computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
-    add('memory', t('computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
+    add('system', t('computers:computer.machine.system', 'System'), ssh.distro || systemName(ssh.os));
+    add('processor', t('computers:computer.machine.processor', 'Processor'), ssh.cpu || ssh.arch);
+    add('cores', t('computers:computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
+    add('memory', t('computers:computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
   } else {
     const spec = data?.providers
       .find((p) => p.kind === computer.kind)
       ?.tiers?.find((s) => s.tier === effectiveTier(computer));
-    add('system', t('computer.machine.system', 'System'), 'Linux');
-    add('processor', t('computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
-    add('memory', t('computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));
+    add('system', t('computers:computer.machine.system', 'System'), 'Linux');
+    add('processor', t('computers:computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
+    add('memory', t('computers:computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));
   }
   const row = ({ key, label, value }: (typeof rows)[number]) => (
     <div key={key}>
@@ -484,15 +484,15 @@ function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
 function removeBlockHint(t: Translate, block: RemoveBlock, computer: Pick<Computer, 'kind'>): string | null {
   switch (block) {
     case 'specChange':
-      return t('computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
+      return t('computers:computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
     case 'starting':
       return statusIsConnection(computer)
-        ? t('computer.removeBlocked.connecting', 'You can remove it once it has connected.')
-        : t('computer.removeBlocked.starting', 'You can remove it once it has started.');
+        ? t('computers:computer.removeBlocked.connecting', 'You can remove it once it has connected.')
+        : t('computers:computer.removeBlocked.starting', 'You can remove it once it has started.');
     case 'stopping':
       return statusIsConnection(computer)
-        ? t('computer.removeBlocked.disconnecting', 'You can remove it once it has disconnected.')
-        : t('computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
+        ? t('computers:computer.removeBlocked.disconnecting', 'You can remove it once it has disconnected.')
+        : t('computers:computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
     default:
       return null;
   }
@@ -564,7 +564,7 @@ function EditableName({ name, onCommit }: { name: string; onCommit: (name: strin
               ref={inputRef}
               value={draft}
               maxLength={COMPUTER_NAME_MAX}
-              aria-label={t('computer.renameLabel', 'Computer name')}
+              aria-label={t('computers:computer.renameLabel', 'Computer name')}
               {...field}
               className="computer-card-name min-w-0 w-full rounded border bg-transparent px-1.5 py-0.5"
               style={{ borderColor, color: 'var(--color-text-primary)', backgroundColor: 'var(--color-bg-input)' }}
@@ -601,7 +601,7 @@ function EditableName({ name, onCommit }: { name: string; onCommit: (name: strin
         type="button"
         className="-m-1 shrink-0 rounded p-2 opacity-60 hover:opacity-100 focus-visible:opacity-100"
         style={{ color: 'var(--color-text-tertiary)' }}
-        aria-label={t('computer.rename', 'Rename computer')}
+        aria-label={t('computers:computer.rename', 'Rename computer')}
         onClick={() => {
           setDraft(name);
           setEditing(true);
@@ -644,14 +644,14 @@ function StorageReading({ computer, data, isLoading, isError }: StorageReadingPr
     return (
       <div className="flex items-center gap-2 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         <Loader size={12} className="text-(--color-accent-primary)" />
-        {t('computer.disk.measuring', 'Measuring')}
+        {t('computers:computer.disk.measuring', 'Measuring')}
       </div>
     );
   }
   if (isError || !data) {
     return (
       <p className="py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('computer.disk.breakdownFailed', 'Could not read storage right now.')}
+        {t('computers:computer.disk.breakdownFailed', 'Could not read storage right now.')}
       </p>
     );
   }
@@ -663,17 +663,17 @@ function StorageReading({ computer, data, isLoading, isError }: StorageReadingPr
       <p className="py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         {computer.status !== 'running'
           ? statusIsConnection(computer)
-            ? t('computer.disk.connectForBreakdown', 'What each workspace uses shows once it is connected.')
-            : t('computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
+            ? t('computers:computer.disk.connectForBreakdown', 'What each workspace uses shows once it is connected.')
+            : t('computers:computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
           : data.disk
-            ? t('computer.disk.breakdownFailed', 'Could not read storage right now.')
-            : t('computer.disk.breakdownUnavailable', "This computer doesn't report storage by workspace.")}
+            ? t('computers:computer.disk.breakdownFailed', 'Could not read storage right now.')
+            : t('computers:computer.disk.breakdownUnavailable', "This computer doesn't report storage by workspace.")}
       </p>
     );
   }
   const rows = [...data.workspaces].sort((a, b) => b.bytes - a.bytes);
   return (
-    <ul className="computer-details-storage" aria-label={t('computer.disk.breakdown', 'By workspace')}>
+    <ul className="computer-details-storage" aria-label={t('computers:computer.disk.breakdown', 'By workspace')}>
       {rows.map((w) => (
         <li key={w.workspace_id}>
           <span className="truncate">{w.name}</span>
@@ -683,7 +683,7 @@ function StorageReading({ computer, data, isLoading, isError }: StorageReadingPr
       {data.other_bytes > 0 && (
         <li>
           <span className="truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('computer.disk.other', 'System, caches and shared files')}
+            {t('computers:computer.disk.other', 'System, caches and shared files')}
           </span>
           <span className="shrink-0 tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{formatBytes(data.other_bytes, locale)}</span>
         </li>

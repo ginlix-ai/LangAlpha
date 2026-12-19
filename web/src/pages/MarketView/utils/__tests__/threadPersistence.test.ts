@@ -3,8 +3,8 @@ import {
   getMarketThreadId,
   setMarketThreadId,
   clearMarketThreadId,
-  clearAllMarketThreadsForWorkspace,
 } from '../threadPersistence';
+import { clearAllMarketThreadsForWorkspace } from '../threadPointers';
 
 const WS = 'ws-1';
 const WS_OTHER = 'ws-2';

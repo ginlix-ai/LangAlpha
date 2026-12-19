@@ -306,7 +306,7 @@ const del = ({ node: _node, ...props }: MarkdownComponentProps) => (
 function TaskCheckbox({ checked }: { checked?: boolean }): React.ReactElement {
   const { t } = useTranslation();
   return (
-    <input type="checkbox" checked={!!checked} disabled aria-label={t(checked ? 'chat.taskDone' : 'chat.taskOpen')}
+    <input type="checkbox" checked={!!checked} disabled aria-label={t(checked ? 'chatView:chat.taskDone' : 'chatView:chat.taskOpen')}
       style={{ marginRight: '6px', accentColor: 'var(--color-accent-primary)', opacity: 1 }} />
   );
 }

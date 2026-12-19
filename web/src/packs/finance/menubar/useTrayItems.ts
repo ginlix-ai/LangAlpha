@@ -101,7 +101,7 @@ export function useTrayItems(): void {
     // Nothing to work out for a shell that cannot show it, or before it says what to show.
     if (itemsKey == null || show == null || extendedHours == null || !canSetTrayItems()) return;
     const items = JSON.parse(itemsKey) as MenubarItem[];
-    const labels = { portfolio: t('menubar.tray.portfolio'), index: (symbol: string) => indexName(symbol, 'short', t) };
+    const labels = { portfolio: t('settings:menubar.tray.portfolio'), index: (symbol: string) => indexName(symbol, 'short', t) };
     const remembered = lastText.current;
     for (const id of [...remembered.keys()]) if (!items.some((i) => itemKey(i) === id)) remembered.delete(id);
 

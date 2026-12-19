@@ -51,7 +51,7 @@ export function HandoffDeclined({ proposal }: { proposal: ProposalData }) {
                 {plainBrief(proposal.question)}
               </span>
               <HandoffMetaLine
-                status={<RunStatus id={statusId} glyph={X} words={t('chat.analystCard.declined')} />}
+                status={<RunStatus id={statusId} glyph={X} words={t('chatView:chat.analystCard.declined')} />}
                 workspaceName={proposal.workspace_name?.trim()}
                 namesAnalyst={!bot}
                 className="text-(--color-text-tertiary)"
@@ -60,7 +60,7 @@ export function HandoffDeclined({ proposal }: { proposal: ProposalData }) {
             {/* The toggle's state is aria-expanded; these words only show it.
                 Narrow, the chevron alone says it. */}
             <span aria-hidden className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-(--color-text-secondary)">
-              <span className="@max-md:hidden">{open ? t('chat.analystCard.briefLess') : t('chat.analystCard.briefMore')}</span>
+              <span className="@max-md:hidden">{open ? t('chatView:chat.analystCard.briefLess') : t('chatView:chat.analystCard.briefMore')}</span>
               <RunFoldChevron open={open} />
             </span>
           </>

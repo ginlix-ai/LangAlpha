@@ -32,10 +32,10 @@ export function HomePlacementNotice() {
   const mac = machineName(t, placement.computer_name);
   const left: string[] = [];
   if (handback && handback.left_on_cloud.length > 0) {
-    left.push(t('homePlacement.leftOnCloud', { cloud: handback.cloud_name, files: namedFiles(t, handback.left_on_cloud, locale) }));
+    left.push(t('computers:homePlacement.leftOnCloud', { cloud: handback.cloud_name, files: namedFiles(t, handback.left_on_cloud, locale) }));
   }
   if (handback?.unreadable.length) {
-    left.push(t('homePlacement.unreadable', { cloud: handback.cloud_name, files: namedFiles(t, handback.unreadable, locale) }));
+    left.push(t('computers:homePlacement.unreadable', { cloud: handback.cloud_name, files: namedFiles(t, handback.unreadable, locale) }));
   }
   const handbackMac = machineName(t, handback?.computer_name);
 
@@ -43,12 +43,12 @@ export function HomePlacementNotice() {
     <>
       {away === 'onCloud' && placement.stand_in && (
         <Line testId="home-on-cloud" icon={<Cloud aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}>
-          {t('homePlacement.onCloud', { mac, cloud: placement.stand_in.name })}
+          {t('computers:homePlacement.onCloud', { mac, cloud: placement.stand_in.name })}
         </Line>
       )}
       {away === 'waiting' && (
         <Line testId="home-waiting" warning icon={<WifiOff aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}>
-          {t('homePlacement.waiting', { mac })}
+          {t('computers:homePlacement.waiting', { mac })}
         </Line>
       )}
       {handback && (
@@ -56,11 +56,11 @@ export function HomePlacementNotice() {
           testId="home-handback"
           icon={<FolderInput aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
           onDismiss={() => dismiss.mutate(handback.handback_id)}
-          dismissLabel={t('homePlacement.dismiss')}
+          dismissLabel={t('computers:homePlacement.dismiss')}
         >
           {handback.failed
-            ? t('homePlacement.handbackFailed', { cloud: handback.cloud_name, mac: handbackMac })
-            : handback.folder && t('homePlacement.handedBack', {
+            ? t('computers:homePlacement.handbackFailed', { cloud: handback.cloud_name, mac: handbackMac })
+            : handback.folder && t('computers:homePlacement.handedBack', {
               count: handback.files,
               cloud: handback.cloud_name,
               folder: handback.folder,

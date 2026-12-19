@@ -57,7 +57,7 @@ export function ComputerRail({ computers, start, arrivingId, card, onCreate, new
     <div>
       {computers.length === 0 && (
         <p className="text-sm pb-3" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('computer.empty', 'No computers yet. Your first workspace creates one.')}
+          {t('computers:computer.empty', 'No computers yet. Your first workspace creates one.')}
         </p>
       )}
       <div
@@ -65,7 +65,7 @@ export function ComputerRail({ computers, start, arrivingId, card, onCreate, new
         className="computer-rail"
         // Focus lands here only when the card stepped to has nothing to take it.
         tabIndex={-1}
-        aria-label={t('computer.computers', 'Computers')}
+        aria-label={t('computers:computer.computers', 'Computers')}
         onScroll={onScroll}
         onWheel={onTakeOver}
         onPointerDown={onTakeOver}
@@ -85,13 +85,13 @@ export function ComputerRail({ computers, start, arrivingId, card, onCreate, new
       </div>
       <div className="computer-rail-nav">
         <span className="computer-rail-count" aria-live="polite">
-          {t('computer.card.position', '{{n}} / {{total}}', { n: railOrdinal(active + 1), total: railOrdinal(count) })}
+          {t('computers:computer.card.position', '{{n}} / {{total}}', { n: railOrdinal(active + 1), total: railOrdinal(count) })}
         </span>
         <div className="flex gap-1.5">
           <button
             type="button"
             className="computer-rail-arrow"
-            aria-label={t('computer.card.previous', 'Previous computer')}
+            aria-label={t('computers:computer.card.previous', 'Previous computer')}
             disabled={active === 0}
             onClick={() => goTo(active - 1)}
           >
@@ -100,7 +100,7 @@ export function ComputerRail({ computers, start, arrivingId, card, onCreate, new
           <button
             type="button"
             className="computer-rail-arrow"
-            aria-label={t('computer.card.next', 'Next computer')}
+            aria-label={t('computers:computer.card.next', 'Next computer')}
             disabled={active === count - 1}
             onClick={() => goTo(active + 1)}
           >
@@ -140,7 +140,7 @@ function NewComputerCard({ place, onCreate, note, held, heldNoteId }: NewCompute
         <p className="computer-card-note">{note}</p>
         <div className="computer-card-actions">
           <Button size="sm" onClick={onCreate} disabled={held} aria-describedby={held ? heldNoteId : undefined}>
-            {t('computer.card.add', 'Add a computer')}
+            {t('computers:computer.card.add', 'Add a computer')}
           </Button>
         </div>
       </div>
