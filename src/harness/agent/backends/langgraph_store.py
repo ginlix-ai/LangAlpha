@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from langgraph.store.base import BaseStore
 
-from harness.agent.backends.results import EditTextResult, RouteRefused
+from harness.agent.backends.results import EditTextResult, RouteRefused, not_found, resolve_edit
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.backends.store_cache import RequestScopedStoreCache
 from harness.agent.backends.text_grep import compile_grep, grep_texts
@@ -207,9 +207,6 @@ class StoreBackend:
 
     def normalize_path(self, path: str) -> str:
         return self._sandbox.normalize_path(path)
-
-    def virtualize_path(self, path: str) -> str:
-        return self._sandbox.virtualize_path(path)
 
     def validate_path(self, path: str) -> bool:
         return self._sandbox.validate_path(path)
@@ -457,9 +454,10 @@ class StoreBackend:
                         "error": "Malformed store value (missing content)",
                     }
 
-                occurrences = content.count(old_string)
+                resolution = resolve_edit(content, old_string)
+                occurrences = resolution.occurrences
                 if occurrences == 0:
-                    return {"success": False, "error": f"String not found: {old_string!r}"}
+                    return not_found(f"String not found: {old_string!r}", text=content)
                 if occurrences > 1 and not replace_all:
                     return {
                         "success": False,
@@ -468,11 +466,7 @@ class StoreBackend:
                             "set replace_all=True."
                         ),
                     }
-
-                if replace_all:
-                    new_content = content.replace(old_string, new_string)
-                else:
-                    new_content = content.replace(old_string, new_string, 1)
+                new_content = resolution.apply(content, new_string)
 
                 cap = min(max_bytes or MAX_CONTENT_BYTES, MAX_CONTENT_BYTES)
                 if len(new_content.encode("utf-8")) > cap:
@@ -484,29 +478,35 @@ class StoreBackend:
                         ),
                     }
 
-                value = self._build_value(
-                    content=new_content, existing=item.value if item else None
-                )
-                try:
-                    await asyncio.wait_for(
-                        self._store.aput(namespace, key, value),
-                        timeout=_STORE_OP_TIMEOUT_S,
+                # A fold to the text already there changes nothing to store,
+                # unless the file is a shipped default, whose Edit makes the
+                # user's own copy.
+                if item is None or new_content != content:
+                    value = self._build_value(
+                        content=new_content, existing=item.value if item else None
                     )
-                except asyncio.TimeoutError:
-                    logger.warning(
-                        "store aput timed out",
-                        path=file_path,
-                        timeout_s=_STORE_OP_TIMEOUT_S,
-                    )
-                    return {
-                        "success": False,
-                        "error": "Long-term store timed out. Retry shortly.",
-                    }
-                except Exception as exc:
-                    # The agent gets the text, which quotes its own file.
-                    fields, trace = failure(exc)
-                    logger.error("store aedit_text failed", path=file_path, exc_info=trace, **fields)
-                    return {"success": False, "error": str(exc)}
+                    try:
+                        await asyncio.wait_for(
+                            self._store.aput(namespace, key, value),
+                            timeout=_STORE_OP_TIMEOUT_S,
+                        )
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            "store aput timed out",
+                            path=file_path,
+                            timeout_s=_STORE_OP_TIMEOUT_S,
+                        )
+                        return {
+                            "success": False,
+                            "error": "Long-term store timed out. Retry shortly.",
+                        }
+                    except Exception as exc:
+                        # The agent gets the text, which quotes its own file.
+                        fields, trace = failure(exc)
+                        logger.error("store aedit_text failed", path=file_path, exc_info=trace, **fields)
+                        return {"success": False, "error": str(exc)}
+                # Dropped after a no-op too: the read above may be newer than
+                # what this request cached.
                 if self._cache is not None:
                     self._cache.invalidate(namespace, key)
         except TimeoutError:
@@ -516,7 +516,7 @@ class StoreBackend:
                 "error": "Long-term store timed out. Retry shortly.",
             }
 
-        return {
+        result: EditTextResult = {
             "success": True,
             "occurrences": occurrences if replace_all else 1,
             "size": len(new_content),
@@ -526,6 +526,9 @@ class StoreBackend:
                 else f"Edited {file_path}"
             ),
         }
+        if resolution.folded:
+            result["folded"] = True
+        return result
 
     async def _all_items(self, *, strict: bool = False) -> list[Any]:
         """Page through every Item under the backend's namespace.

@@ -28,6 +28,7 @@ from src.observability import (
 )
 from src.utils.refusals import refused
 
+from harness.core.edit_resolution import not_found, resolve_edit
 from harness.core.paths import (
     AGENT_HISTORY_DIRS,
     ALWAYS_HIDDEN_DIR_NAMES,
@@ -740,40 +741,31 @@ async def aedit_file_text(
                     "error": "old_string and new_string must be different",
                 }
 
-            if old_string not in content:
+            resolution = resolve_edit(content, old_string)
+            if not resolution.occurrences:
+                return not_found(f"old_string not found in file: {filepath}", text=content)
+            if resolution.occurrences > 1 and not replace_all:
                 return {
                     "success": False,
-                    "error": f"old_string not found in file: {filepath}",
+                    "error": "old_string found multiple times and requires more code context to uniquely identify the intended match",
                 }
 
-            if not replace_all:
-                occurrences = content.count(old_string)
-                if occurrences > 1:
-                    return {
-                        "success": False,
-                        "error": "old_string found multiple times and requires more code context to uniquely identify the intended match",
-                    }
-
-            updated = (
-                content.replace(old_string, new_string)
-                if replace_all
-                else content.replace(old_string, new_string, 1)
-            )
-
-            if updated == content:
-                return {"success": False, "error": "Edit produced no changes"}
-
-            write_ok = await sandbox.awrite_file_text(filepath, updated)
-            if not write_ok:
+            # A fold whose file text equals new_string writes nothing: the
+            # edit the caller asked for is already there.
+            updated = resolution.apply(content, new_string)
+            if updated != content and not await sandbox.awrite_file_text(filepath, updated):
                 return {"success": False, "error": "Failed to write updated file"}
 
-            return {
+            result: dict[str, Any] = {
                 "success": True,
                 "message": "File edited successfully",
                 # Characters in the file after the edit, so a caller sizing the
                 # result against a cap does not have to read the file back.
                 "size": len(updated),
             }
+            if resolution.folded:
+                result["folded"] = True
+            return result
 
     except (SandboxGoneError, SandboxTransientError):
         raise

@@ -171,6 +171,21 @@ async def test_an_edit_that_grows_a_file_past_the_limit_is_refused():
 
 
 @pytest.mark.asyncio
+async def test_a_folded_edit_past_the_limit_is_refused_too():
+    # The file holds an en dash where old_string has a hyphen: the backend
+    # would fold it, so admission measures the folded replacement.
+    backend = _make_backend(current=_lines(MAX_AGENT_MD_SIZE - 10) + "Q3–Q4")
+    _write, edit = _tools(backend)
+
+    result = await edit.ainvoke(
+        {"file_path": "agent.md", "old_string": "Q3-Q4", "new_string": "y" * 50}
+    )
+
+    backend.aedit_text.assert_not_awaited()
+    assert result.startswith("ERROR: agent.md would be ")
+
+
+@pytest.mark.asyncio
 async def test_an_edit_measures_the_file_it_leaves():
     current = _lines(int(AGENT_MD_BUDGET * FILL_WARN_RATIO)) + "END"
     backend = _make_backend(current=current, edit_result={"success": True, "message": "Edited agent.md"})

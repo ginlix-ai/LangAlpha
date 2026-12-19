@@ -196,6 +196,19 @@ async def test_concurrent_edits_of_one_file_all_land():
 
 
 @pytest.mark.asyncio
+async def test_a_fold_to_the_text_already_there_writes_nothing():
+    runtime = _FakeRuntime(files={f"{WORK_DIR}/notes.md": "Q3\u2013Q4\n".encode()})
+    sandbox = _make_sandbox(runtime)
+
+    result = await sandbox.aedit_file_text("notes.md", "Q3-Q4", "Q3\u2013Q4")
+
+    assert result["success"] is True
+    assert result["folded"] is True
+    assert runtime.uploads == []
+    assert runtime.files[f"{WORK_DIR}/notes.md"] == "Q3\u2013Q4\n".encode()
+
+
+@pytest.mark.asyncio
 async def test_concurrent_whole_file_writes_never_overlap():
     runtime = _FakeRuntime(delay=0.02)
     sandbox = _make_sandbox(runtime)

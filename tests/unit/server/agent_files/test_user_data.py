@@ -615,6 +615,9 @@ class TestEdit:
         result = await backend.aedit_text(file.path, "missing-string", "replacement")
         assert result["success"] is False
         assert "String not found" in result["error"]
+        # The Edit tool matches against the text the miss was found in.
+        assert result["code"] == "not_found"
+        assert result["text"] == '{"__version__":"v1"}'
 
     @pytest.mark.asyncio
     @EVERY_FILE
@@ -644,6 +647,71 @@ class TestEdit:
         mock_io.parse_portfolio.assert_called_once_with('{"holdings":[{"quantity": "2"}]}')
         mock_io.diff_portfolio.assert_called_once_with(mock_io.parse_portfolio.return_value, [])
         assert backend._read_cache == {}
+
+    @pytest.mark.asyncio
+    @EVERY_FILE
+    async def test_a_hyphen_for_an_en_dash_is_folded_against_the_version_saved(
+        self, backend, mock_io, conn, file
+    ):
+        _serve(mock_io, "v1", content='{"note": "Q3\u2013Q4"}', file=file.name)
+        file.writes(mock_io)
+
+        result = await backend.aedit_text(file.path, '"Q3-Q4"', '"Q1"')
+
+        assert result["success"] is True
+        assert result["folded"] is True
+        getattr(mock_io, file.parse).assert_called_once_with('{"note": "Q1"}')
+
+    @pytest.mark.asyncio
+    @EVERY_FILE
+    async def test_a_fold_to_the_text_already_read_is_checked_against_the_live_version(
+        self, backend, mock_io, conn, file
+    ):
+        """A Read holds an en dash; another writer moves the rows; an Edit of
+        the hyphenated text to the en dash changes nothing in what was read,
+        and is refused as stale rather than reported as made."""
+        read = '{"note": "a–b"}'
+        _serve(mock_io, "v1", content=read, file=file.name)
+        await backend.aread_range(file.path)
+        _serve(mock_io, "v2-moved", content='{"note": "c"}', file=file.name)
+        file.writes(mock_io)
+
+        result = await backend.aedit_text(file.path, '"a-b"', '"a–b"')
+
+        assert result["success"] is False
+        assert result["error"].startswith(
+            f"version_conflict:{file.name}: {file.path} changed since your last Read"
+        )
+        getattr(mock_io, file.write).assert_not_awaited()
+        assert file.name not in backend._read_cache
+
+        # Over rows that did not move, the same Edit succeeds unchanged.
+        _serve(mock_io, "v3", content=read, file=file.name)
+        await backend.aread_range(file.path)
+        result = await backend.aedit_text(file.path, '"a-b"', '"a–b"')
+        assert result["success"] is True
+        assert result["folded"] is True
+        getattr(mock_io, file.write).assert_not_awaited()
+
+        # Run state moving under the same version leaves a no-op standing;
+        # its size is the live file's.
+        await backend.aread_range(file.path)
+        moved = '{"note": "a–b", "runs": 10}'
+        _serve(mock_io, "v3", content=moved, file=file.name)
+        result = await backend.aedit_text(file.path, '"a-b"', '"a–b"')
+        assert result["success"] is True
+        assert result["size"] == len(moved)
+        getattr(mock_io, file.write).assert_not_awaited()
+
+        # A version can leave out run state, so text the version does not
+        # cover can move under it: the live file must still hold new_string.
+        _serve(mock_io, "v3", content=read, file=file.name)
+        await backend.aread_range(file.path)
+        _serve(mock_io, "v3", content='{"note": "c"}', file=file.name)
+        result = await backend.aedit_text(file.path, '"a-b"', '"a–b"')
+        assert result["success"] is False
+        assert "changed since your last Read" in result["error"]
+        getattr(mock_io, file.write).assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

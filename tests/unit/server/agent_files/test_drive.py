@@ -234,6 +234,69 @@ class TestParallelCalls:
         assert fake.files["notes/a.md"] == b"third\n"
 
 
+class TestNotFound:
+    @pytest.mark.asyncio
+    async def test_the_route_hands_back_the_text_it_looked_in(self, fake, run):
+        backend, _sources, _fs_tools = _tools()
+        fake.files["notes/a.md"] = b"alpha\n"
+        run("run-1")
+
+        result = await backend.aedit_text(f"{ROOT}/{NOTE}", "omega", "x")
+
+        assert result["code"] == "not_found"
+        assert result["text"] == "alpha\n"
+
+    @pytest.mark.asyncio
+    async def test_a_hyphen_for_an_en_dash_edits_and_keeps_the_drives_message(self, fake, run):
+        _, _, (_read, _write, edit) = _tools()
+        fake.files["notes/a.md"] = b"Q3\xe2\x80\x93Q4 plan\n"
+        run("run-1")
+
+        out = await edit.ainvoke({"file_path": NOTE, "old_string": "Q3-Q4 plan", "new_string": "Q1 plan"})
+
+        assert out == (
+            f"Edited {ROOT}/{NOTE} in the Drive\n"
+            "old_string differed from the file only in dashes or quotes; "
+            "new_string was written as you gave it."
+        )
+        assert fake.files["notes/a.md"] == b"Q1 plan\n"
+
+    @pytest.mark.asyncio
+    async def test_a_save_in_between_is_resolved_again(self, fake, run, monkeypatch):
+        """The edit's first attempt folds to the en dash; a save lands before
+        its conditional save, adding an exact match, and the retry resolves
+        against the new text: the exact match is the one edited."""
+        backend, _sources, _fs_tools = _tools()
+        fake.files["notes/a.md"] = b"A: a\xe2\x80\x93b\n"
+        run("run-1")
+        write = fake.write
+
+        async def write_after_a_save(space, path, data, **kw):
+            if len(fake.writes) == 0:
+                fake.files[path] = b"A: a\xe2\x80\x93b\nB: a-b\n"
+            return await write(space, path, data, **kw)
+
+        monkeypatch.setattr(fake, "write", write_after_a_save)
+
+        result = await backend.aedit_text(f"{ROOT}/{NOTE}", "a-b", "Z")
+
+        assert result["success"] is True
+        assert "folded" not in result
+        assert fake.files["notes/a.md"] == b"A: a\xe2\x80\x93b\nB: Z\n"
+        assert len(fake.writes) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_fold_of_two_places_is_not_found(self, fake, run):
+        backend, _sources, _fs_tools = _tools()
+        fake.files["notes/a.md"] = b"a\xe2\x80\x93b a\xe2\x80\x94b\n"
+        run("run-1")
+
+        result = await backend.aedit_text(f"{ROOT}/{NOTE}", "a-b", "Z")
+
+        assert result["code"] == "not_found"
+        assert fake.writes == []
+
+
 class TestRefusals:
     @pytest.mark.asyncio
     async def test_a_write_over_a_file_changed_since_its_read_is_refused(self, fake, run):
