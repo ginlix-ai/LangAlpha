@@ -171,6 +171,7 @@
     "unpinThread": "Unpin",
     "archiveThread": "Archive",
     "openInNewTab": "Open in new tab",
+    "showInWorkspace": "Show in workspace",
     "pinToTop": "Pin to top",
     "renameThread": "Rename",
     "threadTitle": "Thread title",
@@ -201,7 +202,10 @@
       "settings": "Settings",
       "showMore_one": "Show {{count}} more",
       "showMore_other": "Show {{count}} more",
-      "groupThreads": "Group a bot's threads under it",
+      "threadsIn": "Show bots' threads in",
+      "underBot": "Bot",
+      "inWorkspace": "Workspace",
+      "inBoth": "Both",
       "hideThreads": "Hide {{name}}'s threads",
       "showThreads": "Show {{name}}'s threads"
     }

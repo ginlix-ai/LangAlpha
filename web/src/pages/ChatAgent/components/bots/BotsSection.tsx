@@ -22,11 +22,12 @@ import { useNavPrefs } from '../../utils/navPrefs';
 import { botSettingsPath } from '../../utils/chatRoutes';
 import { useLiveThread } from '../../utils/threadQueries';
 import { useRemoveThread } from '../../hooks/useRemoveThread';
-import { keepFoldedBots, toggleBotFold, unfoldBot, useBotFolded } from '../navExpansionStore';
+import { keepFoldedBots, revealInWorkspace, toggleBotFold, unfoldBot, useBotFolded } from '../navExpansionStore';
 import { CHEVRON_CLASS, ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
 import { ThreadHoverCard, ThreadTreeRow } from '../navThreadRow';
+import { useNavThreadActions } from '../navThreadActions';
 import { BotAvatar } from './BotAvatar';
 import { BOT_WAKE_ATTR, preloadBotAvatar } from './botAvatarLoad';
 import { useBotTurnState } from './useBotTurnState';
@@ -87,7 +88,8 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
   const { data: bots, isError, refetch } = useBots();
   const rootRef = useRef<HTMLElement>(null);
   const navTree = useNavTreeKit(rootRef);
-  const { groupBotThreads } = useNavPrefs();
+  const { botThreadsIn } = useNavPrefs();
+  const grouped = botThreadsIn !== 'workspace';
   const [creating, setCreating] = useState(false);
   const titleId = useId();
   // A bot's settings page selects its row as its conversation does.
@@ -105,6 +107,9 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
   const current = useLiveThread(currentThreadId);
   const owner = current === undefined ? undefined
     : current.bot_role === 'work' ? current.bot_id ?? null : null;
+  // The open thread its bot's list pages to. The list holds active threads
+  // only, so an archived one is not: paging would read up to 100 for nothing.
+  const revealThreadId = owner && !current?.archived_at ? currentThreadId : null;
   const ownerRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (owner === undefined || owner === ownerRef.current) return;
@@ -163,7 +168,8 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
                 bot={bot}
                 isCurrent={(!!bot.thread_id && bot.thread_id === currentThreadId) || bot.bot_id === settingsBotId}
                 currentThreadId={currentThreadId}
-                grouped={groupBotThreads}
+                revealThreadId={owner === bot.bot_id ? revealThreadId : null}
+                grouped={grouped}
                 onOpenThread={openThreadAndClose}
                 onPicked={onPicked}
               />
@@ -182,12 +188,15 @@ interface BotRowProps {
   bot: Bot;
   isCurrent: boolean;
   currentThreadId: string | null;
+  /** The open thread, when it is one this bot handed work to: its list pages
+   *  until it shows. */
+  revealThreadId: string | null;
   grouped: boolean;
   onOpenThread: (wsId: string, threadId: string) => void;
   onPicked?: () => void;
 }
 
-const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, onOpenThread, onPicked }: BotRowProps) {
+const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, revealThreadId, grouped, onOpenThread, onPicked }: BotRowProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -217,6 +226,17 @@ const BotRow = memo(function BotRow({ bot, isCurrent, currentThreadId, grouped, 
   const [limit, setLimit] = useState(BOT_THREADS_SHOWN);
   if (folded && limit !== BOT_THREADS_SHOWN) setLimit(BOT_THREADS_SHOWN);
   const { data, isFetching } = useBotThreads(bot.bot_id, limit, grouped);
+  // The open thread, past the newest few, pages the list until it shows, as
+  // a workspace's folder does for its threads; the server lists 100 at most.
+  // One step per page landed: a page still on its way shows the shorter
+  // previous one.
+  if (
+    revealThreadId && grouped && !folded && data && !isFetching
+    && data.threads.length === limit && data.total > limit && limit < BOT_THREADS_MAX
+    && !data.threads.some((thread) => thread.thread_id === revealThreadId)
+  ) {
+    setLimit(Math.min(limit + BOT_THREADS_PAGE, BOT_THREADS_MAX));
+  }
   // Only a list with something in it folds; a folded one can always open.
   const foldable = grouped && (folded || !!data?.threads.length);
   const listId = useId();
@@ -351,6 +371,7 @@ function BotThreads({ botId, page, isFetching, onMore, currentThreadId, isMobile
   const { t } = useTranslation();
   const threads = page?.threads ?? [];
   const more = Math.max(0, (page?.total ?? 0) - threads.length);
+  const actions = useNavThreadActions();
   if (!threads.length) return null;
   return (
     <div data-testid="bot-threads" className="bot-tree" style={TREE_STYLE}>
@@ -364,10 +385,16 @@ function BotThreads({ botId, page, isFetching, onMore, currentThreadId, isMobile
             indent={BOT_THREAD_INDENT}
             statePlacement="end"
             onNavigateThread={onOpenThread}
+            onShowInWorkspace={revealInWorkspace}
+            onArchiveThread={actions.onArchiveThread}
+            onRenameThread={actions.onRenameThread}
+            onShareThread={actions.onShareThread}
+            onDeleteThread={actions.onDeleteThread}
           />
         </div>
       ))}
-      {/* Past the server's one-read most, the rest are in their workspaces. */}
+      {/* Up to the server's one-read most. Older ones are reached from search,
+          or from their workspace where its list holds them (Workspace or Both). */}
       {more > 0 && threads.length < BOT_THREADS_MAX && (
         <div className="bot-tree-item">
           <button

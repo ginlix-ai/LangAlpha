@@ -8,6 +8,10 @@ import { useSyncExternalStore } from 'react';
 /** Workspace ordering — mirrors the workspace gallery's sort modes. */
 export type NavOrderBy = 'activity' | 'name' | 'custom';
 
+/** Where the threads a person's bots handed work to are listed: under the
+ *  bot, in their workspace, or in both. */
+export type BotThreadsPlace = 'bot' | 'workspace' | 'both';
+
 export interface NavDisplayPrefs {
   /** Workspaces visible before the "Load all" row; 'all' shows everything. */
   workspaceLimit: number | 'all';
@@ -16,8 +20,9 @@ export interface NavDisplayPrefs {
   /** Workspace order: recency ('activity'), alphabetical ('name'), or the
    *  manual/pinned arrangement ('custom', synced with the gallery). */
   orderBy: NavOrderBy;
-  /** Under each bot, the threads it handed work to; off, a bot is one row. */
-  groupBotThreads: boolean;
+  /** Where a bot's handed-off threads are listed. With 'workspace' a bot is
+   *  one row; with 'bot' its workspace's list leaves them out. */
+  botThreadsIn: BotThreadsPlace;
 }
 
 const STORAGE_KEY = 'nav.display';
@@ -29,13 +34,13 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   workspaceLimit: 'all',
   threadPageSize: 10,
   orderBy: 'custom',
-  groupBotThreads: true,
+  botThreadsIn: 'bot',
 };
 
 function sanitize(raw: unknown): NavDisplayPrefs {
   const prefs = { ...NAV_PREFS_DEFAULTS };
   if (raw && typeof raw === 'object') {
-    const { workspaceLimit, threadPageSize, orderBy, groupBotThreads } = raw as Record<string, unknown>;
+    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads } = raw as Record<string, unknown>;
     if (workspaceLimit === 'all' || (typeof workspaceLimit === 'number' && Number.isInteger(workspaceLimit) && workspaceLimit > 0)) {
       prefs.workspaceLimit = workspaceLimit;
     }
@@ -45,7 +50,12 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     if (orderBy === 'activity' || orderBy === 'name' || orderBy === 'custom') {
       prefs.orderBy = orderBy;
     }
-    if (typeof groupBotThreads === 'boolean') prefs.groupBotThreads = groupBotThreads;
+    if (botThreadsIn === 'bot' || botThreadsIn === 'workspace' || botThreadsIn === 'both') {
+      prefs.botThreadsIn = botThreadsIn;
+    } else if (groupBotThreads === false) {
+      // The switch this choice replaced: off listed them in their workspace only.
+      prefs.botThreadsIn = 'workspace';
+    }
   }
   return prefs;
 }

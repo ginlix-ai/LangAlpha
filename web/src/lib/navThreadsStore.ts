@@ -53,9 +53,20 @@ export function setSharedWorkspaceThreads(
   navThreadsEmitter.emit();
 }
 
+// Bumped by each reset, so a read begun before one can tell its rows belong
+// to lists that are gone (another account's, or a filter since changed).
+let _epoch = 0;
+
+/** The store's current generation: a read compares it before writing back. */
+export function navThreadsEpoch(): number {
+  return _epoch;
+}
+
 // Drop all loaded thread lists. Mirrors resetStableNavOrder's session-reset role
-// (page-session scoped); used on auth changes and by tests to isolate the store.
+// (page-session scoped); used on auth changes, when the sidebar's filter of the
+// lists changes, and by tests to isolate the store.
 export function resetSharedWorkspaceThreads(): void {
+  _epoch += 1;
   _sharedWorkspaceThreads = {};
   navThreadsEmitter.emit();
 }
@@ -70,8 +81,17 @@ export function forgetSharedWorkspaceThreads(workspaceId: string): void {
   navThreadsEmitter.emit();
 }
 
-/** Pre-patch entries touched by patchNavThreadsRows, for restore. */
-export type NavThreadsStoreSnapshot = Array<[string, ThreadsData]>;
+/** Entries touched by patchNavThreadsRows, each with its value before the
+ *  patch and the one the patch left, and the store generation they belong to. */
+export interface NavThreadsStoreSnapshot {
+  epoch: number;
+  entries: Array<[string, ThreadsData, ThreadsData]>;
+}
+
+/** A snapshot that holds nothing to restore. */
+export function emptyNavThreadsSnapshot(): NavThreadsStoreSnapshot {
+  return { epoch: _epoch, entries: [] };
+}
 
 /**
  * Apply a row mapper to every retained workspace's list — the store-side half
@@ -83,19 +103,20 @@ export type NavThreadsStoreSnapshot = Array<[string, ThreadsData]>;
 export function patchNavThreadsRows(
   mapRows: (rows: ThreadRecord[]) => ThreadRecord[],
 ): NavThreadsStoreSnapshot {
-  const snapshot: NavThreadsStoreSnapshot = [];
+  const snapshot = emptyNavThreadsSnapshot();
   let next: Record<string, ThreadsData> | null = null;
   for (const [wsId, data] of Object.entries(_sharedWorkspaceThreads)) {
     const rows = data.threads;
     if (!Array.isArray(rows)) continue;
     const mapped = mapRows(rows);
     if (mapped === rows) continue;
-    snapshot.push([wsId, data]);
     const delta = mapped.length - rows.length;
     const total = typeof data.total === 'number' && delta !== 0
       ? Math.max(0, data.total + delta)
       : data.total;
-    (next ??= { ..._sharedWorkspaceThreads })[wsId] = { ...data, threads: mapped, total };
+    const patched = { ...data, threads: mapped, total };
+    snapshot.entries.push([wsId, data, patched]);
+    (next ??= { ..._sharedWorkspaceThreads })[wsId] = patched;
   }
   if (next) {
     _sharedWorkspaceThreads = next;
@@ -104,11 +125,61 @@ export function patchNavThreadsRows(
   return snapshot;
 }
 
-/** Restore entries captured by patchNavThreadsRows. */
+/**
+ * Take back, in an entry changed since the patch, only what the patch
+ * changed: a row it removed goes back where it was, unless the entry holds it
+ * again; in a row it rewrote, each field it set goes back while it still
+ * holds the patch's value. What changed since (a title, another row) stays.
+ * Null when there is nothing to take back.
+ */
+function undoPatchedRows(now: ThreadsData, before: ThreadsData, patched: ThreadsData): ThreadsData | null {
+  if (!Array.isArray(now.threads)) return null;
+  const left = new Map(patched.threads.map((row) => [row.thread_id, row]));
+  const rows = now.threads.slice();
+  let added = 0;
+  let changed = false;
+  before.threads.forEach((row, index) => {
+    const after = left.get(row.thread_id);
+    if (after === row) return;
+    const at = rows.findIndex((r) => r.thread_id === row.thread_id);
+    if (after === undefined) {
+      if (at !== -1) return;
+      rows.splice(Math.min(index, rows.length), 0, row);
+      added += 1;
+      changed = true;
+    } else if (at !== -1) {
+      const now = rows[at];
+      let undone: ThreadRecord | null = null;
+      for (const key of new Set([...Object.keys(row), ...Object.keys(after)])) {
+        if (Object.is(after[key], row[key]) || !Object.is(now[key], after[key])) continue;
+        (undone ??= { ...now })[key] = row[key];
+      }
+      if (undone) {
+        rows[at] = undone;
+        changed = true;
+      }
+    }
+  });
+  if (!changed) return null;
+  const total = typeof now.total === 'number' ? now.total + added : now.total;
+  return { ...now, threads: rows, total };
+}
+
+/** Restore entries captured by patchNavThreadsRows. Entries from before a
+ *  reset stay out: they are lists read under another filter or account. One
+ *  changed since the patch (a later patch, a page read) keeps that change
+ *  and takes back only the rows the patch changed. */
 export function restoreNavThreadsRows(snapshot: NavThreadsStoreSnapshot): void {
-  if (!snapshot.length) return;
-  const next = { ..._sharedWorkspaceThreads };
-  for (const [wsId, data] of snapshot) next[wsId] = data;
-  _sharedWorkspaceThreads = next;
-  navThreadsEmitter.emit();
+  if (!snapshot.entries.length || snapshot.epoch !== _epoch) return;
+  let next: Record<string, ThreadsData> | null = null;
+  for (const [wsId, data, patched] of snapshot.entries) {
+    const now = _sharedWorkspaceThreads[wsId];
+    if (!now) continue;
+    const restored = now === patched ? data : undoPatchedRows(now, data, patched);
+    if (restored) (next ??= { ..._sharedWorkspaceThreads })[wsId] = restored;
+  }
+  if (next) {
+    _sharedWorkspaceThreads = next;
+    navThreadsEmitter.emit();
+  }
 }
