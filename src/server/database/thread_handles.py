@@ -51,6 +51,27 @@ async def current_handles(thread_ids: Iterable[object]) -> dict[str, str]:
             return {row[0]: row[1] for row in await cur.fetchall()}
 
 
+def _seen(named: str) -> str:
+    """The threads ``named`` picks that ``%(caller)s`` may see: in a live
+    workspace of their own, or in one of ``%(shared)s`` (the shared
+    workspaces they reach) where the thread rule lets them
+    (``reaches_sql``)."""
+    return f"""
+                FROM conversation_threads t
+                JOIN workspaces w ON w.workspace_id = t.workspace_id
+                {_sql.current_handle_join("cur")}
+                {named}
+                  AND {_sql.not_side_chat()}
+                  AND w.status <> 'deleted'
+                  AND (w.user_id = %(caller)s
+                       OR (t.workspace_id = ANY(%(shared)s::uuid[])
+                           AND {reaches_sql("t", "%(caller)s")}))
+    """
+
+
+_BY_HANDLE = "JOIN thread_handles th ON th.thread_id = t.conversation_thread_id WHERE th.handle"
+
+
 async def visible(
     caller: str,
     *,
@@ -59,9 +80,7 @@ async def visible(
     thread_id: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """The threads ``handle`` (lower case; current or superseded) or
-    ``thread_id`` names that ``caller`` may see: in a live workspace of
-    their own, or in one of ``shared_workspace_ids`` (the shared workspaces
-    they reach) where the thread rule lets them (``reaches_sql``). The
+    ``thread_id`` names that ``caller`` may see (:func:`_seen`). The
     caller's own handle first, at most two rows: one is an answer, two an
     ambiguity."""
     params: dict[str, Any] = {
@@ -71,10 +90,7 @@ async def visible(
         "thread": normalize_uuid(thread_id) if thread_id else None,
     }
     if handle is not None:
-        named = (
-            "JOIN thread_handles th ON th.thread_id = t.conversation_thread_id"
-            " WHERE th.handle = %(handle)s"
-        )
+        named = f"{_BY_HANDLE} = %(handle)s"
         own = "th.user_id = %(caller)s"
     elif params["thread"] is not None:
         named = "WHERE t.conversation_thread_id = %(thread)s"
@@ -88,21 +104,38 @@ async def visible(
                 SELECT t.conversation_thread_id::text AS thread_id,
                        t.workspace_id::text AS workspace_id, t.title,
                        cur.handle, {own} AS own
-                FROM conversation_threads t
-                JOIN workspaces w ON w.workspace_id = t.workspace_id
-                {_sql.current_handle_join("cur")}
-                {named}
-                  AND {_sql.not_side_chat()}
-                  AND w.status <> 'deleted'
-                  AND (w.user_id = %(caller)s
-                       OR (t.workspace_id = ANY(%(shared)s::uuid[])
-                           AND {reaches_sql("t", "%(caller)s")}))
+                {_seen(named)}
                 ORDER BY own DESC, t.conversation_thread_id
                 LIMIT 2
                 """,
                 params,
             )
             return list(await cur.fetchall())
+
+
+async def holders(
+    caller: str, *, shared_workspace_ids: Sequence[str], handles: Sequence[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """For each of ``handles`` (lower case) that names a thread ``caller``
+    may see, those threads as :func:`visible` orders one handle's: the
+    caller's own first. One read for a listing's handles."""
+    if not handles:
+        return {}
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT th.handle AS named, t.conversation_thread_id::text AS thread_id,
+                       th.user_id = %(caller)s AS own
+                {_seen(f"{_BY_HANDLE} = ANY(%(handles)s)")}
+                ORDER BY own DESC, t.conversation_thread_id
+                """,
+                {"caller": caller, "shared": list(shared_workspace_ids), "handles": list(handles)},
+            )
+            held: dict[str, list[dict[str, Any]]] = {}
+            for row in await cur.fetchall():
+                held.setdefault(row["named"], []).append(row)
+            return held
 
 
 async def held_by(handle: str, thread_id: str) -> bool:

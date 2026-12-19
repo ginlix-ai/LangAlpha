@@ -44,7 +44,7 @@ import logging
 import re
 import secrets
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
@@ -281,18 +281,51 @@ async def resolve(caller: str, ref: str, *, shared: bool = True) -> Optional[Han
 
         reach = await reach_of(caller)
         reached = sorted(reach.workspace_ids) if reach else ()
-    rows = await db.visible(
-        caller, shared_workspace_ids=list(reached), handle=handle, thread_id=thread_id
+    row = _named(
+        await db.visible(
+            caller, shared_workspace_ids=list(reached), handle=handle, thread_id=thread_id
+        )
     )
-    if not rows or (len(rows) > 1 and not rows[0]["own"]):
+    if row is None:
         return None
-    row = rows[0]
     return HandledThread(
         thread_id=row["thread_id"],
         workspace_id=row["workspace_id"],
         handle=row["handle"],
         title=row["title"],
     )
+
+
+def _named(rows: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The one thread a name's holders (the caller's own first) give: the
+    caller's own, or the only other."""
+    if not rows or (len(rows) > 1 and not rows[0]["own"]):
+        return None
+    return rows[0]
+
+
+async def reaching(caller: str, held: Mapping[str, str]) -> set[str]:
+    """Of the threads in ``held`` (thread id to its handle), those the handle
+    names for ``caller`` as :func:`resolve` reads it, in one read. A handle
+    that the caller's own thread, or a second thread they may see, also
+    holds or held names that thread or none, so a listing gives the rest
+    by their ids."""
+    from src.server.services.shared_workspaces.feed import reach_of
+
+    names = {t: h.lower() for t, h in held.items() if h and HANDLE_PATTERN.match(h.lower())}
+    if not names:
+        return set()
+    reach = await reach_of(caller)
+    holders = await db.holders(
+        caller,
+        shared_workspace_ids=sorted(reach.workspace_ids) if reach else [],
+        handles=sorted(set(names.values())),
+    )
+    return {
+        thread_id
+        for thread_id, handle in names.items()
+        if (row := _named(holders.get(handle, ()))) and row["thread_id"] == thread_id
+    }
 
 
 async def thread_id_of(caller: str, ref: str) -> Optional[str]:

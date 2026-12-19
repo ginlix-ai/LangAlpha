@@ -23,8 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import httpx
@@ -37,6 +36,7 @@ from src.server.database.bots import get_turn_bot
 from src.server.database.conversation import get_thread_auth_meta
 from src.server.database.user import names_of
 from src.server.models.bot import conversation_bot_id
+from src.server.services import thread_handles
 from src.server.services.automation_delivery import app_name
 from src.server.services.bots import seats
 from src.server.services.bots.profile import BotTurn
@@ -203,6 +203,11 @@ async def _workspaces(bot_id: str, owner_id: str) -> list[_Workspace]:
     # Only the chats a block shows are named: naming one may draw its handle.
     shown = {w: chats[:CHATS_PER_WORKSPACE] for w, chats in covered.items()}
     named = {c.thread_id: c for c in await named_chats([r for c in shown.values() for r in c])}
+    # A handle is one person's: the owner's own thread, or a second thread
+    # they may see, can hold the same one, and it then names that thread or
+    # none. Such a chat goes by its id, which names itself.
+    reached = await thread_handles.reaching(owner_id, {t: c.handle for t, c in named.items()})
+    named = {t: c if t in reached else replace(c, handle=t) for t, c in named.items()}
     out = [
         _Workspace(
             name=names[w],
@@ -264,14 +269,7 @@ def _group_section(bot: BotTurn, workspaces: list[_Workspace]) -> list[str]:
             "Your Bash, ExecuteCode and file tools reach a workspace's folder when you pass "
             "its `computer`."
         )
-    # Two people may each have drawn the same handle, and it then names one
-    # chat or neither, so such a chat is listed by its id, which names itself.
-    drawn = Counter(c.handle for w in workspaces for c in w.chats)
-    address = {
-        c.thread_id: group_address(c.handle if drawn[c.handle] == 1 else c.thread_id)
-        for w in workspaces
-        for c in w.chats
-    }
+    address = {c.thread_id: group_address(c.handle) for w in workspaces for c in w.chats}
     width = max(map(len, address.values()), default=0) + len(_GAP)
     for w in workspaces:
         lines += ["", f'"{quote_name(w.name)}"']
