@@ -122,7 +122,7 @@ _POST_SELECT = f"""
 #: Why a write was refused under its locks; ``seat`` for a bot is also its
 #: owner no longer reaching the chat, ``thread`` for a member theirs.
 Refusal = Literal[
-    "thread", "seat", "not_called", "not_your_bot", "member_bots_off", "parent_not_found",
+    "thread", "seat", "not_your_bot", "member_bots_off", "parent_not_found",
     "comment_on_comment", "quote_not_found", "quote_elsewhere", "attachment_unavailable",
     "empty", "spot_file_not_found", "anchor_too_large", "held_bytes",
 ]
@@ -525,14 +525,13 @@ async def called_threads(
 
 
 async def seat_chats(
-    bot_id: str, seats: list[dict[str, Any]], *, called_per_workspace: int
+    bot_id: str, seats: list[dict[str, Any]], *, per_workspace: int
 ) -> list[dict[str, Any]]:
     """The group chats ``seats`` cover, as :func:`called_threads` reads them,
-    by workspace: the first ``called_per_workspace`` where a member's post
-    called the bot, most recently active first, and one row for those where
-    none did. Each row has ``thread_id``, ``title``, ``updated_at``,
-    ``workspace_id``, ``called`` and ``uncalled``, how many of the
-    workspace's chats never called the bot."""
+    by workspace: the first ``per_workspace`` of each, most recently active
+    first. Each row has ``thread_id``, ``title``, ``updated_at``,
+    ``workspace_id`` and ``called``, whether a member's post called the bot
+    there, so it may read the chat as well as post in it."""
     params = _seat_params(bot_id, seats)
     if params is None:
         return []
@@ -546,19 +545,17 @@ async def seat_chats(
             ), ranked AS (
                 SELECT c.*,
                        row_number() OVER (
-                           PARTITION BY c.workspace_id, c.called
-                           ORDER BY c.updated_at DESC, c.conversation_thread_id) AS rank,
-                       count(*) FILTER (WHERE NOT c.called)
-                           OVER (PARTITION BY c.workspace_id) AS uncalled
+                           PARTITION BY c.workspace_id
+                           ORDER BY c.updated_at DESC, c.conversation_thread_id) AS rank
                   FROM chats c
             )
             SELECT conversation_thread_id::text AS thread_id, title, updated_at,
-                   workspace_id::text AS workspace_id, called, uncalled
+                   workspace_id::text AS workspace_id, called
               FROM ranked
-             WHERE rank <= CASE WHEN called THEN %(per)s ELSE 1 END
-             ORDER BY workspace_id, called DESC, updated_at DESC, conversation_thread_id
+             WHERE rank <= %(per)s
+             ORDER BY workspace_id, updated_at DESC, conversation_thread_id
             """,
-            {**params, "per": called_per_workspace},
+            {**params, "per": per_workspace},
         )
         return [dict(r) for r in await cur.fetchall()]
 
@@ -998,9 +995,8 @@ async def write_post(post: NewPost) -> Written:
     ``request_key`` already used in the chat by the writer returns that
     post, written by nothing and checked for nothing more. A member's post
     that calls a bot (:func:`_hold_called`) writes the job delivering it to
-    the bot; a bot's post must be under a seat that covers the chat, in a
-    chat a member's post called it in, under its name and handle as they are
-    now. What it points at is checked under the chat's lock
+    the bot; a bot's post must be under a seat that covers the chat, under
+    its name and handle as they are now. What it points at is checked under the chat's lock
     (:func:`_place_and_quote`, :func:`_check_spot`), and uploads are taken
     over all or none (:func:`_hold_uploads`)."""
     text = strip_pg_nul_str(post.text) or ""
@@ -1047,12 +1043,6 @@ async def write_post(post: NewPost) -> Written:
                 )
                 if named is None:
                     raise PostRefused("seat")
-                await cur.execute(
-                    "SELECT 1 FROM thread_posts WHERE to_bot_id = %s AND thread_id = %s LIMIT 1",
-                    (bot.bot_id, post.thread_id),
-                )
-                if await cur.fetchone() is None:
-                    raise PostRefused("not_called")
             elif calls is not None:
                 await _hold_called(cur, post.author, post.workspace_id, post.thread_id)
             parent, quoted, words = await _place_and_quote(

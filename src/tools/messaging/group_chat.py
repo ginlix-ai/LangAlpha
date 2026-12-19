@@ -1,6 +1,6 @@
-"""``send_message`` to a group chat, for a bot called in one.
+"""``send_message`` to a group chat, for a bot seated in one.
 
-A bot that answers in messages posts in a group chat it was called in with
+A bot that answers in messages posts in a group chat its seat covers with
 target ``group:<handle>`` (:func:`post_to_group`, from ``conversation``), or
 under a message there with ``group:<handle>#<number>``, and may quote any
 message by its number. Which bot and whose is the ``GroupBot`` the turn

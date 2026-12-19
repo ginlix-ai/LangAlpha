@@ -72,7 +72,7 @@ class RuntimeInputs:
     the messages it posts there rather than by its prose, so it is given the
     tool that posts, numbers and quotes them. ``group_bot`` is the bot the agent is, when it has
     a seat that counts on a shared workspace: when it speaks in messages, it
-    posts as that bot in the group chats it was called in.
+    posts as that bot in the group chats its seats cover.
     """
 
     group_bot: GroupBot | None = None

@@ -2,7 +2,7 @@
 files one message names.
 
 A bot reads the chats it was called in and may still post in
-(``service.bot_may_post``), checked on every request. A read is every post,
+(``service.bot_may_read``), checked on every request. A read is every post,
 comments included, in the order of its number, narrowed by whatever the
 command names; the values are parsed and refused here, so the command line
 passes them on as typed and every refusal says what to type instead.
@@ -285,7 +285,7 @@ async def read_messages(
     # Past the most, the read gives the most; its header says what is left.
     limit = min(limit, MAX_LIMIT)
     context = None if context is None else min(context, MAX_CONTEXT)
-    reached = await reach(bot, chat) if (chat or "").strip() else None
+    reached = await reach(bot, chat, to_read=True) if (chat or "").strip() else None
     low, high, middle = (
         _number(name, text, chat, reached)
         for name, text in (("after", after), ("before", before), ("around", around))
@@ -403,7 +403,7 @@ async def message_files(bot: GroupBot, message: str) -> list[dict[str, Any]]:
         raise _invalid(
             f'Name one message, such as group:<handle>#41; it was "{quote_name(message)}".'
         )
-    found = await reach(bot, message)
+    found = await reach(bot, message, to_read=True)
     assert found.post is not None
     return [
         {
@@ -418,9 +418,9 @@ async def message_files(bot: GroupBot, message: str) -> list[dict[str, Any]]:
 
 async def readable_file(bot: GroupBot, file_id: str) -> dict[str, Any]:
     """A file's row, while the bot may read the chat it is in."""
-    from src.server.services.thread_posts.service import bot_may_post
+    from src.server.services.thread_posts.service import bot_may_read
 
     row = await files_db.file_in_chat(file_id)
-    if row is None or await bot_may_post(bot.bot_id, bot.owner_id, row["thread_id"]):
+    if row is None or await bot_may_read(bot.bot_id, bot.owner_id, row["thread_id"]):
         raise Unreached("file_not_found", f"No file of a {GROUP_CHAT} you can reach has that id.")
     return row

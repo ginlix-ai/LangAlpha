@@ -10,8 +10,8 @@ app a call it already drew as a message was one. Where a channel gateway is
 configured the same tool, given a target, sends to a chat app as the
 gateway's ``send_message`` does (:mod:`src.tools.messaging.tools`), so the
 model has one tool of that name whichever way a message goes. A bot seated
-on a shared workspace may also target ``group:<handle>``, a group chat it
-was called in (:mod:`src.tools.messaging.group_chat`). A message may quote
+on a shared workspace may also target ``group:<handle>``, a group chat its
+seat covers (:mod:`src.tools.messaging.group_chat`). A message may quote
 another of the conversation or group chat it goes to, by its id
 (:mod:`src.server.contracts.message_refs`). Where it can reach people is
 ``la message targets`` (:mod:`src.server.services.message_targets`).
@@ -89,34 +89,35 @@ _HERE_OR_APP_TARGET_ARG = Annotated[
     "the chat has threads, this conversation's messages to it go in its thread there "
     "(made on the first send), and the result says where each one landed.",
 ]
-# The same, for a bot seated on a shared workspace: a group chat it was
-# called in is an address too.
+# The same, for a bot seated on a shared workspace: a group chat its seat
+# covers is an address too.
 _HERE_APP_OR_GROUP_TARGET_ARG = Annotated[
     str | None,
     "An address from `la message targets`, to send to a messaging app instead, or "
-    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you were called in "
+    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you are in "
     f"({GROUP_PREFIX}<handle>#<number> comments on that message; `la groups` reads "
-    "them). Omit it to post in this conversation. Address an app's channel or chat, never a thread there: where "
+    "the ones you were called in). Omit it to post in this conversation. Address an app's channel or chat, never a thread there: where "
     "the chat has threads, this conversation's messages to it go in its thread there "
     "(made on the first send), and the result says where each one landed.",
 ]
 
 CONVERSATION_OR_GROUP_DESCRIPTION = (
     "Post a message to the user in this conversation, or with a target post it in a "
-    f"{GROUP_CHAT} you were called in, with files attached if needed. Each call is one "
+    f"{GROUP_CHAT} you are in, with files attached if needed. Each call is one "
     "chat message, shown the moment you send it."
 )
 #: The apps' description, for a bot that may post in group chats too.
 CONVERSATION_APPS_OR_GROUP_DESCRIPTION = CONVERSATION_AND_APPS_DESCRIPTION.replace(
     "a messaging app connected to their account,",
-    f"a messaging app connected to their account or a {GROUP_CHAT} you were called in,",
+    f"a messaging app connected to their account or a {GROUP_CHAT} you are in,",
     1,
 )
 _GROUP_TARGET_ARG = Annotated[
     str | None,
-    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you were called in, or "
+    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you are in, or "
     f"{GROUP_PREFIX}<handle>#<number> to comment on one of its messages (`la message targets` "
-    "lists them, `la groups` reads them). Omit it to post in this conversation.",
+    "lists them, `la groups` reads the ones you were called in). Omit it to post in this "
+    "conversation.",
 ]
 
 def _quote_arg(where: str) -> Any:

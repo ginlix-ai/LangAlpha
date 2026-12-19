@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -30,7 +31,7 @@ import httpx
 
 from src.config.product import get_product
 from src.config.settings import channel_gateway_configured
-from src.server.contracts.group_chat import GROUP_CHAT, GROUP_CHATS, group_address
+from src.server.contracts.group_chat import GROUP_CHATS, group_address
 from src.server.database import thread_posts as posts_db
 from src.server.database.bots import get_turn_bot
 from src.server.database.conversation import get_thread_auth_meta
@@ -85,10 +86,10 @@ class _Workspace:
     folder: Optional[tuple[str, str]]
     #: The chats the bot may post in now, latest active first.
     chats: list[Chat]
-    #: Whether it was called in more than those.
+    #: Whether its seats cover more than those.
     more: bool
-    #: How many of its chats never called the bot.
-    uncalled: int
+    #: Those of ``chats`` it was never called in, which it cannot read.
+    post_only: frozenset[str]
 
 
 def _now() -> float:
@@ -193,25 +194,22 @@ async def _workspaces(bot_id: str, owner_id: str) -> list[_Workspace]:
     for seat in counted:
         names.setdefault(str(seat["workspace_id"]), seat.get("workspace_name"))
     rows, folders = await asyncio.gather(
-        posts_db.seat_chats(bot_id, counted, called_per_workspace=CHATS_PER_WORKSPACE + 1),
+        posts_db.seat_chats(bot_id, counted, per_workspace=CHATS_PER_WORKSPACE + 1),
         asyncio.gather(*(_folder(w) for w in names)),
     )
-    called: dict[str, list[dict[str, Any]]] = {w: [] for w in names}
-    uncalled: dict[str, int] = {}
+    covered: dict[str, list[dict[str, Any]]] = {w: [] for w in names}
     for row in rows:
-        uncalled[row["workspace_id"]] = int(row["uncalled"] or 0)
-        if row["called"]:
-            called.setdefault(row["workspace_id"], []).append(row)
+        covered.setdefault(row["workspace_id"], []).append(row)
     # Only the chats a block shows are named: naming one may draw its handle.
-    shown = {w: chats[:CHATS_PER_WORKSPACE] for w, chats in called.items()}
+    shown = {w: chats[:CHATS_PER_WORKSPACE] for w, chats in covered.items()}
     named = {c.thread_id: c for c in await named_chats([r for c in shown.values() for r in c])}
     out = [
         _Workspace(
             name=names[w],
             folder=folder,
             chats=[named[r["thread_id"]] for r in shown[w]],
-            more=len(called[w]) > CHATS_PER_WORKSPACE,
-            uncalled=uncalled.get(w, 0),
+            more=len(covered[w]) > CHATS_PER_WORKSPACE,
+            post_only=frozenset(r["thread_id"] for r in shown[w] if not r["called"]),
         )
         for w, folder in zip(names, folders)
     ]
@@ -258,15 +256,23 @@ def _group_section(bot: BotTurn, workspaces: list[_Workspace]) -> list[str]:
     lines = [
         f"== {get_product().name} group chats ==",
         "Every member of a chat's shared workspace reads what you post.",
-        f"You read and post in a chat once the user has called you there with @{bot.handle}.",
+        "You can post in every chat listed, and read one with `la groups` once the user has "
+        f"called you there with @{bot.handle}.",
     ]
     if any(w.folder for w in workspaces):
         lines.append(
             "Your Bash, ExecuteCode and file tools reach a workspace's folder when you pass "
             "its `computer`."
         )
-    addresses = [group_address(c.handle) for w in workspaces for c in w.chats]
-    width = max(map(len, addresses), default=0) + len(_GAP)
+    # Two people may each have drawn the same handle, and it then names one
+    # chat or neither, so such a chat is listed by its id, which names itself.
+    drawn = Counter(c.handle for w in workspaces for c in w.chats)
+    address = {
+        c.thread_id: group_address(c.handle if drawn[c.handle] == 1 else c.thread_id)
+        for w in workspaces
+        for c in w.chats
+    }
+    width = max(map(len, address.values()), default=0) + len(_GAP)
     for w in workspaces:
         lines += ["", f'"{quote_name(w.name)}"']
         if w.folder:
@@ -274,16 +280,19 @@ def _group_section(bot: BotTurn, workspaces: list[_Workspace]) -> list[str]:
             # with no frame around it for a name to close.
             computer, path = w.folder
             lines += [f"  computer: {computer}", f"  folder:   {path}"]
-        for chat in w.chats:
-            title = f'"{quote_name(chat.title)}"' if chat.title else ""
-            lines.append(f"  {group_address(chat.handle).ljust(width)}{title}".rstrip())
+        # The chats it can read first, then the rest under one line that
+        # says so, so no row repeats it.
+        readable = [c for c in w.chats if c.thread_id not in w.post_only]
+        post_only = [c for c in w.chats if c.thread_id in w.post_only]
+        for chats, heading in ((readable, None), (post_only, "  not called yet, so post only:")):
+            if chats and heading:
+                lines.append(heading)
+            for chat in chats:
+                title = f'"{quote_name(chat.title)}"' if chat.title else ""
+                lines.append(f"  {address[chat.thread_id].ljust(width)}{title}".rstrip())
         if w.more:
             lines.append("  older ones not listed")
-        if w.uncalled:
-            other = "other " if w.chats else ""
-            word = GROUP_CHAT if w.uncalled == 1 else GROUP_CHATS
-            lines.append(f"  not called yet: {w.uncalled} {other}{word}")
-        elif not w.chats:
+        if not w.chats:
             lines.append(f"  no {GROUP_CHATS} yet")
     return lines
 

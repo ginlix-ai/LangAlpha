@@ -28,8 +28,8 @@ REFUSALS = {
         "workspace allows members' bots."
     ),
     "not_called": (
-        f"You were never called in that {GROUP_CHAT}, so you cannot read it or post in it until "
-        "the user calls you there."
+        f"You were never called in that {GROUP_CHAT}, so you cannot read it until the user "
+        "calls you there. You can still post in it."
     ),
     "files_held_full": (
         f"The space for files in {GROUP_CHATS} is full, so nothing was sent. Send the text "
@@ -52,14 +52,16 @@ def refused(reason: str, ref: str) -> Unreached:
     if reason == "thread_not_found":
         return Unreached(
             "group_chat_not_found",
-            f'No {GROUP_CHAT} you can reach is "{ref}". `la groups list` shows the ones you can.',
+            f'No {GROUP_CHAT} you can reach is "{ref}". `la message targets` lists the ones you '
+            "can.",
         )
     if reason == "message_not_found":
         handle, number = split_ref(ref)
         return Unreached(
             reason,
             f"{group_address(handle)} has no message #{number}. "
-            f"`la groups read {group_address(handle)}` shows its latest.",
+            f"`la groups read {group_address(handle)}` shows its latest, if you were called "
+            "there.",
         )
     return Unreached(reason, REFUSALS[reason])
 
@@ -83,18 +85,19 @@ class Reached:
         return (self.post.get("parent_number") or self.post["number"]) if self.post else None
 
 
-async def reach(bot: GroupBot, address: str) -> Reached:
+async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reached:
     """The chat ``address`` names for ``bot`` (with or without ``group:``),
-    which it may read and post in now, and the post its number names.
-    Raises :class:`Unreached`."""
+    which it may post in now, or with ``to_read`` read, and the post its
+    number names. Raises :class:`Unreached`."""
     from src.server.services import thread_handles
-    from src.server.services.thread_posts.service import bot_may_post
+    from src.server.services.thread_posts.service import bot_may_post, bot_may_read
 
     ref, number = split_ref(group_ref(address))
     found = await thread_handles.resolve(bot.owner_id, ref) if ref else None
     if found is None:
         raise refused("thread_not_found", ref)
-    if reason := await bot_may_post(bot.bot_id, bot.owner_id, found.thread_id):
+    allowed = bot_may_read if to_read else bot_may_post
+    if reason := await allowed(bot.bot_id, bot.owner_id, found.thread_id):
         raise refused(reason, ref)
     handle = found.handle or ref
     post = None
