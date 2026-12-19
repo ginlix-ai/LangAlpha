@@ -953,15 +953,12 @@ class AgentBuilder:
                 # a repeat reaches none of them.
                 RepeatCallGuardMiddleware(),
                 # Outside the error handler below, which would turn its stop
-                # back into a tool result. Only on a turn nobody watches.
-                *(
-                    [
-                        ComputerUnreachableStopMiddleware(
-                            sandbox, computer_id=getattr(session, "computer_id", None)
-                        )
-                    ]
-                    if turn_context is not None and turn_context.unwatched
-                    else []
+                # back into a tool result. It stops only a turn nobody
+                # watches; on every other turn it adds the offline note.
+                ComputerUnreachableStopMiddleware(
+                    sandbox,
+                    computer_id=getattr(session, "computer_id", None),
+                    stop=turn_context is not None and turn_context.unwatched,
                 ),
                 ToolArgumentParsingMiddleware(),
                 ComputerArgumentGuardMiddleware(),

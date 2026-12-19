@@ -116,6 +116,7 @@ ORDER_BUILD_MIDDLEWARE = [
     "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
     "ToolArgumentParsingMiddleware",
     "ComputerArgumentGuardMiddleware",
     "ProtectedPathMiddleware",
