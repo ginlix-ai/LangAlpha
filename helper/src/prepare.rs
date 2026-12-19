@@ -1,5 +1,6 @@
 //! One bounded request and one receipt. Once the whole request has arrived,
 //! the installer can finish without reading from or writing to the SSH client.
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -12,6 +13,11 @@ use tokio::time::timeout;
 
 const HEADER: usize = 33;
 const LIMIT: usize = HEADER + 256 * 1024;
+
+#[derive(serde::Deserialize)]
+struct Limits {
+    timeout: Option<u64>,
+}
 
 pub fn available() -> bool {
     Path::new("/usr/bin/timeout").is_file() && Path::new("/usr/bin/mktemp").is_file()
@@ -62,8 +68,13 @@ pub async fn run(rx: ChannelReadHalf, home: &Path) -> Result<(u32, String)> {
     let id = active.strip_prefix("prep-").unwrap_or(active);
     ensure!(id.len() == 8 && id.bytes().all(|b| b.is_ascii_alphanumeric()));
 
+    // A worker can go away while the job remains live. Enforce its budget
+    // here even if there is no SSH channel left to report the timeout.
+    let limits: Limits = serde_json::from_slice(&bytes[HEADER..])?;
+    let seconds = limits.timeout.unwrap_or(1800).clamp(1, 1800);
     let mut cmd = Command::new("/usr/bin/timeout");
-    cmd.args(["-k", "5", "1800"])
+    cmd.args(["-k", "5"])
+        .arg(seconds.to_string())
         .arg(root.join("runtime").join(active).join("venv/bin/python"))
         .args(["-ISB", "-c", include_str!("prepare.py"), computer, active])
         .env_clear()
@@ -87,7 +98,15 @@ pub async fn run(rx: ChannelReadHalf, home: &Path) -> Result<(u32, String)> {
         .read_to_string(&mut receipt)
         .await;
     let status = child.wait().await?;
-    written?;
-    output?;
-    Ok((status.code().unwrap_or(1) as u32, receipt))
+    // GNU timeout can kill its own process group on escalation. Preserve
+    // the retryable status even if the installer never finished reading.
+    if status.signal() == Some(libc::SIGKILL) {
+        return Ok((137, String::new()));
+    }
+    let code = status.code().unwrap_or(1) as u32;
+    if code == 0 {
+        written?;
+        output?;
+    }
+    Ok((code, receipt))
 }

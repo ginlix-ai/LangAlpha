@@ -696,6 +696,40 @@ exit 1
 }
 
 #[cfg(target_os = "linux")]
+async fn preparation_timeout(script: &str, expected: u32) -> Result<()> {
+    let (rig, id) = installer(script)?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel
+        .data(format!("{id}\n{{\"timeout\":1}}").as_bytes())
+        .await?;
+    channel.eof().await?;
+    while let Some(msg) = channel.wait().await {
+        if let ChannelMsg::ExitStatus { exit_status } = msg {
+            assert_eq!(exit_status, expected);
+            assert!(rig.idle().await);
+            return Ok(());
+        }
+    }
+    bail!("missing status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_honors_a_shorter_backend_timeout() -> Result<()> {
+    preparation_timeout("#!/bin/bash\ncat >/dev/null\nexec sleep 10\n", 124).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn forced_preparation_timeout_is_also_retryable() -> Result<()> {
+    preparation_timeout("#!/bin/bash\ntrap '' TERM\nexec sleep 10\n", 137).await
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn preparation_rejects_oversize_before_starting_python() -> Result<()> {
     let (rig, id) = installer("#!/bin/bash\ntouch started\ncat >/dev/null\nexit 1\n")?;

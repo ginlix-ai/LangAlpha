@@ -21,6 +21,7 @@ def request(
     receipt: dict,
     *,
     pin: str,
+    timeout: int = 1800,
 ) -> bytes:
     if not re.fullmatch("[a-f0-9]{32}", computer) or not re.fullmatch(
         "[a-f0-9]{32}", operation
@@ -45,6 +46,7 @@ def request(
         dict(
             revision=bootstrap.RECIPE_REVISION,
             operation=operation,
+            timeout=timeout,
             source=source,
             active=active,
             pin=pin,
@@ -60,15 +62,16 @@ def request(
         ),
         separators=(",", ":"),
     ).encode()
-    if len(body) > 262144:
-        raise ValueError("Runtime plan exceeds helper limit")
     return computer.encode() + b"\n" + body
 
 
 async def send(
     link: Link, payload: bytes, timeout: int, operation: str, target: str
 ) -> bool:
-    """Only an explicit subsystem refusal before sending data permits fallback."""
+    """Fall back only when the helper could not have accepted this plan."""
+    # The 32-byte computer ID and newline are outside the helper's JSON limit.
+    if len(payload) > 33 + 256 * 1024:
+        return False
     try:
         reply = await link.helper_prepare(payload, timeout)
     except (TimeoutError, *TRANSPORT_ERRORS) as exc:

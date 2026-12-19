@@ -138,7 +138,8 @@ class RuntimeInstaller:
             report = transfer_report(release, choice, plan, sources, rejected, downloaded)
             if source and prepare_for is not None:
                 payload = _ssh_prepare.request(
-                    self.runtime.id, prepare_for, source, active, release, plan, report, pin=pin
+                    self.runtime.id, prepare_for, source, active, release, plan, report,
+                    pin=pin, timeout=self.timeout,
                 )
                 if await _ssh_prepare.send(
                     self.link, payload, self.timeout, prepare_for, plan.fingerprint

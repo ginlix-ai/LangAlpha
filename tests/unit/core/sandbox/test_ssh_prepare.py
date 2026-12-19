@@ -74,11 +74,35 @@ async def test_only_selected_wheels_cross_the_authenticated_channel(plans):
     request = json.loads(body)
     assert request["active"] == ACTIVE
     assert request["pin"] == "-"
+    assert request["timeout"] == installer.timeout
     assert request["tools"] == release.tools
     assert request["operation"] == OP
     assert set(request["packs"][release.extra]) == {"pillow-9-py3-none-any.whl"}
     assert "PIL" in request["imports"] and "docx" not in request["imports"]
     installer.runtime._framed.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_large_receipt_uses_bootstrap_before_opening_the_subsystem(plans):
+    installer, release, choice, _ = plans
+    # Cache paths repeat in the receipt for every package in the archive.
+    release.wheels["minimal"].update(
+        {f"package{i}-1-py3-none-any.whl": "c" * 64 for i in range(100)}
+    )
+    installer.stage.return_value = ({release.minimal: "/x" * 1400}, {}, 0)
+    await installer.install(release, choice, prepare_for=OP)
+    installer.link.helper_prepare.assert_not_called()
+    installer.runtime._framed.assert_awaited_once()
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+@pytest.mark.asyncio
+async def test_request_limit_excludes_computer_header(plans, extra):
+    installer, _, _, plan = plans
+    header = COMPUTER.encode() + b"\n"
+    body = b"{}" + b" " * (256 * 1024 - 2 + extra)
+    await _ssh_prepare.send(installer.link, header + body, 60, OP, plan.fingerprint)
+    assert installer.link.helper_prepare.await_count == (1 if extra == 0 else 0)
 
 
 @pytest.mark.parametrize(

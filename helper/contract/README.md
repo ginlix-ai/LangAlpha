@@ -144,13 +144,17 @@ uses the existing bootstrap with staged release files.
 
 The request starts with the 32 lowercase hex characters of the computer's
 runtime ID and a newline. Up to 256 KiB of JSON follows, terminated by EOF.
-The backend encoder in `_ssh_prepare.py` supplies the following fields.
+If the encoded plan exceeds that limit, the backend uses its staged
+installer without opening a subsystem channel. The backend encoder in
+`_ssh_prepare.py` supplies the following fields.
 
 - `revision` must be 2. A different recipe layout requires a new subsystem.
   Until then the backend uses its own installer for other revisions.
 - `operation` is the durable upgrade ID. `active` names the expected runtime.
   `source`, `target` and `layer` are the prior and requested recipe stamps
   and the package layer stamp.
+- `timeout` is the backend bootstrap limit in seconds. The helper caps
+  it at 30 minutes, including time waiting for the bootstrap lock.
 - `pin` is the inode and nanosecond modification time of `runtime.full`
   at the backend probe, separated by a colon, or `-` if it was absent.
 - `tools` pins the archive containing uv, uvx and ripgrep by SHA-256.
@@ -178,8 +182,10 @@ stamp and candidate name separated by spaces.
 The helper accepts the complete request within ten seconds before launching
 Python. Closing the channel before EOF discards the request. After EOF the
 installer runs independently of the channel and holds off helper updates
-until it exits. Lock contention (75), an input timeout (124) and the 30 minute
-process limit (124 or 137) are retryable within the worker's retry budget.
+until it exits. A worker shutdown ends the wait and leaves the upgrade
+pending. Other installs on the same login can wait for this build to finish
+or time out. Lock contention (75), an input timeout (124) and the process
+limit (124 or 137) are retryable within the worker's retry budget.
 The helper renames `.preparing` to `.bootstrap` after verification. Before
 allocating a new directory and after publishing a candidate, it tries to
 remove interrupted and unreferenced preparations under the bootstrap lock.
