@@ -19,7 +19,8 @@ export function moduleMap(file: string | undefined, root: string): Plugin {
         const chunks = Object.values(bundle).filter((c): c is Rollup.OutputChunk => c.type === 'chunk');
         const map = chunks
           .map((chunk) => ({
-            name: path.basename(chunk.fileName).replace(/-[\w-]{8}\.js$/, '.js'),
+            // The bundler's own name for it, which the file name adds its hash to.
+            name: `${chunk.name}.js`,
             bytes: Buffer.byteLength(chunk.code),
             modules: Object.fromEntries(
               Object.entries(chunk.modules).map(([id, info]) => [
