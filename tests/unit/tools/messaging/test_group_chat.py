@@ -209,12 +209,19 @@ async def test_a_bot_that_may_not_use_the_chat_learns_nothing_of_its_messages(re
     ],
 )
 async def test_a_chat_named_by_its_id_is_reported_by_its_id(reach, target, where):
-    """The listing names a chat by id when another shares its handle, and
-    the address the bot reads back must reach the same chat. The message's
-    own id keeps the handle, as every message id does."""
+    """The listing names a chat by id when its handle would not reach it, so
+    what the bot reads back, the new message's id included, names the chat
+    the same way and reaches it again."""
     text, artifact = await group_chat.post_to_group(BOT, target, "agreed", None, "c")
-    assert text == f"status: sent\nto: {where}, as tsmc-4821#57"
+    assert text == f"status: sent\nto: {where}, as {THREAD}#57"
     assert artifact["thread_handle"] == "tsmc-4821"
+
+
+@pytest.mark.asyncio
+async def test_a_message_missing_from_a_chat_named_by_its_id_is_refused_by_its_id(reach):
+    reach.numbered.return_value = None
+    text, _ = await group_chat.post_to_group(BOT, f"group:{THREAD}#99", "agreed", None, "c")
+    assert f"group:{THREAD} has no message #99. `la groups read group:{THREAD}`" in text
 
 
 @pytest.mark.asyncio
