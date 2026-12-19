@@ -11,10 +11,14 @@ import { cachedThreadRow, patchThreadTuning } from '@/lib/threadListCache';
 import type { Thread } from '@/types/api';
 import { botsClient, makeBot } from '@/pages/ChatAgent/components/bots/__tests__/fixtures';
 import { queryKeys } from '@/lib/queryKeys';
-import { botsQuery, useBotConversation, useBots, useCreateBot, useUpdateBot } from '../useBots';
+import {
+  botsQuery, useBotConversation, useBotOptions, useBots, useCreateBot, useUpdateBot, useUploadBotPhoto,
+} from '../useBots';
 
-vi.mock('@/api/bots', () => ({ listBots: vi.fn(), createBot: vi.fn(), updateBot: vi.fn() }));
-import { createBot, listBots, updateBot } from '@/api/bots';
+vi.mock('@/api/bots', () => ({
+  listBots: vi.fn(), createBot: vi.fn(), updateBot: vi.fn(), getBotOptions: vi.fn(), uploadBotPhoto: vi.fn(),
+}));
+import { createBot, getBotOptions, listBots, updateBot, uploadBotPhoto } from '@/api/bots';
 
 /** A promise and the call that settles it. */
 function deferred<T>() {
@@ -127,5 +131,70 @@ describe('a read or save the cache dropped while it was out', () => {
     await act(async () => { answer.resolve(makeBot({ bot_id: 'b-a', name: 'Scout 2', conversation: rowA })); await answer.promise; });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(client.getQueryData(queryKeys.threads.botConversations())).toEqual({ threads: [rowB] });
+  });
+});
+
+describe("a bot's options and photo", () => {
+  const wrapperFor = (client: ReturnType<typeof botsClient>) => ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+
+  it('reads the options only while the feature is on', async () => {
+    vi.mocked(getBotOptions).mockResolvedValue({
+      profiles: [{ name: 'general', tool_words: ['web'], switches: ['connectors'] }],
+      default_profile: 'general',
+      photo_upload: true,
+      photo_max_bytes: 5 * 1024 * 1024,
+      photo_types: ['image/png'],
+    });
+    const off = renderHook(() => useBotOptions(), { wrapper: wrapperFor(botsClient({ on: false })) });
+    expect(off.result.current.fetchStatus).toBe('idle');
+    expect(getBotOptions).not.toHaveBeenCalled();
+    const on = renderHook(() => useBotOptions(), { wrapper: wrapperFor(botsClient()) });
+    await waitFor(() => expect(on.result.current.data?.photo_upload).toBe(true));
+  });
+
+  it("puts the server's bot in the list after a photo is set", async () => {
+    const bot = makeBot();
+    const photo = { kind: 'photo' as const, url: 'https://files.example.com/a.png' };
+    vi.mocked(listBots).mockResolvedValue([bot]);
+    vi.mocked(uploadBotPhoto).mockResolvedValue({ ...bot, settings: { avatar: photo } });
+    const client = botsClient({ bots: [bot] });
+    const { result } = renderHook(() => useUploadBotPhoto('b1'), { wrapper: wrapperFor(client) });
+    await act(() => result.current.mutateAsync(new File(['x'], 'a.png', { type: 'image/png' })));
+    expect(client.getQueryData<ReturnType<typeof makeBot>[]>(queryKeys.bots.list())?.[0].settings.avatar).toEqual(photo);
+  });
+});
+
+describe("a bot's saves", () => {
+  const wrapperFor = (client: ReturnType<typeof botsClient>) => ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const toolsOf = (client: ReturnType<typeof botsClient>) =>
+    client.getQueryData<ReturnType<typeof makeBot>[]>(queryKeys.bots.list())?.[0].settings.tools;
+
+  it('go out one at a time, and an older answer never draws over a newer change', async () => {
+    const bot = makeBot();
+    const first = deferred<ReturnType<typeof makeBot>>();
+    const second = deferred<ReturnType<typeof makeBot>>();
+    vi.mocked(updateBot).mockReset();
+    vi.mocked(updateBot).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    vi.mocked(listBots).mockResolvedValue([bot]);
+    const client = botsClient({ bots: [bot] });
+    const { result } = renderHook(() => useUpdateBot('b1'), { wrapper: wrapperFor(client) });
+    const one = { words_off: ['web'] };
+    const both = { words_off: ['web'], switches_off: ['connectors'] };
+    act(() => { result.current.mutate({ settings: { tools: one } }); });
+    act(() => { result.current.mutate({ settings: { tools: both } }); });
+    await waitFor(() => expect(toolsOf(client)).toEqual(both));
+    // The second waits for the first's answer before it is sent.
+    expect(updateBot).toHaveBeenCalledTimes(1);
+    await act(async () => { first.resolve({ ...bot, settings: { tools: one } }); await first.promise; });
+    await waitFor(() => expect(updateBot).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateBot).mock.calls[1][1]).toEqual({ settings: { tools: both } });
+    expect(toolsOf(client)).toEqual(both);
+    await act(async () => { second.resolve({ ...bot, settings: { tools: both } }); await second.promise; });
+    await waitFor(() => expect(result.current.isIdle || result.current.isSuccess).toBe(true));
+    expect(toolsOf(client)).toEqual(both);
   });
 });
