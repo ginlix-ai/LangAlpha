@@ -1,6 +1,6 @@
 import time
 
-from src.server.utils.thread_stamp import message_to_title, stamped_title
+from src.server.utils.thread_stamp import message_to_title, stamped_title, typed_words
 
 QUOTE = '<quote source="Analyst\'s response">Revenue grew</quote>'
 
@@ -40,6 +40,24 @@ def test_unclosed_openers_do_not_stall():
     start = time.monotonic()
     stamped_title('<quote source="">' * 100_000)
     assert time.monotonic() - start < 1
+
+
+def test_a_placeholder_the_person_typed_stays_as_typed():
+    assert typed_words('<quote source="m">hi</quote> \ue000reply>KEEP') == "\ue000reply>KEEP"
+    assert typed_words('<quote source="m">hi</quote> \ue000\ue001 \ue000<reply>x') == "\ue000\ue001 \ue000 x"
+
+
+def test_unclosed_openers_after_a_quote_do_not_stall_a_whole_message():
+    # typed_words reads a message whole, so it gets no scan cap to lean on.
+    start = time.monotonic()
+    said = typed_words('<quote source="m">hi</quote> mine ' + '<quote source="">' * 20_000)
+    assert time.monotonic() - start < 1
+    assert said == "mine"
+    # A reply left open, at the index's cap (the most this reads): about 6ms,
+    # where the lazy reply pattern scanning to the end took 120ms.
+    start = time.monotonic()
+    typed_words('<quote source="m">hi</quote><reply>' * 900)
+    assert time.monotonic() - start < 0.05
 
 
 def test_the_title_model_reads_what_was_said_before_what_was_quoted():

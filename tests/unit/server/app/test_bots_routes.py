@@ -429,3 +429,74 @@ async def test_asking_the_model_for_names_too_often_is_refused_with_a_429(client
     assert drawn.status_code == 200
     throttle.assert_awaited_once()
     assert USER in throttle.await_args.args[0]
+
+
+# A bot's last words on GET /bots: its reply in the latest turn with words,
+# flattened to one line, else what its person typed there; nothing before any.
+
+TURN_AT = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+
+
+async def _listed(client, *rows):
+    with (
+        patch(f"{SERVICE}.list_bots", new=AsyncMock(return_value=list(rows))),
+        patch("src.server.services.bots.seats.with_seats", new=AsyncMock(side_effect=lambda _u, r: r)),
+    ):
+        response = await client.get("/api/v1/bots")
+    assert response.status_code == 200
+    return response.json()["bots"]
+
+
+def _turn(user: str = "", reply: str = "", **extra):
+    return _bot_row(last_user_text=user, last_reply_text=reply, last_turn_at=TURN_AT, **extra)
+
+
+@pytest.mark.asyncio
+async def test_the_reply_is_its_head_as_one_plain_line(client, bots_on):
+    (bot,) = await _listed(client, _turn(
+        user="How did NVDA do?",
+        reply="## Summary\n\nNVDA **beat** on revenue, see [the 10-Q](https://example.com).",
+        last_message_pending=False,
+    ))
+    assert bot["last_message"] == {
+        "author": "bot", "text": "Summary NVDA beat on revenue, see the 10-Q.", "at": "2026-12-02T10:00:00Z",
+    }
+    assert bot["last_message_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_turn_with_no_reply_shows_what_the_person_typed_not_what_they_quoted(client, bots_on):
+    (bot,) = await _listed(client, _turn(
+        user='<quote source="msg:1">The launch is Friday.</quote><reply>That is **wrong**.</reply>',
+    ))
+    assert bot["last_message"] == {"author": "user", "text": "That is wrong.", "at": "2026-12-02T10:00:00Z"}
+
+
+@pytest.mark.asyncio
+async def test_a_bot_whose_words_are_coming_says_so_and_one_with_none_yet_has_none(client, bots_on):
+    (bot,) = await _listed(client, _bot_row(last_turn_at=None, last_message_pending=True))
+    assert bot["last_message"] is None
+    assert bot["last_message_pending"] is True
+
+
+def test_the_list_reads_one_past_what_the_excerpt_reads():
+    from src.server.services.automation_excerpt import EXCERPT_RAW_CHARS
+
+    # One more character than the excerpt reads tells it a longer text was cut.
+    assert bots_db._READ == EXCERPT_RAW_CHARS + 1
+
+
+@pytest.mark.asyncio
+async def test_a_reply_with_no_words_to_show_falls_back_to_what_the_person_typed(client, bots_on):
+    (bot,) = await _listed(client, _turn(user="Show me the script.", reply="```python\nprint(1)\n```"))
+    assert bot["last_message"]["author"] == "user"
+    assert bot["last_message"]["text"] == "Show me the script."
+
+
+@pytest.mark.asyncio
+async def test_what_the_person_typed_after_a_long_quote_is_theirs(client, bots_on):
+    quote = "The launch is Friday. " * 600
+    (bot,) = await _listed(client, _turn(
+        user=f'<quote source="msg:1">{quote}</quote><reply>That is wrong.</reply>',
+    ))
+    assert bot["last_message"]["text"] == "That is wrong."

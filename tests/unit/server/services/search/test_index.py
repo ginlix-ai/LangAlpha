@@ -16,6 +16,56 @@ def test_capped_in_characters():
     assert _clean(None) == ""
 
 
+def test_a_long_quote_loses_its_end_not_what_the_person_typed_after_it():
+    sent = '<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>Ship it</reply>"
+    kept = _clean(sent)
+    assert len(kept) == MAX_CHARS
+    assert kept.endswith("q</quote>\n<reply>Ship it</reply>")
+    # What the person typed between two quotes stays too.
+    two = ('<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>" + "m" * 200 + "</reply>"
+           + '<quote source="msg:2">' + "p" * 50 + "</quote>")
+    kept = _clean(two)
+    assert len(kept) <= MAX_CHARS and "m" * 200 + '</reply><quote source="msg:2">' in kept
+    assert kept.endswith("p</quote>")
+    # Typed words longer than the cap are what is cut, after every passage.
+    long = '<quote source="msg:1">' + "q" * MAX_CHARS + "</quote>\n<reply>" + "r" * MAX_CHARS + "</reply>"
+    kept = _clean(long)
+    assert len(kept) == MAX_CHARS
+    assert kept.startswith('<quote source="msg:1"></quote>') and kept.endswith("r")
+
+
+def test_an_opener_whose_source_does_not_close_the_tag_quotes_nothing():
+    sent = '<quote source="a" x>KEEP-ME<quote source="b">' + "q" * MAX_CHARS + "</quote>" + "r" * MAX_CHARS
+    assert _clean(sent).startswith('<quote source="a" x>KEEP-ME<quote source="b"></quote>r')
+
+
+def test_a_quote_that_opens_inside_a_broken_source_is_still_a_quote():
+    sent = '<quote source="bad <quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
+    assert _clean(sent).endswith("</quote> MINE")
+
+
+def test_a_quote_in_a_code_fence_the_person_typed_is_kept_whole():
+    example = '```\n<quote source="m">' + "e" * 100 + "</quote>\n```"
+    sent = example + '<quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
+    kept = _clean(sent)
+    assert kept.startswith(example)
+    assert kept.endswith("</quote> MINE")
+
+
+def test_a_quote_tag_in_the_persons_reply_is_their_words():
+    reply = '<reply>see <quote source="x">' + "r" * 100 + "</quote></reply>"
+    sent = '<quote source="m">hi</quote>' + reply + '<quote source="real">' + "q" * MAX_CHARS + "</quote> MINE"
+    kept = _clean(sent)
+    assert reply in kept
+    assert kept.endswith("</quote> MINE")
+
+
+def test_openers_with_no_close_are_read_once():
+    # A quote pattern scanning to the end from each opener took half a minute here.
+    sent = '<quote source="a">' * 20_000
+    assert _clean(sent) == sent[:MAX_CHARS]
+
+
 
 @pytest.mark.asyncio
 async def test_a_turn_is_indexed_with_its_reply():

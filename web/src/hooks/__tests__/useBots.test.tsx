@@ -115,6 +115,57 @@ describe('a read or save the cache dropped while it was out', () => {
     expect(client.getQueryData(queryKeys.threads.botConversations())).toEqual({ threads: [rowA] });
   });
 
+  it('puts a created bot first, as the list comes latest active first', async () => {
+    vi.mocked(createBot).mockResolvedValue(makeBot({ bot_id: 'b-new', conversation: rowA }));
+    const client = botsClient({ bots: [makeBot({ bot_id: 'b-old' })] });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useCreateBot(), { wrapper });
+    await act(async () => { await result.current.mutateAsync({ name: 'Scout', handle: 'scout' }); });
+    expect(client.getQueryData<ReturnType<typeof makeBot>[]>(queryKeys.bots.list())?.map((b) => b.bot_id)).toEqual(['b-new', 'b-old']);
+  });
+
+  it("reads the list again while a bot's last words are on their way, backing off, and only then", () => {
+    const every = botsQuery.refetchInterval as (query: object) => number | false;
+    const query = { state: { data: [makeBot(), makeBot({ bot_id: 'b2', last_message_pending: true })], dataUpdatedAt: 1, status: 'success', error: null } };
+    const waits = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((at) => { query.state.dataUpdatedAt = at; return every(query); });
+    expect(waits).toEqual([1000, 1000, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    // Asked again of the same read, it counts no new one.
+    expect(every(query)).toBe(30000);
+    query.state.data = [makeBot()];
+    expect(every(query)).toBe(false);
+    query.state.data = [makeBot({ last_message_pending: true })];
+    expect(every(query)).toBe(1000);
+  });
+
+  it('starts from a second again for a bot newly waiting, and tries a failed read again', () => {
+    const every = botsQuery.refetchInterval as (query: object) => number | false;
+    const query = { state: { data: [makeBot({ bot_id: 'b1', last_message_pending: true })], dataUpdatedAt: 1, status: 'success', error: null as unknown } };
+    for (let at = 1; at <= 9; at++) { query.state.dataUpdatedAt = at; every(query); }
+    expect(every(query)).toBe(30000);
+    query.state.data = [makeBot({ bot_id: 'b1', last_message_pending: true }), makeBot({ bot_id: 'b2', last_message_pending: true })];
+    query.state.dataUpdatedAt = 10;
+    expect(every(query)).toBe(1000);
+    // A failed read waits half a minute, a bot waiting or not, however often it fails.
+    query.state.status = 'error';
+    query.state.error = new Error('Network Error');
+    expect(every(query)).toBe(30000);
+    expect(every(query)).toBe(30000);
+    query.state.data = [makeBot({ bot_id: 'b1' })];
+    expect(every(query)).toBe(30000);
+    // So does a refusal that can pass; one that cannot is not asked again.
+    for (const pending of [false, true]) {
+      query.state.data = [makeBot({ bot_id: 'b1', last_message_pending: pending })];
+      for (const status of [401, 408, 429]) {
+        query.state.error = { response: { status, data: {}, headers: {} } };
+        expect(every(query)).toBe(30000);
+      }
+    }
+    query.state.error = { response: { status: 403, data: {}, headers: {} } };
+    expect(every(query)).toBe(false);
+    query.state.data = [makeBot({ bot_id: 'b1', last_message_pending: true })];
+    expect(every(query)).toBe(false);
+  });
+
   it('writes nothing of a bot saved before the switch', async () => {
     const answer = deferred<ReturnType<typeof makeBot>>();
     vi.mocked(updateBot).mockReturnValue(answer.promise);

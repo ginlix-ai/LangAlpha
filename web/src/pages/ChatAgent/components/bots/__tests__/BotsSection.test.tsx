@@ -1,11 +1,12 @@
 /**
- * The sidebar's Bots section: a row per bot that opens its conversation, the
- * threads it handed off nested under it (three, then "Show N more"), the
- * display option that turns the nesting off, and the quiet row offered while
- * there are no bots.
+ * The sidebar's Bots section: a row per bot that opens its conversation, its
+ * name over the last words of its chat, the first few bots and the rest
+ * behind "Show N more", the threads it handed off nested under it (three,
+ * then "Show N more"), the display option that turns the nesting off, and the
+ * quiet row offered while there are no bots.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -30,6 +31,8 @@ vi.mock('@/api/bots', () => ({
   deleteBot: vi.fn(),
 }));
 import { listBots, listBotThreads } from '@/api/bots';
+vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: vi.fn(() => false) }));
+import { useIsMobile } from '@/hooks/useIsMobile';
 const mockListBotThreads = vi.mocked(listBotThreads);
 
 const work = (n: number) => Array.from({ length: n }, (_, i) => ({
@@ -69,6 +72,7 @@ describe('BotsSection', () => {
     vi.clearAllMocks();
     resetNavPrefs();
     resetNavPanelExpansion();
+    vi.mocked(useIsMobile).mockReturnValue(false);
     mockListBotThreads.mockImplementation(async (_botId, limit) => {
       const all = work(8);
       return { threads: all.slice(0, limit), total: all.length } as never;
@@ -252,27 +256,28 @@ describe('BotsSection', () => {
   it("hangs its threads from the avatar as a tree, their titles under the bot's name", async () => {
     renderSection(botsClient({ bots: [makeBot()] }));
     const nested = await screen.findByTestId('bot-threads');
-    // The bot row: 10px in, a 24px avatar, 8px to its name (42px in, 48 from the section's edge).
+    // The bot row: 10px in, a 36px avatar, 10px to its name (56px in, 62
+    // from the section's edge), 48px tall.
     const botRow = screen.getByTestId('bot-row');
-    expect(botRow.parentElement).toHaveStyle({ paddingLeft: '10px' });
+    expect(botRow.parentElement).toHaveStyle({ paddingLeft: '10px', minHeight: '48px' });
     // The whole row wakes its avatar, not only the button holding it.
     expect(botRow.parentElement).toHaveAttribute(BOT_WAKE_ATTR, '');
-    expect(botRow).toHaveStyle({ gap: '8px' });
+    expect(botRow).toHaveStyle({ gap: '10px' });
     // From a row's edge, which the stylesheet sets 6px in: the line runs
-    // under the avatar's centre (22, so 28 from the section's edge), and the
-    // rows start at 34 (40), titles 8px in; a branch ends 3px short of them.
+    // under the avatar's centre (28, so 34 from the section's edge), and the
+    // rows start at 40 (46), titles 16px in; a branch ends 3px short of them.
     expect(nested).toHaveClass('bot-tree');
-    expect(nested.style.getPropertyValue('--bot-tree-spine')).toBe('22px');
-    expect(nested.style.getPropertyValue('--bot-tree-row-start')).toBe('34px');
+    expect(nested.style.getPropertyValue('--bot-tree-spine')).toBe('28px');
+    expect(nested.style.getPropertyValue('--bot-tree-row-start')).toBe('40px');
     const rows = [...nested.querySelectorAll<HTMLElement>('.nav-panel-row:not(button)')];
     expect(rows).toHaveLength(3);
     for (const row of rows) {
-      expect(row).toHaveStyle({ paddingLeft: '8px' });
+      expect(row).toHaveStyle({ paddingLeft: '16px' });
       expect(row.parentElement).toHaveClass('bot-tree-item');
     }
     // "Show N more" is the last branch, its words where the titles start.
     const more = within(nested).getByRole('button', { name: 'Show 5 more' });
-    expect(more).toHaveStyle({ paddingLeft: '8px' });
+    expect(more).toHaveStyle({ paddingLeft: '16px' });
     expect(more.parentElement).toBe(nested.lastElementChild);
   });
 
@@ -288,6 +293,161 @@ describe('BotsSection', () => {
     } finally {
       resetThreadLifecycle();
     }
+  });
+
+  describe("a bot row's second line", () => {
+    const line = () => screen.getByTestId('bot-row-line');
+
+    it("shows the bot's last words, with the time of that turn", async () => {
+      renderSection(botsClient({
+        // Morning of Dec 1 wherever the tests run, so the date shown is that day.
+        bots: [makeBot({ last_message: { author: 'bot', text: 'NVDA beat on revenue.', at: new Date(2026, 11, 1, 9, 4).toISOString() } })],
+      }));
+      expect(await screen.findByText('NVDA beat on revenue.')).toBe(line());
+      expect(screen.getByTestId('bot-row')).toHaveTextContent(/Dec 1|\d{1,2}:\d{2}/);
+    });
+
+    it("marks the person's own words as theirs", async () => {
+      renderSection(botsClient({
+        bots: [makeBot({ last_message: { author: 'user', text: 'Check AMD', at: '2026-12-01T15:04:00Z' } })],
+      }));
+      expect(await screen.findByText('You: Check AMD')).toBe(line());
+    });
+
+    it('says what the bot does before any words, and that it has none without a description', async () => {
+      const { unmount } = renderSection(botsClient({ bots: [makeBot()] }));
+      expect(await screen.findByTestId('bot-row-line')).toHaveTextContent('Watches the chip names');
+      unmount();
+      renderSection(botsClient({ bots: [makeBot({ description: '' })] }));
+      expect(await screen.findByTestId('bot-row-line')).toHaveTextContent('No messages yet');
+    });
+
+    it('says the bot is working while its turn runs', async () => {
+      publishLocalRunning('t-bot');
+      try {
+        renderSection(botsClient({
+          bots: [makeBot({ last_message: { author: 'bot', text: 'Old words', at: '2026-12-01T15:04:00Z' } })],
+        }));
+        expect(await screen.findByTestId('bot-row-line')).toHaveTextContent('Working…');
+      } finally {
+        resetThreadLifecycle();
+      }
+    });
+
+    it('reads as at work while the list still has a run live that the run states have settled', async () => {
+      renderSection(botsClient({
+        bots: [makeBot({
+          conversation: { thread_id: 't-bot', run_status: 'running' } as never,
+          last_message: { author: 'bot', text: 'Old words', at: '2026-12-01T15:04:00Z' },
+        })],
+      }));
+      expect(await screen.findByTestId('bot-row-line')).toHaveTextContent('Working…');
+    });
+
+    it("still reads as at work after its turn ends, until the list has that turn's words", async () => {
+      renderSection(botsClient({
+        bots: [makeBot({ last_message_pending: true, last_message: { author: 'bot', text: 'Old words', at: '2026-12-01T15:04:00Z' } })],
+      }));
+      expect(await screen.findByTestId('bot-row-line')).toHaveTextContent('Working…');
+      expect(screen.queryByText('Old words')).toBeNull();
+    });
+  });
+
+  describe('many bots', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => makeBot({
+      bot_id: `b${i + 1}`, name: `Bot ${i + 1}`, handle: `bot${i + 1}`, thread_id: `t-${i + 1}`,
+    }));
+    const names = () => screen.getAllByTestId('bot-row').map((row) => row.querySelector('.font-medium')!.textContent);
+
+    beforeEach(() => setNavPrefs({ botThreadsIn: 'workspace' }));
+
+    it('lists the first five, in the order given, and the rest behind Show N more', async () => {
+      renderSection(botsClient({ bots: many(7) }));
+      await screen.findAllByTestId('bot-row');
+      expect(names()).toEqual(['Bot 1', 'Bot 2', 'Bot 3', 'Bot 4', 'Bot 5']);
+      const more = screen.getByTestId('bots-more');
+      expect(more).toHaveTextContent('2 more bots');
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+
+      await userEvent.click(more);
+      expect(names()).toHaveLength(7);
+      expect(more).toHaveTextContent('Show fewer');
+      await userEvent.click(more);
+      expect(names()).toHaveLength(5);
+    });
+
+    it('keeps listed the bot open and a bot at work, past the first five', async () => {
+      publishLocalRunning('t-7');
+      try {
+        renderSection(botsClient({ bots: many(8) }), 't-6');
+        await screen.findAllByTestId('bot-row');
+        expect(names()).toEqual(['Bot 1', 'Bot 2', 'Bot 3', 'Bot 4', 'Bot 5', 'Bot 6', 'Bot 7']);
+        expect(screen.getByTestId('bots-more')).toHaveTextContent('1 more bot');
+      } finally {
+        resetThreadLifecycle();
+      }
+    });
+
+    it('keeps listed a bot the list still has at work or whose words are coming, before the list puts it first', async () => {
+      const bots = many(8);
+      bots[5] = { ...bots[5], conversation: { thread_id: 't-6', run_status: 'running' } as never };
+      bots[6] = { ...bots[6], last_message_pending: true };
+      renderSection(botsClient({ bots }));
+      await screen.findAllByTestId('bot-row');
+      expect(names()).toEqual(['Bot 1', 'Bot 2', 'Bot 3', 'Bot 4', 'Bot 5', 'Bot 6', 'Bot 7']);
+    });
+
+    it("keeps listed the bot whose handed-off thread is open, with its threads", async () => {
+      setNavPrefs({ botThreadsIn: 'bot' });
+      const bots = many(7);
+      const client = botsClient({ bots });
+      client.setQueryData(queryKeys.threads.detail('w-1'), { ...work(1)[0], bot_id: 'b7' });
+      renderSection(client, 'w-1');
+      await waitFor(() => expect(names()).toContain('Bot 7'));
+      expect(names()).toHaveLength(6);
+    });
+
+    it('offers nothing to show with five or fewer', async () => {
+      renderSection(botsClient({ bots: many(5) }));
+      await screen.findAllByTestId('bot-row');
+      expect(screen.queryByTestId('bots-more')).toBeNull();
+    });
+  });
+
+  describe('on a phone', () => {
+    beforeEach(() => vi.mocked(useIsMobile).mockReturnValue(true));
+
+    it('leaves the row its words, its chevron and options kept for a screen reader alone', async () => {
+      renderSection(botsClient({ bots: [makeBot()] }));
+      await screen.findByText('Work 1');
+      expect(screen.getByTestId('bot-fold').parentElement).toHaveClass('sr-only');
+      expect(screen.getByRole('button', { name: 'Options for Scout' }).closest('.sr-only')).not.toBeNull();
+    });
+
+    it("folds and opens the settings from the long-press menu, the press's tap opening nothing", async () => {
+      renderSection(botsClient({ bots: [makeBot()] }));
+      await screen.findByText('Work 1');
+      fireEvent.contextMenu(screen.getByTestId('bot-row'));
+      const hide = await screen.findByRole('menuitem', { name: "Hide Scout's threads" });
+      expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+      // The tap that ends a long press lands on the row under the open menu.
+      fireEvent.click(screen.getByTestId('bot-row'));
+      expect(screen.getByTestId('where')).toHaveTextContent('/chat');
+      expect(screen.getByTestId('where')).not.toHaveTextContent('/chat/');
+
+      await userEvent.click(hide);
+      await waitFor(() => expect(screen.queryByText('Work 1')).toBeNull());
+      fireEvent.contextMenu(screen.getByTestId('bot-row'));
+      expect(await screen.findByRole('menuitem', { name: "Show Scout's threads" })).toBeInTheDocument();
+    });
+  });
+
+  it("keeps the fold out of a desktop row's menu, where the chevron is", async () => {
+    renderSection(botsClient({ bots: [makeBot()] }));
+    await screen.findByText('Work 1');
+    fireEvent.contextMenu(screen.getByTestId('bot-row'));
+    expect(await screen.findByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Scout's threads/ })).toBeNull();
   });
 
   describe("folding a bot's threads", () => {
