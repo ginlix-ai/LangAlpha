@@ -279,7 +279,7 @@ class TestInstallGroups:
             assert names <= listed
 
     def test_core_alone_leaves_the_groups_out_and_keeps_the_rest(self):
-        kept = bootstrap._packages(bootstrap.selected_groups([]))
+        kept = bootstrap.package_requirements(bootstrap.selected_groups([]))
         names = {bootstrap._distribution(p) for p in kept}
 
         assert not names & bootstrap._GROUP_DISTRIBUTIONS["browsing"]

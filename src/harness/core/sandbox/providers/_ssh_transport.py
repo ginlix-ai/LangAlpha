@@ -592,16 +592,25 @@ class Link:
                 raise
 
     async def helper_inventory(self) -> ScriptResult | None:
+        return await self._helper_request("langalpha-inventory-v1", None, 15)
+
+    async def helper_prepare(self, payload: bytes, timeout: int) -> ScriptResult | None:
+        return await self._helper_request("langalpha-prepare-v1", payload, timeout)
+
+    async def _helper_request(self, name: str, payload: bytes | None, timeout: int) -> ScriptResult | None:
         """Old helpers refuse this subsystem. A transport failure still needs a retry."""
-        async with self.in_use(), asyncio.timeout(15):
+        async with self.in_use(), asyncio.timeout(timeout):
             try:
-                process = await self.open_process(None, subsystem="langalpha-inventory-v1")
+                process = await self.open_process(None, subsystem=name)
             except asyncssh.ChannelOpenError as exc:
                 if exc.code == asyncssh.OPEN_REQUEST_SESSION_FAILED:
                     return None
                 raise
             run = _Run(process, 16 * 1024, self)
             try:
+                if payload is not None:
+                    process.stdin.write(payload)
+                    process.stdin.write_eof()
                 return await run.finish()
             except BaseException:
                 run.abandon()

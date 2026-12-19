@@ -35,7 +35,7 @@ GROUP_DISTRIBUTIONS: dict[str, frozenset[str]] = {
 @dataclass(frozen=True)
 class PackageGroup:
     distributions: frozenset[str]
-    imports: str
+    imports: tuple[str, ...]
 
 
 OPTIONS: dict[RuntimeOption, PackageGroup] = {
@@ -43,36 +43,43 @@ OPTIONS: dict[RuntimeOption, PackageGroup] = {
         frozenset(
             "pandas numpy scipy scikit-learn statsmodels matplotlib seaborn plotly fastapi tqdm tabulate".split()
         ),
-        "pandas, numpy, scipy, sklearn, matplotlib, plotly",
+        ("pandas", "numpy", "scipy", "sklearn", "matplotlib", "plotly"),
     ),
     "documents": PackageGroup(
         GROUP_DISTRIBUTIONS["documents"] | {"openpyxl", "xlrd"},
-        "openpyxl, docx, pypdf, pptx",
+        ("openpyxl", "docx", "pypdf", "pptx"),
     ),
     "browsing": PackageGroup(
         GROUP_DISTRIBUTIONS["browsing"] | {"beautifulsoup4", "lxml"},
-        "playwright.sync_api, scrapling",
+        ("playwright.sync_api", "scrapling"),
     ),
     "images": PackageGroup(
         frozenset({"pillow", "opencv-python-headless", "scikit-image"}),
-        "PIL, cv2, skimage",
+        ("PIL", "cv2", "skimage"),
     ),
     "markets": PackageGroup(
         frozenset({"yfinance", "exchange-calendars", "edgartools"}),
-        "yfinance, exchange_calendars, edgar",
+        ("yfinance", "exchange_calendars", "edgar"),
     ),
 }
 
 
-def runtime_probe(*, minimal: bool, options=(), thorough: bool = True) -> str:
-    """The same checks gate reuse, publication and the owner's health report."""
-    imports = "mcp, httpx, requests, yaml, aiohttp, tzdata"
+def runtime_imports(*, minimal: bool, options=(), thorough: bool = True) -> list[str]:
+    imports = ["mcp", "httpx", "requests", "yaml", "aiohttp", "tzdata"]
     if not minimal and thorough:
         options = OPTIONS.keys()
     for key in sorted(options):
-        imports += ", " + OPTIONS[key].imports
+        imports.extend(OPTIONS[key].imports)
     if not minimal and not thorough:
-        imports += ", pandas, docx, playwright.sync_api"
+        imports.extend(("pandas", "docx", "playwright.sync_api"))
+    return imports
+
+
+def runtime_probe(*, minimal: bool, options=(), thorough: bool = True) -> str:
+    """The same checks gate reuse, publication and the owner's health report."""
+    imports = ", ".join(
+        runtime_imports(minimal=minimal, options=options, thorough=thorough)
+    )
     return f"""python_ok() {{
   "$1/venv/bin/python" -IB -c 'import sys, ssl, venv; sys.exit(sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix)' >/dev/null 2>&1
 }}
@@ -91,7 +98,9 @@ if baseline.is_file():
 ' >/dev/null 2>&1
 }}
 tools_ok() {{
-  "$1/bin/uv" --version >/dev/null 2>&1 && "$1/bin/rg" --version >/dev/null 2>&1
+  "$1/bin/uv" --version >/dev/null 2>&1 &&
+    "$1/bin/uvx" --version >/dev/null 2>&1 &&
+    "$1/bin/rg" --version >/dev/null 2>&1
 }}
 healthy() {{ python_ok "$1" && tools_ok "$1" && packages_ok "$1"; }}
 """
