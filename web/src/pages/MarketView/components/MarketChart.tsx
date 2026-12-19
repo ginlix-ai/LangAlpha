@@ -190,6 +190,14 @@ function volumePoints(data: ChartDataBar[], colors: ChartThemeColors, extended: 
   });
 }
 
+// A drag on a price axis, or a jump to a chart comment off the bars, fixes
+// that axis's range until something asks for a fit again. A fresh load and
+// every button that frames the chart are such requests, so each pane's
+// prices refit to the new view.
+function autoScalePrices(chart: IChartApi | null) {
+  chart?.panes().forEach((_, i) => chart.priceScale('right', i).applyOptions({ autoScale: true }));
+}
+
 const scrollWidthOf = (el: HTMLElement): number => el.scrollWidth;
 
 /** Why the chart has no bars to show, each with its own copy. A failed read
@@ -1101,9 +1109,7 @@ const MarketChart = React.memo(function MarketChart({
           updateSeriesData(allDataRef.current);
 
           frameLoadedBars();
-          if (chartRef.current) {
-            chartRef.current.priceScale('right').applyOptions({ autoScale: true });
-          }
+          autoScalePrices(chartRef.current);
           setError(null);
 
           if (chartRef.current) {
@@ -1349,6 +1355,7 @@ const MarketChart = React.memo(function MarketChart({
       ? (preset.fallback ?? '1day')
       : preset.interval;
     setActiveRange(preset.key);
+    autoScalePrices(chartRef.current);
     if (target === intervalRef.current) {
       applyRangeView(preset.key);
       return;
@@ -1383,16 +1390,21 @@ const MarketChart = React.memo(function MarketChart({
     previousProfile.current = profileMode;
   }, [profileMode, activeRange, applyDefaultView]);
 
-  const handleScrollToRealTime = useCallback(() => applyDefaultView(), [applyDefaultView]);
+  const handleScrollToRealTime = useCallback(() => {
+    autoScalePrices(chartRef.current);
+    applyDefaultView();
+  }, [applyDefaultView]);
 
   const handleAutoNormalize = useCallback(() => {
     if (!chartRef.current) return;
+    autoScalePrices(chartRef.current);
     const ts = chartRef.current.timeScale();
     // Reset zoom to comfortable bar size, keeping current scroll position
     ts.applyOptions({ barSpacing: priceStyleRef.current.candle === 'volume-profile' ? PROFILE_SPACING : TARGET_BAR_SPACING[intervalRef.current] || 8 });
   }, []);
 
   const handleFitAll = useCallback(() => {
+    autoScalePrices(chartRef.current);
     if (!frameShortHistory()) chartRef.current?.timeScale().fitContent();
   }, [frameShortHistory]);
 
