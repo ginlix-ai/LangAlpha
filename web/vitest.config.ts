@@ -34,9 +34,10 @@ const FORKS_FILES = [
   'src/pages/Login/__tests__/AuthConfirm.hostedSignIn.test.tsx',
   // Replaces `window` itself to install the desktop bridge.
   'src/lib/__tests__/desktop.test.ts',
-  // Need ReadableStream: two load jsdom themselves (its undici reads it at
+  // Need ReadableStream: three load jsdom themselves (its undici reads it at
   // import), the other builds an SSE body from one.
   'src/lib/__tests__/staleBuildPreBoot.test.ts',
+  'src/lib/__tests__/staleBuildPreBoot.minified.test.ts',
   'src/lib/__tests__/localePreload.test.ts',
   'src/pages/ChatAgent/hooks/__tests__/useWarmWorkspaceSandbox.test.tsx',
 ];

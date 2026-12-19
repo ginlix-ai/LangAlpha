@@ -10,6 +10,7 @@ import { accountPortalOrigin } from './src/lib/framePolicy.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
 import { brand } from './scripts/vite-plugins/brand.ts'
 import { localePreload } from './scripts/locale-preload.ts'
+import { minifyIndexHtml } from './scripts/vite-plugins/minifyIndexHtml.ts'
 import { moduleMap } from './scripts/vite-plugins/moduleMap.ts'
 import { monacoVersionDefine } from './scripts/monaco-version.ts'
 import { pdfjsData } from './scripts/vite-plugins/pdfjsData.ts'
@@ -68,6 +69,8 @@ export default defineConfig(({ command, mode }) => {
       // VITE_ does: the token stays in the build.
       ...sentrySourcemaps(loadEnv(mode, process.cwd(), ['SENTRY_', 'VITE_SENTRY_']), command),
       moduleMap(process.env.MODULE_MAP, import.meta.dirname),
+      // Last, so it sees what every other plugin wrote into index.html.
+      minifyIndexHtml(),
     ],
     resolve: {
       // `@/` and the tests' `@e2e/` come from the tsconfig projects' `paths`,
