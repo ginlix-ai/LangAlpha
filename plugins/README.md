@@ -51,7 +51,8 @@ instead of bending `mcp.json`:
         "instruction": "when and how the agent should reach for it",
         "tool_exposure_mode": "summary | detailed",
         "vault_blueprints": [{ "name": "...", "label": "...", "regex": "..." }],
-        "icon": "brand.example.com"
+        "icon": "brand.example.com",
+        "tool_word": "web"
       }
     },
     "secrets": [
@@ -77,6 +78,13 @@ instead of bending `mcp.json`:
   `tool_exposure_mode` and `icon` too; `vault_blueprints` is read here only,
   because a user plugin declares its credentials through the namespace's
   `secrets[]`, which also says where each one binds.
+  `"tool_word"`, read here only, names the tool word (`web`, `code`,
+  `shell`, or one a pack's agent part defines, such as finance's
+  `market_data`) a bot's tool settings switch the server off with, beside
+  that word's own tools: a turn with the word off reaches the server neither
+  from code, a subagent nor a direct tool, and a skill whose `needs_servers`
+  names it is withheld. A word only a pack that does not run defines is
+  ignored; one nothing defines leaves the server out, logged as an error.
   `"save_results": true`, never read from an uploaded plugin, keeps a copy of
   every successful reply the server gives the agent's code (an error reply
   is not kept), for a server whose calls cost money: a script that dies after

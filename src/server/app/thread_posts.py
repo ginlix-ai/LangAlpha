@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from src.server.app.drive_http import byte_range, etag_of, http_error
 from src.server.database.drive.records import DriveError
 from src.server.dependencies.principal import ReadUserId
-from src.server.models.bot import BotOwner, WorkspaceBot, WorkspaceBotsOut
+from src.server.models.bot import BotOwner, WorkspaceBot, WorkspaceBotsOut, stored_look
 from src.server.models.thread_post import (
     ThreadCommentsOut,
     ThreadPost,
@@ -75,6 +75,7 @@ def _workspace_bot(seat: dict[str, Any]) -> WorkspaceBot:
         added_at=seat["added_at"],
         place=seat["place"],
         chat_count=seat["chat_count"],
+        avatar=stored_look({"avatar": seat.get("bot_look")}),
     )
 
 

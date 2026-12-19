@@ -9,10 +9,38 @@ the shape of a key an older build may never have written.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 #: The per-thread epoch, written by the baseline middleware at the turn boundary.
 STATE_BASELINE = "runtime_baseline"
+
+# A context variable is the model call's own context, so it is execution
+# context, not state another request reads.
+_rebuilt: ContextVar[Mapping[str, Any] | None] = ContextVar("runtime_context_rebuilt", default=None)
+
+
+@contextmanager
+def answering_from_rebuild(update: Mapping[str, Any]) -> Iterator[None]:
+    """Mark the model calls made inside as the call answering from a summary
+    that kept no turn (a rebuild), ``update`` being the state the summary
+    leaves (its ``_summarization_event``). Nothing in that call binds the
+    system message the thread was pinned to, so whatever model answers it,
+    the call takes the build's message and the baseline block a rebuild
+    waited for (``rebuilt_summary``)."""
+    token = _rebuilt.set(update)
+    try:
+        yield
+    finally:
+        _rebuilt.reset(token)
+
+
+def rebuilt_summary() -> Mapping[str, Any] | None:
+    """The state the rebuild being answered leaves, inside
+    ``answering_from_rebuild``; None in any other call."""
+    return _rebuilt.get()
 
 
 def state_get(state: Any, key: str) -> Any:

@@ -404,6 +404,7 @@ _BUNDLE_ONLY = frozenset(
         "relay",
         "save_results",
         "timeout_seconds",
+        "tool_word",
         "tools",
         "vault_blueprints",
     }

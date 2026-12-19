@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 #: The version of what a pack may rely on (``src/packs/CONTRACT.txt``), raised
 #: by a change that removes or alters a line of that catalog.
-CONTRACT_VERSION = 4
+CONTRACT_VERSION = 5
 
 
 class PackError(RuntimeError):
@@ -71,9 +71,13 @@ def _is_pack_name(name: str) -> bool:
 
     The web build selects packs by the same rule, so a name loads on both
     sides or on neither; ``base`` is the owner the web's merge errors give
-    the app's own entries, and ``runtime`` names the server's own agent part.
+    the app's own entries, ``runtime`` names the server's own agent part,
+    and ``general`` and ``all`` name the agent profiles a bot runs with that
+    are not one pack's (``src.server.services.agent_profiles``).
     """
-    return bool(_STORED_NAME.fullmatch(name)) and name not in ("base", "runtime")
+    return bool(_STORED_NAME.fullmatch(name)) and name not in (
+        "base", "runtime", "general", "all"
+    )
 
 
 def stored_name_problem(name: str, width: int) -> str | None:
@@ -548,7 +552,8 @@ def load_packs() -> tuple[Pack, ...]:
             raise PackError(
                 f"config.yaml lists the pack {name!r}; a pack is named after "
                 f"its folder in a pack root, in lower-case letters, digits and "
-                f"underscores, starting with a letter, and is not 'base' or 'runtime'"
+                f"underscores, starting with a letter, and is not 'base', 'runtime', "
+                f"'general' or 'all'"
             )
         if names.count(name) > 1:
             raise PackError(f"config.yaml lists the pack {name!r} twice")

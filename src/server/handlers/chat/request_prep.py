@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -66,6 +66,7 @@ from src.utils.tracking.tool_usage import ToolUsageTracker
 
 if TYPE_CHECKING:
     from src.server.models.chat import ChatRequest
+    from src.server.services.agent_profiles import TurnScope
     from src.server.services.runs.coordinator import ForkSpec
 
 # ---------------------------------------------------------------------------
@@ -894,32 +895,47 @@ def user_skill_commands(config) -> dict[str, str] | None:
     return extra or None
 
 
-def turn_skill_names(config) -> set[str] | None:
+def turn_skill_names(
+    config,
+    scope: TurnScope,
+    *,
+    mcp_registry: Any = None,
+    direct_tools: Sequence[Any] = (),
+) -> set[str] | None:
     """The skill names this turn's build actually exposes.
 
     Slash detection otherwise matches against the process-wide registry, which
-    knows nothing about this user's disables or feature opt-outs. A command
-    matching a skill the build then refuses does not error: the prefix is
-    stripped and nothing loads, so the model silently receives a shortened
-    message. Assembled from the config ``resolve_llm_config`` already
-    populated, by the same call the agent build makes, so the two cannot drift.
+    knows nothing about this user's disables or feature opt-outs, nor about a
+    bot's profile, whose turn runs without the skills of the parts it leaves
+    out or of the servers its tool settings take away. A command matching a
+    skill the build then refuses does not error: the prefix is stripped and
+    nothing loads, so the model silently receives a shortened message.
+    Assembled from the config ``resolve_llm_config`` already populated, under
+    the turn's ``scope``, by the call the agent build makes
+    (``turn_skill_registry``), so the two cannot drift.
+
+    ``mcp_registry`` is the turn's (the process's where not given), and
+    ``direct_tools`` the tools the turn binds direct, which are the only way a
+    turn whose ceiling takes code off calls a server: without them, such a
+    turn matches no skill that needs one.
     """
     if config is None:
         return None
-    from harness.agent.middleware.skills.registry import (
-        build_effective_skill_registry,
-    )
+    from harness.agent.middleware.skills.registry import turn_skill_registry
+    from harness.agent.subagents.ceiling import registry_servers, turn_reach
+    from harness.core.mcp_registry import get_global_registry
 
-    return set(
-        build_effective_skill_registry(
-            feature_resolver=getattr(config, "feature_enabled", None),
-            disabled_skills=getattr(config, "disabled_skills", None) or (),
-            user_skills=getattr(config, "user_skills", None) or (),
-            user_skill_dir=getattr(config, "user_skill_dir", None),
-            workspace_skill_dir=getattr(config, "workspace_skill_dir", None),
-            withheld=getattr(config, "withheld_skills", None) or (),
+    registry = mcp_registry if mcp_registry is not None else get_global_registry()
+    with scope.bound():
+        reach = turn_reach(registry_servers(registry), scope.ceiling)
+        skills, _ = turn_skill_registry(
+            config,
+            scope.ceiling,
+            reach=reach,
+            connected=registry.connectors.keys() if registry is not None else None,
+            direct_tools=direct_tools,
         )
-    )
+    return set(skills)
 
 
 def prepare_skill_contexts(

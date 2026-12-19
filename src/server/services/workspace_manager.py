@@ -545,6 +545,8 @@ class WorkspaceManager(ComputerManager):
             logger.info(f"Deleting workspace {workspace_id}")
 
             retired = False
+            # The bots the delete retires, whose photos go once it is done.
+            retired_bots: list[dict[str, Any]] = []
 
             # Ended here, before the last backup reads the folder: a command
             # left running would keep writing into a folder that is going,
@@ -574,7 +576,10 @@ class WorkspaceManager(ComputerManager):
                 # deletes racing a machine's last two projects cannot both read
                 # the other as a live sibling and both leave it running.
                 await db_delete_workspace(
-                    workspace_id, bound_to=computer_id, keep_folder=keep_folder
+                    workspace_id,
+                    bound_to=computer_id,
+                    keep_folder=keep_folder,
+                    retired_bots=retired_bots,
                 )
 
                 retired = await self._retire_machine_if_empty(
@@ -612,6 +617,13 @@ class WorkspaceManager(ComputerManager):
             from src.server.services.preview_capabilities import revoke
 
             await revoke(binding.provider_ref)
+
+        if retired_bots:
+            # Last: a slow or failed storage call must not hold up or skip
+            # the effects above, and a photo left behind is only storage.
+            from src.server.services.bots.avatar import drop_removed
+
+            await drop_removed(retired_bots)
 
         return True
 

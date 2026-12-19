@@ -77,8 +77,9 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
 
 def _row_writers(build: RowBuild) -> tuple[Any, ...]:
     """The live price stamp of a watched list, written while its venue is
-    open and not again while the last one for the same list is in view."""
-    if not build.feature_enabled("market_watch"):
+    open and not again while the last one for the same list is in view: on
+    a main agent that binds the market tools, which start the watch."""
+    if not build.feature_enabled("market_watch") or "finance" not in build.tool_sets:
         return ()
     from src.packs.finance.market_watch import MarketWatchMiddleware
 
@@ -166,9 +167,10 @@ def _withheld_skills(build: SkillBuild) -> Iterable[str]:
     it."""
     from src.packs.finance.order_governance import places_order
 
-    if any(places_order(tool) for tool in build.direct_tools):
-        return ()
-    return ("order-execution",)
+    withheld = []
+    if not any(places_order(tool) for tool in build.direct_tools):
+        withheld.append("order-execution")
+    return withheld
 
 
 _PROMPTS = Path(__file__).parent / "prompts"
@@ -247,27 +249,19 @@ def _prompt_defaults() -> Mapping[str, Any]:
 
 
 def _prompt_vars(build: PromptBuild) -> Mapping[str, Any]:
-    market_watch = build.feature_enabled("market_watch")
-    if build.main_agent:
-        # The skills are read after the parts withheld theirs: the order
-        # guide's line goes with a build that binds an order tool. The
-        # chart-annotation skill no longer gates its tools, but its switch
-        # still does: a user who turned it off, or the plugin that ships it,
-        # gets neither the tools (their set names the skill) nor the prompt
-        # line naming them.
-        return {
-            "market_watch_enabled": market_watch,
-            "order_skill": "order-execution" in build.skills,
-            "chart_annotation_enabled": "chart-annotation" in build.skills,
-        }
-    # A subagent's prompt follows its binding: one without the finance set
-    # is taught none of its tools, and the default for market_watch
-    # (true) would advertise a tool already gated out of this user's set.
-    # The chart layer tools bind on the main agent only.
+    # Each agent's prompt follows its binding: one without the finance set
+    # (a subagent that names none, a main agent whose ceiling takes it off)
+    # is taught none of its tools. The order and chart layer tools bind on
+    # the main agent only, and there the skills are read after the parts
+    # withheld theirs: the order guide's line goes with a build that binds an
+    # order tool, and the chart-annotation switch, which no longer gates the
+    # tools' set, still takes the line naming them.
+    finance = "finance" in build.tool_sets
     return {
-        "market_watch_enabled": market_watch and "finance" in build.tool_sets,
-        "chart_annotation_enabled": False,
-        "finance_enabled": "finance" in build.tool_sets,
+        "market_watch_enabled": build.feature_enabled("market_watch") and finance,
+        "finance_enabled": finance,
+        "order_skill": build.main_agent and "order-execution" in build.skills,
+        "chart_annotation_enabled": build.main_agent and "chart-annotation" in build.skills,
     }
 
 

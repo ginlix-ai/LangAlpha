@@ -22,21 +22,25 @@
       "icon": "finance.yahoo.com",
       "servers": {
         "yf_price": {
+          "tool_word": "market_data",
           "description": "Yahoo Finance price history, dividends, and splits data",
           "instruction": "Use for historical OHLCV price data, dividend history, stock splits, and multi-stock price comparisons. Returns large time series ideal for code-based analysis.",
           "tool_exposure_mode": "summary"
         },
         "yf_market": {
+          "tool_word": "market_data",
           "description": "Yahoo Finance market status, search, screener, calendars, sectors",
           "instruction": "Use for ticker search, stock screening (custom and predefined), earnings calendars, market status, and sector/industry analysis. Best for market-wide discovery and screening.",
           "tool_exposure_mode": "summary"
         },
         "yf_fundamentals": {
+          "tool_word": "market_data",
           "description": "Yahoo Finance financial statements, earnings, company info, and valuations",
           "instruction": "Use for income statements, balance sheets, cash flow, earnings data, company info, and valuation comparisons across multiple stocks. Returns structured financial data ideal for fundamental analysis.",
           "tool_exposure_mode": "summary"
         },
         "yf_analysis": {
+          "tool_word": "market_data",
           "description": "Yahoo Finance analyst data, holdings, insiders, news, and ESG",
           "instruction": "Use for analyst recommendations, price targets, upgrades/downgrades, earnings estimates, institutional/mutual fund holders, insider transactions, news, and ESG sustainability scores.",
           "tool_exposure_mode": "summary"

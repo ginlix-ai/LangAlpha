@@ -1,8 +1,10 @@
 {% if finance_enabled %}
 
 ## Financial Tools (Direct)
+{% if code_enabled | default(true) %}
 
 When a financial tool and an MCP function share a name, the tool is the callable one; reach for the MCP version only when you need the raw result inside Python.
+{% endif %}
 {% if guidance | default("detailed") == "detailed" %}
 
 Call these directly for quick data retrieval. No complex post-processing — just get the data and present it:

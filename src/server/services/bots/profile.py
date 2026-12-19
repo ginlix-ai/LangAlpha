@@ -33,7 +33,7 @@ from typing import Any, Optional
 from harness.agent.roles import AgentRole
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.turn_kinds import posted_by_server
-from src.server.models.bot import ReplyStyle, WorkStyle, settings_of
+from src.server.models.bot import BotTone, BotToolsSettings, ReplyStyle, WorkStyle, settings_of
 
 #: The profile key a bot conversation's turn adds.
 BOT_KEY = "bot"
@@ -95,6 +95,13 @@ REPLY_STYLES = {
         "the only way the user sees anything from you: what you write outside "
         "it, your final answer included, does not reach them."
     ),
+}
+
+#: How replies read, by the bot's ``tone``. A bot with none has no line.
+TONES: dict[BotTone, str] = {
+    "brief": "Keep replies short: lead with the answer or result, then only what they need.",
+    "warm": "Write warmly and personally, as a friendly colleague who knows them.",
+    "formal": "Write in a measured register: complete sentences, no slang or casual phrasing.",
 }
 
 #: How wide a bubble is, by the device the turn was sent from (``--bot-cap``
@@ -178,6 +185,11 @@ class BotTurn:
     #: shared workspace (answering in messages, with ``send_message``). A bot
     #: with none has its tools as they were.
     group_bot: Optional[GroupBot] = None
+    #: The profile the bot runs under, its tool ceiling and its tone, as the
+    #: person set them; None is the deployment's default and no limit.
+    profile_name: Optional[str] = None
+    tone: Optional[BotTone] = None
+    tools: Optional[BotToolsSettings] = None
 
     @classmethod
     def of_row(cls, row: Mapping[str, Any]) -> BotTurn:
@@ -192,6 +204,9 @@ class BotTurn:
             reply_style=settings.reply_style,
             hands_to=str(row["workspace_id"]) if hands_to else None,
             hands_to_name=(row.get("workspace_name") or None) if hands_to else None,
+            profile_name=settings.profile,
+            tone=settings.tone,
+            tools=settings.tools,
         )
 
     @property
@@ -230,6 +245,8 @@ class BotTurn:
             if self.hands_to_name:
                 bot["hands_to"] = self.hands_to_name
         bot["reply_style"] = self.reply_style
+        if self.tone:
+            bot["tone"] = self.tone
         return {BOT_KEY: bot}
 
 
@@ -268,6 +285,7 @@ class _Section:
     replies: Optional[str]
     reply_row: Optional[str]
     hands_to: str
+    tone: Optional[str] = None
 
     @classmethod
     def of(cls, user_profile: Mapping[str, Any]) -> Optional[_Section]:
@@ -278,6 +296,7 @@ class _Section:
         reply_style = bot.get("reply_style")
         replies = REPLY_STYLES.get(reply_style) if isinstance(reply_style, str) else None
         hands_to = bot.get("hands_to")
+        tone = bot.get("tone")
         return cls(
             name=_quoted(bot["name"]),
             handle=_quoted(bot.get("handle")),
@@ -285,6 +304,7 @@ class _Section:
             keeps_description=bool(bot.get("keeps_description")),
             work_style=WORK_STYLES.get(work_style) if isinstance(work_style, str) else None,
             replies=replies,
+            tone=TONES.get(tone) if isinstance(tone, str) else None,
             reply_row=ONE_ANSWER_ROW if reply_style == "one_answer" else replies,
             hands_to=(
                 (HANDS_TO_IN_CHAT if work_style == "in_chat" else HANDS_TO).format(
@@ -323,6 +343,8 @@ class _BotProfile:
             rendered["Your workspace"] = bot.hands_to
         if bot.reply_row:
             rendered["Your replies"] = bot.reply_row
+        if bot.tone:
+            rendered["Your tone"] = bot.tone
         return rendered
 
     def template_vars(
@@ -342,6 +364,7 @@ class _BotProfile:
                 "work_style": bot.work_style,
                 "hands_to": bot.hands_to,
                 "reply_style": bot.replies,
+                "tone": bot.tone,
             }
         }
 

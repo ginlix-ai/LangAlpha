@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 4
+version: 5
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple
@@ -157,6 +157,7 @@ harness.agent.parts.RouteBuild.user_id: required field #2 str | None
 harness.agent.parts.RowBuild: dataclass frozen
 harness.agent.parts.RowBuild.feature_enabled: required field #1 FeatureEnabled
 harness.agent.parts.RowBuild.guidance: required field #2 str
+harness.agent.parts.RowBuild.tool_sets: field #3 frozenset[str] = frozenset()
 harness.agent.parts.SandboxWheel: dataclass frozen
 harness.agent.parts.SandboxWheel.linux_arm64: required field #4 WheelRelease
 harness.agent.parts.SandboxWheel.linux_x64: required field #3 WheelRelease
@@ -178,6 +179,7 @@ harness.agent.parts.SkillDefinition.source_dir: field #10 str | None = None
 harness.agent.parts.SkillDefinition.switched_tools: field #4 tuple[str, ...] = ()
 harness.agent.parts.SkillDefinition.system_gate: field #9 Callable[[], bool] | None = None
 harness.agent.parts.SkillDefinition.tool_names: field #3 tuple[str, ...] = ()
+harness.agent.parts.SkillDefinition.tool_set: field #13 str | None = None
 harness.agent.parts.ToolBuild: dataclass frozen
 harness.agent.parts.ToolBuild.computers: required field #7 ComputerReach | None
 harness.agent.parts.ToolBuild.feature_enabled: required field #1 FeatureEnabled
@@ -214,6 +216,10 @@ harness.agent.parts.WheelRelease.sha256: required field #2 str
 harness.agent.parts.WheelRelease.size: field #3 int | None = None
 harness.agent.parts.WheelRelease.url: required field #1 str
 harness.agent.roles.AgentRole: alias Literal['analyst', 'chief_of_staff']
+harness.agent.subagents.ceiling.ToolCeiling: dataclass frozen
+harness.agent.subagents.ceiling.ToolCeiling.of: classmethod def (cls, words_off: Iterable[str] | None, switches_off: Iterable[str] | None) -> ToolCeiling | None
+harness.agent.subagents.ceiling.ToolCeiling.switches_off: field #2 frozenset[str] = frozenset()
+harness.agent.subagents.ceiling.ToolCeiling.words_off: field #1 frozenset[str] = frozenset()
 harness.agent.subagents.definition.SubagentDefinition: dataclass
 harness.agent.subagents.definition.SubagentDefinition.brokerages: field #16 BrokerageAccess = 'on'
 harness.agent.subagents.definition.SubagentDefinition.connectors: field #15 bool = True
@@ -706,16 +712,32 @@ harness.agent.parts.TurnCalendar
 harness.agent.parts.WebTools
 harness.agent.parts.WheelRelease
 harness.agent.parts.absent
+harness.agent.parts.ceiling
 harness.agent.parts.install
 harness.agent.parts.installed
+harness.agent.parts.left_out
 harness.agent.parts.merge_by_part
 harness.agent.parts.place_by_anchor
+harness.agent.parts.process_parts
 harness.agent.parts.sandbox_env
 harness.agent.parts.sandbox_wheels
+harness.agent.parts.scope
 harness.agent.parts.web_tools
 harness.agent.roles: module
 harness.agent.steps: module
 harness.agent.steps.complete_step_end
+harness.agent.subagents.ceiling: module
+harness.agent.subagents.ceiling.CONNECTORS
+harness.agent.subagents.ceiling.CeilingPlan
+harness.agent.subagents.ceiling.ToolCeiling
+harness.agent.subagents.ceiling.left_out_bundles
+harness.agent.subagents.ceiling.registry_servers
+harness.agent.subagents.ceiling.server_classes
+harness.agent.subagents.ceiling.servers_allowed
+harness.agent.subagents.ceiling.sets_off
+harness.agent.subagents.ceiling.shell_reach
+harness.agent.subagents.ceiling.tool_word_sets
+harness.agent.subagents.ceiling.turn_reach
 harness.agent.subagents.definition: module
 harness.agent.subagents.definition.SubagentDefinition
 harness.agent.tools.turn_tool: module
@@ -836,14 +858,18 @@ harness.config.plugins.Bundle
 harness.config.plugins.BundleError
 harness.config.plugins.BundledServers
 harness.config.plugins.ServerMeta
+harness.config.plugins.ServerOwner
 harness.config.plugins.SkillNeeds
 harness.config.plugins.absent_server_names
 harness.config.plugins.bundle_folders
+harness.config.plugins.bundle_servers
+harness.config.plugins.bundle_skills
 harness.config.plugins.bundled_mcp_servers
 harness.config.plugins.bundled_skill_dirs
 harness.config.plugins.bundles
 harness.config.plugins.bundles_on_disk
 harness.config.plugins.read_bundled_servers
+harness.config.plugins.server_tool_words
 harness.config.plugins.skill_needs
 harness.config.plugins.skills_needing_own_data
 harness.config.plugins.unavailable_skills
@@ -1094,7 +1120,9 @@ reserved.outbox_hook_type.restart_resume
 reserved.outbox_hook_type.steer
 reserved.outbox_hook_type.task_report_back
 reserved.outbox_hook_type.wakeup
+reserved.pack_name.all
 reserved.pack_name.base
+reserved.pack_name.general
 reserved.pack_name.runtime
 reserved.profile_file.README.md
 reserved.profile_file.preference.json

@@ -10,7 +10,7 @@ This module builds the agent, which:
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -72,6 +72,7 @@ from harness.agent.middleware.compaction.rebuild import TurnStartRebuilds
 from harness.agent.middleware.compaction.window import WindowCoverage
 from harness.agent.middleware.direct_mcp import (
     DirectToolSet,
+    direct_tool_meta,
     direct_tool_middleware,
     direct_tool_summary,
 )
@@ -120,12 +121,13 @@ from harness.agent.middleware.background_subagent.registry import (
 )
 from harness.agent.middleware.skills.discovery import SkillMetadata
 from harness.agent.middleware.skills.registry import (
-    build_effective_skill_registry,
     subagent_withheld_skills,
+    turn_skill_registry,
 )
 from harness.agent.prompts import (
     build_tool_summary_from_registry,
     format_current_time,
+    read_registry_tools,
     format_subagent_summary,
     get_loader,
     guidance_template_vars,
@@ -173,6 +175,14 @@ from harness.agent.parts import (
     web_tools,
 )
 from harness.agent.parts import installed as installed_parts
+from harness.agent.subagents.ceiling import (
+    CeilingPlan,
+    ToolCeiling,
+    registry_servers,
+    sets_off,
+    shell_reach,
+    turn_reach,
+)
 from src.config.features import knows_kb
 from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import ClaudeCodeTarget
@@ -180,7 +190,6 @@ from harness.agent.tools.plan import build_update_plan_tool
 from harness.agent.middleware.plan import PlanOffMiddleware, PlanStateMiddleware
 from harness.agent.middleware.plan_close_out import PlanCloseOutMiddleware
 from harness.config import AgentConfig
-from harness.config.plugins import unavailable_skills
 from harness.config.agent import Admitted, TaskModel
 from harness.core.mcp_registry import MCPRegistry
 from harness.core.sandbox import Sandbox
@@ -266,6 +275,8 @@ class AgentBuilder:
         drive: DriveView | None = None,
         plan_enabled: bool = False,
         web_enabled: bool = True,
+        bash_enabled: bool = True,
+        code_enabled: bool = True,
         crawl_enabled: bool = False,
         scratchpad_enabled: bool = False,
         direct_tool_summary: str = "",
@@ -296,7 +307,9 @@ class AgentBuilder:
         at no memory tier or data of one member's, since none is there.
         ``langalpha_doc_enabled`` follows the user's switch for that skill:
         its section names files only a workspace with the skill holds.
-        ``web_enabled`` is whether the build binds the web tools.
+        ``web_enabled`` is whether the build binds the web tools,
+        ``bash_enabled`` whether it binds Bash, and ``code_enabled`` whether
+        it binds ExecuteCode, the only way into the MCP wrappers.
         ``drive`` is what of the Drive the section names: the team and
         organization spaces only a user in an organization has, and the
         knowledge bases.
@@ -322,6 +335,8 @@ class AgentBuilder:
             **(drive or DriveView()).prompt_vars(),
             plan_enabled=plan_enabled,
             web_enabled=web_enabled,
+            bash_enabled=bash_enabled,
+            code_enabled=code_enabled,
             crawl_enabled=crawl_enabled,
             scratchpad_enabled=scratchpad_enabled,
             direct_tool_summary=direct_tool_summary,
@@ -339,9 +354,11 @@ class AgentBuilder:
         )
         return get_loader().get_system_prompt(**own, **part_vars)
 
-    def _get_tool_summary(self, mcp_registry: MCPRegistry) -> str:
+    def _get_tool_summary(
+        self, mcp_registry: MCPRegistry, *, servers: frozenset[str] | None = None, tools: Any = None
+    ) -> str:
         return build_tool_summary_from_registry(
-            mcp_registry, mode=self.config.mcp.tool_exposure_mode
+            mcp_registry, mode=self.config.mcp.tool_exposure_mode, servers=servers, tools=tools
         )
 
     def build(
@@ -384,10 +401,15 @@ class AgentBuilder:
         thread_history: HistoryFiles | None = None,
         transcript_origin: TranscriptOrigin | None = None,
         member_context: MemberContext | None = None,
+        tool_ceiling: ToolCeiling | None = None,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
 
         Key non-obvious parameters:
+            tool_ceiling: The most this turn's main agent and every subagent
+                it starts may use (``ToolCeiling``); None is no limit. The
+                servers it and the turn's parts scope leave the turn
+                (``turn_reach``) are neither listed nor callable.
             disable_subagents: Build the agent WITHOUT the subagent machinery
                 (no Task/TaskOutput tools, no SubAgentMiddleware) — the
                 structural recursion gate for synthetic notification turns.
@@ -547,15 +569,21 @@ class AgentBuilder:
             )
 
         # Who this turn writes for: a new automation's defaults, for the
-        # file tools and for a save through the file mount alike.
+        # file tools and for a save through the file mount alike. With the
+        # turn's ceiling taking Bash off, no agent of the turn binds it, the
+        # main agent included (``CeilingPlan.cap``).
+        bash_off = "bash" in sets_off(tool_ceiling)
         call_context = CallContext(
             workspace_id=workspace_id_for_memory,
             thread_id=thread_id,
             timezone=turn_context.tool_timezone if turn_context else None,
-            no_bash=tuple(
-                name
-                for name, defn in turn_roster(self.config.subagents).definitions.items()
-                if "bash" not in defn.tools
+            no_bash=(
+                *(("main",) if bash_off else ()),
+                *(
+                    name
+                    for name, defn in turn_roster(self.config.subagents).definitions.items()
+                    if bash_off or "bash" not in defn.tools
+                ),
             ),
         )
         # Past threads the file tools read in process, on a machine no file
@@ -662,6 +690,18 @@ class AgentBuilder:
         )
         task_wake = TaskWake(_bg_registry)
 
+        # The servers this turn may call, None for every one the registry
+        # holds; a subagent reaches no further (``SubagentCompiler``).
+        server_reach = turn_reach(registry_servers(mcp_registry), tool_ceiling)
+        # The sets the turn's ceiling takes off. With code among them, a
+        # script Bash runs reaches no server (``shell_reach``).
+        tool_sets_off = sets_off(tool_ceiling)
+        code_on = "execute_code" not in tool_sets_off
+        bash_servers = shell_reach(server_reach, code=code_on)
+        # The registry's tools, read once, for the summaries of the build and
+        # of its subagents.
+        registry_tools = cache(partial(read_registry_tools, mcp_registry))
+
         # Create the execute_code tool for MCP invocation. The builders are
         # kept for the subagents, which get their own: theirs wait until a run
         # ends, and one limited to some servers gets a copy of its own.
@@ -669,6 +709,7 @@ class AgentBuilder:
             create_execute_code_tool,
             backend,
             mcp_registry,
+            allowed_servers=server_reach,
             thread_id=short_thread_id,
             session=session,
             call_context=call_context,
@@ -680,6 +721,7 @@ class AgentBuilder:
         shell_tool = partial(
             create_execute_bash_tool,
             backend,
+            allowed_servers=bash_servers,
             thread_id=short_thread_id,
             session=session,
             call_context=call_context,
@@ -757,6 +799,56 @@ class AgentBuilder:
             for tool in tool_set.tools
         )
 
+        direct_tools = list(direct_mcp.tools) if direct_mcp is not None else []
+        if server_reach is not None:
+            direct_tools = [
+                tool
+                for tool in direct_tools
+                if (direct_tool_meta(tool) or {}).get("server") in server_reach
+            ]
+        # Per-user registry under the turn's ceiling and scope, as a slash
+        # command's detection reads it: this build's feature gate (the
+        # registry default only applies the system gate), builtin disables,
+        # user skills, and the skills of servers the agent cannot call. A
+        # server is the agent's through its code, or its direct tools where
+        # the ceiling takes code off, as a subagent's is through its code
+        # alone (``SubagentCompiler``).
+        skill_registry, withheld = turn_skill_registry(
+            self.config,
+            tool_ceiling,
+            reach=server_reach,
+            connected=mcp_registry.connectors.keys() if mcp_registry is not None else (),
+            direct_tools=direct_tools,
+        )
+        # RunWorkflow is skill-gated: the run-workflow skill hides the tool from
+        # model requests until the agent reads its SKILL.md. Drop the skill on
+        # any build that registers no tool for it to gate.
+        if not gates.workflow_tool:
+            skill_registry.pop("run-workflow", None)
+        if user_profile:
+            # Read before the parts withhold any skill below: what a part adds
+            # here follows the user's switches, not which tools this turn bound.
+            added = profile_at_build(user_profile, skill_registry)
+            if added:
+                user_profile = {**user_profile, **added}
+        # The skills the installed parts have no use for in this build, such
+        # as a guide to tools this turn did not bind.
+        skill_build = SkillBuild(direct_tools=tuple(direct_tools))
+        for part in installed_parts():
+            if part.withheld_skills is not None:
+                for name in part.withheld_skills(skill_build):
+                    skill_registry.pop(name, None)
+        # What the build binds under the turn's ceiling, worked out once: the
+        # main agent's sets, which its prompt and rows describe, the tools of
+        # the sets above it, which neither it nor the subagents' snapshot of
+        # its tools binds, and the cap every subagent takes.
+        ceiling = CeilingPlan.plan(
+            tool_ceiling,
+            own_tools={"execute_code": [execute_code_tool], "bash": [bash_tool]},
+            given=(tool_set for _, tool_sets in given_tool_sets for tool_set in tool_sets),
+            skills=skill_registry,
+        )
+
         # The tools the main agent and its subagents share. Each binds its own
         # ExecuteCode and Bash ahead of them: the main agent's hand off, a
         # subagent's wait (sub_code_tool, sub_bash_tool).
@@ -807,7 +899,7 @@ class AgentBuilder:
         # with none the build binds no web tool and ``web`` binds nothing.
         # ``search_tool`` is kept for a subagent set to another provider or
         # depth.
-        web = web_tools()
+        web = web_tools() if ceiling.web else None
         search_tool = web.search if web is not None else None
         web_main_tools: list[Any] = []
         if web is not None:
@@ -923,44 +1015,13 @@ class AgentBuilder:
                 for name, meta in backend.skills_manifest["skills"].items()
             }
 
-        # Per-user registry: this build's feature gate (the registry default
-        # only applies the system gate), builtin disables, and user skills.
-        withheld = self.config.withheld_skills
-        if self.config.skill_servers:
-            withheld |= unavailable_skills(self.config.skill_servers, mcp_registry.connectors.keys())
-        skill_registry = build_effective_skill_registry(
-            feature_resolver=self.config.feature_enabled,
-            disabled_skills=self.config.disabled_skills,
-            user_skills=self.config.user_skills,
-            user_skill_dir=self.config.user_skill_dir,
-            workspace_skill_dir=self.config.workspace_skill_dir,
-            withheld=withheld,
-        )
-        # RunWorkflow is skill-gated: the run-workflow skill hides the tool from
-        # model requests until the agent reads its SKILL.md. Drop the skill on
-        # any build that registers no tool for it to gate.
-        if not gates.workflow_tool:
-            skill_registry.pop("run-workflow", None)
-        direct_tools = list(direct_mcp.tools) if direct_mcp is not None else []
-        if user_profile:
-            # Read before the parts withhold any skill below: what a part adds
-            # here follows the user's switches, not which tools this turn bound.
-            added = profile_at_build(user_profile, skill_registry)
-            if added:
-                user_profile = {**user_profile, **added}
-        # The skills the installed parts have no use for in this build, such
-        # as a guide to tools this turn did not bind.
-        skill_build = SkillBuild(direct_tools=tuple(direct_tools))
-        for part in installed_parts():
-            if part.withheld_skills is not None:
-                for name in part.withheld_skills(skill_build):
-                    skill_registry.pop(name, None)
         # What the installed parts render into the prompt, read off the
         # registry once their skills are withheld.
         part_build_prompt = PromptBuild(
             feature_enabled=self.config.feature_enabled,
             main_agent=True,
             skills=frozenset(skill_registry),
+            tool_sets=ceiling.kept,
         )
         # The chart-annotation skill no longer gates its tools, but its switch
         # still does: a user who turned it off, or the plugin that ships it,
@@ -1080,6 +1141,9 @@ class AgentBuilder:
                 prompt_vars=gates.prompt_vars(),
                 shared=not own_data,
                 drive=drive_view,
+                ceiling=ceiling,
+                reach=server_reach,
+                registry=registry_tools,
             )
             subagents = create_subagents(turn_roster(self.config.subagents), compiler, role)
             subagents.extend(additional_subagents or [])
@@ -1172,8 +1236,8 @@ class AgentBuilder:
                 "wake": main_wake if target.background else None,
             }
             built = [
-                create_execute_code_tool(there, mcp_registry, **machine),
-                create_execute_bash_tool(there, **machine),
+                create_execute_code_tool(there, mcp_registry, allowed_servers=server_reach, **machine),
+                create_execute_bash_tool(there, allowed_servers=bash_servers, **machine),
                 *create_filesystem_tools(there, operation_callback=operation_callback),
                 create_glob_tool(there),
                 create_grep_tool(there),
@@ -1206,8 +1270,15 @@ class AgentBuilder:
         # than read live at the turn boundary: a source that answers None
         # marks the epoch incomplete, and a build with no session cache would
         # then rebuild the block on every turn.
-        if tool_summary is None:
-            tool_summary = self._get_tool_summary(mcp_registry)
+        # Every server on the roster is reached through ExecuteCode, so a
+        # turn above whose ceiling it sits has none to list; one that reaches
+        # fewer servers than the registry holds lists its own.
+        if not ceiling.code:
+            tool_summary = ""
+        elif server_reach is not None or tool_summary is None:
+            tool_summary = self._get_tool_summary(
+                mcp_registry, servers=server_reach, tools=registry_tools()
+            )
         # The roster the baseline freezes into <subagents>, resolved here for
         # the same reason. Not the static prompt: a user's edit to their own
         # subagent, or a request naming the ones it runs, would move the
@@ -1229,9 +1300,11 @@ class AgentBuilder:
             drive=drive_view,
             plan_enabled=plan_on,
             web_enabled=bool(web_main_tools),
+            bash_enabled=ceiling.bash,
+            code_enabled=ceiling.code,
             crawl_enabled=bool(crawl_tools),
             scratchpad_enabled=scratchpad is not None,
-            direct_tool_summary=direct_tool_summary(direct_tools),
+            direct_tool_summary=direct_tool_summary(direct_tools, sandbox=ceiling.code),
             workspace=workspace_layout,
             legacy_layout=bool(project is not None and project.layout_origin == 3),
             role=role,
@@ -1507,7 +1580,11 @@ class AgentBuilder:
             task_middleware(
                 subagents,
                 model=turn.role_client,
-                tools=[sub_code_tool, sub_bash_tool, *shared_tools],
+                tools=[
+                    tool
+                    for tool in (sub_code_tool, sub_bash_tool, *shared_tools)
+                    if tool.name not in ceiling.above
+                ],
                 middleware=subagent_middleware,
                 registry=background_middleware.registry,
                 checkpointer=checkpointer,
@@ -1671,6 +1748,7 @@ class AgentBuilder:
                         RowBuild(
                             feature_enabled=self.config.feature_enabled,
                             guidance=turn.guidance,
+                            tool_sets=ceiling.kept,
                         )
                     )
                 ),
@@ -1704,7 +1782,7 @@ class AgentBuilder:
         agent: Any = create_agent(
             turn.client,
             system_prompt=system_prompt,
-            tools=tools,
+            tools=[tool for tool in tools if tool.name not in ceiling.above],
             middleware=deepagent_middleware,
             checkpointer=checkpointer,
             store=store,

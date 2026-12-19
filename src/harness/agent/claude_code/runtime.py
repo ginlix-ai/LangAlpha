@@ -1071,6 +1071,7 @@ class ClaudeTurn:
             "tools": tool_specs(self.spec.tools, self.spec.read_only),
             "source_digest": release.source_digest(),
             "prompt_version": release.prompt_version(),
+            "configuration": release.configuration(),
         }
 
     def commit(self, session: list[SessionWrite]) -> dict[str, Any]:

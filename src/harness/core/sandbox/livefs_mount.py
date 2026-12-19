@@ -64,8 +64,9 @@ class CallContext:
     run_id: str | None = None
     #: ``main`` or the subagent's name, read per call as ``run_id`` is.
     agent: str | None = None
-    #: The turn's subagents with no Bash tool. A call that names none of them
-    #: (the main agent, or a save a command made through the mount) can run ``la``.
+    #: The turn's agents with no Bash tool: subagents by name, and ``main``
+    #: where the turn's ceiling takes Bash off. A call that names none of
+    #: them (or a save a command made through the mount) can run ``la``.
     no_bash: tuple[str, ...] = ()
     #: The surface the turn answers on (``configurable["platform"]``, such
     #: as ``slack``), read per call as ``run_id`` is: a command that acts in

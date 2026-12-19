@@ -92,19 +92,25 @@ RESILIENCE_TRACE_ATTR = "__model_resilience__"
 _ERROR_SUMMARY_MAX_CHARS = 300
 
 _as_sent: ContextVar[bool] = ContextVar("model_resilience_as_sent", default=False)
-_fallback: ContextVar[bool] = ContextVar("model_resilience_fallback", default=False)
+_fallback: ContextVar[Any] = ContextVar("model_resilience_fallback", default=None)
 
 
 def answering_as_fallback() -> bool:
     """Whether the model call in progress is a fallback answering for the
     primary, whose state the thread goes back to: what the primary's
     reasoning is bound to stays as it was (``SystemPinMiddleware``)."""
+    return _fallback.get() is not None
+
+
+def answering_for() -> Any:
+    """The primary model a fallback is answering for, or None when the call
+    in progress is the primary's own."""
     return _fallback.get()
 
 
 @contextmanager
-def _answering(index: int) -> Iterator[None]:
-    token = _fallback.set(index > 0)
+def _answering(index: int, primary: Any) -> Iterator[None]:
+    token = _fallback.set(primary if index > 0 else None)
     try:
         yield
     finally:
@@ -720,7 +726,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
             while True:
                 attempts += 1
                 try:
-                    with _answering(index):
+                    with _answering(index, request.model):
                         response = handler(req)
                     _refuse_unfinished(response)
                     return self._answered(response, name, client, request, stripped)
@@ -779,7 +785,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
             while True:
                 attempts += 1
                 try:
-                    with _answering(index):
+                    with _answering(index, request.model):
                         response = await handler(req)
                     _refuse_unfinished(response)
                     return self._answered(response, name, client, request, stripped)

@@ -44,6 +44,7 @@ from harness.agent.middleware.runtime_context.restate import (
     stated_sources,
 )
 from harness.agent.middleware.runtime_context.state import as_dict
+from harness.agent.prompts import release
 from harness.agent.roles import AgentRole
 from harness.agent.tools.context_file_policy import visible
 from src.config.product import get_product
@@ -371,6 +372,12 @@ class BaselineEpoch:
     # next summary where something does. None for an epoch stored before the
     # value was.
     wakeups_enabled: bool | None = None
+    # The turn configuration the blocks were frozen under (a bot's profile
+    # and tool switches, ``release.configuration``): the capability blocks
+    # list what it reaches, so a change rebuilds them as a flip above does.
+    # None for an epoch stored before the value was, which was frozen
+    # unscoped (``release.configuration_of``).
+    configuration: str | None = None
     # False for the empty epoch of a thread's first turn, which is what tells
     # the first turn apart from an epoch that happens to carry no sources.
     stored: bool = False
@@ -397,6 +404,7 @@ class BaselineEpoch:
         mounted = data.get("files_mounted")
         channels = data.get("channels_enabled")
         wakeups = data.get("wakeups_enabled")
+        configuration = data.get("configuration")
         return cls(
             epoch=int(data.get("epoch") or 0),
             built_at=str(data.get("built_at") or ""),
@@ -418,6 +426,7 @@ class BaselineEpoch:
             files_mounted=mounted if isinstance(mounted, bool) else None,
             channels_enabled=channels if isinstance(channels, bool) else None,
             wakeups_enabled=wakeups if isinstance(wakeups, bool) else None,
+            configuration=configuration if isinstance(configuration, str) else None,
             stored=bool(data),
         )
 
@@ -447,6 +456,8 @@ class BaselineEpoch:
             state["channels_enabled"] = self.channels_enabled
         if self.wakeups_enabled is not None:
             state["wakeups_enabled"] = self.wakeups_enabled
+        if self.configuration is not None:
+            state["configuration"] = self.configuration
         if self.cursor.profile is not None and self.cursor.profile != self.profile:
             # Left out when it is the frozen copy, which the hash then names.
             state["profile_seen"] = self.cursor.profile.to_state()
@@ -515,6 +526,9 @@ class Observations:
     # Whether this turn's agent has ``schedule_wakeup``. None for a build
     # whose block says nothing about it.
     wakeups_enabled: bool | None = None
+    # The turn's configuration (``release.configuration``). None for a build
+    # that does not say.
+    configuration: str | None = None
     # Whether reasoning bound to its prefix (``thinking_binding``) is in what
     # the next call sends. It stays valid only while the system prompt in
     # front of it is sent as it was, so while any is in view the block is
@@ -579,6 +593,10 @@ def advance_epoch(
         value = getattr(observations, name)
         if getattr(epoch, name) is None and value is not None:
             adopted[name] = value
+    if epoch.configuration is None and observations.configuration == release.UNSCOPED:
+        # Only the value it was frozen under: another is a change, which
+        # rebuilds the block or, while reasoning binds it, waits for one.
+        adopted["configuration"] = observations.configuration
     if adopted:
         # An epoch stored before it froze a value takes this turn's, as its
         # rebuild would have: no row, since no prompt stated another.
@@ -587,6 +605,26 @@ def advance_epoch(
     if not rows and not backfilled:
         return None, []
     return replace(epoch, cursor=cursor), rows
+
+
+def rebuild_after_summary(
+    epoch: BaselineEpoch, observations: Observations
+) -> tuple[BaselineEpoch, list[DurableUpdate]] | None:
+    """The epoch the call answering from a summary that kept no turn is sent,
+    and the rows it owes, where a rebuild was due before the summary and the
+    block stood only for the reasoning bound to it (``state_sources``): none
+    is in view now. Rebuilt for the reason that was due, taking the summary in
+    as ``compaction`` would. None where nothing but the summary moved, whose
+    block the next boundary restates as before.
+
+    The epoch's ``files_mounted`` stays, since it is what the static prompt
+    this call is already sent says (``prompt_says_mounted``)."""
+    before = replace(observations, compaction=epoch.compaction_seen)
+    reason = _rebuild_reason(epoch, before)
+    if reason is None:
+        return None
+    mounted = epoch.files_mounted if epoch.files_mounted is not None else observations.files_mounted
+    return _rebuild(epoch, replace(observations, thinking_bound=False, files_mounted=mounted), reason)
 
 
 def _plan(epoch: BaselineEpoch, obs: Observations) -> tuple[Plan, str | None]:
@@ -727,6 +765,10 @@ def _rebuild_reason(epoch: BaselineEpoch, obs: Observations) -> str | None:
         and epoch.cursor.drift_updates >= obs.rebuild_after_updates
     ):
         return "drift"
+    if obs.configuration is not None and (
+        release.configuration_of(epoch.configuration) != obs.configuration
+    ):
+        return "reconfigured"
     # TODO(2026-11-25): delete 30 days after this ships, once the threads written before it have aged out. None then means off.
     if None not in (epoch.wakeups_enabled, obs.wakeups_enabled) and (
         epoch.wakeups_enabled != obs.wakeups_enabled
@@ -821,6 +863,7 @@ def _freeze(
         files_mounted=obs.files_mounted,
         channels_enabled=obs.channels_enabled,
         wakeups_enabled=obs.wakeups_enabled,
+        configuration=obs.configuration,
         stored=True,
     )
 

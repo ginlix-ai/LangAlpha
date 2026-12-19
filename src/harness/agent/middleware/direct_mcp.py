@@ -97,12 +97,14 @@ def direct_tool_meta(tool: Any) -> dict[str, Any] | None:
     return stamp if isinstance(stamp, dict) else None
 
 
-def direct_tool_summary(tools: list[BaseTool]) -> str:
+def direct_tool_summary(tools: list[BaseTool], *, sandbox: bool = True) -> str:
     """One prompt line per directly bound tool.
 
     A tool bound ``both`` keeps its sandbox wrapper, so its line says so: the
     blanket rule in the template is that these are called and not imported,
     and a ``both`` tool is the exception that the setting exists to buy.
+    ``sandbox`` is whether the agent binds ``execute_code``; without it no
+    wrapper is reachable, so no line names one.
     """
     lines: list[str] = []
     for tool in tools:
@@ -113,7 +115,7 @@ def direct_tool_summary(tools: list[BaseTool]) -> str:
         line = f"- `{tool.name}`: {summary}"
         if stamp.get("approval"):
             line += " Asks the user to confirm before it runs."
-        if stamp.get("sandboxed"):
+        if sandbox and stamp.get("sandboxed"):
             # The wrapper is generated under the sanitized name, so the raw
             # vendor name would send the model at a symbol its module does not
             # define. A name that cannot be salvaged has no symbol to point at

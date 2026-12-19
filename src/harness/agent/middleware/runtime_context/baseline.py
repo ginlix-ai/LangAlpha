@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from html import escape
@@ -36,12 +36,14 @@ from typing import Any
 
 from langchain.agents.middleware.types import (
     AgentMiddleware,
+    ExtendedModelResponse,
     ModelRequest,
     ModelResponse,
 )
 from langchain_core.messages import SystemMessage
+from langgraph.types import Command
 
-from harness.agent.middleware.utils import append_to_system_message
+from harness.agent.middleware.utils import append_to_system_message, run_ids
 from harness.agent.middleware.provider_cache import (
     breakpoint_marker,
     tag_last_text_block,
@@ -64,6 +66,7 @@ from harness.agent.middleware.runtime_context.epoch import (
     advance_epoch,
     compaction_fingerprint,
     machine_lines,
+    rebuild_after_summary,
 )
 from harness.agent.middleware.runtime_context.harness_blocks import (
     HARNESS_BLOCKS,
@@ -85,12 +88,17 @@ from harness.agent.middleware.runtime_context.restate import (
     SECTION_WORKSPACE,
     note_sent,
 )
-from harness.agent.middleware.runtime_context.state import STATE_BASELINE, state_get
+from harness.agent.middleware.runtime_context.state import (
+    STATE_BASELINE,
+    rebuilt_summary,
+    state_get,
+)
 from harness.agent.middleware.runtime_context.templates import render_template
 from harness.agent.middleware.runtime_context.turn import (
     NON_CHANGE_ROW_KINDS,
     NOTICE_ROW_KINDS,
 )
+from harness.agent.prompts import release
 from harness.agent.roles import AgentRole
 from harness.agent.tools.context_file_policy import AGENT_MD, MEMORY_INDEX
 from harness.core.paths import MEMORY_INDEX_FILENAME
@@ -366,6 +374,12 @@ class BaselineContextMiddleware(AgentMiddleware):
             )
             if advanced is None:
                 return None
+            if advanced.epoch != epoch.epoch:
+                thread_id, agent = run_ids()
+                logger.info(
+                    "[Baseline] rebuilt reason=%s epoch=%d thread_id=%s agent=%s",
+                    advanced.reason, advanced.epoch, thread_id, agent,
+                )
             written: dict[str, Any] = {STATE_BASELINE: advanced.to_state()}
             if rows:
                 # No ids: the Pregel path stamps them, and minting one here
@@ -401,15 +415,20 @@ class BaselineContextMiddleware(AgentMiddleware):
         # Sync fallback: the async agent won't call this but the protocol requires it.
         return None
 
-    async def read_observations(self, state: Any) -> Observations:
+    async def read_observations(
+        self, state: Any, *, sending: Sequence[Any] = ()
+    ) -> Observations:
         """Everything one turn boundary reads, in one pass.
 
         The profile and the compaction fingerprint are already in hand.
+        ``sending`` is what the call is sent beside the state's history,
+        where a summary's note may already ride (``note_sent``).
         """
         reads = await self._read_sources(state)
         event = state_get(state, "_summarization_event")
         summary = event.get("summary_message") if isinstance(event, dict) else None
-        sent = note_sent(messages_in_view(state), getattr(summary, "id", None))
+        summary_id = getattr(summary, "id", None)
+        sent = note_sent(messages_in_view(state), summary_id) or note_sent(sending, summary_id)
         return Observations(
             now=datetime.now(tz=UTC),
             workspace=self._workspace,
@@ -425,6 +444,7 @@ class BaselineContextMiddleware(AgentMiddleware):
             files_mounted=self._files_mounted,
             channels_enabled=self._switches.channels,
             wakeups_enabled=self._switches.wakeups,
+            configuration=release.configuration(),
             thinking_bound=holds_bound_thinking(messages_in_view(state)),
             compaction_note=None if sent else _compaction_note(event),
             compaction_note_sent=sent,
@@ -690,24 +710,76 @@ class BaselineContextMiddleware(AgentMiddleware):
         self,
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
-    ) -> ModelResponse:
+    ) -> ModelResponse | ExtendedModelResponse:
         """Append the frozen baseline as one system block and pin breakpoint 3.
 
         No IO here by construction: everything this renders was read at the turn
         boundary or captured at agent build. A read on this path is what made
-        the old middlewares re-write the whole history at the write rate.
+        the old middlewares re-write the whole history at the write rate. The
+        one exception is the call answering from a rebuild whose block waited
+        on bound reasoning, which reads the sources once to rebuild it
+        (``_rebuilt_after_summary``): that call writes the cache whole anyway.
         """
+        rebuilt = await self._rebuilt_after_summary(request)
+        if rebuilt is not None:
+            epoch_state, rows = rebuilt
+            request = request.override(
+                state={**request.state, STATE_BASELINE: epoch_state},
+                messages=[*request.messages, *rows],
+            )
         block = self.sent_block(getattr(request, "state", None))
         if not block:
-            return await handler(request)
+            response = await handler(request)
+        else:
+            system_message = append_to_system_message(request.system_message, block)
+            marker = breakpoint_marker(getattr(request, "model", None))
+            if marker is not None:
+                tagged = tag_last_text_block(system_message.content, *marker)
+                if tagged is not None:
+                    system_message = SystemMessage(content=tagged)
+            response = await handler(request.override(system_message=system_message))
+        if rebuilt is None:
+            return response
+        if rows:
+            # Into history ahead of the answer produced behind them, as the
+            # summary's own rows go.
+            response = replace(response, result=[*rows, *response.result])
+        return ExtendedModelResponse(
+            model_response=response, command=Command(update={STATE_BASELINE: epoch_state})
+        )
 
-        system_message = append_to_system_message(request.system_message, block)
-        marker = breakpoint_marker(getattr(request, "model", None))
-        if marker is not None:
-            tagged = tag_last_text_block(system_message.content, *marker)
-            if tagged is not None:
-                system_message = SystemMessage(content=tagged)
-        return await handler(request.override(system_message=system_message))
+    async def _rebuilt_after_summary(
+        self, request: ModelRequest
+    ) -> tuple[dict[str, Any], list[Any]] | None:
+        """The epoch a call answering from a rebuild (``answering_from_rebuild``)
+        is sent and records, and the rows it sends and keeps, where the block
+        waited on a rebuild (``rebuild_after_summary``): reasoning bound to it
+        was in view at the boundary, and none is now. Without it the pin the
+        call writes would hold the new prompt with the old block, a changed
+        configuration's capability blocks among it, for as long as reasoning
+        keeps binding that block. The reads run again, on this one call."""
+        update = rebuilt_summary()
+        if update is None or holds_bound_thinking(request.messages):
+            return None
+        try:
+            state = {**request.state, **update}
+            epoch = BaselineEpoch.from_state(state_get(state, STATE_BASELINE))
+            # The call already carries the summary's note where compaction
+            # wrote one, ahead of the history the state holds.
+            observations = await self.read_observations(state, sending=request.messages)
+            rebuilt = rebuild_after_summary(epoch, observations)
+            if rebuilt is None:
+                return None
+            advanced, rows = rebuilt
+            thread_id, agent = run_ids()
+            logger.info(
+                "[Baseline] rebuilt reason=%s epoch=%d after=summary thread_id=%s agent=%s",
+                advanced.reason, advanced.epoch, thread_id, agent,
+            )
+            return advanced.to_state(), [build_update_message(row) for row in rows]
+        except Exception:  # noqa: BLE001 - context is never worth failing a turn for
+            logger.warning("[Baseline] rebuild after summary failed", exc_info=True)
+            return None
 
     def sent_block(self, state: Any) -> str:
         """The block a call is sent for the epoch frozen in ``state``, or ""

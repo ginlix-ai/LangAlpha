@@ -13,12 +13,14 @@ while requests run. An agent built with none installed is the agent alone.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, runtime_checkable
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
     from harness.agent.middleware.runtime_context.profile import ProfileSnapshot
     from harness.agent.middleware.skills.registry import SkillDefinition
     from harness.agent.provenance import ProvenanceSource
+    from harness.agent.subagents.ceiling import ToolCeiling
     from harness.agent.subagents.definition import SubagentDefinition
     from harness.core.sandbox.jobs.protocol import Outbox
     from harness.core.sandbox.livefs_mount import CallContext
@@ -168,10 +171,15 @@ class RouteBuild:
 
 @dataclass(frozen=True)
 class RowBuild:
-    """What a part may read to decide the main agent's row writers."""
+    """What a part may read to decide the main agent's row writers.
+
+    ``tool_sets`` names the sets the main agent binds under its turn's
+    ceiling (as ``PromptBuild.tool_sets``), so a row about a tool it was not
+    given is not written."""
 
     feature_enabled: FeatureEnabled
     guidance: str
+    tool_sets: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -299,9 +307,10 @@ class PromptBuild:
     """What a part may read to decide the template variables of one prompt.
 
     ``skills`` names the skills in the build's registry once the parts have
-    withheld theirs. ``tool_sets`` names the sets a subagent binds, and is
-    empty for the main agent. A subagent compiled with no build behind it
-    has every feature off.
+    withheld theirs. ``tool_sets`` names the sets the agent binds: a
+    subagent's, or the main agent's under its turn's ceiling, so a prompt
+    describes no tool the agent was not given. A subagent compiled with no
+    build behind it has every feature off.
     """
 
     feature_enabled: FeatureEnabled
@@ -404,7 +413,9 @@ class AgentPart:
     is one that has a word. The words follow ``web`` and come before
     ``code``, and their sets bind after ``bash`` and before ``web_search``,
     which is the order those tools reach a subagent's model. A word or set
-    name the agent or another part already has is refused.
+    name the agent or another part already has is refused. A bundled
+    server goes off with a word by naming it (``tool_word`` in its
+    ``plugin.json`` block, ``plugins/README.md``).
 
     ``server_classes`` returns, by the name of a subagent definition's
     switch, a test of a server's address saying the server is of that class.
@@ -675,8 +686,27 @@ def place_by_anchor(
 _installed: tuple[AgentPart, ...] = ()
 _absent: tuple[AgentPart, ...] = ()
 
+class _Scope(NamedTuple):
+    """A turn's own parts and tool ceiling, as ``scope`` sets them."""
 
-def install(parts: Iterable[AgentPart], *, absent: Iterable[AgentPart] = ()) -> None:
+    kept: tuple[AgentPart, ...]
+    #: The process's absent parts, then the installed ones left out.
+    absent: tuple[AgentPart, ...]
+    left: tuple[AgentPart, ...]
+    ceiling: ToolCeiling | None = None
+
+
+# A context variable is the running task's context, copied into every task it
+# starts, so it is execution context, not state another request reads.
+_scoped: ContextVar[_Scope | None] = ContextVar("agent_parts_scope", default=None)
+
+
+def install(
+    parts: Iterable[AgentPart],
+    *,
+    absent: Iterable[AgentPart] = (),
+    scopes: Iterable[Iterable[AgentPart]] = (),
+) -> None:
     """Set the parts of every agent this process builds, replacing any set
     before. Called where the process starts, before it loads its config or
     builds an agent.
@@ -692,15 +722,65 @@ def install(parts: Iterable[AgentPart], *, absent: Iterable[AgentPart] = ()) -> 
     whether or not the deployment runs that pack, so such a name is left out
     while a name nothing defines is a mistake and refused; and their skills
     and bundles, which stay off the deployment wherever their files sit.
+
+    ``scopes`` are the subsets of ``parts`` a turn may run with (``scope``),
+    each put together here as the whole set is, so a fault in one stops the
+    process too.
     """
     global _installed, _absent
     before = _installed, _absent
     _installed, _absent = tuple(parts), tuple(absent)
     try:
         _put_together()
+        for subset in scopes:
+            with scope(subset):
+                _put_together()
     except BaseException:
         _installed, _absent = before
         raise
+
+
+@contextmanager
+def scope(
+    parts: Iterable[AgentPart] | None, *, ceiling: ToolCeiling | None = None
+) -> Iterator[None]:
+    """Build and run agents with only ``parts`` of the installed ones while
+    the block runs, in this task and the tasks it starts: ``installed()``
+    answers with them, in install order, and ``absent()`` adds the installed
+    parts left out (``left_out()``), so a name one of them defines reads as a
+    part that does not run rather than as a mistake. None is every installed
+    part, whatever scope the block sits in. What a computer is given never
+    follows a scope, since every turn on it shares it: its readers ask
+    ``process_parts``.
+
+    ``ceiling`` is the turn's tool ceiling (``ceiling()``), held beside the
+    parts so a pin can record the configuration it was built under
+    (``release.configuration``); the build still takes it as an argument.
+
+    A part that is not installed is refused: a scope narrows what runs and
+    never adds to it.
+    """
+    if parts is None:
+        kept, left = _installed, ()
+    else:
+        wanted = tuple(parts)
+        unknown = [part.name for part in wanted if part not in _installed]
+        if unknown:
+            raise ValueError(f"the agent parts {unknown!r} are not installed")
+        kept = tuple(part for part in _installed if part in wanted)
+        left = tuple(part for part in _installed if part not in wanted)
+    token = _scoped.set(
+        _Scope(kept, (*_absent, *left), left, ceiling) if left or ceiling is not None else None
+    )
+    try:
+        yield
+    finally:
+        # A stream closed from a task other than the one that iterated it
+        # cannot reset the token; that context ends with its own task.
+        try:
+            _scoped.reset(token)
+        except ValueError:
+            pass
 
 
 def _put_together() -> None:
@@ -717,7 +797,7 @@ def _put_together() -> None:
     from harness.agent.middleware.skills.registry import absent_skills, builtin_skills
     from harness.agent.prompts.loader import PromptLoader
     from harness.agent.subagents.builtins import absent_subagents, builtin_subagents
-    from harness.agent.subagents.compiler import server_classes
+    from harness.agent.subagents.ceiling import server_classes
     from harness.agent.subagents.tool_sets import tool_word_sets
     from harness.agent.tools.command_handoff import job_outbox_takers
     from harness.core.sandbox.toolset_table import table as toolset_table
@@ -803,7 +883,10 @@ def _check_bundles() -> None:
 
 def sandbox_env() -> dict[str, str | None]:
     """What the installed parts settle of a trusted computer's environment:
-    each name with its value, or None where its part leaves it unset."""
+    each name with its value, or None where its part leaves it unset.
+
+    Every installed part's, under a turn's scope too: a computer is shared by
+    every turn on it, so what is on it never follows one turn's parts."""
     return merge_by_part(
         "sandbox env name",
         (
@@ -815,7 +898,8 @@ def sandbox_env() -> dict[str, str | None]:
 
 
 def sandbox_wheels() -> dict[str, SandboxWheel]:
-    """The wheels the installed parts put on every computer, by name."""
+    """The wheels the installed parts put on every computer, by name: every
+    installed part's, under a turn's scope too (``sandbox_env``)."""
     return dict(_wheels_of(_installed))
 
 
@@ -843,7 +927,7 @@ def _wheels_of(parts: tuple[AgentPart, ...]) -> Mapping[str, SandboxWheel]:
 
 def web_tools() -> WebTools | None:
     """The web tools the installed parts give a build, or None."""
-    return _web_of(_installed)
+    return _web_of(installed())
 
 
 @lru_cache(maxsize=8)
@@ -859,10 +943,37 @@ def _web_of(parts: tuple[AgentPart, ...]) -> WebTools | None:
 
 
 def installed() -> tuple[AgentPart, ...]:
-    return _installed
+    """The parts agents are built with: the installed ones, or a turn's
+    scope of them (``scope``)."""
+    scoped = _scoped.get()
+    return _installed if scoped is None else scoped.kept
 
 
 def absent() -> tuple[AgentPart, ...]:
     """The parts of the packs on disk this process does not run, whose names
-    alone the agent reads (see ``install``)."""
-    return _absent
+    alone the agent reads (see ``install``), and under a turn's scope the
+    installed parts it leaves out."""
+    scoped = _scoped.get()
+    return _absent if scoped is None else scoped.absent
+
+
+def left_out() -> tuple[AgentPart, ...]:
+    """The installed parts a turn's scope leaves out; none outside one. What
+    they serve the agent (their bundles' servers and skills, the servers of a
+    class only they tell apart) is out of the turn's reach, since their gates
+    do not run, though the computer still carries it (``process_parts``)."""
+    scoped = _scoped.get()
+    return () if scoped is None else scoped.left
+
+
+def ceiling() -> ToolCeiling | None:
+    """The tool ceiling the turn's scope holds; None outside one."""
+    scoped = _scoped.get()
+    return None if scoped is None else scoped.ceiling
+
+
+def process_parts() -> tuple[tuple[AgentPart, ...], tuple[AgentPart, ...]]:
+    """The parts this process installed and the absent ones, whatever turn's
+    scope asks: what a computer is given (its bundles, servers and skills)
+    follows these, since every turn on it shares it."""
+    return _installed, _absent

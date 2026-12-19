@@ -9,17 +9,25 @@ names suggested for one, are for the person's own session.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from python_multipart.exceptions import FormParserError
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.requests import ClientDisconnect
 
 from src.config.settings import HOST_MODE
 from src.server.app.threads.items import thread_list_item
 from src.server.dependencies.principal import ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
+    BotOptionsOut,
+    BotProfileOption,
     BotOut,
     BotSeat,
+    BotSettings,
     BotsOut,
     BotSuggestIn,
     BotSuggestOut,
@@ -27,6 +35,7 @@ from src.server.models.bot import (
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
+from src.server.services.bots import avatar as bot_avatar
 from src.server.services.bots import seats
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
@@ -71,6 +80,20 @@ _SUGGEST_CALLS = 40
 _SUGGEST_WINDOW_S = 600
 
 
+def _settings(row: dict[str, Any]) -> BotSettings:
+    """The bot's settings as it runs here: a stored profile that no longer
+    runs reads as ``general``, the one its turns run with (``running_name``),
+    so the settings show what the bot does rather than the default's packs.
+    The stored name stays and runs again once its pack does."""
+    settings = settings_of(row)
+    if settings.profile is None:
+        return settings
+    running = bots.profiles_module().running_name(settings.profile)
+    if running == settings.profile:
+        return settings
+    return settings.model_copy(update={"profile": running})
+
+
 def _out(row: dict[str, Any]) -> BotOut:
     conversation = row.get("conversation")
     return BotOut(
@@ -80,7 +103,7 @@ def _out(row: dict[str, Any]) -> BotOut:
         description=row["description"],
         reach=row["reach"],
         workspace_id=row.get("workspace_id"),
-        settings=settings_of(row),
+        settings=_settings(row),
         thread_id=row.get("thread_id"),
         thread_workspace_id=(
             str(conversation["workspace_id"]) if conversation is not None else None
@@ -100,6 +123,28 @@ async def _out_seated(user_id: str, row: dict[str, Any]) -> BotOut:
 async def list_bots(user_id: Reader) -> BotsOut:
     rows = await seats.with_seats(user_id, await bots.list_bots(user_id))
     return BotsOut(bots=[_out(r) for r in rows])
+
+
+@router.get("/options", response_model=BotOptionsOut)
+async def bot_options(user_id: Reader) -> BotOptionsOut:
+    """What a bot can be set to here: its profiles (``general`` at least)
+    with each one's tool words and switches, the default profile, and
+    whether and what photo can be stored."""
+    agent_profiles = bots.profiles_module()
+    return BotOptionsOut(
+        profiles=[
+            BotProfileOption(
+                name=p.name,
+                tool_words=list(agent_profiles.tool_words(p.name)),
+                switches=list(agent_profiles.switches(p.name)),
+            )
+            for p in agent_profiles.profiles()
+        ],
+        default_profile=agent_profiles.default_profile(),
+        photo_upload=bot_avatar.storage.is_storage_enabled(),
+        photo_max_bytes=bot_avatar.MAX_BYTES,
+        photo_types=list(bot_avatar.ALLOWED_TYPES),
+    )
 
 
 @router.post("/suggest", response_model=BotSuggestOut)
@@ -151,6 +196,97 @@ async def update_bot(bot_id: str, body: BotUpdateIn, user_id: Owner) -> BotOut:
     """The bot's own fields. Its model and effort are its conversation
     thread's: change them with ``PATCH /threads/{thread_id}``."""
     return await _out_seated(user_id, await bots.update_bot(user_id, bot_id, body))
+
+
+#: What a photo's form carries beyond the photo: its boundaries and the part's
+#: headers, a few hundred bytes from a browser.
+_FORM_OVERHEAD = 64 * 1024
+_PHOTO_BODY_MAX = bot_avatar.MAX_BYTES + _FORM_OVERHEAD
+
+
+class _BodyTooLarge(MultiPartException):
+    """Raised from the body's stream, as the parser's own errors are, so it
+    closes what it spooled."""
+
+
+def _close_spooled(parser: MultiPartParser) -> None:
+    """Close every file ``parser`` spooled. Starlette closes them on its own
+    error only, not on python-multipart's, a disconnect or a cancel, and a
+    body cut off inside a part parses to a form without that part's file, so
+    ``form.close()`` misses it. Only the parser's private list holds them all;
+    it is read with a default, so a Starlette that renames it leaves them to
+    the garbage collector, and ``test_bots_avatar_body`` fails."""
+    for spooled in getattr(parser, "_files_to_close_on_error", ()):
+        spooled.close()
+
+
+async def _read_photo(request: Request) -> bytes:
+    """The ``file`` field of the request's multipart form, read no further
+    than ``_PHOTO_BODY_MAX``: refused before any is read when the declared
+    length is over it. The route takes the request rather than an
+    ``UploadFile``, which FastAPI would spool whole before the route's
+    dependencies, the credential included, are checked."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > _PHOTO_BODY_MAX:
+        bot_avatar.refuse_too_large()
+    if not request.headers.get("content-type", "").startswith("multipart/form-data"):
+        bot_avatar.refuse(400, "avatar_form", "Send the photo as the form field file.")
+
+    async def capped() -> AsyncIterator[bytes]:
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > _PHOTO_BODY_MAX:
+                raise _BodyTooLarge("too large")
+            yield chunk
+
+    parser = MultiPartParser(request.headers, capped(), max_files=1, max_fields=8)
+    form = None
+    try:
+        try:
+            form = await parser.parse()
+        except _BodyTooLarge:
+            bot_avatar.refuse_too_large()
+        # Starlette raises its own error for a form it reads wrong, while the
+        # parser beneath raises its own for bytes that are no form at all.
+        except (MultiPartException, FormParserError, ClientDisconnect):
+            bot_avatar.refuse(400, "avatar_form", "Send the photo as the form field file.")
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            bot_avatar.refuse(400, "avatar_form", "Send the photo as the form field file.")
+        return await file.read(bot_avatar.MAX_BYTES + 1)
+    finally:
+        _close_spooled(parser)
+        if form is not None:
+            await form.close()
+
+
+_PHOTO_FORM = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {"file": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
+
+
+@router.post("/{bot_id}/avatar", response_model=BotOut, openapi_extra=_PHOTO_FORM)
+async def upload_bot_avatar(bot_id: str, user_id: Owner, request: Request) -> BotOut:
+    """The bot's photo, the multipart form field ``file``: a JPEG, PNG, GIF or
+    WebP of at most 5 MiB, checked by its bytes. 503
+    ``photo_upload_unavailable`` while the deployment stores no files, 413
+    ``avatar_too_large``, 400 ``avatar_type``, or ``avatar_form`` for a body
+    that is not such a form. Back to a character is a settings write of one
+    (``PATCH``)."""
+    row = await bot_avatar.upload_photo(user_id, bot_id, lambda: _read_photo(request))
+    return await _out_seated(user_id, row)
 
 
 @router.delete("/{bot_id}", status_code=204)

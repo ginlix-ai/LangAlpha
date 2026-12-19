@@ -50,6 +50,7 @@ async def open_calls(thread_id: str) -> list[dict[str, Any]]:
             SELECT c.post_id::text AS post_id, c.answered_in::text AS answered_in, c.created_at,
                    b.bot_id::text AS to_bot_id, b.name AS to_bot_name, b.handle AS to_bot_handle,
                    b.user_id::text AS to_bot_owner_id, u.name AS to_bot_owner_name,
+                   b.settings->'avatar' AS to_bot_look,
                    COALESCE(last.status = 'interrupted', FALSE) AS waits
               FROM calls c
               JOIN bots b ON b.bot_id = c.to_bot_id
