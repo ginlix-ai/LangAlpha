@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
+import time
 from itertools import combinations
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -200,8 +202,11 @@ def test_helper_accepts_catalog_requirements_and_rejects_install_flags(plans):
             prepare.validate(COMPUTER, ACTIVE, request)
 
 
+@pytest.mark.parametrize("working", [True, False])
 @pytest.mark.asyncio
-async def test_join_miss_still_prepares_with_the_helper(plans, tmp_path):
+async def test_join_miss_only_uses_helper_if_active_python_starts(
+    plans, tmp_path, working
+):
     installer, release, choice, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
     folder = tmp_path / _ssh_bootstrap.COMPUTERS / COMPUTER
@@ -212,7 +217,14 @@ async def test_join_miss_still_prepares_with_the_helper(plans, tmp_path):
         path.mkdir(parents=True)
         (path / ".bootstrap").write_text(stamp + "\n")
 
+    python = tmp_path / _ssh_bootstrap.RUNTIMES / ACTIVE / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable if working else "/bin/false")
+
     async def probe(link, script, **kwargs):
+        # macOS lacks GNU timeout. Still run the actual interpreter probe.
+        if sys.platform == "darwin":
+            script = 'timeout() { shift 3; "$@"; }\n' + script
         return subprocess.check_output(
             ["bash", "-c", script], env={**os.environ, "HOME": str(tmp_path)}, text=True
         )
@@ -223,8 +235,8 @@ async def test_join_miss_still_prepares_with_the_helper(plans, tmp_path):
         0, f"{OP} {plan.fingerprint} prep-12345678\n".encode(), b""
     )
     await installer.install(release, choice, prepare_for=OP)
-    installer.runtime._framed.assert_awaited_once()
-    installer.link.helper_prepare.assert_awaited_once()
+    assert installer.runtime._framed.await_count == (1 if working else 2)
+    assert installer.link.helper_prepare.await_count == int(working)
 
 
 def test_reuse_excludes_failed_carry_and_other_recipes(tmp_path, monkeypatch):
@@ -244,7 +256,7 @@ def test_reuse_excludes_failed_carry_and_other_recipes(tmp_path, monkeypatch):
     assert verify == [candidate]
 
 
-def test_retry_reclaims_only_interrupted_helper_builds(tmp_path, monkeypatch):
+def test_collection_reclaims_interrupted_and_unpinned_builds(tmp_path, monkeypatch):
     runtimes = tmp_path / "runtime"
     monkeypatch.setattr(prepare, "ROOT", tmp_path)
     monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
@@ -252,7 +264,11 @@ def test_retry_reclaims_only_interrupted_helper_builds(tmp_path, monkeypatch):
     sibling.mkdir(parents=True)
     (sibling / "runtime").write_text("prep-Active01\n")
     (sibling / "runtime.full").write_text("prep-Pinned01\n")
+    other = tmp_path / "computers" / COMPUTER
+    other.mkdir()
+    (other / "runtime.full").write_text("prep-Shared01\n")
     for name in [
+        "Orphan01",
         "Active01",
         "Pinned01",
         "Source01",
@@ -268,7 +284,10 @@ def test_retry_reclaims_only_interrupted_helper_builds(tmp_path, monkeypatch):
     (runtimes / "prep-Active01/.bootstrap.layers").write_text(
         f"from={runtimes}/prep-Source01\n"
     )
-    prepare.reclaim_interrupted()
+    (runtimes / "prep-Orphan01/.preparing").rename(
+        runtimes / "prep-Orphan01/.bootstrap"
+    )
+    prepare.collect()
     assert sorted(p.name for p in runtimes.iterdir()) == [
         "prep-Active01",
         "prep-Legacy01",
@@ -279,7 +298,8 @@ def test_retry_reclaims_only_interrupted_helper_builds(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "holder", [None, "runtime", "runtime.full", "carry", "symlink"]
+    "holder",
+    [None, "runtime", "runtime.full", "expired", "carry", "symlink", "blocked"],
 )
 def test_replacing_a_pin_preserves_every_other_reader(
     plans, tmp_path, monkeypatch, holder
@@ -305,6 +325,16 @@ def test_replacing_a_pin_preserves_every_other_reader(
     (folder / "runtime.full").write_text(old.name + "\n")
     if holder in ("runtime", "runtime.full"):
         (sibling / holder).write_text(old.name + "\n")
+        if holder == "runtime":
+            os.utime(sibling / holder, (0, 0))
+    elif holder == "expired":
+        pin = sibling / "runtime.full"
+        pin.write_text(old.name + "\n")
+        expired = time.time() - 25 * 3600
+        os.utime(pin, (expired, expired))
+    elif holder == "blocked":
+        (old / ".bootstrap").rename(old / ".preparing")
+        monkeypatch.setattr(prepare.shutil, "rmtree", Mock(side_effect=PermissionError))
     elif holder == "carry":
         (active / ".bootstrap.layers").write_text(f"from={old}\n")
     replacement = runtimes / "prep-NewEnv01"
@@ -320,5 +350,8 @@ def test_replacing_a_pin_preserves_every_other_reader(
     )
     assert (folder / "runtime.full").read_text().strip() == replacement.name
     assert (active / ".bootstrap").read_text() == source
-    assert (old / ".bootstrap").exists() == (holder is not None)
-    assert old.exists() == (holder is not None)
+    assert old.exists() == (holder not in (None, "expired"))
+    if holder == "blocked":
+        prepare.shutil.rmtree.assert_called_once_with(old)
+    elif old.exists():
+        assert (old / ".bootstrap").exists()

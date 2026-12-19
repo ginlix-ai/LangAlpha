@@ -198,49 +198,60 @@ def acquire(lock, seconds=1770):
             time.sleep(0.2)
 
 
-def held(candidate):
-    """An older bootstrap can repurpose even an unstamped directory in place."""
+def held_runtimes():
+    """Match bootstrap's la_held, including the 24-hour lifetime of runtime.full."""
+    held = set()
+    cutoff = time.time() - 24 * 60 * 60
     for folder in (ROOT / "computers").iterdir():
         if not folder.is_dir():
             continue
         for name in ("runtime", "runtime.full"):
+            record = folder / name
             try:
-                if (folder / name).read_bytes().strip() == candidate.name.encode():
-                    return True
+                if name == "runtime.full" and record.stat().st_mtime <= cutoff:
+                    continue
+                with record.open("rb") as stream:
+                    held.add(os.fsdecode(stream.readline().strip()))
             except FileNotFoundError:
                 pass
-    return any(
-        os.fsencode(f"from={candidate}") in layers.read_bytes().splitlines()
-        for layers in RUNTIMES.glob("*/.bootstrap.layers")
-    )
-
-
-def reclaim_interrupted():
-    """Only an unfinished helper build has this marker under the bootstrap lock."""
-    for marker in RUNTIMES.glob("prep-????????/.preparing"):
-        candidate = marker.parent
-        if not re.fullmatch("prep-[a-zA-Z0-9]{8}", candidate.name):
+    sources = set()
+    prefix = os.fsencode(f"from={RUNTIMES}/")
+    for name in held:
+        if not re.fullmatch("(prep-)?[a-zA-Z0-9]{8}", name):
             continue
-        if candidate.is_symlink() or (candidate / ".bootstrap").exists():
+        try:
+            layers = (RUNTIMES / name / ".bootstrap.layers").read_bytes()
+        except FileNotFoundError:
             continue
-        if not held(candidate):
-            shutil.rmtree(candidate)
+        for line in layers.splitlines():
+            if line.startswith(prefix):
+                sources.add(os.fsdecode(line[len(prefix) :]))
+    return held | sources
 
 
-def retire(name):
-    """After publication, only the displaced pin can have lost its last reader."""
-    if not re.fullmatch("prep-[a-zA-Z0-9]{8}", name):
-        return
-    candidate = RUNTIMES / name
+def collect():
+    """A failed cleanup must never prevent publication or undo a successful one."""
     try:
-        if candidate.is_symlink() or held(candidate):
-            return
-        # Withdraw the stamp before removing any files.
-        (candidate / ".bootstrap").replace(candidate / ".preparing")
-        shutil.rmtree(candidate)
+        held = held_runtimes()
     except OSError:
-        # Cleanup cannot invalidate the replacement. Bootstrap also collects orphans.
-        pass
+        return  # Cannot establish which directories are safe to remove.
+    for candidate in RUNTIMES.glob("prep-????????"):
+        if candidate.name in held or not re.fullmatch(
+            "prep-[a-zA-Z0-9]{8}", candidate.name
+        ):
+            continue
+        try:
+            if candidate.is_symlink():
+                continue
+            marker = candidate / ".preparing"
+            stamp = candidate / ".bootstrap"
+            if stamp.exists():
+                # A crash between verification and publication leaves a stamped orphan.
+                stamp.replace(marker)
+            if marker.exists():
+                shutil.rmtree(candidate)
+        except OSError:
+            continue
 
 
 def reusable(preferred, plan):
@@ -251,7 +262,7 @@ def reusable(preferred, plan):
         if not re.fullmatch("prep-[a-zA-Z0-9]{8}", candidate.name):
             continue
         try:
-            if (candidate / ".carry-pending").exists():
+            if candidate.is_symlink() or (candidate / ".carry-pending").exists():
                 continue
             if (candidate / ".bootstrap").read_text().strip() != plan["target"]:
                 continue
@@ -302,13 +313,14 @@ def prepare(computer, previous, plan):
     with (ROOT / ".bootstrap.lock").open("a") as lock:
         acquire(lock)
         unchanged()
-        reclaim_interrupted()
         preferred = record.read_text().strip() if record.is_file() else ""
         candidate = reusable(preferred, plan)
         if candidate:
             unchanged()
             publish(candidate)
         else:
+            # Try reuse first. A lost receipt may have left a verified candidate.
+            collect()
             # Use the same ID grammar as the SSH collector. venv scripts contain absolute paths.
             name = subprocess.check_output(
                 ["/usr/bin/mktemp", "-d", RUNTIMES / "prep-XXXXXXXX"], text=True
@@ -324,8 +336,7 @@ def prepare(computer, previous, plan):
             except BaseException:
                 shutil.rmtree(candidate, ignore_errors=True)
                 raise
-        if preferred != candidate.name:
-            retire(preferred)
+        collect()
         return candidate.name
 
 

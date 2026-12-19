@@ -875,6 +875,17 @@ def stamp_check_script(
     record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
     # A join can miss under the lock. Keep the source for a subsequent prepare.
     identity = ' "$s" "$h"' if show_source else ""
+    # Only the helper depends on the active interpreter. Without its identity
+    # the installer uses the staged bootstrap, including after a missed join.
+    ready = ""
+    if show_source:
+        ready = f"""
+case "$h" in
+  {_ID}|{_PREPARED_ID})
+    timeout -k 1 5 "$HOME/{RUNTIMES}/$h/venv/bin/python" -ISB -c 'import fcntl, hashlib, json, subprocess, tarfile, tempfile' >/dev/null 2>&1 || s= ;;
+  *) s= ;;
+esac
+"""
     shared = ""
     probe = 'healthy() { [ -x "$1/venv/bin/python" ]; }\n'
     if check_shared:
@@ -905,6 +916,7 @@ done
         + f'case "$h" in {NO_RUNTIME}) h= ;; *) '
         + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac; '
         + f'if [ "$s" = {want} ] && healthy "$HOME/{RUNTIMES}/$h"; then echo current; exit 0; fi\n'
+        + ready
         + shared
         + f"echo stale{identity}\n"
     )

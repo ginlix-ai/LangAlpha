@@ -137,7 +137,10 @@ The backend opens the SSH subsystem `langalpha-prepare-v1` using the
 computer's authenticated login. This operation only builds a Python
 environment. The backend still stages release files and controls activation.
 The helper runs as the login user and invokes its embedded installer with
-the current managed Python. The installer uses local files only.
+the current managed Python. The installer uses local files only. Before
+sending a plan, the backend checks that Python can start and import the
+installer's standard library modules. If the check fails, the backend
+uses the existing bootstrap with staged release files.
 
 The request starts with the 32 lowercase hex characters of the computer's
 runtime ID and a newline. Up to 256 KiB of JSON follows, terminated by EOF.
@@ -171,14 +174,15 @@ Python. Closing the channel before EOF discards the request. After EOF the
 installer runs independently of the channel and holds off helper updates
 until it exits. Lock contention (75), an input timeout (124) and the 30 minute
 process limit (124 or 137) are retryable within the worker's retry budget.
-The helper renames `.preparing` to `.bootstrap` after verification. If the
-installer dies first, the next helper request can reclaim the unfinished
-directory under the lock. It keeps any directory a computer or a pending
-package carry still uses. After replacing `runtime.full`, the helper also
-removes the previous prepared environment if no computer or carry needs it.
+The helper renames `.preparing` to `.bootstrap` after verification. Before
+allocating a new directory and after publishing a candidate, it tries to
+remove interrupted and unreferenced preparations under the bootstrap lock.
+As in the bootstrap, active records never expire, `runtime.full` holds a
+candidate for 24 hours and both protect pending package carry sources.
+A cleanup error leaves the upgrade free to proceed.
 
-An older helper can refuse the subsystem before the backend sends data.
-Only that refusal selects the existing installer for this request. After
+Once the backend requests the subsystem, only an explicit refusal before
+sending the plan allows fallback to the existing installer. After
 a lost reply, the durable worker checks for a verified candidate under the
 normal join rules before asking for another build. Activation still requires
 the backend's policy, idle and ownership checks.
