@@ -28,7 +28,7 @@ from src.server.contracts.group_chat import (
     group_ref,
     message_address,
 )
-from src.server.contracts.message_refs import NotQuotable, message_ref
+from src.server.contracts.message_refs import NotQuotable
 from src.tools.messaging.tools import (
     MAX_FILES,
     MAX_PATH_CHARS,
@@ -85,7 +85,7 @@ async def _quoted(bot: GroupBot, reached: Any, quote: str) -> Optional[dict[str,
         raise Unreached("invalid_request", str(e)) from None
     post = await posts_db.numbered(reached.thread_id, number)
     if post is None:
-        raise refused("message_not_found", message_ref(reached.handle, number))
+        raise refused("message_not_found", reached.ref(number))
     if reached.top_id in (post["parent_id"], post["post_id"]) or (
         reached.top_id is None and post["parent_id"] is None
     ):
@@ -192,7 +192,7 @@ async def post_to_group(
         return _failed(e.code, e.message)
     except BotMayNotPost as refusal:
         if refusal.reason == "quote_not_found" and quoted:
-            e = refused("message_not_found", message_ref(reached.handle, quoted["number"]))
+            e = refused("message_not_found", reached.ref(quoted["number"]))
         else:
             e = refused(refusal.reason, group_ref(target))
         return _failed(e.code, e.message)
@@ -204,7 +204,7 @@ async def post_to_group(
     where = chat if reached.top_number is None else (
         f"the comments on {message_address(reached.named, reached.top_number)}"
     )
-    sent = f"status: sent\nto: {where}, as {message_ref(reached.handle, posted.post.number)}"
+    sent = f"status: sent\nto: {where}, as {reached.ref(posted.post.number)}"
     if posted.post.files:
         sent += "\nfiles: " + ", ".join(f'"{quote_name(f.name)}"' for f in posted.post.files)
     return (

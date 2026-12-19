@@ -8,7 +8,7 @@ words here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from src.server.contracts.group_chat import (
@@ -85,6 +85,10 @@ class Reached:
         an address it reads back reaches the same chat."""
         return self.thread_id if self.by_id else self.handle
 
+    def ref(self, number: int) -> str:
+        """A message of this chat, named as the chat is."""
+        return message_ref(self.named, number)
+
     @property
     def top_id(self) -> Optional[str]:
         """The message the post is, or is a comment on."""
@@ -109,11 +113,11 @@ async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reache
     allowed = bot_may_read if to_read else bot_may_post
     if reason := await allowed(bot.bot_id, bot.owner_id, found.thread_id):
         raise refused(reason, ref)
-    handle = found.handle or ref
-    post = None
-    if number is not None:
-        post = await posts_db.numbered(found.thread_id, number)
-        if post is None:
-            raise refused("message_not_found", message_ref(handle, number))
     by_id = normalize_uuid(ref) is not None
-    return Reached(found.thread_id, handle, found.title, post, by_id)
+    reached = Reached(found.thread_id, found.handle or ref, found.title, by_id=by_id)
+    if number is None:
+        return reached
+    post = await posts_db.numbered(found.thread_id, number)
+    if post is None:
+        raise refused("message_not_found", reached.ref(number))
+    return replace(reached, post=post)
