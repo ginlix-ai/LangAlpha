@@ -98,6 +98,9 @@ function jsonFiles(dir) {
 }
 
 const baseStrings = new Set(jsonFiles(join(SRC, 'locales')).flatMap((file) => leaves(JSON.parse(readFileSync(file, 'utf8')))))
+// A pack string base copy holds inside a longer one ("earnings calendar" in
+// "the earnings calendar") is no sign of the pack either.
+const baseCopy = [...baseStrings].join('\n')
 // Base code's own text, tests aside: a pack string base also writes out (a
 // sentence both say) is no sign of the pack.
 const baseSource = readdirSync(SRC, { recursive: true, withFileTypes: true })
@@ -141,7 +144,7 @@ for (const pack of absent) {
     if (!entry.isDirectory()) continue
     for (const file of jsonFiles(join(locales, entry.name))) {
       const sample = [...new Set(leaves(JSON.parse(readFileSync(file, 'utf8'))))]
-        .filter((value) => plain(value) && telling(value) && !baseStrings.has(value) && !baseSource.includes(value))
+        .filter((value) => plain(value) && telling(value) && !baseCopy.includes(value) && !baseSource.includes(value))
         .sort((a, b) => b.length - a.length || a.localeCompare(b))
         .slice(0, PER_FILE)
       const from = relative(locales, file)
