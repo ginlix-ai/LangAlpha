@@ -16,7 +16,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 /** What the control reads for `action`. */
 function mediumActionLabel(t: Translate, action: MediumAction): string {
   if (action.kind === 'resizing') return specChangeLabel(t, action.change);
-  return t(action.kind === 'plan' ? 'computer.spec.upgradePlan' : 'modelAccess.claudeCode.medium.resize');
+  return t(action.kind === 'plan' ? 'computer.spec.upgradePlan' : 'models:modelAccess.claudeCode.medium.resize');
 }
 
 /** As a link in a line of text: a refusal's fix. */

@@ -26,7 +26,7 @@ export function useWelcomeOffer(): WelcomeOffer | null {
   if (user?.onboarding_completed === true) return null;
   const resumable = readWelcomeDraft(user?.user_id) !== null;
   return {
-    label: resumable ? t('onboarding.welcome.banner.resume') : t('onboarding.welcome.banner.start'),
+    label: resumable ? t('welcome:onboarding.welcome.banner.resume') : t('welcome:onboarding.welcome.banner.start'),
     open: ({ replace = false } = {}) => navigate(WELCOME_PATH, { replace }),
   };
 }

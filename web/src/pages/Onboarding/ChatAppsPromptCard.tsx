@@ -50,12 +50,12 @@ export function ChatAppsPromptCard({ threadId, active, idle, replied }: {
         <Send className="h-4 w-4" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{t('onboarding.chatApps.title')}</span>
-        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('onboarding.chatApps.body')}</span>
+        <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{t('welcome:onboarding.chatApps.title')}</span>
+        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('welcome:onboarding.chatApps.body')}</span>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={prompt.dismiss}>{t('onboarding.chatApps.notNow')}</Button>
-        <Button type="button" variant="outline" size="sm" onClick={prompt.connect}>{t('onboarding.chatApps.connect')}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={prompt.dismiss}>{t('welcome:onboarding.chatApps.notNow')}</Button>
+        <Button type="button" variant="outline" size="sm" onClick={prompt.connect}>{t('welcome:onboarding.chatApps.connect')}</Button>
       </div>
     </div>
   );

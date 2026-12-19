@@ -17,21 +17,21 @@ export { SAVED_TOKEN, computerTokenTarget, type TokenTarget } from '@/lib/claude
 export type SheetAction = 'add' | 'replace';
 
 const SAVED_COPY = {
-  separate: 'modelAccess.claudeCode.separate',
-  signInIntro: 'modelAccess.claudeCode.signIn.intro',
-  addTitle: 'modelAccess.claudeCode.addTitle',
-  replaceTitle: 'modelAccess.claudeCode.replaceTitle',
-  removeTitle: 'modelAccess.claudeCode.removeTitle',
-  removeBody: 'modelAccess.claudeCode.removeBody',
+  separate: 'models:modelAccess.claudeCode.separate',
+  signInIntro: 'models:modelAccess.claudeCode.signIn.intro',
+  addTitle: 'models:modelAccess.claudeCode.addTitle',
+  replaceTitle: 'models:modelAccess.claudeCode.replaceTitle',
+  removeTitle: 'models:modelAccess.claudeCode.removeTitle',
+  removeBody: 'models:modelAccess.claudeCode.removeBody',
 };
 
 const COMPUTER_COPY: typeof SAVED_COPY = {
-  separate: 'modelAccess.claudeCode.computer.separate',
-  signInIntro: 'modelAccess.claudeCode.computer.signInIntro',
-  addTitle: 'modelAccess.claudeCode.computer.addTitle',
-  replaceTitle: 'modelAccess.claudeCode.computer.replaceTitle',
-  removeTitle: 'modelAccess.claudeCode.computer.removeTitle',
-  removeBody: 'modelAccess.claudeCode.computer.removeBody',
+  separate: 'models:modelAccess.claudeCode.computer.separate',
+  signInIntro: 'models:modelAccess.claudeCode.computer.signInIntro',
+  addTitle: 'models:modelAccess.claudeCode.computer.addTitle',
+  replaceTitle: 'models:modelAccess.claudeCode.computer.replaceTitle',
+  removeTitle: 'models:modelAccess.claudeCode.computer.removeTitle',
+  removeBody: 'models:modelAccess.claudeCode.computer.removeBody',
 };
 
 /** The copy a token's sheet and removal show, by whose token it is: the

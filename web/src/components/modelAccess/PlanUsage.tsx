@@ -53,8 +53,8 @@ function PlanTip({ plan, focusable, children }: { plan: ClaudeCodePlan; focusabl
   const clock = usePlanClock();
   const resets = resetsBoth(planWindows(plan, clock.now), clock);
   const lines = [
-    t('claudeCodePlan.asOf', { ago: relativeTime(plan.observed_at, clock.locale, clock.now) }),
-    ...(resets ? [t('claudeCodePlan.meter.resets', resets)] : []),
+    t('models:claudeCodePlan.asOf', { ago: relativeTime(plan.observed_at, clock.locale, clock.now) }),
+    ...(resets ? [t('models:claudeCodePlan.meter.resets', resets)] : []),
   ];
   return (
     <TooltipProvider delayDuration={300}>
@@ -118,7 +118,7 @@ export function UsageCells({ plan }: { plan: ClaudeCodePlan | null | undefined }
       <span data-usage-cell className={cn('text-xs whitespace-nowrap', steps.resets)} style={{ color: 'var(--color-text-tertiary)' }}>
         {fuller && plan && (
           <PlanTip plan={plan} focusable={false}>
-            <span className="sr-only">{t('claudeCodePlan.table.resets')}</span>
+            <span className="sr-only">{t('models:claudeCodePlan.table.resets')}</span>
             {resetsLabel(fuller.resetsAt, clock)}
           </PlanTip>
         )}
@@ -146,7 +146,7 @@ export function UsageHeaderRow({ first, aside, windows = true }: { first: string
           <span>{first}</span>
           <span className="min-w-14">{shortName(t, 'five_hour')}</span>
           <span className="min-w-14">{shortName(t, 'seven_day')}</span>
-          <span className={cn('min-w-12', steps.resets)}>{t('claudeCodePlan.table.resets')}</span>
+          <span className={cn('min-w-12', steps.resets)}>{t('models:claudeCodePlan.table.resets')}</span>
         </>
       ) : <span className={steps.spanUsage}>{first}</span>}
       <span className="col-span-2 flex justify-end">{aside}</span>
@@ -208,7 +208,7 @@ export function UsageDetail({ text, plan, tail, whole = false }: {
   const [tailEl, setTailEl] = useState<HTMLSpanElement | null>(null);
   const yields = tail === 'pending';
   const cut = useFittedText(line, full, yields ? null : tailEl);
-  const shown = yields ? t('claudeCodePlan.pending')
+  const shown = yields ? t('models:claudeCodePlan.pending')
     : tail === 'bars' && plan && planWindows(plan, clock.now).length > 0 ? <InlineBars plan={plan} /> : null;
   if (whole) return <span data-usage-whole className="block truncate">{text}</span>;
   return (
@@ -219,7 +219,7 @@ export function UsageDetail({ text, plan, tail, whole = false }: {
       {shown && (
         <span ref={setTailEl} className={cn('flex items-center', yields ? 'min-w-0 overflow-hidden' : 'flex-none', tail === 'bars' && steps?.inline)}>
           {text && <span className="whitespace-pre">{' · '}</span>}
-          {yields ? <span className="min-w-0 truncate" title={t('claudeCodePlan.pending')}>{shown}</span> : shown}
+          {yields ? <span className="min-w-0 truncate" title={t('models:claudeCodePlan.pending')}>{shown}</span> : shown}
         </span>
       )}
     </span>
@@ -299,10 +299,10 @@ export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter } 
   const limit = rowLimit(plan, clock.now);
   const resets = resetsBoth(windows, clock);
   const ago = plan ? relativeTime(plan.observed_at, clock.locale, clock.now) : '';
-  const tip = resets ? t('claudeCodePlan.meter.tip', { ago, ...resets }) : t('claudeCodePlan.asOf', { ago });
+  const tip = resets ? t('models:claudeCodePlan.meter.tip', { ago, ...resets }) : t('models:claudeCodePlan.asOf', { ago });
   return (
     <span data-plan-meter className="flex min-w-0 flex-1 flex-col gap-0.5 whitespace-nowrap">
-      <span className="min-w-0 truncate">{t('claudeCodePlan.meter.title', { name })}</span>
+      <span className="min-w-0 truncate">{t('models:claudeCodePlan.meter.title', { name })}</span>
       <span className="flex min-w-0 items-center justify-between gap-2">
         {windows.length > 0 ? (
           <TooltipProvider delayDuration={300}>
@@ -321,7 +321,7 @@ export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter } 
             </Tooltip>
           </TooltipProvider>
         ) : (
-          <span className="min-w-0 truncate">{limit ? limitDetail(t, limit, clock) : t('claudeCodePlan.meter.empty')}</span>
+          <span className="min-w-0 truncate">{limit ? limitDetail(t, limit, clock) : t('models:claudeCodePlan.meter.empty')}</span>
         )}
         {credential && <CheckNowButton check={check} icon />}
       </span>

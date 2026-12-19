@@ -37,7 +37,7 @@ export function StyleStep({ labelledBy, profile, otherSectors, onChange }: Style
         onChange={(approaches) => onChange({ approaches })}
         options={APPROACHES.map((value) => ({ value, label: PROFILE_FIELDS.approaches.label(t, value) }))}
       />
-      <WizardSection title={t('onboarding.welcome.style.stylesTitle')} titleId={stylesId}>
+      <WizardSection title={t('welcome:onboarding.welcome.style.stylesTitle')} titleId={stylesId}>
         <ChipGroup<InvestingStyle>
           labelledBy={stylesId}
           values={profile.styles}
@@ -46,9 +46,9 @@ export function StyleStep({ labelledBy, profile, otherSectors, onChange }: Style
         />
       </WizardSection>
       <WizardSection
-        title={t('onboarding.welcome.style.sectorsTitle')}
+        title={t('welcome:onboarding.welcome.style.sectorsTitle')}
         titleId={sectorsId}
-        hint={t('onboarding.welcome.optional')}
+        hint={t('welcome:onboarding.welcome.optional')}
       >
         <ChipGroup<string>
           labelledBy={sectorsId}

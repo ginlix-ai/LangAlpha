@@ -111,7 +111,7 @@ function useLapsedNotice(lapsed: ThreadModel['lapsed'], label: Labels['name']): 
   const reason = lapsed?.reason ?? null;
   const text = lapsed
     ? t(reason === 'missing' ? 'chatView:chat.threadModel.notConnected' : 'chatView:chat.threadModel.lapsed', {
-      account: t(`modelAccess.${subscriptionKey(lapsed.provider)}.name`),
+      account: t(`models:modelAccess.${subscriptionKey(lapsed.provider)}.name`),
       model: label(lapsed.model),
     })
     : null;
@@ -145,7 +145,7 @@ function usePlanNotice(
   const hidden = useNearingHidden();
   const near = claudeCode ? planNearing(plan, claudeCode, clock.now, hidden) : null;
   const text = claudeCode ? composerPlanLine(t, plan, planOut, claudeCode, clock, hidden) : null;
-  const hideLabel = t('claudeCodePlan.hideNearing');
+  const hideLabel = t('models:claudeCodePlan.hideNearing');
   // The notice is memoized over what it says, never over the plan's objects.
   const nearWindow = near?.window ?? null;
   const nearReset = near?.resetsAt ?? null;
@@ -183,7 +183,7 @@ function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault'], label: La
   // Only a Default the cloud steps would let run is one to set up here; held
   // for another reason (an own computer offline), the composer's model says it.
   const text = heldDefault && steps.status === 'pending'
-    ? t('modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
+    ? t('models:modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
     : null;
   const heldModel = heldDefault?.model ?? null;
   return useMemo<ComposerNotice | null>(

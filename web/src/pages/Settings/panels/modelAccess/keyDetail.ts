@@ -5,5 +5,5 @@ import { SERVER_KEY, type ConfiguredProvider } from '@/hooks/useConfiguredProvid
  *  mask to show, so it is named). */
 export function keyDetail(p: ConfiguredProvider, t: (key: string) => string): string | null | undefined {
   if (p.access_type === 'local') return p.base_url;
-  return p.masked_key === SERVER_KEY ? t('modelAccess.apiKey.serverKey') : p.masked_key;
+  return p.masked_key === SERVER_KEY ? t('models:modelAccess.apiKey.serverKey') : p.masked_key;
 }

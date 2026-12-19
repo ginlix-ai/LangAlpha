@@ -194,7 +194,7 @@ export default function MemoryPanel({
             <button
               onClick={() => setSelectedKey(null)}
               className="file-panel-icon-btn"
-              title={t('memoryPanel.backToList')}
+              title={t('filePanel:memoryPanel.backToList')}
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
@@ -207,12 +207,12 @@ export default function MemoryPanel({
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {read.loading && (
             <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('memoryPanel.loading')}
+              {t('filePanel:memoryPanel.loading')}
             </div>
           )}
           {read.error && (
             <div className="text-xs" style={{ color: 'var(--color-icon-danger)' }}>
-              {read.error || t('memoryPanel.readError')}
+              {read.error || t('filePanel:memoryPanel.readError')}
             </div>
           )}
           {read.data && (
@@ -252,8 +252,8 @@ export default function MemoryPanel({
                 }}
               >
                 {tierId === 'user'
-                  ? t('memoryPanel.tierUser')
-                  : t('memoryPanel.tierWorkspace')}
+                  ? t('filePanel:memoryPanel.tierUser')
+                  : t('filePanel:memoryPanel.tierWorkspace')}
               </button>
             );
           })}
@@ -261,7 +261,7 @@ export default function MemoryPanel({
         <button
           onClick={list.refresh}
           className="file-panel-icon-btn"
-          title={t('memoryPanel.refresh')}
+          title={t('filePanel:memoryPanel.refresh')}
           disabled={list.loading}
         >
           {list.loading
@@ -285,13 +285,13 @@ export default function MemoryPanel({
           }}
         >
           <span className="min-w-0">
-            {t('memoryPanel.notFound', { key: notFoundKey })}
+            {t('filePanel:memoryPanel.notFound', { key: notFoundKey })}
           </span>
           <button
             type="button"
             onClick={() => setNotFoundKey(null)}
             className="shrink-0"
-            title={t('memoryPanel.dismissNotFound')}
+            title={t('filePanel:memoryPanel.dismissNotFound')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -303,13 +303,13 @@ export default function MemoryPanel({
         {list.loading && sorted.length === 0 && (
           <div className="px-3 py-6 text-xs text-center"
                style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('memoryPanel.loadingList')}
+            {t('filePanel:memoryPanel.loadingList')}
           </div>
         )}
         {list.error && (
           <div className="px-3 py-3 text-xs"
                style={{ color: 'var(--color-icon-danger)' }}>
-            {list.error || t('memoryPanel.loadError')}
+            {list.error || t('filePanel:memoryPanel.loadError')}
           </div>
         )}
         {!list.loading && !list.error && sorted.length === 0 && (
@@ -319,10 +319,10 @@ export default function MemoryPanel({
             <div className="text-xs max-w-[16rem]">
               <div>
                 {tier === 'user'
-                  ? t('memoryPanel.emptyUser')
-                  : t('memoryPanel.emptyWorkspace')}
+                  ? t('filePanel:memoryPanel.emptyUser')
+                  : t('filePanel:memoryPanel.emptyWorkspace')}
               </div>
-              <div className="mt-1">{t('memoryPanel.emptyHint')}</div>
+              <div className="mt-1">{t('filePanel:memoryPanel.emptyHint')}</div>
             </div>
           </div>
         )}

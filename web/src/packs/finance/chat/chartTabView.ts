@@ -41,6 +41,6 @@ export const chartTabView: PackTabView<ChartAsk> = {
   // served per account, so a signed-out reader is told why instead.
   share: {
     ask: ({ symbol, timeframe }) => ({ symbol, timeframe }),
-    signedOut: 'share.signInForChart',
+    signedOut: 'filePanel:share.signInForChart',
   },
 };

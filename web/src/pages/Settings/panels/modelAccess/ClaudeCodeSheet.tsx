@@ -42,7 +42,7 @@ import { ComputerClis } from './ComputerClis';
 import { claudeCodeHeadline } from './claudeCodeHeadline';
 
 const S = 'modelAccess.claudeCode.setup';
-const M = 'modelAccess.claudeCode.medium';
+const M = 'models:modelAccess.claudeCode.medium';
 
 /** The docs section the view's Learn more opens, by what the view asks of
  *  the user: what a computer needs, where it runs while one is out of reach,
@@ -409,7 +409,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
           key={c.computer_id}
           icon={iconOf(c.kind)}
           name={c.name}
-          detail={t(kept ? 'modelAccess.claudeCode.optOut.computer' : 'modelAccess.claudeCode.computer.noToken')}
+          detail={t(kept ? 'models:modelAccess.claudeCode.optOut.computer' : 'models:modelAccess.claudeCode.computer.noToken')}
           status={kept ? 'off' : 'not_connected'}
           action={actions(kept ? ['remove'] : canAdd ? ['add'] : [], computerTokenTarget(c))}
         />
@@ -469,7 +469,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
         </div>
       )}
 
-      {!setup && tokenRows.length === 0 && <QuietNote>{t('modelAccess.status.unknownLong')}</QuietNote>}
+      {!setup && tokenRows.length === 0 && <QuietNote>{t('models:modelAccess.status.unknownLong')}</QuietNote>}
 
       {(computerRows.length > 0 || savedRow || offeredSaved) && (
         <div ref={setTable}>
@@ -480,7 +480,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
                   {[
                     <UsageHeaderRow
                       key="header"
-                      first={t('claudeCodePlan.table.computer')}
+                      first={t('models:claudeCodePlan.table.computer')}
                       windows={computersUsed}
                       aside={computerTargets.length > 0 && <CheckNowButton check={computersCheck} />}
                     />,
@@ -489,11 +489,11 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
                 </Group>
               )}
               {(savedRow || offeredSaved) && (
-                <Group subgrid title={t('modelAccess.claudeCode.savedTag')} empty="">
+                <Group subgrid title={t('models:modelAccess.claudeCode.savedTag')} empty="">
                   {[
                     <UsageHeaderRow
                       key="header"
-                      first={t('claudeCodePlan.table.token')}
+                      first={t('models:claudeCodePlan.table.token')}
                       windows={!!savedRow && used(savedRow.line.plan)}
                       aside={savedTargets.length > 0 && <CheckNowButton check={savedCheck} />}
                     />,

@@ -16,9 +16,9 @@ const AGENT_ROWS = 6;
 type AgentState = 'needs_input' | 'running' | 'unseen';
 
 const STATE_KEY: Record<AgentState, string> = {
-  needs_input: 'menubar.agent.needsInput',
-  running: 'menubar.agent.running',
-  unseen: 'menubar.agent.finished',
+  needs_input: 'settings:menubar.agent.needsInput',
+  running: 'settings:menubar.agent.running',
+  unseen: 'settings:menubar.agent.finished',
 };
 
 const threadPath = (threadId: string) => `/chat/t/${encodeURIComponent(threadId)}`;
@@ -27,7 +27,7 @@ function AgentRow({ id, state, listed, active }: { id: string; state: AgentState
   const { t } = useTranslation();
   // A thread past the recent list is read on its own, once, while the panel shows.
   const { data: detail } = useQuery({ ...threadDetailQuery(id), enabled: active && !listed, staleTime: 5 * 60_000 });
-  const name = threadName(listed) || threadName(detail as Thread | undefined) || t('menubar.agent.untitled');
+  const name = threadName(listed) || threadName(detail as Thread | undefined) || t('settings:menubar.agent.untitled');
   return (
     <li>
       <button type="button" className="mb-row mb-row-btn mb-agent-row" onClick={() => openInMain(threadPath(id))}>
@@ -62,9 +62,9 @@ export function AgentSection({ active }: SectionProps) {
   const more = items.length - shown.length;
 
   return (
-    <Section title={t('menubar.agent.title')}>
+    <Section title={t('settings:menubar.agent.title')}>
       {items.length === 0 ? (
-        <p className="mb-empty">{t('menubar.agent.empty')}</p>
+        <p className="mb-empty">{t('settings:menubar.agent.empty')}</p>
       ) : (
         <ul className="mb-rows">
           {shown.map(({ id, state }) => (
@@ -74,7 +74,7 @@ export function AgentSection({ active }: SectionProps) {
       )}
       {more > 0 && (
         <button type="button" className="mb-link" onClick={() => openInMain('/chat')}>
-          {t('menubar.agent.more', { count: more })}
+          {t('settings:menubar.agent.more', { count: more })}
         </button>
       )}
     </Section>

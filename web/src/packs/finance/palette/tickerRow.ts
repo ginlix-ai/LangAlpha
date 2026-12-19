@@ -9,7 +9,7 @@ export function tickerRow(symbol: string, name: string, meta: string | undefined
   const chart = buildMarketViewUrl({ symbol });
   const mentioning: PaletteAction = {
     id: 'mentioning',
-    label: v.t('palette.do.threadsMentioning', { symbol }),
+    label: v.t('commandPalette:palette.do.threadsMentioning', { symbol }),
     icon: Search,
     effect: 'open',
     view: { term: symbol, of: TICKERS, via: 'drill' },
@@ -23,13 +23,13 @@ export function tickerRow(symbol: string, name: string, meta: string | undefined
     meta,
     preview: { kind: 'pack', of: TICKERS, key: symbol },
     actions: [
-      runs('chart', v.t('palette.do.openChart'), ChartCandlestick, () => v.go(chart)),
+      runs('chart', v.t('commandPalette:palette.do.openChart'), ChartCandlestick, () => v.go(chart)),
       ...inNewTab(chart, v),
       ...(v.newWork.canStartThread
-        ? [runs('new-thread', v.t('palette.do.newThreadAbout', { symbol }), Sparkles, () => v.newThread(undefined, { message: `${symbol} ` }), true)]
+        ? [runs('new-thread', v.t('commandPalette:palette.do.newThreadAbout', { symbol }), Sparkles, () => v.newThread(undefined, { message: `${symbol} ` }), true)]
         : []),
       ...(inView ? [] : [mentioning]),
-      runs('copy-symbol', v.t('palette.do.copySymbol'), Copy, () => v.copy(symbol)),
+      runs('copy-symbol', v.t('commandPalette:palette.do.copySymbol'), Copy, () => v.copy(symbol)),
     ],
   };
 }

@@ -823,17 +823,7 @@
     "failedArchiveThread": "Failed to archive thread. Please try again."
   },
   "share": {
-    "shareConversation": "Share conversation",
-    "publicLinkEnabled": "Public link enabled",
-    "copyLink": "Copy link",
-    "permissions": "Permissions",
-    "allowFileBrowsing": "Allow file browsing",
-    "allowFileDownload": "Allow file download",
-    "anyoneWithLink": "Anyone with this link can view the conversation.",
-    "sharedInWorkspace": "Shared in this workspace",
-    "sharedOn": "Shared {{date}}",
-    "stop": "Stop",
-    "statusLoadFailed": "Couldn't load the sharing settings."
+    "copyLink": "Copy link"
   },
   "shareLink": {
     "copiedPrivate": "Link copied. Only you can open it.",
@@ -981,91 +971,6 @@
     "pastedLines_one": "Pasted text · {{count}} line",
     "pastedLines_other": "Pasted text · {{count}} lines"
   },
-  "excelViewer": {
-    "parsing": "Parsing spreadsheet…",
-    "rowsShown": "{{shown}} of {{total}} rows",
-    "colsShown": "{{shown}} of {{total}} columns",
-    "uncalculated_one": "{{n}} formula has no cached value",
-    "uncalculated_other": "{{n}} formulas have no cached value",
-    "charts_one": "{{n}} chart",
-    "charts_other": "{{n}} charts",
-    "pictures_one": "{{n}} picture",
-    "pictures_other": "{{n}} pictures",
-    "chartsAndPictures": "{{charts}} and {{pictures}}",
-    "notShown_one": "{{items}} not shown here. Download the file to see it",
-    "notShown_other": "{{items}} not shown here. Download the file to see them",
-    "notShownNoDownload": "{{items}} not shown here",
-    "selection": "Selection",
-    "notCalculated": "not calculated",
-    "generalFormat": "General",
-    "labelCell": "label",
-    "inputCell": "input",
-    "emptyCell": "empty",
-    "showFormulas": "Show formulas",
-    "emptySheet": "This sheet is empty",
-    "cellsOf": "{{sheet}} cells",
-    "rowHeader": "Row",
-    "selectColumn": "Select column {{name}}",
-    "selectRow": "Select row {{n}}",
-    "noCachedValue": "This workbook stores no calculated value for this formula",
-    "addOffer": "Add <code>{{locator}}</code> to context",
-    "add": "Add"
-  },
-  "pdfViewer": {
-    "loading": "Loading PDF…",
-    "rendering": "Rendering page…",
-    "prev": "Prev",
-    "next": "Next",
-    "zoomOut": "Zoom out",
-    "zoomIn": "Zoom in",
-    "fit": "Fit",
-    "fitWidth": "Fit pages to the panel width",
-    "sidebar": "Pages and contents",
-    "pages": "Pages",
-    "contents": "Contents",
-    "pageNumber": "Page number",
-    "goToPage": "Page {{page}}",
-    "goToPageWithComments_one": "Page {{page}}, {{count}} comment",
-    "goToPageWithComments_other": "Page {{page}}, {{count}} comments"
-  },
-  "artifact": {
-    "publish": "Publish",
-    "publishEllipsis": "Publish…",
-    "manage": "Manage publishing…",
-    "publishedVersion": "Published v{{seq}}",
-    "unsharedVersion": "Not shared · v{{seq}}",
-    "liveName": "Live file",
-    "live": "Live",
-    "liveHint": "The file as it is now, with comments",
-    "changedSince": "changed since",
-    "legacyRefused": "Visitors can't open it",
-    "update": "Update",
-    "updatedTo": "Updated to v{{seq}}",
-    "unchanged": "Nothing changed since the latest version.",
-    "updateFailed": "Couldn't update. Try again.",
-    "versionNotFoundHint": "It may not have been published yet. The live file has the latest.",
-    "showLive": "Show the live file",
-    "commentsGoTo": "Comments go to {{thread}}",
-    "commentsGoHere": "Comments go to this thread",
-    "commentsGoNew": "Comments go to a new thread",
-    "unbind": "Unbind",
-    "unbindFailed": "Couldn't unbind the file."
-  },
-  "memoryPanel": {
-    "backToList": "Back to memory list",
-    "refresh": "Refresh memory",
-    "tierUser": "User",
-    "tierWorkspace": "Workspace",
-    "loading": "Loading…",
-    "loadingList": "Loading memory…",
-    "emptyUser": "No user memory yet.",
-    "emptyWorkspace": "No workspace memory yet.",
-    "emptyHint": "The agent will create memory.md when it has something worth remembering.",
-    "loadError": "Failed to load memory",
-    "readError": "Failed to read memory file",
-    "notFound": "Entry \"{{key}}\" no longer exists. Showing all entries.",
-    "dismissNotFound": "Dismiss"
-  },
   "onboarding": {
     "badge": "Quick tour",
     "back": "Back",
@@ -1106,53 +1011,6 @@
       "title": "What's new",
       "subtitle": "A few updates since you were last here.",
       "gotIt": "Got it"
-    },
-    "settings": {
-      "sectionTitle": "Tips & guides",
-      "description": "Re-show the page tips and the getting-started guide.",
-      "replayGuides": "Show tips again",
-      "replayDone": "Page tips and the getting-started guide will show again.",
-      "reset": "Reset onboarding",
-      "resetDone": "Onboarding reset. Tips and the guide start fresh."
-    },
-    "welcome": {
-      "entry": "Set up investing profile",
-      "agent": {
-        "depth": {
-          "light": {
-            "title": "Quick answers",
-            "desc": "A short answer from a quick check. Deeper research only when you ask."
-          },
-          "adaptive": {
-            "title": "Depends on the question",
-            "desc": "Quick for simple questions, full research when a question needs it."
-          },
-          "thorough": {
-            "title": "Full research",
-            "desc": "Data and evidence checked before every answer. Takes longer and uses more credits."
-          }
-        },
-        "proactivity": {
-          "proactive": {
-            "title": "Regularly",
-            "desc": "Briefings, ideas and updates on what you hold, without waiting to be asked."
-          },
-          "when_needed": {
-            "title": "When it matters",
-            "desc": "Only when something needs your attention, like a result you were waiting for."
-          },
-          "on_request": {
-            "title": "Only when asked",
-            "desc": "No briefings or alerts unless you ask for them."
-          }
-        }
-      }
-    },
-    "chatApps": {
-      "title": "Ask from your chat apps too",
-      "body": "Slack, Telegram, Discord, iMessage, Feishu or email. Same Chief of Staff, same threads.",
-      "notNow": "Not now",
-      "connect": "Connect a chat app"
     }
   },
   "timezone": {
@@ -1225,128 +1083,15 @@
     "claudeCode": "Claude Code",
     "ownKey": "Your key",
     "credits": "{{brand}} credits",
-    "serverKey": "Server key",
-    "locked": "locked"
+    "serverKey": "Server key"
   },
   "modelAccess": {
     "title": "Model access",
-    "description": "How this account reaches its models: your subscriptions, your API keys and your local servers.",
-    "subscriptions": "Subscriptions",
-    "apiKeys": "API keys",
-    "localServers": "Local servers",
-    "noneSubscriptions": "No subscription connected.",
-    "noneKeys": "No API key added.",
-    "noneLocal": "No local server added.",
-    "connectSubscription": "Connect a subscription",
-    "signInPlans": "Sign in",
-    "codingPlans": "Coding plans",
-    "addKey": "Add API key",
-    "addLocal": "Local server",
-    "customProvider": "Add your own endpoint: OpenAI, Anthropic or Gemini API",
-    "keyPicker": {
-      "search": "Search providers",
-      "all": "All",
-      "kind": "Kind of provider",
-      "category": {
-        "closed_source": "Closed source",
-        "open_source": "Open source",
-        "inference": "Inference providers",
-        "other": "Other"
-      },
-      "empty": "No provider matches. Try another name, or add your own endpoint below.",
-      "regionHint": "China and international accounts are separate. Pick the one your key was issued for."
-    },
-    "unverifiedTag": "Not verified",
-    "manage": "Manage",
-    "reconnect": "Reconnect",
-    "reconnectNote": "This sign-in stopped working. Sign in again to keep using its models.",
-    "tryAgain": "Try again",
-    "copy": "Copy",
-    "copied": "Copied",
     "status": {
-      "connected": "Connected",
-      "needsReauth": "Needs sign-in",
-      "working": "Checking",
-      "unknown": "Status unknown",
-      "unknownLong": "Couldn't check your subscriptions. Reload to try again.",
-      "keyRefused": "Key not accepted",
-      "withdrawn": "No longer supported",
-      "unavailable": "Unavailable",
-      "configured": "API key configured",
-      "notConnected": "Not connected",
-      "offline": "Offline",
-      "off": "Off",
-      "needsComputer": "No computer",
-      "notAllowed": "Not allowed",
-      "paired": "Paired"
-    },
-    "before": {
-      "need": "What you need",
-      "get": "What you get",
-      "getNote": "The exact list comes from your plan once you connect.",
-      "getUnknown": "The models your plan includes.",
-      "usage": "Usage",
-      "time": "Time",
-      "stored": "Your sign-in is stored encrypted and used only for your requests. You can disconnect at any time."
-    },
-    "codex": {
-      "name": "ChatGPT",
-      "intro": "Sign in with your ChatGPT account using a short code.",
-      "pickNote": "ChatGPT Plus, Pro, Business or Enterprise",
-      "need": "A ChatGPT Plus, Pro, Business or Enterprise plan.",
-      "usage": "Usage counts against your ChatGPT plan, not your {{brand}} credits.",
-      "usageOss": "Usage counts against your ChatGPT plan.",
-      "time": "About a minute.",
-      "consent": "I'm connecting my own ChatGPT account. Usage counts against my ChatGPT plan, and my sign-in is stored encrypted.",
-      "start": "Get my code",
-      "starting": "Getting a code",
-      "yourCode": "Your code",
-      "stepOpen": "Open OpenAI and paste the code",
-      "stepApprove": "Approve on OpenAI. This page carries on by itself.",
-      "stepPlan": "Checking your plan",
-      "expiresIn": "Code expires in {{time}}",
-      "retrying": "Can't reach OpenAI right now. Still trying.",
-      "openAgain": "Open OpenAI again",
-      "newCode": "Get a new code",
-      "failNext": "Get a new code to start again.",
-      "failNextTransient": "This is usually brief. Try again in a moment.",
-      "fail": {
-        "denied": "The sign-in was declined on OpenAI's page.",
-        "expired": "The code expired before it was approved.",
-        "no_pending_flow": "This sign-in ended or was already used.",
-        "redis_unavailable": "Connecting accounts isn't available right now.",
-        "device_flow_unavailable": "OpenAI isn't offering code sign-in right now.",
-        "upstream_unavailable": "OpenAI couldn't be reached.",
-        "device_poll_failed": "OpenAI ended this sign-in.",
-        "exchange_failed": "OpenAI didn't accept the sign-in.",
-        "save_failed": "Your account couldn't be saved.",
-        "unknown": "Something went wrong while connecting."
-      },
-      "stepCopy": "Copy the code",
-      "stepCopied": "Code copied to your clipboard",
-      "open": "Open OpenAI"
+      "working": "Checking"
     },
     "claudeCode": {
-      "detail": "Its own setup token",
-      "rejected": "Claude refused this token. It may have expired or been revoked.",
       "add": "Add setup token",
-      "addNew": "Add new token",
-      "replace": "Replace",
-      "remove": "Remove",
-      "moreActions": "More actions",
-      "addTitle": "Add a setup token",
-      "replaceTitle": "Replace setup token",
-      "separate": "{{brand}} keeps this token encrypted.",
-      "stepInstall": "Install Claude Code if you don't have it yet.",
-      "installLink": "Install guide",
-      "stepRun": "In a terminal, on this computer or any other, run:",
-      "stepSignIn": "Sign in to Claude in the browser window it opens.",
-      "stepCopy": "Copy the whole token it prints, even if it wraps.",
-      "stepPaste": "Paste it below.",
-      "fieldLabel": "Setup token",
-      "fieldPlaceholder": "Paste your setup token",
-      "save": "Save token",
-      "checking": "Checking with Claude…",
       "fail": {
         "token_missing": "Paste your setup token first.",
         "token_rejected": "Claude refused this token. It may be incomplete, expired or revoked. Run claude setup-token again and paste the new one.",
@@ -1361,91 +1106,9 @@
         "write_failed": "Couldn't save the token on this computer. Try again.",
         "unknown": "Couldn't save the token. Try again."
       },
-      "removeTitle": "Remove the Claude Code setup token?",
-      "removeBody": "Claude Code won't run where it uses this token until you add a new one.",
-      "removeConfirm": "Remove token",
-      "removeFailed": "Couldn't remove the token. Try again.",
-      "turnsRunning": "Your token is deleted, but a Claude Code turn using it couldn't be stopped. Stop it in its thread.",
-      "pasteHeading": "Already have a setup token? Paste it",
-      "expiresBy": "Expires by <date>{{date}}</date>",
-      "expired": "This token expired by <date>{{date}}</date>. Add a new one to keep using Claude Code.",
-      "expiresSoon": "This token expires by <date>{{date}}</date>. Add a new one before then so Claude Code keeps running.",
-      "signIn": {
-        "intro": "Sign in to Claude, and {{brand}} makes the token for you.",
-        "start": "Sign in with Claude",
-        "codeHint": "After you approve, Claude shows a code. Copy all of it and paste it here.",
-        "fieldLabel": "Code from Claude",
-        "fieldPlaceholder": "Paste the code",
-        "fail": {
-          "unavailable": "Claude Code isn't on for your account. Turn it on in Settings, under Model access.",
-          "computer_not_found": "This computer isn't available anymore.",
-          "needs_perl": "Claude Code needs perl on this computer. Install perl, then try again.",
-          "computer_unsupported": "This computer runs musl (for example Alpine Linux), which {{brand}}'s runtime doesn't support yet.",
-          "cli_unavailable": "Couldn't set up Claude Code on this computer. Send the code again.",
-          "write_failed_spent": "Couldn't save the token on this computer, and the code can't be used again. Sign in again.",
-          "redis_unavailable": "Signing in isn't available right now. Try again in a moment.",
-          "code_missing": "Paste the code from Claude first.",
-          "invalid_callback_input": "That doesn't look like the code from Claude's page. Copy all of it and paste it again.",
-          "state_mismatch": "That code belongs to a different sign-in. Sign in again to get a new one.",
-          "no_pending_flow": "This sign-in expired or was already used. Sign in again.",
-          "code_rejected": "Claude didn't accept the code. Codes work once and expire quickly, so sign in again.",
-          "check_unavailable": "Couldn't reach Claude to check the token. Send the code again.",
-          "check_unavailable_spent": "Couldn't reach Claude to check the token, and the code can't be used again. Sign in again.",
-          "token_rejected": "Claude made a token but refused a request on it. Your Claude plan may not include Claude Code.",
-          "unexpected_grant": "Claude answered in a way {{brand}} didn't expect. Sign in again.",
-          "check_in_progress": "A token is already being checked. Wait a moment, then try again.",
-          "unknown": "Couldn't finish signing in. Try again."
-        }
-      },
-      "computer": {
-        "separate": "This token stays on {{name}}.",
-        "signInIntro": "Sign in to Claude, and {{brand}} puts a token on {{name}}.",
-        "addTitle": "Add a setup token for {{name}}",
-        "replaceTitle": "Replace the setup token on {{name}}",
-        "removeTitle": "Remove the setup token from {{name}}?",
-        "removeBody": "Claude Code won't run there until you add a new one.",
-        "removeBodySaved": "Claude Code there then uses your saved token.",
-        "ownToken": "Uses its own token",
-        "savedToken": "Uses your saved token",
-        "noToken": "No setup token for this computer yet",
-        "policyBlocked": "Your organization's Claude Code policy is installed on this computer, so {{brand}} can't run Claude Code here.",
-        "savedRejected": "Claude refused your saved token. It may have expired or been revoked.",
-        "offline": "This computer isn't running, so its token can't be checked.",
-        "addOwn": "Add its own token",
-        "checking": "Asking Claude whether its token works",
-        "clis": "Claude Code agents at once",
-        "clisAutomatic": "Automatic ({{count}})",
-        "clisHelp": "How many Claude Code agents this computer runs at the same time, subagents included. Each takes about 150 to 300 MB of its memory. Automatic runs one for every 2 GB of its memory."
-      },
-      "optOut": {
-        "saved": "Claude Code is off, but your setup token is still saved.",
-        "computer": "Claude Code is off, but this computer still has its setup token."
-      },
-      "savedTag": "Setup token",
       "hosted": {
-        "heading": "Where Claude Code runs",
         "local": "On your own computers",
-        "localDetail": "A computer of yours runs it, with a setup token {{brand}} doesn't keep.",
-        "stored": "On cloud computers, with your setup token stored by {{brand}}",
-        "storedDetail": "Medium or larger cloud computers run it. {{brand}} keeps your setup token encrypted.",
-        "paused": "Paused on cloud computers on this server. It still runs on your own computers.",
-        "blocked": "Storing a setup token isn't available for your account. Claude Code still runs on your own computers."
-      },
-      "consent": {
-        "title": "Let {{brand}} store your setup token?",
-        "encrypted": "{{brand}} keeps your token encrypted and uses it only to run Claude Code for your threads. For each turn, it sends the token to the computer that runs the turn. {{brand}}'s servers also use the token to check that it still works.",
-        "unattended": "Usage counts against your Claude plan, including automations, wakeups and turns another agent sends.",
-        "terms": "Anthropic's terms for your Claude plan apply to this use, and you're responsible for following them. Anthropic may limit or suspend accounts that it finds break them.",
-        "undo": "You can switch back at any time, and {{brand}} deletes the token right away.",
-        "confirm": "Store my token",
-        "agree": "I agree to let {{brand}} store my setup token",
-        "termsLink": "Read Anthropic's terms"
-      },
-      "leaveStored": {
-        "title": "Stop storing your setup token?",
-        "body": "{{brand}} deletes it now, and turns using it stop. Computers with their own token aren't affected.",
-        "confirm": "Delete token",
-        "failed": "Couldn't switch. Your token is still stored. Try again."
+        "stored": "On cloud computers, with your setup token stored by {{brand}}"
       },
       "setup": {
         "pickNote": "Claude Pro or Max, run on your computer",
@@ -1528,231 +1191,7 @@
         "savedDetailCloud": "Runs Claude Code on your cloud computers",
         "savedDetailServer": "Runs Claude Code on this server",
         "tooSmallTitle": "Too small for Claude Code"
-      },
-      "medium": {
-        "resize": "Change to Medium",
-        "isSmall": "{{name}} is Small, and Claude Code runs on Medium or larger cloud computers.",
-        "restarts": "Changing it to Medium restarts it, and its workspaces are back in a few minutes.",
-        "notOnPlan": "Medium isn't on your plan.",
-        "changing": "It's changing to Medium now.",
-        "ownInstead": "Or run Claude Code on your own computers: your Mac with Remote control, or a computer over SSH.",
-        "row": "Claude Code runs on Medium or larger cloud computers.",
-        "rowResize": "Changing it restarts it for a few minutes.",
-        "rowPlan": "Claude Code runs on Medium or larger, and Medium isn't on your plan.",
-        "rowResizing": "Changing to Medium. Claude Code runs here once it's done."
-      },
-      "steps": {
-        "done": "Done",
-        "setUp": "Set up Claude Code",
-        "lead": {
-          "plan": "Runs Claude Code on your Claude plan, on {{home}}'s cloud computer. Three steps, in this order.",
-          "medium": "Next, change {{home}}'s computer to {{size}}.",
-          "mediumPlan": "You're on {{plan}} now. Next, change {{home}}'s computer to {{size}}.",
-          "token": "Almost there. Sign in to Claude.",
-          "tokenWhile": "Almost there. Sign in to Claude while the computer changes."
-        },
-        "plan": {
-          "title": "Plan with a {{size}} or larger computer",
-          "why": "Claude Code needs a plan with a {{size}} or larger computer. A bigger computer gives it more room for parallel sessions and subagents.",
-          "choose": "Choose a plan",
-          "doneTitle": "{{plan}} plan",
-          "doneTitleUnnamed": "Your plan",
-          "doneDetail": "Includes computers up to {{size}}."
-        },
-        "medium": {
-          "title": "Change {{home}}'s computer to {{size}}",
-          "locked": "Takes a few minutes. Files are kept.",
-          "pushFirst": "Push them first.",
-          "apply": "Back up and change to {{size}}",
-          "running": "Changing to {{size}}",
-          "runningNote": "This takes a few minutes and keeps going if you close this. You can sign in to Claude meanwhile.",
-          "doneTitle": "{{size}} computer",
-          "doneDetail": "{{home}}'s computer is {{size}}."
-        },
-        "token": {
-          "title": "Sign in to Claude",
-          "detail": "Add your setup token.",
-          "locked": "Add your setup token. You can do this while the computer changes.",
-          "doneTitle": "Signed in to Claude",
-          "turnOnFailed": "Couldn't turn on Claude Code. Try again."
-        },
-        "own": {
-          "lead": "Have a Mac or a server?",
-          "link": "Run Claude Code on your own computer instead"
-        },
-        "picker": {
-          "plan": "Needs a plan with a {{size}} or larger computer.",
-          "medium": "Needs a {{size}} computer.",
-          "resizing": "Its computer is changing to {{size}}.",
-          "token": "Needs you to sign in to Claude."
-        },
-        "defaultHeld": "Claude Code isn't set up yet, so {{home}} chats start on {{fallback}} until it is.",
-        "composerHeld": "Your default, {{model}}, needs Claude Code set up, so this chat runs on {{fallback}}."
       }
-    },
-    "claude": {
-      "name": "Claude",
-      "intro": "Sign in on claude.ai, then paste the code it shows you.",
-      "pickNote": "Claude Pro or Max, called by {{brand}}",
-      "need": "A Claude Pro or Max plan.",
-      "usage": "Usage counts against your Claude plan, not your {{brand}} credits.",
-      "usageOss": "Usage counts against your Claude plan.",
-      "time": "About a minute.",
-      "consent": "I'm connecting my own Claude account. Usage counts against my Claude plan, and my sign-in is stored encrypted.",
-      "start": "Continue",
-      "starting": "Preparing sign-in",
-      "stepOpen": "Open claude.ai and approve",
-      "stepPaste": "Copy the code Claude shows and paste it below. A correct code connects by itself.",
-      "pasteLabel": "Code from claude.ai",
-      "pastePlaceholder": "code#state",
-      "pasteBarePage": "That's the address of Claude's page, not the code. Copy the code shown on the page.",
-      "pasteCodeOnly": "This looks cut short. Copy the whole code, including the part after #.",
-      "pasteUnknown": "That doesn't look like the code from Claude's page.",
-      "submit": "Connect",
-      "connecting": "Connecting",
-      "openAgain": "Open claude.ai again",
-      "restart": "Start again",
-      "failNext": "Start again to get a new code.",
-      "failNextTransient": "This is usually brief. Try again in a moment.",
-      "fail": {
-        "invalid_callback_input": "That doesn't look like the code from Claude's page. Paste the whole code.",
-        "state_mismatch": "That code belongs to a different sign-in.",
-        "no_pending_flow": "This sign-in expired or was already used.",
-        "exchange_failed": "Claude didn't accept the code.",
-        "upstream_unavailable": "Claude couldn't be reached. Send the code again.",
-        "save_failed": "Your account couldn't be saved.",
-        "redis_unavailable": "Connecting accounts isn't available right now. Send the code again in a moment.",
-        "unavailable": "Signing in with Claude isn't available for this account.",
-        "unknown": "Something went wrong while connecting."
-      },
-      "signInLabel": "Sign in on claude.ai",
-      "open": "Open claude.ai",
-      "expiresIn": "Sign-in link expires in {{time}}",
-      "stepConnect": "Connecting your plan",
-      "paste": "Paste",
-      "endsOn": "This sign-in ends on {{date}}.",
-      "switchToClaudeCode": "Switch to Claude Code",
-      "legacy": "Legacy",
-      "legacyName": "{{name}} (legacy)",
-      "useClaudeCode": "Native Claude Code mode is now generally available. Use it instead of this sign-in."
-    },
-    "grok": {
-      "name": "Grok",
-      "intro": "Sign in with your Grok account using a short code.",
-      "pickNote": "Grok plans that include API access",
-      "need": "A Grok plan that includes API access.",
-      "usage": "Usage counts against your Grok plan, not your {{brand}} credits.",
-      "usageOss": "Usage counts against your Grok plan.",
-      "time": "About a minute.",
-      "consent": "I'm connecting my own Grok account. Usage counts against my Grok plan, and my sign-in is stored encrypted.",
-      "start": "Get my code",
-      "starting": "Getting a code",
-      "yourCode": "Your code",
-      "codeToMatch": "SpaceXSI's page should show this code",
-      "stepCopy": "Copy the code",
-      "stepCopied": "Code copied to your clipboard",
-      "stepOpen": "Open SpaceXSI and paste the code",
-      "stepOpenPrefilled": "Open SpaceXSI. The code is filled in for you.",
-      "stepConfirm": "Check that SpaceXSI shows the same code",
-      "stepApprove": "Approve on SpaceXSI. This page carries on by itself.",
-      "stepPlan": "Connecting your account",
-      "expiresIn": "Code expires in {{time}}",
-      "retrying": "Can't reach SpaceXSI right now. Still trying.",
-      "open": "Open SpaceXSI",
-      "openAgain": "Open SpaceXSI again",
-      "newCode": "Get a new code",
-      "failNext": "Get a new code to start again.",
-      "failNextTransient": "This is usually brief. Try again in a moment.",
-      "fail": {
-        "denied": "The sign-in was declined on SpaceXSI's page.",
-        "expired": "The code expired before it was approved.",
-        "no_pending_flow": "This sign-in ended or was already used.",
-        "redis_unavailable": "Connecting accounts isn't available right now.",
-        "device_flow_unavailable": "SpaceXSI isn't offering code sign-in right now.",
-        "upstream_unavailable": "SpaceXSI couldn't be reached.",
-        "device_poll_failed": "SpaceXSI ended this sign-in.",
-        "exchange_failed": "SpaceXSI didn't accept the sign-in.",
-        "save_failed": "Your account couldn't be saved.",
-        "unknown": "Something went wrong while connecting."
-      }
-    },
-    "summary": {
-      "plan": "Plan",
-      "models": "Models added",
-      "noModels": "No models from this plan yet."
-    },
-    "apiKey": {
-      "save": "Save key",
-      "update": "Save changes",
-      "saving": "Saving",
-      "saveFailed": "The key couldn't be saved. Try again.",
-      "keepSaved": "Leave the key empty to keep the saved one.",
-      "replacesRegion": "Saving replaces your {{plan}} key for {{region}}.",
-      "savedKey": "Saved key",
-      "serverKey": "From the server's settings",
-      "change": "Change key",
-      "edit": "Edit",
-      "creditsLeft": "{{left}} of {{total}} left on this key",
-      "creditsLeftNoLimit": "{{left}} left on this key",
-      "creditsUsed": "{{used}} used, no limit set"
-    },
-    "models": {
-      "title": "Models",
-      "ready": "Ready to use",
-      "selectAll": "Select all",
-      "yours": "Added by you",
-      "fromList": "From your provider's current model list.",
-      "fallback": "Couldn't read your provider's model list, so these are the standard models.",
-      "fallbackReauth": "Reconnect to see the models your plan includes. These are the standard models.",
-      "fallbackRetry": "Couldn't check your plan just now. These are the standard models.",
-      "fallbackRefused": "Your provider refused this key when listing models. These are the standard models.",
-      "fallbackNoApiAccess": "Your plan doesn't include API access, so these models won't run. A SpaceXSI API key works instead.",
-      "refresh": "Refresh",
-      "missingKey": "Not available with this key: {{models}}.",
-      "missingPlan": "Not included in your plan: {{models}}.",
-      "showAll": "Show all ({{count}} more)",
-      "hideAll": "Hide the rest",
-      "notTuned": "Not tuned",
-      "notTunedNote": "{{brand}} hasn't tuned these models. They may handle tools or long research less well.",
-      "known": "Known",
-      "filterPlaceholder": "Filter models",
-      "searchLabel": "Find a model",
-      "searchPlaceholder": "Search by name, e.g. sonnet or qwen",
-      "suggested": "Models {{brand}} knows:",
-      "noResults": "No tool-capable model matches \"{{query}}\". Try one of these:",
-      "moreResults": "{{count}} more. Narrow the search to see them.",
-      "context": "{{size}} context",
-      "price": "{{input}} in / {{output}} out per 1M tokens",
-      "save": "Save models",
-      "saveFailed": "Your models couldn't be saved. Try again."
-    },
-    "remove": {
-      "disconnectTitle": "Disconnect {{name}}?",
-      "disconnectBody": "Its models leave your lists. You can connect again any time.",
-      "disconnect": "Disconnect",
-      "disconnecting": "Disconnecting",
-      "disconnectFailed": "Couldn't disconnect. Try again.",
-      "removeTitle": "Remove the {{name}} key?",
-      "removeBody": "The key is deleted, and its models leave your lists, defaults and fallbacks.",
-      "remove": "Remove key",
-      "removing": "Removing",
-      "removeFailed": "Couldn't remove the key. Try again."
-    },
-    "customModel": {
-      "idLabel": "Model ID",
-      "idPlaceholder": "As the endpoint names it, e.g. meta-llama/Llama-3.3-70B",
-      "nameLabel": "Name in menus (optional)",
-      "namePlaceholder": "Defaults to the model ID",
-      "contextLabel": "Context window",
-      "contextPlaceholder": "e.g. 128K",
-      "contextPresets": "Common sizes",
-      "contextHint": "The most tokens the model reads at once, from its provider's docs.",
-      "contextFromList": "From the endpoint's model list.",
-      "contextInvalid": "Enter a window from 1K to 100M tokens, like 128K.",
-      "maxOutputLabel": "Max output tokens (optional)",
-      "maxOutputPlaceholder": "e.g. 8K",
-      "maxOutputHint": "Set it if the endpoint rejects long replies. Empty uses the default.",
-      "maxOutputInvalid": "Enter a number of tokens, like 8K."
     }
   },
   "claudeCodePlan": {
@@ -1763,9 +1202,6 @@
       "seven_day_sonnet": "weekly Sonnet",
       "seven_day_overage_included": "weekly Fable"
     },
-    "limitTitle": "Claude plan limit reached",
-    "otherModel": "Continue with another model",
-    "retryNow": "Retry now",
     "stopped": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}.",
     "stoppedBilled": "Your Claude plan's {{window}} limit is used up, so this turn stopped. It resets at {{time}}. Requests already under way were billed to your usage credits.",
     "stoppedUnknown": "Your Claude plan's limit is used up, so this turn stopped.",
@@ -1782,15 +1218,6 @@
     "creditsUnknown": "Your Claude plan's limit is used up, so Claude Code runs on your usage credits until it resets.",
     "picker": "Plan limit used up until {{time}}",
     "pickerUnknown": "Plan limit used up",
-    "runsOut": {
-      "title": "When your Claude plan runs out",
-      "stop": "Stop",
-      "stopDetail": "Claude Code turns stop at your plan's limit and wait for it to reset. Nothing runs on another model.",
-      "credits": "Use usage credits",
-      "creditsDetail": "Claude Code keeps running on your usage credits, if they're on for your Claude account.",
-      "note": "Usage credits are on for the Claude account on {{names}}. Claude bills the first request past your limit to them before {{brand}} can stop, so turn them off in claude.ai if you never want them used.",
-      "noteLink": "Open claude.ai usage settings"
-    },
     "short": {
       "five_hour": "5h",
       "seven_day": "7d",
@@ -1799,32 +1226,7 @@
       "seven_day_overage_included": "7d Fable"
     },
     "near": "You've used {{percent}}% of your Claude plan's {{window}} limit. It resets at {{time}}.",
-    "hideNearing": "Hide until reset",
-    "limitDetail": "{{short}} limit used up, resets {{time}}",
-    "limitReached": "Limit reached",
-    "pending": "Plan usage shows after the next Claude Code turn",
-    "asOf": "As of {{ago}}, from the last Claude Code request on this token. Use on claude.ai and in your own Claude Code counts too.",
-    "table": {
-      "computer": "Computer",
-      "token": "Token",
-      "account": "Account",
-      "resets": "Resets"
-    },
-    "meter": {
-      "title": "Claude plan on {{name}}",
-      "tip": "As of {{ago}}. 5h resets {{time5}}, 7d resets {{time7}}.",
-      "empty": "Usage shows after the first turn",
-      "resets": "5h resets {{time5}}, 7d resets {{time7}}."
-    },
-    "check": {
-      "now": "Check now",
-      "running": "Checking…",
-      "tip": "Sends one small request on your Claude plan to read its usage.",
-      "held": "You can check again at {{time}}.",
-      "failed": "Couldn't reach Claude to check usage. Try again later.",
-      "computerUnreached": "Couldn't reach this computer to check usage. Try again later.",
-      "unsaved": "Claude answered, but the usage couldn't be updated. Try again later."
-    }
+    "limitDetail": "{{short}} limit used up, resets {{time}}"
   },
   "claudeCodeAnnouncement": {
     "title": "Native Claude Code mode is here",
@@ -1836,127 +1238,26 @@
   },
   "palette": {
     "copyFailed": "Couldn't copy to the clipboard",
-    "title": "Search and commands",
-    "label": "Search threads, files, settings, or ask anything",
-    "placeholder": "Search threads, files, settings, or ask anything",
     "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
     "askTitle": "Ask “{{query}}”",
-    "actionsFor": "Actions for {{name}}",
-    "group": {
-      "recent": "Recent",
-      "actions": "Actions",
-      "topHit": "Top hit",
-      "threads": "Threads",
-      "workspaces": "Workspaces",
-      "skills": "Skills",
-      "places": "Pages and settings",
-      "ask": "Ask",
-      "turns": "In conversations",
-      "files": "Files"
-    },
     "kind": {
-      "workspace": "Workspace",
-      "page": "Page",
       "bot": "Bot"
     },
     "do": {
       "open": "Open",
       "openInNewTab": "Open in new tab",
       "copyLink": "Copy link",
-      "newThreadIn": "New thread in {{workspace}}",
-      "openInPlugins": "Open in Plugins",
-      "useSkill": "Use in new thread",
-      "run": "Run",
       "ask": "Ask",
-      "back": "Back",
-      "move": "Move",
-      "close": "Close",
-      "actions": "Actions",
       "openAtTurn": "Open at this turn",
       "openThread": "Open thread",
-      "searchIn": "Search in",
       "copyPath": "Copy path"
-    },
-    "action": {
-      "newThread": "New thread",
-      "newWorkspace": "New workspace",
-      "newAutomation": "New automation",
-      "lightTheme": "Switch to light theme",
-      "darkTheme": "Switch to dark theme"
-    },
-    "keywords": {
-      "newThread": "chat conversation start ask agent",
-      "newWorkspace": "create folder project",
-      "newAutomation": "schedule alert recurring briefing",
-      "theme": "appearance dark light mode color"
     },
     "search": "Search",
     "inThisThread": "{{agent}}, in this thread",
     "you": "You",
-    "busy": "Too many searches at once. Try again in a moment.",
-    "searchFailed": "Couldn't search your conversations.",
-    "kindFailed": {
-      "threads": "Couldn't search your thread titles right now.",
-      "turns": "Couldn't search what was said in your conversations right now.",
-      "files": "Couldn't search your files right now."
-    },
-    "noMatches": "No matches",
-    "showAll": {
-      "threads": "Show all threads",
-      "turns": "Show all conversation matches",
-      "files": "Show all files"
-    },
-    "preview": {
-      "missing": "Nothing to preview yet.",
-      "failed": "Couldn't load the preview."
-    },
-    "scope": {
-      "label": "Search in {{scope}}",
-      "leave": "Stop searching here",
-      "workspacePlaceholder": "Search these threads and files, or ask the agent",
-      "threadPlaceholder": "Search this thread, or write to it",
-      "threadHint": "Search in this thread",
-      "noThreads": "No threads here yet.",
-      "kinds": {
-        "files": "Files",
-        "threads": "Threads",
-        "turns": "Conversations",
-        "workspaces": "Workspaces",
-        "actions": "Actions"
-      },
-      "placeholders": {
-        "files": "Search files by name or path",
-        "threads": "Search thread titles",
-        "turns": "Search what was said in your conversations",
-        "workspaces": "Search workspaces",
-        "actions": "Search actions, pages and settings"
-      },
-      "kindIn": "Search {{kind}} in {{place}}",
-      "filesHint": "Type part of a file's name or path.",
-      "turnsHint": "Type words you or the agent said."
-    },
-    "keys": {
-      "enter": "Enter: {{action}}.",
-      "actions": "Right arrow: more actions.",
-      "askMac": "Command Enter: ask the agent.",
-      "askOther": "Control Enter: ask the agent.",
-      "back": "Left arrow or Escape: back.",
-      "scope": "Tab: search in it.",
-      "leave": "Backspace or Escape: stop searching in {{scope}}.",
-      "editBack": "Escape, or Backspace in the empty field: back."
-    },
-    "prefixes": {
-      "label": "Type one of these first to search one kind:",
-      "files": "files",
-      "threads": "threads",
-      "turns": "conversations",
-      "workspaces": "workspaces",
-      "actions": "actions"
-    },
     "pinned": "Pinned",
     "unpinned": "Unpinned",
-    "editLabel": "{{action}}: {{name}}",
     "rename": {
       "placeholder": "New title"
     }
@@ -2074,24 +1375,6 @@
       "inDays": "in {{n}}d"
     }
   },
-  "menubar": {
-    "open": "Open {{brand}}",
-    "settings": "Desktop app settings",
-    "agent": {
-      "title": "Agent",
-      "running": "Running",
-      "needsInput": "Needs input",
-      "finished": "Finished",
-      "untitled": "Untitled thread",
-      "empty": "Nothing running or waiting for you.",
-      "more": "{{count}} more"
-    },
-    "signedOut": {
-      "title": "Sign in to {{brand}}",
-      "body": "Your agent's work shows here once you're signed in.",
-      "action": "Sign in"
-    }
-  },
   "marketIndex": {
     "GSPC": {
       "long": "S&P 500",
@@ -2113,9 +1396,6 @@
       "long": "VIX",
       "short": "VIX"
     }
-  },
-  "desktopApp": {
-    "untitledThread": "Untitled thread"
   },
   "organization": {
     "who": {
@@ -2168,9 +1448,7 @@
       "checkAgain": "Check again",
       "checking": "Checking…",
       "stillEnded": "Access hasn't come back yet.",
-      "signOut": "Sign out",
-      "turnStopped": "Stopped: this account's access through {{organization}} ended",
-      "turnStoppedUnnamed": "Stopped: this account's access through its organization ended"
+      "signOut": "Sign out"
     },
     "modelAccess": {
       "bothOff": "{{who}} doesn't allow your own API keys or subscriptions.",
@@ -2180,11 +1458,6 @@
       "savedStays": "What you saved stays here, unused, in case that changes."
     },
     "picker": {
-      "foot": {
-        "allowList": "{{who}} picks which models you can use.",
-        "ownApiKeys": "{{who}} doesn't allow models on your own API keys.",
-        "ownSubscriptions": "{{who}} doesn't allow models on your own subscriptions."
-      },
       "row": {
         "allowList": "Not allowed by {{whoMid}}",
         "custom": "Your own models can't run under {{whoMid}}'s model list",
@@ -2195,61 +1468,14 @@
     "setup": {
       "nothingToConnect": "{{who}} provides this account's models, so there's nothing to connect here."
     },
-    "connectors": {
-      "title": "Organization",
-      "setUpBy": "Set up by {{organization}}",
-      "setUpByUnnamed": "Set up by your organization",
-      "offIn_one": "Off in {{count}} workspace",
-      "offIn_other": "Off in {{count}} workspaces",
-      "shared": "Shared access",
-      "yourSignIn": "Your sign-in",
-      "signInLine": "Sign in with your own {{name}} account",
-      "signInStopped": "Sign-in stopped working",
-      "notAnswering": "Didn't answer, so its tools aren't listed yet",
-      "signIn": "Sign in",
-      "signInAgain": "Sign in again",
-      "signOut": "Sign out",
-      "signInFailed": "Couldn't start the sign-in",
-      "signOutFailed": "Couldn't sign out",
-      "unreadable": "Your organization's connectors can't be read right now.",
-      "heldBack": "Held back",
-      "ownOff": "{{who}} doesn't allow your own connectors. They're kept, and work again if it does.",
-      "heldBackReason": "{{who}} doesn't allow your own connectors. It installs on the plugin's next update once that changes."
-    },
-    "share": {
-      "paused": "Public link paused",
-      "cantShare": "{{who}} doesn't allow links that open without signing in, so this conversation can't be shared.",
-      "pausedBody": "Visitors can't open this link while {{whoMid}} doesn't allow public links. Turn it off to stop sharing for good.",
-      "pausedShort": "Visitors can't open this link while {{whoMid}} doesn't allow public links.",
-      "publishOff": "Publishing isn't available: {{whoMid}} doesn't allow links that open without signing in.",
-      "audienceLabel": "Who can open it",
-      "audienceAnyone": "Anyone with the link",
-      "audienceMembers": "Members of {{organization}}",
-      "audienceMembersUnnamed": "Members of your organization",
-      "membersLinkEnabled": "Members link enabled",
-      "membersInstead": "{{who}} doesn't allow links that open without signing in. You can still share this conversation with members of your organization.",
-      "membersCanView": "Members of {{organization}} who sign in can view the conversation with this link.",
-      "membersCanViewUnnamed": "Members of your organization who sign in can view the conversation with this link.",
-      "fileMembersHint": "Members of {{organization}} who sign in can open this file.",
-      "fileMembersHintUnnamed": "Members of your organization who sign in can open this file.",
-      "publishMembersInstead": "Publishing to anyone isn't available: {{whoMid}} doesn't allow links that open without signing in. Choose members of your organization to publish this file."
-    },
     "machines": {
       "notAllowed": "Not allowed",
       "cardBody": "{{who}} doesn't allow work on machines you bring.",
       "cantBeUsed": "Can't be used.",
       "heldBody": "{{who}} doesn't allow work on a machine you bring. Its workspaces and their files stay."
     },
-    "features": {
-      "on": "On",
-      "off": "Off",
-      "keptOn": "{{who}} keeps this on.",
-      "turnedOff": "{{who}} turned this off."
-    },
     "unknown": {
-      "banner": "Your organization's settings can't be read right now. Chats and features are paused until they can.",
-      "notSent": "This message wasn't sent",
-      "notSentBody": "Your organization's settings can't be read right now. It's on our side; try again in a few minutes."
+      "banner": "Your organization's settings can't be read right now. Chats and features are paused until they can."
     },
     "twoSentences": "{{first}} {{next}}"
   },
@@ -2556,12 +1782,6 @@
     "import": "Import",
     "publish": "Publish",
     "unpublish": "Unpublish",
-    "secretPlaceholder": "Paste or type the value",
-    "secretFailed": "Couldn't save the secret. Try again.",
-    "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",
-    "secretUndelivered": "Saved. The request had already ended, so the agent wasn't told.",
-    "secretLimit": "Secrets holds {{max}} of {{max}}. Delete a key you no longer use, then save this one.",
-    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it.",
     "makeLive": "Make live",
     "rollBack": "Roll back",
     "discard": "Discard",
@@ -2593,14 +1813,7 @@
     "accept": "Accept",
     "notNow": "Not now",
     "accepted": "Accepted. Your agent can use {{name}} now.",
-    "failed": "Couldn't set up your {{name}} account. Try again later.",
-    "notification": "Your agent needs you to accept {{name}}'s terms"
-  },
-  "linkMenu": {
-    "openInBrowser": "Open in agent browser",
-    "openInDrive": "Open in Drive",
-    "openInNewTab": "Open in new tab",
-    "copyLink": "Copy link"
+    "failed": "Couldn't set up your {{name}} account. Try again later."
   },
   "pageTabs": {
     "label": "Open pages",

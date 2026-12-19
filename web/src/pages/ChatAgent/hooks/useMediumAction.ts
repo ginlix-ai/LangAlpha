@@ -64,7 +64,7 @@ export function planUrlFor(computerId: string, back = CLAUDE_CODE_CHOICE_URL, la
 export const claudeCodeSpecRequest = (computerId: string, back = CLAUDE_CODE_CHOICE_URL, largest?: ResourceTier | null): SpecRequest => ({
   tier: CLAUDE_CODE_MIN_TIER,
   planUrl: planUrlFor(computerId, back, largest),
-  leadKey: 'modelAccess.claudeCode.medium.rowPlan',
+  leadKey: 'models:modelAccess.claudeCode.medium.rowPlan',
 });
 
 /** Takes `RESIZE_PARAM` off the address and opens Change spec as Claude Code

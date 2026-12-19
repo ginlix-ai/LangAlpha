@@ -111,8 +111,8 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {!!thread.is_shared && (
             <span
               role="img"
-              aria-label={t('share.anyoneWithLink')}
-              title={t('share.anyoneWithLink')}
+              aria-label={t('filePanel:share.anyoneWithLink')}
+              title={t('filePanel:share.anyoneWithLink')}
               className="inline-flex shrink-0"
               style={{ color: 'var(--color-accent-primary)' }}
             >

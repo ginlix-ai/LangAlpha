@@ -36,16 +36,16 @@ export function WebLinkMenu({
       <ContextMenuContent>
         <ContextMenuItem onSelect={() => openInBrowser(href)}>
           <Globe className="h-4 w-4" />
-          {t('linkMenu.openInBrowser')}
+          {t('filePanel:linkMenu.openInBrowser')}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => window.open(href, '_blank', 'noopener,noreferrer')}>
           <ExternalLink className="h-4 w-4" />
-          {t('linkMenu.openInNewTab')}
+          {t('filePanel:linkMenu.openInNewTab')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => copyWithToast(href, t('nav.linkCopied'), t('nav.copyLinkFailed'))}>
           <Copy className="h-4 w-4" />
-          {t('linkMenu.copyLink')}
+          {t('filePanel:linkMenu.copyLink')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

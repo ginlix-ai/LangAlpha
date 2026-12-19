@@ -53,9 +53,9 @@ describe('copy under another name', () => {
   });
 
   it.each([
-    ['a base string', 'menubar.open', 'Open Acme', '打开 Acme'],
+    ['a base string', 'settings:menubar.open', 'Open Acme', '打开 Acme'],
     ['a base namespace string', 'settings:localeDesc', 'The language Acme is shown in.', 'Acme 界面显示的语言。'],
-    ['a pack fragment string', 'menubar.portfolio.add', 'Add holdings in Acme', '在 Acme 中添加持仓'],
+    ['a pack fragment string', 'settings:menubar.portfolio.add', 'Add holdings in Acme', '在 Acme 中添加持仓'],
     ["a pack's own namespace", 'dashboard:title', 'Acme', 'Acme'],
     ['a reworded string', 'brandTest:greeting', 'Welcome to Acme', '欢迎使用 Acme'],
   ])('%s shows the other name', (_, key, en, zh) => {
@@ -72,7 +72,7 @@ describe('copy under another name', () => {
   });
 
   it('lets a t() call name it otherwise', () => {
-    expect(i18n.getFixedT('en-US')('menubar.open', { brand: 'Other' })).toBe('Open Other');
+    expect(i18n.getFixedT('en-US')('settings:menubar.open', { brand: 'Other' })).toBe('Open Other');
   });
 
   it.each(LOCALES)('fills a <Trans> string in %s, with and without its own values', async (lng) => {

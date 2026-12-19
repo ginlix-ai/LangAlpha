@@ -18,17 +18,17 @@ export function WatchlistSection({ active, settings }: SectionProps) {
   const aside =
     total > 0 ? (
       <button type="button" className="mb-aside-link" onClick={() => openInMain('/market')}>
-        {t('menubar.watchlist.count', { shown: rows.length, total })}
+        {t('settings:menubar.watchlist.count', { shown: rows.length, total })}
       </button>
     ) : undefined;
 
   return (
-    <Section title={t('menubar.watchlist.title')} aside={aside}>
+    <Section title={t('settings:menubar.watchlist.title')} aside={aside}>
       {loaded && total === 0 ? (
         <>
-          <p className="mb-empty">{t('menubar.watchlist.empty')}</p>
+          <p className="mb-empty">{t('settings:menubar.watchlist.empty')}</p>
           <button type="button" className="mb-link" onClick={() => openInMain('/market')}>
-            {t('menubar.watchlist.add')}
+            {t('settings:menubar.watchlist.add')}
           </button>
         </>
       ) : (

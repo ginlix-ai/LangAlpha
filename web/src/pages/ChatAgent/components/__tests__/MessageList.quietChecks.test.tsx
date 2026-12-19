@@ -207,7 +207,7 @@ describe('checks a plan limit stopped', () => {
     const { container, getAllByText } = renderList([...opening, ...stoppedTurn(1), ...stoppedTurn(2), ...stoppedTurn(3)]);
     expect(stoppedFolds(container)).toEqual(['3']);
     expect(wakeRows(container)).toBe(0);
-    expect(getAllByText('claudeCodePlan.limitTitle')).toHaveLength(1);
+    expect(getAllByText('models:claudeCodePlan.limitTitle')).toHaveLength(1);
   });
 
   it('keeps a stopped turn that did work first, which splits the run', () => {
@@ -233,11 +233,11 @@ describe('checks a plan limit stopped', () => {
   it("hands the newest stop's reply back below the fold, with its ways on", () => {
     const actions = { onRetry: vi.fn(), onRetryOnPickedModel: vi.fn() };
     const { getAllByRole, queryByTitle } = renderList([...opening, ...stoppedTurn(1), ...stoppedTurn(2)], false, actions);
-    const retry = getAllByRole('button', { name: 'claudeCodePlan.retryNow' });
+    const retry = getAllByRole('button', { name: 'models:claudeCodePlan.retryNow' });
     expect(retry).toHaveLength(1);
     fireEvent.click(retry[0]);
     expect(actions.onRetry).toHaveBeenCalledTimes(1);
-    fireEvent.click(getAllByRole('button', { name: 'claudeCodePlan.otherModel' })[0]);
+    fireEvent.click(getAllByRole('button', { name: 'models:claudeCodePlan.otherModel' })[0]);
     expect(actions.onRetryOnPickedModel).toHaveBeenCalledTimes(1);
     // The card's Retry stands for the footer's.
     expect(queryByTitle('chatView:chat.actions.retry')).toBeNull();
@@ -250,7 +250,7 @@ describe('checks a plan limit stopped', () => {
     const actions = { onRetry: vi.fn(), onRetryOnPickedModel: vi.fn() };
     const { container, getAllByRole } = renderList([...opening, ...stoppedTurn(1), ...stoppedTurn(2), alert as unknown as Msg], false, actions);
     expect(stoppedFolds(container)).toEqual(['2']);
-    expect(getAllByRole('button', { name: 'claudeCodePlan.retryNow' })).toHaveLength(1);
+    expect(getAllByRole('button', { name: 'models:claudeCodePlan.retryNow' })).toHaveLength(1);
   });
 
   it('leaves the stop to its fold while a later turn runs with nothing drawn yet', () => {
@@ -270,7 +270,7 @@ describe('checks a plan limit stopped', () => {
     };
     const { container, queryByText } = renderList([...opening, ...stoppedTurn(1), ...stoppedTurn(2), opener, running], true);
     expect(stoppedFolds(container)).toEqual(['2']);
-    expect(queryByText('claudeCodePlan.limitTitle')).toBeNull();
+    expect(queryByText('models:claudeCodePlan.limitTitle')).toBeNull();
   });
 
   it('leaves the stop to its fold once a later turn follows it', () => {
@@ -286,7 +286,7 @@ describe('checks a plan limit stopped', () => {
     const { container, queryByRole } = renderList([...opening, ...stoppedTurn(1), ...stoppedTurn(2), ...later], false, actions);
     expect(stoppedFolds(container)).toEqual(['2']);
     expect(queryByRole('status')).toBeNull();
-    expect(queryByRole('button', { name: 'claudeCodePlan.retryNow' })).toBeNull();
+    expect(queryByRole('button', { name: 'models:claudeCodePlan.retryNow' })).toBeNull();
   });
 
   it('runs apart from the quiet checks beside it', () => {

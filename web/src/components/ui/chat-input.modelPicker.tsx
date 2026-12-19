@@ -551,7 +551,7 @@ function ModelList({
         <p className="rule-t flex flex-none items-start gap-2 px-3 py-2 text-xs text-(--color-text-tertiary)">
           <Building2 aria-hidden className="mt-px h-3.5 w-3.5 flex-none" />
           <span className="min-w-0">
-            {t(`organization.picker.foot.${MODEL_RULE_COPY[narrowedBy]}`, { who: account.setterName(narrowedBy).start })}
+            {t(`org:organization.picker.foot.${MODEL_RULE_COPY[narrowedBy]}`, { who: account.setterName(narrowedBy).start })}
           </span>
         </p>
       )}

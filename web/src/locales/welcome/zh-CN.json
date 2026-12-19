@@ -1,0 +1,51 @@
+{
+  "onboarding": {
+    "settings": {
+      "sectionTitle": "提示与引导",
+      "description": "重新显示页面提示和快速上手指南。",
+      "replayGuides": "再次显示提示",
+      "replayDone": "页面提示与快速上手指南将重新显示。",
+      "reset": "重置新手引导",
+      "resetDone": "新手引导已重置，提示与指南将重新开始。"
+    },
+    "welcome": {
+      "entry": "设置投资画像",
+      "agent": {
+        "depth": {
+          "light": {
+            "title": "快速作答",
+            "desc": "快速查证后简要回答，只有在你要求时才深入研究。"
+          },
+          "adaptive": {
+            "title": "看问题而定",
+            "desc": "简单问题快速回答，需要深入时充分研究。"
+          },
+          "thorough": {
+            "title": "充分研究",
+            "desc": "每次回答前都核实数据和证据，耗时更长，消耗更多 credits。"
+          }
+        },
+        "proactivity": {
+          "proactive": {
+            "title": "定期更新",
+            "desc": "不等你提问，主动提供简报、投资思路和持仓动态。"
+          },
+          "when_needed": {
+            "title": "重要变动时",
+            "desc": "只在需要你留意时提醒，比如你在等的结果出来了。"
+          },
+          "on_request": {
+            "title": "仅在你要求时",
+            "desc": "不主动安排简报或提醒，你提出时再安排。"
+          }
+        }
+      }
+    },
+    "chatApps": {
+      "title": "也可以在聊天应用里提问",
+      "body": "Slack、Telegram、Discord、iMessage、飞书或电子邮件。同一个 Chief of Staff Agent，同样的对话。",
+      "notNow": "以后再说",
+      "connect": "连接聊天应用"
+    }
+  }
+}

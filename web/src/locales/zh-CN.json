@@ -817,17 +817,7 @@
     "failedArchiveThread": "归档对话失败，请重试。"
   },
   "share": {
-    "shareConversation": "分享对话",
-    "publicLinkEnabled": "公开链接已启用",
-    "copyLink": "复制链接",
-    "permissions": "权限",
-    "allowFileBrowsing": "允许浏览文件",
-    "allowFileDownload": "允许下载文件",
-    "anyoneWithLink": "任何拥有此链接的人都可以查看对话。",
-    "sharedInWorkspace": "此工作区中已分享",
-    "sharedOn": "分享于 {{date}}",
-    "stop": "停止",
-    "statusLoadFailed": "无法加载分享设置。"
+    "copyLink": "复制链接"
   },
   "shareLink": {
     "copiedPrivate": "链接已复制，只有你可以打开。",
@@ -974,90 +964,6 @@
     "pastedLines_one": "粘贴的文本 · {{count}} 行",
     "pastedLines_other": "粘贴的文本 · {{count}} 行"
   },
-  "excelViewer": {
-    "parsing": "正在解析表格…",
-    "rowsShown": "显示 {{shown}} / {{total}} 行",
-    "colsShown": "显示 {{shown}} / {{total}} 列",
-    "uncalculated_one": "{{n}} 个公式没有缓存结果",
-    "uncalculated_other": "{{n}} 个公式没有缓存结果",
-    "charts_one": "{{n}} 个图表",
-    "charts_other": "{{n}} 个图表",
-    "pictures_one": "{{n}} 张图片",
-    "pictures_other": "{{n}} 张图片",
-    "chartsAndPictures": "{{charts}}和 {{pictures}}",
-    "notShown_one": "此处未显示 {{items}}，下载文件即可查看",
-    "notShown_other": "此处未显示 {{items}}，下载文件即可查看",
-    "notShownNoDownload": "此处未显示 {{items}}",
-    "selection": "选区",
-    "notCalculated": "未计算",
-    "generalFormat": "常规",
-    "labelCell": "标签",
-    "inputCell": "输入值",
-    "emptyCell": "空",
-    "showFormulas": "显示公式",
-    "emptySheet": "此工作表为空",
-    "cellsOf": "{{sheet}} 单元格",
-    "rowHeader": "行",
-    "selectColumn": "选中 {{name}} 列",
-    "selectRow": "选中第 {{n}} 行",
-    "noCachedValue": "此工作簿没有存储该公式的计算结果",
-    "addOffer": "将 <code>{{locator}}</code> 加入上下文",
-    "add": "添加"
-  },
-  "pdfViewer": {
-    "loading": "正在加载 PDF…",
-    "rendering": "正在渲染页面…",
-    "prev": "上一页",
-    "next": "下一页",
-    "zoomOut": "缩小",
-    "zoomIn": "放大",
-    "fit": "适应宽度",
-    "fitWidth": "页面适应面板宽度",
-    "sidebar": "页面与目录",
-    "pages": "页面",
-    "contents": "目录",
-    "pageNumber": "页码",
-    "goToPage": "第 {{page}} 页",
-    "goToPageWithComments_other": "第 {{page}} 页，{{count}} 条评论"
-  },
-  "artifact": {
-    "publish": "发布",
-    "publishEllipsis": "发布…",
-    "manage": "管理发布…",
-    "publishedVersion": "已发布 v{{seq}}",
-    "unsharedVersion": "未分享 · v{{seq}}",
-    "liveName": "实时文件",
-    "live": "实时",
-    "liveHint": "文件的当前内容，可添加评论",
-    "changedSince": "之后有改动",
-    "legacyRefused": "访问者无法打开",
-    "update": "更新",
-    "updatedTo": "已更新到 v{{seq}}",
-    "unchanged": "与最新版本相比没有改动。",
-    "updateFailed": "更新失败，请重试。",
-    "versionNotFoundHint": "这个版本可能尚未发布，实时文件是最新内容。",
-    "showLive": "查看实时文件",
-    "commentsGoTo": "评论发送至 {{thread}}",
-    "commentsGoHere": "评论发送至当前对话",
-    "commentsGoNew": "评论发送至新对话",
-    "unbind": "解除绑定",
-    "unbindFailed": "无法解除绑定。"
-  },
-  "memoryPanel": {
-    "backToList": "返回记忆列表",
-    "refresh": "刷新记忆",
-    "tierUser": "用户",
-    "tierWorkspace": "工作区",
-    "loading": "加载中…",
-    "loadingList": "正在加载记忆…",
-    "emptyUser": "暂无用户记忆。",
-    "emptyWorkspace": "暂无工作区记忆。",
-    "emptyHint": "当有值得记住的内容时，Agent 会创建 memory.md。",
-    "loadError": "记忆加载失败",
-    "readError": "记忆文件读取失败",
-    "notFound": "记忆 “{{key}}” 已不存在，已显示全部条目。",
-    "dismissNotFound": "关闭"
-  },
   "onboarding": {
     "badge": "页面导览",
     "back": "上一步",
@@ -1098,53 +1004,6 @@
       "title": "新功能",
       "subtitle": "你上次访问以来的一些更新。",
       "gotIt": "知道了"
-    },
-    "settings": {
-      "sectionTitle": "提示与引导",
-      "description": "重新显示页面提示和快速上手指南。",
-      "replayGuides": "再次显示提示",
-      "replayDone": "页面提示与快速上手指南将重新显示。",
-      "reset": "重置新手引导",
-      "resetDone": "新手引导已重置，提示与指南将重新开始。"
-    },
-    "welcome": {
-      "entry": "设置投资画像",
-      "agent": {
-        "depth": {
-          "light": {
-            "title": "快速作答",
-            "desc": "快速查证后简要回答，只有在你要求时才深入研究。"
-          },
-          "adaptive": {
-            "title": "看问题而定",
-            "desc": "简单问题快速回答，需要深入时充分研究。"
-          },
-          "thorough": {
-            "title": "充分研究",
-            "desc": "每次回答前都核实数据和证据，耗时更长，消耗更多 credits。"
-          }
-        },
-        "proactivity": {
-          "proactive": {
-            "title": "定期更新",
-            "desc": "不等你提问，主动提供简报、投资思路和持仓动态。"
-          },
-          "when_needed": {
-            "title": "重要变动时",
-            "desc": "只在需要你留意时提醒，比如你在等的结果出来了。"
-          },
-          "on_request": {
-            "title": "仅在你要求时",
-            "desc": "不主动安排简报或提醒，你提出时再安排。"
-          }
-        }
-      }
-    },
-    "chatApps": {
-      "title": "也可以在聊天应用里提问",
-      "body": "Slack、Telegram、Discord、iMessage、飞书或电子邮件。同一个 Chief of Staff Agent，同样的对话。",
-      "notNow": "以后再说",
-      "connect": "连接聊天应用"
     }
   },
   "timezone": {
@@ -1217,128 +1076,15 @@
     "claudeCode": "Claude Code",
     "ownKey": "你的密钥",
     "credits": "{{brand}} 积分",
-    "serverKey": "服务器密钥",
-    "locked": "未解锁"
+    "serverKey": "服务器密钥"
   },
   "modelAccess": {
     "title": "模型接入",
-    "description": "此账户使用模型的方式：您的订阅、API 密钥和本地服务器。",
-    "subscriptions": "订阅",
-    "apiKeys": "API 密钥",
-    "localServers": "本地服务器",
-    "noneSubscriptions": "尚未连接订阅。",
-    "noneKeys": "尚未添加 API 密钥。",
-    "noneLocal": "尚未添加本地服务器。",
-    "connectSubscription": "连接订阅",
-    "signInPlans": "登录",
-    "codingPlans": "编程套餐",
-    "addKey": "添加 API 密钥",
-    "addLocal": "本地服务器",
-    "customProvider": "添加自定义端点：支持 OpenAI、Anthropic 或 Gemini API",
-    "keyPicker": {
-      "search": "搜索服务商",
-      "all": "全部",
-      "kind": "服务商类型",
-      "category": {
-        "closed_source": "闭源",
-        "open_source": "开源",
-        "inference": "推理服务商",
-        "other": "其他"
-      },
-      "empty": "没有匹配的服务商。换个名称试试，或在下方添加自定义端点。",
-      "regionHint": "中国区与国际区账号互相独立。请选择密钥签发所在的区域。"
-    },
-    "unverifiedTag": "未经验证",
-    "manage": "管理",
-    "reconnect": "重新连接",
-    "reconnectNote": "此登录已失效。重新登录即可继续使用其模型。",
-    "tryAgain": "重试",
-    "copy": "复制",
-    "copied": "已复制",
     "status": {
-      "connected": "已连接",
-      "needsReauth": "需要重新登录",
-      "working": "检查中",
-      "unknown": "状态未知",
-      "unknownLong": "无法检查您的订阅，请刷新页面重试。",
-      "keyRefused": "密钥未被接受",
-      "withdrawn": "已不再支持",
-      "unavailable": "不可用",
-      "configured": "已配置 API 密钥",
-      "notConnected": "未连接",
-      "offline": "离线",
-      "off": "已关闭",
-      "needsComputer": "没有电脑",
-      "notAllowed": "不允许",
-      "paired": "已配对"
-    },
-    "before": {
-      "need": "您需要",
-      "get": "您将获得",
-      "getNote": "连接后，具体列表以您的套餐为准。",
-      "getUnknown": "您的套餐包含的模型。",
-      "usage": "用量",
-      "time": "耗时",
-      "stored": "您的登录信息经加密存储，仅用于您自己的请求。您可以随时断开连接。"
-    },
-    "codex": {
-      "name": "ChatGPT",
-      "intro": "使用一个短代码登录您的 ChatGPT 账户。",
-      "pickNote": "ChatGPT Plus、Pro、Business 或 Enterprise",
-      "need": "ChatGPT Plus、Pro、Business 或 Enterprise 套餐。",
-      "usage": "用量计入您的 ChatGPT 套餐，不消耗 {{brand}} 积分。",
-      "usageOss": "用量计入您的 ChatGPT 套餐。",
-      "time": "大约一分钟。",
-      "consent": "我连接的是我自己的 ChatGPT 账户。用量计入我的 ChatGPT 套餐，登录信息将加密存储。",
-      "start": "获取我的代码",
-      "starting": "正在获取代码",
-      "yourCode": "您的代码",
-      "stepOpen": "打开 OpenAI 并粘贴代码",
-      "stepApprove": "在 OpenAI 上批准，本页面会自动继续。",
-      "stepPlan": "正在检查您的套餐",
-      "expiresIn": "代码将在 {{time}} 后过期",
-      "retrying": "暂时无法连接 OpenAI，仍在重试。",
-      "openAgain": "再次打开 OpenAI",
-      "newCode": "获取新代码",
-      "failNext": "获取新代码以重新开始。",
-      "failNextTransient": "这通常很快恢复，请稍后重试。",
-      "fail": {
-        "denied": "登录已在 OpenAI 页面被拒绝。",
-        "expired": "代码在批准前已过期。",
-        "no_pending_flow": "此次登录已结束或已被使用。",
-        "redis_unavailable": "暂时无法连接账户。",
-        "device_flow_unavailable": "OpenAI 暂时不提供代码登录。",
-        "upstream_unavailable": "无法连接到 OpenAI。",
-        "device_poll_failed": "OpenAI 终止了此次登录。",
-        "exchange_failed": "OpenAI 未接受此次登录。",
-        "save_failed": "无法保存您的账户。",
-        "unknown": "连接时出现问题。"
-      },
-      "stepCopy": "复制代码",
-      "stepCopied": "代码已复制到剪贴板",
-      "open": "打开 OpenAI"
+      "working": "检查中"
     },
     "claudeCode": {
-      "detail": "专用的 setup token",
-      "rejected": "Claude 拒绝了此 token，它可能已过期或被撤销。",
       "add": "添加 setup token",
-      "addNew": "添加新 token",
-      "replace": "替换",
-      "remove": "移除",
-      "moreActions": "更多操作",
-      "addTitle": "添加 setup token",
-      "replaceTitle": "替换 setup token",
-      "separate": "{{brand}} 会加密保存此 token。",
-      "stepInstall": "如果尚未安装 Claude Code，请先安装。",
-      "installLink": "安装指南",
-      "stepRun": "在本机或任意一台电脑的终端中运行：",
-      "stepSignIn": "在它打开的浏览器窗口中登录 Claude。",
-      "stepCopy": "完整复制它输出的 token，换行的部分也要复制。",
-      "stepPaste": "粘贴到下方。",
-      "fieldLabel": "Setup token",
-      "fieldPlaceholder": "粘贴你的 setup token",
-      "save": "保存 token",
-      "checking": "正在向 Claude 验证…",
       "fail": {
         "token_missing": "请先粘贴你的 setup token。",
         "token_rejected": "Claude 拒绝了此 token，它可能不完整、已过期或被撤销。请重新运行 claude setup-token 并粘贴新的 token。",
@@ -1353,91 +1099,9 @@
         "write_failed": "无法在这台电脑上保存 token，请重试。",
         "unknown": "无法保存 token，请重试。"
       },
-      "removeTitle": "移除 Claude Code 的 setup token？",
-      "removeBody": "在你添加新 token 前，使用此 token 的 Claude Code 无法运行。",
-      "removeConfirm": "移除 token",
-      "removeFailed": "无法移除 token，请重试。",
-      "turnsRunning": "你的 token 已删除，但仍有一个使用它的 Claude Code 对话未能停止。请在该对话中手动停止。",
-      "pasteHeading": "已有 setup token？直接粘贴",
-      "expiresBy": "最晚于 <date>{{date}}</date> 到期",
-      "expired": "此 token 最晚已于 <date>{{date}}</date> 过期。请添加新的 token 以继续使用 Claude Code。",
-      "expiresSoon": "此 token 最晚将于 <date>{{date}}</date> 过期。请在此之前添加新的 token，让 Claude Code 继续运行。",
-      "signIn": {
-        "intro": "登录 Claude，{{brand}} 会为你生成 token。",
-        "start": "使用 Claude 登录",
-        "codeHint": "批准后，Claude 会显示一段代码。请完整复制并粘贴到这里。",
-        "fieldLabel": "来自 Claude 的代码",
-        "fieldPlaceholder": "粘贴代码",
-        "fail": {
-          "unavailable": "你的账户未开启 Claude Code。请在设置的模型接入中开启。",
-          "computer_not_found": "这台电脑已不可用。",
-          "needs_perl": "这台电脑上的 Claude Code 需要 perl。请安装 perl 后重试。",
-          "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），{{brand}} 的运行环境暂不支持。",
-          "cli_unavailable": "无法在这台电脑上设置 Claude Code，请重新发送代码。",
-          "write_failed_spent": "无法在这台电脑上保存 token，且此代码已无法再次使用。请重新登录。",
-          "redis_unavailable": "登录暂时不可用，请稍后重试。",
-          "code_missing": "请先粘贴 Claude 显示的代码。",
-          "invalid_callback_input": "这看起来不是 Claude 页面上的代码。请完整复制后重新粘贴。",
-          "state_mismatch": "此代码属于另一次登录。请重新登录以获取新代码。",
-          "no_pending_flow": "此次登录已过期或已被使用，请重新登录。",
-          "code_rejected": "Claude 未接受此代码。代码只能使用一次且很快过期，请重新登录。",
-          "check_unavailable": "无法连接 Claude 验证 token，请重新提交代码。",
-          "check_unavailable_spent": "无法连接 Claude 验证 token，且此代码已无法再次使用。请重新登录。",
-          "token_rejected": "Claude 生成了 token，但拒绝了使用它的请求。你的 Claude 套餐可能不包含 Claude Code。",
-          "unexpected_grant": "Claude 的响应不符合预期，请重新登录。",
-          "check_in_progress": "已有一个 token 正在验证，请稍候再试。",
-          "unknown": "无法完成登录，请重试。"
-        }
-      },
-      "computer": {
-        "separate": "此 token 只保存在 {{name}} 上。",
-        "signInIntro": "登录 Claude，{{brand}} 会把 token 放到 {{name}} 上。",
-        "addTitle": "为 {{name}} 添加 setup token",
-        "replaceTitle": "替换 {{name}} 上的 setup token",
-        "removeTitle": "从 {{name}} 移除 setup token？",
-        "removeBody": "在你添加新 token 前，Claude Code 无法在这台电脑上运行。",
-        "removeBodySaved": "之后这台电脑上的 Claude Code 将使用你已保存的 token。",
-        "ownToken": "使用这台电脑自己的 token",
-        "savedToken": "使用你已保存的 token",
-        "noToken": "这台电脑还没有 setup token",
-        "policyBlocked": "这台电脑上装有你所在组织的 Claude Code 策略，因此 {{brand}} 无法在这里运行 Claude Code。",
-        "savedRejected": "Claude 拒绝了你已保存的 token，它可能已过期或被撤销。",
-        "offline": "这台电脑未在运行，无法检查它的 token。",
-        "addOwn": "为它添加 token",
-        "checking": "正在向 Claude 确认它的 token 是否有效",
-        "clis": "同时运行的 Claude Code Agent 数",
-        "clisAutomatic": "自动（{{count}}）",
-        "clisHelp": "这台电脑同时运行的 Claude Code Agent 数量，包括子 Agent。每个约占用 150 到 300 MB 内存。选“自动”时，每 2 GB 内存运行一个。"
-      },
-      "optOut": {
-        "saved": "Claude Code 已关闭，但你的 setup token 仍处于保存状态。",
-        "computer": "Claude Code 已关闭，但这台电脑上仍有它的 setup token。"
-      },
-      "savedTag": "Setup token",
       "hosted": {
-        "heading": "Claude Code 在哪里运行",
         "local": "在你自己的电脑上",
-        "localDetail": "由你自己的电脑运行，{{brand}} 不保留 setup token。",
-        "stored": "在云端计算机上，使用 {{brand}} 为你保存的 setup token",
-        "storedDetail": "由中型及以上的云端计算机运行，{{brand}} 加密保存你的 setup token。",
-        "paused": "此服务器已暂停在云端计算机上运行，你自己的电脑照常运行。",
-        "blocked": "你的账户无法保存 setup token。Claude Code 在你自己的电脑上照常运行。"
-      },
-      "consent": {
-        "title": "让 {{brand}} 保存你的 setup token？",
-        "encrypted": "{{brand}} 会加密保存你的 token，只用于为你的对话运行 Claude Code。每轮对话，{{brand}} 会把 token 发给运行这轮对话的计算机。{{brand}} 的服务器也会用它检查 token 是否仍然可用。",
-        "unattended": "用量计入你的 Claude 套餐，包括自动化、唤醒以及其他 Agent 发来的对话。",
-        "terms": "这种使用方式适用 Anthropic 为你的 Claude 套餐制定的条款，你需要自行确保遵守。Anthropic 可能会限制或停用它认定违反条款的账户。",
-        "undo": "你可以随时切换回来，{{brand}} 会立即删除此 token。",
-        "confirm": "保存我的 token",
-        "agree": "我同意让 {{brand}} 保存我的 setup token",
-        "termsLink": "阅读 Anthropic 条款"
-      },
-      "leaveStored": {
-        "title": "停止保存你的 setup token？",
-        "body": "{{brand}} 会立即删除它，正在使用它的对话会停止。有自己 token 的电脑不受影响。",
-        "confirm": "删除 token",
-        "failed": "切换失败，你的 token 仍处于保存状态。请重试。"
+        "stored": "在云端计算机上，使用 {{brand}} 为你保存的 setup token"
       },
       "setup": {
         "pickNote": "Claude Pro 或 Max，在你的电脑上运行",
@@ -1520,231 +1184,7 @@
         "savedDetailCloud": "用于在你的云端计算机上运行 Claude Code",
         "savedDetailServer": "用于在此服务器上运行 Claude Code",
         "tooSmallTitle": "规格不足，无法运行 Claude Code"
-      },
-      "medium": {
-        "resize": "改为中型",
-        "isSmall": "{{name}} 是小型计算机，而 Claude Code 只在中型及以上的云端计算机上运行。",
-        "restarts": "改为中型会重启它，几分钟后工作区即可恢复使用。",
-        "notOnPlan": "当前套餐不含中型计算机。",
-        "changing": "它正在改为中型。",
-        "ownInstead": "也可以在你自己的电脑上运行 Claude Code：开启远程控制的 Mac，或通过 SSH 连接的电脑。",
-        "row": "Claude Code 只在中型及以上的云端计算机上运行。",
-        "rowResize": "改为中型会让它重启几分钟。",
-        "rowPlan": "Claude Code 只在中型及以上的计算机上运行，而当前套餐不含中型。",
-        "rowResizing": "正在改为中型，完成后 Claude Code 即可在此运行。"
-      },
-      "steps": {
-        "done": "已完成",
-        "setUp": "设置 Claude Code",
-        "lead": {
-          "plan": "用你的 Claude 套餐，在 {{home}} 的云端计算机上运行 Claude Code。按顺序完成这三步。",
-          "medium": "下一步：把 {{home}} 的计算机改为{{size}}。",
-          "mediumPlan": "你已升级到 {{plan}}。下一步：把 {{home}} 的计算机改为{{size}}。",
-          "token": "就差一步了：登录 Claude。",
-          "tokenWhile": "就差一步了：计算机更改期间，先登录 Claude。"
-        },
-        "plan": {
-          "title": "含{{size}}及以上计算机的套餐",
-          "why": "Claude Code 需要含{{size}}及以上计算机的套餐。计算机越大，并行运行多个会话和子 Agent 的空间越多。",
-          "choose": "选择套餐",
-          "doneTitle": "{{plan}} 套餐",
-          "doneTitleUnnamed": "当前套餐",
-          "doneDetail": "最高可用{{size}}计算机。"
-        },
-        "medium": {
-          "title": "把 {{home}} 的计算机改为{{size}}",
-          "locked": "需要几分钟，文件会保留。",
-          "pushFirst": "请先推送。",
-          "apply": "备份并改为{{size}}",
-          "running": "正在改为{{size}}",
-          "runningNote": "需要几分钟，关闭这里也会继续进行。期间可以先登录 Claude。",
-          "doneTitle": "{{size}}计算机",
-          "doneDetail": "{{home}} 的计算机已是{{size}}。"
-        },
-        "token": {
-          "title": "登录 Claude",
-          "detail": "添加你的 setup token。",
-          "locked": "添加你的 setup token。计算机更改期间也可以添加。",
-          "doneTitle": "已登录 Claude",
-          "turnOnFailed": "无法开启 Claude Code，请重试。"
-        },
-        "own": {
-          "lead": "有 Mac 或服务器？",
-          "link": "改为在你自己的电脑上运行 Claude Code"
-        },
-        "picker": {
-          "plan": "需要含{{size}}及以上计算机的套餐。",
-          "medium": "需要一台{{size}}计算机。",
-          "resizing": "所在计算机正在改为{{size}}。",
-          "token": "需要先登录 Claude。"
-        },
-        "defaultHeld": "Claude Code 还没设置好，在此之前 {{home}} 的对话会使用 {{fallback}}。",
-        "composerHeld": "你的默认模型 {{model}} 需要先设置 Claude Code，所以这个对话使用 {{fallback}}。"
       }
-    },
-    "claude": {
-      "name": "Claude",
-      "intro": "在 claude.ai 登录，然后粘贴页面显示的代码。",
-      "pickNote": "Claude Pro 或 Max，由 {{brand}} 调用",
-      "need": "Claude Pro 或 Max 套餐。",
-      "usage": "用量计入您的 Claude 套餐，不消耗 {{brand}} 积分。",
-      "usageOss": "用量计入您的 Claude 套餐。",
-      "time": "大约一分钟。",
-      "consent": "我连接的是我自己的 Claude 账户。用量计入我的 Claude 套餐，登录信息将加密存储。",
-      "start": "继续",
-      "starting": "正在准备登录",
-      "stepOpen": "打开 claude.ai 并批准",
-      "stepPaste": "复制 Claude 显示的代码并粘贴到下方，代码正确时会自动连接。",
-      "pasteLabel": "来自 claude.ai 的代码",
-      "pastePlaceholder": "code#state",
-      "pasteBarePage": "这是 Claude 页面的地址，不是代码。请复制页面上显示的代码。",
-      "pasteCodeOnly": "代码似乎不完整。请复制完整代码，包括 # 之后的部分。",
-      "pasteUnknown": "这看起来不像 Claude 页面上的代码。",
-      "submit": "连接",
-      "connecting": "正在连接",
-      "openAgain": "再次打开 claude.ai",
-      "restart": "重新开始",
-      "failNext": "重新开始以获取新代码。",
-      "failNextTransient": "这通常很快恢复，请稍后重试。",
-      "fail": {
-        "invalid_callback_input": "这看起来不像 Claude 页面上的代码。请粘贴完整代码。",
-        "state_mismatch": "该代码属于另一次登录。",
-        "no_pending_flow": "此次登录已过期或已被使用。",
-        "exchange_failed": "Claude 未接受该代码。",
-        "upstream_unavailable": "无法连接到 Claude，请再次提交代码。",
-        "save_failed": "无法保存您的账户。",
-        "redis_unavailable": "暂时无法连接账户，请稍后再次提交代码。",
-        "unavailable": "此账户无法使用 Claude 登录。",
-        "unknown": "连接时出现问题。"
-      },
-      "signInLabel": "在 claude.ai 上登录",
-      "open": "打开 claude.ai",
-      "expiresIn": "登录链接将在 {{time}} 后过期",
-      "stepConnect": "正在连接您的套餐",
-      "paste": "粘贴",
-      "endsOn": "此登录方式将于 {{date}} 停用。",
-      "switchToClaudeCode": "切换到 Claude Code",
-      "legacy": "旧版",
-      "legacyName": "{{name}}（旧版）",
-      "useClaudeCode": "原生 Claude Code 模式已正式上线，请用它替换此登录方式。"
-    },
-    "grok": {
-      "name": "Grok",
-      "intro": "使用一个短代码登录您的 Grok 账户。",
-      "pickNote": "包含 API 访问权限的 Grok 套餐",
-      "need": "包含 API 访问权限的 Grok 套餐。",
-      "usage": "用量计入您的 Grok 套餐，不消耗 {{brand}} 积分。",
-      "usageOss": "用量计入您的 Grok 套餐。",
-      "time": "大约一分钟。",
-      "consent": "我连接的是我自己的 Grok 账户。用量计入我的 Grok 套餐，登录信息将加密存储。",
-      "start": "获取我的代码",
-      "starting": "正在获取代码",
-      "yourCode": "您的代码",
-      "codeToMatch": "SpaceXSI 页面上应显示此代码",
-      "stepCopy": "复制代码",
-      "stepCopied": "代码已复制到剪贴板",
-      "stepOpen": "打开 SpaceXSI 并粘贴代码",
-      "stepOpenPrefilled": "打开 SpaceXSI，代码已为您填好。",
-      "stepConfirm": "确认 SpaceXSI 显示的代码与此一致",
-      "stepApprove": "在 SpaceXSI 上批准，本页面会自动继续。",
-      "stepPlan": "正在连接您的账户",
-      "expiresIn": "代码将在 {{time}} 后过期",
-      "retrying": "暂时无法连接 SpaceXSI，仍在重试。",
-      "open": "打开 SpaceXSI",
-      "openAgain": "再次打开 SpaceXSI",
-      "newCode": "获取新代码",
-      "failNext": "获取新代码以重新开始。",
-      "failNextTransient": "这通常很快恢复，请稍后重试。",
-      "fail": {
-        "denied": "登录已在 SpaceXSI 页面被拒绝。",
-        "expired": "代码在批准前已过期。",
-        "no_pending_flow": "此次登录已结束或已被使用。",
-        "redis_unavailable": "暂时无法连接账户。",
-        "device_flow_unavailable": "SpaceXSI 暂时不提供代码登录。",
-        "upstream_unavailable": "无法连接到 SpaceXSI。",
-        "device_poll_failed": "SpaceXSI 终止了此次登录。",
-        "exchange_failed": "SpaceXSI 未接受此次登录。",
-        "save_failed": "无法保存您的账户。",
-        "unknown": "连接时出现问题。"
-      }
-    },
-    "summary": {
-      "plan": "套餐",
-      "models": "已添加的模型",
-      "noModels": "此套餐暂无模型。"
-    },
-    "apiKey": {
-      "save": "保存密钥",
-      "update": "保存更改",
-      "saving": "正在保存",
-      "saveFailed": "无法保存密钥，请重试。",
-      "keepSaved": "留空则保留已保存的密钥。",
-      "replacesRegion": "保存后，将替换你在{{region}}的 {{plan}} 密钥。",
-      "savedKey": "已保存的密钥",
-      "serverKey": "来自服务器设置",
-      "change": "更换密钥",
-      "edit": "编辑",
-      "creditsLeft": "此密钥剩余 {{left}}，共 {{total}}",
-      "creditsLeftNoLimit": "此密钥剩余 {{left}}",
-      "creditsUsed": "已使用 {{used}}，未设上限"
-    },
-    "models": {
-      "title": "模型",
-      "ready": "可直接使用",
-      "selectAll": "全选",
-      "yours": "您添加的",
-      "fromList": "来自服务商当前的模型列表。",
-      "fallback": "无法读取服务商的模型列表，以下为标准模型。",
-      "fallbackReauth": "重新连接后即可查看您套餐包含的模型。以下为标准模型。",
-      "fallbackRetry": "暂时无法检查您的套餐。以下为标准模型。",
-      "fallbackRefused": "服务商在列出模型时拒绝了此密钥。以下为标准模型。",
-      "fallbackNoApiAccess": "您的套餐不包含 API 访问权限，因此这些模型无法运行。可改用 SpaceXSI API 密钥。",
-      "refresh": "刷新",
-      "missingKey": "此密钥不可用：{{models}}。",
-      "missingPlan": "您的套餐不包含：{{models}}。",
-      "showAll": "显示全部（另有 {{count}} 个）",
-      "hideAll": "收起其余",
-      "notTuned": "未调优",
-      "notTunedNote": "{{brand}} 尚未针对这些模型调优，它们在工具调用或长时间研究上可能表现较差。",
-      "known": "已知",
-      "filterPlaceholder": "筛选模型",
-      "searchLabel": "查找模型",
-      "searchPlaceholder": "按名称搜索，例如 sonnet 或 qwen",
-      "suggested": "{{brand}} 已知的模型：",
-      "noResults": "没有支持工具调用的模型匹配“{{query}}”。可以试试这些：",
-      "moreResults": "还有 {{count}} 个，缩小搜索范围即可查看。",
-      "context": "{{size}} 上下文",
-      "price": "每百万 token 输入 {{input}} / 输出 {{output}}",
-      "save": "保存模型",
-      "saveFailed": "无法保存您的模型，请重试。"
-    },
-    "remove": {
-      "disconnectTitle": "断开 {{name}}？",
-      "disconnectBody": "其模型将从您的列表中移除。您可以随时重新连接。",
-      "disconnect": "断开连接",
-      "disconnecting": "正在断开",
-      "disconnectFailed": "无法断开连接，请重试。",
-      "removeTitle": "移除 {{name}} 密钥？",
-      "removeBody": "密钥将被删除，其模型将从您的列表、默认设置和备用模型中移除。",
-      "remove": "移除密钥",
-      "removing": "正在移除",
-      "removeFailed": "无法移除密钥，请重试。"
-    },
-    "customModel": {
-      "idLabel": "模型 ID",
-      "idPlaceholder": "端点使用的 ID，如 meta-llama/Llama-3.3-70B",
-      "nameLabel": "菜单中的名称（可选）",
-      "namePlaceholder": "默认使用模型 ID",
-      "contextLabel": "上下文窗口",
-      "contextPlaceholder": "如 128K",
-      "contextPresets": "常见大小",
-      "contextHint": "模型一次可读取的最大 token 数，可在提供商文档中查到。",
-      "contextFromList": "来自端点的模型列表。",
-      "contextInvalid": "请输入 1K 到 1 亿之间的 token 数，如 128K。",
-      "maxOutputLabel": "最大输出 token 数（可选）",
-      "maxOutputPlaceholder": "如 8K",
-      "maxOutputHint": "端点拒绝较长回复时再设置。留空则使用默认值。",
-      "maxOutputInvalid": "请输入 token 数，如 8K。"
     }
   },
   "claudeCodePlan": {
@@ -1755,9 +1195,6 @@
       "seven_day_sonnet": "Claude 套餐的每周 Sonnet 限额",
       "seven_day_overage_included": "Claude 套餐的每周 Fable 限额"
     },
-    "limitTitle": "Claude 套餐已达限额",
-    "otherModel": "换个模型继续",
-    "retryNow": "立即重试",
     "stopped": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。",
     "stoppedBilled": "{{window}}已用完，本轮已停止，将于 {{time}} 重置。已在进行中的请求计入了你的额外用量。",
     "stoppedUnknown": "Claude 套餐的限额已用完，本轮已停止。",
@@ -1774,15 +1211,6 @@
     "creditsUnknown": "Claude 套餐的限额已用完，重置前 Claude Code 将使用你的额外用量运行。",
     "picker": "套餐限额已用完，{{time}} 重置",
     "pickerUnknown": "套餐限额已用完",
-    "runsOut": {
-      "title": "Claude 套餐用完时",
-      "stop": "停止",
-      "stopDetail": "Claude Code 在套餐达到限额时停止，等待重置。不会改用其他模型。",
-      "credits": "使用额外用量",
-      "creditsDetail": "如果你的 Claude 账户开启了额外用量，Claude Code 会继续用它运行。",
-      "note": "{{names}} 上的 Claude 账户开启了额外用量。超出限额的第一次请求会在 {{brand}} 停止之前计入额外用量。如果永远不想使用，请在 claude.ai 中关闭。",
-      "noteLink": "打开 claude.ai 用量设置"
-    },
     "short": {
       "five_hour": "5 小时",
       "seven_day": "7 天",
@@ -1791,32 +1219,7 @@
       "seven_day_overage_included": "7 天 Fable"
     },
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
-    "hideNearing": "重置前不再提示",
-    "limitDetail": "{{short}}限额已用完，{{time}} 重置",
-    "limitReached": "已达限额",
-    "pending": "下一轮 Claude Code 运行后显示套餐用量",
-    "asOf": "截至{{ago}}，来自这个 token 最近一次 Claude Code 请求。在 claude.ai 和你自己的 Claude Code 中的使用也计入。",
-    "table": {
-      "computer": "电脑",
-      "token": "Token",
-      "account": "账户",
-      "resets": "重置"
-    },
-    "meter": {
-      "title": "{{name}} 上的 Claude 套餐",
-      "tip": "截至{{ago}}。5 小时将于 {{time5}} 重置，7 天将于 {{time7}} 重置。",
-      "empty": "首轮运行后显示用量",
-      "resets": "5 小时将于 {{time5}} 重置，7 天将于 {{time7}} 重置。"
-    },
-    "check": {
-      "now": "立即检查",
-      "running": "检查中…",
-      "tip": "用你的 Claude 套餐发送一次很小的请求来读取用量。",
-      "held": "{{time}} 后可再次检查。",
-      "failed": "无法连接 Claude 检查用量，请稍后再试。",
-      "computerUnreached": "无法连接这台电脑查看用量，请稍后再试。",
-      "unsaved": "Claude 已响应，但用量未能更新，请稍后再试。"
-    }
+    "limitDetail": "{{short}}限额已用完，{{time}} 重置"
   },
   "claudeCodeAnnouncement": {
     "title": "原生 Claude Code 模式上线了",
@@ -1828,127 +1231,26 @@
   },
   "palette": {
     "copyFailed": "无法复制到剪贴板",
-    "title": "搜索与命令",
-    "label": "搜索对话、文件、设置，或直接提问",
-    "placeholder": "搜索对话、文件、设置，或直接提问",
     "untitledThread": "未命名对话",
     "analystIn": "{{workspace}} 的分析师",
     "askTitle": "提问“{{query}}”",
-    "actionsFor": "{{name}} 的操作",
-    "group": {
-      "recent": "最近",
-      "actions": "操作",
-      "topHit": "最佳匹配",
-      "threads": "对话",
-      "workspaces": "工作区",
-      "skills": "技能",
-      "places": "页面与设置",
-      "ask": "提问",
-      "turns": "对话内容",
-      "files": "文件"
-    },
     "kind": {
-      "workspace": "工作区",
-      "page": "页面",
       "bot": "Bot"
     },
     "do": {
       "open": "打开",
       "openInNewTab": "在新标签页打开",
       "copyLink": "复制链接",
-      "newThreadIn": "在 {{workspace}} 新建对话",
-      "openInPlugins": "在插件中打开",
-      "useSkill": "在新对话中使用",
-      "run": "执行",
       "ask": "提问",
-      "back": "返回",
-      "move": "移动",
-      "close": "关闭",
-      "actions": "操作",
       "openAtTurn": "定位到这一轮",
       "openThread": "打开对话",
-      "searchIn": "在其中搜索",
       "copyPath": "复制路径"
-    },
-    "action": {
-      "newThread": "新建对话",
-      "newWorkspace": "新建工作区",
-      "newAutomation": "新建自动化",
-      "lightTheme": "切换到浅色主题",
-      "darkTheme": "切换到深色主题"
-    },
-    "keywords": {
-      "newThread": "对话 聊天 开始 提问 Agent chat new thread",
-      "newWorkspace": "创建 文件夹 项目 workspace",
-      "newAutomation": "定时 提醒 周期 简报 automation",
-      "theme": "外观 深色 浅色 模式 颜色 theme dark light"
     },
     "search": "搜索",
     "inThisThread": "{{agent}}，在此对话中",
     "you": "你",
-    "busy": "搜索过于频繁，请稍后再试。",
-    "searchFailed": "无法搜索对话。",
-    "kindFailed": {
-      "threads": "暂时无法搜索对话标题。",
-      "turns": "暂时无法搜索对话内容。",
-      "files": "暂时无法搜索文件。"
-    },
-    "noMatches": "无匹配结果",
-    "showAll": {
-      "threads": "显示全部对话",
-      "turns": "显示全部对话内容匹配",
-      "files": "显示全部文件"
-    },
-    "preview": {
-      "missing": "暂无可预览的内容。",
-      "failed": "无法加载预览。"
-    },
-    "scope": {
-      "label": "在 {{scope}} 中搜索",
-      "leave": "退出此范围",
-      "workspacePlaceholder": "搜索这里的对话和文件，或向 Agent 提问",
-      "threadPlaceholder": "在此对话中搜索，或继续写",
-      "threadHint": "在此对话中搜索",
-      "noThreads": "这里还没有对话。",
-      "kinds": {
-        "files": "文件",
-        "threads": "对话",
-        "turns": "对话内容",
-        "workspaces": "工作区",
-        "actions": "操作"
-      },
-      "placeholders": {
-        "files": "按文件名或路径搜索文件",
-        "threads": "搜索对话标题",
-        "turns": "搜索对话中说过的内容",
-        "workspaces": "搜索工作区",
-        "actions": "搜索操作、页面与设置"
-      },
-      "kindIn": "在 {{place}} 中搜索{{kind}}",
-      "filesHint": "输入文件名或路径的一部分。",
-      "turnsHint": "输入你或 Agent 说过的话。"
-    },
-    "keys": {
-      "enter": "回车：{{action}}。",
-      "actions": "右方向键：更多操作。",
-      "askMac": "Command 加回车：向 Agent 提问。",
-      "askOther": "Ctrl 加回车：向 Agent 提问。",
-      "back": "左方向键或 Esc：返回。",
-      "scope": "Tab：在其中搜索。",
-      "leave": "退格键或 Esc：退出在 {{scope}} 中的搜索。",
-      "editBack": "Esc，或在输入框为空时按退格键：返回。"
-    },
-    "prefixes": {
-      "label": "先输入以下前缀，只搜索一类内容：",
-      "files": "文件",
-      "threads": "对话",
-      "turns": "对话内容",
-      "workspaces": "工作区",
-      "actions": "操作"
-    },
     "pinned": "已置顶",
     "unpinned": "已取消置顶",
-    "editLabel": "{{action}}：{{name}}",
     "rename": {
       "placeholder": "新标题"
     }
@@ -2066,24 +1368,6 @@
       "inDays": "{{n}} 天后"
     }
   },
-  "menubar": {
-    "open": "打开 {{brand}}",
-    "settings": "桌面应用设置",
-    "agent": {
-      "title": "Agent",
-      "running": "运行中",
-      "needsInput": "等待输入",
-      "finished": "已完成，未查看",
-      "untitled": "未命名对话",
-      "empty": "没有正在运行或等待您处理的任务。",
-      "more": "还有 {{count}} 个"
-    },
-    "signedOut": {
-      "title": "登录 {{brand}}",
-      "body": "登录后，这里会显示 Agent 的工作进度。",
-      "action": "登录"
-    }
-  },
   "marketIndex": {
     "GSPC": {
       "long": "标普 500",
@@ -2105,9 +1389,6 @@
       "long": "VIX",
       "short": "VIX"
     }
-  },
-  "desktopApp": {
-    "untitledThread": "未命名对话"
   },
   "organization": {
     "who": {
@@ -2160,9 +1441,7 @@
       "checkAgain": "重新检查",
       "checking": "正在检查…",
       "stillEnded": "访问权限尚未恢复。",
-      "signOut": "退出登录",
-      "turnStopped": "已停止：此账户在 {{organization}} 的访问权限已结束",
-      "turnStoppedUnnamed": "已停止：此账户通过所在组织获得的访问权限已结束"
+      "signOut": "退出登录"
     },
     "modelAccess": {
       "bothOff": "{{who}}不允许使用你自己的 API 密钥或订阅。",
@@ -2172,11 +1451,6 @@
       "savedStays": "已保存的内容会留在这里，暂不使用，以备规则调整。"
     },
     "picker": {
-      "foot": {
-        "allowList": "{{who}}决定你可以使用哪些模型。",
-        "ownApiKeys": "{{who}}不允许通过你自己的 API 密钥使用模型。",
-        "ownSubscriptions": "{{who}}不允许通过你自己的订阅使用模型。"
-      },
       "row": {
         "allowList": "{{whoMid}}不允许使用",
         "custom": "{{whoMid}}限定了模型列表，你自己的模型无法使用",
@@ -2187,60 +1461,14 @@
     "setup": {
       "nothingToConnect": "此账户的模型由{{who}}提供，这里无需连接。"
     },
-    "connectors": {
-      "title": "组织",
-      "setUpBy": "由{{organization}}设置",
-      "setUpByUnnamed": "由你所在的组织设置",
-      "offIn_other": "在 {{count}} 个工作区中已关闭",
-      "shared": "共享访问",
-      "yourSignIn": "你的登录",
-      "signInLine": "使用你自己的 {{name}} 账号登录",
-      "signInStopped": "登录已失效",
-      "notAnswering": "没有响应，暂时无法列出它的工具",
-      "signIn": "登录",
-      "signInAgain": "重新登录",
-      "signOut": "退出登录",
-      "signInFailed": "无法开始登录",
-      "signOutFailed": "无法退出登录",
-      "unreadable": "暂时无法读取你所在组织的连接器。",
-      "heldBack": "已暂停",
-      "ownOff": "{{who}}不允许使用你自己的连接器。它们会保留，规则放开后即可再次使用。",
-      "heldBackReason": "{{who}}不允许使用你自己的连接器。规则放开后，插件下次更新时会安装它。"
-    },
-    "share": {
-      "paused": "公开链接已暂停",
-      "cantShare": "{{who}}不允许无需登录即可打开的链接，因此无法分享此对话。",
-      "pausedBody": "在{{whoMid}}不允许公开链接期间，访客无法打开此链接。关闭它即可彻底停止分享。",
-      "pausedShort": "在{{whoMid}}不允许公开链接期间，访客无法打开此链接。",
-      "publishOff": "无法发布：{{whoMid}}不允许无需登录即可打开的链接。",
-      "audienceLabel": "谁可以打开",
-      "audienceAnyone": "任何拥有链接的人",
-      "audienceMembers": "{{organization}}的成员",
-      "audienceMembersUnnamed": "你所在组织的成员",
-      "membersLinkEnabled": "成员链接已启用",
-      "membersInstead": "{{who}}不允许无需登录即可打开的链接。你仍可以把此对话分享给所在组织的成员。",
-      "membersCanView": "{{organization}}的成员登录后，可以通过此链接查看对话。",
-      "membersCanViewUnnamed": "你所在组织的成员登录后，可以通过此链接查看对话。",
-      "fileMembersHint": "{{organization}}的成员登录后可以打开此文件。",
-      "fileMembersHintUnnamed": "你所在组织的成员登录后可以打开此文件。",
-      "publishMembersInstead": "无法向所有人发布：{{whoMid}}不允许无需登录即可打开的链接。选择所在组织的成员即可发布此文件。"
-    },
     "machines": {
       "notAllowed": "不允许",
       "cardBody": "{{who}}不允许在你自己的机器上工作。",
       "cantBeUsed": "无法使用。",
       "heldBody": "{{who}}不允许在你自己的机器上工作。它的工作区和文件都会保留。"
     },
-    "features": {
-      "on": "开启",
-      "off": "关闭",
-      "keptOn": "{{who}}保持开启此功能。",
-      "turnedOff": "{{who}}关闭了此功能。"
-    },
     "unknown": {
-      "banner": "暂时无法读取你所在组织的设置。在恢复之前，对话和功能会暂停。",
-      "notSent": "这条消息未发送",
-      "notSentBody": "暂时无法读取你所在组织的设置。问题在我们这边，请几分钟后再试。"
+      "banner": "暂时无法读取你所在组织的设置。在恢复之前，对话和功能会暂停。"
     },
     "twoSentences": "{{first}}{{next}}"
   },
@@ -2544,12 +1772,6 @@
     "import": "导入",
     "publish": "发布",
     "unpublish": "取消发布",
-    "secretPlaceholder": "粘贴或输入值",
-    "secretFailed": "未能保存密钥，请重试。",
-    "secretNotWaiting": "这个请求已经结束，密钥没有保存。",
-    "secretUndelivered": "已保存，但请求已经结束，Agent 没有收到通知。",
-    "secretLimit": "密钥已存满 {{max}}/{{max}} 个。请先删除一个不再使用的密钥，再保存这个。",
-    "secretTakenMeanwhile": "在此期间，“{{name}}”已在别处保存，现在保存会替换它。",
     "makeLive": "上线",
     "rollBack": "回滚",
     "discard": "丢弃",
@@ -2580,14 +1802,7 @@
     "accept": "接受",
     "notNow": "以后再说",
     "accepted": "已接受，你的 Agent 现在可以使用 {{name}} 了。",
-    "failed": "未能为你开通 {{name}} 账户，请稍后再试。",
-    "notification": "你的 Agent 需要你接受 {{name}} 的服务条款"
-  },
-  "linkMenu": {
-    "openInBrowser": "在 Agent 浏览器中打开",
-    "openInDrive": "在 Drive 中打开",
-    "openInNewTab": "在新标签页中打开",
-    "copyLink": "复制链接"
+    "failed": "未能为你开通 {{name}} 账户，请稍后再试。"
   },
   "pageTabs": {
     "label": "已打开的页面",

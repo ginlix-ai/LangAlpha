@@ -95,7 +95,7 @@ export default function ProviderStep() {
       onClick={addCustom}
       className={cn('self-start', QUIET_LINK)}
     >
-      {t('modelAccess.customProvider')}
+      {t('models:modelAccess.customProvider')}
     </button>
   );
 
@@ -116,7 +116,7 @@ export default function ProviderStep() {
             planGroups={ownKeys ? planGroups : []}
             signIns={ownSubscriptions}
             configured={configuredSet}
-            onPickSignIn={(p) => goOn({ method: 'oauth', list: 'oauth', provider: p, displayName: t(`modelAccess.${subscriptionKey(p)}.name`), modelsFrom: p })}
+            onPickSignIn={(p) => goOn({ method: 'oauth', list: 'oauth', provider: p, displayName: t(`models:modelAccess.${subscriptionKey(p)}.name`), modelsFrom: p })}
             onPickPlan={pickKeyGroup('oauth')}
             claudeSignIn={!answering}
             claudeCode={answering ? undefined : claudeCodeChoice(claudeCode, claudeCodeUnread, () => navigate('/setup/claude-code'))}

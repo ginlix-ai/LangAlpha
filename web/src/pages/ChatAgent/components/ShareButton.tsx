@@ -63,7 +63,7 @@ export default function ShareButton({
           style={{
             color: isShared ? 'var(--color-accent-primary)' : 'var(--color-text-primary)',
           }}
-          title={t('share.shareConversation')}
+          title={t('filePanel:share.shareConversation')}
         >
           <Share2 className="size-5 md:size-4" />
         </button>

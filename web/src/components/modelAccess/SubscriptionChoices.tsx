@@ -48,7 +48,7 @@ export function SubscriptionChoices({
       {signIns && (
       <section className="flex flex-col gap-1">
         <h4 className="px-3 text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.signInPlans')}
+          {t('models:modelAccess.signInPlans')}
         </h4>
         <ul className="flex flex-col gap-1">
           {SUBSCRIPTIONS.flatMap((s) => {
@@ -57,9 +57,9 @@ export function SubscriptionChoices({
               <ProviderChoice
                 key={s.provider}
                 markProvider={s.provider}
-                name={t(`modelAccess.${s.key}.name`)}
-                tag={s.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('modelAccess.claude.legacy') : undefined}
-                note={t(`modelAccess.${s.key}.pickNote`)}
+                name={t(`models:modelAccess.${s.key}.name`)}
+                tag={s.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('models:modelAccess.claude.legacy') : undefined}
+                note={t(`models:modelAccess.${s.key}.pickNote`)}
                 connected={configured.has(s.provider)}
                 onPick={() => onPickSignIn(s.provider)}
               />,
@@ -83,7 +83,7 @@ export function SubscriptionChoices({
       {planGroups.length > 0 && (
         <section className="flex flex-col gap-1">
           <h4 className="px-3 text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('modelAccess.codingPlans')}
+            {t('models:modelAccess.codingPlans')}
           </h4>
           <ul className="flex flex-col gap-1">
             {planGroups.map((g) => <ProviderRow key={g.group} g={g} configured={configured} onPick={onPickPlan} layout="list" />)}

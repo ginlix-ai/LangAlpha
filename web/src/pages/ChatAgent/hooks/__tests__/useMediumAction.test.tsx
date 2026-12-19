@@ -133,7 +133,7 @@ describe('useMediumAction, what gets it to Medium', () => {
     act(() => result.current?.go());
     expect(h.openComputerSpec).toHaveBeenCalledWith('c-1', claudeCodeSpecRequest('c-1', undefined, 'max'));
     expect(claudeCodeSpecRequest('c-1', undefined, 'max')).toEqual({
-      tier: 'performance', planUrl: planUrlFor('c-1', undefined, 'max'), leadKey: 'modelAccess.claudeCode.medium.rowPlan',
+      tier: 'performance', planUrl: planUrlFor('c-1', undefined, 'max'), leadKey: 'models:modelAccess.claudeCode.medium.rowPlan',
     });
   });
 

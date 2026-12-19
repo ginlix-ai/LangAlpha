@@ -14,15 +14,15 @@ export function RuleStopRow({ stop, message, className }: { stop: RuleStop; mess
     case 'rule':
       return <RuleRefusalRow refusal={stop.refusal} className={className} />;
     case 'suspended':
-      return <RuleRow className={className} title={orgWords(t, stop.organization, 'organization.suspended.turnStopped')} />;
+      return <RuleRow className={className} title={orgWords(t, stop.organization, 'org:organization.suspended.turnStopped')} />;
     case 'limit':
       return <RuleRow icon={Gauge} title={message} className={className} />;
     case 'rules_unknown':
       return (
         <RuleRow
           icon={Building2}
-          title={t('organization.unknown.notSent')}
-          body={t('organization.unknown.notSentBody')}
+          title={t('org:organization.unknown.notSent')}
+          body={t('org:organization.unknown.notSentBody')}
           className={className}
         />
       );

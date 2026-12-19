@@ -216,7 +216,7 @@ const BASE_SETTINGS = {
   language: { section: 'general', anchor: 'language', labelKey: 'settings:locale', descKey: 'settings:localeDesc' },
   timezone: { section: 'general', anchor: 'timezone', labelKey: 'settings:timezone', descKey: 'settings:timezoneDesc' },
   linkTarget: { section: 'general', anchor: 'link-target', labelKey: 'settings:shareLinkOpen', descKey: 'settings:shareLinkOpenDesc', desktopOnly: true },
-  guides: { section: 'general', anchor: 'guides', labelKey: 'onboarding.settings.sectionTitle', descKey: 'onboarding.settings.description' },
+  guides: { section: 'general', anchor: 'guides', labelKey: 'welcome:onboarding.settings.sectionTitle', descKey: 'welcome:onboarding.settings.description' },
   // Drawn as Mode under the Theme heading, and still looked for as the theme.
   theme: { section: 'appearance', anchor: 'theme', labelKey: 'settings:themeMode', descKey: 'settings:themeDesc', alsoKeys: ['settings:theme'] },
   fontSize: { section: 'appearance', anchor: 'font-size', labelKey: 'settings:fontSize', descKey: 'settings:fontSizeDesc' },
@@ -266,7 +266,7 @@ const BASE_SETTINGS = {
     ],
   },
   newComputer: { section: 'computers', anchor: 'new-computer', labelKey: 'computer.newComputer' },
-  modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'modelAccess.description' },
+  modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'models:modelAccess.description' },
   defaultModels: { section: 'model', anchor: 'default-models', labelKey: 'settings:defaultModels', descKey: 'settings:defaultModelsDesc' },
   defaultModelScope: { section: 'model', anchor: 'default-model-scope', labelKey: 'settings:defaultModelChange.scopeLabel', descKey: 'settings:defaultModelChange.scopeDesc' },
   quickAccess: { section: 'model', anchor: 'quick-access', labelKey: 'settings:starredModels', descKey: 'settings:starredModelsDesc' },

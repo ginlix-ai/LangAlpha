@@ -4520,14 +4520,14 @@ async function bridgeTables() {
 
 /** Every string a pack rewords in base's catalogs, by key as base code reads it. */
 const REWORDED = [
-  'palette.label',
-  'palette.placeholder',
-  'menubar.signedOut.body',
+  'commandPalette:palette.label',
+  'commandPalette:palette.placeholder',
+  'settings:menubar.signedOut.body',
   'workspace.cosStarter1',
   'workspace.cosStarter2',
   'workspace.cosStarter3',
   'onboarding.gettingStarted.tasks.firstChat.desc',
-  'onboarding.welcome.agent.proactivity.when_needed.desc',
+  'welcome:onboarding.welcome.agent.proactivity.when_needed.desc',
   'sharedWorkspace.create.namePlaceholder',
   'chatView:report.thumbs.categories.wrongTicker',
   'automation:tagline',

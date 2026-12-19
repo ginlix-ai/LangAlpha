@@ -16,8 +16,8 @@ import { ModeCard } from './ModeCard';
 import { ConsentDialog } from '@/components/modelAccess/ClaudeCodeConsentDialog';
 
 const MODES: readonly { mode: ClaudeCodeCustodyMode; label: string; detail: string }[] = [
-  { mode: 'local', label: CLAUDE_CODE_MODE_LABELS.local, detail: 'modelAccess.claudeCode.hosted.localDetail' },
-  { mode: 'stored', label: CLAUDE_CODE_MODE_LABELS.stored, detail: 'modelAccess.claudeCode.hosted.storedDetail' },
+  { mode: 'local', label: CLAUDE_CODE_MODE_LABELS.local, detail: 'models:modelAccess.claudeCode.hosted.localDetail' },
+  { mode: 'stored', label: CLAUDE_CODE_MODE_LABELS.stored, detail: 'models:modelAccess.claudeCode.hosted.storedDetail' },
 ];
 
 /** What the choice is asking before it switches: consent to store the token,
@@ -95,7 +95,7 @@ export function ClaudeCodeHostedChoice({ tooSmall, onAddToken, onAsking }: {
     <section aria-labelledby={headingId} className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-3">
         <h3 id={headingId} className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('modelAccess.claudeCode.hosted.heading')}
+          {t('models:modelAccess.claudeCode.hosted.heading')}
         </h3>
         {choosing ? <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.saving')}</span> : CLAUDE_CODE_DOCS && (
           <a
@@ -118,12 +118,12 @@ export function ClaudeCodeHostedChoice({ tooSmall, onAddToken, onAsking }: {
       {shown !== 'stored' && custody.offered.includes('stored') && tooSmall.length > 0 && (
         <div className="flex flex-col gap-2 rounded-md px-3 py-2.5" style={{ backgroundColor: 'var(--color-bg-card)' }}>
           {tooSmall.map((c) => <TooSmallNote key={c.computer_id} computerId={c.computer_id} name={c.name} />)}
-          <Note>{t('modelAccess.claudeCode.medium.ownInstead')}</Note>
+          <Note>{t('models:modelAccess.claudeCode.medium.ownInstead')}</Note>
         </div>
       )}
-      {custody.blocked && <Note>{t('modelAccess.claudeCode.hosted.blocked')}</Note>}
-      {paused && <Note>{t('modelAccess.claudeCode.hosted.paused')}</Note>}
-      {leaveFailed && <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{t(leaveFailed === 'turnsRunning' ? 'modelAccess.claudeCode.turnsRunning' : 'modelAccess.claudeCode.leaveStored.failed')}</p>}
+      {custody.blocked && <Note>{t('models:modelAccess.claudeCode.hosted.blocked')}</Note>}
+      {paused && <Note>{t('models:modelAccess.claudeCode.hosted.paused')}</Note>}
+      {leaveFailed && <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{t(leaveFailed === 'turnsRunning' ? 'models:modelAccess.claudeCode.turnsRunning' : 'models:modelAccess.claudeCode.leaveStored.failed')}</p>}
 
       {asking?.kind === 'consent' && <OverlayPortal><ConsentDialog onConfirm={consent} onClose={() => setAsking(null)} /></OverlayPortal>}
       {asking?.kind === 'leave' && <OverlayPortal><LeaveStoredDialog busy={choosing !== null} onConfirm={leave} onClose={() => setAsking(null)} /></OverlayPortal>}
@@ -137,12 +137,12 @@ function TooSmallNote({ computerId, name }: { computerId: string; name: string }
   const { t } = useTranslation();
   const action = useMediumAction(computerId);
   const next = !action ? null
-    : action.kind === 'plan' ? 'modelAccess.claudeCode.medium.notOnPlan'
-      : action.kind === 'resizing' ? 'modelAccess.claudeCode.medium.changing' : 'modelAccess.claudeCode.medium.restarts';
+    : action.kind === 'plan' ? 'models:modelAccess.claudeCode.medium.notOnPlan'
+      : action.kind === 'resizing' ? 'models:modelAccess.claudeCode.medium.changing' : 'models:modelAccess.claudeCode.medium.restarts';
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <p className="min-w-0 flex-1 basis-60 text-xs leading-relaxed" style={{ color: 'var(--color-text-primary)' }}>
-        {t('modelAccess.claudeCode.medium.isSmall', { name })}
+        {t('models:modelAccess.claudeCode.medium.isSmall', { name })}
         {next && <> {t(next)}</>}
       </p>
       {action && <MediumActionButton action={action} className="tap-target" />}
@@ -161,7 +161,7 @@ function LeaveStoredDialog({ busy, onConfirm, onClose }: { busy: boolean; onConf
   return (
     <ModalShell
       labelId={titleId}
-      title={t('modelAccess.claudeCode.leaveStored.title')}
+      title={t('models:modelAccess.claudeCode.leaveStored.title')}
       onClose={onClose}
       stacked
       closeDisabled={busy}
@@ -170,12 +170,12 @@ function LeaveStoredDialog({ busy, onConfirm, onClose }: { busy: boolean; onConf
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
           <Button type="button" variant="destructive" onClick={onConfirm} disabled={busy} aria-busy={busy}>
-            {t('modelAccess.claudeCode.leaveStored.confirm')}
+            {t('models:modelAccess.claudeCode.leaveStored.confirm')}
           </Button>
         </div>
       }
     >
-      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('modelAccess.claudeCode.leaveStored.body')}</p>
+      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('models:modelAccess.claudeCode.leaveStored.body')}</p>
     </ModalShell>
   );
 }

@@ -39,7 +39,7 @@ export function GridRowView({ r, cells, showFormulas, selLeft, selRight, precede
         tabIndex={-1}
         data-r={r}
         className={`excel-row-num${selLeft > 0 ? ' is-active' : ''}`}
-        title={t('excelViewer.selectRow', { n: r })}
+        title={t('pageViewer:excelViewer.selectRow', { n: r })}
       >
         {r}
       </th>
@@ -70,7 +70,7 @@ export function GridRowView({ r, cells, showFormulas, selLeft, selRight, precede
             style={cell.style}
             colSpan={cell.colSpan}
             rowSpan={cell.rowSpan}
-            title={!cell.calculated ? t('excelViewer.noCachedValue') : cell.hyperlink}
+            title={!cell.calculated ? t('pageViewer:excelViewer.noCachedValue') : cell.hyperlink}
           >
             {showFormulas && cell.formula ? withEquals(cell.formula) : cell.text}
           </td>

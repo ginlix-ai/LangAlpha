@@ -21,7 +21,7 @@ function toTermsNotification(t: TFunction, p: PendingVendorTerms): DesktopNotifi
     id: termsNotificationId(p),
     kind: 'needs_input',
     title: t('vendorTerms.title', { name: p.name }),
-    body: t('vendorTerms.notification', { name: p.name }),
+    body: t('settings:vendorTerms.notification', { name: p.name }),
     path: '/',
   };
 }

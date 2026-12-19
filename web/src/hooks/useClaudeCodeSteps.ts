@@ -136,7 +136,7 @@ export function useClaudeCodeSteps({ enabled = true }: { enabled?: boolean } = {
 export function stepsMissing(t: TFunction, { next, medium }: ClaudeCodeSteps): string {
   const step = next === 'medium' && medium.change ? 'resizing' : next;
   const size = tierLabel(t, step === 'resizing' && medium.change ? medium.change.target_tier : CLAUDE_CODE_MIN_TIER);
-  return t(`modelAccess.claudeCode.steps.picker.${step}`, { size });
+  return t(`models:modelAccess.claudeCode.steps.picker.${step}`, { size });
 }
 
 /** The hold a model picker puts on Claude Code's models while the steps are
@@ -158,6 +158,6 @@ export function useStepsHold(
   return {
     unavailable: stepsMissing(t, steps),
     fix: () => navigate(CLAUDE_CODE_CHOICE_URL),
-    fixLabel: t('modelAccess.claudeCode.steps.setUp'),
+    fixLabel: t('models:modelAccess.claudeCode.steps.setUp'),
   };
 }

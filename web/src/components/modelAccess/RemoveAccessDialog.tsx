@@ -39,7 +39,7 @@ export function RemoveAccessDialog({
       await remove(provider);
     } catch (err) {
       const detail = apiErrorDetail(err);
-      setError(typeof detail === 'string' && detail ? detail : t(subscription ? 'modelAccess.remove.disconnectFailed' : 'modelAccess.remove.removeFailed'));
+      setError(typeof detail === 'string' && detail ? detail : t(subscription ? 'models:modelAccess.remove.disconnectFailed' : 'models:modelAccess.remove.removeFailed'));
       setBusy(false);
       return;
     }
@@ -51,7 +51,7 @@ export function RemoveAccessDialog({
   return (
     <ModalShell
       labelId={titleId}
-      title={t(subscription ? 'modelAccess.remove.disconnectTitle' : 'modelAccess.remove.removeTitle', { name })}
+      title={t(subscription ? 'models:modelAccess.remove.disconnectTitle' : 'models:modelAccess.remove.removeTitle', { name })}
       onClose={onClose}
       closeDisabled={busy}
       width="narrow"
@@ -63,14 +63,14 @@ export function RemoveAccessDialog({
           </Button>
           <Button type="button" variant="destructive" onClick={confirm} disabled={busy} aria-busy={busy}>
             {busy
-              ? t(subscription ? 'modelAccess.remove.disconnecting' : 'modelAccess.remove.removing')
-              : t(subscription ? 'modelAccess.remove.disconnect' : 'modelAccess.remove.remove')}
+              ? t(subscription ? 'models:modelAccess.remove.disconnecting' : 'models:modelAccess.remove.removing')
+              : t(subscription ? 'models:modelAccess.remove.disconnect' : 'models:modelAccess.remove.remove')}
           </Button>
         </div>
       }
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {t(subscription ? 'modelAccess.remove.disconnectBody' : 'modelAccess.remove.removeBody')}
+        {t(subscription ? 'models:modelAccess.remove.disconnectBody' : 'models:modelAccess.remove.removeBody')}
       </p>
       {error && !busy && (
         <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>

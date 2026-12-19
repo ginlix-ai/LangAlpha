@@ -61,7 +61,7 @@ export function TurnFileMenuItems({ file, onOpenFile, onDownloadFile, onPublishi
           }}
         >
           <Link2 className="h-3.5 w-3.5" />
-          {t('artifact.publishEllipsis')}
+          {t('filePanel:artifact.publishEllipsis')}
         </DropdownMenuItem>
       )}
     </>

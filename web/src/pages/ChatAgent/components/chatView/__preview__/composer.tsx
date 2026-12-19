@@ -90,7 +90,7 @@ const SCENARIOS: Scenario[] = [
     id: 'lapsed',
     label: 'Lapsed sign-in: a warning on the pill, opened on its own',
     model: (t) => {
-      const text = t('chatView:chat.threadModel.lapsed', { account: t('modelAccess.codex.name'), model: 'GPT-5.5' });
+      const text = t('chatView:chat.threadModel.lapsed', { account: t('models:modelAccess.codex.name'), model: 'GPT-5.5' });
       return { key: 'lapsed:gpt-5.5', tone: 'warning', text, content: <LapsedSignInNotice reason="expired" /> };
     },
   },
@@ -98,7 +98,7 @@ const SCENARIOS: Scenario[] = [
     id: 'not-connected',
     label: 'Plan not connected: a warning on the pill, with Connect',
     model: (t) => {
-      const text = t('chatView:chat.threadModel.notConnected', { account: t('modelAccess.codex.name'), model: 'GPT-5.5' });
+      const text = t('chatView:chat.threadModel.notConnected', { account: t('models:modelAccess.codex.name'), model: 'GPT-5.5' });
       return { key: 'missing:gpt-5.5', tone: 'warning', text, content: <LapsedSignInNotice reason="missing" /> };
     },
   },

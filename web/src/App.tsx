@@ -71,7 +71,7 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // pulled the whole ChatAgent tree — plus the markdown and chart vendors it reaches
 // — into the entry chunk that every visitor loads before login.
 const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), [...__PACK_COPY_SHARE_PAGE__]));
-const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
+const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['models', 'setup']));
 // A pack's welcome flow renders in place of the whole app layout, so it is
 // the shell's to load rather than one of Main's routes. Without one,
 // `/welcome` is an address no route takes and goes to the opening page.

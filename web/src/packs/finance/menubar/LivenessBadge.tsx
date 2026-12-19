@@ -82,7 +82,7 @@ export function LivenessBadge({ active }: { active: boolean }) {
     state.kind === 'streaming'
       ? t('marketView:quote.live')
       : state.kind === 'overdue'
-        ? t('menubar.feed.overdue')
+        ? t('settings:menubar.feed.overdue')
         : (freshnessSpecText(t, state.spec) ?? '');
 
   const groups = new Map<string, { dot: LivenessDot; text: string; names: string[] }>();
@@ -98,17 +98,17 @@ export function LivenessBadge({ active }: { active: boolean }) {
   const lines = ordered.map(({ text, names }) => {
     const rest = names.length - NAMES_LISTED;
     const listed = names.slice(0, NAMES_LISTED).join(', ');
-    return `${text}: ${rest > 0 ? `${listed} ${t('menubar.feed.more', { count: rest })}` : listed}`;
+    return `${text}: ${rest > 0 ? `${listed} ${t('settings:menubar.feed.more', { count: rest })}` : listed}`;
   });
   const sources = [...new Set(rows.map((r) => providerLabel(r.source, t)).filter((s): s is string => !!s))];
   if (sources.length) lines.push(`${t('marketView:header.source')}: ${sources.join(', ')}`);
   const answered = rows.map((r) => r.updatedAt).filter((at) => at > 0);
-  if (answered.length) lines.push(t('menubar.feed.updated', { time: mediumTime(Math.min(...answered), locale) }));
+  if (answered.length) lines.push(t('settings:menubar.feed.updated', { time: mediumTime(Math.min(...answered), locale) }));
 
   const liveness = panelLiveness(rows, now);
   const badge = online
     ? liveness && { dot: liveness.dot, text: textFor(liveness.row) }
-    : { dot: 'warning' as const, text: t('menubar.feed.offline') };
+    : { dot: 'warning' as const, text: t('settings:menubar.feed.offline') };
   if (!badge) return null;
   return (
     <span className="mb-live" data-dot={badge.dot} title={lines.join('\n') || undefined}>

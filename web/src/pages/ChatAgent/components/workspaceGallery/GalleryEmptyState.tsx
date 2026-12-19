@@ -53,7 +53,7 @@ export function GalleryEmptyState({
   const welcome = welcomeOffer && (
     <Button variant="outline" size="sm" onClick={() => welcomeOffer.open()} className="gap-2 rounded-lg bg-background px-4">
       <SlidersHorizontal aria-hidden size={16} />
-      {t('onboarding.welcome.entry')}
+      {t('welcome:onboarding.welcome.entry')}
     </Button>
   );
   if (personal) {

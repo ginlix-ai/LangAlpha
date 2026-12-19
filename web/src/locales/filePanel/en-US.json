@@ -321,5 +321,61 @@
   "pageVersionName": "Version {{seq}}",
   "pageUpdated": "Updated to v{{seq}}",
   "pageVersions": "Versions",
-  "reloadPage": "Reload page"
+  "reloadPage": "Reload page",
+  "share": {
+    "shareConversation": "Share conversation",
+    "publicLinkEnabled": "Public link enabled",
+    "permissions": "Permissions",
+    "allowFileBrowsing": "Allow file browsing",
+    "allowFileDownload": "Allow file download",
+    "anyoneWithLink": "Anyone with this link can view the conversation.",
+    "sharedInWorkspace": "Shared in this workspace",
+    "sharedOn": "Shared {{date}}",
+    "stop": "Stop",
+    "statusLoadFailed": "Couldn't load the sharing settings."
+  },
+  "artifact": {
+    "publish": "Publish",
+    "publishEllipsis": "Publish…",
+    "manage": "Manage publishing…",
+    "publishedVersion": "Published v{{seq}}",
+    "unsharedVersion": "Not shared · v{{seq}}",
+    "liveName": "Live file",
+    "live": "Live",
+    "liveHint": "The file as it is now, with comments",
+    "changedSince": "changed since",
+    "legacyRefused": "Visitors can't open it",
+    "update": "Update",
+    "updatedTo": "Updated to v{{seq}}",
+    "unchanged": "Nothing changed since the latest version.",
+    "updateFailed": "Couldn't update. Try again.",
+    "versionNotFoundHint": "It may not have been published yet. The live file has the latest.",
+    "showLive": "Show the live file",
+    "commentsGoTo": "Comments go to {{thread}}",
+    "commentsGoHere": "Comments go to this thread",
+    "commentsGoNew": "Comments go to a new thread",
+    "unbind": "Unbind",
+    "unbindFailed": "Couldn't unbind the file."
+  },
+  "memoryPanel": {
+    "backToList": "Back to memory list",
+    "refresh": "Refresh memory",
+    "tierUser": "User",
+    "tierWorkspace": "Workspace",
+    "loading": "Loading…",
+    "loadingList": "Loading memory…",
+    "emptyUser": "No user memory yet.",
+    "emptyWorkspace": "No workspace memory yet.",
+    "emptyHint": "The agent will create memory.md when it has something worth remembering.",
+    "loadError": "Failed to load memory",
+    "readError": "Failed to read memory file",
+    "notFound": "Entry \"{{key}}\" no longer exists. Showing all entries.",
+    "dismissNotFound": "Dismiss"
+  },
+  "linkMenu": {
+    "openInBrowser": "Open in agent browser",
+    "openInDrive": "Open in Drive",
+    "openInNewTab": "Open in new tab",
+    "copyLink": "Copy link"
+  }
 }

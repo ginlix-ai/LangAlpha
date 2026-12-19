@@ -157,7 +157,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
       await queryClient.invalidateQueries({ queryKey: portfolioHoldingsQuery.queryKey });
       clear();
     } catch (err) {
-      fail('onboarding.welcome.holdings.failed', { symbol }, err);
+      fail('welcome:onboarding.welcome.holdings.failed', { symbol }, err);
     } finally {
       setBusy(false);
     }
@@ -182,7 +182,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
       if (apiErrorStatus(err) === 409) {
         clear();
       } else {
-        fail('onboarding.welcome.holdings.watchlistFailed', { symbol }, err);
+        fail('welcome:onboarding.welcome.holdings.watchlistFailed', { symbol }, err);
       }
     } finally {
       setBusy(false);
@@ -221,7 +221,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
       <form onSubmit={(event) => started(toHoldings(event))} className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <label htmlFor={searchId} className="text-xs font-medium text-(--color-text-secondary)">
-            {t('onboarding.welcome.holdings.ticker')}
+            {t('welcome:onboarding.welcome.holdings.ticker')}
           </label>
           {picked ? (
             <div className="flex h-9 items-center gap-2 rounded-md border border-(--color-border-default) pl-3 pr-1.5 text-sm">
@@ -230,7 +230,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
               <button
                 type="button"
                 onClick={clear}
-                aria-label={t('onboarding.welcome.holdings.remove', { symbol: picked.symbol })}
+                aria-label={t('welcome:onboarding.welcome.holdings.remove', { symbol: picked.symbol })}
                 className={chipRemoveClass}
               >
                 <X className="h-3.5 w-3.5" />
@@ -255,7 +255,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
                 onFocus={() => setOpen(true)}
                 onBlur={() => setOpen(false)}
                 onKeyDown={onSearchKeyDown}
-                placeholder={t('onboarding.welcome.holdings.search')}
+                placeholder={t('welcome:onboarding.welcome.holdings.search')}
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={50}
@@ -274,7 +274,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
                 )}
                 {showList && !loading && hits.length === 0 && (
                   <p className="px-3 py-2 text-sm text-(--color-text-tertiary)">
-                    {t('onboarding.welcome.holdings.noResults', { query: trimmed })}
+                    {t('welcome:onboarding.welcome.holdings.noResults', { query: trimmed })}
                   </p>
                 )}
                 {showList &&
@@ -311,7 +311,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="flex flex-col gap-1 sm:w-32">
               <label htmlFor={quantityId} className="text-xs font-medium text-(--color-text-secondary)">
-                {t('onboarding.welcome.holdings.quantity')}
+                {t('welcome:onboarding.welcome.holdings.quantity')}
               </label>
               <Input
                 ref={quantityRef}
@@ -328,13 +328,13 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
             {asksCurrency && (
               <div className="flex flex-col gap-1 sm:w-24">
                 <label htmlFor={currencyId} className="text-xs font-medium text-(--color-text-secondary)">
-                  {t('onboarding.welcome.holdings.currency')}
+                  {t('welcome:onboarding.welcome.holdings.currency')}
                 </label>
                 <Input
                   id={currencyId}
                   value={typedCurrency}
                   onChange={(e) => setTypedCurrency(e.target.value)}
-                  placeholder={t('onboarding.welcome.holdings.currencyPlaceholder')}
+                  placeholder={t('welcome:onboarding.welcome.holdings.currencyPlaceholder')}
                   maxLength={3}
                   autoComplete="off"
                   spellCheck={false}
@@ -350,7 +350,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
               data-testid="welcome-holdings-to-holdings"
               className="inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-(--color-border-default) px-4 text-sm font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {t('onboarding.welcome.holdings.toHoldings')}
+              {t('welcome:onboarding.welcome.holdings.toHoldings')}
             </button>
             <button
               type="button"
@@ -359,7 +359,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
               data-testid="welcome-holdings-to-watchlist"
               className="inline-flex h-9 shrink-0 items-center justify-center rounded-md px-3 text-sm text-(--color-text-secondary) transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-primary) disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {t('onboarding.welcome.holdings.toWatchlist')}
+              {t('welcome:onboarding.welcome.holdings.toWatchlist')}
             </button>
           </div>
         )}
@@ -371,7 +371,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
       )}
       {holdings.length > 0 && (
         <div className="mt-4">
-          <p className={groupTitle}>{t('onboarding.welcome.holdings.holdingsTitle')}</p>
+          <p className={groupTitle}>{t('welcome:onboarding.welcome.holdings.holdingsTitle')}</p>
           <ul className="flex flex-wrap gap-1.5" data-testid="welcome-holdings-list">
             {holdings.map((h) => (
               <li key={h.user_portfolio_id} className={chipClass}>
@@ -380,7 +380,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
                 <button
                   type="button"
                   onClick={() => started(removeHolding(h.user_portfolio_id, h.symbol))}
-                  aria-label={t('onboarding.welcome.holdings.remove', { symbol: h.symbol })}
+                  aria-label={t('welcome:onboarding.welcome.holdings.remove', { symbol: h.symbol })}
                   className={chipRemoveClass}
                 >
                   <X className="h-3 w-3" />
@@ -392,7 +392,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
       )}
       {watchlist.length > 0 && (
         <div className="mt-4">
-          <p className={groupTitle}>{t('onboarding.welcome.holdings.watchlistTitle')}</p>
+          <p className={groupTitle}>{t('welcome:onboarding.welcome.holdings.watchlistTitle')}</p>
           <ul className="flex flex-wrap gap-1.5" data-testid="welcome-watchlist-list">
             {watchlist.map((w) => (
               <li key={w.watchlist_item_id} className={chipClass}>
@@ -400,7 +400,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
                 <button
                   type="button"
                   onClick={() => started(removeWatch(w.watchlist_item_id, w.symbol))}
-                  aria-label={t('onboarding.welcome.holdings.watchlistRemove', { symbol: w.symbol })}
+                  aria-label={t('welcome:onboarding.welcome.holdings.watchlistRemove', { symbol: w.symbol })}
                   className={chipRemoveClass}
                 >
                   <X className="h-3 w-3" />

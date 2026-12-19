@@ -31,7 +31,7 @@ const shell: ShellPart = {
       section: 'dashboard',
       paths: ['/dashboard'],
       load: withCopy(() => import('../../../pages/Dashboard/Dashboard'), [
-        'automation', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'settings', 'workspaces',
+        'automation', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'models', 'org', 'settings', 'welcome', 'workspaces',
       ]),
       warm: 'start',
     },
@@ -39,7 +39,7 @@ const shell: ShellPart = {
       section: 'market',
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
-        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces',
+        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces',
       ]),
       warm: { after: 'chat' },
     },

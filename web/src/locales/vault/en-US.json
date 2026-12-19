@@ -123,5 +123,13 @@
     "done_other": "Imported {{count}} keys",
     "takenMeanwhile_one": "{{names}} was saved somewhere else meanwhile. Importing now replaces it.",
     "takenMeanwhile_other": "{{names}} were saved somewhere else meanwhile. Importing now replaces them."
+  },
+  "cliApproval": {
+    "secretPlaceholder": "Paste or type the value",
+    "secretFailed": "Couldn't save the secret. Try again.",
+    "secretNotWaiting": "This request is no longer waiting, so the key wasn't saved.",
+    "secretUndelivered": "Saved. The request had already ended, so the agent wasn't told.",
+    "secretLimit": "Secrets holds {{max}} of {{max}}. Delete a key you no longer use, then save this one.",
+    "secretTakenMeanwhile": "“{{name}}” was saved somewhere else while this was open. Saving now replaces it."
   }
 }

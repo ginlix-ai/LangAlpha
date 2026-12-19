@@ -26,19 +26,19 @@ export function SubscriptionSummary({ provider }: { provider: SubscriptionProvid
     >
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {account ?? t(`modelAccess.${key}.name`)}
+          {account ?? t(`models:modelAccess.${key}.name`)}
         </span>
         <StatusLabel status={status?.state === 'needs_reauth' ? 'needs_reauth' : connected ? 'connected' : 'unknown'} />
       </div>
-      {plan && <FactRow label={t('modelAccess.summary.plan')}>{plan}</FactRow>}
+      {plan && <FactRow label={t('models:modelAccess.summary.plan')}>{plan}</FactRow>}
       {connected && (
-        <FactRow label={t('modelAccess.summary.models')}>
+        <FactRow label={t('models:modelAccess.summary.models')}>
           {list.isLoading ? (
             <StatusLabel status="working" />
           ) : (
             <ModelChips
               names={(list.data?.ready ?? []).map((m) => modelLabel(m, metadata))}
-              emptyText={t('modelAccess.summary.noModels')}
+              emptyText={t('models:modelAccess.summary.noModels')}
             />
           )}
         </FactRow>

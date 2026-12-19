@@ -171,7 +171,7 @@ export function ModelSelector({
                 })}
                 {locked.map((m) => (
                   <option key={m} value={m} disabled>
-                    {name(m)} · {t("payer.locked")}
+                    {name(m)} · {t("models:payer.locked")}
                   </option>
                 ))}
               </optgroup>

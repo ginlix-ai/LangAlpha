@@ -26,7 +26,7 @@ export function LapsedSignInNotice({ reason }: { reason: SignInGap['reason'] }):
   return (
     <NoticeBody>
       <NoticeAction onClick={() => navigate('/settings?tab=model')}>
-        {t(reason === 'missing' ? 'chatView:chat.threadModel.connect' : 'modelAccess.reconnect')}
+        {t(reason === 'missing' ? 'chatView:chat.threadModel.connect' : 'models:modelAccess.reconnect')}
       </NoticeAction>
     </NoticeBody>
   );
@@ -41,7 +41,7 @@ export function HeldDefaultNotice(): React.ReactElement {
   return (
     <NoticeBody>
       <NoticeAction onClick={() => navigate(CLAUDE_CODE_CHOICE_URL)}>
-        {t('modelAccess.claudeCode.steps.setUp')}
+        {t('models:modelAccess.claudeCode.steps.setUp')}
       </NoticeAction>
     </NoticeBody>
   );

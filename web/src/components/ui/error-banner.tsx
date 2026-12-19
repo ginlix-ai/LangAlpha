@@ -120,7 +120,7 @@ export function PlanStopRow({ stop, className, actions, settled = transcriptNoti
 }): React.ReactElement {
   const { t } = useTranslation();
   const { title, text, settled: reset } = planStopCopy(t, stop, usePlanClock());
-  const retryLabel = t('claudeCodePlan.retryNow');
+  const retryLabel = t('models:claudeCodePlan.retryNow');
   if (reset) {
     const retry = actions && (
       <button type="button" onClick={actions.retry} className="tap-target underline underline-offset-2 font-medium">
@@ -131,7 +131,7 @@ export function PlanStopRow({ stop, className, actions, settled = transcriptNoti
   }
   const buttons = actions && (
     <>
-      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('claudeCodePlan.otherModel')}</Button>}
+      {actions.otherModel && <Button size="sm" onClick={actions.otherModel}>{t('models:claudeCodePlan.otherModel')}</Button>}
       <Button size="sm" variant="outline" onClick={actions.retry}>{retryLabel}</Button>
     </>
   );

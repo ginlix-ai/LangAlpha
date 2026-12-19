@@ -109,12 +109,12 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   const recentRows = recent.threads.map((thread) => threadRow(threadOfList(thread, v), v));
   const kindsWaiting = kinds.some((found) => found.waits);
   const noMatches = (rows: readonly unknown[], pending: boolean, failure: SearchFailure | null = null) =>
-    searching && rows.length === 0 && !pending && !failure ? t('palette.noMatches') : null;
+    searching && rows.length === 0 && !pending && !failure ? t('commandPalette:palette.noMatches') : null;
   // Before a word is typed, a view of threads (or a workspace) lists its newest.
   const newest = (): Shown => ({
-    groups: group('recent', t('palette.group.recent'), recentRows.slice(0, RECENT_SHOWN)),
+    groups: group('recent', t('commandPalette:palette.group.recent'), recentRows.slice(0, RECENT_SHOWN)),
     pending: recent.loading,
-    hint: !recent.loading && recentRows.length === 0 ? t('palette.scope.noThreads') : null,
+    hint: !recent.loading && recentRows.length === 0 ? t('commandPalette:palette.scope.noThreads') : null,
   });
   // Every thread whose title matches: the recent ones at once, the server's pages after them.
   const allThreads = (served: typeof threadPages.threads) =>
@@ -138,8 +138,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
           ].sort((a, b) => b.at - a.at);
           return {
             groups: [
-              ...group('recent', t('palette.group.recent'), mixed.slice(0, 6).map((row) => row.item)),
-              ...group('actions', t('palette.group.actions'), local.actions.slice(0, 3)),
+              ...group('recent', t('commandPalette:palette.group.recent'), mixed.slice(0, 6).map((row) => row.item)),
+              ...group('actions', t('commandPalette:palette.group.actions'), local.actions.slice(0, 3)),
             ],
           };
         }
@@ -196,10 +196,10 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
       }
       case 'thread': {
         // What was said in the thread, a page at a time with nothing capped.
-        if (!searching) return { groups: [], hint: t('palette.scope.threadHint') };
+        if (!searching) return { groups: [], hint: t('commandPalette:palette.scope.threadHint') };
         const rows = turnRows(true);
         const { settling, pending, failure } = turnPages;
-        return { groups: group('turns', t('palette.group.turns'), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
+        return { groups: group('turns', t('commandPalette:palette.group.turns'), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
       }
       case 'about': {
         // The threads that name it come first and stay at their first page,
@@ -210,8 +210,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         return {
           groups: [
             ...(aboutKind && words ? group('about', words.head, [aboutKind.row(term, v)]) : []),
-            ...group('threads', words?.threads ?? t('palette.group.threads'), allThreads(turnPages.threads)),
-            ...group('turns', t('palette.group.turns'), turnRows()),
+            ...group('threads', words?.threads ?? t('commandPalette:palette.group.threads'), allThreads(turnPages.threads)),
+            ...group('turns', t('commandPalette:palette.group.turns'), turnRows()),
           ],
           pending: turnPages.pending,
           failure: turnPages.failure,
@@ -223,29 +223,29 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         // The recent threads matched at once lead, so Enter waits for nothing.
         const rows = allThreads(threadPages.threads);
         const { pending, failure } = threadPages;
-        return { groups: group('threads', t('palette.group.threads'), rows), pending, failure, hint: noMatches(rows, pending, failure) };
+        return { groups: group('threads', t('commandPalette:palette.group.threads'), rows), pending, failure, hint: noMatches(rows, pending, failure) };
       }
       case 'turns':
       case 'files': {
-        if (!searching) return { groups: [], hint: t(view === 'files' ? 'palette.scope.filesHint' : 'palette.scope.turnsHint') };
+        if (!searching) return { groups: [], hint: t(view === 'files' ? 'commandPalette:palette.scope.filesHint' : 'commandPalette:palette.scope.turnsHint') };
         // The server is their only source, so Enter waits for it.
         const pages = view === 'files' ? filePages : turnPages;
         const rows = view === 'files' ? filePages.files.map((hit) => fileRow(hit, v)) : turnRows();
         const { settling, pending, failure } = pages;
-        return { groups: group(view, t(`palette.group.${view}`), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
+        return { groups: group(view, t(`commandPalette:palette.group.${view}`), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
       }
       case 'workspaces': {
         const rows = searching ? findItems(local.workspaces, words, Infinity).map((hit) => hit.item) : local.workspaces;
-        return { groups: group('workspaces', t('palette.group.workspaces'), rows), hint: noMatches(rows, false) };
+        return { groups: group('workspaces', t('commandPalette:palette.group.workspaces'), rows), hint: noMatches(rows, false) };
       }
       case 'actions': {
         // The app's actions and pages; settings are found by name.
         const matched = (items: PaletteItem[]) => (searching ? findItems(items, words, Infinity).map((hit) => hit.item) : items);
         const groups = [
-          ...group('actions', t('palette.group.actions'), matched(local.actions)),
-          ...group('places', t('palette.group.places'), searching ? matched([...local.pages, ...local.settings]) : local.pages),
+          ...group('actions', t('commandPalette:palette.group.actions'), matched(local.actions)),
+          ...group('places', t('commandPalette:palette.group.places'), searching ? matched([...local.pages, ...local.settings]) : local.pages),
         ];
-        return { groups, hint: groups.length === 0 ? t('palette.noMatches') : null };
+        return { groups, hint: groups.length === 0 ? t('commandPalette:palette.noMatches') : null };
       }
       default: {
         // A pack's kind alone: what it used lately until a word is typed.
@@ -255,7 +255,7 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         const words = PACK_KINDS[at].entry.words(t);
         const rows = searching ? found.hits.map((hit) => hit.item) : found.recent.map(({ item }) => item);
         return {
-          groups: group(view, searching ? words.group : t('palette.group.recent'), rows),
+          groups: group(view, searching ? words.group : t('commandPalette:palette.group.recent'), rows),
           rowsPending: found.waits,
           hint: searching ? noMatches(rows, found.loading) : rows.length === 0 ? words.hint : null,
         };
@@ -270,13 +270,13 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.
-  const kindsNote = (shown.failedKinds ?? []).map((kind) => t(`palette.kindFailed.${kind}`)).join(' ') || null;
+  const kindsNote = (shown.failedKinds ?? []).map((kind) => t(`commandPalette:palette.kindFailed.${kind}`)).join(' ') || null;
   return {
-    groups: lens || !ask ? shown.groups : [...shown.groups, { id: 'ask', label: t('palette.group.ask'), items: [ask] }],
+    groups: lens || !ask ? shown.groups : [...shown.groups, { id: 'ask', label: t('commandPalette:palette.group.ask'), items: [ask] }],
     rowsPending: searching && !!shown.rowsPending,
     serverMayLead: searching && !!shown.serverMayLead,
     pending: !!shown.pending,
-    note: failure === 'busy' ? t('palette.busy') : failure ? t('palette.searchFailed') : (kindsNote ?? shown.hint ?? null),
+    note: failure === 'busy' ? t('commandPalette:palette.busy') : failure ? t('commandPalette:palette.searchFailed') : (kindsNote ?? shown.hint ?? null),
     ask,
     words,
     loadMore: pages?.loadMore ?? null,

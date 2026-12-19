@@ -15,7 +15,7 @@ import { withCopy } from '@/i18n';
 // A file or app page never loads the chat replay, and an app page never loads
 // the file viewers.
 const SharedChatView = React.lazy(withCopy(() => import('./SharedChatView'), [
-  'automation', 'bots', 'chatView', 'computers', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'workspaces', ...__PACK_COPY_SHARED_CHAT__,
+  'automation', 'bots', 'chatView', 'computers', 'filePanel', 'mcp', 'models', 'org', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'workspaces', ...__PACK_COPY_SHARED_CHAT__,
 ]));
 const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
   'chatView', 'filePanel', 'pageViewer', 'toolArtifact',
@@ -23,7 +23,7 @@ const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
 const SharedPageView = React.lazy(withCopy(() => import('./SharedPageView'), ['filePanel']));
 // The owner's own HTML file, live with comments; their other files read as a visitor's do.
 const OwnerArtifactView = React.lazy(withCopy(() => import('./OwnerArtifactView'), [
-  'chatView', 'filePanel', 'pageViewer', 'publish', 'workspaces',
+  'chatView', 'filePanel', 'org', 'pageViewer', 'publish', 'workspaces',
 ]));
 
 /** An app's signed URL lasts an hour; swapping it reloads the running app, so only near the end. */

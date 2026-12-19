@@ -21,10 +21,10 @@ export interface SecretRequestDialogProps extends ShownApproval {
 function saveFailure(t: TFunction, err: unknown): string {
   if (isSecretLimit(err)) {
     const max = apiErrorObject(err)?.max;
-    return typeof max === 'number' ? t('cliApproval.secretLimit', { max }) : t('cliApproval.secretFailed');
+    return typeof max === 'number' ? t('vault:cliApproval.secretLimit', { max }) : t('vault:cliApproval.secretFailed');
   }
   const reason = apiErrorReason(err, t);
-  return reason ? t('vault:errors.notSaved', { reason }) : t('cliApproval.secretFailed');
+  return reason ? t('vault:errors.notSaved', { reason }) : t('vault:cliApproval.secretFailed');
 }
 
 /**
@@ -60,7 +60,7 @@ export default function SecretRequestDialog({ approval, onDecline, onAnswered, .
     void answer.mutateAsync({ approvalId: approval.approval_id, value, replacing }).then(
       ({ delivered }) => {
         // Saved, but the request ended first: the agent won't pick it up on its own.
-        if (delivered === false) toast({ description: t('cliApproval.secretUndelivered') });
+        if (delivered === false) toast({ description: t('vault:cliApproval.secretUndelivered') });
         onAnswered();
       },
       (err: unknown) => {
@@ -72,7 +72,7 @@ export default function SecretRequestDialog({ approval, onDecline, onAnswered, .
         // Nothing was saved either way; a request that no longer waits closes
         // the dialog, so it says so, or the close would read as a save.
         const gone = answeredElsewhere(err);
-        toast({ variant: 'destructive', description: gone ? t('cliApproval.secretNotWaiting') : saveFailure(t, err) });
+        toast({ variant: 'destructive', description: gone ? t('vault:cliApproval.secretNotWaiting') : saveFailure(t, err) });
         if (gone) onAnswered();
       },
     );
@@ -118,7 +118,7 @@ export default function SecretRequestDialog({ approval, onDecline, onAnswered, .
           onChange={setValue}
           visible={visible}
           onToggleVisible={() => setVisible((v) => !v)}
-          placeholder={t('cliApproval.secretPlaceholder')}
+          placeholder={t('vault:cliApproval.secretPlaceholder')}
           maxLength={MAX_SECRET_VALUE_LENGTH}
           aria-describedby={description ? `${id}-description` : undefined}
           data-testid="cli-approval-secret-value"
@@ -128,7 +128,7 @@ export default function SecretRequestDialog({ approval, onDecline, onAnswered, .
         />
         {takenMeanwhile && (
           <p role="alert" className="text-sm" style={{ color: 'var(--color-warning)' }}>
-            {t('cliApproval.secretTakenMeanwhile', { name })}
+            {t('vault:cliApproval.secretTakenMeanwhile', { name })}
           </p>
         )}
       </div>

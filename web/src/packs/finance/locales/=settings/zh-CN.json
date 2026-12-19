@@ -4,5 +4,10 @@
     "notifyWakeup": "唤醒与价格提醒",
     "notifyWakeupDesc": "Agent 按约定回来查看，或价格提醒触发时。",
     "notifyStartedDesc": "价格提醒或自动化开始时静默显示一条通知，完成后替换为结果。唤醒只在有发现时通知你。"
+  },
+  "menubar": {
+    "signedOut": {
+      "body": "登录后，这里会显示市场行情、您的投资组合和 Agent 的工作进度。"
+    }
   }
 }

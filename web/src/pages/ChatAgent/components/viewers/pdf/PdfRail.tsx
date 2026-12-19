@@ -54,12 +54,12 @@ export default function PdfRail({
         <div className="pdf-rail-tabs rule-b">
           <SegmentedControl
             size="compact"
-            label={t('pdfViewer.sidebar')}
+            label={t('pageViewer:pdfViewer.sidebar')}
             value={showContents ? 'contents' : 'pages'}
             onChange={onTabChange}
             options={[
-              { value: 'pages', label: t('pdfViewer.pages') },
-              { value: 'contents', label: t('pdfViewer.contents') },
+              { value: 'pages', label: t('pageViewer:pdfViewer.pages') },
+              { value: 'contents', label: t('pageViewer:pdfViewer.contents') },
             ]}
           />
         </div>
@@ -147,7 +147,7 @@ function Thumbnails({
               href="#"
               className="pdf-thumb"
               data-pdf-thumb={i}
-              aria-label={count ? t('pdfViewer.goToPageWithComments', { page: i + 1, count }) : t('pdfViewer.goToPage', { page: i + 1 })}
+              aria-label={count ? t('pageViewer:pdfViewer.goToPageWithComments', { page: i + 1, count }) : t('pageViewer:pdfViewer.goToPage', { page: i + 1 })}
               aria-current={i === currentPage - 1 ? 'page' : undefined}
               onClick={(e) => {
                 e.preventDefault();

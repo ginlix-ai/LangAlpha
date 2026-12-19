@@ -121,7 +121,7 @@ export function BotHeaderMenu({ botId, name, threadId, workspaceId }: {
         {threadId && (
           <DropdownMenuItem onSelect={() => { toShare.current = true; }}>
             <Share2 className="h-4 w-4" />
-            {t('share.shareConversation')}
+            {t('filePanel:share.shareConversation')}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

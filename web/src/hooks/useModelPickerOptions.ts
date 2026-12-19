@@ -79,12 +79,12 @@ export function useModelPickerOptions(
       if (planHold) return { unavailable: planHold };
     }
     const signIn = lapsedSignIn(m)?.reason;
-    const tag = signIn === 'expired' ? t('modelAccess.status.needsReauth')
-      : signIn === 'missing' ? t('modelAccess.status.notConnected')
+    const tag = signIn === 'expired' ? t('models:modelAccess.status.needsReauth')
+      : signIn === 'missing' ? t('models:modelAccess.status.notConnected')
       : undefined;
     // Only a composer can hold a selection while the user reconnects.
     if (surface === 'handoff' && (tag || keylessModels.has(m))) {
-      return { unavailable: tag ?? t('modelAccess.status.notConnected') };
+      return { unavailable: tag ?? t('models:modelAccess.status.notConnected') };
     }
     return { tag };
   };

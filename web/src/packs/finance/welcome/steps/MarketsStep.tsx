@@ -26,9 +26,9 @@ export function MarketsStep({ labelledBy, profile, onChange }: MarketsStepProps)
         options={MARKETS.map((value) => ({ value, label: PROFILE_FIELDS.markets.label(t, value) }))}
       />
       <WizardSection
-        title={t('onboarding.welcome.markets.helpTitle')}
+        title={t('welcome:onboarding.welcome.markets.helpTitle')}
         titleId={helpId}
-        hint={t('onboarding.welcome.optional')}
+        hint={t('welcome:onboarding.welcome.optional')}
       >
         <ChipGroup<HelpArea>
           labelledBy={helpId}

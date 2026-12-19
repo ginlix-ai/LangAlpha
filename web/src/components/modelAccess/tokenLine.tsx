@@ -29,10 +29,10 @@ export interface TokenLine {
 /** Each button's label and the sheet it opens (none for Remove, which asks first). */
 export const TOKEN_ACTIONS: Record<TokenAction, { label: string; sheet: SheetAction | null }> = {
   add: { label: 'modelAccess.claudeCode.add', sheet: 'add' },
-  addNew: { label: 'modelAccess.claudeCode.addNew', sheet: 'add' },
-  addOwn: { label: 'modelAccess.claudeCode.computer.addOwn', sheet: 'add' },
-  replace: { label: 'modelAccess.claudeCode.replace', sheet: 'replace' },
-  remove: { label: 'modelAccess.claudeCode.remove', sheet: null },
+  addNew: { label: 'models:modelAccess.claudeCode.addNew', sheet: 'add' },
+  addOwn: { label: 'models:modelAccess.claudeCode.computer.addOwn', sheet: 'add' },
+  replace: { label: 'models:modelAccess.claudeCode.replace', sheet: 'replace' },
+  remove: { label: 'models:modelAccess.claudeCode.remove', sheet: null },
 };
 
 /** The sheet a link to a line opens: the one its first sheet button would. */
@@ -60,7 +60,7 @@ function described(locale: string, parts: (string | null | undefined)[], expires
   return (
     <>
       {lead && `${lead} · `}
-      {dated('modelAccess.claudeCode.expiresBy', locale, at)}
+      {dated('models:modelAccess.claudeCode.expiresBy', locale, at)}
     </>
   );
 }
@@ -75,7 +75,7 @@ function described(locale: string, parts: (string | null | undefined)[], expires
  * and offers only Remove.
  */
 function savedTokenLine(t: TFunction, locale: string, status: ReturnType<typeof useClaudeCodeStatus>, now: number): TokenLine | null {
-  if (!status.runsHere) return status.saved ? { status: 'off', detail: t('modelAccess.claudeCode.optOut.saved'), actions: ['remove'] } : null;
+  if (!status.runsHere) return status.saved ? { status: 'off', detail: t('models:modelAccess.claudeCode.optOut.saved'), actions: ['remove'] } : null;
   const detail = null;
   switch (status.state) {
     case 'no_token':
@@ -83,17 +83,17 @@ function savedTokenLine(t: TFunction, locale: string, status: ReturnType<typeof 
     case 'checking':
       return { status: 'working', detail, actions: ['replace', 'remove'] };
     case 'policy_blocked':
-      return { status: 'unavailable', detail: t('modelAccess.claudeCode.computer.policyBlocked'), actions: status.saved ? ['remove'] : [] };
+      return { status: 'unavailable', detail: t('models:modelAccess.claudeCode.computer.policyBlocked'), actions: status.saved ? ['remove'] : [] };
   }
   const at = expiry(status.expiresAt);
   if (at && at.getTime() <= now) {
-    return { status: 'needs_reauth', detail: dated('modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] };
+    return { status: 'needs_reauth', detail: dated('models:modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] };
   }
   if (status.state === 'rejected') {
-    return { status: 'needs_reauth', detail: t('modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] };
+    return { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] };
   }
   if (at && at.getTime() - now <= EXPIRES_SOON_MS) {
-    return { status: 'connected', detail: dated('modelAccess.claudeCode.expiresSoon', locale, at), actions: ['addNew', 'remove'] };
+    return { status: 'connected', detail: dated('models:modelAccess.claudeCode.expiresSoon', locale, at), actions: ['addNew', 'remove'] };
   }
   return { status: 'connected', detail: described(locale, [status.email], status.expiresAt) ?? detail, actions: ['replace', 'remove'] };
 }
@@ -113,36 +113,36 @@ export function computerTokenLine(
 ): TokenLine | null {
   const own = entry.source === 'machine';
   const lead = own
-    ? (sayOwn || !entry.email ? t('modelAccess.claudeCode.computer.ownToken') : null)
-    : entry.source === 'saved' ? t('modelAccess.claudeCode.computer.savedToken') : null;
+    ? (sayOwn || !entry.email ? t('models:modelAccess.claudeCode.computer.ownToken') : null)
+    : entry.source === 'saved' ? t('models:modelAccess.claudeCode.computer.savedToken') : null;
   const actions: TokenAction[] = own ? ['replace', 'remove']
     : entry.source === 'saved' ? (entry.own_file ? ['addOwn', 'remove'] : ['addOwn']) : ['add'];
   switch (entry.state) {
     case 'off':
-      return own ? { status: 'off', detail: t('modelAccess.claudeCode.optOut.computer'), actions: ['remove'] } : null;
+      return own ? { status: 'off', detail: t('models:modelAccess.claudeCode.optOut.computer'), actions: ['remove'] } : null;
     case 'offline':
-      return { status: 'offline', detail: t('modelAccess.claudeCode.computer.offline'), actions: [] };
+      return { status: 'offline', detail: t('models:modelAccess.claudeCode.computer.offline'), actions: [] };
     case 'policy_blocked':
-      return { status: 'unavailable', detail: t('modelAccess.claudeCode.computer.policyBlocked'), actions: own ? ['remove'] : [] };
+      return { status: 'unavailable', detail: t('models:modelAccess.claudeCode.computer.policyBlocked'), actions: own ? ['remove'] : [] };
     case 'needs_perl':
       return { status: 'unavailable', detail: t('modelAccess.claudeCode.fail.needs_perl'), actions: own ? ['remove'] : [] };
     case 'computer_unsupported':
       return { status: 'unavailable', detail: t('modelAccess.claudeCode.fail.computer_unsupported'), actions: own ? ['remove'] : [] };
     case 'no_token':
-      return { status: 'not_connected', detail: t('modelAccess.claudeCode.computer.noToken'), actions: ['add'] };
+      return { status: 'not_connected', detail: t('models:modelAccess.claudeCode.computer.noToken'), actions: ['add'] };
     case 'checking':
-      return { status: 'working', detail: lead ?? t('modelAccess.claudeCode.computer.checking'), actions };
+      return { status: 'working', detail: lead ?? t('models:modelAccess.claudeCode.computer.checking'), actions };
     case 'rejected':
       return own
-        ? { status: 'needs_reauth', detail: t('modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] }
-        : { status: 'needs_reauth', detail: t('modelAccess.claudeCode.computer.savedRejected'), actions };
+        ? { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] }
+        : { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.computer.savedRejected'), actions };
     case 'unverified':
     case 'signed_in': {
       const at = expiry(entry.expires_at);
       if (at && at.getTime() <= now) {
         return own
-          ? { status: 'needs_reauth', detail: dated('modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] }
-          : { status: 'needs_reauth', detail: t('modelAccess.claudeCode.computer.savedRejected'), actions };
+          ? { status: 'needs_reauth', detail: dated('models:modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] }
+          : { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.computer.savedRejected'), actions };
       }
       return { status: 'connected', detail: described(locale, [lead, entry.email], entry.expires_at), actions };
     }
@@ -198,7 +198,7 @@ export function useClaudeCodeTokenRows(): TokenRow[] {
   return [
     // Beside a row per computer, which name the saved token as theirs.
     ...(savedLine ? [{
-      key: 'saved', target: SAVED_TOKEN, tag: computerRows.length > 0 ? t('modelAccess.claudeCode.savedTag') : null, line: savedLine,
+      key: 'saved', target: SAVED_TOKEN, tag: computerRows.length > 0 ? t('models:modelAccess.claudeCode.savedTag') : null, line: savedLine,
       credential: { kind: 'saved' } as const, checkAfter: status.checkAfter, checkBills: status.checkBills,
     }] : []),
     ...computerRows,

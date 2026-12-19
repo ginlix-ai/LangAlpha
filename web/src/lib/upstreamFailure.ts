@@ -103,7 +103,7 @@ export function planStopCopy(t: Translate, stop: PlanStop, clock: PlanClock): { 
   if (stop.kind === 'claude') {
     const { refusal } = stop;
     return {
-      title: t('claudeCodePlan.limitTitle'),
+      title: t('models:claudeCodePlan.limitTitle'),
       text: planRefusalText(t, refusal, clock),
       settled: refusalSettled(refusal, clock),
     };

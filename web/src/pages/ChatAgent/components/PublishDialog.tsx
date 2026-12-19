@@ -454,10 +454,10 @@ function PublishReview({ workspaceId, path, busyRef, onClose }: {
   // get nothing until a publish, which clears it.
   const legacyRefused = shared && !!artifact?.legacy_refused;
   let stateHint: string;
-  if (standing.state === 'paused') stateHint = t('organization.share.pausedShort', { whoMid: setterName(RULE.publicLinks).mid });
+  if (standing.state === 'paused') stateHint = t('org:organization.share.pausedShort', { whoMid: setterName(RULE.publicLinks).mid });
   else if (!shared) stateHint = latestSeq > 0 ? t('publish:privateWithVersions') : t('publish:privateHint');
   else if (legacyRefused) stateHint = t('publish:legacyRefused');
-  else if (visitorsAt === 0 || status?.changed == null) stateHint = membersOnly ? orgT('organization.share.fileMembersHint') : t('publish:sharedHint');
+  else if (visitorsAt === 0 || status?.changed == null) stateHint = membersOnly ? orgT('org:organization.share.fileMembersHint') : t('publish:sharedHint');
   else if (upToDate) stateHint = t('publish:upToDate', { seq: visitorsAt });
   else stateHint = t('publish:changedSince', { seq: visitorsAt });
 

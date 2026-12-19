@@ -208,14 +208,14 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
     key: 'investor_type',
     step: 'experience',
     read: oneOf(INVESTOR_TYPES),
-    label: (t, v) => t(`onboarding.welcome.experience.types.${v}.title`),
+    label: (t, v) => t(`welcome:onboarding.welcome.experience.types.${v}.title`),
   },
   experience: {
     section: 'investment_preference',
     key: 'experience',
     step: 'experience',
     read: oneOf(EXPERIENCE_LEVELS),
-    label: (t, v) => t(`onboarding.welcome.experience.years.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.experience.years.${v}`),
   },
   instruments: {
     section: 'investment_preference',
@@ -223,28 +223,28 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
     step: 'experience',
     optional: true,
     read: someOf(INSTRUMENTS),
-    label: (t, v) => t(`onboarding.welcome.instruments.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.instruments.${v}`),
   },
   riskLevel: {
     section: 'risk_preference',
     key: 'risk_level',
     step: 'risk',
     read: oneOf(RISK_LEVELS),
-    label: (t, v) => t(`onboarding.welcome.risk.levels.${v}.title`),
+    label: (t, v) => t(`welcome:onboarding.welcome.risk.levels.${v}.title`),
   },
   horizon: {
     section: 'investment_preference',
     key: 'horizon',
     step: 'risk',
     read: oneOf(HORIZONS),
-    label: (t, v) => t(`onboarding.welcome.risk.horizons.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.risk.horizons.${v}`),
   },
   markets: {
     section: 'investment_preference',
     key: 'markets',
     step: 'markets',
     read: someOf(MARKETS),
-    label: (t, v) => t(`onboarding.welcome.markets.names.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.markets.names.${v}`),
   },
   helpWith: {
     section: 'investment_preference',
@@ -252,21 +252,21 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
     step: 'markets',
     optional: true,
     read: someOf(HELP_AREAS),
-    label: (t, v) => t(`onboarding.welcome.markets.help.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.markets.help.${v}`),
   },
   approaches: {
     section: 'investment_preference',
     key: 'approaches',
     step: 'style',
     read: someOf(APPROACHES),
-    label: (t, v) => t(`onboarding.welcome.style.approaches.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.style.approaches.${v}`),
   },
   styles: {
     section: 'investment_preference',
     key: 'styles',
     step: 'style',
     read: someOf(STYLES),
-    label: (t, v) => t(`onboarding.welcome.style.styles.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.style.styles.${v}`),
   },
   sectors: {
     section: 'investment_preference',
@@ -284,14 +284,14 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
     step: null,
     optional: true,
     read: someOf(BROKERAGES),
-    label: (t, v) => t(`onboarding.welcome.elsewhere.brokerages.${v}`),
+    label: (t, v) => t(`welcome:onboarding.welcome.elsewhere.brokerages.${v}`),
   },
   depth: {
     section: 'agent_preference',
     key: 'research_depth',
     step: 'agent',
     read: oneOf(RESEARCH_DEPTHS),
-    label: (t, v) => t(`onboarding.welcome.agent.depth.${v}.title`),
+    label: (t, v) => t(`welcome:onboarding.welcome.agent.depth.${v}.title`),
   },
   // The first of the `output_format` ranking, which Settings orders whole
   // (see readProfile and profileRow).
@@ -300,14 +300,14 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
     key: 'output_format',
     step: 'agent',
     read: { parse: (value) => readOutputFormats({ output_format: value })?.[0] ?? null },
-    label: (t, v) => t(`onboarding.welcome.agent.deliverable.${v}.title`),
+    label: (t, v) => t(`welcome:onboarding.welcome.agent.deliverable.${v}.title`),
   },
   proactivity: {
     section: 'agent_preference',
     key: 'proactivity',
     step: 'agent',
     read: oneOf(PROACTIVITY),
-    label: (t, v) => t(`onboarding.welcome.agent.proactivity.${v}.title`),
+    label: (t, v) => t(`welcome:onboarding.welcome.agent.proactivity.${v}.title`),
   },
 };
 
@@ -433,7 +433,7 @@ export function unlistedSectors(...lists: readonly string[][]): string[] {
 /** A sector as the user reads it: a listed one in their language, any other
  *  as it was written, a slug's underscores read as spaces. */
 export function sectorLabel(t: TFunction, sector: string): string {
-  return isListedSector(sector) ? t(`onboarding.welcome.style.sectors.${sector}`) : sector.replaceAll('_', ' ');
+  return isListedSector(sector) ? t(`welcome:onboarding.welcome.style.sectors.${sector}`) : sector.replaceAll('_', ' ');
 }
 
 /** The brokerages as picked: "No account yet" stands alone, so picking it

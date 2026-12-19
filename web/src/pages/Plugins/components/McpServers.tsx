@@ -344,7 +344,7 @@ export function McpServers() {
   // One line for every held-back row, where the user looks for their own.
   const heldBackNote = servers.some(heldBack) && (
     <RuleNote className="connector-rule-note">
-      {t('organization.connectors.ownOff', { who: ownConnectors.who.start })}
+      {t('org:organization.connectors.ownOff', { who: ownConnectors.who.start })}
     </RuleNote>
   );
   let ownBody: ReactNode = null;

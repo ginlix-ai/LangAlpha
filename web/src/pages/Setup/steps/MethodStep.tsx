@@ -98,7 +98,7 @@ function ConnectedSummary({
           {t('setup:providersConnected', { count: providers.length })}
         </span>
         <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('modelAccess.manage')}
+          {t('models:modelAccess.manage')}
           {expanded
             ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
             : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}

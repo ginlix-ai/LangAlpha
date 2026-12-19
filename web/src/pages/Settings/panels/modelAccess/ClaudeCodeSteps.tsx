@@ -26,7 +26,7 @@ import { useComputerProviders } from '@/pages/ChatAgent/hooks/useComputers';
 import { readPlanAfterChange, useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
 
-const K = 'modelAccess.claudeCode.steps';
+const K = 'models:modelAccess.claudeCode.steps';
 /** The plan the user left for the plan page on, kept for the tab so the way
  *  back can tell a plan change from a plan the user already had. */
 const PLAN_BEFORE_KEY = 'claudeCode:planBeforeTrip';
@@ -201,7 +201,7 @@ function TokenStep({ n }: { n: number }) {
         {turnOn.failed || off ? (
           <p className="flex flex-wrap items-center gap-2 text-sm" role="alert" style={{ color: 'var(--color-text-secondary)' }}>
             {t(`${K}.token.turnOnFailed`)}
-            <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('modelAccess.tryAgain')}</Button>
+            <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('models:modelAccess.tryAgain')}</Button>
           </p>
         ) : turnOn.pending || !setup ? (
           <StatusLabel status="working" />

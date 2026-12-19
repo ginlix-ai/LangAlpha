@@ -68,15 +68,15 @@ export function linkStanding({ surface, linkOn, publicLinks, shareOut, audience,
 
   let note: LinkNote | null;
   if (thread && linkOn) {
-    note = state === 'paused' ? { kind: 'rule', key: 'organization.share.pausedBody', values: { whoMid: who.mid } } : managersNote;
+    note = state === 'paused' ? { kind: 'rule', key: 'org:organization.share.pausedBody', values: { whoMid: who.mid } } : managersNote;
   } else if (managersNote) {
     note = managersNote;
   } else if (inShared) {
     note = { kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' };
   } else if (thread && !publicAllowed) {
-    note = { kind: 'rule', key: offersMembers ? 'organization.share.membersInstead' : 'organization.share.cantShare', values: { who: who.start } };
+    note = { kind: 'rule', key: offersMembers ? 'org:organization.share.membersInstead' : 'org:organization.share.cantShare', values: { who: who.start } };
   } else if (!thread && state !== 'open') {
-    note = { kind: 'rule', key: offersMembers ? 'organization.share.publishMembersInstead' : 'organization.share.publishOff', values: { whoMid: who.mid } };
+    note = { kind: 'rule', key: offersMembers ? 'org:organization.share.publishMembersInstead' : 'org:organization.share.publishOff', values: { whoMid: who.mid } };
   } else {
     note = null;
   }

@@ -86,12 +86,13 @@ describe('a build with finance', () => {
 
 describe('the strings finance rewords', () => {
   it('read finance’s way in a build with it, and base’s in one without', () => {
+    const PALETTE = fs.realpathSync(path.join(SRC, 'locales/commandPalette/en-US.json'));
     const palette = (code: string) => (JSON.parse(code) as { palette: Record<string, string> }).palette;
-    const finance = transform(packs(SRC, ['finance']), MAIN);
+    const finance = transform(packs(SRC, ['finance']), PALETTE);
     expect(palette(finance!.code).placeholder).toBe('Search threads, files, tickers, settings, or ask anything');
-    expect(finance?.watched).toContain(path.join(SRC, 'packs/finance/locales/=translation/en-US.json'));
-    expect(transform(packs(SRC, []), MAIN)).toBeNull();
-    expect(palette(fs.readFileSync(MAIN, 'utf8')).placeholder).toBe('Search threads, files, settings, or ask anything');
+    expect(finance?.watched).toContain(path.join(SRC, 'packs/finance/locales/=commandPalette/en-US.json'));
+    expect(transform(packs(SRC, []), PALETTE)).toBeNull();
+    expect(palette(fs.readFileSync(PALETTE, 'utf8')).placeholder).toBe('Search threads, files, settings, or ask anything');
   });
 });
 

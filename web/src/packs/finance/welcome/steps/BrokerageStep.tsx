@@ -97,7 +97,7 @@ export function BrokerageStep({
         // Brokers this window cannot connect are said under the list instead.
         !shellOutdated &&
         desktopOnly.length === 0 && (
-          <p className="text-sm text-(--color-text-secondary)">{t('onboarding.welcome.brokerage.none')}</p>
+          <p className="text-sm text-(--color-text-secondary)">{t('welcome:onboarding.welcome.brokerage.none')}</p>
         )
       ) : (
         <ul
@@ -135,7 +135,7 @@ export function BrokerageStep({
       {failedLabel && (
         <div className="mt-3 flex flex-col gap-0.5" role="alert">
           <RowNote icon={AlertTriangle} tone="warning">
-            {t('onboarding.welcome.brokerage.failed', { brokerage: failedLabel })}
+            {t('welcome:onboarding.welcome.brokerage.failed', { brokerage: failedLabel })}
           </RowNote>
           {failure?.reasonKey && (
             <p className="pl-4 text-[0.6875rem] text-(--color-text-tertiary)">{t(failure.reasonKey)}</p>
@@ -157,10 +157,10 @@ function ElsewhereRow({ onClick }: { onClick: () => void }) {
     <div className="mt-5 flex flex-col gap-3 border-t border-(--color-border-muted) pt-4 @[32rem]:flex-row @[32rem]:items-center @[32rem]:justify-between @[32rem]:gap-6">
       <div className="min-w-0">
         <p className="text-sm font-medium text-(--color-text-primary)">
-          {t('onboarding.welcome.brokerage.elsewhereTitle')}
+          {t('welcome:onboarding.welcome.brokerage.elsewhereTitle')}
         </p>
         <p className="mt-0.5 text-[0.8125rem] text-(--color-text-secondary)">
-          {t('onboarding.welcome.brokerage.elsewhereBody')}
+          {t('welcome:onboarding.welcome.brokerage.elsewhereBody')}
         </p>
       </div>
       <button
@@ -170,7 +170,7 @@ function ElsewhereRow({ onClick }: { onClick: () => void }) {
         {...doorSlot()}
         className="group inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-md border border-(--color-border-default) px-4 text-sm font-medium text-(--color-text-primary) press hover:bg-(--color-bg-hover)"
       >
-        <span>{t('onboarding.welcome.brokerage.elsewhereAction')}</span>
+        <span>{t('welcome:onboarding.welcome.brokerage.elsewhereAction')}</span>
         <ArrowRight
           aria-hidden="true"
           className="h-3.5 w-3.5 transition-transform motion-safe:group-hover:translate-x-0.5"
@@ -211,7 +211,7 @@ function DesktopNote({ brokers, outdated }: { brokers: ResolvedBroker[]; outdate
       <span>
         <Trans
           i18nKey={
-            outdated ? 'onboarding.welcome.brokerage.desktopOutdated' : 'onboarding.welcome.brokerage.desktopOnly'
+            outdated ? 'welcome:onboarding.welcome.brokerage.desktopOutdated' : 'welcome:onboarding.welcome.brokerage.desktopOnly'
           }
           values={{ brokerages: names }}
           // Not `link`: the Trans parser reads that as the void HTML element
@@ -251,7 +251,7 @@ function TradingPermissionPick({ onPreparing }: { onPreparing: (work: Promise<vo
     // Fades in when a broker switched back on here is the first connected.
     <WizardSection title={t('settings:tradingPermission.title')} titleId={titleId} className="wizard-fade-in mt-10">
       <p className="-mt-1.5 mb-3 text-[0.8125rem] text-(--color-text-secondary)">
-        {t('onboarding.welcome.brokerage.permissionHelper')}
+        {t('welcome:onboarding.welcome.brokerage.permissionHelper')}
       </p>
       <OptionGroup<TradingLevel>
         value={shown ?? null}

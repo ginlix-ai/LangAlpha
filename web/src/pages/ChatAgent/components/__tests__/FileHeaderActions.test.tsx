@@ -397,13 +397,13 @@ describe('FileHeaderActions', () => {
 
   it('offers no Publish unless the panel is the owner\'s', () => {
     render(<FileHeaderActions {...defaultProps} />);
-    expect(screen.queryByTitle('artifact.publish')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('filePanel:artifact.publish')).not.toBeInTheDocument();
   });
 
   it("opens the panel's Publish dialog", () => {
     const openPublish = vi.fn();
     render(<FileHeaderActions {...defaultProps} selectedFile="results/data.csv" openPublish={openPublish} />);
-    fireEvent.click(screen.getByTitle('artifact.publish'));
+    fireEvent.click(screen.getByTitle('filePanel:artifact.publish'));
     expect(openPublish).toHaveBeenCalledWith('results/data.csv');
   });
 
@@ -414,7 +414,7 @@ describe('FileHeaderActions', () => {
     render(besideChat(<FileHeaderActions {...defaultProps} selectedFile="results/report.html" openPublish={openPublish} />));
     fireEvent.click(screen.getByRole('button', { name: /artifact\.publishEllipsis/ }));
     expect(openPublish).toHaveBeenCalledWith('results/report.html');
-    expect(screen.getByText('artifact.commentsGoNew')).toBeInTheDocument();
+    expect(screen.getByText('filePanel:artifact.commentsGoNew')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /pageViewer:comments\.bindHere/ }));
     expect(bindMutate).toHaveBeenCalledWith(
@@ -429,7 +429,7 @@ describe('FileHeaderActions', () => {
     artifactRecord = { artifact_id: 'art-1', shared: true, bound_thread_id: 'th-1' };
     destinations = answerFor(true);
     render(besideChat(<FileHeaderActions {...defaultProps} selectedFile="results/report.html" openPublish={vi.fn()} />));
-    expect(screen.getByText('artifact.commentsGoHere')).toBeInTheDocument();
+    expect(screen.getByText('filePanel:artifact.commentsGoHere')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /pageViewer:comments\.bindHere/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /artifact\.unbind/ }));
     expect(unbindMutate).toHaveBeenCalledWith('art-1', expect.anything());

@@ -17,7 +17,7 @@ import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
-const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['chatView', 'mcp', 'plugins', 'settings', 'vault']);
+const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['chatView', 'mcp', 'models', 'org', 'plugins', 'settings', 'vault']);
 // The knowledge bases are read in the Drive, so its page carries their copy.
 const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
   'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
@@ -29,10 +29,10 @@ const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
 // routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
-    'automation', 'bots', 'chatView', 'computers', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', 'workspaces', ...__PACK_COPY_CHAT__,
+    'automation', 'bots', 'chatView', 'computers', 'filePanel', 'mcp', 'models', 'org', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', 'welcome', 'workspaces', ...__PACK_COPY_CHAT__,
   ]),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
-    'automation', 'chatView', 'computers', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
+    'automation', 'chatView', 'computers', 'mcp', 'models', 'org', 'settings', ...__PACK_COPY_AUTOMATIONS__,
   ]),
   // The knowledge base's former addresses, which forward to the Drive.
   knowledge: driveChunk,
@@ -40,7 +40,7 @@ const routeChunks = {
   drive: driveChunk,
   plugins: pluginsChunk,
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
-    'chatView', 'computers', 'filePanel', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
+    'chatView', 'computers', 'filePanel', 'models', 'org', 'pageViewer', 'settings', 'setup', 'welcome', ...__PACK_COPY_SETTINGS__,
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
@@ -73,7 +73,7 @@ export function UnknownAddress() {
 const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
-const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'settings', 'workspaces']));
+const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
 const Settings = lazyWithMotion(routeChunks.settings);
 
 /** Each pack route's page, made once here as the base pages are above. */

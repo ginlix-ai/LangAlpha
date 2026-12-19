@@ -77,7 +77,7 @@ export function ResultGroups({ groups, flat, index, optionId, onOpen, onHover, o
                   )
                 )
               }
-              moreLabel={t('palette.do.actions')}
+              moreLabel={t('commandPalette:palette.do.actions')}
               onMore={item.actions.length > 1 ? () => onMore(item) : undefined}
               onHover={() => onHover(item)}
               onPick={() => onPick(item)}

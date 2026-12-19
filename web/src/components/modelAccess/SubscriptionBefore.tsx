@@ -41,7 +41,7 @@ export function SubscriptionBefore({
   const { t } = useTranslation();
   const consentId = useId();
   const models = useManifestModelNames(provider);
-  const ns = `modelAccess.${subscriptionKey(provider)}`;
+  const ns = `models:modelAccess.${subscriptionKey(provider)}`;
 
   return (
     <div className="flex flex-col gap-4">
@@ -49,22 +49,22 @@ export function SubscriptionBefore({
         className="flex flex-col gap-4 rounded-lg p-4"
         style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border-muted)' }}
       >
-        <FactRow label={t('modelAccess.before.need')}>{t(`${ns}.need`)}</FactRow>
-        <FactRow label={t('modelAccess.before.get')}>
+        <FactRow label={t('models:modelAccess.before.need')}>{t(`${ns}.need`)}</FactRow>
+        <FactRow label={t('models:modelAccess.before.get')}>
           <div className="flex flex-col gap-1.5">
-            <ModelChips names={models} emptyText={t('modelAccess.before.getUnknown')} />
+            <ModelChips names={models} emptyText={t('models:modelAccess.before.getUnknown')} />
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('modelAccess.before.getNote')}
+              {t('models:modelAccess.before.getNote')}
             </span>
           </div>
         </FactRow>
-        <FactRow label={t('modelAccess.before.usage')}>{t(isPlatformMode ? `${ns}.usage` : `${ns}.usageOss`)}</FactRow>
-        <FactRow label={t('modelAccess.before.time')}>{t(`${ns}.time`)}</FactRow>
+        <FactRow label={t('models:modelAccess.before.usage')}>{t(isPlatformMode ? `${ns}.usage` : `${ns}.usageOss`)}</FactRow>
+        <FactRow label={t('models:modelAccess.before.time')}>{t(`${ns}.time`)}</FactRow>
       </div>
 
       <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>{t('modelAccess.before.stored')}</span>
+        <span>{t('models:modelAccess.before.stored')}</span>
       </p>
 
       <CheckboxChoice
