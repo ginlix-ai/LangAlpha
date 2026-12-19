@@ -374,6 +374,8 @@ AGENTS_OWN_SKILLS = [
     "browser",
     "html-report",
     "ui-design",
+    "data-catalog",
+    "alt-data",
 ]
 
 
@@ -421,6 +423,8 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "browser",
         "html-report",
         "ui-design",
+        "data-catalog",
+        "alt-data",
     ]
     assert subagent_withheld_skills() == {
         "chart-annotation",
@@ -1699,7 +1703,6 @@ BASE_BUNDLES = [
     "firecrawl",
     "langalpha_deliverables",
     "langalpha_service",
-    "monid",
 ]
 SHIPPED_BUNDLES = {
     "alternative-data",
@@ -1708,7 +1711,6 @@ SHIPPED_BUNDLES = {
     "langalpha-market-data",
     "langalpha-research",
     "langalpha-service",
-    "monid",
     "yfinance",
 }
 
@@ -1720,10 +1722,9 @@ def test_with_no_pack_running_only_the_bases_bundles_load(deploy):
 
     assert [bundle.name for bundle in bundles()] == BASE_BUNDLES
     assert [server.name for server in bundled_mcp_servers()] == [
-        "x_api",
         "scrape",
-        "firecrawl",
         "monid",
+        "firecrawl",
     ]
     assert [d.parent.name for d in bundled_skill_dirs()] == BASE_BUNDLES
 

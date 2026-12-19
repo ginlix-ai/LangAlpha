@@ -188,7 +188,7 @@ def _reserved_skill_names(user_skills_dir: str | None) -> frozenset[str]:
     """Names a user skill may not take, all four sources.
 
     The fourth source is a directory listing rather than a list because that
-    is what makes it catch shippers that never registered (e.g. ``x-api``), so
+    is what makes it catch shippers that never registered, so
     it has to name every place a skill ships from: each bundle's own
     ``skills/``, and the operator's drop-in root. Reading one and not the
     other silently reserves nothing for the rest, and the sync overwrites

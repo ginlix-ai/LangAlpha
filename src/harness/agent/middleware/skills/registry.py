@@ -215,6 +215,39 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
         description="Design-quality reference for financial-research visual output: typography, color, composition, and avoiding generic AI aesthetics",
         skill_md_path="skills/ui-design/SKILL.md",
     ),
+    "data-catalog": SkillDefinition(
+        name="data-catalog",
+        # Keep in sync with the `description:` in
+        # plugins/firecrawl/skills/data-catalog/SKILL.md frontmatter (locked by a unit test).
+        description=(
+            "Structured data the market data servers don't carry, from a catalog of "
+            "providers called in code: earnings call transcripts with speakers, segment "
+            "revenue and KPIs, as-reported statements, analyst ratings and consensus, "
+            "unusual options activity, 'why is it moving' notes, 10-K/10-Q item text, "
+            "13F/13D/Form 4 ownership, FedWatch rate probabilities, Commitments of "
+            "Traders positioning, federal contracts, private funding rounds, executive "
+            "podcast appearances. Triggers on any of these, or when a request needs a "
+            "dataset neither the built-in tools nor the alt-data channels cover."
+        ),
+        skill_md_path="skills/data-catalog/SKILL.md",
+    ),
+    "alt-data": SkillDefinition(
+        name="alt-data",
+        # Keep in sync with the `description:` in
+        # plugins/alternative_data/skills/alt-data/SKILL.md frontmatter (locked by a unit test).
+        description=(
+            "Social sentiment and alternative data, called from code one paid channel at "
+            "a time: Reddit and X chatter on a ticker, Truth Social posts, Weibo, "
+            "Xiaohongshu, Zhihu and WeChat articles (微博 小红书 知乎 公众号), headline sentiment "
+            "labels, Fear & Greed, retail trading flow, congress trades, web traffic, app"
+            " store ranks and reviews, Google Trends, Glassdoor reviews, job boards "
+            "(Greenhouse, Ashby, Lever, Workday) and LinkedIn headcount, Trustpilot "
+            "company reviews, crypto funding, open interest and ETF flows, Kalshi and "
+            "Polymarket odds. Triggers on retail or social sentiment, alternative data, "
+            "or any of these sources."
+        ),
+        skill_md_path="skills/alt-data/SKILL.md",
+    ),
 }
 
 
@@ -300,9 +333,10 @@ def absent_skills() -> frozenset[str]:
     return frozenset(part_skills(process_parts()[1]))
 
 
-# Built-ins only the retired Flash agent loaded. Threads it started still name
-# them, and no build has a SKILL.md for them.
-RETIRED_SKILLS = frozenset({"secretary", "automation"})
+# Built-ins no build ships any more: the ones only the retired Flash agent
+# loaded, and x-api, whose X API server is retired. Threads still name them,
+# and no build has a SKILL.md for them.
+RETIRED_SKILLS = frozenset({"secretary", "automation", "x-api"})
 
 
 def build_user_skill_definitions(

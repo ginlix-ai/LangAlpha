@@ -97,3 +97,15 @@ def test_order_execution_is_main_agent_guidance_only():
     assert skill.tool_names == ()
     assert skill.feature is None
     assert "order-execution" in subagent_withheld_skills()
+
+
+def test_every_shipped_skill_is_registered():
+    """A skill a loaded bundle ships is a built-in. One the registry does not
+    know reaches the agent only through filesystem discovery, listed under the
+    account's own skills as user-supplied text, and the Skills and Plugins
+    pages never show it."""
+    from harness.agent.middleware.skills.registry import absent_skills
+    from harness.config.plugins import bundled_skill_dirs
+
+    shipped = {p.parent.name for root in bundled_skill_dirs() for p in root.glob("*/SKILL.md")}
+    assert shipped - set(builtin_skills()) - absent_skills() == set()

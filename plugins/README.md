@@ -142,6 +142,12 @@ A skill is prompt surface, as a tool's docstring is (`src/tools/AGENTS.md`).
 Its `description` is read on every turn, its `SKILL.md` once the skill is
 loaded, and a file under `references/` when `SKILL.md` points the agent at it.
 
+A shipped skill is also registered: a `SkillDefinition` in
+`src/harness/agent/middleware/skills/registry.py` for a base bundle, or in the
+pack's agent part for a pack's, with the frontmatter `description` copied
+verbatim. Without one the Skills and Plugins pages never list it, and the agent
+reads it among the account's own skills as user-supplied text.
+
 - **Every sentence changes what the agent does**: which skill it picks, what
   it builds, or what it does with a result. One the model would follow anyway
   is cut whole, not trimmed.

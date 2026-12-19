@@ -1,13 +1,13 @@
 ---
 name: data-catalog
-description: "Structured data the market data servers don't carry, from a catalog of providers called in code: earnings call transcripts with speakers, segment revenue and KPIs, as-reported statements, analyst ratings and consensus, unusual options activity, 'why is it moving' notes, 10-K/10-Q item text, 13F/13D/Form 4 ownership, FedWatch rate probabilities, Commitments of Traders positioning, senators' trades, federal contracts, private funding rounds, executive podcast appearances, search interest, web traffic, prediction markets. Triggers on any of these, or when a request needs a dataset the built-in tools lack."
+description: "Structured data the market data servers don't carry, from a catalog of providers called in code: earnings call transcripts with speakers, segment revenue and KPIs, as-reported statements, analyst ratings and consensus, unusual options activity, 'why is it moving' notes, 10-K/10-Q item text, 13F/13D/Form 4 ownership, FedWatch rate probabilities, Commitments of Traders positioning, federal contracts, private funding rounds, executive podcast appearances. Triggers on any of these, or when a request needs a dataset neither the built-in tools nor the alt-data channels cover."
 ---
 
 # Data catalog
 
 A catalog of data providers reached through the `firecrawl` MCP server, in code. Each provider exposes typed tools ("capabilities"), each with a published contract and a price. Finding and reading contracts is free; running a capability is charged to the user.
 
-Check the built-in market data servers first (prices, fundamentals, ownership, macro, options chains, Yahoo analyst data). Use the catalog for what they don't cover.
+Check the built-in market data servers first (prices, fundamentals, ownership, macro, options chains, Yahoo analyst data), then the alt-data skill's channels when it is listed. They cover social and alternative data, including web traffic (110 to 550 credits a call here), trades by both houses of Congress (Senate only here), Kalshi as well as Polymarket, and Google Trends. Use the catalog for what neither covers.
 
 ## Find, read, run
 

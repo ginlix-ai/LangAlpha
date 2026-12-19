@@ -1,7 +1,7 @@
 """The Monid channels this deployment runs, read from their cards.
 
 A channel is one reviewed Monid endpoint under a stable id of ours
-(``reddit.search``), in two files of the ``monid`` bundle:
+(``reddit.search``), in two files of the ``alternative_data`` bundle:
 
 - its card, ``skills/alt-data/channels/<id>.md``, which the agent reads: the
   inputs it may send and the ``fields`` every record holds, then notes, an
@@ -38,8 +38,8 @@ from harness.config.plugins import BUNDLES_DIR
 
 logger = logging.getLogger(__name__)
 
-CHANNELS_DIR = BUNDLES_DIR / "monid" / "skills" / "alt-data" / "channels"
-WIRING_DIR = BUNDLES_DIR / "monid" / "wiring"
+CHANNELS_DIR = BUNDLES_DIR / "alternative_data" / "skills" / "alt-data" / "channels"
+WIRING_DIR = BUNDLES_DIR / "alternative_data" / "wiring"
 
 _ID = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*(?:\.[a-z0-9]+(?:[-_][a-z0-9]+)*)+$")
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)

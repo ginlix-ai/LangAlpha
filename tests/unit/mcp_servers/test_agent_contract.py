@@ -3,7 +3,7 @@
 Every market-data MCP tool docstring is parsed into agent prompts and generated
 sandbox wrappers, so this suite pins the contract: a Returns: section that the
 codegen extractor turns into a real type hint, no rot-prone Example/Note
-sections, and a moderate length budget. x_mcp_server is exempt per the contract.
+sections, and a moderate length budget.
 
 It also content-pins the hand-tuned docstrings themselves (MCP servers plus the
 direct market tools) against ``agent_docstring_lock.json`` — accidental
@@ -229,7 +229,6 @@ def test_docstrings_match_tuned_lock():
 
 _EXAMPLE_SERVERS = {
     **_SERVERS,
-    "x_api": "plugins.alternative_data.x_mcp_server",
     "scrape": "plugins.alternative_data.scrape_mcp_server",
 }
 

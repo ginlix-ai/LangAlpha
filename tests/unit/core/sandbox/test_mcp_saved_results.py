@@ -87,8 +87,8 @@ class TestPlumbing:
         assert on.save_results is True
         assert off.save_results is False
 
-    def test_the_monid_bundle_opts_in(self):
-        block = json.loads((BUNDLES_DIR / "monid" / "plugin.json").read_text())
+    def test_the_monid_server_opts_in(self):
+        block = json.loads((BUNDLES_DIR / "alternative_data" / "plugin.json").read_text())
         meta = ServerMeta(**block["extensions"]["ai.langalpha"]["servers"]["monid"])
         assert meta.save_results is True
 

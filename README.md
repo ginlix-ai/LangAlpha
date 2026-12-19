@@ -218,7 +218,6 @@ Either way, the first run asks where your agent runs, what to install and which 
 | `R2_*`, `S3_*` or `OSS_*`, with `storage.provider` | Object storage on Cloudflare R2, AWS S3, Alibaba OSS or MinIO. Holds workspace file snapshots, Drive files, attachments, skill archives, large transcripts and chat widget data, and serves downloads over signed links. Without a bucket these bytes stay in Postgres and chart image capture is off |
 | `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY`, `PERPLEXITY_API_KEY`, `BOCHA_API_KEY`, `DEEPSEEK_API_KEY` | Web search. The engine is chosen by `search_api` in `agent_config.yaml` (default `tavily`) or per user in Settings |
 | `FIRECRAWL_API_KEY` | Upgraded web fetch and site crawling. The built-in crawler needs no key |
-| `X_BEARER_TOKEN` | X post search and thread lookup. Add it as a vault secret on the Plugins page |
 | `LANGSMITH_API_KEY`, `OTEL_EXPORTER_OTLP_ENDPOINT` | Tracing and metrics |
 
 With no data keys you still get Yahoo Finance prices, fundamentals, analyst data and screening, SEC EDGAR filings, and a local Docker sandbox. Run `make help` for every command, or see [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) to run the backend and web app on your host.
@@ -398,7 +397,7 @@ Skills follow the [Agent Skills](https://agentskills.io/specification) specifica
 | Research | DCF model, comps analysis, 3-statement model, model update and check, initiating coverage, earnings preview and analysis, thesis tracker, trade pitch, company profile, competitive analysis, sector overview, impact analysis, catalyst calendar, idea generation, morning note, market watch, deck check, portfolio diagnosis, research conventions |
 | Deliverables | Excel, Word, PowerPoint, PDF, HTML report, interactive dashboard, inline widget, chart annotation, UI design |
 | Service | Onboarding, workflows, product help |
-| Alternative data | X research, web scraping |
+| Alternative data | Social sentiment and alternative data channels, web scraping |
 
 Acknowledgement: some research skills are adapted from [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins).
 

@@ -59,8 +59,8 @@ def test_envelope_schema_frame_and_echo():
 
 
 def test_union_schema_error_override():
-    """The off-contract servers (scrape, x_mcp) reach the same frame through
-    ``error_props``/``error_required`` — including x_mcp's one-key error arm."""
+    """An off-contract server (scrape) reaches the same frame through
+    ``error_props``, and ``error_required`` can narrow the error arm to one key."""
     detail = {"description": "String or structured payload."}
     schema = union_schema(
         {"posts": RECORDS, "result_count": INT},
