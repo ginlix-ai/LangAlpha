@@ -426,12 +426,12 @@ function ComputersPanel({
           <Button variant="outline" size="sm" onClick={() => {
             void refetchComputers();
             if (workspace) void binding.refetch();
-          }}>{t('computer.page.retryBrowser')}</Button>
+          }}>{t('computers:computer.page.retryBrowser')}</Button>
         </div>
       ) : isLoading || moved || (workspace && !binding.isFetchedAfterMount) ? (
         <div className="flex items-center gap-2 py-6 justify-center" style={{ color: 'var(--color-text-tertiary)' }}>
           <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
-          <span className="text-sm">{t('computer.loading', 'Loading computers')}</span>
+          <span className="text-sm">{t('computers:computer.loading', 'Loading computers')}</span>
         </div>
       ) : (
         <SwapCell swapKey={detail ? `details:${detail.computer_id}` : `rail:${railStart.visit}`} as="div" enterDuration={DURATION.enter} sizeToIncoming>
@@ -475,10 +475,10 @@ function ComputersPanel({
       {!detail && createHeld && (
         <div className="flex flex-col gap-1">
           <p id={capNoteId} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.capReached', 'You have as many computers as your plan allows. Remove one to add another.')}
+            {t('computers:computer.capReached', 'You have as many computers as your plan allows. Remove one to add another.')}
           </p>
           <PlanUpgradeHint
-            lead={t('computer.capPlanLimited', 'Need more computers than your plan includes?')}
+            lead={t('computers:computer.capPlanLimited', 'Need more computers than your plan includes?')}
             testId="computers-cap-plan-cta"
           />
         </div>
@@ -497,8 +497,8 @@ function ComputersPanel({
       {inline ? content : (
         <ModalShell
           labelId={titleId}
-          title={workspace ? t('chatView:chat.computerSettings') : t('computer.computers', 'Computers')}
-          subtitle={!returnTo && !detail && t('computer.computersDesc', 'Your workspaces are folders on these machines. Starting or stopping one affects every workspace it holds.')}
+          title={workspace ? t('chatView:chat.computerSettings') : t('computers:computer.computers', 'Computers')}
+          subtitle={!returnTo && !detail && t('computers:computer.computersDesc', 'Your workspaces are folders on these machines. Starting or stopping one affects every workspace it holds.')}
           onClose={onClose}
           width="wide"
           density="form"

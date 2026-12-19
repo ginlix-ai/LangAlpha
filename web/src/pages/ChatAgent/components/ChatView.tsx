@@ -1808,7 +1808,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     ? (fromBotName
                       ? t('agents.backToBot', { name: fromBotName })
                       : state.fromHome === false ? t('chatView:chat.backToConversation') : t('agents.backToChiefOfStaff'))
-                    : t('workspace.backToThreads')
+                    : t('workspaces:workspace.backToThreads')
               }
             >
               <ArrowLeft className="h-5 w-5" />

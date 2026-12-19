@@ -32,7 +32,7 @@ function InstallReport({ details, reuse }: { details: RuntimeDetails; reuse: boo
         </dd>
         <dt>{t('computer.options.environment')}</dt>
         <dd><code>{executable}</code></dd>
-        {chrome && <><dt>{t('computer.page.browser')}</dt><dd><code>{chrome}</code></dd></>}
+        {chrome && <><dt>{t('computers:computer.page.browser')}</dt><dd><code>{chrome}</code></dd></>}
       </dl>
       {receipt ? <>
         <p>{t('computer.options.saved', { saved: formatBytes(receipt.saved, locale), size: formatBytes(receipt.downloaded, locale) })}</p>
@@ -64,7 +64,7 @@ function PackageDetails({ title, names, installed, missing }: {
   const [open, setOpen] = useState(false);
   const id = useId();
   const ready = open ? names.filter(name => installed.has(normalized(name))) : [];
-  const status = missing.length ? t('computer.options.missing', { total: missing.length }) : t('computer.page.browserInstalled');
+  const status = missing.length ? t('computer.options.missing', { total: missing.length }) : t('computers:computer.page.browserInstalled');
   return <>
     <button type="button" className="runtime-toggle tap-target" aria-expanded={open} aria-controls={id}
       onClick={() => setOpen(!open)}>
@@ -73,11 +73,11 @@ function PackageDetails({ title, names, installed, missing }: {
     </button>
     <div id={id} className="runtime-packages" hidden={!open}>
       {open && !!missing.length && <>
-        <h4>{t('computer.page.notInstalled')} · {missing.length}</h4>
+        <h4>{t('computers:computer.page.notInstalled')} · {missing.length}</h4>
         <ul>{missing.map(name => <li key={name}>{name}</li>)}</ul>
       </>}
       {!!ready.length && <>
-        <h4>{t('computer.page.browserInstalled')} · {ready.length}</h4>
+        <h4>{t('computers:computer.page.browserInstalled')} · {ready.length}</h4>
         <ul className="runtime-versions">{ready.map(name => (
           <li key={name}>{name} <span>{installed.get(normalized(name))}</span></li>
         ))}</ul>
@@ -144,14 +144,14 @@ function PackageOptions({ computer, details }: { computer: Computer; details: Ru
             {' '}{t(preview.data.system_python ? 'computer.options.useSystem' : 'computer.options.useManaged')}</p>
           <p>{t('computer.options.restart')}</p>
           <Button size="sm" disabled={busy} onClick={() => upgrade.mutate(preview.variables)}>
-            {t(upgrade.isPending ? 'computer.options.preparing' : all ? 'computer.ssh.upgradeFull' : 'computer.options.confirm')}
+            {t(upgrade.isPending ? 'computer.options.preparing' : all ? 'computers:computer.ssh.upgradeFull' : 'computer.options.confirm')}
           </Button>
         </> : <Button size="sm" disabled={busy || !selected.length}
           onClick={() => preview.mutate(all ? [] : [...current, ...selected])}>
           {t(preview.isPending ? 'computer.options.estimating' : 'computer.options.review')}
         </Button>}
         {preview.isError && <p role="alert">{t('computer.options.previewFailed')}</p>}
-        {upgrade.isError && <p role="alert">{t('computer.ssh.upgradeFailed')}</p>}
+        {upgrade.isError && <p role="alert">{t('computers:computer.ssh.upgradeFailed')}</p>}
       </div>}
     </section>
   );
@@ -162,15 +162,15 @@ export function RuntimeOptions({ computer }: { computer: Computer }) {
   const query = useRuntimeDetails(computer.computer_id);
   if (query.isPending) return <p className="computer-detail-copy" role="status">{t('computer.options.loading')}</p>;
   if (query.isError) return <p className="computer-detail-copy" role="alert">
-    {t('computer.options.loadFailed')} <Button size="sm" variant="outline" onClick={() => query.refetch()}>{t('computer.page.retryBrowser')}</Button>
+    {t('computer.options.loadFailed')} <Button size="sm" variant="outline" onClick={() => query.refetch()}>{t('computers:computer.page.retryBrowser')}</Button>
   </p>;
   return <>
     {query.data && <InstallReport details={query.data} reuse={!!computer.ssh?.reuse_dependencies} />}
     {query.data && Object.keys(query.data.options).length
       ? <PackageOptions details={query.data} computer={computer} />
       : computer.ssh?.runtime_profile === 'minimal' && <section className="computer-upgrade">
-        <h3>{t('computer.page.fullHeading')}</h3>
-        <p className="computer-detail-copy">{t('computer.page.fullHint')}</p>
+        <h3>{t('computers:computer.page.fullHeading')}</h3>
+        <p className="computer-detail-copy">{t('computers:computer.page.fullHint')}</p>
         <UpgradeAction computer={computer} />
       </section>}
   </>;

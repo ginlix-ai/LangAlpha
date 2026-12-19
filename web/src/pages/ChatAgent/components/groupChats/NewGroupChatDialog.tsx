@@ -163,7 +163,7 @@ export default function NewGroupChatDialog({ open, workspaceId, workspaceName, o
                   value={query}
                   onChange={setQuery}
                   optionClassName={phone ? 'min-h-11' : undefined}
-                  empty={q && !found.length ? t('sharedWorkspace.bots.noMatch') : !found.length ? t('bots:groupChat.allPicked') : undefined}
+                  empty={q && !found.length ? t('workspaces:sharedWorkspace.bots.noMatch') : !found.length ? t('bots:groupChat.allPicked') : undefined}
                   onPick={(id) => {
                     const bot = offered.find((b) => b.bot_id === id);
                     setQuery('');

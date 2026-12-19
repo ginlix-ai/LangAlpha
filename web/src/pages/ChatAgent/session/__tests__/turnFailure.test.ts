@@ -19,9 +19,9 @@ describe('readTurnFailure', () => {
     ['a suspension', { type: 'account_suspended', organization: 'Northfield' },
       { banner: { message: 'Server words.', ruleStop: { kind: 'suspended', organization: 'Northfield' } }, answered: true, holdsDraft: false, reread: null }],
     ['a thread under another workspace', { type: 'thread_in_another_workspace' },
-      { banner: { message: 'sharedWorkspace.otherWorkspace', kind: 'notice' }, answered: false, holdsDraft: false, reread: null }],
+      { banner: { message: 'workspaces:sharedWorkspace.otherWorkspace', kind: 'notice' }, answered: false, holdsDraft: false, reread: null }],
     ["another member's turn", { code: 'another_member', member: { user_id: 'u-maya', name: 'Maya Okafor' } },
-      { banner: { message: 'sharedWorkspace.othersTurn.running:Maya Okafor', kind: 'notice' }, answered: false, holdsDraft: true, reread: null }],
+      { banner: { message: 'workspaces:sharedWorkspace.othersTurn.running:Maya Okafor', kind: 'notice' }, answered: false, holdsDraft: true, reread: null }],
   ])('meets %s', (_name, errorInfo, expected) => {
     expect(failure(errorInfo)).toEqual(expected);
   });

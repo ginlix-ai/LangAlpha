@@ -110,7 +110,7 @@ export function useGalleryReorder() {
     } catch (err) {
       console.error('Error reordering workspaces:', err);
       if (previous) unrankCachedWorkspaces(queryClient, previous);
-      toast({ variant: 'destructive', title: t('workspace.reorderFailed') });
+      toast({ variant: 'destructive', title: t('workspaces:workspace.reorderFailed') });
       return false;
     } finally {
       inFlightRef.current = false;

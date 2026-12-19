@@ -43,22 +43,22 @@ export function UpgradeAction({ computer, module }: { computer: Computer; module
   return (
     <div className="flex flex-col items-start gap-2 rounded-xl border p-3 text-sm"
       style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}>
-      {module && <p className="font-medium">{t('computer.ssh.upgradeMissing', 'Full includes {{module}}, which is missing on {{computer}}.', {
+      {module && <p className="font-medium">{t('computers:computer.ssh.upgradeMissing', 'Full includes {{module}}, which is missing on {{computer}}.', {
         module, computer: computer.name,
       })}</p>}
       <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('computer.ssh.upgradeScope', 'Once Full is ready and work finishes, {{brand}} will restart for all workspaces. Your files stay in place.')}
+        {t('computers:computer.ssh.upgradeScope', 'Once Full is ready and work finishes, {{brand}} will restart for all workspaces. Your files stay in place.')}
       </p>
       <Button size="sm" disabled={upgrade.isPending} onClick={() => upgrade.mutate()}>
         {upgrade.isPending && computer.status === 'running'
-          ? t('computer.ssh.preparingFull', 'Preparing Full — you can keep working')
-          : upgrade.isPending ? t('computer.ssh.upgradePending', 'Requesting upgrade…')
-          : t('computer.ssh.upgradeFull', 'Upgrade to Full and restart')}
+          ? t('computers:computer.ssh.preparingFull', 'Preparing Full — you can keep working')
+          : upgrade.isPending ? t('computers:computer.ssh.upgradePending', 'Requesting upgrade…')
+          : t('computers:computer.ssh.upgradeFull', 'Upgrade to Full and restart')}
       </Button>
       {upgrade.isError && <p role="alert" className="text-xs">
         {apiErrorObject(upgrade.error)?.code === 'busy'
-          ? t('computer.ssh.upgradeBusy', 'Wait for work on this computer to finish, then try again.')
-          : t('computer.ssh.upgradeFailed', 'Couldn’t start the upgrade. Check the computer and try again.')}
+          ? t('computers:computer.ssh.upgradeBusy', 'Wait for work on this computer to finish, then try again.')
+          : t('computers:computer.ssh.upgradeFailed', 'Couldn’t start the upgrade. Check the computer and try again.')}
       </p>}
     </div>
   );

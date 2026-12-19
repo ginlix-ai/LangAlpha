@@ -57,7 +57,7 @@ export function useModelPickerOptions(
       return { unavailable: t(modelRuleRowKey(refusedBy, metadata[m]), { who: who.start, whoMid: who.mid }) };
     }
     if (isClaudeCodeModel(metadata[m])) {
-      if (!claudeCodeAllowed) return { unavailable: t('sharedWorkspace.unavailable') };
+      if (!claudeCodeAllowed) return { unavailable: t('workspaces:sharedWorkspace.unavailable') };
       if (stepsHold) return stepsHold;
       if (mediumHold) return mediumHold;
       const hold = claudeCodeHold(claudeCode.state, turn.workspaceId, {

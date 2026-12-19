@@ -148,7 +148,7 @@ function WorkspaceList({ workspaces, selectedKey, emptyHint, onPick, label, allR
           className="max-h-72 min-h-0 overflow-y-auto p-1 outline-hidden"
           renderEmptyState={() => (
             <p className="px-3 py-4 text-center text-[0.8125rem] text-(--color-text-tertiary)">
-              {t('workspace.noWorkspacesFound')}
+              {t('workspaces:workspace.noWorkspacesFound')}
             </p>
           )}
         >

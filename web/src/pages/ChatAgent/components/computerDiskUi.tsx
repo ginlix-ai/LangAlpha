@@ -76,7 +76,7 @@ export function diskUpgradeTier(
 }
 
 export function diskUsageLabel(t: Translate, disk: ComputerDisk, locale: string): string {
-  return t('computer.disk.usage', '{{used}} of {{total}} used, {{free}} free', {
+  return t('computers:computer.disk.usage', '{{used}} of {{total}} used, {{free}} free', {
     used: formatBytes(disk.used_bytes, locale),
     total: formatBytes(disk.total_bytes, locale),
     free: formatBytes(disk.free_bytes, locale),
@@ -101,7 +101,7 @@ export function DiskBar({ disk, className }: DiskBarProps) {
       aria-valuemin={0}
       aria-valuemax={disk.total_bytes}
       aria-valuenow={disk.used_bytes}
-      aria-label={t('computer.disk.label', 'Storage')}
+      aria-label={t('computers:computer.disk.label', 'Storage')}
       aria-valuetext={diskUsageLabel(t, disk, locale)}
     >
       <div
@@ -118,7 +118,7 @@ export function DiskUsageText({ disk }: { disk: ComputerDisk | null }) {
   const locale = useLocale();
   return (
     <span style={disk && disk.level !== 'healthy' ? { color: diskLevelColor(disk.level) } : undefined}>
-      {disk ? diskUsageLabel(t, disk, locale) : t('computer.disk.unknown', 'Storage not measured yet')}
+      {disk ? diskUsageLabel(t, disk, locale) : t('computers:computer.disk.unknown', 'Storage not measured yet')}
     </span>
   );
 }

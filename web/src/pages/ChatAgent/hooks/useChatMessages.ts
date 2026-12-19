@@ -1079,7 +1079,7 @@ export function useChatMessages(
   // Shown only in a shared workspace's thread, where the server refuses a
   // rewrite that would replace another member's turn.
   const othersTurnMessage = useStableHandler((kind: ForkCut['kind']): StructuredError => ({
-    message: t(kind === 'edit' ? 'sharedWorkspace.rewrite.edit' : kind === 'resume' ? 'sharedWorkspace.rewrite.answer' : 'sharedWorkspace.rewrite.redo'),
+    message: t(kind === 'edit' ? 'workspaces:sharedWorkspace.rewrite.edit' : kind === 'resume' ? 'workspaces:sharedWorkspace.rewrite.answer' : 'workspaces:sharedWorkspace.rewrite.redo'),
     kind: 'notice',
   }));
   const resendMessage = useStableHandler((givenBack: boolean): StructuredError => ({

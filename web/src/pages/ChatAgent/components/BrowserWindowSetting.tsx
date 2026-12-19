@@ -16,18 +16,18 @@ export function BrowserWindowSetting({ computer }: { computer: Computer }) {
   const shown = computer.browser?.window === true;
   return (
     <SettingToggle
-      label={t('computer.browserWindow.label', 'Show as a window')}
+      label={t('computers:computer.browserWindow.label', 'Show as a window')}
       checked={shown}
       onChange={() => mutation.mutate({ computerId: computer.computer_id, patch: { window: !shown } })}
       disabled={mutation.busyFor(computer.computer_id) || computer.status === 'deleted'}
       hint={
         shown
           ? t(
-              'computer.browserWindow.onHint',
+              'computers:computer.browserWindow.onHint',
               'The browser also opens as a window on this Mac, where you can watch and use it. It applies the next time the browser opens.',
             )
           : t(
-              'computer.browserWindow.offHint',
+              'computers:computer.browserWindow.offHint',
               'The browser shows only in the Browser tab. Turn this on to also see it as a window on this Mac. It applies the next time the browser opens.',
             )
       }

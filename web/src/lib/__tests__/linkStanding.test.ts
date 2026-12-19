@@ -46,7 +46,7 @@ describe('linkStanding for a thread', () => {
   it("in a shared workspace turns the members' link on, then shows its audience with anyone held back", () => {
     const off = thread({ shareOut: open, audiences: ['organization', 'public'] });
     expect(off).toMatchObject({ state: 'open', turnsOnToMembers: true, picker: null });
-    expect(off.note).toEqual({ kind: 'rule', key: 'sharedWorkspace.share.membersOnly' });
+    expect(off.note).toEqual({ kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' });
     const on = thread({ shareOut: open, linkOn: true, audience: 'organization', audiences: ['organization'] });
     expect(on).toMatchObject({ state: 'open', membersOnly: true, picker: { value: 'organization', publicAllowed: false }, note: null });
   });
@@ -85,7 +85,7 @@ describe('linkStanding for a file', () => {
     for (const linkOn of [false, true]) {
       const s = file({ shareOut: open, linkOn, audiences: ['organization', 'public'] });
       expect(s).toMatchObject({ state: 'open', membersOnly: true, picker: null });
-      expect(s.note).toEqual({ kind: 'rule', key: 'sharedWorkspace.share.membersOnly' });
+      expect(s.note).toEqual({ kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' });
     }
   });
 

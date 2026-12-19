@@ -133,7 +133,7 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         currentTier={currentTier}
       />
       <p role="note" className="rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-text-primary)' }}>
-        {t('computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
+        {t('computers:computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
       </p>
       {error && !spec.isPending && (
         <div role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
@@ -153,7 +153,7 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         aria-busy={spec.isPending}
         onClick={submit}
       >
-        {spec.isPending ? t('computer.spec.applying') : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
+        {spec.isPending ? t('computers:computer.spec.applying') : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
       </Button>
     </div>
   );
@@ -320,7 +320,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
             state={medium.state === 'active' ? 'active' : 'locked'}
             title={t(`${K}.medium.title`, { home: homeName, size: target })}
             detail={medium.state === 'active' && home
-              ? `${t(home.status === 'running' ? 'computer.spec.descRunning' : 'computer.spec.descStopped')} ${t('computer.spec.notKept')}`
+              ? `${t(home.status === 'running' ? 'computers:computer.spec.descRunning' : 'computers:computer.spec.descStopped')} ${t('computers:computer.spec.notKept')}`
               : medium.change ? specChangeLabel(t, medium.change) : t(`${K}.medium.locked`)}
           >
             {medium.state === 'active' && home && <MediumForm computer={home} wanted={steps.size} rereadPlan={!!plan} />}

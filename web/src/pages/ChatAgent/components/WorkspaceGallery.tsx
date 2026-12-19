@@ -279,7 +279,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div className="flex flex-col items-center gap-4 max-w-md text-center px-4">
             <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
-              {t('workspace.failedLoadWorkspaces')}
+              {t('workspaces:workspace.failedLoadWorkspaces')}
             </p>
             <button
               onClick={() => queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() })}
@@ -463,7 +463,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
               <SwapCell as="div" swapKey={showSkeleton ? 'loading' : 'list'}>
                 {showSkeleton ? (
                   <div className={GALLERY_GRID} aria-busy="true">
-                    <span className="sr-only">{t('workspace.loadingWorkspaces')}</span>
+                    <span className="sr-only">{t('workspaces:workspace.loadingWorkspaces')}</span>
                     {Array.from({ length: Math.min(lastCount ?? SKELETON_CARDS, MAX_SKELETON_CARDS) }, (_, i) => <WorkspaceCardSkeleton key={i} index={i} />)}
                   </div>
                 ) : (

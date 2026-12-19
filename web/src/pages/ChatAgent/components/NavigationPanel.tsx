@@ -35,7 +35,7 @@ import './NavigationPanel.css';
 const MembersDialog = lazy(() => import('@/components/sharedWorkspaces/MembersDialog').then((m) => ({ default: m.MembersDialog })));
 // Lazy for the same reason: it opens only from a thread's menu, and its panel
 // brings the share-link and artifact code with it.
-const ShareThreadDialog = lazy(withCopy(() => import('./ShareThreadDialog'), ['filePanel']));
+const ShareThreadDialog = lazy(withCopy(() => import('./ShareThreadDialog'), ['filePanel', 'workspaces']));
 
 interface NavigationPanelProps {
   /** Whether this panel's host ChatView is the visible one. Up to 5 ChatViews

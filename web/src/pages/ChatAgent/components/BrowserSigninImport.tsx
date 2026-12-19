@@ -21,7 +21,7 @@ export function BrowserSigninImport({ computer }: { computer: Computer }) {
   if (!sources.length && listFailed) {
     return (
       <p className="mt-3 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('computer.browserSignins.import.listFailed', "Couldn't list the browsers on this computer.")}{' '}
+        {t('computers:computer.browserSignins.import.listFailed', "Couldn't list the browsers on this computer.")}{' '}
         <button
           type="button"
           className="tap-target text-[12px] underline underline-offset-2 disabled:opacity-50"
@@ -39,11 +39,11 @@ export function BrowserSigninImport({ computer }: { computer: Computer }) {
   return (
     <div className="mt-3">
       <p className="text-[12px] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-        {t('computer.browserSignins.import.title', 'Bring in sign-ins')}
+        {t('computers:computer.browserSignins.import.title', 'Bring in sign-ins')}
       </p>
       <p className="mt-0.5 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
         {t(
-          'computer.browserSignins.import.hint',
+          'computers:computer.browserSignins.import.hint',
           'Copy the sites you are signed in to in a browser on this computer, so the agent can use them too. That browser stays as it is.',
         )}
       </p>
@@ -64,8 +64,8 @@ export function BrowserSigninImport({ computer }: { computer: Computer }) {
                 onClick={() => bring.mutate(source)}
               >
                 {busy
-                  ? t('computer.browserSignins.import.bringing', 'Bringing in…')
-                  : t('computer.browserSignins.import.bring', 'Bring in')}
+                  ? t('computers:computer.browserSignins.import.bringing', 'Bringing in…')
+                  : t('computers:computer.browserSignins.import.bring', 'Bring in')}
               </button>
             </li>
           );
@@ -74,7 +74,7 @@ export function BrowserSigninImport({ computer }: { computer: Computer }) {
       {pending && (
         <p className="mt-1.5 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
           {t(
-            'computer.browserSignins.import.askHint',
+            'computers:computer.browserSignins.import.askHint',
             'If this computer asks to use your keychain or keyring, allow it.',
           )}
         </p>

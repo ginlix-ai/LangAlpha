@@ -28,7 +28,7 @@ function FilesBackupOffDialog({ name, onClose, onConfirm }: FilesBackupOffDialog
         {t('common.cancel')}
       </Button>
       <Button type="button" onClick={onConfirm}>
-        {t('computer.filesBackup.offConfirm', 'Stop backing up')}
+        {t('computers:computer.filesBackup.offConfirm', 'Stop backing up')}
       </Button>
     </div>
   );
@@ -36,7 +36,7 @@ function FilesBackupOffDialog({ name, onClose, onConfirm }: FilesBackupOffDialog
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.filesBackup.offTitle', 'Stop backing up files?')}
+      title={t('computers:computer.filesBackup.offTitle', 'Stop backing up files?')}
       onClose={onClose}
       width="narrow"
       density="form"
@@ -44,7 +44,7 @@ function FilesBackupOffDialog({ name, onClose, onConfirm }: FilesBackupOffDialog
       footer={footer}
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('computer.filesBackup.offBody', {
+        {t('computers:computer.filesBackup.offBody', {
           name,
           defaultValue:
             'The last backup of each workspace on {{name}} is kept but stops updating. A folder lost on this machine could then only be restored as it was then.',

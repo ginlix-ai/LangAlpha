@@ -90,12 +90,12 @@ function ChangeSpecPanel({
   const phase = !change
     ? null
     : isRunning
-      ? t('computer.spec.phaseBackup', 'Backing up every workspace on this computer.')
+      ? t('computers:computer.spec.phaseBackup', 'Backing up every workspace on this computer.')
       : target.status === 'starting' || target.status === 'creating'
-        ? t('computer.spec.phaseRebuild', 'Backing up your files and applying the {{tier}} spec.', {
+        ? t('computers:computer.spec.phaseRebuild', 'Backing up your files and applying the {{tier}} spec.', {
             tier: tierLabel(t, normalizeTier(change.target_tier)),
           })
-        : t('computer.spec.phaseApply', 'Applying the new spec.');
+        : t('computers:computer.spec.phaseApply', 'Applying the new spec.');
 
   const footer = (
     <div className="flex items-center justify-end gap-2">
@@ -109,7 +109,7 @@ function ChangeSpecPanel({
           disabled={busy || tier === currentTier}
           aria-busy={busy}
         >
-          {busy ? t('computer.spec.applying', 'Applying...') : t('computer.spec.apply', 'Back up and change spec')}
+          {busy ? t('computers:computer.spec.applying', 'Applying...') : t('computers:computer.spec.apply', 'Back up and change spec')}
         </Button>
       )}
     </div>
@@ -118,23 +118,23 @@ function ChangeSpecPanel({
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.spec.title', 'Change spec for {{name}}', { name: target.name })}
+      title={t('computers:computer.spec.title', 'Change spec for {{name}}', { name: target.name })}
       subtitle={
         <>
           {isRunning
             ? t(
-                'computer.spec.descRunning',
+                'computers:computer.spec.descRunning',
                 'Every workspace on this computer is backed up first. The computer is then recreated at the new spec and your files are restored. Workspaces on it are unavailable for a few minutes.',
               )
             : t(
-                'computer.spec.descStopped',
+                'computers:computer.spec.descStopped',
                 'Every workspace on this computer is backed up first. The new spec applies the next time the computer starts, and your files are restored then.',
               )}{' '}
           {t(
-            'computer.spec.notKept',
+            'computers:computer.spec.notKept',
             "Installed packages, caches and running apps aren't kept. The Agent reinstalls what it needs.",
           )}{' '}
-          {t('computer.spec.gitNotKept', 'Unpushed git commits, branches and stashes on this computer are not kept.')}
+          {t('computers:computer.spec.gitNotKept', 'Unpushed git commits, branches and stashes on this computer are not kept.')}
         </>
       }
       onClose={onClose}
@@ -166,7 +166,7 @@ function ChangeSpecPanel({
             <span className="font-medium">{specChangeLabel(t, change)}</span>
             <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
               {phase}{' '}
-              {t('computer.spec.progressHint', 'This can take a few minutes. You can close this dialog; the change keeps running.')}
+              {t('computers:computer.spec.progressHint', 'This can take a few minutes. You can close this dialog; the change keeps running.')}
             </span>
           </div>
         </div>
@@ -184,7 +184,7 @@ function ChangeSpecPanel({
         <PlanUpgradeHint
           lead={request && needsBiggerPlan(quota, request.tier)
             ? t(request.leadKey)
-            : t('computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
+            : t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
           planUrl={request?.planUrl ?? undefined}
           inPlace={planInPlace}
         />

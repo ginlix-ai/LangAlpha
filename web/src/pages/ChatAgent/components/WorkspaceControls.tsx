@@ -49,14 +49,14 @@ export function WorkspaceStats(target: Target) {
       <h3>{t('computer.options.usage')}</h3>
       {stats.isPending && <p role="status">{t('computer.options.loading')}</p>}
       {stats.isError && <p role="alert">{t('computer.options.statsFailed')} <Button size="sm" variant="outline"
-        onClick={() => stats.refetch()}>{t('computer.page.retryBrowser')}</Button></p>}
+        onClick={() => stats.refetch()}>{t('computers:computer.page.retryBrowser')}</Button></p>}
       {data && <dl className="computer-card-spec">
         {data.provider !== 'docker' && data.disk_usage && <div><dt>{t('computer.options.freeSpace')}</dt><dd>{data.disk_usage.available}</dd></div>}
         {data.directory_breakdown.map(entry => <div key={entry.path}>
           <dt className="break-all">{entry.path}</dt><dd>{entry.size}</dd>
         </div>)}
-        <div><dt>{t('computer.page.mcp')}</dt><dd>{data.mcp_servers.length}</dd></div>
-        <div><dt>{t('computer.page.skills')}</dt><dd>{data.skills.length}</dd></div>
+        <div><dt>{t('computers:computer.page.mcp')}</dt><dd>{data.mcp_servers.length}</dd></div>
+        <div><dt>{t('computers:computer.page.skills')}</dt><dd>{data.skills.length}</dd></div>
         <div><dt>{t('computer.options.installedHeading')}</dt><dd>{data.packages.length}</dd></div>
       </dl>}
     </section>
@@ -101,7 +101,7 @@ export function PackageManager({ id, workspaceId }: Target) {
         <p className="break-all" role="alert">{install.data?.error || (install.isError && formatApiErrorDetail(install.error, t)) || t('computer.options.installFailed')}</p>
       )}
       {stats.isError && <Button variant="outline" size="sm" onClick={() => stats.refetch()}>
-        {t('computer.options.loadFailed')} · {t('computer.page.retryBrowser')}
+        {t('computer.options.loadFailed')} · {t('computers:computer.page.retryBrowser')}
       </Button>}
       {packages && <details className="text-sm">
         <summary className="cursor-pointer py-2">{t('computer.options.installedHeading')} ({stats.data?.packages.length})</summary>

@@ -217,13 +217,13 @@ function CreateComputerDialog({
   const tierLocked = !own && !elsewhere && offer.tiers.some((id) => needsBiggerPlan(quota, id));
   // The cap is the lock in the way of the most, so it is the one named.
   const upgradeLead = capLocked
-    ? t('computer.capPlanLimited', 'Need more computers than your plan includes?')
+    ? t('computers:computer.capPlanLimited', 'Need more computers than your plan includes?')
     : providerLocked && tierLocked
-      ? t('computer.planLimitedBoth', "Need a provider or spec your plan doesn't include?")
+      ? t('computers:computer.planLimitedBoth', "Need a provider or spec your plan doesn't include?")
       : providerLocked
-        ? t('computer.planLimitedProvider', "Need a provider your plan doesn't include?")
+        ? t('computers:computer.planLimitedProvider', "Need a provider your plan doesn't include?")
         : tierLocked
-          ? t('computer.spec.planLimited', 'Need a bigger spec than your plan includes?')
+          ? t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')
           : null;
   // The body the form would send, or null while it cannot send one. A machine
   // the user brings, this Mac included, sends its setup's part and always names
@@ -269,7 +269,7 @@ function CreateComputerDialog({
         <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy}>
           {own
             ? (busy ? t('computer.adding', 'Adding...') : t('computer.add', 'Add computer'))
-            : (busy ? t('computer.creating', 'Creating...') : t('computer.create', 'Create computer'))}
+            : (busy ? t('computers:computer.creating', 'Creating...') : t('computer.create', 'Create computer'))}
         </Button>
       )}
     </div>
@@ -353,7 +353,7 @@ function CreateComputerDialog({
                 {...field}
                 // Cleared, it still says what the computer will be called; a machine
                 // the user brings says so before it has answered with its name.
-                placeholder={suggested ?? (own ? t('computer.nameFromMachine', "Defaults to the machine's name") : undefined)}
+                placeholder={suggested ?? (own ? t('computers:computer.nameFromMachine', "Defaults to the machine's name") : undefined)}
                 style={{ backgroundColor: 'var(--color-shell-fill, var(--color-bg-input))', borderColor, color: 'var(--color-text-primary)' }}
               />
             )}
@@ -387,7 +387,7 @@ function CreateComputerDialog({
         {thisMacCard === 'added' && (
           <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
             <Trans
-              i18nKey="computer.remoteControl.anotherMacHint"
+              i18nKey="computers:computer.remoteControl.anotherMacHint"
               defaults="To add another Mac, <download>get the desktop app</download> on it and open this form there."
               components={{ download: <DesktopDownloadLink /> }}
             />
@@ -418,7 +418,7 @@ function CreateComputerDialog({
 
         {elsewhere && (
           <p className="text-xs" data-testid="create-computer-tier-elsewhere" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.tierElsewhere', '{{tier}} is available on {{provider}}.', {
+            {t('computers:computer.tierElsewhere', '{{tier}} is available on {{provider}}.', {
               tier: tierLabel(t, elsewhere.tier),
               provider: providerLabel(elsewhere.kind, t),
             })}{' '}
@@ -432,7 +432,7 @@ function CreateComputerDialog({
                 pickSize(elsewhere.tier);
               }}
             >
-              {t('computer.switchProvider', 'Switch to {{provider}}', { provider: providerLabel(elsewhere.kind, t) })}
+              {t('computers:computer.switchProvider', 'Switch to {{provider}}', { provider: providerLabel(elsewhere.kind, t) })}
             </button>
           </p>
         )}

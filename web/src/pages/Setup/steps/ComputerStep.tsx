@@ -89,7 +89,7 @@ export default function ComputerStep() {
                 name={c.name}
                 detail={c.ssh ? `${c.ssh.username}@${c.ssh.host}` : undefined}
                 status="connected"
-                action={offerHome && <RowButton onClick={() => setHomeTargetId(c.computer_id)}>{t('computer.makePrimary.button')}</RowButton>}
+                action={offerHome && <RowButton onClick={() => setHomeTargetId(c.computer_id)}>{t('computers:computer.makePrimary.button')}</RowButton>}
               />
             ))}
           </Group>

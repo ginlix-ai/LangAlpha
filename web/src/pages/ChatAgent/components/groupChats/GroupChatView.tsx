@@ -318,8 +318,8 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
                   onClick={leave}
                   className="tap-target shrink-0 rounded-md p-2 transition-colors hover:bg-(--color-border-muted)"
                   style={{ color: 'var(--color-text-primary)' }}
-                  title={t('workspace.backToThreads')}
-                  aria-label={t('workspace.backToThreads')}
+                  title={t('workspaces:workspace.backToThreads')}
+                  aria-label={t('workspaces:workspace.backToThreads')}
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>

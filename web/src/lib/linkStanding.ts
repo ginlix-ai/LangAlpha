@@ -72,7 +72,7 @@ export function linkStanding({ surface, linkOn, publicLinks, shareOut, audience,
   } else if (managersNote) {
     note = managersNote;
   } else if (inShared) {
-    note = { kind: 'rule', key: 'sharedWorkspace.share.membersOnly' };
+    note = { kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' };
   } else if (thread && !publicAllowed) {
     note = { kind: 'rule', key: offersMembers ? 'organization.share.membersInstead' : 'organization.share.cantShare', values: { who: who.start } };
   } else if (!thread && state !== 'open') {

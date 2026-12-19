@@ -49,7 +49,7 @@ export function MachineSummary({ computer, isThisMac, onOpen, compact = false }:
         <button
           type="button"
           className="-mx-1 flex min-w-0 items-center gap-1.5 rounded px-1 hover:bg-(--color-bg-hover)"
-          title={t('computer.manageComputer', 'Manage {{name}}', { name: computer.name })}
+          title={t('computers:computer.manageComputer', 'Manage {{name}}', { name: computer.name })}
           onClick={(e) => {
             // The card opens the workspace; this name is the machine.
             e.stopPropagation();

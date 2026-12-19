@@ -113,7 +113,7 @@ export function GalleryToolbar({ search, onSearchChange, computerControl, sortBy
             {...buttonSlot('outline')}
             className={cn(CONTROL, 'shrink-0')}
             style={CONTROL_STYLE}
-            aria-label={`${t('workspace.sortBy')}: ${sortLabels[sortBy]}`}
+            aria-label={`${t('workspaces:workspace.sortBy')}: ${sortLabels[sortBy]}`}
             data-testid="gallery-sort"
           >
             <ArrowDownUp className="h-4 w-4 shrink-0" />
@@ -137,7 +137,7 @@ export function GalleryToolbar({ search, onSearchChange, computerControl, sortBy
                   <span className="flex flex-col">
                     <span>{sortLabels[id]}</span>
                     <span id={customHintId} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                      {t('workspace.customSortHint')}
+                      {t('workspaces:workspace.customSortHint')}
                     </span>
                   </span>
                 ) : sortLabels[id]}
@@ -211,7 +211,7 @@ export function ComputerControl({
               type="button"
               className={cn(CONTROL, 'min-w-0 md:max-w-[14rem]', className)}
               style={CONTROL_STYLE}
-              aria-label={`${t('workspace.filterByComputer', 'Filter by computer')}: ${filterLabel}`}
+              aria-label={`${t('workspaces:workspace.filterByComputer', 'Filter by computer')}: ${filterLabel}`}
               data-testid="computer-filter"
             >
               <Server className="h-4 w-4 shrink-0" />
@@ -249,7 +249,7 @@ export function ComputerControl({
           {/* Opens on the one machine, or on the one the grid is narrowed to. */}
           <DropdownMenuItem onSelect={() => onManageComputers(single?.computer_id ?? filtered?.computer_id ?? null)}>
             <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {single ? t('workspace.manageComputerMenu', 'Manage computer…') : t('workspace.manageComputers', 'Manage computers…')}
+            {single ? t('workspaces:workspace.manageComputerMenu', 'Manage computer…') : t('workspace.manageComputers', 'Manage computers…')}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onNewComputer}>
             <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

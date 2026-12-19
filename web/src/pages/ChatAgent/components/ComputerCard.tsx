@@ -71,7 +71,7 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
 
         <ComputerSpecRows computer={computer}>
           <div>
-            <dt>{t('computer.card.disk', 'Disk')}</dt>
+            <dt>{t('computers:computer.card.disk', 'Disk')}</dt>
             <dd>
               <DiskUsageText disk={disk} />
             </dd>
@@ -87,7 +87,7 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
           <StartFailureAction computer={computer} actions={actions} />
           <PowerButton computer={computer} actions={actions} />
           <Button variant="ghost" size="sm" className="ml-auto gap-0.5" onClick={onOpenDetails} data-computer-details>
-            {t('computer.card.details', 'Details')}
+            {t('computers:computer.card.details', 'Details')}
             <ChevronRight className="h-3.5 w-3.5" />
           </Button>
         </div>

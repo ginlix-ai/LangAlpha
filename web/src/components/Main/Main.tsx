@@ -29,10 +29,10 @@ const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
 // routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
-    'automation', 'bots', 'chatView', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', ...__PACK_COPY_CHAT__,
+    'automation', 'bots', 'chatView', 'computers', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', 'workspaces', ...__PACK_COPY_CHAT__,
   ]),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
-    'automation', 'chatView', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
+    'automation', 'chatView', 'computers', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
   ]),
   // The knowledge base's former addresses, which forward to the Drive.
   knowledge: driveChunk,
@@ -40,7 +40,7 @@ const routeChunks = {
   drive: driveChunk,
   plugins: pluginsChunk,
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
-    'chatView', 'filePanel', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
+    'chatView', 'computers', 'filePanel', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
@@ -73,7 +73,7 @@ export function UnknownAddress() {
 const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
-const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'settings']));
+const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'settings', 'workspaces']));
 const Settings = lazyWithMotion(routeChunks.settings);
 
 /** Each pack route's page, made once here as the base pages are above. */

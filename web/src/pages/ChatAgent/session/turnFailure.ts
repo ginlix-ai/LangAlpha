@@ -75,7 +75,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
     // The route corrects the workspace once it has read the thread; the
     // message goes back to the composer.
     case 'other_workspace':
-      return answer({ message: t('sharedWorkspace.otherWorkspace'), kind: 'notice' }, false);
+      return answer({ message: t('workspaces:sharedWorkspace.otherWorkspace'), kind: 'notice' }, false);
     case 'others_turn':
       return { banner: { message: othersTurnWords(t, refusal.member), kind: 'notice' }, answered: false, holdsDraft: holdsDraft(refusal), reread: null };
   }

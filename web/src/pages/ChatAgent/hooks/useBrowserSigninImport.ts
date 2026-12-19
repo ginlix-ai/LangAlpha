@@ -42,22 +42,22 @@ export function useBringBrowserSignins(computerId: string) {
     const name = source.name;
     const why: Record<BrowserSigninRefusal, string> = {
       keychain: t(
-        'computer.browserSignins.import.keychain',
+        'computers:computer.browserSignins.import.keychain',
         "Couldn't unlock {{name}}'s sign-ins. Allow it when this computer asks for your password, or connect it with the desktop app so it can ask.",
         { name },
       ),
       not_kept: t(
-        'computer.browserSignins.import.notKept',
+        'computers:computer.browserSignins.import.notKept',
         'The browser is open without kept sign-ins. Try again once it closes.',
       ),
       low_memory: t(
-        'computer.browserSignins.import.lowMemory',
+        'computers:computer.browserSignins.import.lowMemory',
         "This computer is short on memory, so the browser can't open. Try again later.",
       ),
-      not_running: t('computer.browserSignins.import.notRunning', "The computer isn't running."),
-      not_found: t('computer.browserSignins.import.notFound', '{{name}} is no longer on this computer.', { name }),
-      unavailable: t('computer.browserSignins.import.failed', "Couldn't bring in sign-ins."),
-      failed: t('computer.browserSignins.import.failed', "Couldn't bring in sign-ins."),
+      not_running: t('computers:computer.browserSignins.import.notRunning', "The computer isn't running."),
+      not_found: t('computers:computer.browserSignins.import.notFound', '{{name}} is no longer on this computer.', { name }),
+      unavailable: t('computers:computer.browserSignins.import.failed', "Couldn't bring in sign-ins."),
+      failed: t('computers:computer.browserSignins.import.failed', "Couldn't bring in sign-ins."),
     };
     toast({ variant: 'destructive', title: why[reason ?? 'failed'] });
   };
@@ -69,15 +69,15 @@ export function useBringBrowserSignins(computerId: string) {
         return;
       }
       toast({
-        title: t('computer.browserSignins.import.done', 'Brought in sign-ins from {{name}}', {
+        title: t('computers:computer.browserSignins.import.done', 'Brought in sign-ins from {{name}}', {
           name: `${source.name} · ${source.profile_name}`,
         }),
         description: result.skipped
-          ? t('computer.browserSignins.import.countSkipped', '{{cookies}} cookies, {{skipped}} could not be read', {
+          ? t('computers:computer.browserSignins.import.countSkipped', '{{cookies}} cookies, {{skipped}} could not be read', {
               cookies: formatCount(result.count, locale),
               skipped: formatCount(result.skipped, locale),
             })
-          : t('computer.browserSignins.import.count', '{{cookies}} cookies', {
+          : t('computers:computer.browserSignins.import.count', '{{cookies}} cookies', {
               cookies: formatCount(result.count, locale),
             }),
       });

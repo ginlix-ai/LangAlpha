@@ -382,7 +382,7 @@ describe('ChangeSpecDialog, opened for the size its opener needs', () => {
   });
 
   it('never seeds below the size the computer has reached since the request was read', () => {
-    const request = { tier: 'performance' as const, planUrl: null, leadKey: 'computer.spec.planLimited' };
+    const request = { tier: 'performance' as const, planUrl: null, leadKey: 'computers:computer.spec.planLimited' };
     const dialog = (target: React.ComponentProps<typeof ChangeSpecDialog>['target']) => (
       <ChangeSpecDialog target={target} onClose={() => {}} onSubmit={() => {}} busy={false} provider={DAYTONA} quota={PRO} request={request} />
     );
@@ -409,7 +409,7 @@ describe('ChangeSpecDialog, opened for the size its opener needs', () => {
         busy={false}
         provider={DAYTONA}
         quota={NOT_ON_PLAN}
-        request={{ tier: 'performance', planUrl: PLAN_PAGE, leadKey: 'computer.spec.planLimited' }}
+        request={{ tier: 'performance', planUrl: PLAN_PAGE, leadKey: 'computers:computer.spec.planLimited' }}
       />,
     );
     expect(radio('Medium')).toBeDisabled();
@@ -442,7 +442,7 @@ describe('ChangeSpecDialog, opened for the size its opener needs', () => {
         busy={false}
         provider={DAYTONA}
         quota={NOT_ON_PLAN}
-        request={{ tier: 'performance', planUrl: PLAN_PAGE, leadKey: 'computer.spec.planLimited' }}
+        request={{ tier: 'performance', planUrl: PLAN_PAGE, leadKey: 'computers:computer.spec.planLimited' }}
         planInPlace={planInPlace}
       />,
     );
@@ -464,7 +464,7 @@ describe('ChangeSpecDialog, opened for the size its opener needs', () => {
         busy={false}
         provider={{ ...DAYTONA, tiers: DAYTONA.tiers?.filter((s) => s.tier !== 'performance') }}
         quota={ON_PLAN}
-        request={{ tier: 'performance', planUrl: null, leadKey: 'computer.spec.planLimited' }}
+        request={{ tier: 'performance', planUrl: null, leadKey: 'computers:computer.spec.planLimited' }}
       />,
     );
     expect(radio('Small')).toBeChecked();

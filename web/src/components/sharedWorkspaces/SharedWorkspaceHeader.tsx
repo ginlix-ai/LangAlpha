@@ -17,7 +17,7 @@ export function SharedWorkspaceKind({ entry }: { entry: SharedWorkspaceEntry }) 
   const teamName = useWorkspaceAudience(entry, { people: false, roster: 'to name' }).teams.map((team) => team.name).filter(Boolean).join(', ');
   return (
     <span>
-      {t('sharedWorkspace.badge')}
+      {t('workspaces:sharedWorkspace.badge')}
       {organizationName ? ` · ${organizationName}` : ''}
       {teamName ? ` · ${teamName}` : ''}
       {managesIt(entry) ? ` · ${t('sharedWorkspace.role.manager')}` : ''}
@@ -38,7 +38,7 @@ export function SharedPeopleButton({ entry, className }: { entry: SharedWorkspac
         onClick={() => setOpen(true)}
         className={`tap-target inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium press hover:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring ${className ?? ''}`}
         style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-secondary)' }}
-        aria-label={t(canManage ? 'sharedWorkspace.edit' : 'sharedWorkspace.members.openLabel')}
+        aria-label={t(canManage ? 'sharedWorkspace.edit' : 'workspaces:sharedWorkspace.members.openLabel')}
         data-testid="shared-people-button"
       >
         {people.length > 0 ? <AvatarStack people={people} size={18} max={5} /> : <Users aria-hidden="true" className="h-3.5 w-3.5" />}

@@ -27,7 +27,7 @@ function usePanelMoves() {
     setFailure(null);
     place.mutate(move, {
       onError: (err) => setFailure(apiErrorDetailMessage(err, t)
-        ?? t(adding ? 'sharedWorkspace.bots.addFailed' : 'sharedWorkspace.bots.moveFailed', { name })),
+        ?? t(adding ? 'workspaces:sharedWorkspace.bots.addFailed' : 'workspaces:sharedWorkspace.bots.moveFailed', { name })),
     });
   };
   return { run, failure, busyId: place.isPending ? place.variables?.botId ?? null : null };
@@ -78,11 +78,11 @@ export function ChatBotsButton({ workspaceId, threadId }: { workspaceId: string 
     <BotsPanel
       count={rows.filter((bot) => bot.place !== 'workspace').length}
       buttonClassName={BUTTON}
-      title={t('sharedWorkspace.bots.chatTitle')}
+      title={t('workspaces:sharedWorkspace.bots.chatTitle')}
       split
       bots={rows}
       addable={canAdd ? chat.others : null}
-      empty={t('sharedWorkspace.bots.emptyChat')}
+      empty={t('workspaces:sharedWorkspace.bots.emptyChat')}
       busyId={moves.busyId}
       failure={moves.failure}
       loadFailed={chat.isError}
@@ -126,10 +126,10 @@ export function WorkspaceBotsButton({ workspaceId, className }: { workspaceId: s
       count={rows.length}
       align="center"
       buttonClassName={`tap-target inline-flex items-center gap-1.5 rounded-full border border-(--color-border-muted) text-(--color-text-secondary) px-2.5 py-1 text-xs font-medium press hover:bg-(--color-bg-hover) data-[state=open]:bg-(--color-bg-hover) focus-visible:ring-2 focus-visible:ring-ring ${className ?? ''}`}
-      title={t('sharedWorkspace.bots.workspaceTitle')}
+      title={t('workspaces:sharedWorkspace.bots.workspaceTitle')}
       bots={rows}
       addable={addable}
-      empty={t('sharedWorkspace.bots.emptyWorkspace')}
+      empty={t('workspaces:sharedWorkspace.bots.emptyWorkspace')}
       busyId={moves.busyId}
       failure={moves.failure}
       // Hidden until the person's bots are read: nothing to retry here.

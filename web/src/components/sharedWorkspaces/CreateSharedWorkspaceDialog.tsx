@@ -117,16 +117,16 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
       <WorkspaceDrawer
-        title={t('sharedWorkspace.create.title')}
-        description={t('sharedWorkspace.create.description', { organization: org })}
+        title={t('workspaces:sharedWorkspace.create.title')}
+        description={t('workspaces:sharedWorkspace.create.description', { organization: org })}
         footer={(
           <>
-            {!allowed && <p role="status" className="text-sm">{t('sharedWorkspace.create.unavailable')}</p>}
+            {!allowed && <p role="status" className="text-sm">{t('workspaces:sharedWorkspace.create.unavailable')}</p>}
             {refusal && <SharedRefusalRow refusal={refusal} />}
             <DialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
               <Button type="button" variant="ghost" onClick={close} disabled={busy}>{t('common.cancel')}</Button>
               <Button type="submit" form={ids.form} disabled={!trimmed || busy || !valid}>
-                {busy ? t('sharedWorkspace.create.creating') : t('sharedWorkspace.create.submit')}
+                {busy ? t('workspaces:sharedWorkspace.create.creating') : t('workspaces:sharedWorkspace.create.submit')}
               </Button>
             </DialogFooter>
           </>
@@ -149,7 +149,7 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
             divided
             id={ids.everyone}
             label={t('sharedWorkspace.everyone', { organization: org })}
-            description={t('sharedWorkspace.create.everyoneBody')}
+            description={t('workspaces:sharedWorkspace.create.everyoneBody')}
             disabled={busy}
             checked={everyone}
             onChange={() => { setEveryone((v) => !v); changeTeams([]); }}
@@ -171,13 +171,13 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
                 ))}
               </TeamPicker>
               <span id={`${ids.team}-hint`} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('sharedWorkspace.create.teamHint')}
+                {t('workspaces:sharedWorkspace.create.teamHint')}
               </span>
             </div>
           )}
           <div className="flex flex-col gap-1.5">
             <label htmlFor={ids.emails} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-              {everyone ? t('sharedWorkspace.create.alsoManagers') : t('sharedWorkspace.create.people')}
+              {everyone ? t('workspaces:sharedWorkspace.create.alsoManagers') : t('sharedWorkspace.create.people')}
             </label>
             <PeopleInput
               id={ids.emails}
@@ -209,7 +209,7 @@ export function CreateSharedWorkspaceDialog({ open, allowed = true, onClose, onC
           <ConfirmDialog
             open
             title={t('sharedWorkspace.update.discardTitle')}
-            message={t('sharedWorkspace.create.discardBody')}
+            message={t('workspaces:sharedWorkspace.create.discardBody')}
             cancelLabel={t('sharedWorkspace.update.keepEditing')}
             confirmLabel={t('sharedWorkspace.update.discard')}
             onOpenChange={setDiscardOpen}

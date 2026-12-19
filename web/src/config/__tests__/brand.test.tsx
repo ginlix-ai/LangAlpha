@@ -66,7 +66,7 @@ describe('copy under another name', () => {
   it('keeps the variables a call passes', () => {
     expect(i18n.getFixedT('en-US')('kit.noAnswer', { method: 'quote' })).toBe('Acme did not answer quote');
     expect(i18n.getFixedT('zh-CN')('kit.noAnswer', { method: 'quote' })).toBe('Acme 未响应 quote');
-    expect(i18n.getFixedT('en-US')('computer.reconnect.onThatMac', { name: 'Studio' })).toBe(
+    expect(i18n.getFixedT('en-US')('computers:computer.reconnect.onThatMac', { name: 'Studio' })).toBe(
       'Studio is connected by the Acme app on its Mac. Open Acme on that Mac and choose Reconnect there.',
     );
   });

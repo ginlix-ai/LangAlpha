@@ -103,7 +103,7 @@ export function useChatFeedback(threadId: string) {
       console.error('[Feedback] Error:', e);
       // A shared thread: a human review is its sender's to ask for.
       if (apiErrorObject(e)?.type === OTHERS_TURN_REWRITE) {
-        toast({ description: t('sharedWorkspace.reviewOthersTurn') });
+        toast({ description: t('workspaces:sharedWorkspace.reviewOthersTurn') });
       }
       return null;
     }

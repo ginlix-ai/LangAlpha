@@ -177,7 +177,7 @@ export function ChiefOfStaffCard({
                 {...doorSlot()}
                 className="group flex items-center gap-1 text-sm text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
               >
-                {t('workspace.cosAllThreads')}
+                {t('workspaces:workspace.cosAllThreads')}
                 <ChevronRight className="h-3.5 w-3.5 transition-transform duration-quick motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
               </button>
             )}
@@ -237,7 +237,7 @@ export function ChiefOfStaffCard({
             </>
           ) : (
             <>
-              <Kicker className="mb-1">{t('workspace.cosRecent')}</Kicker>
+              <Kicker className="mb-1">{t('workspaces:workspace.cosRecent')}</Kicker>
               {/* Held at three rows' height, so fewer threads leave the card
                   the height it had while they were read. */}
               <ul className={cn('min-h-[108px]', list)}>
@@ -274,7 +274,7 @@ export function ChiefOfStaffCard({
 /** The computer line, and why it is that one. */
 function WorksOn({ name, computer, isThisMac, onOpen }: { name: string; computer: Computer; isThisMac: boolean; onOpen?: (computerId: string) => void }) {
   const { t } = useTranslation();
-  const why = t('workspace.cosComputerHint', {
+  const why = t('workspaces:workspace.cosComputerHint', {
     name,
     defaultValue: '{{name}} works on your primary computer, in a Home folder beside your workspaces. Make another computer primary and it moves there.',
   });

@@ -72,7 +72,7 @@ export function BrowserMoreMenu({
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SlidersHorizontal className="h-4 w-4" />
-                <span className="flex-1 whitespace-nowrap">{t('computer.browserQuality.label', 'Live view quality')}</span>
+                <span className="flex-1 whitespace-nowrap">{t('computers:computer.browserQuality.label', 'Live view quality')}</span>
                 <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{label(value)}</span>
                 <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
               </DropdownMenuSubTrigger>
@@ -96,7 +96,7 @@ export function BrowserMoreMenu({
                 <DropdownMenuSeparator />
                 <p className="px-2.5 py-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                   {value === 'retina' && retinaHeld
-                    ? t('computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.') + ' '
+                    ? t('computers:computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.') + ' '
                     : ''}
                   {native
                     ? t('filePanel:browser.qualityNoteNative', 'This Mac shows the page natively. This sets how it looks from your other devices, the next time the browser opens.')

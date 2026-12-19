@@ -119,7 +119,7 @@ export function useResizeParam() {
         openComputerSpec(computer.computer_id, {
           tier: wanted ?? effectiveTier(computer),
           planUrl: null,
-          leadKey: 'computer.spec.planLimited',
+          leadKey: 'computers:computer.spec.planLimited',
           planChanged: true,
         });
         return;

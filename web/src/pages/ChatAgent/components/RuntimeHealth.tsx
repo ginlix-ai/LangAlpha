@@ -22,15 +22,15 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
   const showBrowser = browserEnabled && (browserPage || (!overview && result?.python && result.files));
   const browser = useBrowserInstallation(id, !!showBrowser, check.mutate);
   const busy = check.isPending || repair.isPending || browser.busy;
-  const passed = t('computer.ssh.checkPassed');
-  const failed = t('computer.ssh.checkProblem');
-  const skipped = t('computer.ssh.checkSkipped');
+  const passed = t('computers:computer.ssh.checkPassed');
+  const failed = t('computers:computer.ssh.checkProblem');
+  const skipped = t('computers:computer.ssh.checkSkipped');
   const checks = result && [
-    [t('computer.ssh.checkConnection'), passed],
-    [t('computer.ssh.checkPython'), result.python ? passed : failed],
-    [t('computer.ssh.checkPackages'), !result.python ? skipped : result.packages ? passed : failed],
-    [t('computer.ssh.checkTools'), result.tools ? passed : failed],
-    [t('computer.ssh.checkFiles'), !result.python ? skipped : result.files ? passed : failed],
+    [t('computers:computer.ssh.checkConnection'), passed],
+    [t('computers:computer.ssh.checkPython'), result.python ? passed : failed],
+    [t('computers:computer.ssh.checkPackages'), !result.python ? skipped : result.packages ? passed : failed],
+    [t('computers:computer.ssh.checkTools'), result.tools ? passed : failed],
+    [t('computers:computer.ssh.checkFiles'), !result.python ? skipped : result.files ? passed : failed],
   ];
   if (browserPage) {
     return browserEnabled && <dl className="text-sm"><BrowserInstallRow browser={browser} /></dl>;
@@ -38,24 +38,24 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
   if (overview) {
     const healthy = result?.python && result.packages && result.files && result.tools;
     const Icon = healthy ? CircleCheck : result || check.isError ? CircleAlert : ClipboardCheck;
-    const label = !result ? t('computer.page.installation')
-      : healthy ? t('computer.page.healthy') : t(result.python ? 'computer.page.repair' : 'computer.page.pythonRepair');
+    const label = !result ? t('computers:computer.page.installation')
+      : healthy ? t('computers:computer.page.healthy') : t(result.python ? 'computers:computer.page.repair' : 'computers:computer.page.pythonRepair');
     return (
       <div className="computer-check">
         <Icon size={18} style={{ color: healthy ? 'var(--color-success)' : result || check.isError ? 'var(--color-warning)' : undefined }} />
         <div aria-live="polite">
           <strong>{label}</strong>
-          <p>{check.isError ? t('computer.ssh.checkFailed') : result
-            ? t('computer.page.checked', { time: new Date(check.submittedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) })
-            : t('computer.page.checkHint')}</p>
+          <p>{check.isError ? t('computers:computer.ssh.checkFailed') : result
+            ? t('computers:computer.page.checked', { time: new Date(check.submittedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) })
+            : t('computers:computer.page.checkHint')}</p>
         </div>
         {result || check.isError ? (
           <Button size="sm" variant="outline" data-open="check" onClick={() => { setConfirm(false); onReview?.(); }}>
-            {t(healthy ? 'computer.page.results' : 'computer.page.review')}
+            {t(healthy ? 'computers:computer.page.results' : 'computers:computer.page.review')}
           </Button>
         ) : (
           <Button size="sm" variant="outline" data-open="check" disabled={busy} onClick={() => check.mutate()}>
-            {t(check.isPending ? 'computer.ssh.checkingRuntime' : 'computer.ssh.checkRuntime')}
+            {t(check.isPending ? 'computers:computer.ssh.checkingRuntime' : 'computers:computer.ssh.checkRuntime')}
           </Button>
         )}
       </div>
@@ -65,7 +65,7 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
     <div className="computer-check-report flex flex-col gap-4 text-sm">
       <div aria-live="polite">
         {!checks && !check.isError && !repair.isError && !confirm && (
-          <p>{t(check.isPending ? 'computer.ssh.checkingRuntime' : 'computer.page.checkHint')}</p>
+          <p>{t(check.isPending ? 'computers:computer.ssh.checkingRuntime' : 'computers:computer.page.checkHint')}</p>
         )}
         {checks && (
           <dl className="flex flex-col">
@@ -77,18 +77,18 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
             ))}
             {showBrowser ? <BrowserInstallRow browser={browser} disabled={confirm || busy} checked={result.browser} /> : (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <dt style={{ color: 'var(--color-text-secondary)' }}>{t('computer.ssh.checkBrowser')}</dt>
-                <dd>{!result.python || !result.files ? skipped : result.browser ? passed : t('computer.page.notInstalled')}</dd>
+                <dt style={{ color: 'var(--color-text-secondary)' }}>{t('computers:computer.ssh.checkBrowser')}</dt>
+                <dd>{!result.python || !result.files ? skipped : result.browser ? passed : t('computers:computer.page.notInstalled')}</dd>
                 {browserEnabled === false && result.python && result.files && <EnableBrowser />}
               </div>
             )}
           </dl>
         )}
-        {check.isError && <p role="alert">{t('computer.ssh.checkFailed')}</p>}
+        {check.isError && <p role="alert">{t('computers:computer.ssh.checkFailed')}</p>}
         {repair.isError && <p role="alert">{apiErrorObject(repair.error)?.code === 'busy'
-          ? t('computer.ssh.upgradeBusy') : t('computer.ssh.repairFailed')}</p>}
+          ? t('computers:computer.ssh.upgradeBusy') : t('computers:computer.ssh.repairFailed')}</p>}
       </div>
-      {confirm && <p>{t('computer.ssh.repairHint')}</p>}
+      {confirm && <p>{t('computers:computer.ssh.repairHint')}</p>}
       <div className="flex flex-wrap gap-2">
         {confirm ? (
           <>
@@ -96,19 +96,19 @@ export function RuntimeHealth({ id, overview, onReview, browserEnabled, browserP
               check.reset();
               repair.mutate(undefined, { onSuccess: () => setConfirm(false) });
             }}>
-              {t(repair.isPending ? 'computer.ssh.repairing' : 'computer.ssh.repairConfirm')}
+              {t(repair.isPending ? 'computers:computer.ssh.repairing' : 'computers:computer.ssh.repairConfirm')}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>
-              {t('computer.ssh.repairCancel')}
+              {t('computers:computer.ssh.repairCancel')}
             </Button>
           </>
         ) : (
           <>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => { repair.reset(); check.mutate(); }}>
-              {t(check.isPending ? 'computer.ssh.checkingRuntime' : 'computer.ssh.checkRuntime')}
+              {t(check.isPending ? 'computers:computer.ssh.checkingRuntime' : 'computers:computer.ssh.checkRuntime')}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
-              {t('computer.ssh.repairRuntime')}
+              {t('computers:computer.ssh.repairRuntime')}
             </Button>
           </>
         )}

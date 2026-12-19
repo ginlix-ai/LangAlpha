@@ -43,10 +43,10 @@ function transportText(t: Translate, transport: string | null, gatewayPort: numb
   if (!transport) return null;
   if (transport === '2022') {
     return gatewayPort
-      ? t('computer.connectionDetails.transportSshPort', { port: gatewayPort })
-      : t('computer.connectionDetails.transportSsh');
+      ? t('computers:computer.connectionDetails.transportSshPort', { port: gatewayPort })
+      : t('computers:computer.connectionDetails.transportSsh');
   }
-  if (transport === '443') return t('computer.connectionDetails.transportHttps');
+  if (transport === '443') return t('computers:computer.connectionDetails.transportHttps');
   return transport;
 }
 
@@ -74,13 +74,13 @@ export function ComputerConnection({ computer }: { computer: Computer }) {
         <dl className="computer-card-spec mt-0">
           {helper.version && (
             <div>
-              <dt>{t('computer.connectionDetails.helper', 'Helper')}</dt>
+              <dt>{t('computers:computer.connectionDetails.helper', 'Helper')}</dt>
               <dd><span className="truncate font-mono">{helper.version}</span></dd>
             </div>
           )}
           {transport && (
             <div>
-              <dt>{t('computer.connectionDetails.transport', 'Transport')}</dt>
+              <dt>{t('computers:computer.connectionDetails.transport', 'Transport')}</dt>
               <dd><span className="truncate">{transport}</span></dd>
             </div>
           )}
@@ -112,10 +112,10 @@ function Diagnostics({ computer, live }: { computer: Computer; live: boolean }) 
           className="gap-2 text-xs"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          <span>{t('computer.connectionDetails.includeLogs', 'Include recent log lines')}</span>
+          <span>{t('computers:computer.connectionDetails.includeLogs', 'Include recent log lines')}</span>
         </CheckboxChoice>
         <p id={logsHintId} className="pl-5.5 text-[11.5px]" style={mutedStyle}>
-          {t('computer.connectionDetails.logsHint', 'Log lines stay on the machine unless this is checked.')}
+          {t('computers:computer.connectionDetails.logsHint', 'Log lines stay on the machine unless this is checked.')}
         </p>
       </div>
       <div>
@@ -129,17 +129,17 @@ function Diagnostics({ computer, live }: { computer: Computer; live: boolean }) 
           onClick={() => diagnostics.mutate({ logs })}
         >
           {asking && <Loader size={12} />}
-          {t('computer.connectionDetails.diagnose', 'Get diagnostics')}
+          {t('computers:computer.connectionDetails.diagnose', 'Get diagnostics')}
         </Button>
         {!live && (
           <p id={needsId} className="mt-1 text-[11.5px]" style={mutedStyle}>
-            {t('computer.connectionDetails.needsConnection', { name: computer.name })}
+            {t('computers:computer.connectionDetails.needsConnection', { name: computer.name })}
           </p>
         )}
       </div>
       <div role="status" aria-live="polite" className="text-xs">
         {asking && (
-          <span style={mutedStyle}>{t('computer.connectionDetails.diagnosing', { name: computer.name })}</span>
+          <span style={mutedStyle}>{t('computers:computer.connectionDetails.diagnosing', { name: computer.name })}</span>
         )}
         {!asking && diagnostics.isError && (
           <span style={{ color: 'var(--color-icon-danger)' }}>
@@ -153,10 +153,10 @@ function Diagnostics({ computer, live }: { computer: Computer; live: boolean }) 
 }
 
 function diagnosticsError(t: Translate, err: unknown, name: string): string {
-  if (err instanceof DiagnosticsTimeout) return t('computer.connectionDetails.timedOut', { name });
+  if (err instanceof DiagnosticsTimeout) return t('computers:computer.connectionDetails.timedOut', { name });
   // A 409 carries the server's reason the machine can't be asked now.
-  if (apiErrorStatus(err) === 409) return apiErrorReason(err, t) ?? t('computer.connectionDetails.failed');
-  return t('computer.connectionDetails.failed', "Couldn't get diagnostics.");
+  if (apiErrorStatus(err) === 409) return apiErrorReason(err, t) ?? t('computers:computer.connectionDetails.failed');
+  return t('computers:computer.connectionDetails.failed', "Couldn't get diagnostics.");
 }
 
 function DiagnosticsReport({ report }: { report: HelperDiagnostics }) {
@@ -168,7 +168,7 @@ function DiagnosticsReport({ report }: { report: HelperDiagnostics }) {
       {lines.length > 0 && (
         <details className="text-xs" data-testid="computer-diagnostics-logs">
           <summary className="cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.connectionDetails.logLines', { count: lines.length })}
+            {t('computers:computer.connectionDetails.logLines', { count: lines.length })}
           </summary>
           <pre
             className="mt-1.5 max-h-56 overflow-auto rounded-md border p-2 font-mono text-[11px] leading-relaxed whitespace-pre"
@@ -190,7 +190,7 @@ function CheckRows({ checks, at }: { checks: HelperCheck[]; at: string | null })
   return (
     <div className="mt-2 flex flex-col gap-1" data-testid="computer-checks">
       <p className="text-[11.5px]" style={mutedStyle}>
-        {at ? t('computer.connectionDetails.collected', { time: relativeTime(at, locale, now) }) : t('computer.connectionDetails.checks', 'Checks')}
+        {at ? t('computers:computer.connectionDetails.collected', { time: relativeTime(at, locale, now) }) : t('computers:computer.connectionDetails.checks', 'Checks')}
       </p>
       <ul className="flex flex-col gap-1 text-xs">
         {checks.map((check) => (
@@ -204,7 +204,7 @@ function CheckRows({ checks, at }: { checks: HelperCheck[]; at: string | null })
               <span className="truncate">{checkLabel(t, check.name)}</span>
             </span>
             <span className="flex-none text-right" style={check.ok ? mutedStyle : { color: 'var(--color-icon-danger)' }}>
-              {check.ok ? t('computer.connectionDetails.passed', 'Passed') : failureWords(t, check.failure)}
+              {check.ok ? t('computers:computer.connectionDetails.passed', 'Passed') : failureWords(t, check.failure)}
             </span>
           </li>
         ))}

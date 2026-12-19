@@ -86,10 +86,10 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
   const found = (addable ?? []).filter((b) => !q || b.name.toLowerCase().includes(q) || b.handle.toLowerCase().includes(q));
   const placeLabel = (bot: PanelBot, place: PanelPlace) => {
     const everywhere = bot.place === 'workspace';
-    if (place === 'chat') return t(everywhere ? 'sharedWorkspace.bots.onlyThisChat' : 'sharedWorkspace.bots.thisChat');
-    if (place === 'workspace') return t('sharedWorkspace.bots.everyChat');
-    if (place === 'chats') return t('sharedWorkspace.bots.inChats', { count: bot.chatCount ?? 0 });
-    return t(everywhere ? 'sharedWorkspace.bots.takeOutEverywhere' : 'sharedWorkspace.bots.takeOut');
+    if (place === 'chat') return t(everywhere ? 'workspaces:sharedWorkspace.bots.onlyThisChat' : 'workspaces:sharedWorkspace.bots.thisChat');
+    if (place === 'workspace') return t('workspaces:sharedWorkspace.bots.everyChat');
+    if (place === 'chats') return t('workspaces:sharedWorkspace.bots.inChats', { count: bot.chatCount ?? 0 });
+    return t(everywhere ? 'workspaces:sharedWorkspace.bots.takeOutEverywhere' : 'workspaces:sharedWorkspace.bots.takeOut');
   };
   // In a chat, the bots someone added to it apart from those in every chat:
   // the second kind is here though nobody added it.
@@ -97,8 +97,8 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
   const sections = !everywhere.length
     ? [{ id: 'all', heading: null, bots }]
     : [
-      { id: 'added', heading: t('sharedWorkspace.bots.addedHere'), bots: bots.filter((b) => b.place !== 'workspace') },
-      { id: 'everywhere', heading: t('sharedWorkspace.bots.everyChatHeading'), bots: everywhere },
+      { id: 'added', heading: t('workspaces:sharedWorkspace.bots.addedHere'), bots: bots.filter((b) => b.place !== 'workspace') },
+      { id: 'everywhere', heading: t('workspaces:sharedWorkspace.bots.everyChatHeading'), bots: everywhere },
     ];
   // The row a bot was taken out from goes, and focus with it: the panel keeps it.
   const keepFocus = () => root.current?.closest<HTMLElement>('[role=dialog]')?.focus();
@@ -116,7 +116,7 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
       {bot.mine ? (
         <Select
           className={cn('w-44 shrink-0', phone && 'w-[12.5rem] [&>select]:h-11')}
-          aria-label={t('sharedWorkspace.bots.placeLabel', { name: bot.name })}
+          aria-label={t('workspaces:sharedWorkspace.bots.placeLabel', { name: bot.name })}
           value={bot.place}
           disabled={busyId === bot.bot_id}
           onChange={(e) => {
@@ -130,7 +130,7 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
         </Select>
       ) : (
         <span className="max-w-[45%] shrink-0 truncate text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('sharedWorkspace.bots.ownersBot', { owner: bot.ownerName || t('sharedWorkspace.someone') })}
+          {t('workspaces:sharedWorkspace.bots.ownersBot', { owner: bot.ownerName || t('sharedWorkspace.someone') })}
         </span>
       )}
     </li>
@@ -142,18 +142,18 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
         : <h2 id={titleId} className="mb-3 text-sm font-semibold" style={{ color: 'var(--color-text-primary)' }}>{title}</h2>}
       {addable && (
         <div className={cn('flex min-w-0', phone && '[&_[data-slot=input]]:min-h-11')}>
-          <label htmlFor={fieldId} className="sr-only">{t('sharedWorkspace.bots.addLabel')}</label>
+          <label htmlFor={fieldId} className="sr-only">{t('workspaces:sharedWorkspace.bots.addLabel')}</label>
           <MentionField
             id={fieldId}
-            label={t('sharedWorkspace.bots.addLabel')}
-            placeholder={t('sharedWorkspace.bots.addPlaceholder')}
+            label={t('workspaces:sharedWorkspace.bots.addLabel')}
+            placeholder={t('workspaces:sharedWorkspace.bots.addPlaceholder')}
             busy={false}
             open={open}
             setOpen={setOpen}
             value={query}
             onChange={setQuery}
             optionClassName={phone ? 'min-h-11' : undefined}
-            empty={!addable.length ? t('sharedWorkspace.bots.allHere') : q && !found.length ? t('sharedWorkspace.bots.noMatch') : undefined}
+            empty={!addable.length ? t('workspaces:sharedWorkspace.bots.allHere') : q && !found.length ? t('workspaces:sharedWorkspace.bots.noMatch') : undefined}
             onPick={(id) => {
               const bot = addable.find((b) => b.bot_id === id);
               setQuery('');
@@ -165,7 +165,7 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
                 <>
                   <BotAvatar name={bot.name} size={22} filled={false} />
                   <BotName name={bot.name} handle={bot.handle} />
-                  <span className="ml-auto shrink-0 ps-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('sharedWorkspace.bots.add')}</span>
+                  <span className="ml-auto shrink-0 ps-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('workspaces:sharedWorkspace.bots.add')}</span>
                 </>
               ),
             }))}
@@ -175,7 +175,7 @@ function PanelBody({ title, titleId, bots, addable, split, empty, busyId, failur
         </div>
       )}
       {loadFailed ? (
-        <div className="mt-3"><LookupFailure message={t('sharedWorkspace.bots.loadFailed')} busy={false} retry={onRetry} /></div>
+        <div className="mt-3"><LookupFailure message={t('workspaces:sharedWorkspace.bots.loadFailed')} busy={false} retry={onRetry} /></div>
       ) : bots.length === 0 ? (
         <p className="mt-3 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{empty}</p>
       ) : (
@@ -239,7 +239,7 @@ export function BotsPanel({ count, buttonClassName, align = 'start', ...panel }:
       onClick={phone ? () => setOpen(true) : undefined}
       data-testid="bots-panel-button"
     >
-      <span>{count ? t('sharedWorkspace.bots.button', { count }) : t('sharedWorkspace.bots.buttonNone')}</span>
+      <span>{count ? t('workspaces:sharedWorkspace.bots.button', { count }) : t('workspaces:sharedWorkspace.bots.buttonNone')}</span>
       <ChevronDown aria-hidden className="h-3 w-3 shrink-0" />
     </button>
   );

@@ -146,12 +146,12 @@ function RemoveComputerDialog({
         aria-busy={busy}
       >
         {movingHome
-          ? t('computer.makePrimary.movingHome', 'Moving Home…')
+          ? t('computers:computer.makePrimary.movingHome', 'Moving Home…')
           : busy
-            ? t('computer.removing', 'Removing...')
+            ? t('computers:computer.removing', 'Removing...')
             : count > 0
-              ? t('computer.removeWithWorkspaces', { count })
-              : t('computer.removeConfirm', 'Remove computer')}
+              ? t('computers:computer.removeWithWorkspaces', { count })
+              : t('computers:computer.removeConfirm', 'Remove computer')}
       </Button>
     </div>
   );
@@ -159,7 +159,7 @@ function RemoveComputerDialog({
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.removeTitle', 'Remove {{name}}?', { name })}
+      title={t('computers:computer.removeTitle', 'Remove {{name}}?', { name })}
       onClose={onClose}
       closeDisabled={busy}
       width="narrow"
@@ -170,19 +170,19 @@ function RemoveComputerDialog({
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {filesKeptIn
           ? deleteFiles
-            ? t('computer.removeBodyOwnMachineDelete', 'We stop using this machine and delete what {{brand}} put there.')
+            ? t('computers:computer.removeBodyOwnMachineDelete', 'We stop using this machine and delete what {{brand}} put there.')
             : t(
-                'computer.removeBodyOwnMachine',
+                'computers:computer.removeBodyOwnMachine',
                 'We stop using this machine and remove what we set up there for it. Your files in {{folder}} stay.',
                 { folder: filesKeptIn },
               )
-          : t('computer.removeBody', "Its sandbox and everything on its disk are deleted. This can't be undone.")}
+          : t('computers:computer.removeBody', "Its sandbox and everything on its disk are deleted. This can't be undone.")}
       </p>
       {homeFilesLeft && (
         <p data-testid="remove-computer-home-files" className="text-sm" style={{ color: 'var(--color-text-primary)' }}>
           {homeFilesLeft.failed || homeFilesLeft.paths.length === 0
-            ? t('computer.removeHomeFiles.failed', { mac: machineName(t, homeFilesLeft.homeComputer) })
-            : t('computer.removeHomeFiles.left', { files: namedFiles(t, homeFilesLeft.paths, locale) })}
+            ? t('computers:computer.removeHomeFiles.failed', { mac: machineName(t, homeFilesLeft.homeComputer) })
+            : t('computers:computer.removeHomeFiles.left', { files: namedFiles(t, homeFilesLeft.paths, locale) })}
         </p>
       )}
       {homeTargets && homeTargets.length > 0 && (
@@ -191,16 +191,16 @@ function RemoveComputerDialog({
             options={homeOptions}
             value={homeTo}
             onChange={setPickedHome}
-            label={t('computer.removeHome.label', 'Home moves to')}
+            label={t('computers:computer.removeHome.label', 'Home moves to')}
           />
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             {homeFromBackup && homeName
               ? t(
-                'computer.makePrimary.fromBackup',
+                'computers:computer.makePrimary.fromBackup',
                 "{{from}} can't be reached, so Home is restored on {{name}} from its last backup.",
                 { from: name, name: homeName },
               )
-              : t('computer.removeHome.becomesPrimary', 'The computer you pick becomes your primary computer.')}
+              : t('computers:computer.removeHome.becomesPrimary', 'The computer you pick becomes your primary computer.')}
           </p>
         </div>
       )}
@@ -216,18 +216,18 @@ function RemoveComputerDialog({
       {listWaiting && (
         <p className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
           <Loader size={12} style={{ color: 'var(--color-accent-primary)' }} />
-          {t('computer.removeWorkspacesLoading', 'Finding the workspaces on it...')}
+          {t('computers:computer.removeWorkspacesLoading', 'Finding the workspaces on it...')}
         </p>
       )}
       {hasWorkspaces && isError && (
         <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-          {t('computer.removeWorkspacesFailed', "Couldn't read the workspaces on it. Close this and try again.")}
+          {t('computers:computer.removeWorkspacesFailed', "Couldn't read the workspaces on it. Close this and try again.")}
         </p>
       )}
       {count > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="remove-computer-workspaces">
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.removeWorkspaces', { count })}
+            {t('computers:computer.removeWorkspaces', { count })}
           </p>
           <ul
             className="flex flex-col gap-0.5 rounded-md border px-3 py-2 text-sm"
@@ -238,7 +238,7 @@ function RemoveComputerDialog({
             ))}
             {count > LISTED_WORKSPACES && (
               <li style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('computer.removeWorkspacesMore', { count: count - LISTED_WORKSPACES })}
+                {t('computers:computer.removeWorkspacesMore', { count: count - LISTED_WORKSPACES })}
               </li>
             )}
           </ul>
@@ -254,10 +254,10 @@ function RemoveComputerDialog({
           style={{ color: 'var(--color-text-primary)' }}
         >
           <span className="flex min-w-0 flex-col gap-0.5 break-words">
-            <span>{t('computer.alsoDeleteFiles', "Also delete {{brand}}'s files from this machine")}</span>
+            <span>{t('computers:computer.alsoDeleteFiles', "Also delete {{brand}}'s files from this machine")}</span>
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {t(
-                'computer.alsoDeleteFilesHint',
+                'computers:computer.alsoDeleteFilesHint',
                 "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
                 { folder: filesKeptIn },
               )}
@@ -267,7 +267,7 @@ function RemoveComputerDialog({
       )}
       {turnsOffRemoteControl && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('computer.remoteControl.removeTurnsOff', 'Remote control on this Mac turns off too.')}
+          {t('computers:computer.remoteControl.removeTurnsOff', 'Remote control on this Mac turns off too.')}
         </p>
       )}
       {holdsOurKey && (
@@ -278,7 +278,7 @@ function RemoveComputerDialog({
           className="items-center gap-2 rounded-md text-sm"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          <span>{t('computer.removeKey', 'Remove our key from ~/.ssh/authorized_keys')}</span>
+          <span>{t('computers:computer.removeKey', 'Remove our key from ~/.ssh/authorized_keys')}</span>
         </CheckboxChoice>
       )}
       {count > 0 && (
@@ -293,8 +293,8 @@ function RemoveComputerDialog({
         >
           <span>
             {count === 1
-              ? t('computer.removeWorkspacesAcknowledgeOne', 'I understand {{name}} and its threads are deleted for good', { name: workspaces[0].name })
-              : t('computer.removeWorkspacesAcknowledge', { count })}
+              ? t('computers:computer.removeWorkspacesAcknowledgeOne', 'I understand {{name}} and its threads are deleted for good', { name: workspaces[0].name })
+              : t('computers:computer.removeWorkspacesAcknowledge', { count })}
           </span>
         </CheckboxChoice>
       )}
@@ -316,8 +316,8 @@ function homeTargetOption(t: Translate, computer: Computer): RadioCardOption<str
     title: computer.name,
     facts: [t(status.labelKey, status.fallback), providerLabel(computer.kind, t)],
     note: home.held === 'unreachable'
-      ? t('computer.removeHome.unreachable', "Can't be reached")
-      : home.backupOff ? t('computer.removeHome.backupOff', 'Backup off') : null,
+      ? t('computers:computer.removeHome.unreachable', "Can't be reached")
+      : home.backupOff ? t('computers:computer.removeHome.backupOff', 'Backup off') : null,
     disabled: !home.ok,
   };
 }
