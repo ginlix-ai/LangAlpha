@@ -536,6 +536,24 @@ async def test_a_delete_takes_its_bots_with_it_under_the_rows_lock(ws_mock_db, m
     assert sqls[cleared][1] == ("ws-1",)
 
 
+@pytest.mark.asyncio
+async def test_a_delete_hands_back_the_bots_it_retired(ws_mock_db, mock_cursor):
+    """The caller drops their photos once the delete has committed; the
+    database layer reaches no service to do it."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+    removed = [{"bot_id": "b-1", "avatar": {"kind": "photo", "url": "u"}}]
+    retired: list = []
+    with patch(
+        "src.server.database.bots.retire_for_workspace", AsyncMock(return_value=removed)
+    ):
+        assert await delete_workspace("ws-1", retired_bots=retired) is True
+    assert retired == removed
+
+
 def _delete_update(mock_cursor):
     return next(
         call.args for call in mock_cursor.execute.call_args_list

@@ -42,3 +42,11 @@ def test_only_a_gated_tool_says_it_asks_first():
         " Asks the user to confirm before it runs."
     )
     assert "confirm" not in lines[1]
+
+
+def test_a_sandboxed_tool_names_its_wrapper_only_where_code_is_bound():
+    tool = _tool("mcp__moomoo__cash", "Read the balance.")
+    tool.metadata[METADATA_KEY]["sandboxed"] = True
+
+    assert "tools.moomoo.mcp__moomoo__cash" in direct_tool_summary([tool])
+    assert "importable" not in direct_tool_summary([tool], sandbox=False)

@@ -249,7 +249,7 @@ def test_a_model_sent_on_the_bot_update_is_refused():
 async def test_deleting_a_bot_ends_what_archiving_its_thread_ends_after_the_commit():
     archived = {"thread_id": "t-1", "workspace_id": "ws-1"}
     with (
-        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=archived)),
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=(archived, []))),
         patch(
             "src.server.services.thread_archive.thread_archived", AsyncMock()
         ) as ended,
@@ -259,9 +259,32 @@ async def test_deleting_a_bot_ends_what_archiving_its_thread_ends_after_the_comm
 
 
 @pytest.mark.asyncio
+async def test_a_deleted_bots_photo_goes_after_what_archiving_ends():
+    """Object storage is called last, so a slow or failed call neither holds
+    up nor skips the archive's notifications, wakeups and command stops."""
+    archived = {"thread_id": "t-1", "workspace_id": "ws-1"}
+    removed = [{"bot_id": BOT_ID, "avatar": {"kind": "photo", "url": "u"}}]
+    order: list[str] = []
+    with (
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=(archived, removed))),
+        patch(
+            "src.server.services.thread_archive.thread_archived",
+            AsyncMock(side_effect=lambda **_: order.append("archived")),
+        ),
+        patch(
+            "src.server.services.bots.avatar.drop_removed",
+            AsyncMock(side_effect=lambda rows: order.append("photos")),
+        ) as dropped,
+    ):
+        await service.delete_bot(USER, BOT_ID)
+    assert order == ["archived", "photos"]
+    dropped.assert_awaited_once_with(removed)
+
+
+@pytest.mark.asyncio
 async def test_deleting_a_bot_with_no_thread_ends_nothing_and_a_missing_one_is_not_found():
     with (
-        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value={})),
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=({}, []))),
         patch(
             "src.server.services.thread_archive.thread_archived", AsyncMock()
         ) as ended,
@@ -537,3 +560,15 @@ async def test_the_prompt_shows_a_bounded_number_of_the_persons_handles():
     shown = sum(1 for h in taken if f"\n{h}\n" in prompt)
     assert 0 < shown <= suggest.SHOWN_HANDLES_MAX
     assert "\nAda\n" in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_bot_delete_reads_back_each_removed_bots_look_in_the_delete_itself():
+    """The photo to delete comes from the row the delete removed, not a read
+    before it that a new upload could pass."""
+    cur = AsyncMock()
+    cur.fetchall = AsyncMock(return_value=[{"bot_id": BOT_ID, "avatar": {"kind": "photo", "url": "u"}}])
+    removed = await bots_db._delete_bots(cur, "bot_id = %s", (BOT_ID,))
+    sql = cur.execute.await_args_list[-1].args[0]
+    assert sql.startswith("DELETE FROM bots") and "RETURNING bot_id, settings->'avatar'" in sql
+    assert removed == [{"bot_id": BOT_ID, "avatar": {"kind": "photo", "url": "u"}}]

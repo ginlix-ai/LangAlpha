@@ -137,6 +137,32 @@ async def test_a_server_without_a_grant_does_not_spend_the_budget(monkeypatch):
     assert seen["names"] == ["live"]
 
 
+@pytest.mark.asyncio
+async def test_a_server_outside_the_turns_reach_does_not_spend_the_budget(monkeypatch):
+    """A bot's ceiling takes servers out of the turn's reach before the
+    budget is shared, so they displace no tool and get no client."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
+    seen: dict = {}
+
+    def _spy(by_server):
+        seen["names"] = sorted(by_server)
+        return {name: [] for name in by_server}, []
+
+    monkeypatch.setattr(direct_tools, "admit_within_budget", _spy)
+    view = SimpleNamespace(
+        direct_mcp_tools={"kept": _entry(*_reads("kept", 2)), "cut": _entry(*_reads("cut", 99))},
+        egress_binding=SimpleNamespace(grants={"kept": "grant-1", "cut": "grant-2"}),
+    )
+
+    await direct_tools.bind_direct_mcp_tools(
+        SimpleNamespace(sandbox=None), user_id="u", workspace_id="w", view=view, servers={"kept"}
+    )
+
+    assert seen["names"] == ["kept"]
+
+
 MOOMOO_ORDERS = ("trading_order_place", "sim_trade_input_order")
 
 

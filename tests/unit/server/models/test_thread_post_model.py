@@ -30,6 +30,7 @@ def test_the_called_bot_names_its_owner():
     assert post["to_bot"] == {
         "bot_id": BOT, "name": "Ada", "handle": "ada",
         "owner": {"user_id": "u-bo", "name": "Bo Bennett"},
+        "avatar": None,
     }
 
 
@@ -51,6 +52,36 @@ def test_a_bots_own_post_calls_no_bot():
                             to_bot_owner_id=None, to_bot_owner_name=None))
     assert post.to_bot is None
     assert post.author.owner_name == "Bo Bennett"
+
+
+PHOTO = {"kind": "photo", "url": "https://example.com/ada.png"}
+
+
+def test_every_bot_a_post_names_carries_its_owners_look():
+    """The bot that wrote it, the one it calls, a quoted bot and a comment's
+    bot writer each carry the look as their owner set it, so every reader
+    draws them alike."""
+    post = thread_post(
+        _row(author_kind="bot", bot_id=BOT, bot_name="Ada", bot_handle="ada", bot_look=PHOTO,
+             to_bot_look=PHOTO, quote_post_id="q-1", quote_text=None, quote_post_text="hi",
+             quote_author_kind="bot", quote_user_id="u-bo", quote_bot_id=BOT,
+             quote_bot_name="Ada", quote_bot_handle="ada", quote_bot_look=PHOTO),
+        {"count": 1, "last_at": datetime.now(timezone.utc), "last_post_id": "c-1", "last_seq": 13,
+         "people": [{"author_kind": "bot", "user_id": "u-bo", "bot_id": BOT, "bot_name": "Ada",
+                     "bot_handle": "ada", "bot_look": PHOTO}]},
+    ).model_dump(mode="json")
+    assert post["author"]["bot_avatar"] == PHOTO
+    assert post["to_bot"]["avatar"] == PHOTO
+    assert post["quote"]["author"]["bot_avatar"] == PHOTO
+    assert post["comments"]["people"][0]["bot_avatar"] == PHOTO
+
+
+def test_a_member_and_a_deleted_bot_carry_no_look():
+    member = thread_post(_row(bot_look=PHOTO))
+    assert member.author.bot_avatar is None
+    gone = thread_post(_row(author_kind="bot", bot_id=None, bot_name="Ada", bot_handle="ada",
+                            bot_look=None, to_bot_id=None))
+    assert gone.author.bot_avatar is None
 
 
 def test_a_post_carries_its_seen_cursor_place_and_its_number_in_the_chat():

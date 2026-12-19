@@ -110,6 +110,7 @@ async def test_a_reader_sees_whose_bots_are_at_work_and_which_wait(client):
         "post_id": "p-1", "answered_in": None, "created_at": "2026-12-17T09:00:00Z",
         "to_bot_id": "b-1", "to_bot_name": "Mira", "to_bot_handle": "mira",
         "to_bot_owner_id": "u-maya", "to_bot_owner_name": "Maya", "waits": False,
+        "to_bot_look": {"kind": "photo", "url": "https://example.com/mira.png"},
     }
     with (
         patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
@@ -126,6 +127,7 @@ async def test_a_reader_sees_whose_bots_are_at_work_and_which_wait(client):
     assert first["bot"] == {
         "bot_id": "b-1", "name": "Mira", "handle": "mira",
         "owner": {"user_id": "u-maya", "name": "Maya"},
+        "avatar": {"kind": "photo", "url": "https://example.com/mira.png"},
     }
     assert [(c["post_id"], c["state"]) for c in (first, second)] == [
         ("p-1", "working"), ("p-2", "waiting"),
@@ -154,6 +156,30 @@ async def test_the_bots_callable_in_a_thread_are_asked_by_its_id(client):
         "chats", 2, {"user_id": "u-maya", "name": "Maya"},
     )
     bots.assert_awaited_once_with(USER, ID, THREAD)
+    assert bot["avatar"] is None
+
+
+@pytest.mark.asyncio
+async def test_another_members_seated_bot_carries_the_look_its_owner_set(client):
+    """Every member draws a bot the same: the look comes with the seat, not
+    from the viewer's own bots. One this build no longer reads draws from the
+    name."""
+    look = {"kind": "character", "shape": "gem", "hue": "violet", "eyes": "ovals",
+            "accessory": "cap", "face": True, "kit": "standard"}
+    seat = {
+        "bot_id": ID, "bot_name": "Mira", "bot_handle": "mira", "owner_id": "u-maya",
+        "owner_name": "Maya", "mine": False, "added_at": "2026-12-15T09:00:00Z",
+        "place": "workspace", "chat_count": 0,
+    }
+    found = [{**seat, "bot_look": look}, {**seat, "bot_id": THREAD, "bot_look": {"kind": "x"}}]
+    with (
+        patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
+        patch(f"{SEATS}.workspace_bots", new=AsyncMock(return_value=(True, found))),
+    ):
+        resp = await client.get(f"/api/v1/shared-workspaces/{ID}/bots")
+
+    assert resp.status_code == 200
+    assert [b["avatar"] for b in resp.json()["bots"]] == [look, None]
 
 
 @pytest.mark.asyncio

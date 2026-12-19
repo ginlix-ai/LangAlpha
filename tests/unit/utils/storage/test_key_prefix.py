@@ -102,3 +102,24 @@ def test_oss_public_url_carries_the_prefix(monkeypatch):
     monkeypatch.setattr(oss_uploader.OSSConfig, "ENDPOINT", "oss.example.com")
     _set_prefix(monkeypatch, "staging/")
     assert oss_uploader.get_public_url(KEY) == f"https://bucket.oss.example.com/staging/{KEY}"
+
+
+def test_a_bot_photos_upload_address_and_delete_agree_under_the_prefix(monkeypatch, s3):
+    """The avatar service keeps prefix-free keys: its address carries the
+    prefix, and the key it reads back from that address is the one stored."""
+    from src.server.services.bots import avatar
+
+    _set_prefix(monkeypatch, "staging/")
+    monkeypatch.setattr(avatar.storage, "get_public_url", s3_compatible.get_public_url)
+    bot = "11111111-1111-1111-1111-111111111111"
+    key = f"avatars/bots/{bot}-0a1b2c3d.png"
+    client = s3_client._get_client()
+
+    stored = _sent_path(client, lambda c: s3_compatible.upload_bytes(key, b"x", content_type="image/png"))
+    url = s3_compatible.get_public_url(key)
+    read_back = avatar.photo_key(bot, {"kind": "photo", "url": url})
+    deleted = _sent_path(client, lambda c: s3_compatible.delete_object(read_back))
+
+    assert url == f"https://assets.example.com/staging/{key}"
+    assert read_back == key
+    assert stored == deleted == f"/staging/{key}"

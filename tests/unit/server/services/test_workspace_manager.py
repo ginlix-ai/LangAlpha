@@ -2107,8 +2107,11 @@ class TestDeleteWorkspace:
         self, mock_file_svc, mock_db_get, mock_db_delete
     ):
         """The project is mirrored, tombstoned and unlinked; the machine under
-        it is the user's primary, so its session and sandbox stay."""
+        it is the user's primary, so its session and sandbox stay. The photos
+        of the bots the delete retired go once it has committed."""
         ws_id = str(uuid.uuid4())
+        retired = [{"bot_id": "b-1", "avatar": {"kind": "photo", "url": "u"}}]
+        mock_db_delete.side_effect = lambda *a, retired_bots, **k: retired_bots.extend(retired)
         mock_db_get.return_value = _make_workspace(
             workspace_id=ws_id, status="running", dir_name="test-ab12"
         )
@@ -2126,13 +2129,15 @@ class TestDeleteWorkspace:
         with (
             patch(f"{_RETIREMENT}.get_computer", AsyncMock(return_value=_STUB_COMPUTER)),
             _patch_live_ids(),
+            patch("src.server.services.bots.avatar.drop_removed", AsyncMock()) as dropped,
         ):
             result = await wm.delete_workspace(ws_id)
 
         assert result is True
         mock_db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=retired
         )
+        dropped.assert_awaited_once_with(retired)
         wm._remove_workspace_folder.assert_awaited_once()
         wm._teardown_machine.assert_not_awaited()
         # The session belongs to the computer and outlives the project; only the
@@ -2322,7 +2327,7 @@ class TestDeleteOnASharedMachine:
 
         wm.backup_project_files.assert_not_awaited()
         mock_db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY
         )
         wm._remove_workspace_folder.assert_not_awaited()
 
@@ -2545,7 +2550,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete("ssh")
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY
         )
         remove.assert_not_awaited()
 
@@ -2554,7 +2559,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete("ssh", delete_files=True)
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY
         )
         remove.assert_awaited_once()
 
@@ -2567,7 +2572,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete(kind, delete_files=delete_files)
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY
         )
         remove.assert_awaited_once()
 

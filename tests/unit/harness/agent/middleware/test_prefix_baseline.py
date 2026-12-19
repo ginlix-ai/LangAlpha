@@ -425,3 +425,48 @@ async def test_the_answer_from_a_summary_reads_its_note_once_and_later_calls_kee
     else:
         assert "tool_result" in after
     assert kept_breaks(wire) == []
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_for_a_changed_configuration_pins_the_new_block_with_it(monkeypatch):
+    """A bot's switches turn its connectors off while thinking binds the
+    block that lists them, so the block waits on the turn's forced summary.
+    The call answering from it is sent the rebuilt block, and the pin it
+    writes records the new configuration beside that block, not the old
+    roster: the next turn neither summarizes again nor lists the servers."""
+    from harness.agent import parts
+    from harness.agent.middleware.compaction.rebuild import TurnStartRebuilds
+    from harness.agent.middleware.runtime_context.epoch import BaselineEpoch
+    from harness.agent.middleware.runtime_context.state import STATE_BASELINE
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+
+    wire = Wire(
+        [
+            _measured(reply(1, text="Hello."), 2_000),
+            _compaction,
+            _measured(reply(3, text="Done."), 2_100),
+            _measured(reply(4, text="Again."), 2_200),
+        ]
+    ).install(monkeypatch)
+    saver = InMemorySaver()
+
+    def compaction():
+        return _compacting().with_turn_start_rebuilds(TurnStartRebuilds(5_000))
+
+    agent = _agent(saver, Sources(blocks={"mcp_servers": ROSTER}), compaction=compaction())
+    await agent.ainvoke({"messages": [HumanMessage("Hi.")]}, _cfg())
+    with parts.scope(None, ceiling=ToolCeiling.of(None, ["connectors"])):
+        switched = release.configuration()
+        for text in ("Quotes off now?", "And again?"):
+            agent = _agent(saver, Sources(blocks={"mcp_servers": ""}), compaction=compaction())
+            await agent.ainvoke({"messages": [HumanMessage(text)]}, _cfg())
+
+    assert len(wire.payloads) == 4 and "compaction" in wire.payloads[1].get("extra_body", {})
+    assert "market-data" in _system(wire.payloads[0])
+    assert not any("market-data" in _system(p) for p in wire.payloads[2:])
+    values = (await agent.aget_state(_cfg())).values
+    epoch = BaselineEpoch.from_state(values[STATE_BASELINE])
+    assert epoch.configuration == switched and epoch.blocks["mcp_servers"].text == ""
+    pin = values[STATE_SYSTEM_PIN]
+    assert pin["configuration"] == switched and "market-data" not in json.dumps(pin["content"])

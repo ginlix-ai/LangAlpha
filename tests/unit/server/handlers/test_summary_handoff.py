@@ -172,7 +172,7 @@ async def _switch(
 
     graph, state = MagicMock(), MagicMock(values=thread.values)
     build = AsyncMock(
-        return_value=ThreadAgent("thread-1", graph, state, [], "ws-1", None, None, recorded_as="user-1")
+        return_value=ThreadAgent("thread-1", graph, state, [], "ws-1", None, None, None, recorded_as="user-1")
     )
     update = AsyncMock()
     ask = ask or AsyncMock(return_value=written)

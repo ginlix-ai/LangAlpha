@@ -200,6 +200,24 @@ def test_a_baseline_goes_ahead_of_the_turn_until_claude_holds_its_epoch():
     ]
 
 
+def test_a_pin_records_the_turns_configuration_and_a_session_on_the_same_prefix_takes_it():
+    """A bot's switches recorded on the pin; changed, a session whose prompt
+    and tools the build still sends launches on this turn's pin, with no
+    move. One whose prefix differs moves at its turn start (``repin_plan``)."""
+    from harness.agent import parts
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+
+    turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}), LocalLauncher(),
+                      identity="u", thread_key="t")
+    with parts.scope(None, ceiling=ToolCeiling.of(["web"], None)):
+        bot = turn.current_pin()
+    assert turn.current_pin()["configuration"] == release.configuration() != bot["configuration"]
+
+    pin, _ = turn.opening({"messages": [HumanMessage("hi")], "claude_session": {"session_id": "s", "entries": [], "pinned": bot}})
+    assert pin == turn.current_pin()
+
+
 def test_a_session_the_cli_compacted_forgets_the_baseline_it_was_handed():
     from harness.agent.claude_code.session import session_records_reducer
 

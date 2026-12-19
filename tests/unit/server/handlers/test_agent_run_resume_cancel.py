@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.services.agent_profiles import NO_BOT
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.report_back.handoff.carry import PriorAttempt
 
@@ -92,6 +93,7 @@ async def _resume_as(role: str, model: str):
         for target, value in [
             ("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", AsyncMock(return_value=None)),
             ("src.server.services.thread_agent.AgentInputs.read", AsyncMock(return_value=MagicMock(build_kwargs=dict))),
+            ("src.server.services.agent_profiles.TurnBot.read", AsyncMock(return_value=NO_BOT)),
             ("src.packs.finance.pack.order_ledger_for_turn", MagicMock()),
             ("src.server.services.wakeups.cancel_notice.ThreadCancelNotices", MagicMock()),
         ]:

@@ -118,9 +118,10 @@ async def test_deleting_a_bot_archives_its_conversation_and_unmarks_every_thread
     bot_id, chat = await _make_bot(test_db_pool, user, ws)
     work = await _hand_off(user, ws, chat)
 
-    archived = await bots_db.delete_bot(bot_id, user)
+    archived, removed = await bots_db.delete_bot(bot_id, user)
 
     assert archived == {"thread_id": chat, "workspace_id": ws}
+    assert removed == [{"bot_id": bot_id, "avatar": None}]
     assert await _marks(db_conn, chat, work) == {
         chat: (None, None, True),
         work: (None, None, False),

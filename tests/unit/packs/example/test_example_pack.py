@@ -380,6 +380,42 @@ def test_beside_finance_the_samples_tool_follows_finances(deploy):
     assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]
 
 
+def test_the_samples_word_takes_its_tool_and_a_server_that_names_it(deploy, tmp_path, monkeypatch):
+    """``reading`` off takes AddReadingItem off the agent and its prompt, and
+    a bundled server that names the word off its reach; with the sample not running
+    the word is ignored and the server stays."""
+    from harness.agent.subagents.ceiling import ToolCeiling, turn_reach
+    from harness.config import plugins
+
+    bundle = tmp_path / "reader"
+    bundle.mkdir()
+    (bundle / "plugin.json").write_text(json.dumps({
+        "name": "reader",
+        "extensions": {"ai.langalpha": {"servers": {"reader": {"tool_word": "reading"}}}},
+    }))
+    (bundle / "mcp.json").write_text(json.dumps({
+        "mcpServers": {"reader": {"type": "streamable-http", "url": "https://reader.example.com/mcp"}}
+    }))
+    monkeypatch.setattr(plugins, "BUNDLES_DIR", tmp_path)
+    plugins._accepted.cache_clear()
+    off = ToolCeiling.of(["reading"], None)
+    servers = {"reader": None, "other": None}
+    try:
+        deploy("example")
+        whole, capped = _build(), _build(ceiling=off)
+        assert "AddReadingItem" in whole.tools and "AddReadingItem" in whole.prompt
+        # The prompt names no tool the ceiling took.
+        assert "AddReadingItem" not in capped.tools and "AddReadingItem" not in capped.prompt
+        assert plugins.server_tool_words() == {"reader": "reading"}
+        assert turn_reach(servers, off) == {"other"}
+
+        deploy()
+        assert [s.name for s in plugins.read_bundled_servers().servers] == ["reader"]
+        assert turn_reach(servers, off) is None
+    finally:
+        plugins._accepted.cache_clear()
+
+
 def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
     """Every cloud computer of a deployment running the sample gets its
     wheel; one that stops running it converges back to the shipped table."""

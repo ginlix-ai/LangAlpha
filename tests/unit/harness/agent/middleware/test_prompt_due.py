@@ -209,6 +209,7 @@ def test_a_pin_the_build_composes_again_takes_its_sources(monkeypatch, stale):
         **{k: v for k, v in pinned.items() if k != "stale"},
         "source_digest": "the next deploy",
         "prompt_version": 2,
+        "configuration": release.configuration(),
     }
     assert change == ("cleared" if stale else None)
     assert not sources_changed({STATE_SYSTEM_PIN: update})

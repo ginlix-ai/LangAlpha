@@ -605,9 +605,10 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
     assert off_signature != on_signature
 
     from src.server.handlers.chat.request_prep import turn_skill_names
+    from src.server.services.agent_profiles import EVERY_PART
 
-    assert "pdf" not in turn_skill_names(off)
-    assert "pdf" in turn_skill_names(on)
+    assert "pdf" not in turn_skill_names(off, EVERY_PART)
+    assert "pdf" in turn_skill_names(on, EVERY_PART)
 
     with _flags(NO_KB):
         synced = await materialize.sandbox_skill_sync_params(USER)

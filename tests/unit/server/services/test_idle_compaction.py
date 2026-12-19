@@ -423,3 +423,31 @@ async def test_a_claim_that_returns_after_a_stop_starts_nothing(table, caplog):
     assert await sweeper.sweep_once() == 0
     sweeper._fire.assert_not_called()
     assert "idle=discard reason=shutdown kind=I1 thread_id=t-1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_claude_code_arm_reads_the_sessions_pin_in_the_threads_scope(monkeypatch):
+    """An unchanged bot's session is not due a move, as its turn start would
+    find; one whose switches changed since is, at once."""
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.services.agent_profiles import EVERY_PART, TurnScope
+
+    bot = TurnScope(None, ToolCeiling.of(["web"], None))
+    with bot.bound():
+        recorded = release.configuration()
+    stamp = _at(T).isoformat().replace("+00:00", "Z")
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 990, "cache_creation_input_tokens": 0, "output_tokens": 0,
+             "cache_creation": {"ephemeral_1h_input_tokens": 10}}
+    pin = {"system_prompt": "p", "tools": [], "source_digest": release.source_digest(),
+           "prompt_version": release.prompt_version(), "configuration": recorded}
+    session = {"session_id": "s", "pinned": pin, "entries": [{"type": "assistant", "timestamp": stamp, "message": {"usage": usage}}]}
+    scope = AsyncMock(return_value=bot)
+    monkeypatch.setattr("src.server.services.agent_profiles.read_thread_scope", scope)
+    monkeypatch.setattr("src.server.utils.checkpoint_helpers.read_claude_session", AsyncMock(return_value=session))
+    rules = {"threshold": 300_000, "floor_tokens": 150_000, "requested_at": T, "at": T}
+
+    assert await idle_compaction._claude_code_firing("t-1", "cp-1", rules, stop_at=None, lead=LEAD) == "under_cold"
+    scope.return_value = EVERY_PART
+    firing = await idle_compaction._claude_code_firing("t-1", "cp-1", rules, stop_at=None, lead=LEAD)
+    assert firing.kind == "CC"
