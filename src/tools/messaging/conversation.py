@@ -62,12 +62,12 @@ CONVERSATION_DESCRIPTION = (
 )
 
 CONVERSATION_AND_APPS_DESCRIPTION = """Post a message to the user in this conversation, or with a target send it to a messaging app connected to their account, with files attached if needed. Each post here is one chat message, shown the moment you send it.
-A send to an app reaches only the user's own direct messages and the shared chats they allowed. When the user names only an app, send to that app's preferred chat. A target that is only an app name, like `discord`, is the user's direct messages there, the same as `discord:@me`; on Slack with several workspaces, name the team as `slack:<team>`.
+A send to an app reaches only the user's own direct messages and the shared chats they allowed. When the user names only an app, send to the chat `la message targets` marks preferred for it. A target that is only an app name, like `discord`, is the user's direct messages there, the same as `discord:@me`.
 
 Returns:
-    The delivery status (sent, partial, failed or unknown), where it went, and each file's outcome.
+    The delivery status: sent, partial, failed or unknown.
 
-Tell the user something was sent only when the status is sent. On partial only part went, and the result's message says which."""
+Tell the user something was sent only when the status is sent."""
 
 logger = logging.getLogger(__name__)
 
@@ -93,31 +93,28 @@ _HERE_OR_APP_TARGET_ARG = Annotated[
 # covers is an address too.
 _HERE_APP_OR_GROUP_TARGET_ARG = Annotated[
     str | None,
-    "An address from `la message targets`, to send to a messaging app instead, or "
-    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you are in "
-    f"({GROUP_PREFIX}<handle>#<number> comments on that message; `la groups` reads "
-    "the ones you were called in). Omit it to post in this conversation. Address an app's channel or chat, never a thread there: where "
+    f"An address from `la message targets`: a messaging app's, or a {GROUP_CHAT}'s "
+    f"`{GROUP_PREFIX}<handle>` (add `#<number>` to comment on that message). Omit it to "
+    "post in this conversation. Address an app's channel or chat, never a thread there: where "
     "the chat has threads, this conversation's messages to it go in its thread there "
     "(made on the first send), and the result says where each one landed.",
 ]
 
 CONVERSATION_OR_GROUP_DESCRIPTION = (
     "Post a message to the user in this conversation, or with a target post it in a "
-    f"{GROUP_CHAT} you are in, with files attached if needed. Each call is one "
+    f"{GROUP_CHAT} `la message targets` lists, with files attached if needed. Each call is one "
     "chat message, shown the moment you send it."
 )
 #: The apps' description, for a bot that may post in group chats too.
 CONVERSATION_APPS_OR_GROUP_DESCRIPTION = CONVERSATION_AND_APPS_DESCRIPTION.replace(
     "a messaging app connected to their account,",
-    f"a messaging app connected to their account or a {GROUP_CHAT} you are in,",
+    f"a messaging app connected to their account or a {GROUP_CHAT} `la message targets` lists,",
     1,
 )
 _GROUP_TARGET_ARG = Annotated[
     str | None,
-    f"{GROUP_PREFIX}<handle> to post in a {GROUP_CHAT} you are in, or "
-    f"{GROUP_PREFIX}<handle>#<number> to comment on one of its messages (`la message targets` "
-    "lists them, `la groups` reads the ones you were called in). Omit it to post in this "
-    "conversation.",
+    f"`{GROUP_PREFIX}<handle>`, a {GROUP_CHAT}'s address from `la message targets`; add "
+    "`#<number>` to comment on that message. Omit it to post in this conversation.",
 ]
 
 def _quote_arg(where: str) -> Any:

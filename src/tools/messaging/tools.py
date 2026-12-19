@@ -632,12 +632,12 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
 
 
 SEND_MESSAGE_DESCRIPTION = """Send a message to the user on a messaging app connected to their account, with files attached if needed. Use it when the user asks for something to be sent to them or to a chat, or when this conversation's delivery rules say to reply through it.
-Reaches only the conversation this turn is in, the user's own direct messages, and the shared chats they allowed. When the user names only an app, send to that app's preferred chat. A target that is only an app name, like `discord`, is the user's direct messages there, the same as `discord:@me`; on Slack with several workspaces, name the team as `slack:<team>`.
+Reaches only the conversation this turn is in, the user's own direct messages, and the shared chats they allowed. When the user names only an app, send to the chat `la message targets` marks preferred for it. A target that is only an app name, like `discord`, is the user's direct messages there, the same as `discord:@me`.
 
 Returns:
-    The delivery status (sent, partial, failed or unknown), where it went, and each file's outcome.
+    The delivery status: sent, partial, failed or unknown.
 
-Tell the user something was sent only when the status is sent. On partial only part went, and the result's message says which."""
+Tell the user something was sent only when the status is sent."""
 
 _SEND_MESSAGE = StructuredTool.from_function(
     coroutine=_send_from_workspace,
