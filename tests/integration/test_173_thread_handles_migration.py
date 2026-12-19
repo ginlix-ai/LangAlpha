@@ -273,3 +273,56 @@ async def test_a_batch_that_times_out_on_a_lock_is_tried_again(scratch, monkeypa
     holder.join()
     with _engine(scratch).connect() as bind:
         assert module.backfill(bind)["given"] == 1
+
+
+async def test_a_listings_handles_are_read_together_the_callers_own_first(scratch):  # noqa: F811
+    """What ``reaching`` rests on: a handle two people drew names the
+    caller's own thread, and one two others drew names neither."""
+    await _alembic(scratch, "upgrade", "173")
+    async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
+        ids = await _seed(c)
+        await c.execute("INSERT INTO users (user_id) VALUES ('u-173-ben')")
+        gone = await _thread(c, ids["shared"], "Capex", GONE)
+        mine = await _thread(c, ids["own"], "Capex", None)
+        bens = await _thread(c, ids["shared"], "Notes", "u-173-ben")
+        alone = await _thread(c, ids["shared"], "HBM pricing", GONE)
+        hidden = await _thread(c, ids["shared"], "Capex", "u-173-ben", shared=False)
+
+    from unittest.mock import AsyncMock, patch
+
+    from src.server.database import thread_handles as db
+    from src.server.services import thread_handles as service
+
+    def drawn(handle: str):
+        return lambda words, attempt: handle
+
+    async with _pool_on(scratch):
+        # ``capex-1111`` is the holder's for ``gone`` and Maya's own for ``mine``;
+        # ``notes-2222`` is the holder's for ``alone`` and Ben's for ``bens``.
+        assert await db.write(gone, "capex", drawn("capex-1111")) == "capex-1111"
+        assert await db.write(mine, "capex", drawn("capex-1111")) == "capex-1111"
+        assert await db.write(alone, "notes", drawn("notes-2222")) == "notes-2222"
+        assert await db.write(bens, "notes", drawn("notes-2222")) == "notes-2222"
+        assert await db.write(hidden, "hbm", drawn("hbm-3333")) == "hbm-3333"
+
+        held = await db.holders(
+            MAYA,
+            shared_workspace_ids=[ids["shared"]],
+            handles=["capex-1111", "notes-2222", "hbm-3333", "none-0000"],
+        )
+        assert {h: [(r["thread_id"], r["own"]) for r in rows] for h, rows in held.items()} == {
+            "capex-1111": [(mine, True), (gone, False)],
+            "notes-2222": sorted([(alone, False), (bens, False)]),
+        }
+
+        reach = type("Reach", (), {"workspace_ids": frozenset({ids["shared"]})})()
+        with patch(
+            "src.server.services.shared_workspaces.feed.reach_of", AsyncMock(return_value=reach)
+        ):
+            # Only her own thread is reached by a handle; the rest go by id.
+            assert await service.reaching(
+                MAYA,
+                {gone: "capex-1111", mine: "Capex-1111", alone: "notes-2222", bens: "notes-2222"},
+            ) == {mine}
+            assert await service.reaching(MAYA, {gone: gone}) == set()
+

@@ -73,6 +73,10 @@ class _World:
         self.seats = AsyncMock(return_value=[])
         self.chats = AsyncMock(return_value=[])
         self.named = AsyncMock(side_effect=_named)
+        #: The chats whose handle names them for the owner, as
+        #: ``thread_handles.reaching`` reads them: every one, unless a test
+        #: says which.
+        self.reaching = AsyncMock(side_effect=lambda owner, held: set(held))
         self.folders: dict[str, tuple[str, str] | Exception] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -107,6 +111,7 @@ def world(monkeypatch) -> _World:
     monkeypatch.setattr(mt.seats, "counting_seats_of_bot", state.seats)
     monkeypatch.setattr(mt.posts_db, "seat_chats", state.chats)
     monkeypatch.setattr(mt, "named_chats", state.named)
+    monkeypatch.setattr(mt.thread_handles, "reaching", state.reaching)
     monkeypatch.setattr(mt, "shared_folder", state.folder)
     return state
 
@@ -442,26 +447,36 @@ async def test_a_workspace_with_no_chat_it_was_called_in(world, chats, lines):
 
 
 @pytest.mark.asyncio
-async def test_chats_two_people_gave_one_handle_are_listed_by_id(world):
-    """A handle is one person's to draw, so two chats may share one, and it
-    then names one of them or neither. Each is listed by its id instead."""
+async def test_a_chat_its_handle_does_not_reach_is_listed_by_id(world):
+    """A handle is one person's to draw, so the owner's own thread, or a
+    second thread they may see, listed here or not, can hold the same one.
+    It then names that thread or none, so the chat goes by its id."""
     _bot_thread(world)
     world.seats.return_value = [_seat(SEMIS, "Semis coverage")]
     world.chats.return_value = [
         _chat(1, SEMIS, title="Capex", handle="capex-1234"),
         _chat(2, SEMIS, title="Capex", handle="capex-1234"),
         _chat(3, SEMIS, title="Memory desk", handle="memory-desk-2291"),
+        _chat(4, SEMIS, title="Notes", handle="notes-7781"),
     ]
+    one, two, three, four = (f"t-{SEMIS[:2]}-{n}" for n in (1, 2, 3, 4))
+    # ``notes-7781`` is also a thread's that no listing shows.
+    world.reaching.side_effect = None
+    world.reaching.return_value = {three}
 
     got = await mt.listing(_asker())
 
-    one, two = (f"t-{SEMIS[:2]}-{n}" for n in (1, 2))
+    world.reaching.assert_awaited_once_with(
+        USER,
+        {one: "capex-1234", two: "capex-1234", three: "memory-desk-2291", four: "notes-7781"},
+    )
     width = len("group:memory-desk-2291") + 3
     assert _sections(got)[3] == [
         '"Semis coverage"',
         f'  {f"group:{one}".ljust(width)}"Capex"',
         f'  {f"group:{two}".ljust(width)}"Capex"',
         '  group:memory-desk-2291   "Memory desk"',
+        f'  {f"group:{four}".ljust(width)}"Notes"',
     ]
 
 

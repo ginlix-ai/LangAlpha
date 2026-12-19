@@ -328,3 +328,40 @@ async def test_a_title_call_for_a_thread_already_gone_writes_no_handle():
             llm_service=_Svc("NVDA margins", "nvda-margins"),
         )
     write.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reaching_reads_a_listings_handles_once_and_keeps_those_that_name_their_thread():
+    """The rule is ``resolve``'s, for many at once: the caller's own holder
+    wins, a lone other holder is the answer, and two others are neither."""
+    own, lone, twice, other = (f"0000000{n}-0000-4000-8000-000000000000" for n in range(4))
+    held = {
+        "mine-1111": [{"thread_id": own, "own": True}, {"thread_id": other, "own": False}],
+        "lone-2222": [{"thread_id": lone, "own": False}],
+        "twice-3333": [{"thread_id": other, "own": False}, {"thread_id": twice, "own": False}],
+    }
+    reach = patch(
+        "src.server.services.shared_workspaces.feed.reach_of",
+        AsyncMock(return_value=type("R", (), {"workspace_ids": frozenset({_WS})})()),
+    )
+    with reach, patch.object(th.db, "holders", AsyncMock(return_value=held)) as holders:
+        got = await th.reaching(
+            "me",
+            {
+                own: "Mine-1111",
+                # The owner's own thread holds this chat's handle too.
+                other: "mine-1111",
+                lone: "lone-2222",
+                twice: "twice-3333",
+                # A chat with no handle is listed under its id already.
+                _ID: _ID,
+            },
+        )
+    assert got == {own, lone}
+    holders.assert_awaited_once_with(
+        "me", shared_workspace_ids=[_WS], handles=["lone-2222", "mine-1111", "twice-3333"]
+    )
+    with patch.object(th.db, "holders", AsyncMock()) as holders:
+        assert await th.reaching("me", {_ID: _ID}) == set()
+    holders.assert_not_called()
+
