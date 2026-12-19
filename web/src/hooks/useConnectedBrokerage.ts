@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { queryKeys } from '@/lib/queryKeys';
 import { needsOauthConnect } from '@/pages/ChatAgent/components/mcp/oauthState';
-import { brokerageForUrl } from '@/pages/Plugins/brokerages';
+import { brokerageForUrl } from '@/pages/Plugins/brokerageHost';
 
 // The nav asks this on every page, so it loads with the app shell, and the
 // fetchers are imported only when a query runs: `useBrokerages` and

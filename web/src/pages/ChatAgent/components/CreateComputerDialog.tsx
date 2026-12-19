@@ -51,9 +51,9 @@ import { useProviderGate } from '../hooks/useProviderGate';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
 import { MachinePreview } from './machineArt/MachinePreview';
 import { hostedPreview, localPreview, ownPreview } from './machineArt/machine';
+import { TierRadioGroup } from './tierRadioGroup';
 import {
   TIER_ORDER,
-  TierRadioGroup,
   isTierBlocked,
   needsBiggerPlan,
   offeredTiers,

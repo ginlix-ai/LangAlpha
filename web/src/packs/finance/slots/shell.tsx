@@ -4,8 +4,8 @@ import { withCopy } from '@/i18n';
 import { useOrdersVisible } from '@/hooks/useOrdersVisible';
 import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { draftKeys } from '@/lib/composerDrafts';
-import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/saved';
-import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
+import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/savedKey';
+import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPointers';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
 import { LOADING_WALL } from '../shell/loadingWall';
 
