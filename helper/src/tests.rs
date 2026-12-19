@@ -609,3 +609,128 @@ async fn linux_inventory_uses_a_read_only_subsystem() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_refuses_invalid_computer() -> Result<()> {
+    let rig = Rig::new()?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(&b"../other\n{}"[..]).await?;
+    channel.eof().await?;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::ExitStatus { exit_status } => {
+                assert_eq!(exit_status, 1);
+                return Ok(());
+            }
+            ChannelMsg::Failure => bail!("subsystem refused"),
+            _ => {}
+        }
+    }
+    bail!("missing exit status")
+}
+
+#[cfg(target_os = "linux")]
+fn installer(script: &str) -> Result<(Rig, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new()?;
+    let home = rig.dir.path();
+    Arc::get_mut(&mut rig.machine).unwrap().account.home = home.into();
+    let computer = "a".repeat(32);
+    let record = home.join(".langalpha/computers").join(&computer);
+    let bin = home.join(".langalpha/runtime/Active01/venv/bin");
+    fs::create_dir_all(&record)?;
+    fs::create_dir_all(&bin)?;
+    fs::write(record.join("runtime"), "Active01\n")?;
+    let python = bin.join("python");
+    fs::write(&python, script)?;
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o700))?;
+    Ok((rig, computer))
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn disconnected_prepare_keeps_update_hold_until_publication() -> Result<()> {
+    let (rig, computer) = installer(
+        r#"#!/bin/bash
+set -e
+cat >/dev/null
+touch ready
+for i in {1..500}; do
+    if test -e proceed; then
+        head -c 1048576 /dev/zero >&2
+        echo finished >receipt
+        exit 0
+    fi
+    sleep .01
+done
+exit 1
+"#,
+    )?;
+    let home = rig.dir.path();
+    let handle = rig.login().await?;
+    let channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{computer}\n{{}}").as_bytes()).await?;
+    channel.eof().await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !home.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    channel.close().await?;
+    // A round trip on the same connection puts the close ahead of this check.
+    assert_eq!(exec(&handle, "true", "").await?.status, Some(0));
+    assert!(rig.busy.in_flight() > 0);
+    fs::write(home.join("proceed"), "")?;
+    assert!(rig.idle().await);
+    assert_eq!(fs::read_to_string(home.join("receipt"))?, "finished\n");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_rejects_oversize_before_starting_python() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ntouch started\ncat >/dev/null\nexit 1\n")?;
+    let home = rig.dir.path();
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{id}\n").as_bytes()).await?;
+    channel.data(&vec![b' '; 262145][..]).await?;
+    let _ = channel.eof().await;
+    while let Some(msg) = channel.wait().await {
+        if let ChannelMsg::ExitStatus { exit_status } = msg {
+            assert_eq!(exit_status, 1);
+            assert!(!home.join("started").exists(), "oversize launched Python");
+            return Ok(());
+        }
+    }
+    bail!("missing status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn incomplete_preparation_never_starts_the_installer() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ntouch started\n")?;
+    let handle = rig.login().await?;
+    let channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{id}\n{{}}").as_bytes()).await?;
+    channel.close().await?;
+    assert_eq!(exec(&handle, "true", "").await?.status, Some(0));
+    assert!(rig.idle().await);
+    assert!(!rig.dir.path().join("started").exists());
+    Ok(())
+}

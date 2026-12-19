@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 from harness.core.sandbox.providers import _ssh_bootstrap as b
+from harness.core.sandbox.providers._ssh_prepare import request
+from harness.core.sandbox.providers._ssh_report import transfer_report
 from src.config.ssh_release import RuntimeChoice, helper_release, runtime_release
 
 work = Path(sys.argv[1])
@@ -21,6 +23,17 @@ for profile in ("minimal", "full"):
         lock_wait_s=20, computer="test", plan=plan,
     ))
     (work / profile).with_suffix(".files").write_text("".join(f"{a.path.name}\n" for a in plan.archives))
+
+release = runtime_release(arch)
+source = release.plan(RuntimeChoice("minimal"), system_python=False)
+choice = RuntimeChoice("minimal", False, ("documents",))
+target = release.plan(choice, system_python=False)
+report = transfer_report(release, choice, target, {}, {}, 0)
+computer = "a" * 32
+payload = request(computer, "b" * 32, source.fingerprint, "ACTIVEID", release, target, report)
+(work / "plan").write_bytes(payload.split(b"\n", 1)[1])
+(work / "prepare.py").write_bytes(Path("helper/src/prepare.py").read_bytes())
+(work / "switch").write_text(b.bootstrap_script(lock_wait_s=20, computer=computer, plan=target))
 PY
 docker run --rm --network none --cap-drop ALL --user nobody \
   -v "$PWD/dist/linux:/pkg:ro" -v "$work:/test:ro" ubuntu:22.04 bash -ec '
@@ -79,4 +92,46 @@ docker run --rm --network none --cap-drop ALL --user nobody \
     python_here "import pandas, mcp, numpy, playwright; assert pandas.Series([2,3]).sum() == 5"
     bash /test/minimal
     python_here "import mcp, importlib.util; assert not importlib.util.find_spec(\"pandas\")"
+
+    # Exercise the embedded program on both architectures, offline.
+    computer=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    dir=.langalpha/computers/$computer
+    mkdir "$dir"
+    first=$(current)
+    echo "$first" > "$dir/runtime"
+    sed "s/ACTIVEID/$first/g" /test/plan > plan
+    sibling=cccccccccccccccccccccccccccccccc
+    other=.langalpha/computers/$sibling
+    mkdir "$other"
+    echo "$first" > "$other/runtime"
+    sed "s/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/$sibling/" plan > other.plan
+    prepare() { ".langalpha/runtime/$first/venv/bin/python" -ISB /test/prepare.py "$1" "$first" < "$2"; }
+    mv ".langalpha/runtime/$first/bin/uvx" original-uvx
+    echo broken > ".langalpha/runtime/$first/bin/uvx"
+    abandoned=.langalpha/runtime/prep-Killed01
+    mkdir "$abandoned"
+    touch "$abandoned/.preparing"
+    prepare "$computer" plan > first.reply &
+    worker=$!
+    prepare "$sibling" other.plan > second.reply
+    wait "$worker"
+    test ! -e "$abandoned"
+    prepared=$(cat "$dir/runtime.full")
+    test ! -e ".langalpha/runtime/$prepared/.preparing"
+    test "$prepared" = "$(cat "$other/runtime.full")"
+    test "$first" = "$(cat "$other/runtime")"
+    grep -q " $prepared$" first.reply
+    grep -q "^$sibling .* $prepared$" second.reply
+    prepare "$computer" plan > retry.reply
+    cmp first.reply retry.reply
+    cmp original-uvx ".langalpha/runtime/$prepared/bin/uvx"
+    mv original-uvx ".langalpha/runtime/$first/bin/uvx"
+    # A delayed request must fail even if its candidate still exists.
+    sed -i "s/$first/obsolete/g" plan
+    if prepare "$computer" plan 2>/dev/null; then exit 1; fi
+    test "$prepared" = "$(cat "$dir/runtime.full")"
+    test "$first" = "$(cat "$dir/runtime")"
+    bash /test/switch
+    test "$prepared" = "$(cat "$dir/runtime")"
+    ".langalpha/runtime/$prepared/venv/bin/python" -I -c "import docx, pptx, mcp"
   '
