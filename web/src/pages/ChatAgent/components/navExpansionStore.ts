@@ -24,6 +24,8 @@ interface NavExpansionState {
   foldedBots?: Set<string>;
   /** A thread asked to be shown in its workspace, until the visible panel has. */
   reveal?: RevealRequest | null;
+  /** Whether the Bots section lists every bot, past the first few. */
+  allBots?: boolean;
   version: number;
   listeners: Set<() => void>;
 }
@@ -107,6 +109,18 @@ export function unfoldBot(botId: string): void {
   notifyNavExpansion();
 }
 
+/** Whether the Bots section lists every bot, as a snapshot that changes with it.
+ *  An expansion like a folder's: it holds for the session, not across reloads. */
+export function useAllBotsShown(): boolean {
+  return useSyncExternalStore(subscribeNavExpansion, () => !!state.allBots);
+}
+
+export function setAllBotsShown(shown: boolean): void {
+  if (!!state.allBots === shown) return;
+  state.allBots = shown;
+  notifyNavExpansion();
+}
+
 /**
  * Forgets folds of bots no longer listed. Unlike the workspace list, the bot
  * list is whole, so a bot missing from it is gone.
@@ -132,6 +146,7 @@ export function keepFoldedBots(listed: Iterable<string>): void {
 export function resetNavPanelExpansion(): void {
   state.workspaces.clear();
   state.reveal = null;
+  state.allBots = false;
   // The folds name the account's bots, which the next account on this
   // device does not have.
   foldedBots.clear();

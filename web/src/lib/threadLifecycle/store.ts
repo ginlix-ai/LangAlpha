@@ -96,6 +96,10 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set([
   'stopping',
   'recovering',
 ]);
+/** Whether a run in this public status is still under way. */
+export function isLiveRunStatus(status: string): boolean {
+  return LIVE_STATUSES.has(status);
+}
 export const TERMINAL_FAMILY: ReadonlySet<string> = new Set([
   'completed',
   'failed',
@@ -615,6 +619,8 @@ export interface ThreadRunStates {
   /** Each thread's effective public status: 'idle' when nothing is known,
    *  including a live run a snapshot has since shown is over. */
   status: ReadonlyMap<string, PublicRunStatus>;
+  /** Each thread's newest run seq seen, where one is known. */
+  seq: ReadonlyMap<string, number>;
   /** Changes exactly when one of the threads starts, settles or runs again. */
   revision: string;
 }
@@ -642,8 +648,13 @@ export function useThreadRunStates(threadIds: readonly string[]): ThreadRunState
   return useMemo(() => {
     const keys = threadIds.length ? revision.split('|') : [];
     const status = new Map<string, PublicRunStatus>();
-    threadIds.forEach((id, i) => status.set(id, (keys[i]?.split(':')[0] ?? 'idle') as PublicRunStatus));
-    return { status, revision };
+    const seq = new Map<string, number>();
+    threadIds.forEach((id, i) => {
+      const [s, n] = keys[i]?.split(':') ?? [];
+      status.set(id, (s ?? 'idle') as PublicRunStatus);
+      if (n) seq.set(id, Number(n));
+    });
+    return { status, seq, revision };
   }, [threadIds, revision]);
 }
 

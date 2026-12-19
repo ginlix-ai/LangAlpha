@@ -206,8 +206,15 @@
       "underBot": "Bot",
       "inWorkspace": "工作区",
       "inBoth": "两处",
+      "moreBots_one": "还有 {{count}} 个 Bot",
+      "moreBots_other": "还有 {{count}} 个 Bot",
+      "showFewer": "收起",
       "hideThreads": "收起 {{name}} 的对话",
-      "showThreads": "展开 {{name}} 的对话"
+      "showThreads": "展开 {{name}} 的对话",
+      "working": "工作中…",
+      "waiting": "等你回复",
+      "you": "你：{{text}}",
+      "noMessages": "还没有消息"
     }
   },
   "workspace": {

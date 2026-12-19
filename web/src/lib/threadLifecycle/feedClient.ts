@@ -63,6 +63,7 @@ import {
   applyFeedEvent,
   applySnapshot,
   getActiveThreadId,
+  isLiveRunStatus,
   pruneThread,
   seedFromListRows,
   type SnapshotFrame,
@@ -347,6 +348,18 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         invalidateVaultFanout(qc);
       }
       return;
+    }
+    // A bot's conversation the snapshot sees differently from the bots list
+    // (a live run in another state or ended, or a newer run) moved with its
+    // events unheard; the snapshot's live set holds every interrupted run too: only the bots list refills that row, and its words.
+    const live = new Map((snap.live ?? []).map((entry) => [entry.thread_id, entry.status]));
+    const seqs = new Map([...(snap.live ?? []), ...(snap.unseen ?? [])].map((entry) => [entry.thread_id, entry.run_seq]));
+    if (qc && threadRowsOf(qc.getQueryData(queryKeys.threads.botConversations())).some((row) =>
+      (live.has(row.thread_id)
+        ? live.get(row.thread_id) !== row.run_status
+        : isLiveRunStatus(row.run_status ?? '') || row.run_status === 'interrupted')
+      || (seqs.get(row.thread_id) ?? 0) > (row.latest_run_seq ?? 0))) {
+      client.pendingBotConversations = true;
     }
     // Scope the refetch to the workspaces the frame actually touches — a
     // bare scheduleInvalidate() only reaches the 'recent' list, which makes
