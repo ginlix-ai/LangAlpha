@@ -119,6 +119,46 @@ test.describe('pin on send', () => {
     expect(after.userTop).toBeCloseTo(PIN_GAP, 0);
   });
 
+  // The browser clamps a reader at the end to a taller view before the floor
+  // is measured for it, which leaves blank room under them for the moment:
+  // the pin is put back, and nothing has outgrown the view to offer a jump to.
+  test('keeps the pinned message through a taller window and back around a reply that fits', async ({ page }) => {
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await page.waitForTimeout(1200);
+    const pill = page.locator('.jump-to-latest-pill');
+    for (const height of [820, 720]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForTimeout(500);
+      const now = await view(page);
+      expect(Math.abs(now.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+      expect(now.fromBottom).toBeLessThanOrEqual(AT_END);
+      await expect(pill).toHaveAttribute('data-state', 'closed');
+    }
+  });
+
+  // A narrower window rewraps the history above the pinned message, which
+  // moves the pin and the floor's end with it before the view moves: the
+  // blank room that opens under the view is the floor's, not the reply
+  // outgrowing it, so the message is put back on the pin, not let go.
+  test('keeps the pinned message on its pin while the history above rewraps', async ({ page }) => {
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await page.waitForTimeout(1200);
+    const pill = page.locator('.jump-to-latest-pill');
+    for (const width of [1100, 900, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.waitForTimeout(500);
+      const now = await view(page);
+      expect(Math.abs(now.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+      await expect(pill).toHaveAttribute('data-state', 'closed');
+    }
+  });
+
   test('gives the room back as the reader scrolls up out of it, without moving them', async ({ page }) => {
     await page.locator('textarea').fill(QUESTION);
     await page.keyboard.press('Enter');
@@ -805,16 +845,23 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await releaseSSE('outgrown');
   });
 
-  // The file panel opening, or the window narrowing, rewraps a reply that
-  // fitted into one that does not.
-  test('stays on the pinned message when a narrower window is what takes the end out of view', async ({ page }) => {
+  /** Streams a reply that fits under the pinned message, held before its
+   *  last chunk at gate `held` (and `more` after it), in a window sized to
+   *  leave it a few pixels to spare: one more wrapped line, or a slightly
+   *  shorter view, outgrows it. Returns that window's height. */
+  async function fitPinnedReply(page, held, more = []) {
+    // Tall enough that the reply fits while it streams in any font: one that
+    // outgrew the view then would be let go of by its growth, not the rewrap.
+    // At 720 the macOS fonts already outgrow it by a few pixels.
+    await page.setViewportSize({ width: 1280, height: 1100 });
     await configureSSE({
       method: 'POST',
       path: `/api/v1/threads/${TH}/messages`,
       events: [
         ...Array.from({ length: 2 }, () => sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`)),
         sseEvents.messageChunk(`${PARA.repeat(2)}\n\n`),
-        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: 'narrowed' },
+        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: held },
+        ...more,
         sseEvents.finishStop(),
         sseEvents.creditUsage(),
       ],
@@ -835,13 +882,24 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
       return content.closest('.overflow-auto').clientHeight - content.parentElement.getBoundingClientRect().height;
     });
     expect(spare).toBeGreaterThan(0);
-    const height = 720 - Math.floor(spare) + 12;
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    const height = page.viewportSize().height - Math.floor(spare) + 12;
     await page.setViewportSize({ width: 1280, height });
     await page.waitForTimeout(500);
     // It fits: the end is where the pin put the view.
     expect((await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
     await expect(pill(page)).toHaveAttribute('data-state', 'closed');
 
+    return height;
+  }
+
+  // The file panel opening, or the window narrowing, rewraps a reply that
+  // fitted into one that does not.
+  test('stays on the pinned message when a narrower window is what takes the end out of view', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'narrowed');
+    // A pixel first, which rewraps nothing: the next step must still be judged.
+    await page.setViewportSize({ width: 1279, height });
+    await page.waitForTimeout(100);
     await page.setViewportSize({ width: 790, height });
     await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(20);
     // Past the second the rewrap holds its row for.
@@ -851,5 +909,71 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     expect(narrowed.fromBottom).toBeGreaterThan(20);
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
     await releaseSSE('narrowed');
+  });
+
+  // A shorter window, or a keyboard, takes the end of a reply that just fitted
+  // out of view with nothing rewrapped: let go as the narrower window is, not
+  // carried to the end and back. A corner drag resizes a pixel at a time,
+  // width and height in the same frame: each step must leave the message
+  // where it is, so the steps add up to the end leaving the view, and each
+  // step after the one that lets go must leave the reader let go.
+  test('stays on the pinned message when a shorter window is what takes the end out of view', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'shortened');
+    const userTop = () => {
+      const vp = document.querySelector('main [data-transcript-content]').closest('.overflow-auto');
+      const users = vp.querySelectorAll('[data-message-role="user"]');
+      return { userTop: users[users.length - 1].getBoundingClientRect().top - vp.getBoundingClientRect().top };
+    };
+    // Every frame of the drag, so a hop that a later chunk would put back is seen.
+    await sampleFrames(page, userTop);
+    // The window leaves the reply 12px to spare, so it is let go 14px in. Just
+    // past that the height alone wavers, a pixel taller and five shorter,
+    // where the end is a few pixels away, then the corner goes on a pixel at a
+    // time. Each step is [narrower, shorter].
+    const steps = [...Array(16).fill([1, 1]), ...Array(8).fill([[0, -1], [0, 5]]).flat(), ...Array(12).fill([1, 1])];
+    let width = 1280;
+    let shorter = height;
+    for (const [dw, dh] of steps) {
+      width -= dw;
+      shorter -= dh;
+      await page.setViewportSize({ width, height: shorter });
+      // A frame or two apiece, so no two steps reach the observer as one.
+      await page.waitForTimeout(40);
+    }
+    await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(20);
+    await page.waitForTimeout(500);
+    const tops = (await stopSampling(page)).map((s) => s.userTop);
+    expect(Math.max(...tops.map((top) => Math.abs(top - PIN_GAP)))).toBeLessThanOrEqual(2);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+
+    // Back to where it fits, and shorter again: still let go, still in place.
+    await page.setViewportSize({ width: 1280, height });
+    await page.waitForTimeout(500);
+    await page.setViewportSize({ width: 1280, height: height - 60 });
+    await page.waitForTimeout(500);
+    const again = await view(page);
+    expect(Math.abs(again.userTop - PIN_GAP)).toBeLessThanOrEqual(2);
+    expect(again.fromBottom).toBeGreaterThan(20);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await releaseSSE('shortened');
+  });
+
+  // A rewrap holds the row at the top until the window stops resizing. When
+  // that hold ends with the reply fitting again, the reader is still let go:
+  // the next chunk grows below them, it does not carry them off.
+  test('stays let go when the window is put back and the reply grows again', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'restored', paragraphs(4));
+    await page.setViewportSize({ width: 790, height });
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await page.setViewportSize({ width: 1280, height });
+    // Past the second the rewrap holds its row for.
+    await page.waitForTimeout(1500);
+    expect((await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
+    await releaseSSE('restored');
+    // The typewriter is still writing the last of it when the turn ends.
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 15000 }).toBeGreaterThan(200);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    expect(Math.abs((await view(page)).userTop - PIN_GAP)).toBeLessThanOrEqual(2);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
   });
 });

@@ -16,12 +16,17 @@ const VIEW_H = 500;
 const SENT_AT = 1916;
 const PINNED = SENT_AT - 16;
 let contentH = 2000;
+// The transcript's own height: the scroll height less the room the pin holds.
+let ownH = 2000;
 
 const measureViewport = (el: HTMLElement | null) => {
   if (!el) return;
   Object.defineProperty(el, 'clientHeight', { value: VIEW_H, configurable: true });
   Object.defineProperty(el, 'scrollHeight', { get: () => contentH, configurable: true });
   el.getBoundingClientRect = () => ({ top: 0, height: VIEW_H }) as DOMRect;
+};
+const measureOwn = (el: HTMLElement | null) => {
+  if (el) el.getBoundingClientRect = () => ({ top: -viewport().scrollTop, bottom: ownH - viewport().scrollTop, height: ownH }) as DOMRect;
 };
 const measureSent = (el: HTMLElement | null) => {
   if (el) el.getBoundingClientRect = () => ({ top: SENT_AT - viewport().scrollTop, height: 40 }) as DOMRect;
@@ -47,9 +52,13 @@ function Harness({ sent, isStreaming }: { sent: boolean; isStreaming: boolean })
   return (
     <div ref={api.scrollAreaRef}>
       <div data-radix-scroll-area-viewport ref={measureViewport}>
-        <div data-message-role="user" data-message-id="u0" />
-        <div data-message-role="assistant" data-message-id="a0" />
-        {sent && <div data-message-role="user" data-message-id="u1" ref={measureSent} />}
+        <div ref={measureOwn}>
+          <div data-transcript-content>
+            <div data-message-role="user" data-message-id="u0" />
+            <div data-message-role="assistant" data-message-id="a0" />
+            {sent && <div data-message-role="user" data-message-id="u1" ref={measureSent} />}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -70,6 +79,7 @@ describe('a reply that outgrows the view while the send is still landing', () =>
 
   beforeEach(() => {
     contentH = 2000;
+    ownH = 2000;
     vi.useFakeTimers({ shouldAdvanceTime: true });
     HTMLElement.prototype.scrollTo = function (this: HTMLElement, opts?: unknown) {
       const top = (opts as { top?: number } | undefined)?.top;
@@ -104,6 +114,7 @@ describe('a reply that outgrows the view while the send is still landing', () =>
 
     // The whole reply, and the end of its turn, inside the landing.
     contentH = 3200;
+    ownH = 3200;
     act(() => { resize(contentH); });
     rerender(<Harness sent isStreaming={false} />);
     expect(scroll.jumpPill.visible).toBe(false);
@@ -115,5 +126,28 @@ describe('a reply that outgrows the view while the send is still landing', () =>
     // Nothing scrolled, so the thread's memory is told here that the reader
     // is no longer at the end: a view rebuilt later opens where they were.
     expect(scrollMemory.get('thread:t1')).toBe(PINNED);
+  });
+
+  it('leaves the jump closed when the whole reply landed inside the room', async () => {
+    const { rerender } = render(<Harness sent={false} isStreaming={false} />);
+    act(() => { scrollTo(contentH - VIEW_H); });
+    act(() => { resize(contentH); });
+
+    act(() => { scroll.follow.rejoin('send'); });
+    contentH = PINNED + VIEW_H;
+    rerender(<Harness sent isStreaming />);
+    act(() => { resize(contentH); });
+    await act(async () => { vi.advanceTimersByTime(50); });
+
+    // The reply ends short of the room's bottom: the rest of the scroll
+    // height is blank room, not reply.
+    ownH = PINNED + VIEW_H - 60;
+    act(() => { resize(contentH); });
+    rerender(<Harness sent isStreaming={false} />);
+
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(viewport().scrollTop).toBe(PINNED);
+    expect(scroll.jumpPill.visible).toBe(false);
+    expect(scroll.parked).toBe(false);
   });
 });
