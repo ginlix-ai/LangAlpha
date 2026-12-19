@@ -554,8 +554,50 @@ class TestToolNameInjection:
         # The hostile name survives ONLY as inert data inside a string literal
         # passed to _call_mcp_tool; the only Call in any wrapper body is
         # _call_mcp_tool and no __import__/system Call was injected.
-        funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+        funcs = [
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name != "__getattr__"
+        ]
         assert funcs, "expected at least one generated wrapper"
+        # The missing-name hook is the module's own template, built from the
+        # server name and the sanitized wrapper identifiers: it calls only
+        # what that template calls, and reads no global a wrapper could
+        # replace (its locals, and dunders the sanitizer reserves).
+        (hook,) = [
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "__getattr__"
+        ]
+        hook_calls = {
+            getattr(c.func, "id", getattr(c.func, "attr", None))
+            for c in ast.walk(hook)
+            if isinstance(c, ast.Call)
+        }
+        assert hook_calls <= {
+            "startswith",
+            "AttributeError",
+            "join",
+            "dirname",
+            "abspath",
+            "get_close_matches",
+            "ImportError",
+        }
+        hook_loads = {
+            n.id
+            for stmt in hook.body
+            for n in ast.walk(stmt)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        }
+        assert hook_loads <= {
+            "name",
+            "builtins",
+            "difflib",
+            "os",
+            "server",
+            "docs",
+            "wrappers",
+            "match",
+            "hint",
+            "__name__",
+            "__file__",
+        }
         for fn in funcs:
             call_names = {
                 getattr(c.func, "id", getattr(c.func, "attr", None))
@@ -612,14 +654,17 @@ class TestParamNameInjection:
         tree = ast.parse(module)  # must parse cleanly
         # The hostile key was sanitized to an identifier — no os.system Call and
         # no `import os` statement was injected. (The module legitimately
-        # contains the template's `import json`.)
+        # contains the template's `import json`, and the missing-name hook's
+        # own imports, which no schema reaches.)
         assert not any(
             isinstance(n, ast.Attribute) and n.attr == "system"
             for n in ast.walk(tree)
         )
         imported = {
             alias.name
-            for n in ast.walk(tree)
+            for top in tree.body
+            if not (isinstance(top, ast.FunctionDef) and top.name == "__getattr__")
+            for n in ast.walk(top)
             if isinstance(n, ast.Import)
             for alias in n.names
         }

@@ -16,7 +16,7 @@ Evidence labels, source tiers, staleness, the readiness posture and the intake l
 
 - **fundamentals MCP**: `get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`; diluted shares come from here
 - **macro MCP**: `get_treasury_rates`, `get_market_risk_premium`
-- **`get_company_overview`**: share price, analyst consensus, earnings surprises, revenue segmentation
+- **the `get_company_overview` tool**: share price, analyst consensus, earnings surprises, revenue segmentation
 - **`yf_fundamentals` MCP**: `compare_valuations`, whose per-symbol record carries the `beta` field
 - **`yf_analysis` MCP**: `get_growth_estimates` for consensus growth, one record per `period` (`0q`, `+1q`, `0y`, `+1y`, `+5y`, `-5y`)
 - Web search and fetch, and user-provided data, as supplements

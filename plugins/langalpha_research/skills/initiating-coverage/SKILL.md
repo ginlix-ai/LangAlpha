@@ -96,7 +96,7 @@ DCF, comparables and, where the market supports it, precedent transactions. Work
 
 **Prerequisite gate.** Task 2 must be complete and its workbook openable. Without it, stop and say so: a valuation built on placeholder projections is worse than no valuation, because it looks finished.
 
-**Market-data completion.** Before any conclusion, actively retrieve and timestamp: current price (`get_daily_prices` or the ambient feed), market cap, fully diluted share count, the enterprise-value bridge inputs (gross debt, capitalised leases, preferred, minority interest, cash), and the available consensus context (`get_company_overview`). Anything that cannot be retrieved is labelled with the specific conclusion it blocks, not left blank.
+**Market-data completion.** Before any conclusion, actively retrieve and timestamp: current price (`get_daily_prices` or the ambient feed), market cap, fully diluted share count, the enterprise-value bridge inputs (gross debt, capitalised leases, preferred, minority interest, cash), and the available consensus context (the `get_company_overview` tool). Anything that cannot be retrieved is labelled with the specific conclusion it blocks, not left blank.
 
 **Preliminary and watchlist posture.** When the valuation or the capital stack cannot be established, the honest output is a preliminary or watchlist initiation: label the document as such, list the evidence required before ownership can be underwritten, and publish no target price. An invented target is the single most damaging thing this skill can produce, because every downstream reader treats it as underwritten.
 

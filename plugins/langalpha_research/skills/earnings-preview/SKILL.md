@@ -29,7 +29,7 @@ Preview-specific, on top of those:
 
 ## Step 1: Freeze the clock and map the period
 
-Pull the setup: `get_company_overview` for consensus, earnings history and price targets; `get_daily_prices` for the price history and the event window; `get_sec_filing` for the prior quarter, with its transcript attached, to recover the guidance in force; `get_shares_float` and `get_short_data` for the positioning picture; `WebSearch` and `WebFetch` for news since that filing.
+Pull the setup: the `get_company_overview` tool for consensus, earnings history and price targets; `get_daily_prices` for the price history and the event window; `get_sec_filing` for the prior quarter, with its transcript attached, to recover the guidance in force; `get_shares_float` and `get_short_data` for the positioning picture; `WebSearch` and `WebFetch` for news since that filing.
 
 Pin the **period map** once and reuse it everywhere, taking each fiscal label from the earnings event name `get_company_overview` returns: the preview quarter, the prior quarter, the year-ago quarter and the two-years-ago quarter. Every table, chart, scenario and options reference uses those same four labels. Ask the user only when the preview quarter is genuinely ambiguous, for example when the company reports two quarters inside one month.
 
