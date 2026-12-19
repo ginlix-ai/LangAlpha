@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { configureSSE, getCapturedRequests, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { defaultResponses, sampleWorkspace, sseEvents } from './helpers/mockResponses.js';
 import { TH, WS, chatViewOverrides, replayNothing, send } from './helpers/chatScenario.js';
+import { edgeOn, keyboardFocus, outlineOn, unpainted } from './helpers/focusPaint.js';
 
 const SIDE = 'c0000001-0000-4000-8000-000000000001';
 
@@ -9,6 +10,25 @@ const SIDE = 'c0000001-0000-4000-8000-000000000001';
 async function sendSide(pane) {
   await expect(pane.getByRole('button', { name: 'Send message' })).toBeEnabled();
   await pane.getByRole('textbox').press('Enter');
+}
+
+// Whether the focused side chat field shows a ring. The outline stays solid
+// when held off, so forced colors has one to repaint, and the field never
+// wears the focused-edge halo, which inside the box would draw a rectangle.
+async function sideFieldRing(page) {
+  const paint = await outlineOn(page, '[data-side-chat] textarea');
+  expect(paint.focused).toBe(true);
+  expect(paint.style).toBe('solid');
+  expect(paint.shadow).toBe('none');
+  return unpainted(paint.style, paint.color) ? 'quiet' : 'ringed';
+}
+
+// Reopen a saved side chat from the Side chats menu with the keyboard alone.
+async function reopenByKeyboard(page, title) {
+  await keyboardFocus(page, 'button[aria-label="Side chats"]');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: title, exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
 }
 
 async function replaySavedSide() {
@@ -101,6 +121,31 @@ test('close keeps the side chat, reopening replays without resending, and Delete
   await expect(history).toHaveCount(0);
   await expect(page.locator('textarea')).toHaveValue('Keep this draft');
   expect(new URL(page.url()).pathname).toContain(TH);
+});
+
+// The side chat's field follows the main composer's focus contract. The box
+// never lights. The /btw Enter that opens the pane finished an action, so the
+// field it focuses shows no ring, nor does a click; reaching a side chat again
+// from the keyboard is navigation and rings the field.
+test('the side chat field rings only for keyboard navigation and never lights its box', async ({ page }) => {
+  await prepare(page);
+  await page.goto(`/chat/t/${TH}`);
+  const composer = page.locator('textarea');
+  await composer.fill('/btw What changed?');
+  await composer.press('Enter');
+  const pane = page.locator('[data-side-chat]');
+  await expect(pane.getByText('Only in this side chat.', { exact: true })).toBeVisible();
+  await expect.poll(() => sideFieldRing(page)).toBe('quiet');
+  await pane.getByRole('textbox').click();
+  expect(await sideFieldRing(page)).toBe('quiet');
+  await expect.poll(() => edgeOn(page, '[data-side-chat] :has(> textarea)')).toMatchObject({ accent: false, halo: false });
+
+  await page.getByRole('button', { name: 'Close What changed?' }).click();
+  await expect(pane).toHaveCount(0);
+  await replaySavedSide();
+  await reopenByKeyboard(page, 'What changed?');
+  await expect(pane.getByText('Replayed side answer.', { exact: true })).toBeVisible();
+  await expect.poll(() => sideFieldRing(page)).toBe('ringed');
 });
 
 test('Forward waits for the original side question to be accepted', async ({ page }) => {
@@ -436,9 +481,10 @@ test('closing during creation keeps the pending question and reuses its fork', a
   await close.click();
   await expect(close).toHaveCount(0);
   resolve();
-  await page.getByRole('button', { name: 'Side chats', exact: true }).click();
-  await page.getByRole('button', { name: 'What changed?', exact: true }).click();
+  // The pane the /btw opened is gone, so this reopen is navigation and rings.
+  await reopenByKeyboard(page, 'What changed?');
   await expect(page.getByText('Only in this side chat.', { exact: true })).toBeVisible();
+  await expect.poll(() => sideFieldRing(page)).toBe('ringed');
   expect(calls.forks).toBe(1);
   expect(calls.sends).toHaveLength(1);
   expect(calls.sends[0][1]).toContain('What changed?');
