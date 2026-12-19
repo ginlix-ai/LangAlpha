@@ -874,15 +874,24 @@ def stamp_check_script(
     want = recipe_hash(groups, bundle=bundle)
     record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
     # A join can miss under the lock. Keep the source for a subsequent prepare.
-    identity = ' "$s" "$h"' if show_source else ""
+    identity = ' "$s" "$h" "$pin"' if show_source else ""
     # Only the helper depends on the active interpreter. Without its identity
     # the installer uses the staged bootstrap, including after a missed join.
     ready = ""
     if show_source:
         ready = f"""
+pin=
 case "$h" in
   {_ID}|{_PREPARED_ID})
-    timeout -k 1 5 "$HOME/{RUNTIMES}/$h/venv/bin/python" -ISB -c 'import fcntl, hashlib, json, subprocess, tarfile, tempfile' >/dev/null 2>&1 || s= ;;
+    pin=$(timeout -k 1 5 "$HOME/{RUNTIMES}/$h/venv/bin/python" -ISB -c '
+import fcntl, hashlib, importlib.metadata, json, os, shutil, ssl, subprocess, sys, tarfile, tempfile, venv
+try:
+    pin = os.stat(sys.argv[1])
+except FileNotFoundError:
+    print("-")
+else:
+    print(pin.st_ino, pin.st_mtime_ns, sep=":")
+' {record}.full 2>/dev/null) || s= ;;
   *) s= ;;
 esac
 """

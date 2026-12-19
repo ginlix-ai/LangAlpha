@@ -30,7 +30,7 @@ choice = RuntimeChoice("minimal", False, ("documents",))
 target = release.plan(choice, system_python=False)
 report = transfer_report(release, choice, target, {}, {}, 0)
 computer = "a" * 32
-payload = request(computer, "b" * 32, source.fingerprint, "ACTIVEID", release, target, report)
+payload = request(computer, "b" * 32, source.fingerprint, "ACTIVEID", release, target, report, pin="-")
 (work / "plan").write_bytes(payload.split(b"\n", 1)[1])
 (work / "prepare.py").write_bytes(Path("helper/src/prepare.py").read_bytes())
 (work / "switch").write_text(b.bootstrap_script(lock_wait_s=20, computer=computer, plan=target))

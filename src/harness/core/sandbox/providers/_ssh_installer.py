@@ -101,11 +101,12 @@ class RuntimeInstaller:
         # Keep the shared control channel available for file operations.
         result = await self.runtime._run_transfer(self.link, check, timeout=30) if plan else await run(self.link, check)
         state = result.strip()
-        active = ""
+        active = pin = ""
         if source:
             state, _, identity = state.partition(" ")
-            current, _, active = identity.partition(" ")
-            if current != source or not active:
+            current, _, rest = identity.partition(" ")
+            active, _, pin = rest.partition(" ")
+            if current != source or not active or not pin:
                 source = None
         if prepare_for is not None and state == "repair":
             raise SSHConnectError("runtime_unavailable", "Finish the pending repair first.")
@@ -137,7 +138,7 @@ class RuntimeInstaller:
             report = transfer_report(release, choice, plan, sources, rejected, downloaded)
             if source and prepare_for is not None:
                 payload = _ssh_prepare.request(
-                    self.runtime.id, prepare_for, source, active, release, plan, report
+                    self.runtime.id, prepare_for, source, active, release, plan, report, pin=pin
                 )
                 if await _ssh_prepare.send(
                     self.link, payload, self.timeout, prepare_for, plan.fingerprint

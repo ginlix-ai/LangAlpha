@@ -52,7 +52,7 @@ def plans(tmp_path):
         _choice=before,
         _run=AsyncMock(),
         _framed=AsyncMock(),
-        _run_transfer=AsyncMock(return_value=f"stale {source} {ACTIVE}\n"),
+        _run_transfer=AsyncMock(return_value=f"stale {source} {ACTIVE} -\n"),
     )
     conn = SimpleNamespace(get_extra_info=lambda _: "SSH-2.0-LangAlphaHelper_0.4.0")
     link = SimpleNamespace(conn=conn, helper_prepare=AsyncMock(return_value=None))
@@ -73,6 +73,7 @@ async def test_only_selected_wheels_cross_the_authenticated_channel(plans):
     assert header.decode() == COMPUTER
     request = json.loads(body)
     assert request["active"] == ACTIVE
+    assert request["pin"] == "-"
     assert request["tools"] == release.tools
     assert request["operation"] == OP
     assert set(request["packs"][release.extra]) == {"pillow-9-py3-none-any.whl"}
@@ -138,7 +139,6 @@ def test_busy_lock_has_a_retryable_exit(tmp_path):
 def test_recheck_before_publication(plans, tmp_path, monkeypatch, change):
     installer, release, _, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
-    data = _ssh_prepare.request(COMPUTER, OP, source, ACTIVE, release, plan, {})
     root = tmp_path / ".langalpha"
     folder = root / "computers" / COMPUTER
     folder.mkdir(parents=True)
@@ -148,6 +148,16 @@ def test_recheck_before_publication(plans, tmp_path, monkeypatch, change):
     (folder / "runtime").write_text(ACTIVE)
     (folder / "runtime.full").write_text("previous")
     (active / ".bootstrap").write_text(source)
+    data = _ssh_prepare.request(
+        COMPUTER,
+        OP,
+        source,
+        ACTIVE,
+        release,
+        plan,
+        {},
+        pin=prepare.pin_version(folder / "runtime.full"),
+    )
     monkeypatch.setattr(prepare, "ROOT", root)
     monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
 
@@ -164,6 +174,45 @@ def test_recheck_before_publication(plans, tmp_path, monkeypatch, change):
         prepare.prepare(COMPUTER, ACTIVE, json.loads(data.splitlines()[1]))
     assert (folder / "runtime.full").read_text() == "previous"
     assert list(runtimes.iterdir()) == [active]
+
+
+def test_delayed_request_cannot_displace_a_newer_pin(plans, tmp_path, monkeypatch):
+    installer, release, _, plan = plans
+    source = release.plan(installer.runtime._choice, system_python=False).fingerprint
+    folder = tmp_path / "computers" / COMPUTER
+    folder.mkdir(parents=True)
+    record = folder / "runtime.full"
+    runtimes = tmp_path / "runtime"
+    active = runtimes / ACTIVE
+    active.mkdir(parents=True)
+    (active / ".bootstrap").write_text(source)
+    (folder / "runtime").write_text(ACTIVE)
+    monkeypatch.setattr(prepare, "ROOT", tmp_path)
+    monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
+    monkeypatch.setattr(prepare, "install", lambda *_: pytest.fail("unexpected build"))
+    monkeypatch.setattr(prepare, "verify", lambda *_: None)
+    payload = _ssh_prepare.request(
+        COMPUTER, OP, source, ACTIVE, release, plan, {}, pin="-"
+    )
+    request = json.loads(payload.splitlines()[1])
+
+    # A different job published while this request was waiting for the lock.
+    winner = runtimes / "prep-NewEnv01"
+    winner.mkdir()
+    stamp = winner / ".bootstrap"
+    stamp.write_text("other")
+    record.write_text(winner.name)
+    version = prepare.pin_version(record)
+    with pytest.raises(SystemExit) as error:
+        prepare.prepare(COMPUTER, ACTIVE, request)
+    assert error.value.code == 75
+    assert stamp.read_text() == "other"
+    assert prepare.pin_version(record) == version
+
+    # A retry of the winning recipe can acknowledge it without republishing.
+    stamp.write_text(plan.fingerprint)
+    assert prepare.prepare(COMPUTER, ACTIVE, request) == winner.name
+    assert prepare.pin_version(record) == version
 
 
 def test_check_the_bytes_used_even_after_staging(tmp_path, monkeypatch):
@@ -185,7 +234,9 @@ def test_broken_tools_archive_never_provides_executables(tmp_path, monkeypatch):
 def test_helper_accepts_catalog_requirements_and_rejects_install_flags(plans):
     installer, release, _, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
-    data = _ssh_prepare.request(COMPUTER, OP, source, ACTIVE, release, plan, {})
+    data = _ssh_prepare.request(
+        COMPUTER, OP, source, ACTIVE, release, plan, {}, pin="-"
+    )
     request = json.loads(data.splitlines()[1])
     options = set(_ssh_bootstrap.LINUX_OPTIONS) - {"browsing"}
     for size in range(1, len(options) + 1):
@@ -202,11 +253,9 @@ def test_helper_accepts_catalog_requirements_and_rejects_install_flags(plans):
             prepare.validate(COMPUTER, ACTIVE, request)
 
 
-@pytest.mark.parametrize("working", [True, False])
+@pytest.mark.parametrize("missing", [None, "python", "ssl", "venv"])
 @pytest.mark.asyncio
-async def test_join_miss_only_uses_helper_if_active_python_starts(
-    plans, tmp_path, working
-):
+async def test_join_miss_only_uses_helper_with_working_python(plans, tmp_path, missing):
     installer, release, choice, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
     folder = tmp_path / _ssh_bootstrap.COMPUTERS / COMPUTER
@@ -219,7 +268,16 @@ async def test_join_miss_only_uses_helper_if_active_python_starts(
 
     python = tmp_path / _ssh_bootstrap.RUNTIMES / ACTIVE / "venv/bin/python"
     python.parent.mkdir(parents=True)
-    python.symlink_to(sys.executable if working else "/bin/false")
+    if missing in ("ssl", "venv"):
+        python.write_text(
+            f"#!{sys.executable}\nimport sys\nsys.modules[{missing!r}] = None\n"
+            "sys.argv = sys.argv[3:]\nexec(sys.argv[0])\n"
+        )
+        python.chmod(0o700)
+    elif missing is None:
+        python.symlink_to(sys.executable)
+    record = folder / "runtime.full"
+    record.write_text("prep-Former01\n")
 
     async def probe(link, script, **kwargs):
         # macOS lacks GNU timeout. Still run the actual interpreter probe.
@@ -235,6 +293,10 @@ async def test_join_miss_only_uses_helper_if_active_python_starts(
         0, f"{OP} {plan.fingerprint} prep-12345678\n".encode(), b""
     )
     await installer.install(release, choice, prepare_for=OP)
+    working = missing is None
+    if working:
+        payload = installer.link.helper_prepare.await_args.args[0]
+        assert json.loads(payload.splitlines()[1])["pin"] == prepare.pin_version(record)
     assert installer.runtime._framed.await_count == (1 if working else 2)
     assert installer.link.helper_prepare.await_count == int(working)
 
@@ -275,10 +337,13 @@ def test_collection_reclaims_interrupted_and_unpinned_builds(tmp_path, monkeypat
         "Shared01",
         "Killed01",
         "Legacy01",
+        "Empty001",
     ]:
         candidate = runtimes / f"prep-{name}"
         candidate.mkdir(parents=True)
-        if name != "Legacy01":
+        if name == "Legacy01":
+            (candidate / "keep").touch()
+        elif name != "Empty001":
             (candidate / ".preparing").touch()
     (runtimes / "prep-Shared01/.bootstrap").write_text("verified")
     (runtimes / "prep-Active01/.bootstrap.layers").write_text(
@@ -306,7 +371,6 @@ def test_replacing_a_pin_preserves_every_other_reader(
 ):
     installer, release, _, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
-    payload = _ssh_prepare.request(COMPUTER, OP, source, ACTIVE, release, plan, {})
     folder = tmp_path / "computers" / COMPUTER
     sibling = tmp_path / "computers" / OP
     folder.mkdir(parents=True)
@@ -323,6 +387,16 @@ def test_replacing_a_pin_preserves_every_other_reader(
         old.mkdir()
         (old / ".bootstrap").write_text("old")
     (folder / "runtime.full").write_text(old.name + "\n")
+    payload = _ssh_prepare.request(
+        COMPUTER,
+        OP,
+        source,
+        ACTIVE,
+        release,
+        plan,
+        {},
+        pin=prepare.pin_version(folder / "runtime.full"),
+    )
     if holder in ("runtime", "runtime.full"):
         (sibling / holder).write_text(old.name + "\n")
         if holder == "runtime":

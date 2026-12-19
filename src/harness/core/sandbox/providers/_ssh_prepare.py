@@ -19,6 +19,8 @@ def request(
     release: LinuxRelease,
     plan: RuntimeBundle,
     receipt: dict,
+    *,
+    pin: str,
 ) -> bytes:
     if not re.fullmatch("[a-f0-9]{32}", computer) or not re.fullmatch(
         "[a-f0-9]{32}", operation
@@ -45,6 +47,7 @@ def request(
             operation=operation,
             source=source,
             active=active,
+            pin=pin,
             target=plan.fingerprint,
             layer=bootstrap.package_layer(plan.groups, plan.digest),
             requirements=bootstrap.package_requirements(plan.groups),

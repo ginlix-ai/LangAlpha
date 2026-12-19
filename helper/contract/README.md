@@ -151,6 +151,8 @@ The backend encoder in `_ssh_prepare.py` supplies the following fields.
 - `operation` is the durable upgrade ID. `active` names the expected runtime.
   `source`, `target` and `layer` are the prior and requested recipe stamps
   and the package layer stamp.
+- `pin` is the inode and nanosecond modification time of `runtime.full`
+  at the backend probe, separated by a colon, or `-` if it was absent.
 - `tools` pins the archive containing uv, uvx and ripgrep by SHA-256.
   The helper installs these files from the verified archive even when
   the running environment has working copies.
@@ -161,7 +163,11 @@ The backend encoder in `_ssh_prepare.py` supplies the following fields.
 
 Under the bootstrap lock, the helper checks the active ID, source stamp
 and absence of a repair before building and again before publication.
-It verifies the selected bytes, installs in a new directory, checks
+If another job replaced the pin while a request was in transit or waiting
+for the lock, the helper can acknowledge the pinned environment after
+verifying that it matches the request. Otherwise it exits 75 so the
+current job can probe again. Neither case changes the newer pin.
+For an unchanged pin it verifies the selected bytes, installs in a new directory, checks
 dependencies and imports, then atomically replaces `runtime.full`. It
 leaves `runtime` alone. Computers sharing a login can reuse a verified
 `prep-*` directory with the same target stamp. An interrupted package

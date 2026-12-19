@@ -250,15 +250,21 @@ def collect():
                 stamp.replace(marker)
             if marker.exists():
                 shutil.rmtree(candidate)
+            else:
+                # Killed between mktemp and the first write. Leave nonempty
+                # unmarked directories from older installers alone.
+                candidate.rmdir()
         except OSError:
             continue
 
 
-def reusable(preferred, plan):
+def reusable(preferred, plan, *, pinned_only=False):
     """Match prepare-only joins, including a sibling that just released the lock."""
     for candidate in sorted(
         RUNTIMES.glob("prep-????????"), key=lambda p: p.name != preferred
     ):
+        if pinned_only and candidate.name != preferred:
+            continue
         if not re.fullmatch("prep-[a-zA-Z0-9]{8}", candidate.name):
             continue
         try:
@@ -294,6 +300,15 @@ def validate(computer, previous, plan):
     check(plan["imports"] and all(re.fullmatch(r"[\w.]+", p) for p in plan["imports"]))
 
 
+def pin_version(record):
+    """Match the backend probe. Publication replaces the record atomically."""
+    try:
+        pin = record.stat()
+    except FileNotFoundError:
+        return "-"
+    return f"{pin.st_ino}:{pin.st_mtime_ns}"
+
+
 def prepare(computer, previous, plan):
     validate(computer, previous, plan)
     active = RUNTIMES / previous
@@ -314,9 +329,17 @@ def prepare(computer, previous, plan):
         acquire(lock)
         unchanged()
         preferred = record.read_text().strip() if record.is_file() else ""
-        candidate = reusable(preferred, plan)
+        # A disconnected request can enter the lock after its successor.
+        # Only acknowledge a matching replay. Let the current job reprobe
+        # on contention without displacing the winner or collecting its files.
+        changed = pin_version(record) != plan["pin"]
+        candidate = reusable(preferred, plan, pinned_only=changed)
+        if changed and not candidate:
+            sys.exit(75)
         if candidate:
             unchanged()
+            if changed:
+                return preferred
             publish(candidate)
         else:
             # Try reuse first. A lost receipt may have left a verified candidate.
