@@ -21,6 +21,7 @@ from tests.conftest import create_test_app
 USER = "test-user-123"
 CONVERSATION = "44444444-4444-4444-8444-444444444444"
 ROUTES = "src.server.app.bot_group_chats"
+PRINCIPAL = "src.server.dependencies.principal"
 READS = "src.server.services.thread_posts.bot_reads"
 SEATS = "src.server.services.bots.seats"
 BOT = GroupBot("b-9", USER, workspace_id="w-1")
@@ -51,10 +52,14 @@ def _call(call_id: str | None = "c-1", thread_id: str | None = CONVERSATION) -> 
 def caller():
     """The feature is on, and the command runs in the conversation of the
     caller's bot ``b-9``."""
-    meta = AsyncMock(return_value={"user_id": USER, "bot_id": "b-9", "workspace_id": "w-1"})
+    meta = AsyncMock(
+        return_value={
+            "user_id": USER, "bot_id": "b-9", "bot_role": "conversation", "workspace_id": "w-1"
+        }
+    )
     with (
         patch(f"{SEATS}.is_feature_enabled_system", return_value=True) as feature,
-        patch(f"{ROUTES}.computer_call", return_value=_call()) as call,
+        patch(f"{PRINCIPAL}.computer_call", return_value=_call()) as call,
         patch(f"{ROUTES}.get_thread_auth_meta", meta),
     ):
         yield SimpleNamespace(feature=feature, call=call, meta=meta)
@@ -101,8 +106,16 @@ NOT_A_BOT = {
         # A conversation that is gone, or no bot's.
         (_call(), None),
         (_call(), {"user_id": USER, "bot_id": None, "workspace_id": "w-1"}),
+        # A thread the bot handed work to: its analyst is not the bot.
+        (_call(), {"user_id": USER, "bot_id": "b-9", "bot_role": "work", "workspace_id": "w-1"}),
         # Another person's bot.
-        (_call(), {"user_id": "u-other", "bot_id": "b-9", "workspace_id": "w-1"}),
+        (
+            _call(),
+            {
+                "user_id": "u-other", "bot_id": "b-9", "bot_role": "conversation",
+                "workspace_id": "w-1",
+            },
+        ),
     ],
 )
 async def test_a_caller_in_no_bot_conversation_of_its_own_is_refused(client, caller, reads, path, call, meta):

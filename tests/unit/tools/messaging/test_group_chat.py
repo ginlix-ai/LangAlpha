@@ -430,6 +430,32 @@ async def test_an_app_target_goes_to_the_gateway(role, seated):
     here.assert_not_awaited()
 
 
+#: The variants that take a target: all but here only.
+TARGET_VARIANTS = [v for v in SEND_VARIANTS if v[0] or v[2]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gateway, role, seated", TARGET_VARIANTS)
+async def test_the_bots_own_handle_as_a_group_posts_nowhere(gateway, role, seated):
+    """Its own chat's handle is in its message ids, and a group address of
+    it names no group chat: refused before any lookup, in every variant."""
+    tool = _send(gateway=gateway, role=role, groups=seated)
+    with (
+        patch.object(conv, "post_to_group", AsyncMock()) as post,
+        patch.object(conv, "send", AsyncMock()) as app,
+        patch.object(conv, "post_here", AsyncMock()) as here,
+    ):
+        got = await tool.coroutine(text="hi", config={}, target="group:ada-bots-1234")
+    assert got == _failed(
+        "invalid_request",
+        '"ada-bots-1234" is this conversation, your LangAlpha DM with the user, not a group '
+        "chat. Omit target to post here.",
+    )
+    post.assert_not_awaited()
+    app.assert_not_awaited()
+    here.assert_not_awaited()
+
+
 @pytest.mark.parametrize("gateway, role, seated", SEND_VARIANTS)
 def test_quote_is_an_optional_string_in_every_send(gateway, role, seated):
     quote = _schema(_send(gateway=gateway, role=role, groups=seated))["properties"]["quote"]
@@ -514,9 +540,9 @@ def test_send_message_for_a_seated_bot_names_group_chats_and_quote(gateway, role
     assert "`la groups`" in props["target"]["description"]
     assert props["quote"]["description"]
     assert "group chat you were called in" in tool.description
+    assert "`la message targets`" in props["target"]["description"]
     if gateway:
         assert tool.description == conv.CONVERSATION_APPS_OR_GROUP_DESCRIPTION
-        assert "list_message_targets" in props["target"]["description"]
 
 
 @pytest.mark.parametrize("gateway, role", [(False, "analyst"), (True, "analyst"), (True, "chief_of_staff")])
@@ -644,7 +670,7 @@ def test_a_bot_with_no_seat_keeps_its_send_message(gateway, role, messages):
         return
     if messages:
         assert tools["send_message"]["schema"]["properties"]["target"]["description"] == (
-            "An address from list_message_targets, to send to a messaging app instead. Omit "
+            "An address from `la message targets`, to send to a messaging app instead. Omit "
             "it to post in this conversation. Address a channel or chat, never a thread: where "
             "the chat has threads, this conversation's messages to it go in its thread there "
             "(made on the first send), and the result says where each one landed."

@@ -295,7 +295,7 @@ class TestRead:
         assert "available.json" in readme and "Editing rules" in readme
         assert (
             "editing them sends nothing. To message the user, use `send_message`;"
-            " `list_message_targets` shows where you can send now."
+            " `la message targets` shows where you can send now."
         ) in " ".join(readme.split())
 
 
