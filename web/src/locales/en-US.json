@@ -229,7 +229,6 @@
     "folderMoving": "This workspace's folder is being moved. Try renaming it again in a moment.",
     "changeSpec": "Change spec",
     "quotaNotOnPlan": "Not on your plan",
-    "quotaNoneLeft": "None left",
     "alwaysOnFailed": "Could not change always-on",
     "tier": {
       "standard": "Small",
@@ -300,7 +299,6 @@
     "nameLabel": "Name",
     "nameTaken": "You already have a computer named \"{{name}}\". Choose another name.",
     "tierLabel": "Computer spec",
-    "tierAutomatic": "Automatic (follows your plan)",
     "createDesc": "A separate machine with its own files. Workspaces you put on it start and stop with it.",
     "takeOverFolder": "Take over this folder",
     "takeOverFolderNote": "The other computer stops working in it. The files in it stay.",
@@ -470,7 +468,6 @@
       "hint": "Setting up this computer can take a few minutes. You can create workspaces on it once it's ready."
     },
     "spec": {
-      "current": "Current",
       "turnActive": "An Agent is working on this computer. Wait for the running turn to finish, then try again.",
       "backupIncomplete": "Nothing was changed. The spec change backs up every file first, and these files could not be backed up. Move or delete them, or ask the Agent to clean up, then try again.",
       "backupIncompleteUnnamed": "Nothing was changed. This computer's files could not be backed up first. Try again in a moment.",

@@ -70,7 +70,7 @@ export function TierRadioGroup({
       facts: tierFacts(t, offer.specs.find((s) => s.tier === id)),
       // The current tier takes no new slot, so what is left of the quota
       // says nothing about it.
-      note: id === currentTier ? t('computer.spec.current', 'Current') : blockNote(t, capacity),
+      note: id === currentTier ? t('computers:computer.spec.current', 'Current') : blockNote(t, capacity),
       disabled: id !== currentTier && isTierBlocked(capacity),
     };
   });
@@ -78,7 +78,7 @@ export function TierRadioGroup({
   // say what it can move to.
   const slot = isPlatformMode && (currentTier ?? 'standard') === 'standard' ? largerSlot(quota) : null;
   const options: RadioCardOption<ResourceTier | typeof AUTOMATIC>[] = automatic
-    ? [{ value: AUTOMATIC, title: t('computer.tierAutomatic', 'Automatic (follows your plan)'), disabled: false }, ...sizes]
+    ? [{ value: AUTOMATIC, title: t('computers:computer.tierAutomatic', 'Automatic (follows your plan)'), disabled: false }, ...sizes]
     : sizes;
   return (
     <div className="flex flex-col gap-1.5">
@@ -101,7 +101,7 @@ export function TierRadioGroup({
 function blockNote(t: Translate, capacity: WorkspaceCapacity | null): string | null {
   const reason = tierBlockReason(capacity);
   if (reason === 'not_on_plan') return t('workspace.quotaNotOnPlan', 'Not on your plan');
-  if (reason === 'used_up') return t('workspace.quotaNoneLeft', 'None left');
+  if (reason === 'used_up') return t('computers:workspace.quotaNoneLeft', 'None left');
   return null;
 }
 

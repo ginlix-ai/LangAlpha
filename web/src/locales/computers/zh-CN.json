@@ -214,7 +214,8 @@
       "failedTitle": "无法更改 {{name}} 的规格",
       "succeeded": "{{name}} 现在以{{tier}}规格运行。",
       "planLimited": "需要比当前套餐更高的规格？",
-      "contactSupport": "联系支持"
+      "contactSupport": "联系支持",
+      "current": "当前"
     },
     "disk": {
       "label": "存储",
@@ -357,7 +358,8 @@
       "checks": "检查项",
       "passed": "通过",
       "logLines_other": "{{count}} 行日志"
-    }
+    },
+    "tierAutomatic": "自动（跟随你的套餐）"
   },
   "homePlacement": {
     "onCloud": "{{mac}} 暂时无法连接，Chief of Staff Agent 目前在 {{cloud}} 上工作。它写的文件会在 {{mac}} 恢复后复制到那里的 Home。",
@@ -375,5 +377,8 @@
     "addComputer": "添加计算机",
     "setUpThisMac": "设置这台 Mac",
     "openComputer": "打开 {{name}}"
+  },
+  "workspace": {
+    "quotaNoneLeft": "已用完"
   }
 }

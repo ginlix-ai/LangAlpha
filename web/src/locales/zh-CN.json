@@ -229,7 +229,6 @@
     "folderMoving": "该工作区的文件夹正在移动，请稍后再重命名。",
     "changeSpec": "更改规格",
     "quotaNotOnPlan": "当前套餐不可用",
-    "quotaNoneLeft": "已用完",
     "alwaysOnFailed": "无法更改常驻设置",
     "tier": {
       "standard": "小型",
@@ -300,7 +299,6 @@
     "nameLabel": "名称",
     "nameTaken": "你已有一台名为“{{name}}”的计算机，请换一个名称。",
     "tierLabel": "计算机规格",
-    "tierAutomatic": "自动（跟随你的套餐）",
     "createDesc": "一台独立的计算机，有自己的文件。放在上面的工作区会随它一起启动和停止。",
     "takeOverFolder": "接管此文件夹",
     "takeOverFolderNote": "另一台计算机将不再使用它，其中的文件会保留。",
@@ -467,7 +465,6 @@
       "hint": "设置这台计算机可能需要几分钟，准备就绪后即可在上面创建工作区。"
     },
     "spec": {
-      "current": "当前",
       "turnActive": "Agent 正在这台计算机上工作。请等当前任务结束后再试。",
       "backupIncomplete": "未做任何更改。更改配置前会先备份所有文件，但下面这些文件无法备份。请移动或删除它们，或让 Agent 帮你清理，然后再试。",
       "backupIncompleteUnnamed": "未做任何更改。这台计算机的文件未能先完成备份，请稍后再试。",
