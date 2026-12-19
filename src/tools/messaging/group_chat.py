@@ -95,10 +95,10 @@ async def _quoted(bot: GroupBot, reached: Any, quote: str) -> Optional[dict[str,
         return post
     if post["parent_id"]:
         what = f"a comment on #{post['parent_number']}"
-        target = message_address(reached.handle, post["parent_number"])
+        target = message_address(reached.named, post["parent_number"])
     else:
         what = f"not in the comments on #{reached.top_number}"
-        target = group_address(reached.handle)
+        target = group_address(reached.named)
     raise Unreached(
         "invalid_request",
         f"#{number} is {what}, so nothing was sent. To quote it, use target {target}.",
@@ -200,9 +200,9 @@ async def post_to_group(
         return _not_read(e)
     thread = await read_thread(reached.thread_id) or {}
     workspace_name = thread.get("workspace_name")
-    chat = group_address(reached.handle)
+    chat = group_address(reached.named)
     where = chat if reached.top_number is None else (
-        f"the comments on {message_address(reached.handle, reached.top_number)}"
+        f"the comments on {message_address(reached.named, reached.top_number)}"
     )
     sent = f"status: sent\nto: {where}, as {message_ref(reached.handle, posted.post.number)}"
     if posted.post.files:

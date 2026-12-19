@@ -20,6 +20,7 @@ from src.server.contracts.group_chat import (
 )
 from src.server.contracts.message_refs import message_ref, split_ref
 from src.server.database import thread_posts as posts_db
+from src.server.utils.pg_sanitize import normalize_uuid
 
 #: Why a bot may not use a group chat, by ``service.BotRefusal``.
 REFUSALS = {
@@ -74,6 +75,15 @@ class Reached:
     title: Optional[str]
     #: The post the address's number names, a comment's included.
     post: Optional[dict[str, Any]] = None
+    #: The chat's id where the address gave one, which is how the listing
+    #: names a chat whose handle another shares.
+    by_id: bool = False
+
+    @property
+    def named(self) -> str:
+        """What an address of this chat names it by: as the bot named it, so
+        an address it reads back reaches the same chat."""
+        return self.thread_id if self.by_id else self.handle
 
     @property
     def top_id(self) -> Optional[str]:
@@ -105,4 +115,5 @@ async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reache
         post = await posts_db.numbered(found.thread_id, number)
         if post is None:
             raise refused("message_not_found", message_ref(handle, number))
-    return Reached(found.thread_id, handle, found.title, post)
+    by_id = normalize_uuid(ref) is not None
+    return Reached(found.thread_id, handle, found.title, post, by_id)
