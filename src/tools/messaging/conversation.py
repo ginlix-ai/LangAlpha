@@ -27,6 +27,7 @@ from langgraph.prebuilt import InjectedState
 from pydantic import BeforeValidator
 
 from harness.agent.roles import AgentRole
+from harness.agent.wire import ENDS_TURN
 from harness.agent.tools.turn_tool import input_schema
 from src.config.product import get_product
 from src.config.settings import channel_gateway_configured
@@ -49,6 +50,7 @@ from src.tools.messaging.tools import (
     FILES_FROM_HOME,
     MAX_FILES,
     MAX_TEXT_CHARS,
+    MESSAGE_DELIVERY,
     NEW_THREAD_ARG,
     ComputerReach,
     send,
@@ -142,6 +144,25 @@ _WORKSPACE_FILES_ARG = Annotated[
     "results/report.xlsx. Each file can be up to 20 MB, and a send's files "
     "hold 50 MB in all.",
 ]
+
+
+_FINAL_ARG = Annotated[
+    bool,
+    "Set on the message that finishes your reply: the turn ends after this step, and "
+    "nothing runs after it. A send that fails does not end it.",
+]
+
+
+def _ending(final: bool, sent: tuple[str, dict[str, Any] | None]) -> tuple[str, dict[str, Any] | None]:
+    """``sent`` marked as ending the turn when ``final`` asked for it and the
+    message went: a refused post has no artifact, and a chat app's delivery
+    says how it went."""
+    text, artifact = sent
+    if not final or artifact is None:
+        return sent
+    if artifact.get("type") == MESSAGE_DELIVERY and artifact.get("status") != "sent":
+        return sent
+    return text, {**artifact, ENDS_TURN: True}
 
 
 async def post_here(
@@ -267,11 +288,12 @@ def _here_only(chat: OwnChat) -> BaseTool:
         text: _HERE_TEXT_ARG,
         config: RunnableConfig,
         quote: _QUOTE_HERE_ARG = None,
+        final: _FINAL_ARG = False,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
         state: Annotated[Optional[dict], InjectedState] = None,
     ) -> tuple[str, dict[str, Any] | None]:
-        return await post_here(
-            chat, text, key=call_key(config, state, tool_call_id), quote=quote
+        return _ending(
+            final, await post_here(chat, text, key=call_key(config, state, tool_call_id), quote=quote)
         )
 
     return _tool(send_message, CONVERSATION_DESCRIPTION)
@@ -284,11 +306,12 @@ def _here_or_group(bot: GroupBot, chat: OwnChat) -> BaseTool:
         files: _WORKSPACE_FILES_ARG = None,
         target: _GROUP_TARGET_ARG = None,
         quote: _QUOTE_ARG = None,
+        final: _FINAL_ARG = False,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
         state: Annotated[Optional[dict], InjectedState] = None,
     ) -> tuple[str, dict[str, Any] | None]:
         key = call_key(config, state, tool_call_id)
-        return await _route(chat, text, files, target, quote, key=key, bot=bot)
+        return _ending(final, await _route(chat, text, files, target, quote, key=key, bot=bot))
 
     return _tool(send_message, CONVERSATION_OR_GROUP_DESCRIPTION)
 
@@ -304,6 +327,7 @@ def _here_or_app_from_workspace(bot: GroupBot | None, chat: OwnChat) -> BaseTool
         target: target_arg = None,
         quote: quote_arg = None,
         new_thread: NEW_THREAD_ARG = False,
+        final: _FINAL_ARG = False,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
         state: Annotated[Optional[dict], InjectedState] = None,
     ) -> tuple[str, dict[str, Any] | None]:
@@ -320,8 +344,11 @@ def _here_or_app_from_workspace(bot: GroupBot | None, chat: OwnChat) -> BaseTool
             )
 
         key = call_key(config, state, tool_call_id)
-        return await _route(
-            chat, text, files, target, quote, key=key, bot=bot, app=app, new_thread=new_thread
+        return _ending(
+            final,
+            await _route(
+                chat, text, files, target, quote, key=key, bot=bot, app=app, new_thread=new_thread
+            ),
         )
 
     return _tool(
@@ -352,6 +379,7 @@ def _here_or_app_from_home(
         target: target_arg = None,
         quote: quote_arg = None,
         new_thread: NEW_THREAD_ARG = False,
+        final: _FINAL_ARG = False,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
         state: Annotated[Optional[dict], InjectedState] = None,
     ) -> tuple[str, dict[str, Any] | None]:
@@ -369,17 +397,20 @@ def _here_or_app_from_home(
             )
 
         key = call_key(config, state, tool_call_id)
-        return await _route(
-            chat,
-            text,
-            files,
-            target,
-            quote,
-            key=key,
-            bot=bot,
-            app=app,
-            new_thread=new_thread,
-            files_workspace_id=workspace_id,
+        return _ending(
+            final,
+            await _route(
+                chat,
+                text,
+                files,
+                target,
+                quote,
+                key=key,
+                bot=bot,
+                app=app,
+                new_thread=new_thread,
+                files_workspace_id=workspace_id,
+            ),
         )
 
     return _tool(

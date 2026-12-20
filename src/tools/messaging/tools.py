@@ -49,6 +49,9 @@ MAX_PATH_CHARS = 1024
 # delivering, with ``status`` unknown: neither sent nor failed yet.
 IN_FLIGHT = "in_flight"
 
+#: The artifact type of a send to a chat app, whose ``status`` says how it went.
+MESSAGE_DELIVERY = "message_delivery"
+
 # What the delivery card says of a send whose outcome is unknown.
 UNKNOWN_SHOWN = "Whether the message went out is unknown."
 
@@ -143,7 +146,7 @@ def send_artifact(data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(entry, dict)
     ]
     return {
-        "type": "message_delivery",
+        "type": MESSAGE_DELIVERY,
         "status": data.get("status") or "failed",
         "code": data.get("code") or None,
         "address": address,

@@ -286,7 +286,7 @@ class TestBothRolesBindThem:
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
         main, inherited = self._agent_build(role, in_own_chat=True)
 
-        assert set(main["send_message"].args) == {"text", "quote"}
+        assert set(main["send_message"].args) == {"text", "quote", "final"}
         # Its subagents report to it, never to the person.
         assert "send_message" not in inherited
         # The chat-app section stays the gateway's.
@@ -295,7 +295,7 @@ class TestBothRolesBindThem:
     def test_a_bots_shared_workspace_turn_still_posts_here(self, configured):
         main, _ = self._agent_build(own_data=False, in_own_chat=True)
 
-        assert set(main["send_message"].args) == {"text", "quote"}
+        assert set(main["send_message"].args) == {"text", "quote", "final"}
 
     def test_the_prompt_has_no_chat_section_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")

@@ -696,7 +696,7 @@ def test_a_bot_with_no_seat_keeps_its_send_message(gateway, role, messages):
     if not gateway:
         if messages:
             assert tools["send_message"]["description"] == conv.CONVERSATION_DESCRIPTION
-            assert list(tools["send_message"]["schema"]["properties"]) == ["text", "quote"]
+            assert list(tools["send_message"]["schema"]["properties"]) == ["text", "quote", "final"]
         else:
             assert "send_message" not in tools
         return
