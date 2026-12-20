@@ -27,7 +27,7 @@ def model_preference_of(prefs: dict | None) -> dict:
     there by design. Only the first is temporary — dropping it means deleting
     the ``MOVED_MODEL_KEYS`` half of the filter, nothing else.
 
-    Absence in the column is the only thing that reaches the copy underneath.
+    Only absent model keys fall back to the legacy copy.
     Clearing a key clears both columns at the write, so nothing here has to tell
     a cleared preference apart from one that predates the move. A preference
     that came back from underneath would be raised on, cleared, and raised on
@@ -39,6 +39,10 @@ def model_preference_of(prefs: dict | None) -> dict:
         return {}
     legacy = prefs.get("other_preference") or {}
     current = prefs.get("model_preference") or {}
+    # Only the server-managed column can supply feature choices. An older
+    # client could write arbitrary keys to the model settings.
+    if "feature_overrides" in current:
+        current = {k: v for k, v in current.items() if k != "feature_overrides"}
     # Merging the whole legacy bag conflated the two reasons above, and pulled
     # in keys other services write to that column.
     merged = {
@@ -50,11 +54,12 @@ def model_preference_of(prefs: dict | None) -> dict:
     return merged
 
 
-async def get_model_preference(user_id: str) -> dict:
+async def get_model_preference(user_id: str, *, cached: bool = True) -> dict:
     """This user's model settings, merged as ``model_preference_of`` reads a row."""
     from src.server.database.user import get_user_preferences
 
-    return without_removed_providers(model_preference_of(await get_user_preferences(user_id)))
+    prefs = await get_user_preferences(user_id, cached=cached)
+    return without_removed_providers(model_preference_of(prefs))
 
 
 def without_removed_providers(model_pref: dict) -> dict:

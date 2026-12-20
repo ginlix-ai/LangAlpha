@@ -2,8 +2,8 @@
 
 User overrides live under ``user_preferences.other_preference.feature_overrides``
 — the server-managed JSONB bag that is deliberately excluded from the agent's
-sandbox view, so the LLM can never edit a flag. Settings and Finder read committed
-overrides directly. Other reads use cached preferences. Writes merge
+sandbox view, so the LLM can never edit a flag. Feature checks use committed
+overrides even if Redis invalidation fails. Writes merge
 under the profile lock and invalidate the cache. Plan gates use the platform
 access tier (Redis-cached, fetched only when a plan-gated feature exists).
 The organization tier comes from ``services.account``, which reads nothing
@@ -93,10 +93,6 @@ class FeatureOffFailed(RuntimeError):
     the override was not saved."""
 
 
-async def _get_overrides(user_id: str) -> dict[str, Any]:
-    return _overrides_from(await get_user_preferences(user_id))
-
-
 def _overrides_from(prefs: dict[str, Any] | None) -> dict[str, Any]:
     other = (prefs or {}).get("other_preference") or {}
     overrides = other.get("feature_overrides")
@@ -151,11 +147,11 @@ async def effective_flags_for_user(
     user_id: str, overrides: dict[str, Any] | None = None
 ) -> dict[str, bool]:
     """Resolved feature map for one user; ``overrides`` skips the prefs read
-    when the caller already holds the user's ``feature_overrides``. Every
+    when the caller already holds a fresh snapshot of the overrides. Every
     feature reads off while the user's account is unknown."""
     if overrides is None:
         overrides, (account, access_tier) = await asyncio.gather(
-            _get_overrides(user_id), _platform_context(user_id)
+            read_feature_overrides(user_id), _platform_context(user_id)
         )
     else:
         account, access_tier = await _platform_context(user_id)
@@ -182,11 +178,11 @@ async def user_feature_enabled_or(user_id: str, key: str, *, on_error: bool) -> 
 
 
 async def flags_for_account(
-    user_id: str, account: Account | None, *, fresh: bool = False
+    user_id: str, account: Account | None
 ) -> dict[str, bool]:
     """:func:`effective_flags_for_user` for an account the caller has already
     read through ``account_for``, so the membership is not read twice."""
-    overrides = await read_feature_overrides(user_id) if fresh else await _get_overrides(user_id)
+    overrides = await read_feature_overrides(user_id)
     return _resolve(overrides, account, await _access_tier(user_id))
 
 
@@ -283,7 +279,7 @@ async def owner_flags(
                 return {}
         return await shared_org_flags(shared, sender=sender)
     overrides, (account, access_tier) = await asyncio.gather(
-        _get_overrides(owner_id), _platform_context(owner_id)
+        read_feature_overrides(owner_id), _platform_context(owner_id)
     )
     if account is None:
         return None
@@ -371,9 +367,7 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
 
 
 async def _get_skills_prefs(user_id: str) -> dict[str, Any]:
-    """The ``other_preference.skills`` sub-dict — the same server-managed
-    JSONB bag as ``feature_overrides``, so it rides the cached preferences
-    fetch and the agent can never edit it."""
+    """Read the server-managed ``other_preference.skills`` from cached preferences."""
     prefs = await get_user_preferences(user_id)
     other = (prefs or {}).get("other_preference") or {}
     skills = other.get("skills")

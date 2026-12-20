@@ -623,10 +623,7 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
 
 
 async def read_feature_overrides(user_id: str) -> dict[str, Any]:
-    """Read committed overrides without fetching the full profile per Finder request.
-
-    A failed cache invalidation must not extend Finder access.
-    """
+    """Read committed overrides so a failed cache invalidation cannot undo an opt-out."""
     async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
             "SELECT other_preference -> 'feature_overrides' FROM user_preferences WHERE user_id = %s",

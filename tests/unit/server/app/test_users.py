@@ -1028,7 +1028,8 @@ async def test_update_preferences_unrelated_other_preference_keys_untouched(clie
 
 
 @pytest.mark.asyncio
-async def test_update_preferences_refuses_feature_overrides(client):
+@pytest.mark.parametrize("column", ["other_preference", "model_preference"])
+async def test_update_preferences_refuses_feature_overrides(client, column):
     """A grant is the server's to write: through this route a user could grant
     themselves a feature the ``grant`` gate keeps from them."""
     with (
@@ -1037,7 +1038,7 @@ async def test_update_preferences_refuses_feature_overrides(client):
     ):
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={"other_preference": {"feature_overrides": {"claude_oauth": True}}},
+            json={column: {"feature_overrides": {"claude_oauth": True}}},
         )
 
     assert resp.status_code == 422

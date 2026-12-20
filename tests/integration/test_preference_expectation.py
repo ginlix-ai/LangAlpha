@@ -58,7 +58,7 @@ async def test_a_write_without_an_expectation_applies_as_before(seed_user, patch
     assert await _stored(uid) == {"b": ["y"]}
 
 
-async def test_concurrent_feature_saves_keep_finder_off_despite_a_stale_cache(
+async def test_concurrent_feature_saves_enforce_opt_out_despite_a_stale_cache(
     seed_user, monkeypatch
 ):
     import asyncio
@@ -71,7 +71,7 @@ async def test_concurrent_feature_saves_keep_finder_off_despite_a_stale_cache(
     uid = seed_user["user_id"]
     # Model a cache fill that completes after invalidation. Neither a later
     # write nor an existing Finder lease may trust this pre-save snapshot.
-    stale = {"other_preference": {"feature_overrides": {"finder_sync": True}}}
+    stale = {"other_preference": {"feature_overrides": {"finder_sync": True, "browser": True}}}
     monkeypatch.setattr(features, "get_user_preferences", AsyncMock(return_value=stale))
     monkeypatch.setattr(features, "invalidate_user_prefs_cache", AsyncMock())
 
@@ -79,14 +79,19 @@ async def test_concurrent_feature_saves_keep_finder_off_despite_a_stale_cache(
     await asyncio.gather(
         features.set_feature_override(uid, "finder_sync", False),
         features.set_feature_override(uid, "browser", False),
+        features.set_feature_override(uid, "bots", False),
     )
-    assert await read_feature_overrides(uid) == {"finder_sync": False, "browser": False}
+    expected = {"finder_sync": False, "browser": False, "bots": False}
+    assert await read_feature_overrides(uid) == expected
+    assert not await features.user_feature_enabled(uid, "browser")
+    assert not await features.user_feature_enabled(uid, "bots")
+    assert not (await features.owner_flags(uid))["browser"]
     assert not await leases.allowed(uid)
     listed = {f.key: f for f in await features.list_user_features(uid)}
     assert listed["finder_sync"].user_override is False
 
     await features.set_feature_override(uid, "browser", None)
-    assert await read_feature_overrides(uid) == {"finder_sync": False}
+    assert await read_feature_overrides(uid) == {"finder_sync": False, "bots": False}
     assert not await leases.allowed(uid)
 
 
@@ -130,7 +135,8 @@ async def test_a_late_cache_fill_cannot_undo_an_opt_out(seed_user, monkeypatch):
         monkeypatch.setattr(user, "get_db_connection", overtaken)
         await user.get_user_preferences(uid)
         assert await cache.client.get(keys[0]) is None
-        assert not await features.user_feature_enabled(uid, "browser")
+        prefs = await user.get_user_preferences(uid)
+        assert prefs["other_preference"]["feature_overrides"]["browser"] is False
         assert await cache.client.get(keys[0]) is not None
     finally:
         await cache.client.delete(*keys)

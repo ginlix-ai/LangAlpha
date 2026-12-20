@@ -70,7 +70,7 @@ def _seams(read):
     return (
         patch.object(account, "read_standing", read),
         patch.object(membership, "teams_door_open", lambda: True),
-        patch.object(features, "_get_overrides", AsyncMock(return_value={})),
+        patch.object(features, "read_feature_overrides", AsyncMock(return_value={})),
     )
 
 
