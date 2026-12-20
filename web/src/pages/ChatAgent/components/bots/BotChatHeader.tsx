@@ -23,7 +23,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop, playArea, ...
   const { t } = useTranslation();
   const reach = useBotReachLine(bot);
   const state = useBotChatMotion(turn);
-  const action = 'flex w-full items-center gap-2 rounded-sm px-2.5 row-inset text-sm hover:bg-(--color-border-muted) focus-visible:bg-(--color-border-muted)';
+  const action = 'tap-target flex w-full pointer-coarse:min-h-[44px] items-center gap-2 rounded-sm px-2.5 row-inset text-sm hover:bg-(--color-border-muted) focus-visible:bg-(--color-border-muted)';
   return (
     <Popover>
       <PopoverAnchor asChild>
@@ -35,7 +35,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop, playArea, ...
             name={name}
             size={32}
             look={bot?.settings?.avatar}
-            motion="live"
+            liveLabels={{ pat: t('bots:chat.pat', { name }), recall: t('bots:chat.recall', { name }) }}
             playArea={playArea}
             state={state}
           />
@@ -47,7 +47,7 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop, playArea, ...
                 </button>
               ) : bot ? (
                 <PopoverTrigger asChild>
-                  <button type="button" className="flex max-w-full items-center gap-1.5">
+                  <button type="button" className="tap-target flex max-w-full items-center gap-1.5 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]">
                     <span className="truncate">{name}</span>
                     <ChevronDown className="size-3.5 shrink-0 text-(--color-text-tertiary)" />
                   </button>

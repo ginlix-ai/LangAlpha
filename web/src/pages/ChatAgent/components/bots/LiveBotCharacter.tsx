@@ -1,15 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Undo2 } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 import { BotCharacter } from '@/components/botCharacter/BotCharacter';
 import { lookHash, type BotCharacterState, type CharacterLook } from '@/components/botCharacter/look';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { DURATION } from '@/lib/motion';
 import { useMotionSafe } from '@/lib/reducedMotion';
 
+export interface LiveBotLabels {
+  pat: string;
+  recall: string;
+}
+
 interface Props {
   name: string;
+  labels: LiveBotLabels;
   look: CharacterLook;
   size: number;
   state: BotCharacterState;
@@ -110,8 +115,7 @@ function useBotGaze(destination: RefObject<HTMLButtonElement | null>, look: Char
 
 /** The header and chat share one character. Animating the SVG keeps
  * the work loop and the bot's own blinking clock running underneath a pat. */
-export function LiveBotCharacter({ name, look, size, state, playArea }: Props) {
-  const { t } = useTranslation();
+export function LiveBotCharacter({ name, labels, look, size, state, playArea }: Props) {
   const motion = useMotionSafe();
   const [sleeping, setSleeping] = useState(false);
   const [reaction, setReaction] = useState<'smile' | 'delight'>();
@@ -255,7 +259,6 @@ export function LiveBotCharacter({ name, look, size, state, playArea }: Props) {
   }
 
   const pose = idle && sleeping && !reaction ? 'sleeping' : state;
-  const recall = t('bots:chat.recall', { name });
   const offset = (fraction: number) => `clamp(4px, calc(${fraction * 100}% - ${width / 2}px), calc(100% - ${width + 4}px))`;
   const button = (
     <button
@@ -272,7 +275,7 @@ export function LiveBotCharacter({ name, look, size, state, playArea }: Props) {
       data-reaction={reaction}
       data-gear={look.accessory}
       data-kit={look.kit}
-      aria-label={t('bots:chat.pat', { name })}
+      aria-label={labels.pat}
       style={{
         width, height: width, opacity: drag ? 0 : 1,
         touchAction: playArea ? 'none' : 'manipulation',
@@ -314,8 +317,8 @@ export function LiveBotCharacter({ name, look, size, state, playArea }: Props) {
           type="button"
           className="tap-target grid shrink-0 place-items-center rounded-full border border-dashed border-(--color-border-muted) text-(--color-text-tertiary) hover:text-(--color-text-primary)"
           style={{ width: size, height: size }}
-          aria-label={recall}
-          title={recall}
+          aria-label={labels.recall}
+          title={labels.recall}
           disabled={!!drag}
           onClick={returnToHeader}
         >

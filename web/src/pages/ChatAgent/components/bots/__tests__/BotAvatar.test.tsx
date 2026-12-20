@@ -9,6 +9,7 @@ import { BotAvatar, TOUCH_WAKE_MS } from '../BotAvatarView';
 import { BotAvatar as LazyBotAvatar } from '../BotAvatar';
 import { OwnedBotAvatar } from '../OwnedBotAvatar';
 
+const liveLabels = { pat: 'Pat Iris', recall: 'Recall Iris' };
 const look: CharacterLook = { kind: 'character', shape: 'gem', hue: 'violet', eyes: 'ovals', accessory: 'cap', face: true, kit: 'standard' };
 const state = () => screen.getByTestId('bot-character').getAttribute('data-state');
 const pointer = (type: 'pointerEnter' | 'pointerLeave' | 'pointerDown', el: Element, pointerType = 'mouse') =>
@@ -54,24 +55,24 @@ describe('BotAvatar', () => {
   });
 
   it('is live in its own chat', () => {
-    render(<BotAvatar name="Iris" look={look} motion="live" state="working" />);
+    render(<BotAvatar name="Iris" look={look} liveLabels={liveLabels} state="working" />);
     expect(state()).toBe('working');
   });
 
   it('dozes only while idle and wakes for a pointer or work', () => {
     vi.useFakeTimers();
     try {
-      const { rerender } = render(<BotAvatar name="Iris" look={look} motion="live" />);
+      const { rerender } = render(<BotAvatar name="Iris" look={look} liveLabels={liveLabels} />);
       act(() => vi.advanceTimersByTime(90_000));
       expect(state()).toBe('sleeping');
       pointer('pointerEnter', screen.getByTestId('bot-avatar'));
       expect(state()).toBe('idle');
       act(() => vi.advanceTimersByTime(90_000));
       expect(state()).toBe('sleeping');
-      rerender(<BotAvatar name="Iris" look={look} motion="live" state="searching" />);
+      rerender(<BotAvatar name="Iris" look={look} liveLabels={liveLabels} state="searching" />);
       act(() => vi.advanceTimersByTime(90_000));
       expect(state()).toBe('searching');
-      rerender(<BotAvatar name="Iris" look={look} motion="live" />);
+      rerender(<BotAvatar name="Iris" look={look} liveLabels={liveLabels} />);
       expect(state()).toBe('idle');
     } finally {
       vi.useRealTimers();

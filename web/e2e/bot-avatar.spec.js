@@ -193,6 +193,24 @@ test('stays above the composer on send and keeps working through a pat', async (
   await expect(character).toHaveAttribute('data-state', 'idle');
 });
 
+test.describe('tablet', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 900, height: 820 } });
+
+  test('the name and adjacent menu actions each own a full touch target', async ({ page }) => {
+    const name = page.locator('[data-bot-title]').getByRole('button', { name: 'Sprout', exact: true });
+    const { x, y, width, height } = await name.boundingBox();
+    await page.touchscreen.tap(x + width / 2, y + height / 2 - 21);
+    const menu = page.getByRole('dialog', { name: 'Options for Sprout' });
+    await expect(menu).toBeVisible();
+    for (const action of [menu.getByRole('link', { name: 'Bot settings' }), menu.getByRole('button', { name: 'Copy handle' })]) {
+      await expect.poll(() => action.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return [-21, 21].every(dy => el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2 + dy)));
+      })).toBe(true);
+    }
+  });
+});
+
 test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 }, reducedMotion: 'reduce' });
 

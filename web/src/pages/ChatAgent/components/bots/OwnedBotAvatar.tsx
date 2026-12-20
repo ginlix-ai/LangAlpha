@@ -20,7 +20,7 @@ export interface BotOwnerFace {
  * theme). Decorative, as `BotAvatar` is: the text beside it says whose it is,
  * to a screen reader too.
  */
-export function OwnedBotAvatar({ name, owner, mine = false, size = 24, look, motion, state }: {
+export function OwnedBotAvatar({ name, owner, mine = false, size = 24, look, state }: {
   name: string;
   /** Null while the owner is unknown: the bot alone. */
   owner: BotOwnerFace | null;
@@ -30,10 +30,9 @@ export function OwnedBotAvatar({ name, owner, mine = false, size = 24, look, mot
   /** The bot's look as the server sends it; none draws the look seeded
    *  from the name. */
   look?: StoredBotLook;
-  motion?: 'live' | 'hover';
   state?: BotCharacterState;
 }) {
-  const avatar = <BotAvatar name={name} size={size} look={look} motion={motion} state={state} />;
+  const avatar = <BotAvatar name={name} size={size} look={look} state={state} />;
   if (mine || !owner) return avatar;
   const badge = Math.max(12, Math.round(size * 0.5));
   const gap = badge >= 14 ? 2 : 1.5;
