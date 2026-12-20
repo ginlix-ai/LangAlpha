@@ -93,7 +93,7 @@ test('hiding market chat gives the chart the whole row and keeps the draft', asy
   expect((await panel.boundingBox()).width).toBe(width);
   await hide.click();
   await page.reload();
-  await expect(show).toBeVisible();
+  await expect(show).toBeVisible({ timeout: 15000 });
   await page.locator('.layout-switch').click();
   await page.getByRole('button', { name: 'Explore ideas with agent' }).click();
   await expect(composer).toBeVisible();

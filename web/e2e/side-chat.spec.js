@@ -495,7 +495,7 @@ test('selecting /btw without a question opens an unsent side composer', async ({
   const calls = await prepare(page);
   await page.goto(`/chat/t/${TH}`);
   const history = page.getByRole('button', { name: 'Side chats', exact: true });
-  await expect(page.locator('textarea')).toBeVisible();
+  await expect(page.locator('textarea')).toBeVisible({ timeout: 15000 });
   await expect(history).toHaveCount(0);
   await page.locator('textarea').fill('/btw');
   await page.locator('.slash-cmd-name', { hasText: '/btw' }).click();
@@ -527,7 +527,7 @@ async function stageReport(page) {
   });
   await page.goto(`/chat/t/${TH}`);
   const parent = page.locator('textarea').first();
-  await expect(parent).toBeVisible();
+  await expect(parent).toBeVisible({ timeout: 15000 });
   const ready = page.waitForResponse((r) => r.url().endsWith(`/attachments/${id}/content`));
   await page.locator('input[type="file"]').first().setInputFiles({
     name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('data'),

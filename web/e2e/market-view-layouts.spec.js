@@ -38,7 +38,7 @@ test('resizing a divider only changes its neighbours and persists per layout', a
   await first.dblclick();
   await expect.poll(heights).toEqual([a, b, c]);
   await page.reload();
-  await expect(first).toBeVisible();
+  await expect(first).toBeVisible({ timeout: 15000 });
   await expect.poll(heights).toEqual([a, b, c]);
 });
 
@@ -280,7 +280,9 @@ test('Sync can be disabled while a pane loads older sessions and re-enabled from
     await pan();
     await expect.poll(() => [...older].sort()).toEqual(['AAPL', 'SPY']);
     await expect(plots.first().getByRole('status', { name: 'Loading earlier prices…' })).toBeVisible();
-    await expect(plots.first().getByText('Loading earlier prices…', { exact: true })).toBeVisible();
+    // The words a slow read spells out beside the glyph, not the glyph's own
+    // screen reader label, which carries the same text.
+    await expect(plots.first().locator('[aria-hidden="true"]').getByText('Loading earlier prices…', { exact: true })).toBeVisible();
     await sync.click({ timeout: 3000 });
     await expect(sync).toHaveAttribute('aria-pressed', 'false');
   } finally {
@@ -535,10 +537,10 @@ test('a personal preview opens beside charts, saves explicitly and keeps its add
   expect(body).toEqual({ layout, draft_id: entry.id, draft_updated_at: entry.updated_at });
   await page.getByRole('button', { name: '3M', exact: true }).click();
   await page.reload();
-  await expect(page.locator('.layout-switch')).toContainText('Momentum');
+  await expect(page.locator('.layout-switch')).toContainText('Momentum', { timeout: 15000 });
   await expect(page.getByRole('button', { name: '3M', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.goto('/market?symbol=AAPL&layout=unknown');
-  await expect(page.getByText('This layout is unavailable in your account.')).toBeVisible();
+  await expect(page.getByText('This layout is unavailable in your account.')).toBeVisible({ timeout: 15000 });
   await page.locator('.layout-switch').click();
   const menu = page.locator('.layout-menu');
   await expect(menu.getByRole('button', { name: 'Single chart' })).toHaveAttribute('aria-pressed', 'false');
@@ -572,7 +574,7 @@ test('switching a layout interval updates both panes and keeps intraday panel se
   await page.setViewportSize({ width: 1800, height: 1100 });
   await page.goto('/market?symbol=AAPL&layout=times');
   const picker = page.getByRole('button', { name: /Layout interval/ });
-  await expect(picker).toHaveText('1D');
+  await expect(picker).toHaveText('1D', { timeout: 15000 });
   await picker.click();
   await page.getByRole('menuitemradio', { name: '15m', exact: true }).click();
   await expect(page.locator('.layout-pane output')).toHaveText(['$119.00', '100.00']);
@@ -621,7 +623,7 @@ test('a pane style change keeps the selected month and only saves on request', a
   expect(saved[0].layout.panes[0]).toMatchObject({ candle: 'ohlc', volumeOverlays: ['profile', 'bubbles'] });
   await expect(page.locator('.layout-preview')).toBeHidden();
   await page.reload();
-  await expect(picker).toHaveAttribute('title', /OHLC bars · Volume profile · Volume bubbles$/);
+  await expect(picker).toHaveAttribute('title', /OHLC bars · Volume profile · Volume bubbles$/, { timeout: 15000 });
 });
 
 test('profile candles load finer bars only when selected and flag missing history', async ({ page }) => {

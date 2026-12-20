@@ -41,8 +41,9 @@ const NO_PACKS_SPEC = /no-packs\.spec\.js/;
 
 /**
  * Serves the app on `port`: the dev server, or a production build into
- * `outDir` served by `vite preview`. Each app builds into its own directory,
- * since the env it bakes in differs.
+ * `outDir` served by `vite preview` (through e2e/preview-server.js, which
+ * answers the chunks without a directory listing per request). Each app
+ * builds into its own directory, since the env it bakes in differs.
  *
  * @param {number} port
  * @param {string | null} outDir
@@ -52,7 +53,7 @@ function serve(port, outDir, buildArgs = '') {
   if (!outDir) return { command: `npm run dev -- --port ${port}`, timeout: 60_000 };
   return {
     command: `npx vite build --outDir ${outDir} --logLevel error${buildArgs}`
-      + ` && npx vite preview --strictPort --port ${port} --outDir ${outDir}`,
+      + ` && node e2e/preview-server.js --port ${port} --outDir ${outDir}`,
     // Playwright starts the servers one after the other, so each build has
     // its own budget, and a 4-vCPU runner builds several times slower than
     // a laptop.

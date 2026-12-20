@@ -6,11 +6,17 @@ import type { StreamFollow } from './streamFollow';
 // refused before it drew one leaves nothing armed.
 const PIN_WAIT_MS = 2000;
 
-/** The transcript's own height, without the floor: the padded wrapper. */
-function naturalHeight(c: HTMLElement): number {
+/** The transcript's own box, without the floor: the padded wrapper. */
+function ownBox(c: HTMLElement): DOMRect {
   const content = resolveScrollContent(c);
-  return (content.parentElement ?? content).getBoundingClientRect().height;
+  return (content.parentElement ?? content).getBoundingClientRect();
 }
+
+/** The transcript's own height, without the floor. */
+const naturalHeight = (c: HTMLElement) => ownBox(c).height;
+
+/** Where the transcript's own box ends, in the scroller's coordinates. */
+const ownBottom = (c: HTMLElement) => ownBox(c).bottom - c.getBoundingClientRect().top + c.scrollTop;
 
 const USER_BUBBLE = '[data-message-role="user"][data-message-id]';
 // What a restarted turn opens with: the reader's message, or the row a wake
@@ -102,6 +108,17 @@ export interface TurnPin {
    *  it is theirs to leave, lowered to what they can see and gone once they
    *  cannot see it, so it never moves them. */
   yieldFloor(c: HTMLElement): void;
+  /** How far the transcript's own end lies past the view of a reader where
+   *  the room holds them: on the pin while a turn is pinned, measured from
+   *  where its message is now, and where they are once it is dropped; null
+   *  with no room held, when the scroller's end is the transcript's. The
+   *  scroller's end is no measure of the reply while room is held: what lies
+   *  under it is blank, and a rewrap above the pinned message moves the pin,
+   *  and the end with it, before the view follows. */
+  pastHeld(c: HTMLElement): number | null;
+  /** scrollTop that puts the pinned message where the pin holds it, or null
+   *  with none pinned or not yet drawn. */
+  pinnedAt(c: HTMLElement): number | null;
   /** The pin no longer places the view, though its floor stays as it is. */
   drop(): void;
   /** A thread opening or reloading starts with no floor: it lands at its end
@@ -204,6 +221,16 @@ export function createTurnPin(landed?: () => void): TurnPin {
       turn = null;
       floor = { pin: 0, hold: next };
       apply();
+    },
+    pastHeld(c) {
+      if (Math.max(floor.pin, floor.hold) <= 0) return null;
+      const el = turn ? pinnedMessage(c, turn) : null;
+      const past = ownBottom(c) - ((el ? pinnedTop(c, el) : c.scrollTop) + c.clientHeight);
+      return Number.isFinite(past) ? past : null;
+    },
+    pinnedAt(c) {
+      const el = turn ? pinnedMessage(c, turn) : null;
+      return el ? pinnedTop(c, el) : null;
     },
     drop() {
       turn = null;
