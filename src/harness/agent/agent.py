@@ -78,6 +78,7 @@ from harness.agent.middleware.direct_mcp import (
 )
 from harness.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
 from harness.agent.middleware.comment_guidance import CommentGuidanceMiddleware
+from harness.agent.middleware.turn_end import TurnEndGuardMiddleware
 from harness.agent.middleware.subagent_switch import (
     SubagentSwitchMiddleware,
     SubagentSwitchReader,
@@ -87,7 +88,6 @@ from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from harness.agent.middleware.wakeups import (
     CancelNotices,
     WakeupCancelNoticeMiddleware,
-    WakeupQuietGuardMiddleware,
     wakeup_cancels_window_carry,
 )
 from harness.agent.context_stack import build_context_middleware
@@ -1182,8 +1182,8 @@ class AgentBuilder:
         # After a final answer that left plan steps unfinished, one silent call
         # to mark what was done, unless something will report back to the
         # thread and bring the agent to the plan later. Needs the thread, and
-        # a host that lists what is pending in it. Mounted by the quiet guard
-        # below.
+        # a host that lists what is pending in it. Mounted by the turn-end
+        # guard below.
         plan_close_out = (
             PlanCloseOutMiddleware.for_thread(
                 str(thread_id),
@@ -1701,10 +1701,11 @@ class AgentBuilder:
                     backend=backend, eviction_dir=eviction_dir
                 ),
                 subagent_task_middleware,
-                # Ends a quiet wake turn before the credit gate, steering and
-                # the context rows run, so a call that never happens takes in
-                # nothing and writes nothing. Only with the tool that sets it.
-                WakeupQuietGuardMiddleware() if wakeups_on else None,
+                # Ends the run after a step whose results end the turn (a
+                # bot's final message, a quiet wake turn) before the credit
+                # gate, steering and the context rows run, so a call that
+                # never happens takes in nothing and writes nothing.
+                TurnEndGuardMiddleware(),
                 # Ends the run once the plan's close-out has run, for the same
                 # reason and so in the same place. That also makes it the
                 # outermost after-model hook: it runs once every other one has

@@ -24,6 +24,7 @@ from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel
 
 from harness.agent.middleware.wakeups import TOOL_NAME
+from harness.agent.wire import ENDS_TURN
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups import cancel as cancel_db
 from src.server.database.wakeups import read as read_db
@@ -229,6 +230,7 @@ async def _execute(
         if refusal is None:
             sections.append(TOOL_RESULTS["quiet_ok"])
             artifact["quiet"] = True
+            artifact[ENDS_TURN] = True
         else:
             sections.append(_QUIET_REFUSALS[refusal])
             error = True

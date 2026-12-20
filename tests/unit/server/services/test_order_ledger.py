@@ -379,6 +379,25 @@ async def test_an_execution_refused_before_approval_names_the_reason_once(
     assert refusal.receipt is not None
 
 
+@pytest.mark.parametrize(("status", "replied"), [("rejected_by_user", True), ("submitted", False)])
+@pytest.mark.asyncio
+async def test_an_execution_of_a_rejected_order_is_refused_as_the_users_reply(
+    monkeypatch, status, replied
+):
+    row = _fake_db(monkeypatch, _row(status=status))
+
+    async def consume_attempt(attempt_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.user_replied is replied
+
+
 @pytest.mark.asyncio
 async def test_an_order_the_relay_cannot_sign_for_is_refused_loudly(monkeypatch, caplog):
     # No relay secret: the approved order cannot be authorized, and the

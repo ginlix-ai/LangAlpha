@@ -43,6 +43,16 @@ class TurnOrigin:
 GuidancePart = Literal["computer", "pictures", "chart"]
 
 
+#: The key a tool sets to true in its result's artifact when the result ends
+#: the turn: the other calls of its step still run, and no model call follows.
+ENDS_TURN = "ends_turn"
+
+#: The key a tool sets to true in its result's artifact when the result
+#: carries what the user said in answer to a pause (an answer, a decline, a
+#: rejection): a step holding one goes on, beside a result that ends the turn.
+USER_REPLIED = "user_replied"
+
+
 REJECTED_WITH_FEEDBACK = "User rejected this action with the following feedback: "
 REJECTED_WITHOUT_FEEDBACK = "User rejected this action. No specific feedback was provided."
 

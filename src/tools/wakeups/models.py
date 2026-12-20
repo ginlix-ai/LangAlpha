@@ -10,7 +10,7 @@ generic pydantic error. These models therefore exist to be rendered, and
 from __future__ import annotations
 
 from functools import cache
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, NotRequired, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
@@ -117,7 +117,10 @@ class WakeupArtifact(QuietMark):
     """What a `schedule_wakeup` result carries beside its text: the quiet
     mark, then ``set`` and ``cancelled``, what this call did, in the
     listing's shape, so the transcript says what each call did and names a
-    quiet turn's changes as the Status panel does."""
+    quiet turn's changes as the Status panel does. An accepted quiet also
+    sets ``ends_turn`` (``harness.agent.wire.ENDS_TURN``), which ends the
+    run once its step is done."""
 
     set: List[Dict[str, Any]]
     cancelled: List[Dict[str, Any]]
+    ends_turn: NotRequired[bool]

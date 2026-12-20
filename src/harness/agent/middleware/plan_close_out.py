@@ -241,8 +241,8 @@ class PlanCloseOutMiddleware(AgentMiddleware):
     """Asks for the close-out after a final answer, makes its call silent,
     and ends the run once its plan calls have run.
 
-    The end is before the model rather than from the tool, as the quiet guard
-    does, so the middleware is mounted with that guard, ahead of steering,
+    The end is before the model rather than from the tool, as the turn-end
+    guard does, so the middleware is mounted with that guard, ahead of steering,
     the credit gate and the context rows: a model call that never happens
     takes in no steer and writes no row. That also makes it the outermost
     after-model hook, which it must be: approvals and orders read the model's

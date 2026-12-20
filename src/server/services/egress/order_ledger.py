@@ -325,6 +325,7 @@ class OrderAttemptLedger:
                 "this order is not approved for execution "
                 f"(it is {found.get('status')}); a retry needs a new order",
                 receipt_from_attempt(attempt_row_to_response(found)),
+                user_replied=found.get("status") == AttemptStatus.REJECTED_BY_USER.value,
             )
         try:
             token = mint_execution_token(

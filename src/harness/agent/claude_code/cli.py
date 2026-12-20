@@ -25,7 +25,7 @@ from claude_agent_sdk import (
     SystemMessage,
     Transport,
 )
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import BaseTool
 
 from harness.agent.claude_code.launcher import Launcher, Prepared, session_thread_key
@@ -99,6 +99,10 @@ class RuntimeSpec:
     waits: Waits = _never
     #: The results that end the turn (a quiet wake turn's), after which the CLI stops.
     ends_turn: Callable[[ToolMessage], bool] = _never
+    #: Whether the thread's latest round of results ends the turn: one of them
+    #: does, and none is the user's reply to a pause (``ends_turn`` is per
+    #: result, read before the CLI goes on; this, once a held call has run).
+    ends_round: Callable[[Sequence[BaseMessage]], bool] = _never
     #: A shared workspace's turn, whose unrecorded user messages are escaped
     #: as the API path's naming step escapes them (``name_senders``).
     shared: bool = False

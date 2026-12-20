@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from src.packs.finance import order_governance
+from harness.agent.wire import USER_REPLIED
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from src.packs.finance.order_governance import (
     INTERRUPT_KIND,
@@ -124,6 +125,7 @@ class _FakeLedger:
                 "this order is not approved for execution "
                 f"(it is {self.status.get(attempt_id)})",
                 self._receipt(attempt_id),
+                user_replied=self.status.get(attempt_id) == "rejected_by_user",
             )
         self.status[attempt_id] = "submitting"
         return ExecutionGrant(token=f"{attempt_id}.9999.sig")
@@ -254,12 +256,17 @@ async def test_rejected_order_never_reaches_the_handler(monkeypatch):
     assert blocked.artifact["direct_mcp"]["tool"] == "sim_trade_input_order"
     # The rejection is an end state of the order, so it draws the same card.
     assert blocked.artifact[RECEIPT_KEY]["outcome"]["status"] == "rejected_by_user"
+    # What the user said is theirs to have read, beside a final message too.
+    assert blocked.artifact[USER_REPLIED] is True
 
-    # And the tool node, were it reached anyway, still refuses on the row.
+    # And the tool node, were it reached anyway, still refuses on the row,
+    # as the user's reply: a pass lost before it saved the rejection is
+    # resumed past the gate, which finds the attempt decided and asks nothing.
     handler = _Handler()
     result = await mw.awrap_tool_call(_Request(), handler)
     assert handler.calls == []
     assert result.status == "error"
+    assert result.artifact[USER_REPLIED] is True
 
 
 @pytest.mark.asyncio
@@ -307,6 +314,7 @@ async def test_second_execution_is_refused_by_the_ledger(monkeypatch):
     assert "not approved for execution" in retry.content
     assert retry.artifact["direct_mcp"]["tool"] == "sim_trade_input_order"
     assert retry.artifact[RECEIPT_KEY]["attempt_id"] == "att-1"
+    assert USER_REPLIED not in retry.artifact
 
 
 @pytest.mark.asyncio

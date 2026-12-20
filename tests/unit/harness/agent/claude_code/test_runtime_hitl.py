@@ -23,7 +23,8 @@ from harness.agent.claude_code.mid_turn import NOT_RUN
 from harness.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, build_claude_code_graph
 from harness.agent.claude_code.session import RULES_KEY
 from harness.agent.middleware.credit_gate import CreditGateMiddleware, CreditGateState, CreditLease, current_credit_gate
-from harness.agent.middleware.wakeups import quiet_result
+from harness.agent.middleware.turn_end import ending_round, ends_turn
+from harness.agent.wire import ENDS_TURN, USER_REPLIED
 
 from .fake_api import TOKEN, FakeMessagesAPI
 from .harness import bash, spec
@@ -42,13 +43,19 @@ def ask(command: str) -> str:
 @tool("schedule_wakeup", response_format="content_and_artifact")
 def wakeup(command: str) -> tuple[str, dict]:
     """End a wake turn."""
-    return "Ended without a reply.", {"quiet": True, "changed": False}
+    return "Ended without a reply.", {"quiet": True, "changed": False, ENDS_TURN: True}
 
 
 @tool("schedule_wakeup", response_format="content_and_artifact")
 def refused(command: str) -> tuple[str, dict]:
     """End a wake turn."""
     return "quiet only ends a turn a wakeup started.", {"quiet": False, "changed": False}
+
+
+@tool("send_message", response_format="content_and_artifact")
+def final_send(command: str) -> tuple[str, dict]:
+    """Post a message to the user."""
+    return "status: sent\nto: this conversation", {"type": "conversation_message", ENDS_TURN: True}
 
 
 @tool("Bash")
@@ -60,7 +67,7 @@ def counted(command: str) -> str:
 
 TOOLS = [bash, ask, wakeup]
 SPEC = dataclasses.replace(spec("claude-haiku-5-5"), tools=TOOLS, waits=lambda name, args: name == "AskUserQuestion",
-                           ends_turn=lambda message: quiet_result(message) is not None)
+                           ends_turn=ends_turn)
 
 
 async def credit(state, config):
@@ -165,6 +172,62 @@ async def test_a_result_that_ends_the_turn_stops_the_cli_before_it_asks_claude_a
     ]
     assert requests == 1 and not ended.next
     assert after.values["messages"][-1].text == "ECHO hello"
+
+
+async def test_a_final_message_ends_the_turn_once_the_calls_of_its_step_ran():
+    """A bot's final message ends the turn as a quiet end does: the Write-like
+    call beside it still lands, and Claude is not asked again."""
+    ran.clear()
+    tools = [final_send, counted]
+    graph = new_graph(tools)
+    final = dataclasses.replace(SPEC, tools=tools)
+    async with FakeMessagesAPI() as api:
+        ended, requests = await step(
+            api, graph, "t-final", {"messages": [HumanMessage("CALLS send_message:done Bash:save-note")]}, final)
+    call, *results = ended.values["messages"][1:]
+    assert [c["name"] for c in call.tool_calls] == ["send_message", "Bash"]
+    assert sorted(r.content for r in results) == ["ran: save-note", "status: sent\nto: this conversation"]
+    assert ran == ["save-note"] and requests == 1 and not ended.next
+
+
+@pytest.mark.parametrize("replied", [False, True])
+async def test_a_final_message_beside_a_held_call_ends_the_turn_unless_the_call_brought_the_users_reply(replied):
+    """A call that may wait for the user is run with no CLI once the batch
+    is in (a hand-off the user approved ahead, an approval with no words);
+    beside a final message the turn ends there, as natively. One that
+    carries what the user said (a declined hand-off) is read first."""
+    ran.clear()
+
+    @tool("Bash", response_format="content_and_artifact")
+    def handed(command: str) -> tuple[str, dict]:
+        """Hand work to another workspace."""
+        ran.append(command)
+        return f"ran: {command}", {USER_REPLIED: True} if replied else {}
+
+    tools = [final_send, handed]
+    graph = new_graph(tools)
+    held = dataclasses.replace(SPEC, tools=tools, waits=lambda name, args: name == "Bash", ends_round=ending_round)
+    async with FakeMessagesAPI() as api:
+        done, requests = await step(
+            api, graph, "t-final-held", {"messages": [HumanMessage("CALLS send_message:done Bash:hand-off")]}, held)
+    assert ran == ["hand-off"] and not done.interrupts and not done.next
+    assert requests == (2 if replied else 1)
+    assert isinstance(done.values["messages"][-1], AIMessage if replied else ToolMessage)
+
+
+async def test_a_final_message_beside_a_held_call_the_cli_answered_as_not_run_goes_on_to_make_it():
+    """The CLI defers one call that may wait and answers the rest as not
+    run; Claude is asked again to make them, as a native turn runs them all."""
+    ran.clear()
+    tools = [final_send, counted]
+    graph = new_graph(tools)
+    held = dataclasses.replace(SPEC, tools=tools, waits=lambda name, args: name == "Bash", ends_round=ending_round)
+    async with FakeMessagesAPI() as api:
+        done, requests = await step(
+            api, graph, "t-final-two-held", {"messages": [HumanMessage("CALLS send_message:done Bash:a Bash:b")]}, held)
+    not_run = [m for m in done.values["messages"] if isinstance(m, ToolMessage) and m.content.endswith(NOT_RUN)]
+    assert ran == ["a"] and len(not_run) == 1 and requests == 2
+    assert isinstance(done.values["messages"][-1], AIMessage)
 
 
 async def test_a_call_past_the_credit_boundary_runs_and_the_turn_stops_at_the_gate_before_claude_is_asked_again():
@@ -303,7 +366,7 @@ async def test_a_wakeup_call_beside_a_quiet_end_in_its_batch_still_runs_before_t
     def wakeups(command: str) -> tuple[str, dict]:
         """Set a wakeup or end a wake turn."""
         if command == "quiet":
-            return "Ended without a reply.", {"quiet": True, "changed": True}
+            return "Ended without a reply.", {"quiet": True, "changed": True, ENDS_TURN: True}
         return f"Set {command}.", {"changed": True}
 
     tools = [wakeups]
@@ -335,7 +398,7 @@ async def test_a_quiet_end_past_the_credit_boundary_still_runs_the_wakeup_calls_
     def wakeups(command: str) -> tuple[str, dict]:
         """Set a wakeup or end a wake turn."""
         if command == "quiet":
-            return "Ended without a reply.", {"quiet": True, "changed": True}
+            return "Ended without a reply.", {"quiet": True, "changed": True, ENDS_TURN: True}
         return f"Set {command}.", {"changed": True}
 
     tools = [wakeups]

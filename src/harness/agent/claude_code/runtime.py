@@ -68,8 +68,9 @@ from harness.agent.claude_code.compaction import (
     report_usage,
 )
 from harness.agent.claude_code.launcher import Launcher, Prepared
-from harness.agent.claude_code.mid_turn import ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering
+from harness.agent.claude_code.mid_turn import NOT_RUN, ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering
 from harness.agent.middleware.credit_gate import account_ends, credit_stops, refuse_ended_account
+from harness.agent.middleware.repeat_guard import tool_rounds
 from harness.agent.claude_code.plan import PlanWatch
 from harness.agent.claude_code.relay import ClaudeStreamRelay, DeltaJoin, anthropic_content
 from harness.agent.claude_code.session import (
@@ -1514,10 +1515,20 @@ def build_claude_code_graph(
 
     async def held_call(state: ClaudeCodeState, config: RunnableConfig) -> Any:
         """The call the CLI deferred, run as ``tools`` would with no CLI, where
-        it may pause the run; nothing when a ``pause`` node answered it."""
+        it may pause the run; nothing when a ``pause`` node answered it.
+
+        Its round ends the turn as ``tools`` would have (``RuntimeSpec.ends_round``):
+        a final message beside a hand-off the user approved ahead ends there,
+        and one beside the user's answer to a question goes on to read it.
+        The ``tools`` step that held the call already ended the CLI's run and
+        saved its records, so the end adds nothing; after a pause the run is
+        gone with the request that paused."""
         _, calls = pending_calls(state["messages"])
         outs = [await tool_node.ainvoke([c], config) for c in calls]
-        return _step([u for out in outs for u in (out if isinstance(out, list) else [out])], {}, "model")
+        updates = [u for out in outs for u in (out if isinstance(out, list) else [out])]
+        thread = [*state["messages"], *(m for out in outs for m in _tool_messages(out))]
+        ends = _turn(config).spec.ends_round(thread) and not _not_run(thread)
+        return _step(updates, {}, END if ends else "model")
 
     held = [*(name for name, _ in pause), "held"]
     g = StateGraph(ClaudeCodeState)
@@ -1526,7 +1537,7 @@ def build_claude_code_graph(
     g.add_node("resume", resume, destinations=("model", "held"))
     g.add_node("model", model, destinations=("tools", "model", END))
     g.add_node("tools", tools, destinations=("model", END, held[0]))
-    g.add_node("held", held_call, destinations=("model",))
+    g.add_node("held", held_call, destinations=("model", END))
     for a, b in [*pairwise([START, *(name for name, _ in entry), "resume"]), *pairwise(held)]:
         g.add_edge(a, b)
     return g.compile(checkpointer=checkpointer)
@@ -1605,6 +1616,15 @@ def node_updates(out: Any) -> Iterator[dict[str, Any]]:
         update = item.update if isinstance(item, Command) else item
         if isinstance(update, dict):
             yield update
+
+
+def _not_run(messages: Sequence[BaseMessage]) -> bool:
+    """Whether the latest round holds a call the CLI answered as not run,
+    because another in its batch waited for the user (``NOT_RUN``): Claude is
+    asked again to make it, as a native turn would have run it."""
+    rounds = tool_rounds(messages)
+    latest = next(rounds, None)
+    return latest is not None and any(str(m.content).endswith(NOT_RUN) for m in latest[1])
 
 
 def _tool_messages(out: Any) -> list[ToolMessage]:

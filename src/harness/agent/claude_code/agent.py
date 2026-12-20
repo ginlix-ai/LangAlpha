@@ -29,7 +29,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 
 from harness.agent.claude_code.agent_plan import AgentPlan
@@ -46,7 +45,8 @@ from harness.agent.middleware.credit_gate import CreditGateMiddleware
 from harness.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
 from harness.agent.middleware.preapproval import PreapprovalMiddleware
 from harness.agent.middleware.steering import SteeringMiddleware
-from harness.agent.middleware.wakeups import WakeupCancelNoticeMiddleware, quiet_result
+from harness.agent.middleware.turn_end import ending_round, ends_turn
+from harness.agent.middleware.wakeups import WakeupCancelNoticeMiddleware
 from harness.agent.parts import DirectToolGuard
 from harness.core.claude_code_clis import CliQueue
 from src.llms.claude_code import ClaudeCodeTarget
@@ -84,10 +84,6 @@ def _abandon(
             await guard.abandon(message, calls)
 
     return abandon
-
-
-def _ends_turn(message: ToolMessage) -> bool:
-    return quiet_result(message) is not None
 
 
 def _with_turn(config: RunnableConfig, turn: ClaudeTurn) -> RunnableConfig:
@@ -202,7 +198,8 @@ def claude_code_graph(
         billing=billing_of(target),
         effort=target.effort,
         waits=waits_for_user(held),
-        ends_turn=_ends_turn,
+        ends_turn=ends_turn,
+        ends_round=ending_round,
         shared=shared,
         comment_guidance=comment_guidance,
     )
