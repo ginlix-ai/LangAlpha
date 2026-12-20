@@ -22,7 +22,7 @@ describe('bot chat motion', () => {
     const run = { thread_id: 't', run_id: 'r', run_seq: 1 };
     applyFeedEvent({ ...run, type: 'run_started', status: 'running' });
     const { result, rerender } = renderHook(useBotChatMotion, { initialProps: running });
-    act(() => motionRef.current!.onActivity('message'));
+    act(() => { motionRef.current!.onActivity('message'); });
     expect(result.current).toBe('speaking');
     rerender(settled);
     act(() => vi.advanceTimersByTime(2000));
@@ -33,9 +33,21 @@ describe('bot chat motion', () => {
     expect(result.current).toBe('idle');
   });
 
+  it('only clears the pose of the bubble that still owns it', () => {
+    const { result } = renderHook(useBotChatMotion, { initialProps: running });
+    let first!: () => void;
+    let next!: () => void;
+    act(() => { first = motionRef.current!.onActivity('read'); });
+    act(() => { next = motionRef.current!.onActivity('read'); });
+    act(() => first());
+    expect(result.current).toBe('reading');
+    act(() => next());
+    expect(result.current).toBe('working');
+  });
+
   it('a question takes priority over work and does not celebrate the pause', () => {
     const { result, rerender } = renderHook(useBotChatMotion, { initialProps: running });
-    act(() => motionRef.current!.onActivity('code'));
+    act(() => { motionRef.current!.onActivity('code'); });
     expect(result.current).toBe('coding');
     rerender({ ...running, waiting: true });
     expect(result.current).toBe('waiting');

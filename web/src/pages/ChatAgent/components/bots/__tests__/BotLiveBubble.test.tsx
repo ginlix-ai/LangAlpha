@@ -100,7 +100,8 @@ describe('BotLiveBubble', () => {
   });
 
   it.each([false, true])('steadies the latest activity for the character (plan %s)', (planned) => {
-    const onActivity = vi.fn();
+    const clear = vi.fn();
+    const onActivity = vi.fn(() => clear);
     const motion = { current: { onActivity, onInput: vi.fn() } };
     const show = (props: Props) => (
       <BotMotionContext value={motion}>
@@ -113,12 +114,17 @@ describe('BotLiveBubble', () => {
     expect(onActivity).toHaveBeenLastCalledWith(undefined);
     act(() => vi.advanceTimersByTime(1));
     expect(onActivity).toHaveBeenLastCalledWith('search');
+    clear.mockClear();
     view.rerender(show({ busy: true, latestTurn: false }));
+    expect(clear).toHaveBeenCalledOnce();
     expect(onActivity).toHaveBeenLastCalledWith('search');
     view.rerender(show({ busy: true }));
     expect(onActivity).toHaveBeenLastCalledWith('message');
     view.rerender(show({ waiting: true }));
     expect(onActivity).toHaveBeenLastCalledWith(undefined);
+    clear.mockClear();
+    view.unmount();
+    expect(clear).toHaveBeenCalledOnce();
   });
 
   describe('the opened list', () => {

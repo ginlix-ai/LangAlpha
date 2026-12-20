@@ -12,7 +12,7 @@ const POSES: Partial<Record<BotActivityKind, BotCharacterState>> = {
 };
 
 export interface BotMotionHandle {
-  onActivity: (kind: BotActivityKind | undefined) => void;
+  onActivity: (kind: BotActivityKind | undefined) => () => void;
   onInput: (event: FormEvent<HTMLDivElement>) => void;
 }
 
@@ -31,7 +31,7 @@ export interface BotMotionTurn {
  * store's local 'completed' also covers a stop, a pause and a failure. */
 export function useBotChatMotion({ threadId, running, waiting, last, motionRef }: BotMotionTurn) {
   const turn = useBotTurnState(threadId);
-  const [activity, onActivity] = useState<BotActivityKind | undefined>();
+  const [activity, setActivity] = useState<{ kind: BotActivityKind | undefined }>();
   const [typing, setTyping] = useState(false);
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [ending, setEnding] = useState<'done' | 'blocked'>();
@@ -42,7 +42,7 @@ export function useBotChatMotion({ threadId, running, waiting, last, motionRef }
   if (previous.threadId !== threadId || previous.busy !== busy) {
     setPrevious({ threadId, busy, stamp });
     setTyping(false);
-    onActivity(undefined);
+    setActivity(undefined);
     const finished = previous.threadId === threadId && previous.busy && !needsInput &&
       last && stamp !== undefined && stamp !== previous.stamp && !last.stopped;
     setEnding(finished ? (last.error ? 'blocked' : 'done') : undefined);
@@ -55,7 +55,13 @@ export function useBotChatMotion({ threadId, running, waiting, last, motionRef }
   useEffect(() => () => clearTimeout(pause.current), [busy, threadId]);
 
   useImperativeHandle(motionRef, () => ({
-    onActivity,
+    onActivity(kind) {
+      // Two successive bubbles can report the same kind. Only the latest
+      // report can release the pose when its bubble leaves the transcript.
+      const report = { kind };
+      setActivity(report);
+      return () => setActivity(current => current === report ? undefined : current);
+    },
     onInput(event) {
       if (busy || !(event.target instanceof HTMLTextAreaElement)) return;
       clearTimeout(pause.current);
@@ -65,7 +71,7 @@ export function useBotChatMotion({ threadId, running, waiting, last, motionRef }
   }), [busy]);
 
   // The feed can still report work after the local reply and its bubble end.
-  const pose = running && activity ? POSES[activity] : undefined;
+  const pose = running && activity?.kind ? POSES[activity.kind] : undefined;
   const state: BotCharacterState = needsInput ? 'waiting'
     : busy ? pose ?? 'working'
       : typing ? 'listening' : ending ?? 'idle';

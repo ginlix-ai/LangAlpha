@@ -209,7 +209,7 @@ export function BotLiveBubble({ turn, steps, since, waiting, busy, activity, lat
   const motion = React.useContext(BotMotionContext);
   const kind = busy ? 'message' : doing?.kind;
   useEffect(() => {
-    if (latestTurn) motion?.current?.onActivity(waiting ? undefined : kind);
+    if (latestTurn) return motion?.current?.onActivity(waiting ? undefined : kind);
   }, [motion, latestTurn, waiting, kind]);
 
   const glyph = waiting
