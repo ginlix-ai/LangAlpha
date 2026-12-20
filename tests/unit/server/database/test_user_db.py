@@ -598,3 +598,23 @@ async def test_invalidate_user_prefs_cache():
         await invalidate_user_prefs_cache("user1")
 
     cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v3:user1",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry_fails", [False, True])
+async def test_preference_invalidation_retries_once_after_commit(retry_fails, caplog):
+    from src.server.database.user import invalidate_user_prefs_cache
+
+    cache = _make_cache()
+    cache.bump.side_effect = [ConnectionError(), TimeoutError() if retry_fails else 2]
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
+        await invalidate_user_prefs_cache("user1")
+
+    first, retry = cache.bump.await_args_list
+    assert first == retry
+    errors = [r for r in caplog.records if r.levelname == "ERROR" and r.name == "src.server.database.user"]
+    if retry_fails:
+        assert len(errors) == 1
+        assert "Failed to invalidate preferences" in errors[0].message
+    else:
+        assert not errors

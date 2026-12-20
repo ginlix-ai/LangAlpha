@@ -95,6 +95,8 @@ async def test_a_late_cache_fill_cannot_undo_an_opt_out(seed_user, monkeypatch):
     from contextlib import asynccontextmanager
     from uuid import uuid4
 
+    from redis import exceptions as redis_errors
+
     from src.server.database import user
     from src.server.services import features
     from src.utils.cache import redis_cache
@@ -103,7 +105,11 @@ async def test_a_late_cache_fill_cannot_undo_an_opt_out(seed_user, monkeypatch):
     if not url.startswith("redis://"):
         pytest.skip("Requires REDIS_URL")
     cache = redis_cache.RedisCacheClient(url=url)
-    await cache.connect()
+    try:
+        await cache.connect()
+    except (redis_errors.ConnectionError, redis_errors.TimeoutError):
+        await cache.disconnect()
+        pytest.skip("Redis unavailable")
     if not cache.enabled or not cache.client:
         pytest.skip("Redis unavailable")
     uid = seed_user["user_id"]

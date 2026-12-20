@@ -625,7 +625,7 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
 async def read_feature_overrides(user_id: str) -> dict[str, Any]:
     """Read committed overrides without fetching the full profile per Finder request.
 
-    A late cache fill can outlive an opt-out even after invalidation.
+    A failed cache invalidation must not extend Finder access.
     """
     async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
         await cur.execute(
@@ -641,12 +641,21 @@ async def invalidate_user_prefs_cache(user_id: str) -> None:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    if cache.enabled and cache.client:
+    if not cache.enabled or not cache.client:
+        return
+    key, epoch_key = _user_prefs_cache_keys(user_id)
+    # A lost reply can mean the first bump committed. Advancing twice is
+    # safe: readers only check whether the generation is unchanged.
+    for attempt in range(2):
         try:
-            key, epoch_key = _user_prefs_cache_keys(user_id)
             await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
-        except Exception:
-            pass
+            return
+        except Exception as exc:
+            if attempt:
+                logger.error(
+                    "Failed to invalidate preferences after two attempts for user_id=%s (%s)",
+                    user_id, type(exc).__name__,
+                )
 
 
 def _split_updates_and_deletes(data: Optional[Dict[str, Any]]) -> tuple[Dict[str, Any], list[str]]:
