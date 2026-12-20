@@ -110,8 +110,23 @@ export interface Bot {
    *  call it. A workspace whose managers do not let members bring bots is
    *  left out while that holds. Absent from a server without the feature. */
   seats?: BotSeat[];
+  /** The last words of its chat, for its sidebar row; null before any, and
+   *  absent from a server that does not say. */
+  last_message?: BotLastMessage | null;
+  /** Its latest run has settled and its words are not in `last_message` yet;
+   *  they are written just after. Absent from a server that does not say. */
+  last_message_pending?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+/** The last words of a bot's chat: its reply in the latest turn that has
+ *  words, else what its person sent in it, as one line of plain text. */
+export interface BotLastMessage {
+  author: 'bot' | 'user';
+  text: string;
+  /** When that turn was sent. */
+  at: string;
 }
 
 /** Where a bot sits in a shared workspace: the whole workspace, or only the

@@ -22,7 +22,9 @@ from harness.agent.tools.plan import PLAN_TOOL_NAME
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
 # reaches the patterns whole.
-_EXCERPT_RAW_CHARS = 800
+#: The most of an answer ``plain_excerpt`` reads; a caller reading the answer
+#: from the database can cut it one past this and lose nothing.
+EXCERPT_RAW_CHARS = 800
 _EXCERPT_CHARS = 320
 
 # Line-anchored rules match within a line, [ \t] rather than \s, so a rule
@@ -57,10 +59,10 @@ def plain_excerpt(answer: str) -> str:
     Fenced code is dropped rather than flattened: a card reads the prose, and
     a code body collapsed onto one line is noise.
     """
-    truncated = len(answer) > _EXCERPT_RAW_CHARS
+    truncated = len(answer) > EXCERPT_RAW_CHARS
     # Unescaped first, so an escaped tag is stripped like a literal one
     # rather than turning into markup after the stripping.
-    text = html.unescape(answer[:_EXCERPT_RAW_CHARS])
+    text = html.unescape(answer[:EXCERPT_RAW_CHARS])
     for pattern, repl in _MD_RULES:
         text = pattern.sub(repl, text)
     text = text.strip()

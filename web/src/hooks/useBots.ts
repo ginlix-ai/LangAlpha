@@ -3,6 +3,7 @@
  * Query. Nothing here asks the server while the `bots` feature is off: its
  * routes answer 404 then.
  */
+import { useMemo } from 'react';
 import {
   keepPreviousData, queryOptions, skipToken, useMutation, useQuery, useQueryClient, type QueryCache, type QueryClient,
 } from '@tanstack/react-query';
@@ -11,7 +12,8 @@ import {
 } from '@/api/bots';
 import { applyBotPatch, conversationBotOf, revertBotPatch } from '@/lib/bots';
 import { queryKeys } from '@/lib/queryKeys';
-import { retryUnlessClientError } from '@/api/errors';
+import { isLiveRunStatus, useThreadRunStates } from '@/lib/threadLifecycle/store';
+import { isLastingRefusal, retryUnlessClientError } from '@/api/errors';
 import type { Thread, User } from '@/types/api';
 import type { Bot, BotCreate, BotPatch } from '@/types/bots';
 import { useFeatureEnabled } from './useFeatures';
@@ -31,6 +33,36 @@ const botConversationsQuery = queryOptions<{ threads: Thread[] }>({
   queryFn: skipToken,
 });
 
+/** The reads of the list in a row that found the same bots' words on their
+ *  way, by query, as of the read that last did. */
+const pendingReads = new WeakMap<object, { at: number; bots: string; n: number }>();
+
+/** How long a row can read as at work on a list whose last read failed. */
+const FAILED_READ_AGAIN_MS = 30_000;
+
+/** When to read the list again while a bot's last words are on their way:
+ *  each second at first, then backing off to every half minute, which the
+ *  index's sweep is well inside when a write is lost; a bot newly waiting
+ *  starts again from a second. A read that failed is tried again each half
+ *  minute, since a row may read as at work until the list catches up, unless
+ *  it was refused in a way asking again won't change. */
+function pendingReadIn(query: { state: { data?: Bot[]; dataUpdatedAt: number; status: string; error: unknown } }): number | false {
+  if (query.state.status === 'error') {
+    pendingReads.delete(query);
+    return isLastingRefusal(query.state.error) ? false : FAILED_READ_AGAIN_MS;
+  }
+  const waiting = (query.state.data ?? []).filter((bot) => bot.last_message_pending).map((bot) => bot.bot_id).join(',');
+  if (!waiting) {
+    pendingReads.delete(query);
+    return false;
+  }
+  const last = pendingReads.get(query);
+  const n = !last || !waiting.split(',').every((id) => last.bots.split(',').includes(id)) ? 1
+    : last.at === query.state.dataUpdatedAt ? last.n : last.n + 1;
+  pendingReads.set(query, { at: query.state.dataUpdatedAt, bots: waiting, n });
+  return Math.min(FAILED_READ_AGAIN_MS, 1_000 * 2 ** Math.max(0, n - 3));
+}
+
 export const botsQuery = queryOptions({
   queryKey: queryKeys.bots.list(),
   queryFn: async ({ client, signal }) => {
@@ -43,6 +75,9 @@ export const botsQuery = queryOptions({
     return bots;
   },
   staleTime: 60_000,
+  // A bot whose run just settled has its words written a moment after; the
+  // list is read again until they are in, less often the longer they take.
+  refetchInterval: (query) => pendingReadIn(query),
   retry: retryUnlessClientError,
 });
 
@@ -98,6 +133,38 @@ export function useBots({ fresh = false }: { fresh?: boolean } = {}) {
   return { data, isPending, isError, refetch, enabled };
 }
 
+/** The conversations of `bots` the sidebar follows, by thread id. */
+export interface BotsAtWork {
+  /** At work or waiting on their person, as the run states have it. */
+  busy: ReadonlySet<string>;
+  /** Settled by the run states while the list has not caught up: it still
+   *  has the run live, has not seen it, or has not its words yet. Its row
+   *  reads as at work until the list does, so the old words never show. */
+  behind: ReadonlySet<string>;
+}
+
+export function useBotsAtWork(bots: Bot[] | undefined): BotsAtWork {
+  const threadIds = useMemo(() => (bots ?? []).flatMap((bot) => (bot.thread_id ? [bot.thread_id] : [])), [bots]);
+  const { status, seq } = useThreadRunStates(threadIds);
+  return useMemo(() => {
+    const busy = new Set<string>();
+    const behind = new Set<string>();
+    for (const bot of bots ?? []) {
+      const id = bot.thread_id;
+      if (!id) continue;
+      const state = status.get(id) ?? 'idle';
+      const run = bot.conversation;
+      if (isLiveRunStatus(state) || state === 'interrupted') busy.add(id);
+      else if (
+        bot.last_message_pending
+        || isLiveRunStatus(run?.run_status ?? '')
+        || (seq.get(id) ?? 0) > (run?.latest_run_seq ?? 0)
+      ) behind.add(id);
+    }
+    return { busy, behind };
+  }, [bots, status, seq]);
+}
+
 /** One bot, read from the list. */
 export function useBot(botId: string | null | undefined, options: { fresh?: boolean } = {}) {
   const query = useBots(options);
@@ -149,7 +216,7 @@ export function useCreateBot() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
       if (!sameCache(queryClient, context.mark)) return;
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) =>
-        list && !list.some((b) => b.bot_id === bot.bot_id) ? [...list, bot] : list);
+        list && !list.some((b) => b.bot_id === bot.bot_id) ? [bot, ...list] : list);
       putConversation(queryClient, bot);
     },
   });

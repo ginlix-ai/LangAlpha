@@ -318,6 +318,15 @@ class BotOptionsOut(BaseModel):
     photo_types: list[str] = Field(description="The image types it takes, checked by their bytes.")
 
 
+class BotLastMessage(BaseModel):
+    """The last words of a bot's chat: its reply in the latest turn that has
+    words, else what its owner sent in that turn."""
+
+    author: Literal["bot", "user"] = Field(description="Whose words these are.")
+    text: str = Field(description="Their head as one line of plain text, cut short.")
+    at: datetime = Field(description="When that turn was sent.")
+
+
 class BotOut(BaseModel):
     bot_id: str
     name: str
@@ -347,6 +356,15 @@ class BotOut(BaseModel):
         description="The shared workspaces it is in, one each, while its seats "
         "there count: its owner reaches it and its managers let members bring "
         "their bots. Empty while bots in shared workspaces are off.",
+    )
+    last_message: Optional[BotLastMessage] = Field(
+        None, description="The last words of its chat; null before any."
+    )
+    last_message_pending: bool = Field(
+        False,
+        description="Its latest run has settled and its words are not in "
+        "last_message yet; they are written just after, so read the list again "
+        "shortly.",
     )
     created_at: datetime
     updated_at: datetime

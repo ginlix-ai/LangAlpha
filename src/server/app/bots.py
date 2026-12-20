@@ -23,6 +23,7 @@ from src.server.app.threads.items import thread_list_item
 from src.server.dependencies.principal import ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
+    BotLastMessage,
     BotOptionsOut,
     BotProfileOption,
     BotOut,
@@ -37,9 +38,11 @@ from src.server.models.bot import (
 from src.server.models.conversation import WorkspaceThreadsListResponse
 from src.server.services.bots import avatar as bot_avatar
 from src.server.services.bots import seats
+from src.server.services.automation_excerpt import plain_excerpt
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
 from src.server.utils.api import CurrentUserId
+from src.server.utils.thread_stamp import typed_words
 from src.utils.cache.throttle import throttle
 
 logger = logging.getLogger(__name__)
@@ -94,6 +97,20 @@ def _settings(row: dict[str, Any]) -> BotSettings:
     return settings.model_copy(update={"profile": running})
 
 
+def _last_message(row: dict[str, Any]) -> Optional[BotLastMessage]:
+    """The bot's reply in its latest turn with words, else what the person
+    typed in it, as one line."""
+    reply = plain_excerpt(row.get("last_reply_text") or "")
+    said = "" if reply else plain_excerpt(typed_words(row.get("last_user_text") or ""))
+    if not (reply or said):
+        return None
+    return BotLastMessage(
+        author="bot" if reply else "user",
+        text=reply or said,
+        at=row["last_turn_at"],
+    )
+
+
 def _out(row: dict[str, Any]) -> BotOut:
     conversation = row.get("conversation")
     return BotOut(
@@ -110,6 +127,8 @@ def _out(row: dict[str, Any]) -> BotOut:
         ),
         conversation=thread_list_item(conversation) if conversation is not None else None,
         seats=[BotSeat.model_validate(s) for s in row.get("seats", ())],
+        last_message=_last_message(row),
+        last_message_pending=bool(row.get("last_message_pending")),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

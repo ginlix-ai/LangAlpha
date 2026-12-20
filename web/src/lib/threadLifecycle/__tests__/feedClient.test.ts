@@ -1191,6 +1191,67 @@ describe("threadLifecycleFeed — a bot's conversation", () => {
   const key = queryKeys.threads.botConversations();
   const bots = () => ({ threads: [conversation] });
 
+  it('reads the bots list again when a snapshot no longer has a run it holds live', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    // Consume the connection's first-snapshot resync so the periodic path runs.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, { threads: [{ ...conversation, run_status: 'running' }] });
+
+    // Still live in the snapshot: nothing to read.
+    conns[0].emit({
+      event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, unseen: [],
+      live: [{ thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r3', run_seq: 3, status: 'running', last_seen_run_seq: 2 }],
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    // Waiting on the person there, the change unheard: the list reads again.
+    conns[0].emit({
+      event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, unseen: [],
+      live: [{ thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r3', run_seq: 3, status: 'interrupted', last_seen_run_seq: 2 }],
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+
+    // Gone from it, its settle unheard: the list reads again.
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    conns[0].emit({ event: 'snapshot', as_of_seq: 4, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+
+    // So does one the list holds waiting on the person, once the snapshot has it no longer.
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, { threads: [{ ...conversation, run_status: 'interrupted' }] });
+    conns[0].emit({ event: 'snapshot', as_of_seq: 5, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it('reads the bots list again when a snapshot has a newer run than the list', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, bots());
+    const unseen = (runSeq: number) => [
+      { thread_id: 't-bot', workspace_id: 'ws-home', run_id: `r${runSeq}`, run_seq: runSeq, status: 'completed', last_seen_run_seq: 2 },
+    ];
+
+    // The run the list already has: nothing to read.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, live: [], unseen: unseen(3) });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    // A run that started and ended unheard: the list reads again.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: unseen(4) });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
   it("seeds its run state from the bots' conversations", async () => {
     queryClient.setQueryData(key, bots());
     startThreadLifecycleFeed(queryClient);

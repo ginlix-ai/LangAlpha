@@ -206,8 +206,15 @@
       "underBot": "Bot",
       "inWorkspace": "Workspace",
       "inBoth": "Both",
+      "moreBots_one": "{{count}} more bot",
+      "moreBots_other": "{{count}} more bots",
+      "showFewer": "Show fewer",
       "hideThreads": "Hide {{name}}'s threads",
-      "showThreads": "Show {{name}}'s threads"
+      "showThreads": "Show {{name}}'s threads",
+      "working": "Working…",
+      "waiting": "Waiting for you",
+      "you": "You: {{text}}",
+      "noMessages": "No messages yet"
     }
   },
   "workspace": {
