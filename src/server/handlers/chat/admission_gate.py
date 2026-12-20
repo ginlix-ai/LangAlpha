@@ -43,11 +43,10 @@ ADMISSION_CONFLICT_CODES = {
     *BUSY_STATES,
     "not_running",
     "request_cancelled",
-    # Retry-validation outcomes from ``resolve_retry_of``: protocol
-    # responses raised in-generator pre-START (run_handle is None, nothing
-    # was admitted). Without these codes they'd fall into the generic
-    # persist + mark_failed path — and a stale retry often coexists with a
-    # NEWER running turn whose tracker status mark_failed would clobber.
+    # Retry-validation outcomes from ``resolve_retry_of`` and START's
+    # ``StaleRetryError``: protocol responses, nothing admitted. Without
+    # these codes they'd reach the generic failure path, whose frame offers
+    # a retry or resend of a turn a newer one has replaced.
     "stale_retry",
     "not_retryable",
     # A START posted for a parked steer that a running turn read first.
