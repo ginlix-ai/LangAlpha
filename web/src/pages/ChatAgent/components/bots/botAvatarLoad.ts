@@ -7,7 +7,8 @@ export const loadBotAvatarView = importAgain(() => import('./BotAvatarView'));
 
 /** Fetches the drawing ahead of the first avatar. */
 export function preloadBotAvatar(): void {
-  void loadBotAvatarView();
+  // The lazy boundary retries a failed preload when the avatar mounts.
+  void loadBotAvatarView().catch(() => {});
 }
 
 /** A row or card that wakes the avatars in it, where the nearest interactive

@@ -1,7 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { firstLine } from '@/lib/bots';
-import type { StoredBotLook } from '@/types/bots';
-import { BotAvatar } from './BotAvatar';
 
 /**
  * A bot's conversation before anything is said in it: who it is and what it
@@ -11,12 +9,10 @@ import { BotAvatar } from './BotAvatar';
  * way) it holds the place blank rather than show the ordinary prompt and then
  * swap.
  */
-export function BotChatEmpty({ name, description, look }: {
+export function BotChatEmpty({ name, description }: {
   name: string;
   /** Undefined while the bot's record is on its way. */
   description: string | undefined;
-  /** `bot.settings.avatar`; absent draws the look seeded from the name. */
-  look?: StoredBotLook;
 }) {
   const { t } = useTranslation();
   if (!name) return <div data-testid="bot-chat-empty" />;
@@ -24,7 +20,6 @@ export function BotChatEmpty({ name, description, look }: {
   const learns = description !== undefined && !what;
   return (
     <div data-testid="bot-chat-empty" className="flex flex-col items-center gap-3 px-6 text-center">
-      <BotAvatar name={name} size={64} look={look} motion="live" />
       <div className="flex flex-col items-center gap-1">
         <h2 className="title-font text-lg font-semibold" style={{ color: 'var(--color-text-primary)' }}>{name}</h2>
         {what && (

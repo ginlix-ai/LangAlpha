@@ -1,5 +1,7 @@
 {
   "chat": {
+    "pat": "摸摸 {{name}}",
+    "recall": "让 {{name}} 回到顶部",
     "placeholder": "给 {{name}} 发消息",
     "placeholderLoading": "可以继续给 {{name}} 发消息，消息会排队发送...",
     "emptyHint": "打个招呼，或者请 {{name}} 帮你做点什么。",
@@ -555,6 +557,7 @@
       "antenna": "天线",
       "sprout": "嫩芽",
       "beanie": "毛线帽",
+      "santa": "圣诞帽",
       "cap": "鸭舌帽",
       "bowtie": "领结",
       "spark": "闪光",

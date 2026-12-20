@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TRANSCRIPT_DISPLAY, TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import type { PlanStep } from '@/types/chat';
 import { BOT_LIVE_STEP_HOLD_MS } from '../../messageList/liveZoneTiming';
+import { BotMotionContext } from '../useBotChatMotion';
 import { BotLiveBubble } from '../BotLiveBubble';
 import { ANCHORED_TOGGLE_EVENT } from '../../../utils/anchoredToggle';
 
@@ -96,6 +97,34 @@ describe('BotLiveBubble', () => {
     act(() => { vi.advanceTimersByTime(10); });
     // The crossfade keeps the old phrase beside the new for a moment.
     expect(drawn(container)).toContain('Searching the web');
+  });
+
+  it.each([false, true])('steadies the latest activity for the character (plan %s)', (planned) => {
+    const clear = vi.fn();
+    const onActivity = vi.fn(() => clear);
+    const motion = { current: { onActivity, onInput: vi.fn() } };
+    const show = (props: Props) => (
+      <BotMotionContext value={motion}>
+        {inBot('bot-a', { latestTurn: true, steps: planned ? PLAN : [], ...props })}
+      </BotMotionContext>
+    );
+    const view = render(show({}));
+    view.rerender(show({ activity: 'search' }));
+    act(() => vi.advanceTimersByTime(BOT_LIVE_STEP_HOLD_MS - 1));
+    expect(onActivity).toHaveBeenLastCalledWith(undefined);
+    act(() => vi.advanceTimersByTime(1));
+    expect(onActivity).toHaveBeenLastCalledWith('search');
+    clear.mockClear();
+    view.rerender(show({ busy: true, latestTurn: false }));
+    expect(clear).toHaveBeenCalledOnce();
+    expect(onActivity).toHaveBeenLastCalledWith('search');
+    view.rerender(show({ busy: true }));
+    expect(onActivity).toHaveBeenLastCalledWith('message');
+    view.rerender(show({ waiting: true }));
+    expect(onActivity).toHaveBeenLastCalledWith(undefined);
+    clear.mockClear();
+    view.unmount();
+    expect(clear).toHaveBeenCalledOnce();
   });
 
   describe('the opened list', () => {

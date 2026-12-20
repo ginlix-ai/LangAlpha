@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BotCharacter } from '@/components/botCharacter/BotCharacter';
 import { lookHash, readLook, seededLook, type BotCharacterState } from '@/components/botCharacter/look';
 import type { StoredBotLook } from '@/types/bots';
+import { LiveBotCharacter, type LiveBotLabels } from './LiveBotCharacter';
 import { BOT_WAKE_ATTR } from './botAvatarLoad';
 
 /** How long a tap keeps a character awake on a touch screen. */
@@ -115,25 +116,30 @@ export interface BotAvatarProps {
    *  seeded from the name; a part this build does not know falls back to
    *  the name's. */
   look?: StoredBotLook;
-  /** `live` animates (the bot's own chat); `hover` (the default) stays still
-   *  until its row or card is pointed at, focused or tapped. */
-  motion?: 'live' | 'hover';
+  /** Only the chat header supplies controls. Other avatars wake on hover,
+   *  focus or tap without loading the chat's translations. */
+  liveLabels?: LiveBotLabels;
   /** What it is doing: shown live, or once woken. Idle when absent. */
   state?: BotCharacterState;
+  /** A header character can be pulled into the chat above the composer. */
+  playArea?: RefObject<HTMLDivElement | null>;
 }
 
 /**
  * A bot's avatar as drawn: its character, or its own photo, round. Loaded
  * apart from the entry through `BotAvatar`; import that, not this.
  */
-export function BotAvatar({ name, size = 22, look, motion = 'hover', state = 'idle' }: BotAvatarProps) {
+export function BotAvatar({ name, size = 22, look, liveLabels, state = 'idle', playArea }: BotAvatarProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const wake = useHoverWake(ref, motion === 'hover');
+  const wake = useHoverWake(ref, !liveLabels);
   const stored = readLook(look, name);
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const photo = stored?.kind === 'photo' && stored.url !== brokenUrl ? stored.url : null;
   const character = stored?.kind === 'character' ? stored : seededLook(name);
-  const shown: BotCharacterState = motion === 'live' ? state : wake === 'still' ? 'still' : wake === 'hello' ? 'hello' : state;
+  const shown = wake === 'awake' ? state : wake;
+  if (!photo && liveLabels) {
+    return <LiveBotCharacter key={name} labels={liveLabels} name={name} look={character} size={size} state={state} playArea={playArea} />;
+  }
   return (
     <span
       ref={ref}

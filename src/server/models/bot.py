@@ -39,7 +39,7 @@ AvatarHue = Literal[
 ]
 AvatarEyes = Literal["dots", "strokes", "ovals", "calm"]
 AvatarAccessory = Literal[
-    "none", "glasses", "headphones", "antenna", "sprout", "beanie", "cap", "bowtie", "spark", "bamboo"
+    "none", "glasses", "headphones", "antenna", "sprout", "beanie", "cap", "bowtie", "spark", "santa", "bamboo"
 ]
 AvatarKit = Literal["standard", "panda"]
 #: Hues and accessories only the panda kit has.

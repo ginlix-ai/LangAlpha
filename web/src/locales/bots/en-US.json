@@ -1,5 +1,7 @@
 {
   "chat": {
+    "pat": "Pat {{name}}",
+    "recall": "Bring {{name}} back to the header",
     "placeholder": "Message {{name}}",
     "placeholderLoading": "Type a follow-up to steer {{name}}...",
     "emptyHint": "Say hello, or ask {{name}} for something.",
@@ -563,6 +565,7 @@
       "antenna": "Antenna",
       "sprout": "Sprout",
       "beanie": "Beanie",
+      "santa": "Santa hat",
       "cap": "Cap",
       "bowtie": "Bow tie",
       "spark": "Spark",

@@ -144,3 +144,100 @@
 @keyframes bc-ghey { 68% { transform: scale(0.82); opacity: 0.7; } 78% { transform: scaleX(1.04); } }
 @keyframes bc-ghop { 10% { transform: scale(0.74); opacity: 0.6; } 22% { transform: scaleX(1.06); } 30%, 100% { transform: none; } }
 @keyframes bc-gponder { 0%, 100% { transform: translateX(-1.5px); } 50% { transform: translateX(1.5px); } }
+
+/* A pat moves the SVG while the work keeps playing on the body. */
+.bc-live { --tap-target-w: 40px; cursor: pointer; transform-origin: center 90%; }
+.bc-live .bot-ch { transform-origin: center 90%; }
+.bc-live[data-draggable] { cursor: grab; }
+.bc-live[data-roaming] { position: absolute; pointer-events: auto; }
+.bc-live[data-landing] { pointer-events: none; }
+
+.bc-live .bc-st-done :is(.bc-bd, .bc-gnd) {
+  animation-delay: 0s;
+  animation-duration: var(--bc-hello);
+  animation-iteration-count: 1;
+}
+.bc-st-searching .bc-bd { animation: bc-scan 3.4s ease-in-out infinite; } /* motion-exempt: search */
+.bc-st-searching .bc-ey { transform: translate(4px, -2px); animation: bc-sweep 3.4s ease-in-out infinite; } /* motion-exempt: search */
+.bc-st-reading .bc-ey { transform: translateY(4px); animation: bc-lines 3s infinite; } /* motion-exempt: reading */
+.bc-st-reading .bc-bd { animation: bc-breathe 3.6s ease-in-out infinite; } /* motion-exempt: breath */
+.bc-st-coding .bc-bd { animation: bc-type 1.8s ease-in-out infinite; } /* motion-exempt: keystrokes */
+.bc-st-coding .bc-ey { transform: translateY(4px); }
+.bc-st-coding .bc-ex { transform: scaleY(.6); }
+/* Keep the glints inside the patches and lenses. */
+.bc-live:is([data-kit="panda"], [data-gear="glasses"]) :is(.bc-st-reading, .bc-st-searching, .bc-st-coding) .bc-ey {
+  animation: none;
+  transform: translateY(1px);
+}
+.bc-live[data-gear="glasses"] .bc-st-reading [data-part="accessory"] { transform: translateY(-2px); }
+.bc-live[data-reaction][data-gear="cap"] [data-part="accessory"] {
+  transform-origin: 50px 30px;
+  transform: translateY(-4px) rotate(-12deg);
+  transition: transform var(--motion-quick) var(--ease-out);
+}
+.bc-live[data-reaction] .bc-ex { transform: none; }
+.bc-live[data-reaction] .bc-pom {
+  transform-box: fill-box;
+  transform-origin: center top;
+  animation: bc-bloom var(--motion-reveal) var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-ch .bc-flurry > g {
+    animation: bc-flake 1.8s ease-in-out both; /* motion-exempt: snow on three pats */
+  }
+  .bot-ch .bc-flurry > g:nth-child(even) { animation-delay: var(--motion-fold); }
+}
+@keyframes bc-flake {
+  0% { opacity: 0; translate: -4px -22px; }
+  24% { opacity: 1; translate: 4px -10px; }
+  66% { opacity: 1; translate: -3px 4px; }
+  100% { opacity: 0; translate: 3px 16px; }
+}
+.bc-live .bot-ch .bc-flower { animation: bc-bloom var(--motion-enter) var(--ease-out); transform-origin: center; transform-box: fill-box; }
+.bc-live[data-reaction="delight"][data-gear="headphones"] .bot-ch { animation: bc-dance .55s ease-in-out 4; } /* motion-exempt: dance */
+@media (prefers-reduced-motion: no-preference) {
+  [data-bot-title] > .bc-live .bot-ch {
+    transform-origin: center;
+    transition: scale var(--motion-quick) var(--ease-out);
+  }
+  @media (hover: hover) {
+    /* Let the flight reach the button at its measured size before enlarging. */
+    [data-bot-title]:hover > .bc-live:not(:active, [data-landing]) .bot-ch { scale: 1.25; }
+  }
+  /* Pointer capture reads the button's bounds while pressed. */
+  .bc-live:active .bot-ch { scale: 1.08 0.86; }
+  .bc-live .bc-st-idle .bc-ey {
+    translate: var(--gaze, none);
+    transition: translate var(--motion-press) var(--ease-out);
+  }
+  .bc-live[data-tracking] .bc-st-idle .bc-ey { animation: none; }
+}
+@keyframes bc-scan {
+  0%, 100% { transform: none; }
+  16%, 33% { transform: rotate(6deg); }
+  55%, 74% { transform: rotate(-6deg); }
+}
+@keyframes bc-sweep {
+  0%, 100% { transform: none; }
+  12%, 33% { transform: translate(5px, -2px); }
+  50%, 74% { transform: translate(-5px, 2px); }
+}
+@keyframes bc-lines {
+  0%, 100% { transform: translate(-4px, 1px); }
+  27% { transform: translate(4px, 1px); }
+  33% { transform: translate(-4px, 4px); }
+  60% { transform: translate(4px, 4px); }
+  66% { transform: translate(-4px, 7px); }
+  93% { transform: translate(4px, 7px); }
+}
+@keyframes bc-type {
+  0%, 32%, 60%, 100% { transform: none; }
+  8%, 24%, 51% { transform: rotate(-2deg) scale(1.025, .94); }
+  16%, 43% { transform: rotate(2deg) scale(1, .99); }
+  74%, 88% { transform: rotate(2deg) translateY(-2px); }
+}
+@keyframes bc-bloom { from { transform: scale(.1) rotate(-40deg); } }
+@keyframes bc-dance {
+  25% { transform: translateY(-7%) rotate(-12deg); }
+  75% { transform: translateY(-7%) rotate(12deg); }
+}

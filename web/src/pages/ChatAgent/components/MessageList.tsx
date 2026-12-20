@@ -360,10 +360,15 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   }, [bot, turned, running, waitingOnReader, newestTurn]);
   // What the running turn is doing, named on its bubble: a string, so the
   // turn's foot draws again only when it changes, not on every streamed frame.
-  const currentActivity = React.useMemo(
-    () => (live.has(newestTurn) ? liveActivityKey(turnSteps(liveReplies.get(newestTurn) ?? [], rootDir)) : null),
-    [live, newestTurn, liveReplies, rootDir],
-  );
+  const currentActivity = React.useMemo(() => {
+    const replies = liveReplies.get(newestTurn);
+    if (!replies || !live.has(newestTurn)) return null;
+    // A direct reply has no tool step. It can still be streaming when the
+    // typewriter is caught up or switched off.
+    const tail = replies.at(-1);
+    const writing = tail?.isStreaming && Array.isArray(tail.contentSegments) && tail.contentSegments.at(-1)?.type === 'text';
+    return liveActivityKey(turnSteps(replies, rootDir)) ?? (writing ? 'message' : null);
+  }, [live, newestTurn, liveReplies, rootDir]);
   const [collapseClock] = React.useState(() => new CollapseClock());
 
   // How each settled turn ended quietly. A subagent's transcript has no wake

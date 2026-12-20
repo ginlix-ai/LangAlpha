@@ -47,8 +47,9 @@
 
    A committing button presses in to `--press-scale` and back, over
    `--motion-press`, so a click lands without moving anything around it.
-   Hover changes color or background, and nothing in the app scales on
-   hover. The scale needs its own duration beside the colors' quick one, and a
+   Hover changes a control's color or background. The bot in the chat
+   header enlarges its drawing while the button keeps its size.
+   The scale needs its own duration beside the colors' quick one, and a
    transition list cannot be split across two classes, so this carries the
    whole list: give a control `press` in place of its `transition-*` class,
    never beside one. Still under reduced motion. */

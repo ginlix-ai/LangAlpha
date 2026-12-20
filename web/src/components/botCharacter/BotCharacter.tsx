@@ -35,7 +35,7 @@ function compactView(worn: Worn | null): string {
 }
 
 /** Accessories drawn over the body rather than behind it. */
-const FRONT: ReadonlySet<BotAccessory> = new Set(['headphones', 'glasses', 'bowtie', 'beanie', 'cap']);
+const FRONT: ReadonlySet<BotAccessory> = new Set(['headphones', 'glasses', 'bowtie', 'beanie', 'cap', 'santa']);
 
 /** Two decimals, so a path stays short. */
 const n = (x: number) => Math.round(x * 100) / 100;
@@ -148,6 +148,30 @@ function wear(accessory: Exclude<BotAccessory, 'none' | 'glasses'>, s: ShapeGeom
           </g>
         ),
       };
+    case 'santa': {
+      const [y, w] = CAP[shape];
+      const top = Math.max(3, t - 18);
+      const tip = 50 + w + 7;
+      const fold = 50 + w * 0.55;
+      const pomY = top + 20;
+      const trim = { fill: INK.snow, stroke: HUE_FILL.snow.shade, strokeWidth: 1.2 };
+      return {
+        top,
+        bottom: Math.max(y + 5.6, pomY + 8.6),
+        half: tip + 8.6 - 50,
+        node: (
+          <g>
+            <path
+              d={`M${50 - w} ${y} Q${50 - w * 0.62} ${top} 58 ${top} Q${tip} ${top} ${tip} ${pomY} L${fold} ${top + 12} L${50 + w} ${y}Z`}
+              style={fill(INK.holly)}
+            />
+            <path d={`M${fold} ${top + 12} Q${tip - 3} ${top + 10} ${tip} ${pomY} L${50 + w} ${y}Z`} style={fill(INK.hollyShade)} />
+            <rect x={48 - w} y={y - 5} width={2 * w + 4} height="10" rx="5" style={trim} />
+            <circle className="bc-pom" cx={tip} cy={pomY} r="8" style={trim} />
+          </g>
+        ),
+      };
+    }
     case 'beanie': {
       const h = dome(s, shape, 1.5);
       const band = { x: n(50 - h.w - 1.5), y: h.y - 3.5, w: n(2 * h.w + 3), h: 8 };
@@ -308,9 +332,10 @@ export interface BotCharacterProps {
   /** Seconds into its loops, so bots side by side do not blink in step. */
   phase?: number;
   className?: string;
+  reaction?: 'smile' | 'delight';
 }
 
-export function BotCharacter({ look, size, state = 'idle', phase = 0, className }: BotCharacterProps) {
+export function BotCharacter({ look, size, state = 'idle', phase = 0, className, reaction }: BotCharacterProps) {
   const gid = `bc${useId().replace(/[^\w-]/g, '')}`;
   const shape = look.shape;
   const s = SHAPES[shape];
@@ -328,7 +353,7 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
     <g transform={`translate(${x} ${s.ey})`}>
       <g className="bc-e">
         <g className="bc-ex">
-          <Eye kind={look.eyes} state={state} glint={!compact} color={eyeColor} panda={panda} />
+          <Eye kind={look.eyes} state={reaction ? 'hello' : state} glint={!compact} color={eyeColor} panda={panda} />
         </g>
       </g>
     </g>
@@ -375,6 +400,17 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
           data-part="body"
           style={look.hue === 'snow' ? { fill: c.base, stroke: c.shade, strokeWidth: 1.2 } : fill(c.base)}
         />
+        {reaction === 'delight' && look.accessory === 'sprout' && (
+          <g transform={`translate(50 ${s.top - 22})`}>
+            <path d="M0 13V0" style={line(INK.leafStem, 2)} />
+            <g className="bc-flower">
+              {[0, 60, 120, 180, 240, 300].map((angle) => (
+                <ellipse key={angle} cy="-6" rx="4" ry="6" transform={`rotate(${angle})`} style={fill(HUE_FILL.rose.light)} />
+              ))}
+              <circle r="5" style={fill(HUE_FILL.ochre.base)} />
+            </g>
+          </g>
+        )}
         {front && worn && <g data-part="accessory">{worn.node}</g>}
         {look.face && (
           <>
@@ -392,6 +428,18 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
         )}
         {look.accessory === 'glasses' && <g data-part="accessory"><Glasses s={s} /></g>}
       </g>
+      {reaction === 'delight' && look.accessory !== 'sprout' && (
+        look.accessory === 'santa' ? (
+          <g className="bc-flurry">
+            {[[6, 23], [93, 46], [9, 70], [87, 83]].map(([x, y], i) => (
+              <g key={i} transform={`translate(${x} ${y})`}>
+                <path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4" style={line(HUE_FILL.blue.light, 3)} />
+                <circle r="3" style={fill(INK.glint)} />
+              </g>
+            ))}
+          </g>
+        ) : <path d={starPath(8, 24, 1) + starPath(90, 14, 1.35)} style={fill(HUE_FILL.ochre.light)} />
+      )}
       {state === 'working' && !compact && (
         <g className="bc-orb">
           <circle cx="50" cy={s.top - 4} r="3.2" style={{ fill: c.light, stroke: c.shade, strokeWidth: 1.2 }} />
