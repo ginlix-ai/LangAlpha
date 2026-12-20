@@ -24,8 +24,12 @@ CA, trusted through ``NODE_EXTRA_CA_CERTS`` in the CLI's environment only.
   completing steps 1 and 2, and a ``Bash`` call; ``CLOSE_OUT_BASH_FIRST``
   makes the same calls the other way round, ``CLOSE_OUT_BASH`` the ``Bash``
   call alone, ``CLOSE_OUT_UNKNOWN`` a call to a tool that does not exist,
-  and ``CLOSE_OUT_FAIL`` is answered 529 on the close-out's request.
+  ``CLOSE_OUT_FAIL`` is answered 529 on the close-out's request, and
+  ``CLOSE_OUT_BLANK`` with no blocks, as is the CLI's ask after it.
 - ``RECALL``: answer with every earlier ``FACT:`` line the CLI sent.
+- ``EMPTY``: answer with no blocks at all until the CLI asks again with its
+  note that the reply showed nothing (``NO_OUTPUT``), then as ``ECHO``;
+  ``EMPTY_ALWAYS`` answers that ask with no blocks too.
 - ``FAIL_AUTH`` / ``FAIL_LIMIT``: refuse with 401 / 429.
 - ``overloaded_after_compaction``: answer that many requests that resume
   from a compaction's summary with 529.
@@ -57,6 +61,8 @@ STATUS_429 = "x-fake-status-429"
 CLOSE_OUT_ASK = "not marked finished"
 #: The text of the close-out's reply, which must never reach the stream.
 CLOSE_OUT_TEXT = "Closing out the plan now."
+#: What the CLI's own ask says after a reply that had no blocks.
+NO_OUTPUT = "previous response had no visible output"
 #: The calls each ``CLOSE_OUT`` prompt's close-out reply makes, in order.
 CLOSE_OUT_CALLS = {
     "CLOSE_OUT": ["UpdatePlan", "Bash"],
@@ -122,6 +128,11 @@ def plan(body: dict[str, Any]) -> list[dict[str, Any]]:
         elif _texts(blocks):
             result = None
     think = {"type": "thinking", "thinking": "Reasoning about it.", "signature": "sig-" + uuid.uuid4().hex}
+    said = " ".join(t for blocks in turns for t in _texts(blocks))
+    if "EMPTY" in said and ("EMPTY_ALWAYS" in said or NO_OUTPUT not in said):
+        return []
+    if "CLOSE_OUT_BLANK" in said and any(CLOSE_OUT_ASK in b.get("text", "") for blocks in turns for b in blocks):
+        return []
     if "CLOSE_OUT" in prompt and turns and any(CLOSE_OUT_ASK in b.get("text", "") for b in turns[-1]):
         mode = next(word for word in prompt.split() if word.startswith("CLOSE_OUT"))
         names = CLOSE_OUT_CALLS.get(mode, CLOSE_OUT_CALLS["CLOSE_OUT"])

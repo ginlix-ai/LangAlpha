@@ -61,7 +61,7 @@ from src.llms.claude_code import PLAN_NOTICE_KEY, ClaudeCodeTarget, PlanLimit, P
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 from .conftest import TEST_KEY
-from .fake_api import CLOSE_OUT_TEXT, TOKEN, FakeMessagesAPI, unified
+from .fake_api import CLOSE_OUT_TEXT, NO_OUTPUT, TOKEN, FakeMessagesAPI, unified
 from .harness import bash, new_graph, run_turn, spec
 
 pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio]
@@ -864,6 +864,30 @@ async def test_a_reply_cut_at_the_output_limit_is_committed_with_its_continuatio
 
 
 @pytest.mark.needs_host("loopback")
+@pytest.mark.parametrize("prompt", ["EMPTY please", "EMPTY_ALWAYS please"])
+async def test_a_reply_with_no_blocks_is_dropped_and_the_cli_asking_again_carries_the_turn(prompt):
+    """The CLI keeps no record of a reply with nothing in it: it asks Claude
+    again, once, with a note of its own, and the turn reads on to that."""
+    graph = new_graph()
+    async with FakeMessagesAPI() as api:
+        values = await turn(api, graph, "t-empty", [HumanMessage(prompt)])
+        asked = len(api.model_requests)
+        await turn(api, graph, "t-empty", [HumanMessage("next")])
+        nxt = api.model_requests[asked]
+    replies = [m for m in values["messages"] if isinstance(m, AIMessage)]
+    assert asked == 2
+    assert [m.text for m in replies] == ([""] if "ALWAYS" in prompt else [f"ECHO [Your {NO_OUTPUT}. Please continue and produce a user-visible response.]"])
+    entries = values["claude_session"]["entries"]
+    recorded = {(e.get("message") or {}).get("id") for e in entries if e.get("type") == "assistant"}
+    assert recorded == {m.response_metadata["claude_message_id"] for m in replies if m.text}
+    assert any(NO_OUTPUT in json.dumps(e.get("message")) for e in entries if e.get("type") == "user"), \
+        "the CLI's ask is kept, so the session resumes as the CLI wrote it"
+    # Where Claude last answered holds with no reply kept: the next turn
+    # sends only what came after it, as the session already has the prompt.
+    assert json.dumps(nxt["messages"]).count(prompt) == 1
+
+
+@pytest.mark.needs_host("loopback")
 async def test_an_at_path_in_user_text_reaches_claude_as_written(tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("do-not-read-7731")
@@ -1280,6 +1304,19 @@ async def test_steers_waiting_as_a_query_ends_are_the_turns_next_query_up_to_its
     async with FakeMessagesAPI() as api:
         await _steered_turn(api, _Inbox(endless=True), ToolNode([]), "t-endless", [HumanMessage("hello")])
         assert len(api.model_requests) == TURN_QUERIES
+
+
+@pytest.mark.needs_host("loopback")
+async def test_a_steer_after_a_query_answered_only_empty_is_sent_without_the_query_again():
+    """The CLI's session has the query, though no reply to it was kept: the
+    steer goes after it, as after any answer."""
+    async with FakeMessagesAPI() as api:
+        inbox = _Inbox()
+        inbox.send("Use the other file.")
+        values, _ = await _steered_turn(api, inbox, ToolNode([]), "t-empty-steer", [HumanMessage("EMPTY_ALWAYS please")])
+        again = api.model_requests[2]
+    assert json.dumps(again["messages"]).count("EMPTY_ALWAYS please") == 1
+    assert [type(m).__name__ for m in values["messages"]][:2] == ["HumanMessage", "AIMessage"]
 
 
 @pytest.mark.needs_host("loopback")
@@ -1701,8 +1738,9 @@ async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_re
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("prompt, requested", [("CLOSE_OUT_BASH", 2), ("CLOSE_OUT_UNKNOWN", 3), ("CLOSE_OUT_FAIL", 2)],
-                         ids=["no-plan-call", "unknown-tool", "request-fails"])
+@pytest.mark.parametrize("prompt, requested",
+                         [("CLOSE_OUT_BASH", 2), ("CLOSE_OUT_UNKNOWN", 3), ("CLOSE_OUT_FAIL", 2), ("CLOSE_OUT_BLANK", 3)],
+                         ids=["no-plan-call", "unknown-tool", "request-fails", "blank"])
 async def test_a_close_out_that_keeps_nothing_leaves_the_turn_ending_on_its_answer(prompt, requested):
     """A reply with no plan call is not kept, and neither is its ask, which
     the next turn's prompt would otherwise hand Claude again. A call the CLI

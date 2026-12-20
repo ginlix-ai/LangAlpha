@@ -295,6 +295,11 @@ class _Run:
         self.queries = 1
         #: What the query running now may do (``again``).
         self.query = ORDINARY
+        #: The last reply the CLI kept no record of (``unrecorded``), while no
+        #: reply has come after it: kept if the run ends there, so the thread
+        #: still marks where Claude last answered and the next turn sends
+        #: only what came after it.
+        self.blank: AIMessage | None = None
         #: When the CLI was last handed something to send Claude (a query, or
         #: the results of a batch) or reported itself started, on this
         #: server's clock: the request it sends next starts after it.
@@ -509,6 +514,15 @@ class _Run:
         if self._pump.done():
             await self.finish()
         raise ClaudeTurnFailed("api_error", f"assistant message {message.id} ended before its message_stop")
+
+    def unrecorded(self, message_id: str, ai: AIMessage) -> bool:
+        """Whether the CLI kept no record of a whole message because it held nothing.
+
+        A reply with no blocks gets no record: the CLI asks Claude again, once,
+        with a note of its own, and that answer is the next message. The
+        note's record goes out with the next step's.
+        """
+        return message_id not in self._assistant and not ai.content and not ai.tool_calls and not ai.invalid_tool_calls
 
     def assistant_records(self, message_id: str) -> list[str]:
         """The records the CLI wrote for an assistant message it has finished streaming.
@@ -1347,9 +1361,15 @@ def build_claude_code_graph(
             return Command(update=turn.compacted(state, run), goto="model")
         if message is None:
             await run.finish()
-            if sent := await turn.again(state, config, run):
-                return Command(update={"messages": sent, **turn.commit(run.store.drain())},
+            blank, run.blank = [run.blank] if run.blank is not None else [], None
+            # A close-out's ask goes with its reply, as when it is kept below.
+            dropped = _still_in(state, run.query.dropped) if blank and run.query.keep is not None else []
+            blank = [] if dropped else blank
+            if sent := await turn.again({**state, "messages": [*state["messages"], *blank]}, config, run):
+                return Command(update={"messages": [*dropped, *blank, *sent], **turn.commit(run.store.drain())},
                                goto="model" if turn.started else held[0])
+            if blank or dropped:
+                return await end(turn, state, run, gone=dropped, kept=blank)
             if plan is not None and (step := await plan.close_out_step(turn, state, run)) is not None:
                 return step
             return await end(turn, state, run)
@@ -1358,6 +1378,13 @@ def build_claude_code_graph(
         await run.complete(message)
         if message.restarted:
             return Command(goto="model")
+        if run.unrecorded(message.id, ai):
+            ai.response_metadata.setdefault("model_name", turn.spec.model)
+            ai.response_metadata[CATALOG_MODEL_KEY] = turn.spec.catalog_model
+            ai.response_metadata[CLAUDE_MESSAGE_ID] = message.id
+            run.blank = ai
+            return Command(goto="model")
+        run.blank = None
         if (keep := run.query.keep) is not None:
             kept = keep(ai)
             ids = {c["id"] for c in kept.tool_calls}
@@ -1393,14 +1420,15 @@ def build_claude_code_graph(
             goto="tools" if ai.tool_calls else "model",
         )
 
-    async def end(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run, gone: Sequence[RemoveMessage] = ()) -> Command:
+    async def end(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run, gone: Sequence[RemoveMessage] = (),
+                  kept: Sequence[AIMessage] = ()) -> Command:
         """The step that ends the turn as its query ended, taking ``gone``
-        out first: the end reads the thread without them."""
+        out first and adding ``kept``: the end reads the thread as they leave it."""
         ids = {r.id for r in gone}
-        state = {**state, "messages": [m for m in state["messages"] if m.id not in ids]}
+        state = {**state, "messages": [*(m for m in state["messages"] if m.id not in ids), *kept]}
         update = {**turn.commit(run.store.drain()), **(await turn.ended(state, run)), RULES_KEY: turn.reading(run)}
-        if gone:
-            update["messages"] = [*gone, *update.get("messages", [])]
+        if gone or kept:
+            update["messages"] = [*gone, *kept, *update.get("messages", [])]
         return Command(update=update, goto=END)
 
     async def given_up(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run) -> Command:
