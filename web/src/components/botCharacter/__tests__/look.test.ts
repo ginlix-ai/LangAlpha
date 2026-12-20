@@ -14,6 +14,11 @@ describe('seededLook', () => {
     expect(seededLook('iris')).toEqual(seededLook('IRIS'));
   });
 
+  it('keeps existing name picks when the accessory picker gains a seasonal hat', () => {
+    expect(seededLook('Iris').accessory).toBe('glasses');
+    expect(seededLook('Quant').accessory).toBe('spark');
+  });
+
   it('keeps to the standard kit', () => {
     for (const name of ['Iris', 'Quant', 'Juniper', 'Atlas', 'Pip', 'Wren', 'Ledger', 'Mochi', 'Sol']) {
       const look = seededLook(name);
@@ -81,6 +86,13 @@ describe('withKit and shuffledLook', () => {
 });
 
 describe('lookFromWords', () => {
+  it('recognizes the Santa hat as one part and keeps later choices', () => {
+    for (const words of ['Santa hat', 'Christmas hat', '圣诞帽']) {
+      expect(lookFromWords(words, base)).toEqual({ ...base, accessory: 'santa' });
+    }
+    expect(lookFromWords('Santa hat, then a beanie', base).accessory).toBe('beanie');
+  });
+
   it('sets the parts its words name and nothing else', () => {
     expect(lookFromWords('a calm blue bean with glasses', base)).toEqual({ ...base, eyes: 'calm', hue: 'blue', shape: 'bean', accessory: 'glasses' });
     expect(lookFromWords('something lovely', base)).toEqual(base);

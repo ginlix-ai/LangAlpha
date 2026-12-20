@@ -11,6 +11,15 @@ const draw = (look: Partial<CharacterLook>, size = 64, state: (typeof BOT_CHARAC
 const part = (svg: SVGElement, name: string) => svg.querySelector(`[data-part="${name}"]`);
 
 describe('BotCharacter', () => {
+  it('keeps the Santa hat on and saves the snowfall for delight', () => {
+    const look = { ...base, accessory: 'santa' } as const;
+    const { container, rerender } = render(<BotCharacter look={look} size={64} reaction="smile" />);
+    expect(container.querySelector('.bc-pom')).not.toBeNull();
+    expect(container.querySelector('.bc-flurry')).toBeNull();
+    rerender(<BotCharacter look={look} size={64} reaction="delight" />);
+    expect(container.querySelector('.bc-flurry')).not.toBeNull();
+  });
+
   it('draws every body with every accessory, the accessory on it', () => {
     for (const shape of BOT_SHAPES) {
       for (const accessory of BOT_ACCESSORIES) {

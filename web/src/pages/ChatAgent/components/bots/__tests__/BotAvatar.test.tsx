@@ -58,6 +58,26 @@ describe('BotAvatar', () => {
     expect(state()).toBe('working');
   });
 
+  it('dozes only while idle and wakes for a pointer or work', () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<BotAvatar name="Iris" look={look} motion="live" />);
+      act(() => vi.advanceTimersByTime(90_000));
+      expect(state()).toBe('sleeping');
+      pointer('pointerEnter', screen.getByTestId('bot-avatar'));
+      expect(state()).toBe('idle');
+      act(() => vi.advanceTimersByTime(90_000));
+      expect(state()).toBe('sleeping');
+      rerender(<BotAvatar name="Iris" look={look} motion="live" state="searching" />);
+      act(() => vi.advanceTimersByTime(90_000));
+      expect(state()).toBe('searching');
+      rerender(<BotAvatar name="Iris" look={look} motion="live" />);
+      expect(state()).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('elsewhere', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
