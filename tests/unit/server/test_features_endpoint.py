@@ -35,6 +35,25 @@ async def features_client():
 
 class TestGetFeatures:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("override", [None, False, True])
+    async def test_bots_browser_and_finder_default_on_and_honor_saved_choices(
+        self, features_client, override
+    ):
+        keys = ("bots", "browser", "finder_sync")
+        prefs = _prefs(None if override is None else dict.fromkeys(keys, override))
+        with patch(
+            "src.server.services.features.get_user_preferences",
+            new=AsyncMock(return_value=prefs),
+        ):
+            resp = await features_client.get("/api/v1/features")
+        assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        for key in keys:
+            assert by_key[key]["gate"] == "opt_out"
+            assert by_key[key]["enabled"] is (override is not False)
+            assert by_key[key]["user_override"] is override
+
+    @pytest.mark.asyncio
     async def test_lists_catalog_with_effective_state(self, features_client, sample_feature):
         with patch(
             "src.server.services.features.get_user_preferences",

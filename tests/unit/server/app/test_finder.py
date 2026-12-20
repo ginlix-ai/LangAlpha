@@ -29,6 +29,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest_asyncio.fixture
 async def client(monkeypatch):
+    monkeypatch.setattr("src.server.services.features.get_user_preferences", AsyncMock(return_value={}))
     monkeypatch.setattr(runtime, "store", InMemoryStore(), raising=False)
     monkeypatch.setattr(
         leases,
@@ -80,6 +81,14 @@ async def test_metadata_only_and_no_command_or_delete_routes(client, monkeypatch
     }
     direct = await client.get("list?path=workspaces")
     assert [item["name"] for item in direct.json()["entries"]] == [WORKSPACE]
+
+
+async def test_opt_out_blocks_an_existing_lease(client, monkeypatch):
+    prefs = {"other_preference": {"feature_overrides": {"finder_sync": False}}}
+    monkeypatch.setattr(
+        "src.server.services.features.get_user_preferences", AsyncMock(return_value=prefs)
+    )
+    assert (await client.get("list")).status_code == 403
 
 
 async def test_policy_applies_to_an_existing_lease(client, monkeypatch):

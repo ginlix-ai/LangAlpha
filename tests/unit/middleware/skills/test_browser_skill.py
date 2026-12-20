@@ -1,12 +1,12 @@
-"""The browser skill is offered only to a person who turned the browser on."""
+"""The browser skill follows the user's Browser setting."""
 
 import harness.agent.middleware.skills.registry as registry
 from harness.agent.middleware.skills.registry import get_skill_registry
 from src.config.features import FeatureGate, feature_catalog
 
 
-def test_the_browser_is_opt_in_and_owns_its_skill():
-    assert feature_catalog()["browser"].gate is FeatureGate.OPT_IN
+def test_the_browser_is_opt_out_and_owns_its_skill():
+    assert feature_catalog()["browser"].gate is FeatureGate.OPT_OUT
     assert registry.builtin_skills()["browser"].feature == "browser"
 
 
