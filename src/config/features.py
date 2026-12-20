@@ -262,8 +262,8 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
-    # Drain workers that ignore personal Finder settings before offering
-    # this switch. On rollback to those builds disable Finder deployment-wide.
+    # Older workers ignore opt-outs and their Reset can erase them. Keep
+    # Finder disabled with gate: grant during the transition (deploy/k8s/README.md).
     "finder_sync": FeatureSpec(
         key="finder_sync",
         label="Finder sync",

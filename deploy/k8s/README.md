@@ -812,6 +812,9 @@ replica the turns wait in the outbox until a pod is up.
 
 ## Upgrade
 
+**Crossing the release that adds the Finder sync switch?** Follow
+[the two-stage rollout](#finder-sync-transition) before changing tags.
+
 Set the new tags in your overlay and apply. The new pod migrates in its init
 container, under one Postgres lock, before it starts; the old pods keep
 serving, on a schema newer than their build, until it is ready. A migration
@@ -820,6 +823,43 @@ logs <pod> -c migrate`). A web-only change rolls only the web pods; streams
 through them reconnect. A pack that writes accounts under a sign-in provider
 of its own writes them only once every backend runs it, since an old pod
 replaces those addresses at the next sign-in (see [Rollback](#rollback)).
+
+### Finder sync transition
+
+Older backends can accept an existing Finder lease or issue a new one even
+after a user turns sync off on a newer backend. They can also erase the
+choice on Reset preferences. A single rolling update can serve both versions,
+even with one replica.
+
+1. Deploy the new backend with these temporary overrides merged into the
+   overlay's `config.production.yaml`. Keep both fields together. The kill
+   switch denies access. The `grant` gate prevents toggle writes and makes
+   the older Reset code retain both true and false values for these keys.
+
+   ```yaml
+   features:
+     finder_sync: {enabled: false, gate: grant}
+     browser: {enabled: false, gate: grant}
+     bots: {enabled: false, gate: grant}
+   ```
+
+2. Wait for `kubectl -n langalpha rollout status deployment/backend` and
+   verify that no old workers still serve traffic, including through other
+   routes to the same database. Restore the intended feature settings and
+   apply again. Verify that an opted-out account gets 403 on both a new
+   Finder lease and a file request with an otherwise valid lease.
+
+For a rollback across this boundary, apply the overrides **on the current
+image first** and finish that rollout. Keep them in place when deploying
+the older image and until every backend is upgraded again. A plain
+`rollout undo` can restore the old ConfigMap as well as the image.
+
+Before routing requests to the older image, block
+`PUT /api/v1/features/{key}` and `DELETE /api/v1/users/me/preferences`
+at every entry point. Keep those blocks until all older workers stop.
+An old save can overwrite the entire set of switches with a stale copy,
+and an old reset can drop other switches. If you cannot isolate those
+writes, roll back to an image with the new preference handling instead.
 
 ### Migrating as a step of your own
 
@@ -830,6 +870,9 @@ and set `SKIP_MIGRATIONS=true` on the backend, which then only waits for
 Postgres.
 
 ## Rollback
+
+For an image that predates the Finder switch, follow the
+[Finder sync transition](#finder-sync-transition) instead.
 
 Set the previous tags and apply, or `kubectl -n langalpha rollout undo
 deployment/backend` (and `deployment/web`). The older image's migrate step
