@@ -1,15 +1,14 @@
-import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SlidersHorizontal } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
-import { ToggleSwitch } from '@/components/ui/switch';
 import { BOTS_FEATURE } from '@/hooks/useBots';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
-import { useNavPrefs, setNavPrefs, type NavOrderBy } from '../utils/navPrefs';
+import { useNavPrefs, setNavPrefs, type BotThreadsPlace, type NavOrderBy } from '../utils/navPrefs';
 
 const WORKSPACE_CHOICES: readonly (number | 'all')[] = [5, 10, 'all'];
 const THREAD_CHOICES: readonly number[] = [5, 10, 20];
 const ORDER_CHOICES: readonly NavOrderBy[] = ['activity', 'name', 'custom'];
+const BOT_THREADS_CHOICES: readonly BotThreadsPlace[] = ['bot', 'workspace', 'both'];
 
 interface ChoiceGroupProps<T extends string | number> {
   label: string;
@@ -49,26 +48,13 @@ function ChoiceGroup<T extends string | number>({ label, choices, value, format,
   );
 }
 
-/** A yes-or-no option: its name toggles it as well as the switch. */
-function ToggleOption({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) {
-  const id = useId();
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <label htmlFor={id} className="text-xs font-medium cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
-        {label}
-      </label>
-      <ToggleSwitch id={id} checked={checked} onChange={onChange} />
-    </div>
-  );
-}
-
 /**
  * Display options for the navigation panel — how many workspaces stay visible
  * and the thread page size per workspace. Persisted via navPrefs.
  */
 export default function NavDisplayOptions() {
   const { t } = useTranslation();
-  const { workspaceLimit, threadPageSize, orderBy, groupBotThreads } = useNavPrefs();
+  const { workspaceLimit, threadPageSize, orderBy, botThreadsIn } = useNavPrefs();
   const botsOn = useFeatureEnabled(BOTS_FEATURE);
 
   return (
@@ -115,10 +101,12 @@ export default function NavDisplayOptions() {
           onSelect={(c) => setNavPrefs({ threadPageSize: c })}
         />
         {botsOn && (
-          <ToggleOption
-            label={t('nav.bots.groupThreads')}
-            checked={groupBotThreads}
-            onChange={() => setNavPrefs({ groupBotThreads: !groupBotThreads })}
+          <ChoiceGroup
+            label={t('nav.bots.threadsIn')}
+            choices={BOT_THREADS_CHOICES}
+            value={botThreadsIn}
+            format={(c) => (c === 'bot' ? t('nav.bots.underBot') : c === 'workspace' ? t('nav.bots.inWorkspace') : t('nav.bots.inBoth'))}
+            onSelect={(c) => setNavPrefs({ botThreadsIn: c })}
           />
         )}
       </PopoverContent>

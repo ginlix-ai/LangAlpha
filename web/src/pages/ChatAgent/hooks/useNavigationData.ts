@@ -7,6 +7,7 @@ import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { CACHE_ONLY_META, queryKeys } from '../../../lib/queryKeys';
 import {
   getNavThreadsSnapshot,
+  navThreadsEpoch,
   setSharedWorkspaceThreads,
   subscribeNavThreads,
   type ThreadRecord,
@@ -14,7 +15,9 @@ import {
 } from '@/lib/navThreadsStore';
 import type { ResourceTier, ThreadsResponse, Workspace, WorkspacesResponse } from '@/types/api';
 import { getWorkspaces, getWorkspaceThreads, reorderWorkspaces } from '../utils/api';
+import { THREAD_LIST_MAX } from '../utils/api/threads';
 import { workspaceThreadsQuery } from '../utils/threadQueries';
+import { navHidesBotWork, useNavHidesBotWork } from '../utils/navBotThreads';
 import { pinWorkspaceRow, rankCachedWorkspaces, renameWorkspaceRow, unrankCachedWorkspaces } from './workspaceRowActions';
 import {
   absorbThreadOrder,
@@ -143,7 +146,7 @@ function withShownMore(page: ThreadRecord[], stored: ThreadRecord[] | undefined)
  */
 export function navThreadRows(queryClient: QueryClient, wsId: string): ThreadRecord[] {
   const stored = getNavThreadsSnapshot()[wsId]?.threads;
-  const page = queryClient.getQueryData(workspaceThreadsQuery(wsId, getNavPrefs().threadPageSize).queryKey);
+  const page = queryClient.getQueryData(workspaceThreadsQuery(wsId, getNavPrefs().threadPageSize, navHidesBotWork(queryClient)).queryKey);
   if (!page) return stored ?? [];
   return orderNavThreads(wsId, withShownMore(page.threads ?? [], stored)).threads;
 }
@@ -152,6 +155,7 @@ export function useNavigationData(currentWorkspaceId: string) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const { workspaceLimit, threadPageSize, orderBy } = useNavPrefs();
+  const hideBotWork = useNavHidesBotWork();
   const orderVersion = useSyncExternalStore(subscribeNavOrder, getNavOrderVersion);
 
   // Pure: assembles the frozen order without writing it. The commit-phase
@@ -364,7 +368,7 @@ export function useNavigationData(currentWorkspaceId: string) {
   }, [showAll, workspaceLimit, allFetched.length, totalCount]);
 
   const { isLoading: currentWsThreadsLoading } = useQuery({
-    ...workspaceThreadsQuery(currentWorkspaceId, threadPageSize),
+    ...workspaceThreadsQuery(currentWorkspaceId, threadPageSize, hideBotWork),
     enabled: !!currentWorkspaceId,
   });
 
@@ -387,7 +391,7 @@ export function useNavigationData(currentWorkspaceId: string) {
   // lifecycle-feed resync — see CACHE_ONLY_META for what that opt-in attests to.
   const pageData = useQueries({
     queries: observedWsIds.map((wsId) => ({
-      ...workspaceThreadsQuery(wsId, threadPageSize),
+      ...workspaceThreadsQuery(wsId, threadPageSize, hideBotWork),
       enabled: false,
       meta: CACHE_ONLY_META,
     })),
@@ -445,7 +449,11 @@ export function useNavigationData(currentWorkspaceId: string) {
   mergedThreadsRef.current = mergedThreads;
 
   const expandWorkspace = useCallback((wsId: string) => {
+    // A read that lands after the store was reset holds rows of the lists
+    // reset away (another filter's): it writes nothing.
+    const epoch = navThreadsEpoch();
     const mergeFetched = (data: ThreadsResponse) => {
+      if (navThreadsEpoch() !== epoch) return;
       // Keep already-paged-in threads; the fetched first page wins on overlap.
       const have = getNavThreadsSnapshot()[wsId]?.threads || [];
       const pageIds = new Set((data.threads || []).map((t) => t.thread_id));
@@ -458,7 +466,7 @@ export function useNavigationData(currentWorkspaceId: string) {
       }));
     };
 
-    const threadsKey = workspaceThreadsQuery(wsId, threadPageSize).queryKey;
+    const threadsKey = workspaceThreadsQuery(wsId, threadPageSize, hideBotWork).queryKey;
     const cached = queryClient.getQueryData(threadsKey);
     if (cached) {
       mergeFetched(cached);
@@ -470,13 +478,14 @@ export function useNavigationData(currentWorkspaceId: string) {
       [wsId]: { threads: prev[wsId]?.threads || [], loading: true, total: prev[wsId]?.total },
     }));
 
-    queryClient.fetchQuery(workspaceThreadsQuery(wsId, threadPageSize)).then(mergeFetched).catch(() => {
+    queryClient.fetchQuery(workspaceThreadsQuery(wsId, threadPageSize, hideBotWork)).then(mergeFetched).catch(() => {
+      if (navThreadsEpoch() !== epoch) return;
       setSharedWorkspaceThreads(prev => ({
         ...prev,
         [wsId]: { threads: prev[wsId]?.threads || [], loading: false, total: prev[wsId]?.total },
       }));
     });
-  }, [queryClient, orderThreads, threadPageSize]);
+  }, [queryClient, orderThreads, threadPageSize, hideBotWork]);
 
   // Show more: grow the prefix (limit = shown + page, offset 0) rather than
   // offset-paging the tail. `offset = shown.length` is only correct while the
@@ -486,9 +495,14 @@ export function useNavigationData(currentWorkspaceId: string) {
   // until reload). Re-requesting the current top costs a few small rows and
   // can't desync; when nothing new exists, the fresh total retires the button.
   const loadMoreThreads = useCallback(async (wsId: string) => {
-    if (loadMoreInflightRef.current.has(wsId)) return;
-    loadMoreInflightRef.current.add(wsId);
     const shown = mergedThreadsRef.current[wsId]?.threads || [];
+    // One flight per workspace and epoch: a request from before a reset
+    // writes nothing when it lands, so it must not hold off the next one.
+    const epoch = navThreadsEpoch();
+    const flight = `${epoch}:${wsId}`;
+    // One read returns no more than this, so a longer prefix is out of reach.
+    if (loadMoreInflightRef.current.has(flight) || shown.length >= THREAD_LIST_MAX) return;
+    loadMoreInflightRef.current.add(flight);
     setSharedWorkspaceThreads(prev => ({
       ...prev,
       [wsId]: {
@@ -498,7 +512,9 @@ export function useNavigationData(currentWorkspaceId: string) {
       },
     }));
     try {
-      const data = await getWorkspaceThreads(wsId, shown.length + threadPageSize, 0) as ThreadsResponse;
+      const limit = Math.min(shown.length + threadPageSize, THREAD_LIST_MAX);
+      const data = await getWorkspaceThreads(wsId, limit, 0, null, false, hideBotWork) as ThreadsResponse;
+      if (navThreadsEpoch() !== epoch) return; // the lists it extends were reset meanwhile
       const stored = getNavThreadsSnapshot()[wsId];
       const have = stored?.threads?.length ? stored.threads : shown;
       // Server copies win on overlap (same rule as expandWorkspace's merge).
@@ -509,14 +525,14 @@ export function useNavigationData(currentWorkspaceId: string) {
       // another tab), and keeping it would pin a ghost until reload.
       const pageRows = data.threads || [];
       const pageIds = new Set(pageRows.map((t) => t.thread_id));
-      const isCompleteList = pageRows.length < shown.length + threadPageSize;
+      const isCompleteList = pageRows.length < limit;
       const extras = isCompleteList ? [] : have.filter((t) => !pageIds.has(t.thread_id));
       const { order, threads } = orderThreads(wsId, [...pageRows, ...extras]);
       // The response head IS the current page-0 — write it and the fresh total
       // back to the cache entry, which the render path treats as the authority
       // for both. Without this a stale cached total keeps the button alive
       // after the server list shrank (rows archived from another surface).
-      queryClient.setQueryData(workspaceThreadsQuery(wsId, threadPageSize).queryKey, (prev) => ({
+      queryClient.setQueryData(workspaceThreadsQuery(wsId, threadPageSize, hideBotWork).queryKey, (prev) => ({
         limit: threadPageSize, offset: 0, ...prev, threads: pageRows.slice(0, threadPageSize), total: data.total ?? prev?.total,
       }));
       absorbThreadOrder(wsId, order);
@@ -526,6 +542,7 @@ export function useNavigationData(currentWorkspaceId: string) {
       }));
     } catch (e) {
       console.warn('[useNavigationData] Failed to load more threads:', e);
+      if (navThreadsEpoch() !== epoch) return;
       setSharedWorkspaceThreads(prev => ({
         ...prev,
         [wsId]: {
@@ -535,9 +552,9 @@ export function useNavigationData(currentWorkspaceId: string) {
         },
       }));
     } finally {
-      loadMoreInflightRef.current.delete(wsId);
+      loadMoreInflightRef.current.delete(flight);
     }
-  }, [threadPageSize, orderThreads, queryClient]);
+  }, [threadPageSize, hideBotWork, orderThreads, queryClient]);
 
   const loadAll = useCallback(() => {
     // The page-in effect above fetches the remainder once this flips.

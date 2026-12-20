@@ -167,6 +167,7 @@ async def workspace_threads_for_member(
     sort_order: str = "desc",
     platform_prefix: Optional[str] = None,
     archived: bool = False,
+    hide_bot_work_of: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """``get_workspace_threads`` for a shared workspace as ``member`` sees
     it, ordered by their own pin."""
@@ -181,6 +182,9 @@ async def workspace_threads_for_member(
         + _platform(params, platform_prefix)
         + f" AND {_sql.listed()}"
     )
+    if hide_bot_work_of:
+        params["hide_work_of"] = hide_bot_work_of
+        where += f" AND {_sql.not_bot_work_of('%(hide_work_of)s')}"
     pinned = "" if archived else "t.is_pinned DESC, "
     return await _page(
         f"SELECT COUNT(*) AS total FROM {viewer_threads('%(member)s')} t WHERE {where}",

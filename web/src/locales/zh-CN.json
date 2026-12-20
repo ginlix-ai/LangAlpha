@@ -171,6 +171,7 @@
     "unpinThread": "取消置顶",
     "archiveThread": "归档",
     "openInNewTab": "在新标签页中打开",
+    "showInWorkspace": "在工作区中显示",
     "pinToTop": "置顶",
     "renameThread": "重命名",
     "threadTitle": "对话标题",
@@ -201,7 +202,10 @@
       "settings": "设置",
       "showMore_one": "再显示 {{count}} 个",
       "showMore_other": "再显示 {{count}} 个",
-      "groupThreads": "把 Bot 的对话归到它下面",
+      "threadsIn": "Bot 交办的对话显示在",
+      "underBot": "Bot",
+      "inWorkspace": "工作区",
+      "inBoth": "两处",
       "hideThreads": "收起 {{name}} 的对话",
       "showThreads": "展开 {{name}} 的对话"
     }

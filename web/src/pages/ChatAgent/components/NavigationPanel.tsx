@@ -13,8 +13,19 @@ import {
   subscribeNavExpansion,
   getNavExpansionVersion,
   toggleWorkspaceExpansion,
+  useRevealRequest,
+  finishReveal,
 } from './navExpansionStore';
+import { BOTS_FEATURE, useBots } from '@/hooks/useBots';
+import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { cachedThreadRow } from '@/lib/threadListCache';
+import { resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
+import { useNavPrefs } from '../utils/navPrefs';
+import { botFilterMoved, threadPlaces, useNavHidesBotWork, type ThreadPlaces } from '../utils/navBotThreads';
+import { THREAD_LIST_MAX } from '../utils/api/threads';
+import { useLiveThread } from '../utils/threadQueries';
 import { WorkspaceTreeRow, WorkspaceDragChip } from './NavigationRows';
+import { NavThreadActionsContext, type NavThreadActions } from './navThreadActions';
 import type { ThreadsData } from './NavigationRows';
 import { useArchiveThreadConfirm } from './threadArchiveAction';
 import { useThreadDeleteConfirm } from './threadDeleteAction';
@@ -23,8 +34,10 @@ import { NavTreeContext, useNavTreeKit, type DragGate } from './navTreeKit';
 import { isThreadRemoved } from '@/lib/deletedThreads';
 import { knownGroupChat } from '@/lib/groupChats';
 import { useQueryClient } from '@tanstack/react-query';
+import { isWorkspaceThreadsPage } from '@/lib/queryKeys';
 import { useAccount } from '@/hooks/useAccount';
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
+import type { Thread } from '@/types/api';
 import type { SharedNavRow } from './sharedNavRows';
 import { withCopy } from '@/i18n';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
@@ -121,6 +134,25 @@ function SharedGroup({ entries, onOpenPeople, renderSection }: {
 // deleted id that would otherwise page through the whole workspace.
 const MAX_REVEAL_PAGES = 20;
 
+/** Where an ordinary thread is listed: in its workspace alone. */
+const ORDINARY_PLACES: ThreadPlaces = { underBot: false, inWorkspace: true };
+
+/** Whether a further page could add rows to a workspace's list: the server
+ *  has more, and one read can still reach them. */
+function canPage(data: ThreadsData): boolean {
+  const loaded = (data.threads || []).length;
+  return typeof data.total === 'number' && loaded < data.total && loaded < THREAD_LIST_MAX;
+}
+
+/** Marks a row "Show in workspace" brought into view, for a moment. */
+function flashRow(row: Element): void {
+  row.classList.remove('nav-panel-row-flash');
+  // Restarts the animation on a row marked a moment ago.
+  void (row as HTMLElement).offsetWidth;
+  row.classList.add('nav-panel-row-flash');
+  row.addEventListener('animationend', () => row.classList.remove('nav-panel-row-flash'), { once: true });
+}
+
 /**
  * NavigationPanel -- hover-triggered overlay sidebar showing
  * Workspace and thread hierarchy.
@@ -191,6 +223,14 @@ function NavigationPanel({
   const handleShareThread = useCallback((wsId: string, threadId: string) => {
     setShareTarget({ workspaceId: wsId, threadId });
   }, []);
+  // The same actions for the rows the lead draws (a bot's threads). Pin stays
+  // out: it orders a workspace's list, which a bot's list does not follow.
+  const leadThreadActions = useMemo<NavThreadActions>(() => ({
+    onArchiveThread: onArchiveThread ? handleArchiveThread : undefined,
+    onRenameThread,
+    onShareThread: handleShareThread,
+    onDeleteThread: onDeleteThread ? handleDeleteThread : undefined,
+  }), [onArchiveThread, handleArchiveThread, onRenameThread, handleShareThread, onDeleteThread, handleDeleteThread]);
   // A shared workspace's people panel, opened from its row's menu.
   // Closing keeps the workspace, so the dialog leaves with its own content.
   const [people, setPeople] = useState<{ workspaceId: string; open: boolean } | null>(null);
@@ -206,17 +246,80 @@ function NavigationPanel({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version tracks in-place mutations
   const openFolders = useMemo(() => new Set(expandedWorkspaces), [version]);
 
-  // Open the current workspace before paint. Notify subscribers so the version
-  // tracks the folder state across cached panels.
+  // Where the sidebar lists the open thread. Its own record decides, read
+  // live or from any list holding its row, and a bot's thread waits for the
+  // bots too, to tell the person's own from a colleague's: undefined until
+  // both are known. Read as primitives, so a refetch of the thread or the
+  // bots does not undo a folder closed since.
+  const queryClient = useQueryClient();
+  const { data: features, isPending: featuresPending } = useFeatures();
+  const botsOn = isFeatureEnabled(features, BOTS_FEATURE);
+  const { data: bots, isError: botsFailed } = useBots();
+  const { botThreadsIn } = useNavPrefs();
+  const hideBotWork = useNavHidesBotWork();
+  const openThreadId = currentThreadId && currentThreadId !== '__default__' ? currentThreadId : null;
+  const liveThread = useLiveThread(openThreadId);
+  const liveRole = liveThread === undefined ? undefined : liveThread.bot_role ?? null;
+  const liveBotId = liveThread?.bot_id ?? null;
+  // Its row in the open workspace's list, which can land after the record
+  // failed: read from the list prop, so its arrival recomputes the place.
+  const listedRow = openThreadId && currentWorkspaceId
+    ? workspaceThreads[currentWorkspaceId]?.threads?.find((r) => r.thread_id === openThreadId)
+    : undefined;
+  const listedRole = listedRow ? ((listedRow.bot_role as Thread['bot_role']) ?? null) : undefined;
+  const listedBotId = (listedRow?.bot_id as string | null | undefined) ?? null;
+  const botIds = bots?.map((bot) => bot.bot_id).join(' ');
+  const botIdList = useMemo(() => botIds?.split(' ').filter(Boolean), [botIds]);
+  const openPlaces = useMemo<ThreadPlaces | undefined>(() => {
+    if (!openThreadId) return ORDINARY_PLACES;
+    const thread = liveRole !== undefined
+      ? { bot_role: liveRole, bot_id: liveBotId }
+      : listedRole !== undefined
+        ? { bot_role: listedRole, bot_id: listedBotId }
+        : cachedThreadRow(queryClient, (r) => r.thread_id === openThreadId);
+    if (thread && !thread.bot_id) return ORDINARY_PLACES;
+    // Unread flags are not flags off: a bot's thread opened from a link
+    // waits for them too.
+    if (featuresPending) return undefined;
+    if (!botsOn) return ORDINARY_PLACES;
+    if (!thread) return undefined;
+    // With the bots unreadable no thread is listed under one, and the
+    // workspace lists hold the handed-off ones (navHidesBotWork).
+    const ids = botIdList ?? (botsFailed ? [] : undefined);
+    return ids && threadPlaces(thread, botThreadsIn, ids);
+  }, [featuresPending, botsOn, openThreadId, liveRole, liveBotId, listedRole, listedBotId, queryClient, botIdList, botsFailed, botThreadsIn]);
+  const openUnderBot = openPlaces?.underBot;
+  const openInWorkspace = openPlaces?.inWorkspace;
+
+  // Open the current thread's workspace before paint. Notify subscribers so
+  // the version tracks the folder state across cached panels. A thread the
+  // Bots section lists is opened from there, so its workspace stays as it
+  // was; one whose place is still unknown waits, so the folder does not open
+  // and then turn out to have had no reason to. With the bots unreadable it
+  // opens, as it did before there were bots.
   React.useLayoutEffect(() => {
-    if (currentWorkspaceId) {
-      if (!expandedWorkspaces.has(currentWorkspaceId)) {
-        expandedWorkspaces.add(currentWorkspaceId);
-        notifyNavExpansion();
-      }
-      expandWorkspace(currentWorkspaceId);
+    if (!currentWorkspaceId) return;
+    if (openUnderBot ?? !botsFailed) return;
+    if (!expandedWorkspaces.has(currentWorkspaceId)) {
+      expandedWorkspaces.add(currentWorkspaceId);
+      notifyNavExpansion();
     }
-  }, [currentWorkspaceId, expandWorkspace]);
+    expandWorkspace(currentWorkspaceId);
+  }, [currentWorkspaceId, openUnderBot, botsFailed, expandWorkspace]);
+
+  // The workspace lists in hand were read under another filter: the person
+  // switched where the bots' threads show, or a bot of theirs is gone and its
+  // work is the workspace's again. Drop the pages in hand and read the open
+  // folders again. `botFilterMoved` records the filter for every panel, so
+  // whichever is visible does this, once.
+  React.useEffect(() => {
+    if (!isActive || !botFilterMoved(hideBotWork, botIdList)) return;
+    resetSharedWorkspaceThreads();
+    // Both copies: the one the panel goes back to had no sidebar observer
+    // meanwhile, so nothing kept it fresh.
+    void queryClient.resetQueries({ predicate: (query) => isWorkspaceThreadsPage(query.queryKey) });
+    for (const wsId of expandedWorkspaces) expandWorkspace(wsId);
+  }, [isActive, hideBotWork, botIdList, queryClient, expandWorkspace]);
 
   // Auto-reveal the active thread when it lives beyond the first page. A thread
   // you open can sit inside the collapsed "Show more" tail (it's older than the
@@ -226,34 +329,85 @@ function NavigationPanel({
   // MAX_REVEAL_PAGES. A thread known archived or deleted is in no page:
   // archiving the open thread drops its row before the navigation off it
   // lands, and a navigation is a transition that each landed page defers
-  // again, so paging for it walked the whole tail.
+  // again, so paging for it walked the whole tail. Nor is one listed under its
+  // bot alone, or one whose place is still unknown.
   const revealAttemptRef = useRef<{ key: string; pages: number }>({ key: '', pages: 0 });
-  const queryClient = useQueryClient();
   React.useEffect(() => {
     // Only the visible ChatView's panel pages threads. Up to 5 panels stay
     // mounted under display:none; without this each could fire MAX_REVEAL_PAGES
     // fetches for its own (hidden) current thread.
     if (!isActive) return;
-    if (!onLoadMoreThreads || !currentWorkspaceId) return;
-    if (!currentThreadId || currentThreadId === '__default__') return;
+    if (!onLoadMoreThreads || !currentWorkspaceId || !openThreadId) return;
     if (!expandedWorkspaces.has(currentWorkspaceId)) return;
+    if (!openInWorkspace) return;
     const listed = workspaces.some((ws) => ws.workspace_id === currentWorkspaceId)
       || !!sharedWorkspaces?.some((e) => e.workspace.workspace_id === currentWorkspaceId);
     if (!listed) return;
     const data = workspaceThreads[currentWorkspaceId];
     if (!data || data.loading) return;
     const loaded = data.threads || [];
-    if (loaded.some((thr) => thr.thread_id === currentThreadId)) return; // already visible
-    if (isThreadRemoved(currentThreadId)) return; // archived or deleted: no page holds it
-    if (knownGroupChat(queryClient, currentThreadId)) return; // a group chat: its own rows show it
-    if (typeof data.total !== 'number' || loaded.length >= data.total) return; // nothing more to page
+    if (loaded.some((thr) => thr.thread_id === openThreadId)) return; // already visible
+    if (isThreadRemoved(openThreadId)) return; // archived or deleted: no page holds it
+    if (knownGroupChat(queryClient, openThreadId)) return; // a group chat: its own rows show it
+    if (!canPage(data)) return; // nothing more to page
 
-    const key = `${currentWorkspaceId}:${currentThreadId}`;
+    const key = `${currentWorkspaceId}:${openThreadId}`;
     if (revealAttemptRef.current.key !== key) revealAttemptRef.current = { key, pages: 0 };
     if (revealAttemptRef.current.pages >= MAX_REVEAL_PAGES) return; // give up — leave "Show more" for manual paging
     revealAttemptRef.current.pages += 1;
     onLoadMoreThreads(currentWorkspaceId);
-  }, [isActive, currentWorkspaceId, currentThreadId, workspaces, sharedWorkspaces, workspaceThreads, onLoadMoreThreads, queryClient]);
+  }, [isActive, currentWorkspaceId, openThreadId, openInWorkspace, workspaces, sharedWorkspaces, workspaceThreads, onLoadMoreThreads, queryClient]);
+
+  // "Show in workspace" from a bot's thread: the store has opened the folder;
+  // the visible panel reads its threads, pages until the thread is among
+  // them as the auto-reveal above does, then scrolls to its row and marks it.
+  // A workspace past the ones the tree shows brings the rest in, as "Load
+  // all" does. A thread the list leaves out (one listed under its bot alone),
+  // or one past the paging bound, shows its workspace's row instead.
+  const revealRequest = useRevealRequest();
+  const requestAttemptRef = useRef({ seq: 0, pages: 0, loadedAll: false });
+  React.useEffect(() => {
+    if (!isActive || !revealRequest) return;
+    const { wsId, threadId, seq } = revealRequest;
+    if (requestAttemptRef.current.seq !== seq) {
+      requestAttemptRef.current = { seq, pages: 0, loadedAll: false };
+      expandWorkspace(wsId);
+    }
+    const attempt = requestAttemptRef.current;
+    const inTree = workspaces.some((ws) => ws.workspace_id === wsId)
+      || !!sharedWorkspaces?.some((e) => e.workspace.workspace_id === wsId);
+    if (!inTree) {
+      if (hasMore && onLoadMore && !attempt.loadedAll) {
+        attempt.loadedAll = true;
+        onLoadMore();
+      }
+      return; // waits for the workspace to join the tree
+    }
+    const show = (selector: string) => {
+      finishReveal(seq);
+      requestAnimationFrame(() => {
+        const section = rootRef.current?.querySelector(`[data-ws-id="${wsId}"]`);
+        const row = section?.querySelector(selector)?.closest('.nav-panel-row');
+        if (!row) return;
+        row.scrollIntoView({ block: 'center' });
+        flashRow(row);
+      });
+    };
+    const cached = cachedThreadRow(queryClient, (r) => r.thread_id === threadId);
+    if (cached && !threadPlaces(cached, botThreadsIn, botIdList ?? []).inWorkspace) {
+      return show('[data-nav-key="header"]');
+    }
+    const data = workspaceThreads[wsId];
+    if (!data || data.loading) return;
+    if ((data.threads || []).some((thr) => thr.thread_id === threadId)) {
+      return show(`[data-nav-key="thread:${threadId}:title"]`);
+    }
+    if (!canPage(data) || !onLoadMoreThreads || attempt.pages >= MAX_REVEAL_PAGES) {
+      return show('[data-nav-key="header"]');
+    }
+    attempt.pages += 1;
+    onLoadMoreThreads(wsId);
+  }, [isActive, revealRequest, workspaces, sharedWorkspaces, hasMore, onLoadMore, workspaceThreads, queryClient, botThreadsIn, botIdList, expandWorkspace, onLoadMoreThreads]);
 
   const toggleWorkspace = useCallback((wsId: string) => {
     // Capture pre-toggle state: only an *expand* should lazy-load threads.
@@ -441,7 +595,7 @@ function NavigationPanel({
           past the panel. The row cut off at the bottom says there is more. */}
       <div className="flex-1 overflow-y-auto scrollbar-none">
         <div className="py-2">
-          {lead}
+          <NavThreadActionsContext value={leadThreadActions}>{lead}</NavThreadActionsContext>
           <NavTreeContext value={navTree}>
           <TreeRoot
             ids={sortableIds}

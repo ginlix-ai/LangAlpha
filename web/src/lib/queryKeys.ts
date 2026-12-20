@@ -4,6 +4,16 @@ import type { DriveMemoQuery } from '@/types/drive';
 import type { ArtifactKind } from '@/types/artifacts';
 import { targetKeyPart } from '@/lib/artifactKind';
 
+/** Ends the key of a workspace page that leaves out the person's bots' work. */
+const NO_BOT_WORK = 'no-bot-work';
+
+/** Whether `key` is a workspace's first page of threads (`threads.page`),
+ *  either copy: with the person's bots' work or without it. A gallery or a
+ *  group chat list under the same prefix names its view in an object there. */
+export function isWorkspaceThreadsPage(key: readonly unknown[]): boolean {
+  return key[0] === 'threads' && key[1] === 'workspace' && typeof key[3] === 'number';
+}
+
 /**
  * Hierarchical query key factory for React Query, plus the query `meta`
  * contract that rides alongside it (see {@link CACHE_ONLY_META}).
@@ -261,7 +271,12 @@ export const queryKeys = {
     gallery:     (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'gallery', archived }],
     // The first `limit` rows, a finite list. The size is in the key because the
     // entry holds exactly that many rows, so a new size must miss the cache.
-    page:        (wsId: string, limit: number) => [...queryKeys.threads.byWorkspace(wsId), limit, 0],
+    // The sidebar's copy that leaves out the person's bots' handed-off
+    // threads is an entry of its own: its rows and total differ.
+    page:        (wsId: string, limit: number, hideBotWork = false) =>
+      hideBotWork
+        ? [...queryKeys.threads.byWorkspace(wsId), limit, 0, NO_BOT_WORK]
+        : [...queryKeys.threads.byWorkspace(wsId), limit, 0],
     // A shared workspace's group chats, which no other list holds. Under the
     // byWorkspace prefix, so renames, archives, deletes and the feed's
     // invalidations reach them as they reach the workspace's other lists;

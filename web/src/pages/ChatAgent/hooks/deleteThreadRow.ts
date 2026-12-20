@@ -31,4 +31,5 @@ export async function deleteThreadRow(
   );
   queryClient.invalidateQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
+  queryClient.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
 }

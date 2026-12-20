@@ -45,6 +45,7 @@ import { SharedWorkspaceMenuItems, type SharedNavRow } from './sharedNavRows';
 import { useLoadMoreFocus } from './loadMoreFocus';
 import { ThreadTreeRow, type ThreadEntry } from './navThreadRow';
 import { CHEVRON_CLASS, UnseenMark } from './navRowMarks';
+import { THREAD_LIST_MAX } from '../utils/api/threads';
 
 export interface ThreadsData {
   threads: ThreadEntry[];
@@ -395,9 +396,10 @@ function WorkspaceTreeRowImpl({
               </kit.ThreadItem>
             ))}
           </kit.ThreadList>
-          {/* Show more: the next page of threads for this workspace */}
+          {/* Show more: the next page of threads for this workspace, while
+              one read can still reach it */}
           {onLoadMoreThreads && typeof threadsData?.total === 'number'
-            && threads.length < threadsData.total && !threadsLoading && (
+            && threads.length < threadsData.total && threads.length < THREAD_LIST_MAX && !threadsLoading && (
             <button
               type="button"
               data-nav-key="show-more"

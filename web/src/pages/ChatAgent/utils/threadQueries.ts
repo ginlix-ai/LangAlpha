@@ -46,11 +46,15 @@ export function threadForkCountQuery(threadId: string) {
   });
 }
 
-/** A workspace's newest `limit` threads, the list the sidebar and dashboard read. */
-export function workspaceThreadsQuery(workspaceId: string, limit: number) {
+/**
+ * A workspace's newest `limit` threads, the list the sidebar and dashboard
+ * read. `hideBotWork` leaves out the person's bots' handed-off threads, as
+ * the sidebar lists them when they show under their bot alone.
+ */
+export function workspaceThreadsQuery(workspaceId: string, limit: number, hideBotWork = false) {
   return queryOptions({
-    queryKey: queryKeys.threads.page(workspaceId, limit),
-    queryFn: () => getWorkspaceThreads(workspaceId, limit, 0) as Promise<ThreadsResponse>,
+    queryKey: queryKeys.threads.page(workspaceId, limit, hideBotWork),
+    queryFn: () => getWorkspaceThreads(workspaceId, limit, 0, null, false, hideBotWork) as Promise<ThreadsResponse>,
     staleTime: 30_000,
   });
 }

@@ -122,6 +122,11 @@ async def list_threads(
         description="List archived threads instead of active ones. Requires "
         "workspace_id — the archived view is per-workspace only.",
     ),
+    bot_work: bool = Query(
+        True,
+        description="False leaves out the threads the caller's own bots "
+        "handed work to. Applies only with workspace_id.",
+    ),
     group_chats: bool = Query(
         False,
         description="List only the group chats of the shared workspace "
@@ -160,13 +165,16 @@ async def list_threads(
             workspace = await db_get_workspace(workspace_id)
             access = await workspace_access(workspace, x_user_id)
             shared_list = access.is_shared
+            hide = None if bot_work else x_user_id
             if shared_list:
                 threads, total = await workspace_threads_for_member(
-                    workspace_id, x_user_id, team_ids=access.team_ids, archived=archived, **page
+                    workspace_id, x_user_id, team_ids=access.team_ids, archived=archived,
+                    hide_bot_work_of=hide, **page
                 )
             else:
                 threads, total = await get_workspace_threads(
-                    workspace_id=workspace_id, archived=archived, **page
+                    workspace_id=workspace_id, archived=archived,
+                    hide_bot_work_of=hide, **page
                 )
         else:
             # The recent threads across workspaces include the shared ones

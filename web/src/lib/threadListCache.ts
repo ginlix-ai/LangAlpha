@@ -40,13 +40,18 @@ export function insertOptimisticThread(queryClient: QueryClient, thread: Thread)
 }
 
 /**
- * Read a workspace's thread lists, the recent threads and the palette's
- * search answers again once the server holds a change to one of their rows.
+ * Read a workspace's thread lists, the recent threads, the bots' lists and
+ * the palette's search answers again once the server holds a change to one
+ * of their rows.
  */
 export function refreshThreadLists(queryClient: QueryClient, workspaceId: string): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.searchAll() });
+  // A bot's list holds threads of every workspace, and the change may have
+  // taken this one's row out of it already (an archive), so all are read
+  // again: a person has a few bots.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
 }
 
 /**

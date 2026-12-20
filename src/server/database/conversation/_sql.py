@@ -66,6 +66,18 @@ def listed(alias: str = "t") -> str:
     )
 
 
+def not_bot_work_of(user_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is anything but work a bot of the user
+    ``user_sql`` names handed off, for a list that shows those threads under
+    their bot. ``IS NOT TRUE`` keeps a thread with no role, where
+    ``NOT (...)`` would drop it. Deleting a bot clears its threads' marks, so
+    they rejoin the list on their own."""
+    return (
+        f"({alias}.bot_role = '{BOT_WORK}' AND {alias}.bot_id IN"
+        f" (SELECT b.bot_id FROM bots b WHERE b.user_id = {user_sql})) IS NOT TRUE"
+    )
+
+
 def current_handle_join(alias: str = "h", thread: str = "t") -> str:
     """The join a list query reads each thread's current handle through:
     select ``<alias>.handle``, and join it after the page is cut, beside the

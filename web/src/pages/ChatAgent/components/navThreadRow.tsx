@@ -10,7 +10,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUser } from '@/hooks/useUser';
 import {
-  Pin, Archive, Copy, ExternalLink, Pencil, Share2, Link2, Trash2,
+  Pin, Archive, Copy, ExternalLink, FolderOpen, Pencil, Share2, Link2, Trash2,
 } from 'lucide-react';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -197,6 +197,8 @@ export interface ThreadTreeRowProps {
   onRenameThread?: (wsId: string, threadId: string, title: string, previousTitle: string) => void;
   onShareThread?: (wsId: string, threadId: string) => void;
   onDeleteThread?: (wsId: string, threadId: string, title: string) => void;
+  /** Brings the thread into view under its workspace (a bot's thread row). */
+  onShowInWorkspace?: (wsId: string, threadId: string) => void;
   /** Drawn in the gutter in place of the run state: a group chat's glyph.
    *  Only where the run state sits in the gutter. */
   mark?: React.ReactNode;
@@ -221,6 +223,7 @@ interface ThreadRowMenuProps {
   onCloseAutoFocus: (event: Event) => void;
   /** The thread's path in the app, for opening it in a new tab where one can open (useOpenInNewTab). */
   threadPath: string;
+  onShowInWorkspace?: () => void;
   onCopyLink: () => void;
   /** Copies the thread's handle; absent for a thread without one. */
   onCopyHandle?: () => void;
@@ -233,7 +236,7 @@ interface ThreadRowMenuProps {
 
 // A thread row's right-click menu. Mounted only while open.
 function ThreadRowMenu({
-  isPinned, onCloseAutoFocus, threadPath, onCopyLink, onCopyHandle, onTogglePin, onRename, onShare, onArchive, onDelete,
+  isPinned, onCloseAutoFocus, threadPath, onShowInWorkspace, onCopyLink, onCopyHandle, onTogglePin, onRename, onShare, onArchive, onDelete,
 }: ThreadRowMenuProps) {
   const { t } = useTranslation();
   const openInNewTab = useOpenInNewTab();
@@ -246,7 +249,13 @@ function ThreadRowMenu({
           {t('nav.openInNewTab')}
         </ContextMenuItem>
       )}
-      {onOpenInNewTab && (onTogglePin || onRename) && <ContextMenuSeparator />}
+      {onShowInWorkspace && (
+        <ContextMenuItem onSelect={onShowInWorkspace}>
+          <FolderOpen className="h-4 w-4" />
+          {t('nav.showInWorkspace')}
+        </ContextMenuItem>
+      )}
+      {(onOpenInNewTab || onShowInWorkspace) && (onTogglePin || onRename) && <ContextMenuSeparator />}
       {onTogglePin && (
         <ContextMenuItem onSelect={onTogglePin}>
           <Pin className="h-4 w-4" />
@@ -259,7 +268,7 @@ function ThreadRowMenu({
           {t('nav.renameThread')}
         </ContextMenuItem>
       )}
-      {(onOpenInNewTab || onTogglePin || onRename) && <ContextMenuSeparator />}
+      {(onOpenInNewTab || onShowInWorkspace || onTogglePin || onRename) && <ContextMenuSeparator />}
       {onShare && (
         <ContextMenuItem onSelect={onShare}>
           <Share2 className="h-4 w-4" />
@@ -305,6 +314,7 @@ function ThreadTreeRowImpl({
   onRenameThread,
   onShareThread,
   onDeleteThread,
+  onShowInWorkspace,
   mark,
   trailing,
   card = true,
@@ -495,6 +505,7 @@ function ThreadTreeRowImpl({
         isPinned={isPinned}
         onCloseAutoFocus={handleMenuCloseAutoFocus}
         threadPath={threadPath(tid)}
+        onShowInWorkspace={onShowInWorkspace ? () => onShowInWorkspace(wsId, tid) : undefined}
         onCopyLink={copyLink}
         onCopyHandle={handle ? copyHandle : undefined}
         onTogglePin={onPinThread ? () => onPinThread(wsId, tid, !isPinned) : undefined}

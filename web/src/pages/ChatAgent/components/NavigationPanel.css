@@ -68,6 +68,32 @@ button.nav-panel-row {
 /* Terminal marks the open thread with a prompt too: its title carries
    rail-prompt (styles/cardStyle.css). */
 
+/* A row "Show in workspace" brought into view: a neutral wash, a step past
+   hover's, that fades back to the row's own fill. The row may be a button,
+   which the accent never washes (DESIGN.md, Accent discipline). */
+.nav-panel-row-flash {
+  /* motion-exempt: how long a found row stays marked, a wait, not a transition */
+  animation: nav-row-flash 1.6s var(--ease-out);
+}
+
+@keyframes nav-row-flash {
+  0%, 35% { background-color: var(--color-border-strong); }
+  100% { background-color: var(--nav-row-fill); }
+}
+
+/* With less motion the mark still has to be seen: it holds, unfaded, for the
+   same time and then goes, where the app-wide rule would end it at once. */
+@media (prefers-reduced-motion: reduce) {
+  .nav-panel-row-flash {
+    /* motion-exempt: the same wait, held still */
+    animation: nav-row-flash-held 1.6s step-end 1 !important;
+  }
+}
+
+@keyframes nav-row-flash-held {
+  0%, 100% { background-color: var(--color-border-strong); }
+}
+
 /* Terminal sets the sidebar's rows a size down. */
 .sidebar .nav-panel-row .text-sm {
   font-size: var(--cs-text-row, 0.875rem);

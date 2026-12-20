@@ -303,18 +303,25 @@ export async function stopCommand(threadId: string, commandId: string): Promise<
  * @param {number} offset - Pagination offset (default: 0)
  * @returns {Promise<Object>} Response with threads array, total, limit, offset
  */
+/** The most threads one read of a workspace's list returns. */
+export const THREAD_LIST_MAX = 100;
+
 export async function getWorkspaceThreads(
   workspaceId: string,
   limit: number = 20,
   offset: number = 0,
   platformPrefix: string | null = null,
   archived: boolean = false,
+  hideBotWork: boolean = false,
 ) {
   if (!workspaceId) throw new Error('Workspace ID is required');
   const params: Record<string, string | number | boolean> = { workspace_id: workspaceId, limit, offset };
   if (platformPrefix) params.platform_prefix = platformPrefix;
   // Only sent when true — the hot path never carries archived rows.
   if (archived) params.archived = true;
+  // Leaves out what the caller's own bots handed work to, which the sidebar
+  // can list under each bot instead.
+  if (hideBotWork) params.bot_work = false;
   const { data } = await api.get('/api/v1/threads', { params });
   return data;
 }
