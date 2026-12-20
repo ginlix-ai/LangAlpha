@@ -75,14 +75,14 @@ class _Browser:
 
 
 async def _browser(workspace_id: str, user_id: str, *, start: bool = False) -> _Browser:
-    """The browser a route acts on: in a workspace the caller reaches as its
-    files' routes do, for a caller who turned the browser on, on a kind of
-    computer with a browser, while it runs, or started with *start*. Raises
-    ``_NoBrowser`` where there is none to reach."""
+    """Use the workspace's file access rules and the caller's Browser setting.
+
+    Start the computer only when requested. Raise ``_NoBrowser`` if the
+    browser is unavailable or the computer is stopped.
+    """
     workspace, _ = await reached_workspace_on_computer(workspace_id, user_id)
     viewer = preview_viewer(workspace, user_id)
-    # Each person's own switch: in a shared workspace the owner's says nothing
-    # about whether a member turned the browser on.
+    # A shared workspace's owner cannot turn Browser on for its members.
     if not await user_feature_enabled(user_id, "browser"):
         raise _NoBrowser("unavailable")
     if start:

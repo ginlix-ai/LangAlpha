@@ -33,7 +33,7 @@ async def allowed(user_id: str) -> bool:
     flag = system_flag("finder_sync")
     if not flag.enabled or org_value(current.features, "finder_sync") is False:
         return False
-    # The default gate needs no preference or plan lookup per file.
+    # Deployments with an unconditional gate can skip the per-file preference lookup.
     return flag.gate is FeatureGate.NONE or await features.feature_enabled_for_account(
         user_id, "finder_sync", current
     )

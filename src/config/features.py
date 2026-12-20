@@ -159,9 +159,7 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
-    # Off in every deployment until one turns it on; then each person opts in.
-    # Off, every bots route answers 404, and the bots a person made keep their
-    # rows and threads until it is on again.
+    # Turning Bots off hides the routes but keeps the person's bots and threads.
     "bots": FeatureSpec(
         key="bots",
         label="Bots",
@@ -170,8 +168,8 @@ _OWN: dict[str, FeatureSpec] = {
             "name, each with one conversation that keeps going. A bot hands "
             "longer work to threads, which show under it in the sidebar."
         ),
-        enabled=False,
-        gate=FeatureGate.OPT_IN,
+        enabled=True,
+        gate=FeatureGate.OPT_OUT,
         category=FeatureCategory.CHAT,
         preview=True,
         guide=FeatureGuide(
@@ -216,7 +214,7 @@ _OWN: dict[str, FeatureSpec] = {
             "yourself."
         ),
         enabled=True,
-        gate=FeatureGate.OPT_IN,
+        gate=FeatureGate.OPT_OUT,
         category=FeatureCategory.TOOLS,
         preview=True,
         guide=FeatureGuide(
@@ -269,6 +267,14 @@ _OWN: dict[str, FeatureSpec] = {
         label="Finder sync",
         description="Allow a paired Mac to download and edit files in Finder.",
         enabled=True,
+        gate=FeatureGate.OPT_OUT,
+        category=FeatureCategory.TOOLS,
+        guide=FeatureGuide(
+            on_if="you want to work with files in Finder on your Mac.",
+            off_if="you only work with files in the app.",
+            good_to_know="You still need to approve sync on your Mac.",
+            caution="Turning this off stops syncing. macOS may keep downloaded copies.",
+        ),
     ),
     # On for everyone, with no switch of the person's own: their memos live in
     # it. A deployment turns it off for all in ``config.yaml``.

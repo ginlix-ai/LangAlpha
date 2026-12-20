@@ -58,7 +58,7 @@ export function useRightPanel({
   computer?: Computer | null;
   /** The workspace is shared with the reader, who is not sent its computer. */
   shared?: boolean;
-  /** The reader turned the browser on in Settings. */
+  /** Whether Browser is enabled for the reader. */
   browserOn?: boolean;
   /** The workspace's folder, those a rename moved it out of, which older
    *  turns' paths still name, and the other workspaces on its computer. */
