@@ -5,7 +5,7 @@ may hold it stop), the operator's block, and the turns nobody starts, which
 never run on it.
 """
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
@@ -405,7 +405,6 @@ async def test_turning_claude_code_off_saves_nothing_while_the_stored_token_cann
     from src.server.services import features
     from tests.conftest import create_test_app
 
-    prefs = {"other_preference": {"feature_overrides": {"claude_code_runtime": True}}}
     leave, upsert = AsyncMock(side_effect=OSError("connection lost")), AsyncMock()
     turns, cache = AsyncMock(return_value=[]), SimpleNamespace(delete=AsyncMock())
     with (
@@ -413,7 +412,7 @@ async def test_turning_claude_code_off_saves_nothing_while_the_stored_token_cann
         platform(stored=True, mode="stored"),
         patch("src.server.services.features.system_flag", lambda _: SystemFlag(True, FeatureGate.OPT_IN, None)),
         patch("src.config.features.system_flag", lambda _: SystemFlag(True, FeatureGate.OPT_IN, None)),
-        patch("src.server.services.features.get_user_preferences", AsyncMock(return_value=prefs)),
+        patch("src.server.services.features.read_feature_overrides", AsyncMock(return_value={"claude_code_runtime": True})),
         patch("src.server.services.features.upsert_user_preferences", upsert),
         patch("src.server.services.features.invalidate_user_prefs_cache", AsyncMock()),
         patch(f"{HOSTED}.write_custody", leave),
@@ -449,9 +448,11 @@ async def test_turning_claude_code_off_whose_drop_left_a_turn_running_saves_no_o
         platform(stored=True, mode="stored") as reads,
         patch("src.server.services.features.system_flag", lambda _: SystemFlag(True, FeatureGate.OPT_IN, None)),
         patch("src.config.features.system_flag", lambda _: SystemFlag(True, FeatureGate.OPT_IN, None)),
-        patch("src.server.services.features.get_user_preferences", AsyncMock(return_value=prefs)),
+        patch("src.server.services.features.read_feature_overrides", AsyncMock(return_value={"claude_code_runtime": True})),
         patch("src.server.services.features.upsert_user_preferences", upsert),
         patch("src.server.services.features.invalidate_user_prefs_cache", AsyncMock()),
+        patch("src.server.services.features.get_db_connection", lambda: nullcontext(SimpleNamespace(transaction=nullcontext))),
+        patch("src.server.services.features.lock_user_preferences", AsyncMock(return_value=prefs)),
         patch(f"{HOSTED}.write_custody", leave),
         patch(f"{HOSTED}.live_stored_turns", AsyncMock(return_value=[("t-1", "r-1")])),
         patch("src.server.services.cancel_dispatch.cancel_workflow", cancel),

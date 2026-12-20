@@ -625,6 +625,20 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
     return result
 
 
+async def read_feature_overrides(user_id: str) -> dict[str, Any]:
+    """Read committed overrides without fetching the full profile per Finder request.
+
+    A late cache fill can outlive an opt-out even after invalidation.
+    """
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT other_preference -> 'feature_overrides' FROM user_preferences WHERE user_id = %s",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        return row[0] if row and isinstance(row[0], dict) else {}
+
+
 async def invalidate_user_prefs_cache(user_id: str) -> None:
     """Delete the cached ``get_user_preferences`` result so the next call hits the DB."""
     from src.utils.cache.redis_cache import get_cache_client

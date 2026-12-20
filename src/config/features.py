@@ -262,6 +262,8 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # Drain workers that ignore personal Finder settings before offering
+    # this switch. On rollback to those builds disable Finder deployment-wide.
     "finder_sync": FeatureSpec(
         key="finder_sync",
         label="Finder sync",
