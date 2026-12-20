@@ -828,8 +828,16 @@ replaces those addresses at the next sign-in (see [Rollback](#rollback)).
 
 Older backends can accept an existing Finder lease or issue a new one even
 after a user turns sync off on a newer backend. They can also erase the
-choice on Reset preferences. A single rolling update can serve both versions,
-even with one replica.
+choice on Reset preferences. Even with one replica, old pods keep their
+original configuration during a rolling update. An old Reset can erase a
+saved Browser opt-out just before the new default turns Browser on.
+
+**Before the first upgrade or rollback**, block `PUT /api/v1/features/{key}`
+and `DELETE /api/v1/users/me/preferences` at every entry point. Wait for
+in-flight writes and resets to finish before applying any changes. Keep the
+blocks until no older worker serves traffic. If you cannot isolate these
+writes, stop traffic and drain the old workers before upgrading. Only roll
+back to an image with the new preference handling in that case.
 
 1. Deploy the new backend with these temporary overrides merged into the
    overlay's `config.production.yaml`. Keep both fields together. The kill
@@ -845,8 +853,9 @@ even with one replica.
 
 2. Wait for `kubectl -n langalpha rollout status deployment/backend` and
    verify that no old workers still serve traffic, including through other
-   routes to the same database. Restore the intended feature settings and
-   apply again. Verify that an opted-out account gets 403 on both a new
+   routes to the same database. Restore the intended feature settings,
+   apply again and wait for that rollout to finish before reopening writes.
+   Verify that an opted-out account gets 403 on both a new
    Finder lease and a file request with an otherwise valid lease.
 
 For a rollback across this boundary, apply the overrides **on the current
@@ -854,12 +863,10 @@ image first** and finish that rollout. Keep them in place when deploying
 the older image and until every backend is upgraded again. A plain
 `rollout undo` can restore the old ConfigMap as well as the image.
 
-Before routing requests to the older image, block
-`PUT /api/v1/features/{key}` and `DELETE /api/v1/users/me/preferences`
-at every entry point. Keep those blocks until all older workers stop.
-An old save can overwrite the entire set of switches with a stale copy,
-and an old reset can drop other switches. If you cannot isolate those
-writes, roll back to an image with the new preference handling instead.
+Size the Postgres pool for feature checks. With the opt-out gate, each
+Finder file request reads the user's saved switches even with a valid
+lease. Monitor pool waits, query latency and Finder errors. If the read
+fails, the request stops until the client retries after recovery.
 
 ### Migrating as a step of your own
 
