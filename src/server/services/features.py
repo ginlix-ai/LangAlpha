@@ -162,14 +162,6 @@ async def effective_flags_for_user(
     return _resolve(overrides, account, access_tier)
 
 
-def granted_override_keys() -> list[str]:
-    """The features on the ``grant`` gate, whose override only the server
-    writes: Reset preferences keeps them, since the user never set them."""
-    return [
-        key for key in feature_catalog() if system_flag(key).gate is FeatureGate.GRANT
-    ]
-
-
 async def user_feature_enabled(user_id: str, key: str) -> bool:
     """Effective flag for one user; unknown keys resolve False."""
     return (await effective_flags_for_user(user_id)).get(key, False)

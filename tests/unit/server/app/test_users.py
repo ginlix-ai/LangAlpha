@@ -1066,14 +1066,13 @@ async def test_delete_preferences(client):
             f"{DB}.db_update_user",
             new_callable=AsyncMock,
         ),
-        patch(f"{DB}.granted_override_keys", return_value=["claude_oauth"]),
     ):
         resp = await client.delete("/api/v1/users/me/preferences")
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["success"] is True
-    assert delete.await_args.kwargs == {"keep_overrides": ["claude_oauth"]}
+    delete.assert_awaited_once_with("test-user-123")
 
 
 @pytest.mark.asyncio

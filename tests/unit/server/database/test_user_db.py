@@ -378,20 +378,21 @@ async def test_delete_user_preferences(user_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_delete_user_preferences_keeps_the_overrides_it_is_told_to(user_mock_db, mock_cursor):
-    """Reset keeps a server-written grant, and nothing else of the row."""
+async def test_delete_user_preferences_keeps_all_feature_switches(user_mock_db, mock_cursor):
+    """A reset preserves opt-ins, opt-outs and server grants."""
     from src.server.database.user import delete_user_preferences
 
     mock_cursor.rowcount = 1
+    overrides = {"claude_oauth": True, "market_watch": True, "finder_sync": False, "browser": False, "bots": False}
     mock_cursor.fetchone.return_value = {
-        "other_preference": {"theme": "dark", "feature_overrides": {"claude_oauth": True, "market_watch": True}},
+        "other_preference": {"theme": "dark", "feature_overrides": overrides},
     }
 
-    assert await delete_user_preferences("user-1", keep_overrides=["claude_oauth"]) is True
+    assert await delete_user_preferences("user-1") is True
     sql, params = mock_cursor.execute.call_args[0]
     assert "INSERT INTO user_preferences" in sql
     assert params[0] == "user-1"
-    assert params[1].obj == {"feature_overrides": {"claude_oauth": True}}
+    assert params[1].obj == {"feature_overrides": overrides}
     assert params[2].obj == {}
 
 
@@ -430,9 +431,9 @@ async def test_delete_user_preferences_writes_nothing_back_without_a_kept_overri
     from src.server.database.user import delete_user_preferences
 
     mock_cursor.rowcount = 1
-    mock_cursor.fetchone.return_value = {"other_preference": {"feature_overrides": {"market_watch": True}}}
+    mock_cursor.fetchone.return_value = {"other_preference": {"feature_overrides": {}}}
 
-    await delete_user_preferences("user-1", keep_overrides=["claude_oauth"])
+    await delete_user_preferences("user-1")
     assert "DELETE FROM user_preferences" in mock_cursor.execute.call_args[0][0]
 
 

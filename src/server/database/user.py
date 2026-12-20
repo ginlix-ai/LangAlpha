@@ -898,18 +898,10 @@ _KEPT_MODEL_KEYS: frozenset[str] = frozenset(MOVED_MODEL_KEYS) | {
 }
 
 
-async def delete_user_preferences(user_id: str, *, keep_overrides: Collection[str] = ()) -> bool:
-    """
-    Delete a user's preferences, except their model settings, the
-    ``feature_overrides`` named in ``keep_overrides`` and the account setup
-    stamp (``ACCOUNT_SETUP_KEY``). The reset sits with the investing profile, so
-    it clears what the user told the agent about investing and leaves the
-    models their turns run on: wiping those fell back to a deployment default
-    the user may hold no key for. Grants and the stamp are the server's, a
-    record of what their account has done rather than a choice.
-
-    Returns:
-        True if a row was deleted, False if no preferences existed
+async def delete_user_preferences(user_id: str) -> bool:
+    """Reset the investing profile and agent settings. Keep model settings,
+    all feature switches (including opt-outs and server grants), and the
+    account setup stamp. Return whether a row existed.
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -926,10 +918,9 @@ async def delete_user_preferences(user_id: str, *, keep_overrides: Collection[st
             model = (row or {}).get("model_preference")
             model = model if isinstance(model, dict) else {}
             overrides = other.get("feature_overrides")
-            kept = {k: v for k, v in overrides.items() if k in keep_overrides} if isinstance(overrides, dict) else {}
             saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_MODEL_KEYS}
-            if kept:
-                saved["feature_overrides"] = kept
+            if isinstance(overrides, dict) and overrides:
+                saved["feature_overrides"] = overrides
             if other.get(ACCOUNT_SETUP_KEY) is not None:
                 saved[ACCOUNT_SETUP_KEY] = other[ACCOUNT_SETUP_KEY]
             if saved or model:
