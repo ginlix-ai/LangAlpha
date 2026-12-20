@@ -36,6 +36,8 @@ export const INK = {
   patchEdge: 'var(--color-bot-patch-edge)',
   snow: 'var(--color-bot-snow)',
   snowEdge: 'var(--color-bot-snow-edge)',
+  holly: 'var(--color-bot-holly)',
+  hollyShade: 'var(--color-bot-holly-shade)',
   leaf: 'var(--color-bot-leaf)',
   leafLight: 'var(--color-bot-leaf-light)',
   leafStem: 'var(--color-bot-leaf-stem)',

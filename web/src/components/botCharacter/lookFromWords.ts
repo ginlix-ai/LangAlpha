@@ -38,6 +38,7 @@ const ACCESSORY = new Map<string, BotAccessory>(Object.entries({
   headphones: 'headphones', music: 'headphones', antenna: 'antenna', robot: 'antenna',
   sprout: 'sprout', plant: 'sprout', leaf: 'sprout', bamboo: 'bamboo', beanie: 'beanie',
   hat: 'beanie', spark: 'spark', star: 'spark', plain: 'none',
+  christmas: 'santa', santa: 'santa', xmas: 'santa',
 } satisfies Record<string, BotAccessory>));
 
 function englishPart(word: string): Part[] {
@@ -74,6 +75,7 @@ const CHINESE = new Map<string, Part>(Object.entries({
   叶: { accessory: 'sprout' }, 毛线帽: { accessory: 'beanie' }, 帽子: { accessory: 'beanie' },
   鸭舌帽: { accessory: 'cap' }, 棒球帽: { accessory: 'cap' }, 领结: { accessory: 'bowtie' },
   星: { accessory: 'spark' }, 闪光: { accessory: 'spark' }, 竹: { accessory: 'bamboo' },
+  圣诞帽: { accessory: 'santa' }, 圣诞: { accessory: 'santa' },
   朴素: { accessory: 'none' },
 } satisfies Record<string, Part>));
 const CHINESE_KEYS = [...CHINESE.keys()].sort((a, b) => b.length - a.length);
@@ -81,7 +83,7 @@ const CHINESE_KEYS = [...CHINESE.keys()].sort((a, b) => b.length - a.length);
 /** Every part the text names, in the order it names them. */
 function partsOf(text: string): Part[] {
   const parts: Part[] = [];
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().replace(/\b(santa|christmas|xmas)\s+(?:hat|cap)\b/g, '$1');
   let i = 0;
   while (i < lower.length) {
     const word = /^[a-z]+/.exec(lower.slice(i))?.[0];

@@ -35,7 +35,7 @@ function compactView(worn: Worn | null): string {
 }
 
 /** Accessories drawn over the body rather than behind it. */
-const FRONT: ReadonlySet<BotAccessory> = new Set(['headphones', 'glasses', 'bowtie', 'beanie', 'cap']);
+const FRONT: ReadonlySet<BotAccessory> = new Set(['headphones', 'glasses', 'bowtie', 'beanie', 'cap', 'santa']);
 
 /** Two decimals, so a path stays short. */
 const n = (x: number) => Math.round(x * 100) / 100;
@@ -148,6 +148,30 @@ function wear(accessory: Exclude<BotAccessory, 'none' | 'glasses'>, s: ShapeGeom
           </g>
         ),
       };
+    case 'santa': {
+      const [y, w] = CAP[shape];
+      const top = Math.max(3, t - 18);
+      const tip = 50 + w + 7;
+      const fold = 50 + w * 0.55;
+      const pomY = top + 20;
+      const trim = { fill: INK.snow, stroke: HUE_FILL.snow.shade, strokeWidth: 1.2 };
+      return {
+        top,
+        bottom: Math.max(y + 5.6, pomY + 8.6),
+        half: tip + 8.6 - 50,
+        node: (
+          <g>
+            <path
+              d={`M${50 - w} ${y} Q${50 - w * 0.62} ${top} 58 ${top} Q${tip} ${top} ${tip} ${pomY} L${fold} ${top + 12} L${50 + w} ${y}Z`}
+              style={fill(INK.holly)}
+            />
+            <path d={`M${fold} ${top + 12} Q${tip - 3} ${top + 10} ${tip} ${pomY} L${50 + w} ${y}Z`} style={fill(INK.hollyShade)} />
+            <rect x={48 - w} y={y - 5} width={2 * w + 4} height="10" rx="5" style={trim} />
+            <circle className="bc-pom" cx={tip} cy={pomY} r="8" style={trim} />
+          </g>
+        ),
+      };
+    }
     case 'beanie': {
       const h = dome(s, shape, 1.5);
       const band = { x: n(50 - h.w - 1.5), y: h.y - 3.5, w: n(2 * h.w + 3), h: 8 };

@@ -12,10 +12,11 @@ export const BOT_STANDARD_HUES = ['teal', 'blue', 'violet', 'rose', 'clay', 'och
 export const BOT_PANDA_HUES = ['snow', 'ink'] as const;
 export const BOT_HUES = [...BOT_STANDARD_HUES, ...BOT_PANDA_HUES] as const;
 export const BOT_EYES = ['dots', 'strokes', 'ovals', 'calm'] as const;
-/** Every kit's accessories. */
-export const BOT_STANDARD_ACCESSORIES = [
+/** Keep the name hash stable when adding seasonal accessories. */
+export const BOT_SEEDED_ACCESSORIES = [
   'none', 'glasses', 'headphones', 'antenna', 'sprout', 'beanie', 'cap', 'bowtie', 'spark',
 ] as const;
+export const BOT_STANDARD_ACCESSORIES = [...BOT_SEEDED_ACCESSORIES, 'santa'] as const;
 /** The panda kit adds this one. */
 export const BOT_PANDA_ACCESSORIES = ['bamboo'] as const;
 export const BOT_ACCESSORIES = [...BOT_STANDARD_ACCESSORIES, ...BOT_PANDA_ACCESSORIES] as const;
@@ -107,7 +108,7 @@ export function seededLook(name: string, takenHues: readonly string[] = []): Cha
     shape: pick(name, 'shape', BOT_SHAPES),
     hue: pick(name, 'hue', free),
     eyes: pick(name, 'eyes', BOT_EYES),
-    accessory: pick(name, 'acc', BOT_STANDARD_ACCESSORIES),
+    accessory: pick(name, 'acc', BOT_SEEDED_ACCESSORIES),
     face: true,
     kit: 'standard',
   };
