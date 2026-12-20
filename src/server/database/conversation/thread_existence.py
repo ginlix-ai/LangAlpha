@@ -57,36 +57,33 @@ async def ensure_thread_exists(
     conversation_thread_id: str,
     user_id: str,
     initial_query: str,
-    initial_status: str = "in_progress",
     external_id: Optional[str] = None,
     platform: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
     subagents_allowed: Optional[bool] = None,
-    resume: bool = True,
     handed_off_from: Optional[str] = None,
 ) -> bool:
     """
     Ensure conversation_threads row exists before workflow starts.
+
+    A thread this call creates is ``completed``, as every thread is born, and
+    one it finds keeps its status: the send may yet be refused, and START
+    marks the thread ``in_progress`` in the transaction that admits its run.
 
     Uses a single database connection for all operations to reduce connection churn.
     Workspace must already exist (created via POST /workspaces).
 
     Args:
         workspace_id: Workspace ID (must exist)
-        conversation_thread_id: Thread ID to create/resume
+        conversation_thread_id: Thread ID to find or create
         user_id: User ID for logging
         initial_query: Initial query text (used as thread title)
-        initial_status: Initial thread status
         external_id: Optional external thread identifier (e.g. "chat_id:topic_id")
         platform: Optional platform identifier (e.g. "telegram", "slack")
         metadata: Optional thread metadata (see create_thread; e.g. origin
-            provenance). Applied only when this call creates the row —
-            resume never rewrites it.
+            provenance). Applied only when this call creates the row.
         subagents_allowed: Applied only when this call creates the row;
             None, or the side the owner's default is on, follows the default.
-        resume: Whether an existing row takes ``initial_status``. False for a
-            send that makes the thread ahead of its admission, which may yet
-            be refused and must leave a thread it found as it was.
         handed_off_from: The thread an agent sent this one its first
             message from, as the request names it; applied only when this
             call creates the row (see create_thread).
@@ -97,7 +94,6 @@ async def ensure_thread_exists(
     from src.server.database.conversation.threads_write import (
         HandedOff,
         create_thread,
-        update_thread_status,
     )
     from src.utils.cache.redis_cache import get_cache_client
 
@@ -118,14 +114,8 @@ async def ensure_thread_exists(
         except Exception:
             pass
 
-    # Fast path: both cached and thread exists → just update status, no pool checkout
-    # needed for existence checks
+    # Fast path: both cached, so the thread exists and there is nothing to do.
     if ws_cached and thread_cached:
-        if resume:
-            await update_thread_status(conversation_thread_id, initial_status)
-            logger.debug(
-                f"Resumed thread {conversation_thread_id}, updated status to {initial_status}"
-            )
         return False
 
     # Slow path: at least one cache miss — need a connection.
@@ -174,7 +164,7 @@ async def ensure_thread_exists(
             await create_thread(
                 conversation_thread_id=conversation_thread_id,
                 workspace_id=workspace_id,
-                current_status=initial_status,
+                current_status="completed",
                 title=title,
                 external_id=external_id,
                 platform=platform,
@@ -186,18 +176,9 @@ async def ensure_thread_exists(
             # Cache the new thread's existence
             stamp_exists.append(thread_key)
             created = True
-        else:
-            # Thread exists (resume scenario), update status
-            if resume:
-                await update_thread_status(
-                    conversation_thread_id, initial_status, conn=conn
-                )
-                logger.debug(
-                    f"Resumed thread {conversation_thread_id}, updated status to {initial_status}"
-                )
-            # Cache thread existence on resume too (in case cache was cold)
-            if not thread_cached:
-                stamp_exists.append(thread_key)
+        elif not thread_cached:
+            # Cache an existing thread's existence too (the cache was cold).
+            stamp_exists.append(thread_key)
 
     if stamp_exists and cache.enabled and cache.client:
         for key in stamp_exists:

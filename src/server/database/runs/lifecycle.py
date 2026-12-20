@@ -113,6 +113,18 @@ class StaleForkError(TurnLifecycleError):
         )
 
 
+class StaleRetryError(TurnLifecycleError):
+    """The run a retry chains onto stopped being the thread's latest attempt
+    after the retry was validated: a newer run started, or a fork deleted it.
+    ``latest`` is the thread's latest attempt (its id and status) as START
+    read it."""
+
+    def __init__(self, thread_id: str, latest: Optional[Dict[str, Any]]):
+        self.thread_id = thread_id
+        self.latest = latest
+        super().__init__(f"retry on thread {thread_id} is no longer the latest attempt")
+
+
 @dataclass
 class QuerySpec:
     """The user-input row to write in the START txn (None for retries/replays)."""
@@ -284,7 +296,12 @@ async def _run_by_request_key(conn, request_key: str) -> Optional[Dict[str, Any]
 
 
 async def _stale_refusal(
-    conn, thread_id: str, request_key: str, branch_tip: Optional[str]
+    conn,
+    thread_id: str,
+    request_key: str,
+    branch_tip: Optional[str],
+    *,
+    retry: bool = False,
 ) -> TurnLifecycleError:
     """What START raises when, holding the thread row, it finds the branch moved.
 
@@ -292,11 +309,37 @@ async def _stale_refusal(
     START has committed, so the retransmit waits on the row and finds the
     first copy's own move. The key then names that run: a duplicate to
     reconnect to, as the unique index would report, not a stale request.
+    A retry's horizon was read after its predecessor, so a run past it has
+    overtaken the predecessor: a stale retry, not a moved branch.
     """
     existing = await _run_by_request_key(conn, request_key)
     if existing:
         return DuplicateRequestError(existing)
+    if retry:
+        return StaleRetryError(thread_id, await _latest_attempt_head(conn, thread_id))
     return StaleForkError(thread_id, branch_tip)
+
+
+async def _latest_attempt_head(
+    conn, thread_id: str, *, other_than: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """The id and status of the thread's latest attempt, by run_seq, passing
+    over ``other_than``. Index-only (``ix_responses_thread_run_seq``): it runs
+    while START holds the thread's slot, and a whole row can carry an archived
+    event stream of many MB."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT conversation_response_id, status FROM conversation_responses
+            WHERE conversation_thread_id = %s
+              AND conversation_response_id IS DISTINCT FROM %s
+            ORDER BY run_seq DESC
+            LIMIT 1
+            """,
+            (thread_id, other_than),
+        )
+        row = await cur.fetchone()
+    return dict(row) if row else None
 
 
 async def _run_since_read(conn, thread_id: str, run_horizon: Optional[int]) -> bool:
@@ -321,6 +364,23 @@ async def _run_since_read(conn, thread_id: str, run_horizon: Optional[int]) -> b
             (thread_id, run_horizon),
         )
         return (await cur.fetchone())["run_since"]
+
+
+async def _refuse_overtaken_retry(
+    conn, thread_id: str, run_id: str, retry_of_run_id: str
+) -> None:
+    """Refuse a retry whose predecessor is no longer the thread's latest attempt.
+
+    /retry validates that outside this transaction, and a turn another worker
+    starts and settles in between leaves no in-progress row for the slot index
+    to refuse, so the retry would take the newest run_seq at an older turn.
+    Read after this run's row is in: the row holds the thread's one slot, so
+    every run that will ever sit above the predecessor has either committed
+    and shows here, or waits on that slot until this transaction ends.
+    """
+    latest = await _latest_attempt_head(conn, thread_id, other_than=run_id)
+    if latest is None or str(latest["conversation_response_id"]) != str(retry_of_run_id):
+        raise StaleRetryError(thread_id, latest)
 
 
 async def _pin_along_branch(conn, thread_id: str, fork: ForkSpec) -> bool:
@@ -400,7 +460,8 @@ async def start_run(
     racing the same admission cannot both win regardless of what they read,
     and, for a fork, StaleForkError when the branch tip moved. A HITL answer
     passes the ``run_horizon`` its pause was read at, and StaleForkError
-    refuses it when a run started since.
+    refuses it when a run started since. A retry raises StaleRetryError when
+    its predecessor is no longer the thread's latest attempt.
     ``conn`` pins the transaction to the caller's session (WriterGuard);
     the post-conflict classification reads always use fresh pool reads.
     ``before_commit`` runs last, while the uncommitted row holds the slot,
@@ -554,7 +615,13 @@ async def start_run(
                             (thread_id,),
                         )
                     if await _run_since_read(conn, thread_id, run_horizon):
-                        raise await _stale_refusal(conn, thread_id, request_key, None)
+                        raise await _stale_refusal(
+                            conn,
+                            thread_id,
+                            request_key,
+                            None,
+                            retry=retry_of_run_id is not None,
+                        )
 
                 if turn_index is None:
                     turn_index = await allocate_turn_index(conn, thread_id)
@@ -596,6 +663,8 @@ async def start_run(
                         ),
                     )
                     run_row = dict(await cur.fetchone())
+                if retry_of_run_id is not None:
+                    await _refuse_overtaken_retry(conn, thread_id, run_id, retry_of_run_id)
                 await land_fork_steers(conn, kept_steers, run_id)
 
                 async with conn.cursor(row_factory=dict_row) as cur:
@@ -622,6 +691,11 @@ async def start_run(
         )
         return run_row
 
+    except psycopg.errors.ForeignKeyViolation as e:
+        # A fork deleted the predecessor between validation and START.
+        conflict = _violated_constraint(e)
+        if conflict != "fk_responses_retry_of":
+            raise
     except psycopg.errors.UniqueViolation as e:
         conflict = _violated_constraint(e)
         if conflict not in (
@@ -645,6 +719,17 @@ async def start_run(
         raise AttemptConflictError(f"request_key collision vanished for {request_key}")
     if conflict == "uq_responses_in_progress_slot":
         raise RunSlotBusyError(thread_id, await get_active_run(thread_id))
+    if retry_of_run_id is not None and conflict in (
+        "fk_responses_retry_of",
+        "uq_responses_retry_of",
+        "uq_responses_thread_turn_attempt",
+    ):
+        # A fork took the predecessor, or another retry of it started and
+        # settled after this one was validated: this retry is stale.
+        async with pool.get_db_connection() as fresh:
+            latest = await _latest_attempt_head(fresh, thread_id)
+        if latest is None or str(latest["conversation_response_id"]) != str(retry_of_run_id):
+            raise StaleRetryError(thread_id, latest)
     raise AttemptConflictError(
         f"concurrent attempt on thread={thread_id} turn={turn_index} ({conflict})"
     )

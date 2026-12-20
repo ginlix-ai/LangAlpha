@@ -458,6 +458,10 @@ async def handle_workflow_error(
         # for the composer to say who.
         if isinstance(detail.get("member"), dict):
             error_payload["member"] = detail["member"]
+        # A stale retry names the run that replaced it, as the route's 409 does.
+        for key in ("latest_run_id", "latest_status"):
+            if key in detail:
+                error_payload[key] = detail[key]
         # The run it cancelled stays the thread's latest attempt, which the
         # client names on its next edit, so the frame names it too.
         error_payload.update(run_named)

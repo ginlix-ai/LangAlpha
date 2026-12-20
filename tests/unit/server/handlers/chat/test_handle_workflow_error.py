@@ -462,6 +462,21 @@ async def test_another_members_refusal_names_the_member_on_the_frame(coordinator
     ]
 
 
+@pytest.mark.asyncio
+async def test_a_stale_retry_names_the_run_that_replaced_it_on_the_frame(coordinator):
+    from src.server.services.runs.admission import stale_retry
+
+    latest = {"conversation_response_id": "r-newer", "status": "completed"}
+    frames = await _fail(
+        stale_retry(latest), scope=_scope(None), request=_make_request(**_SEND)
+    )
+
+    assert [
+        (name, data["code"], data.get("latest_run_id"), data.get("latest_status"))
+        for name, data in frames
+    ] == [("error", "stale_retry", "r-newer", "completed")]
+
+
 _FIND_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 _FIRST_COPY = {
     "conversation_response_id": "r-first",

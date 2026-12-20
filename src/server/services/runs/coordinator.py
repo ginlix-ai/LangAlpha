@@ -216,7 +216,8 @@ class RunCoordinator:
         (idempotent retransmit — reconnect to the existing run, guard
         released first), AttemptConflictError, StaleForkError (409, the
         fork's branch moved after validation, or a run started after the
-        ``run_horizon`` a HITL answer was read at), or WriterGuardUnavailable
+        ``run_horizon`` a HITL answer was read at), StaleRetryError (a retry
+        whose predecessor is no longer the latest attempt), or WriterGuardUnavailable
         (503 — pinned-session budget/lock bounded refusal). A server-minted
         request_key is the legacy fallback only; callers should supply one
         for dedup to mean anything.

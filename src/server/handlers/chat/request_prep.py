@@ -545,8 +545,11 @@ async def ensure_thread(
     callers.
 
     ``row_ensured``: ``make_thread`` already found or made the row, which is
-    then the only call that applies creation-time fields, so this one has the
-    status to resume and nothing to create or title.
+    then the only call that applies creation-time fields, so this one has
+    nothing to create or title.
+
+    A thread this finds keeps its status: the send may yet be refused at
+    START, which writes ``in_progress`` in the transaction that admits its run.
     """
     prior = await _read_prior_thread(
         thread_id,
@@ -556,7 +559,7 @@ async def ensure_thread(
     # A side chat was created by the fork endpoint. Deletion between
     # authorization and START must never recreate it as an ordinary thread.
     if row_ensured or request.require_side_chat is True:
-        await qr_db.update_thread_status(thread_id, "in_progress")
+        await qr_db.touch_thread(thread_id)
         return prior
     created = await _ensure_thread_row(
         request, thread_id, workspace_id, user_id, initial_query=initial_query
@@ -594,7 +597,7 @@ async def make_thread(
     if request.require_side_chat is True:
         return False
     return await _ensure_thread_row(
-        request, thread_id, workspace_id, user_id, initial_query="", resume=False
+        request, thread_id, workspace_id, user_id, initial_query=""
     )
 
 
@@ -605,17 +608,13 @@ async def _ensure_thread_row(
     user_id: str,
     *,
     initial_query: str,
-    resume: bool = True,
 ) -> bool:
     ensure_kwargs = dict(
         workspace_id=workspace_id,
         conversation_thread_id=thread_id,
         user_id=user_id,
         initial_query=initial_query,
-        initial_status="in_progress",
     )
-    if not resume:
-        ensure_kwargs["resume"] = False
     if request.platform:
         ensure_kwargs["platform"] = request.platform
     if request.external_thread_id:

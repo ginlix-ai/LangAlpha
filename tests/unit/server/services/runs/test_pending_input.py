@@ -599,6 +599,47 @@ async def test_retry_route_on_a_cancelled_run(metadata, runs_again):
     assert send.await_count == (1 if runs_again else 0)
 
 
+RETRY_KEY = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_copy, run_id",
+    [("in_progress", "run-1"), ("in_progress", None), ("completed", None)],
+    ids=["named-run", "running", "settled"],
+)
+async def test_a_retried_retry_whose_first_copy_started_after_the_probe_is_its_duplicate(
+    first_copy, run_id
+):
+    """The copy that started is now the latest attempt, so the retransmit's
+    validation refuses it as stale, running or not retryable. Its key names
+    that copy, so it is answered as the copy instead."""
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+
+    duplicate = HTTPException(status_code=409, detail={"code": "duplicate_request"})
+    probe = AsyncMock(side_effect=[None, duplicate])
+    copy = {"conversation_response_id": "run-2", "status": first_copy, "metadata": {}}
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_reject_duplicate_request", new=probe), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=copy),
+         ), pytest.raises(HTTPException) as refused:
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id=run_id, request_key=RETRY_KEY),
+        )
+
+    assert refused.value.detail["code"] == "duplicate_request"
+    assert probe.await_count == 2
+
+
 @pytest.mark.parametrize(
     "status, metadata, chains",
     [
@@ -621,8 +662,6 @@ async def test_a_retry_chains_only_onto_a_run_it_may_rerun(status, metadata, cha
     }
     request = SimpleNamespace(retry_of_run_id="run-1", fork_from_turn=None)
     with patch(
-        "src.server.database.runs.lifecycle.get_run", new=AsyncMock(return_value=prev)
-    ), patch(
         "src.server.database.runs.lifecycle.get_latest_attempt",
         new=AsyncMock(return_value=prev),
     ):

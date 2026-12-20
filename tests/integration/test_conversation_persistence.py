@@ -102,8 +102,10 @@ class TestEnsureThreadExists:
         assert total == 1
         assert str(threads[0]["conversation_thread_id"]) == thread_id
         assert threads[0]["title"] == "What is AAPL trading at?"
+        # Running only once START admits a run.
+        assert threads[0]["current_status"] == "completed"
 
-    async def test_resumes_existing_thread(
+    async def test_finds_an_existing_thread_and_keeps_its_status(
         self, seed_workspace, seed_user, patched_get_db_connection
     ):
         from src.server.database.conversation import (
@@ -123,18 +125,61 @@ class TestEnsureThreadExists:
             msg_type="agent",
         )
 
-        # ensure_thread_exists should update status, not create duplicate
-        await ensure_thread_exists(
+        # The send may yet be refused: START marks the thread running.
+        created = await ensure_thread_exists(
             workspace_id=ws_id,
             conversation_thread_id=thread_id,
             user_id=seed_user["user_id"],
             initial_query="Follow up",
-            initial_status="in_progress",
         )
 
+        assert created is False
         threads, total = await get_workspace_threads(ws_id)
         assert total == 1
-        assert threads[0]["current_status"] == "in_progress"
+        assert threads[0]["current_status"] == "completed"
+
+
+async def test_a_send_to_a_side_chat_keeps_it_from_the_sweep_and_its_status(
+    seed_workspace, seed_user, patched_get_db_connection
+):
+    """An empty side chat idle for a day is swept as abandoned. The send that
+    prepares it refreshes it, so it lives until START, and leaves its status
+    to START."""
+    from src.server.database.conversation import create_thread
+    from src.server.handlers.chat.request_prep import ensure_thread
+    from src.server.models.chat import ChatRequest
+
+    ws_id = str(seed_workspace["workspace_id"])
+    thread_id = str(uuid.uuid4())
+    await create_thread(
+        conversation_thread_id=thread_id,
+        workspace_id=ws_id,
+        current_status="completed",
+        msg_type="agent",
+    )
+    async with patched_get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE conversation_threads SET updated_at = NOW() - INTERVAL '2 days'"
+            " WHERE conversation_thread_id = %s",
+            (thread_id,),
+        )
+
+    await ensure_thread(
+        ChatRequest(workspace_id=ws_id, messages=[], require_side_chat=True),
+        thread_id,
+        ws_id,
+        seed_user["user_id"],
+    )
+
+    async with patched_get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "SELECT current_status, updated_at > NOW() - INTERVAL '1 minute'"
+            " FROM conversation_threads WHERE conversation_thread_id = %s",
+            (thread_id,),
+        )
+        row = await cur.fetchone()
+    status, fresh = row.values() if isinstance(row, dict) else row
+    assert (status, fresh) == ("completed", True)
 
 
 @pytest.mark.parametrize("refused", [False, True])

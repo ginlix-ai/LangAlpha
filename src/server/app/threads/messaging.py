@@ -356,6 +356,11 @@ def _client_body(
     return request.model_copy(update=cleared) if cleared else request
 
 
+# What /retry's validation answers when the thread's latest attempt is not the
+# failed run it names: also what a retransmit's own first copy looks like.
+_RETRY_VALIDATION_CODES = frozenset({"stale_retry", "running", "not_retryable"})
+
+
 async def _reject_duplicate_request(
     thread_id: str,
     request_key: str,
@@ -1748,12 +1753,22 @@ async def retry_thread(
                 keep_full_context=bool(body and body.keep_full_context),
                 **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
-    except BaseException:
+    except BaseException as refused:
         # The admission above acquired a burst slot; every
         # early exit above bypasses _handle_send_message, whose own guard
         # normally releases it — without this, repeated stale retries
         # exhaust the user's burst allowance until TTL expiry.
         await scope.release_slot()
+        # A retransmit whose first copy started after the probe above finds
+        # that copy as the latest attempt, so it is answered as the copy.
+        if (
+            body
+            and body.request_key
+            and isinstance(refused, HTTPException)
+            and isinstance(refused.detail, dict)
+            and refused.detail.get("code") in _RETRY_VALIDATION_CODES
+        ):
+            await _reject_duplicate_request(thread_id, body.request_key, auth.user_id)
         raise
 
     if checked is not None:

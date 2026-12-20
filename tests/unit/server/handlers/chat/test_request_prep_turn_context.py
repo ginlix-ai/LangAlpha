@@ -59,7 +59,6 @@ class TestEnsureThread:
             conversation_thread_id="t-1",
             user_id="u-1",
             initial_query="hello",
-            initial_status="in_progress",
         )
 
     @pytest.mark.asyncio

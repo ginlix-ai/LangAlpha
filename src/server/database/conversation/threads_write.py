@@ -299,6 +299,18 @@ async def update_thread_external_id(
         raise
 
 
+async def touch_thread(conversation_thread_id: str) -> None:
+    """Mark the thread as just used without changing its status: an empty side
+    chat idle for a day is swept as abandoned (``thread_fork``), and a send to
+    one keeps it from that until START admits the run."""
+    async with pool.get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE conversation_threads SET updated_at = NOW()"
+            " WHERE conversation_thread_id = %s",
+            (conversation_thread_id,),
+        )
+
+
 async def update_thread_status(
     conversation_thread_id: str,
     status: str,
