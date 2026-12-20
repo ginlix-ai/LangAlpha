@@ -562,8 +562,8 @@ _USER_PREFS_TTL = 86400  # 24h — freshness via explicit invalidation
 _USER_PREFS_SHAPE = 3
 
 
-def _user_prefs_cache_key(user_id: str) -> str:
-    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}"
+def _user_prefs_cache_keys(user_id: str) -> tuple[str, str]:
+    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}", f"user_prefs_epoch:{user_id}"
 
 
 async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional[Dict[str, Any]]:
@@ -577,8 +577,7 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
     Args:
         user_id: User ID
         cached: False reads the row itself and leaves the cache alone, for a
-            read that must see the latest write: a read that misses the cache
-            as a write commits can put the old value back for the TTL.
+            read that must see the latest write even if invalidation failed.
 
     Returns:
         Preferences dict or None if not found
@@ -586,16 +585,17 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
     import json as _json
     from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _user_prefs_cache_key(user_id)
+    cache_key, epoch_key = _user_prefs_cache_keys(user_id)
     cache = get_cache_client()
-    use_cache = cached and cache.enabled and cache.client
-    if use_cache:
+    epoch = None
+    if cached and cache.enabled and cache.client:
         try:
-            hit = await cache.client.get(cache_key)
+            hit, generation = await cache.client.mget([cache_key, epoch_key])
             if hit is not None:
-                return _json.loads(hit) if hit != b"null" else None
+                return _json.loads(hit)
+            epoch = int(generation or 0)
         except Exception:
-            pass  # Redis down — fall through to DB
+            pass  # Without a generation, read Postgres but skip the cache fill.
 
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -612,15 +612,12 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
             row = await cur.fetchone()
             result = dict(row) if row else None
 
-    if use_cache:
-        try:
-            await cache.client.set(
-                cache_key,
-                _json.dumps(result, default=str) if result else b"null",
-                ex=_USER_PREFS_TTL,
-            )
-        except Exception:
-            pass
+    if epoch is not None:
+        # A preference save that overtook this SELECT invalidated its result.
+        await cache.set_many_fenced(
+            [(cache_key, result, _USER_PREFS_TTL)],
+            counter=(epoch_key, epoch, _USER_PREFS_TTL),
+        )
 
     return result
 
@@ -646,7 +643,8 @@ async def invalidate_user_prefs_cache(user_id: str) -> None:
     cache = get_cache_client()
     if cache.enabled and cache.client:
         try:
-            await cache.client.delete(_user_prefs_cache_key(user_id))
+            key, epoch_key = _user_prefs_cache_keys(user_id)
+            await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
         except Exception:
             pass
 

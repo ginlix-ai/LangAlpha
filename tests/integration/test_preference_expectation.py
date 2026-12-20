@@ -88,3 +88,44 @@ async def test_concurrent_feature_saves_keep_finder_off_despite_a_stale_cache(
     await features.set_feature_override(uid, "browser", None)
     assert await read_feature_overrides(uid) == {"finder_sync": False}
     assert not await leases.allowed(uid)
+
+
+async def test_a_late_cache_fill_cannot_undo_an_opt_out(seed_user, monkeypatch):
+    import os
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    from src.server.database import user
+    from src.server.services import features
+    from src.utils.cache import redis_cache
+
+    url = os.getenv("REDIS_URL", "")
+    if not url.startswith("redis://"):
+        pytest.skip("Requires REDIS_URL")
+    cache = redis_cache.RedisCacheClient(url=url)
+    await cache.connect()
+    if not cache.enabled or not cache.client:
+        pytest.skip("Redis unavailable")
+    uid = seed_user["user_id"]
+    keys = user._user_prefs_cache_keys(str(uuid4()))
+    monkeypatch.setattr(user, "_user_prefs_cache_keys", lambda _: keys)
+    monkeypatch.setattr(redis_cache, "get_cache_client", lambda: cache)
+    connection = user.get_db_connection
+
+    @asynccontextmanager
+    async def overtaken():
+        monkeypatch.setattr(user, "get_db_connection", connection)
+        async with connection() as conn:
+            yield conn
+        # The reader has fetched the old value but has not published it yet.
+        await features.set_feature_override(uid, "browser", False)
+
+    try:
+        monkeypatch.setattr(user, "get_db_connection", overtaken)
+        await user.get_user_preferences(uid)
+        assert await cache.client.get(keys[0]) is None
+        assert not await features.user_feature_enabled(uid, "browser")
+        assert await cache.client.get(keys[0]) is not None
+    finally:
+        await cache.client.delete(*keys)
+        await cache.disconnect()

@@ -453,13 +453,13 @@ async def test_delete_user_preferences_not_found(user_mock_db, mock_cursor):
 
 
 def _make_cache(enabled=True, get_return=None):
-    """Create a mock RedisCacheClient with async get/set/delete."""
+    """Simulate a preference read at generation 7."""
     cache = MagicMock()
     cache.enabled = enabled
     cache.client = AsyncMock()
-    cache.client.get = AsyncMock(return_value=get_return)
-    cache.client.set = AsyncMock()
-    cache.client.delete = AsyncMock()
+    cache.client.mget = AsyncMock(return_value=[get_return, b"7"])
+    cache.set_many_fenced = AsyncMock()
+    cache.bump = AsyncMock()
     return cache
 
 
@@ -495,14 +495,14 @@ async def test_get_user_preferences_cache_hit():
 
     assert result is not None
     assert result["user_id"] == "user-1"
-    cache.client.get.assert_awaited_once_with("user_prefs:v3:user-1")
+    cache.client.mget.assert_awaited_once_with(["user_prefs:v3:user-1", "user_prefs_epoch:user-1"])
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_get_user_preferences_cache_miss():
-    """Cache miss -> DB queried, cache.set called with JSON, returns dict."""
+    """A fill can only publish under the generation read before the query."""
     cache = _make_cache(get_return=None)
     prefs = _prefs_row()
 
@@ -534,14 +534,23 @@ async def test_get_user_preferences_cache_miss():
     assert result["user_id"] == "user-1"
     # DB was queried
     cursor.execute.assert_awaited_once()
-    # Cache was populated with JSON
-    cache.client.set.assert_awaited_once()
-    set_call = cache.client.set.call_args
-    assert set_call[0][0] == "user_prefs:v3:user-1"
-    # The second positional arg is JSON; verify it round-trips
-    stored = json.loads(set_call[0][1])
-    assert stored["user_id"] == "user-1"
-    assert set_call[1]["ex"] == 86400
+    cache.set_many_fenced.assert_awaited_once_with(
+        [("user_prefs:v3:user-1", prefs, 86400)],
+        counter=("user_prefs_epoch:user-1", 7, 86400),
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_generation_read_skips_fill(user_mock_db, mock_cursor):
+    from src.server.database.user import get_user_preferences
+
+    cache = _make_cache()
+    cache.client.mget.side_effect = ConnectionError()
+    mock_cursor.fetchone.return_value = _prefs_row()
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
+        assert (await get_user_preferences("user-1"))["user_id"] == "user-1"
+    cache.set_many_fenced.assert_not_awaited()
+
 
 @pytest.mark.asyncio
 async def test_get_user_preferences_uncached_reads_the_row_and_leaves_the_cache_alone():
@@ -571,8 +580,8 @@ async def test_get_user_preferences_uncached_reads_the_row_and_leaves_the_cache_
         result = await get_user_preferences("user-1", cached=False)
 
     assert result["user_id"] == "user-1"
-    cache.client.get.assert_not_awaited()
-    cache.client.set.assert_not_awaited()
+    cache.client.mget.assert_not_awaited()
+    cache.set_many_fenced.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -587,4 +596,4 @@ async def test_invalidate_user_prefs_cache():
 
         await invalidate_user_prefs_cache("user1")
 
-    cache.client.delete.assert_awaited_once_with("user_prefs:v3:user1")
+    cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v3:user1",))
