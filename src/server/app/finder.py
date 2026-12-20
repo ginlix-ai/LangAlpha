@@ -36,8 +36,9 @@ LEASE = "/api/v1/computers/{computer_id}/ssh/finder"
 
 
 async def require_finder(user: str) -> None:
-    if not await leases.allowed(user):
-        raise HTTPException(403, "Finder sync is disabled")
+    with Errors("check Finder access"):
+        if not await leases.allowed(user):
+            raise HTTPException(403, "Finder sync is disabled")
 
 
 @router.delete(LEASE)
