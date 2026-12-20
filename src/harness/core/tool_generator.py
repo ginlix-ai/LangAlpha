@@ -9,6 +9,7 @@ generates only the per-server wrapper functions and their docs.
 
 import hashlib
 import json
+import posixpath
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -31,7 +32,7 @@ from .mcp_sanitize import (
     sanitize_tool_text,
 )
 from .mcp_schema import MCPToolInfo, ToolDescription, parse_tool_description
-from .paths import DEFAULT_SANDBOX_ROOT, SandboxLayout
+from .paths import DEFAULT_SANDBOX_ROOT, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
 
@@ -156,7 +157,6 @@ except ImportError:
 
 
 '''
-
         # For untrusted servers, validate + de-collide tool names so one
         # hostile/duplicate name can't break the module. The overlay already
         # selected the last callable descriptor for each built-in wrapper.
@@ -171,14 +171,63 @@ except ImportError:
             tools = sanitized.kept
 
         # Generate functions for each tool
+        functions: list[str] = []
+        wrappers: dict[str, None] = {}
         for tool in tools:
             function_code = self._generate_function(tool, server_name, untrusted)
             if not function_code:
                 continue  # unshippable schema — see _bind_params
-            code += function_code
-            code += "\n\n"
+            functions.append(function_code + "\n\n")
+            wrappers[wrapper_name(tool.name)] = None
 
-        return code
+        return code + self._missing_name_hook(server_name, tuple(wrappers)) + "".join(functions)
+
+    @staticmethod
+    def _missing_name_hook(server_name: str, wrappers: tuple[str, ...]) -> str:
+        """The module ``__getattr__`` that answers an import of a name it lacks.
+
+        The model imports a tool it was given directly as if it were a function
+        here, and Python's ``cannot import name`` says nothing of the fix.
+        Python 3.7+ sends ``from m import y`` and ``m.y`` through this hook.
+        The docs path is read from the module's own location, which is the
+        workspace's tools folder the agent imported from.
+
+        A wrapper is a module global named by a vendor, so the hook reads no
+        global a wrapper could replace: the wrapper names are a literal, the
+        exceptions come from ``builtins``, and dunders (``__name__``,
+        ``__file__``) are reserved by ``sanitize_tool_name``.
+
+        ``ImportError``, because ``from m import y`` reports only that with its
+        own text, and never ``ModuleNotFoundError``, which the auto-install
+        reads as a package. So ``hasattr`` and ``getattr(m, name, default)``
+        raise on a missing public name instead of answering, since they catch
+        only ``AttributeError``: accepted, as agent code imports wrappers and
+        does not probe them. Private and dunder names keep ``AttributeError``.
+        """
+        server = repr(server_name)
+        docs_subdir = repr(
+            posixpath.relpath(SandboxLayout.TOOLS_DOCS_DIR, WorkspaceLayout.TOOLS_DIR)
+        )
+        return f'''def __getattr__(name: str) -> Any:
+    import builtins
+
+    if name.startswith("_"):
+        raise builtins.AttributeError(f"module {{__name__!r}} has no attribute {{name!r}}")
+    import difflib
+    import os
+
+    server = {server}
+    docs = os.path.join(os.path.dirname(os.path.abspath(__file__)), {docs_subdir}, server, "")
+    wrappers = {wrappers!r}
+    match = difflib.get_close_matches(name, wrappers, n=1)
+    hint = f" Did you mean '{{match[0]}}'?" if match else ""
+    raise builtins.ImportError(
+        f"tools.{{server}} has no {{name}}. If it is one of your tools, call it as "
+        f"a tool; this server's functions are documented in {{docs}}.{{hint}}"
+    )
+
+
+'''
 
     def _generate_function(
         self,

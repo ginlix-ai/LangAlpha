@@ -11,7 +11,7 @@ Completion criteria for each phase are in SKILL.md.
 Training data is old, and reporting on last year's quarter is the failure this phase exists to stop. Establish the period from documents, never from memory.
 
 1. Write today's date down explicitly.
-2. Find the most recent release: `get_company_overview` for the earnings history and the event name, then `WebSearch` for the company's latest results, then the investor relations newsroom sorted by date.
+2. Find the most recent release: the `get_company_overview` tool for the earnings history and the event name, then `WebSearch` for the company's latest results, then the investor relations newsroom sorted by date.
 3. Read the release date off the document itself and compare it to today. Inside 90 days, proceed. Older, search again with different terms; the latest quarter has not been found yet.
 4. Take the fiscal label verbatim from the event name, per `.agents/skills/research-conventions/references/market-data-rules.md`. A February print from a January year-end is Q4 FY2026.
 

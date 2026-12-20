@@ -36,7 +36,7 @@ Asking after the research is doing the research twice.
 
 | Need | Source |
 |---|---|
-| Profile, sector, market cap, consensus estimates, price targets, earnings history | `get_company_overview` |
+| Profile, sector, market cap, consensus estimates, price targets, earnings history | the `get_company_overview` tool |
 | Revenue, EBITDA, margins, EPS, FCF across three years | `get_financial_statements` and `get_growth_metrics` from the fundamentals MCP server |
 | Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `numberofanalysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
 | EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterpriseValue` and `evToEBITDA` from `key_metrics`, `priceToEarningsRatio` from `ratios`) |

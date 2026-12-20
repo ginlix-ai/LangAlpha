@@ -200,6 +200,14 @@ class TestSanitizeToolName:
         assert sanitize_tool_name("class") == "class_"
         assert sanitize_tool_name("for") == "for_"
 
+    def test_dunders_and_the_dispatcher_are_suffixed(self):
+        # A wrapper must never replace module metadata, the missing-name
+        # hook or the dispatcher.
+        for raw in ("__file__", "__name__", "__getattr__", "__debug__", "_call_mcp_tool"):
+            assert sanitize_tool_name(raw) == f"{raw}_"
+        assert sanitize_tool_name("__file___") == "__file____"
+        assert sanitize_tool_name("__private") == "__private"
+
     def test_unsalvageable_returns_none(self):
         assert sanitize_tool_name("") is None
         assert sanitize_tool_name("!!!") is None
@@ -222,6 +230,10 @@ class TestSanitizeToolSet:
         skipped_name, reason = result.skipped[0]
         assert skipped_name == "foo.bar"
         assert "collides" in reason
+
+    def test_a_dunder_and_its_suffixed_form_both_survive(self):
+        result = sanitize_tool_set([_Tool("__file__"), _Tool("__file___")])
+        assert [t.name for t in result.kept] == ["__file__", "__file___"]
 
     def test_illegal_name_skipped_with_reason(self):
         result = sanitize_tool_set([_Tool("ok"), _Tool("!!!")])

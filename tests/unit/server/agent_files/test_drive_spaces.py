@@ -47,8 +47,8 @@ class TestSpaces:
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "x"})
         assert out == (
-            "ERROR: .agents/drive/team-beta/x.md is not a file in the Drive: its files go under "
-            ".agents/drive/personal/, .agents/drive/org/ or .agents/drive/team-alpha/."
+            f"ERROR: {ROOT}/.agents/drive/team-beta/x.md is not a file in the Drive: its files go under "
+            f"{ROOT}/.agents/drive/personal/, {ROOT}/.agents/drive/org/ or {ROOT}/.agents/drive/team-alpha/."
         )
 
     @pytest.mark.asyncio
@@ -90,7 +90,7 @@ class TestSpaces:
         await write.ainvoke({"file_path": team_file, "content": "x"})
         fake.space_list = [s for s in fake.space_list if s.folder != "team-alpha"]
         out = await write.ainvoke({"file_path": team_file, "content": "y"})
-        assert out.startswith(f"ERROR: {team_file} is not a file in the Drive")
+        assert out.startswith(f"ERROR: {ROOT}/{team_file} is not a file in the Drive")
         assert await read.ainvoke({"file_path": team_file}) == f"ERROR: File not found: {team_file}"
         assert fake.files == {"x.md": b"x"}
 
@@ -111,10 +111,10 @@ class TestSpaces:
         )
         assert "two" in await read.ainvoke({"file_path": NOTE})
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/personal/**/*.md"})
-        assert globbed.splitlines()[1:] == [f"/{NOTE}"]
+        assert globbed.splitlines()[1:] == [f"{ROOT}/{NOTE}"]
         # A folder that is no space is still refused, naming the user's own.
         out = await write.ainvoke({"file_path": ".agents/drive/elsewhere/x.md", "content": "x"})
-        assert out.endswith("its files go under .agents/drive/personal/.")
+        assert out.endswith(f"its files go under {ROOT}/.agents/drive/personal/.")
 
     @pytest.mark.asyncio
     async def test_the_drives_own_folder_lists_every_space(self, fake, run, spaces, monkeypatch):
@@ -128,15 +128,15 @@ class TestSpaces:
         run("run-1")
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
         assert sorted(globbed.splitlines()[1:]) == [
-            "/.agents/drive/personal/a.md",
-            "/.agents/drive/team-alpha/b.md",
+            f"{ROOT}/.agents/drive/personal/a.md",
+            f"{ROOT}/.agents/drive/team-alpha/b.md",
         ]
 
         # Each listing asks the account again, so a team joined since shows.
         fake.space_list.append(_space("space-new", "team-new"))
         held["space-new"] = {"c.md": b"c"}
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
-        assert "/.agents/drive/team-new/c.md" in globbed.splitlines()
+        assert f"{ROOT}/.agents/drive/team-new/c.md" in globbed.splitlines()
         assert spaces == [USER, USER]
 
     @pytest.mark.asyncio
@@ -217,10 +217,10 @@ class TestSpaces:
             for at in range(4)
         ]
         assert pages == [
-            ["/.agents/drive/org/a.md"],
-            ["/.agents/drive/personal/a.md"],
-            ["/.agents/drive/team-alpha-research/a.md"],
-            ["/.agents/drive/team-alpha/a.md"],
+            [f"{ROOT}/.agents/drive/org/a.md"],
+            [f"{ROOT}/.agents/drive/personal/a.md"],
+            [f"{ROOT}/.agents/drive/team-alpha-research/a.md"],
+            [f"{ROOT}/.agents/drive/team-alpha/a.md"],
         ]
 
     @pytest.mark.asyncio
@@ -235,7 +235,7 @@ class TestSpaces:
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/org/notes/a.md", "content": "x"})
         assert out == (
-            "ERROR: .agents/drive/org/notes/a.md was not saved: it is a memo, which you check out "
+            f"ERROR: {ROOT}/.agents/drive/org/notes/a.md was not saved: it is a memo, which you check out "
             "before changing. Run la drive checkout notes/a.md '<what you are changing and why>' "
             "--space org, then make this call again."
         )
@@ -253,7 +253,7 @@ class TestSpaces:
         team_file = ".agents/drive/team-alpha/x.md"
         out = await write.ainvoke({"file_path": team_file, "content": "x"})
         assert out == (
-            f"ERROR: {team_file} was not saved: this space is full, and it may share its "
+            f"ERROR: {ROOT}/{team_file} was not saved: this space is full, and it may share its "
             "storage with the organization's other spaces. Tell the user; room comes back when "
             "files in it, or in the spaces it shares storage with, are deleted."
         )
@@ -317,9 +317,9 @@ class TestSpaces:
         run("run-1")
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
         assert sorted(globbed.splitlines()[1:]) == [
-            "/.agents/drive/org/b.md",
-            "/.agents/drive/personal/a.md",
-            "/.agents/drive/team-alpha/c.md",
+            f"{ROOT}/.agents/drive/org/b.md",
+            f"{ROOT}/.agents/drive/personal/a.md",
+            f"{ROOT}/.agents/drive/team-alpha/c.md",
         ]
         assert most == 1
 
@@ -346,8 +346,8 @@ class TestKnowledgeBases:
         run("run-1")
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
         assert sorted(globbed.splitlines()[1:]) == [
-            "/.agents/drive/kb-team-alpha/playbook.md",
-            "/.agents/drive/personal/a.md",
+            f"{ROOT}/.agents/drive/kb-team-alpha/playbook.md",
+            f"{ROOT}/.agents/drive/personal/a.md",
         ]
 
     @pytest.mark.asyncio
@@ -363,7 +363,7 @@ class TestKnowledgeBases:
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/kb-team-alpha/p.md", "content": "x"})
         assert out == (
-            "ERROR: .agents/drive/kb-team-alpha/p.md was not saved: kb-team-alpha is a knowledge "
+            f"ERROR: {ROOT}/.agents/drive/kb-team-alpha/p.md was not saved: kb-team-alpha is a knowledge "
             "base, which changes only by publishing to it. Change it only when the user asks: "
             "copy it into `personal/`, change it there, then `la knowledge publish <drive path> "
             "--to kb-team-alpha`, with `--update <entry>` for an entry `la knowledge ls "
@@ -391,7 +391,7 @@ class TestKnowledgeBases:
             {"file_path": ".agents/drive/kb-team-alpha/big.csv", "old_string": "a", "new_string": "b"}
         )
         assert out == (
-            "ERROR: .agents/drive/kb-team-alpha/big.csv was not saved: kb-team-alpha is a knowledge "
+            f"ERROR: {ROOT}/.agents/drive/kb-team-alpha/big.csv was not saved: kb-team-alpha is a knowledge "
             "base, which changes only by publishing to it. Change it only when the user asks: "
             "copy it into `personal/`, change it there, then `la knowledge publish <drive path> "
             "--to kb-team-alpha`, with `--update <entry>` for an entry `la knowledge ls "
@@ -407,7 +407,7 @@ class TestKnowledgeBases:
         _, _, (_read, write, _edit) = _tools()
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/team-beta/x.md", "content": "x"})
-        assert out.endswith("its files go under .agents/drive/personal/.")
+        assert out.endswith(f"its files go under {ROOT}/.agents/drive/personal/.")
 
 
 class TestHolderKnowledgeBases:
@@ -470,8 +470,8 @@ class TestHolderKnowledgeBases:
         run("run-1")
         globbed = await create_glob_tool(backend).ainvoke({"pattern": ".agents/drive/**/*.md"})
         assert sorted(globbed.splitlines()[1:]) == [
-            "/.agents/drive/kb-org/house-view.md",
-            "/.agents/drive/kb-team-alpha/playbook.md",
+            f"{ROOT}/.agents/drive/kb-org/house-view.md",
+            f"{ROOT}/.agents/drive/kb-team-alpha/playbook.md",
         ]
         assert spaces == ["all"]
 
@@ -496,7 +496,7 @@ class TestHolderKnowledgeBases:
         run("run-1")
         out = await write.ainvoke({"file_path": ".agents/drive/kb-org/p.md", "content": "x"})
         assert out == (
-            "ERROR: .agents/drive/kb-org/p.md was not saved: kb-org is a knowledge base, which "
+            f"ERROR: {ROOT}/.agents/drive/kb-org/p.md was not saved: kb-org is a knowledge base, which "
             "changes only by publishing to it. Keep your version in the workspace; the user can "
             "publish it from their own Drive."
         )
@@ -521,7 +521,7 @@ class TestHolderKnowledgeBases:
         for path in (".agents/drive/personal/x.md", ".agents/drive/org/x.md"):
             out = await write.ainvoke({"file_path": path, "content": "x"})
             assert out == (
-                f"ERROR: {path} was not saved: the Drive here holds only the knowledge bases, "
+                f"ERROR: {ROOT}/{path} was not saved: the Drive here holds only the knowledge bases, "
                 "which are read-only. Keep the file in the workspace."
             )
         assert fake.writes == []

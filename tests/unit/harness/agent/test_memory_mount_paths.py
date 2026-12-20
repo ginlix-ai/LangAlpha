@@ -154,31 +154,23 @@ class TestNamespacesAreUnmoved:
 
 
 class TestBaselineDisplayPaths:
-    """What the memory index tells the model to open, relative to its cwd."""
+    """The memory index names each file by its real path, as the file tools
+    print it, so it opens as printed from Bash and code too."""
 
-    def test_the_workspace_index_is_named_relative_to_the_workspace(self):
+    def test_the_workspace_index_names_the_workspace_folder(self):
         _, sources = _build(dir_name="acme-ab12")
 
         assert (
             sources.memory["workspace"].display_path
-            == f".agents/memory/{MEMORY_INDEX_FILENAME}"
+            == f"{ROOT}/acme-ab12/.agents/memory/{MEMORY_INDEX_FILENAME}"
         )
 
-    def test_the_display_path_does_not_vary_with_the_folder(self):
-        _, alpha = _build(dir_name="alpha-aa11")
-        _, beta = _build(dir_name="beta-bb22")
-
-        assert (
-            alpha.memory["workspace"].display_path
-            == beta.memory["workspace"].display_path
-        )
-
-    def test_the_user_index_keeps_its_computer_rooted_name(self):
+    def test_the_user_index_is_at_the_computer_root(self):
         _, sources = _build(dir_name="acme-ab12")
 
         assert (
             sources.memory["user"].display_path
-            == f"{MEMORY_USER_DIR}/{MEMORY_INDEX_FILENAME}"
+            == f"{ROOT}/{MEMORY_USER_DIR}/{MEMORY_INDEX_FILENAME}"
         )
 
 

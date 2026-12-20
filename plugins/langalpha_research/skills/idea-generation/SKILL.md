@@ -50,7 +50,7 @@ The signal set for each archetype and, in the same entry, the ways that signal i
 ### Data sourcing
 
 - `screen_stocks` with filters (market cap, sector, price, volume, beta, dividend) for the initial candidate list.
-- `get_company_overview` for the snapshot: ratios, earnings history, consensus, price targets.
+- The `get_company_overview` tool for the snapshot: ratios, earnings history, consensus, price targets.
 - Fundamentals MCP: `get_financial_statements(symbol)` for income statement, balance sheet and cash flow; `get_insider_trades(symbol)` for insider transactions and buy/sell statistics; `get_shares_float(symbol)` for float and share count; `get_technical_indicator(symbol, 'rsi')` and `get_technical_indicator(symbol, 'macd')` for the technical overlay.
 - Price-data MCP: `get_short_data(symbol)` for short interest and short volume, US names only.
 - `WebSearch` and `WebFetch` for recent news and catalysts.

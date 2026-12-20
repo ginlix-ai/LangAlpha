@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+from src.config.models import PolicyLayer
 from src.packs import Pack, ServerPart
 from src.server.services import brokerage_capabilities as capabilities
 from src.server.services import connector_families
@@ -34,7 +35,6 @@ from src.server.services.egress.relay import (
 from src.server.services.egress.relay_jwt import CALLER_HOST, RelayClaims
 from src.server.services.mcp_oauth.lifecycle import AccessToken
 from src.server.services.policy import ALLOW_ALL, merge
-from src.config.models import PolicyLayer
 from tests.unit.server.policy_standing import standing_under
 
 USER = "usr-governed-0001"
@@ -213,7 +213,7 @@ def test_a_made_up_familys_governed_tools_and_rule_are_its_curation():
 @pytest.mark.pack("finance")
 @pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
 def test_the_registry_governs_as_finances_order_map_says(brokerage):
-    tools = sorted(frozenset().union(*capabilities._CURATION[brokerage].values()))
+    tools = sorted(frozenset().union(*capabilities.CURATION[brokerage].values()))
     tools += sorted(capabilities.UNCURATED.get(brokerage, ())) + ["no_such_tool"]
     for tool in tools:
         for spelled in (tool, tool.upper()):

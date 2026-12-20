@@ -44,9 +44,11 @@ from harness.agent.backends.results import (
     RouteRefused,
     RouteUnavailable,
     WriteTextResult,
+    not_found,
+    resolve_edit,
 )
 from harness.agent.backends.sandbox import SandboxBackend
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.core.sandbox.livefs_mount import CallContext
 from src.observability.private_errors import failure
 from src.server.database.pool import get_db_connection
@@ -322,6 +324,17 @@ class _FileNames:
         return frozenset((owner or type(obj)).files)
 
 
+def _still_holds(live: str, resolved: str, old_string: str, new_string: str, replace_all: bool) -> bool:
+    """Whether a folded no-op resolved against ``resolved`` is still one on
+    ``live``."""
+    if live == resolved:
+        return True
+    again = resolve_edit(live, old_string)
+    if again.occurrences == 0 or (again.occurrences > 1 and not replace_all):
+        return False
+    return again.apply(live, new_string) == live
+
+
 class DbJsonRoute:
     """Composite route over a directory of DB-backed JSON files plus a README:
     a fixed set of files, which a save changes but nothing makes, deletes or
@@ -429,9 +442,6 @@ class DbJsonRoute:
 
     def normalize_path(self, path: str) -> str:
         return self._sandbox.normalize_path(path)
-
-    def virtualize_path(self, path: str) -> str:
-        return self._sandbox.virtualize_path(path)
 
     def validate_path(self, path: str) -> bool:
         return self._sandbox.validate_path(path)
@@ -829,10 +839,12 @@ class DbJsonRoute:
                 return {"success": False, "error": f"File not found: {file_path}"}
         content = base.content
 
-        occurrences = content.count(old_string)
+        # Resolved against the version the save below is conditional on.
+        resolution = resolve_edit(content, old_string)
+        occurrences = resolution.occurrences
         if occurrences == 0:
             preview = old_string if len(old_string) <= 120 else f"{old_string[:120]}…"
-            return {"success": False, "error": f"String not found: {preview!r}"}
+            return not_found(f"String not found: {preview!r}", text=content)
         if occurrences > 1 and not replace_all:
             return {
                 "success": False,
@@ -841,7 +853,25 @@ class DbJsonRoute:
                     "set replace_all=True."
                 ),
             }
-        new_content = content.replace(old_string, new_string, occurrences if replace_all else 1)
+        new_content = resolution.apply(content, new_string)
+        size = len(new_content)
+
+        if new_content == content:
+            # A fold to the text already there saves nothing, which the save
+            # below would accept over any rows. Its success tells the model
+            # the file holds new_string, true only while the live file still
+            # does: the version leaves out run state, so the content is
+            # checked too.
+            try:
+                with self._refusals(filename):
+                    live = await self._live(filename)
+                    if live is None or live.version != base.version or not _still_holds(
+                        live.content, content, old_string, new_string, replace_all
+                    ):
+                        raise self._stale(filename, gone=live is None)
+            except UserDataValidationError as exc:
+                return {"success": False, "error": str(exc)}
+            size = len(live.content)
 
         try:
             report = (
@@ -856,12 +886,15 @@ class DbJsonRoute:
             message = f"Edited {file_path} ({occurrences} occurrences replaced)"
         else:
             message = f"Edited {file_path}"
-        return {
+        result: EditTextResult = {
             "success": True,
             "occurrences": occurrences if replace_all else 1,
-            "size": len(new_content),
+            "size": size,
             "message": message,
         }
+        if resolution.folded:
+            result["folded"] = True
+        return result
 
     # --- file mount ---
     #
@@ -956,7 +989,7 @@ class DbJsonRoute:
             names = await self.names(self._user_id)
         except Exception as e:
             logger.exception("db json route listing failed", path=self._root_prefix)
-            shown = self.virtualize_path(self._root_prefix.rstrip("/")).lstrip("/")
+            shown = lexical_path(self._root_prefix)
             raise RouteUnavailable(
                 f"[{shown} could not be listed just now, so none of its files are "
                 "listed here. Search it again shortly.]"

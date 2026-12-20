@@ -100,6 +100,9 @@ def lexical_path(path: str) -> str:
     whatever the host is. POSIX leaves a leading ``//`` to the system and
     ``normpath`` keeps it, but Linux reads it as ``/``: kept, it would walk
     past every prefix test written for ``/``.
+
+    It is also how a tool result prints a path to the agent: the absolute
+    spelling Bash and code read as the file tools do.
     """
     normal = posixpath.normpath(path)
     return "/" + normal.lstrip("/") if normal.startswith("//") else normal
@@ -738,9 +741,9 @@ def grep_working_dir(search_path: str, *, folder: str, root: str) -> str:
     below, and the turn's folder for any other.
 
     rg matches the filter against each path relative to its directory. The
-    root's ``.agents`` holds the computer tier, whose files Grep prints as
-    ``/.agents/...``, spelled from the root, so ``.agents/tmp/*.csv`` matches
-    them as printed; from the folder they would sit outside rg's directory
+    root's ``.agents`` holds the computer tier, whose files a filter spells
+    from the root, ``.agents/...``, so ``.agents/tmp/*.csv`` matches them;
+    from the folder they would sit outside rg's directory
     and meet the filter by their whole absolute path. The root itself and the
     other folders keep the folder, where Bash starts.
     """

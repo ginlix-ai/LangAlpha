@@ -69,7 +69,7 @@ A second-order claim inherits the uncertainty of the direct claim under it and a
 - `screen_stocks` for the candidate universe by sector, size and geography.
 - `get_sec_filing` for the segment note, the geographic revenue split, the input-cost and hedging notes, the debt maturity schedule, and the risk-factor section, which often names the exposure in the company's own words.
 - `get_financial_statements`, `get_financial_ratios` and `get_growth_metrics` for the line item the channel lands on and its trailing sensitivity.
-- `get_company_overview` for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`priceToEarningsRatio`, `evToEBITDA`).
+- The `get_company_overview` tool for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`priceToEarningsRatio`, `evToEBITDA`).
 - `get_economic_indicator`, `get_treasury_rates` and `get_market_risk_premium` for the macro series behind the shock; `get_economic_calendar` for the releases that will confirm or deny it.
 - `WebSearch` and `WebFetch` for the primary text: the rule, the tariff schedule, the agency release, the company statement. The text of the instrument beats every summary of it.
 

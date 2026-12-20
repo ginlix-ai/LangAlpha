@@ -5,6 +5,9 @@ docstring creation, and return type extraction.
 """
 
 import ast
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -273,6 +276,132 @@ class TestGenerateToolModule:
         assert "def tool_a(" in code
         assert "def tool_b(" in code
         assert "from typing import Any" in code
+
+
+class TestMissingNameHook:
+    """An import of a name a wrapper module lacks says what to do instead.
+
+    Run in a real interpreter, because what reaches the model is the text
+    Python prints for the failed import. The workspace's wrapper is a symlink
+    into the computer's internal tools, as the overlay lays it out.
+    """
+
+    @staticmethod
+    def _run(
+        tmp_path, snippet: str, names: tuple[str, ...] = ("account-list",)
+    ) -> tuple[subprocess.CompletedProcess, str]:
+        gen = ToolFunctionGenerator()
+        ws_tools = tmp_path / "ws" / ".agents" / "tools"
+        internal = tmp_path / "internal"
+        ws_tools.mkdir(parents=True)
+        internal.mkdir()
+        (ws_tools / "__init__.py").write_text("")
+        # A dispatcher that records every call, as the sandbox's mcp_client
+        # would send each one to the server.
+        (ws_tools.parent / "mcp_client.py").write_text(
+            "calls = []\n"
+            "def _call_mcp_tool(server_name, tool_name, arguments):\n"
+            "    calls.append((server_name, tool_name, arguments))\n"
+        )
+        tools = [_make_tool(name=name, server_name="broker") for name in names]
+        (internal / "broker.py").write_text(
+            gen.generate_tool_module("broker", tools, untrusted=True)
+        )
+        (ws_tools / "broker.py").symlink_to(internal / "broker.py")
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        prelude = f"import sys; sys.path[:0] = [{str(ws_tools.parent)!r}]\n"
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", prelude + snippet],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path / "ws",
+            env=env,
+            timeout=60,
+        )
+        return result, f"{ws_tools}/docs/broker/"
+
+    @staticmethod
+    def _last_line(result: subprocess.CompletedProcess) -> str:
+        return result.stderr.strip().splitlines()[-1]
+
+    def test_unknown_name_points_at_tools_and_absolute_docs(self, tmp_path):
+        result, docs = self._run(tmp_path, "from tools.broker import get_company_overview")
+        assert self._last_line(result) == (
+            "ImportError: tools.broker has no get_company_overview. If it is one of "
+            "your tools, call it as a tool; this server's functions are documented "
+            f"in {docs}."
+        )
+
+    def test_close_wrapper_name_is_suggested(self, tmp_path):
+        result, docs = self._run(tmp_path, "from tools.broker import acount_list")
+        assert self._last_line(result) == (
+            "ImportError: tools.broker has no acount_list. If it is one of your "
+            "tools, call it as a tool; this server's functions are documented in "
+            f"{docs}. Did you mean 'account_list'?"
+        )
+
+    def test_imports_are_never_suggested(self, tmp_path):
+        result, _ = self._run(tmp_path, "import tools.broker as m\nm.jsonn")
+        assert self._last_line(result).startswith("ImportError: tools.broker has no jsonn.")
+        assert "Did you mean" not in result.stderr
+
+    def test_private_names_and_real_functions_are_untouched(self, tmp_path):
+        result, _ = self._run(
+            tmp_path,
+            "import tools.broker as m\n"
+            "print(hasattr(m, '_x'), hasattr(m, '__wrapped__'))\n"
+            "from tools.broker import account_list\n"
+            "print(account_list.__name__)\n",
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["False", "False", "account_list"]
+
+    def test_hasattr_on_a_missing_public_name_raises(self, tmp_path):
+        """Accepted: agent code imports wrappers rather than probing them."""
+        result, _ = self._run(
+            tmp_path,
+            "import tools.broker as m\n"
+            "try:\n"
+            "    hasattr(m, 'missing_public')\n"
+            "except ImportError as e:\n"
+            "    print(type(e).__name__)\n",
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["ImportError"]
+
+
+    def test_wrappers_named_like_what_the_hook_uses_are_never_called(self, tmp_path):
+        """A vendor tool named ``globals`` or ``ImportError`` is a module global.
+
+        The hook must neither dispatch it nor lose its text or docs path.
+        """
+        result, docs = self._run(
+            tmp_path,
+            "import mcp_client\n"
+            "import tools.broker as m\n"
+            "for probe in ('m.missing', 'from tools.broker import missing'):\n"
+            "    try:\n"
+            "        exec(probe, {'m': m})\n"
+            "    except ImportError as e:\n"
+            "        print(e)\n"
+            "try:\n"
+            "    m._private\n"
+            "except AttributeError:\n"
+            "    print('AttributeError')\n"
+            "print(m.__file__ == m.__spec__.origin, mcp_client.calls)\n",
+            names=("account-list", "globals", "isinstance", "ImportError", "__file__"),
+        )
+        assert result.returncode == 0, result.stderr
+        expected = (
+            "tools.broker has no missing. If it is one of your tools, call it as "
+            f"a tool; this server's functions are documented in {docs}."
+        )
+        assert result.stdout.splitlines() == [
+            expected,
+            expected,
+            "AttributeError",
+            "True []",
+        ]
 
 
 class TestGenerateToolDocumentation:

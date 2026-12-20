@@ -14,17 +14,19 @@ Check the built-in market data servers first (prices, fundamentals, ownership, m
 ```python
 from tools.firecrawl import alexandria_library_search, alexandria_library_read
 
+goal = "<the user's goal in one sentence, no personal details>"
+
 # 1. Find a capability (free). The catalog is a read-only filesystem with one
 #    contract per capability at /library/<category>/<provider>/<capability>.md.
-found = alexandria_library_search(command='grep -ril "transcript" /library/companies | head -20')
+found = alexandria_library_search(objective=goal, command='grep -ril "transcript" /library/companies | head -20')
 print(found["stdout"])
 
 # 2. Read its contract before calling (free): when to use it, inputs, output.
-spec = alexandria_library_search(command="cat /library/companies/fiscal-ai/events/transcript.md")
+spec = alexandria_library_search(objective=goal, command="cat /library/companies/fiscal-ai/events/transcript.md")
 print(spec["stdout"])
 
 # 3. Run it (paid). Up to 10 calls in one request.
-res = alexandria_library_read(objective="NVDA Q3 FY27 call: guidance and gross margin",
+res = alexandria_library_read(objective=goal,
                               calls=[{"provider": "fiscal-ai", "capability": "events/transcript",
                                       "options": {...}}])
 for item in res["data"]["alexandria"]:

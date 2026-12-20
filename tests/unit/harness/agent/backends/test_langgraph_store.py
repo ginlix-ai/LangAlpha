@@ -7,7 +7,7 @@ path→key resolution, v2 value shape, read/write/edit round-trips, search.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langgraph.store.memory import InMemoryStore
@@ -280,6 +280,57 @@ class TestEdit:
             USER_PREFIX + "memory.md", "missing", "replacement"
         )
         assert result["success"] is False
+        # The Edit tool matches against the text the miss was found in.
+        assert result["code"] == "not_found"
+        assert result["text"] == "hello"
+
+    @pytest.mark.asyncio
+    async def test_edit_folds_dashes_to_the_one_place_they_name(self, store, sandbox_backend):
+        backend = _make_backend(store, sandbox_backend)
+        await backend.awrite_text(USER_PREFIX + "memory.md", "Ship in Q3\u2013Q4.")
+
+        result = await backend.aedit_text(USER_PREFIX + "memory.md", "Q3-Q4", "Q1")
+
+        assert result["success"] is True
+        assert result["folded"] is True
+        assert await backend.aread_text(USER_PREFIX + "memory.md") == "Ship in Q1."
+
+    @pytest.mark.asyncio
+    async def test_a_fold_to_the_text_already_there_stores_nothing(self, store, sandbox_backend):
+        backend = _make_backend(store, sandbox_backend)
+        await backend.awrite_text(USER_PREFIX + "memory.md", "Ship in Q3\u2013Q4.")
+
+        with patch.object(type(store), "aput", AsyncMock()) as aput:
+            result = await backend.aedit_text(USER_PREFIX + "memory.md", "Q3-Q4", "Q3\u2013Q4")
+
+        assert result["success"] is True
+        assert result["folded"] is True
+        aput.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_folded_no_op_on_a_shipped_default_still_makes_the_copy(
+        self, store, sandbox_backend
+    ):
+        backend = _make_backend(store, sandbox_backend)
+
+        result = await backend.aedit_text(
+            USER_PREFIX + "flow.py", "Q3-Q4", "Q3\u2013Q4", base_content="# Q3\u2013Q4\n"
+        )
+
+        assert result["success"] is True
+        item = await store.aget(("user_abc", "memory"), "flow.py")
+        assert item is not None and item.value["content"] == "# Q3\u2013Q4\n"
+
+    @pytest.mark.asyncio
+    async def test_edit_prefers_an_exact_match_to_a_fold(self, store, sandbox_backend):
+        backend = _make_backend(store, sandbox_backend)
+        await backend.awrite_text(USER_PREFIX + "memory.md", "a\u2013b a-b")
+
+        result = await backend.aedit_text(USER_PREFIX + "memory.md", "a-b", "Z")
+
+        assert result["success"] is True
+        assert "folded" not in result
+        assert await backend.aread_text(USER_PREFIX + "memory.md") == "a\u2013b Z"
 
     @pytest.mark.asyncio
     async def test_edit_multiple_matches_requires_replace_all(self, store, sandbox_backend):
@@ -534,6 +585,24 @@ class TestCacheInvalidation:
         refreshed = await cache.aget(store, ns, "memory.md")
         assert refreshed.value["content"] == "new body"
 
+
+    @pytest.mark.asyncio
+    async def test_a_folded_no_op_still_drops_the_cached_key(self, store, sandbox_backend):
+        """Another writer saved after this request cached the key; a no-op
+        Edit read that newer text, so the cache must not keep the older one."""
+        from harness.agent.backends.store_cache import RequestScopedStoreCache
+
+        cache = RequestScopedStoreCache()
+        backend = _make_backend(store, sandbox_backend)
+        backend._cache = cache
+        ns = ("user_abc", "memory")
+        assert await cache.aget(store, ns, "memory.md") is None
+        await store.aput(ns, "memory.md", {"content": "Ship in Q3\u2013Q4."})
+
+        result = await backend.aedit_text(USER_PREFIX + "memory.md", "Q3-Q4", "Q3\u2013Q4")
+
+        assert result["success"] is True
+        assert (ns, "memory.md") not in cache._cache  # type: ignore[attr-defined]
 
 class TestNamespaceLabels:
     """The store refuses a dotted label on reads too (langgraph-checkpoint 4.3)."""

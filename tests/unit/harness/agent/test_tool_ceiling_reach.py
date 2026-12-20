@@ -287,8 +287,6 @@ SHELL_TEXT = (
     "Files, search, shell",
     "run it with `Bash`",
     "Inline vs. file-based execution",
-    "Bash accepts both",
-    "a path in Bash go",
     "Don't use Bash for file ops",
 )
 
@@ -303,7 +301,8 @@ def test_a_ceiling_without_shell_leaves_the_prompt_no_shell(deploy):
     for text in SHELL_TEXT:
         assert text in whole.prompt, text
         assert text not in capped.prompt, text
-    assert "`open()` in ExecuteCode goes to the real filesystem root" in capped.prompt
+    # Code still runs without a shell, so a kept script still takes relative paths.
+    assert "in a script, to the working directory" in capped.prompt
 
 
 def test_no_agent_of_a_turn_without_a_shell_is_told_to_run_la(deploy):
@@ -358,7 +357,7 @@ def test_the_chief_of_staff_runs_la_only_with_a_shell(off, guidance):
     assert "`la " not in role and "ls .." not in role
     assert "You have no Bash here, so you cannot run `la`." in role
     assert "delegate_to_analyst" in role and "`agent.md`" in role
-    assert "never with a slash" in prompt(**off)
+    assert "A relative path starts with a folder name, never with `/`." in prompt(**off)
     # A part's example rows gate their own `la` rows on the shell too.
     role_off = prompt(**off).split("<role>")[1].split("</role>")[0]
     assert "`la " not in role_off and "Create the workspace" not in role_off

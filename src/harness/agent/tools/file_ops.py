@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -9,7 +10,7 @@ from typing import Any, Callable
 import structlog
 
 from harness.agent.backends import FilesystemBackend
-from harness.agent.backends.results import RouteRefused
+from harness.agent.backends.results import NOT_FOUND, RouteRefused, resolve_edit
 from harness.agent.host import host
 from harness.agent.backends.read_window import (
     DEFAULT_READ_LINES,
@@ -25,9 +26,10 @@ from harness.agent.tools.context_file_policy import (
     admit,
     capped_file,
 )
+from harness.agent.tools.edit_match import FOLDED_EDIT_NOTE, not_found_error
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import logged_path
+from harness.core.paths import lexical_path, logged_path
 from harness.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from harness.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
@@ -84,12 +86,14 @@ async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
 
 def _edited(text: str | None, old_string: str, new_string: str, replace_all: bool) -> str | None:
     """``text`` after the edit, or None where the backend will refuse it
-    (no file, or a match that is missing or not unique)."""
+    (no file, or a match that is missing or not unique). Resolved as the
+    backend resolves it, so a folded edit is measured too."""
     if text is None or not old_string:
         return None
-    if not replace_all and text.count(old_string) != 1:
+    resolution = resolve_edit(text, old_string)
+    if not resolution.occurrences or (resolution.occurrences > 1 and not replace_all):
         return None
-    return text.replace(old_string, new_string, -1 if replace_all else 1)
+    return resolution.apply(text, new_string)
 
 
 def _with_note(message: str, admission: Admission | None) -> str:
@@ -348,7 +352,7 @@ def create_filesystem_tools(
         """Write content to a file. Overwrites existing.
 
         Args:
-            file_path: Path to the file, relative to the workspace.
+            file_path: Path to the file, absolute or relative to the working directory.
             content: The complete file contents. There is no append mode — to add to
                 a file, Read it and write back the full text.
         """
@@ -403,8 +407,7 @@ def create_filesystem_tools(
                 message = str(result["message"])
             else:
                 bytes_written = len(content.encode("utf-8"))
-                virtual_path = backend.virtualize_path(normalized_path)
-                message = f"Wrote {bytes_written} bytes to {virtual_path}"
+                message = f"Wrote {bytes_written} bytes to {lexical_path(normalized_path)}"
             return _with_note(message, admission)
 
         except Exception as e:
@@ -419,7 +422,7 @@ def create_filesystem_tools(
         """Replace exact string in a file. Must Read file first.
 
         Args:
-            file_path: Path to the file.
+            file_path: Path to the file, absolute or relative to the working directory.
             old_string: Text to replace, never empty (to create or overwrite a
                 whole file, use Write). Must match the file exactly, including
                 indentation, and must be unique unless replace_all is set.
@@ -458,6 +461,10 @@ def create_filesystem_tools(
 
             stamp_sandbox_served(backend, normalized_path)
             result = await backend.aedit_text(normalized_path, old_string, new_string, replace_all=replace_all)
+            if result.get("code") == NOT_FOUND and (text := result.get("text")) is not None:
+                logger.info("Edit old_string not found", file_path=logged_path(file_path))
+                # Scoring a long file takes a moment: off the event loop.
+                return await asyncio.to_thread(not_found_error, lexical_path(normalized_path), text, old_string)
             if not result.get("success", False):
                 error_msg = result.get("error", "Edit operation failed")
                 return f"ERROR: {error_msg}"
@@ -480,7 +487,11 @@ def create_filesystem_tools(
                 except Exception as cb_err:
                     logger.warning("Operation callback failed", error=str(cb_err))
 
-            return _with_note(str(result.get("message", "File edited successfully")), admission)
+            message = str(result.get("message", "File edited successfully"))
+            if result.get("folded"):
+                logger.info("Edit folded old_string", file_path=logged_path(file_path))
+                message = f"{message}\n{FOLDED_EDIT_NOTE}"
+            return _with_note(message, admission)
 
         except Exception as e:
             mark_sandbox_raised(e)

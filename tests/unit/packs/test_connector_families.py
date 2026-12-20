@@ -13,12 +13,12 @@ import pytest
 
 import src.packs as packs
 from src.packs import Pack, PackError, ServerPart
-from src.server.services import connector_families
-from src.server.services.connector_families import Curation, Group, Preset
 from src.server.services import brokerage_capabilities as capabilities
+from src.server.services import connector_families
 from src.server.services.brokerage_capabilities import vendor_for_url
 from src.server.services.brokerage_tool_overlays import PARAM_OVERLAYS
 from src.server.services.brokerages import BROKERAGES, brokerage_for_url
+from src.server.services.connector_families import Curation, Group, Preset
 
 
 def _grid() -> list[str | None]:
@@ -286,7 +286,7 @@ def test_the_brokerage_curation_is_finances_tables():
     }
     for b in BROKERAGES:
         curation = family.curation(b.name)
-        assert curation.tools == capabilities._CURATION[b.name]
+        assert curation.tools == capabilities.CURATION[b.name]
         assert curation.always_denied == frozenset(capabilities.UNCURATED.get(b.name, ()))
         assert curation.overlays == PARAM_OVERLAYS.get(b.name, {})
     assert family.curation("github") is None
@@ -296,7 +296,7 @@ def test_the_brokerage_curation_is_finances_tables():
 @pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
 def test_the_registry_answers_as_finance_does(brokerage):
     every = capabilities.group_keys_for(brokerage)
-    tools = sorted(frozenset().union(*capabilities._CURATION[brokerage].values()))
+    tools = sorted(frozenset().union(*capabilities.CURATION[brokerage].values()))
     tools += sorted(capabilities.UNCURATED.get(brokerage, ())) + ["no_such_tool"]
     assert connector_families.group_keys_for(brokerage) == every
     for granted in ((), every, ("trading",), ("account", "trading")):
@@ -380,7 +380,7 @@ def test_with_no_pack_running_a_brokerage_is_an_uncurated_server(brokerage):
     assert connector_families.curated(brokerage).tools_for(every) is None
     assert connector_families.group_keys_for(brokerage) == ()
     assert connector_families.effective_capabilities(brokerage, ["trading"]) == ("trading",)
-    for tool in [*capabilities._CURATION[brokerage]["account"], *capabilities.UNCURATED.get(brokerage, ())]:
+    for tool in [*capabilities.CURATION[brokerage]["account"], *capabilities.UNCURATED.get(brokerage, ())]:
         assert connector_families.group_of_tool(brokerage, tool) is None
         assert connector_families.is_always_denied(brokerage, tool) is False
     tools = [{"name": "sim_trade_input_order", "input_schema": {"properties": {"order_side": {}}}}]

@@ -14,10 +14,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import ToolMessage
+from langgraph.types import Command
 
 from harness.agent.middleware import SubAgentMiddleware, ToolErrorHandlingMiddleware
 from harness.agent.middleware.runtime_context import TurnContext
 from harness.agent.middleware.tool.unreachable_stop import (
+    OFFLINE_NOTE,
     ComputerUnreachableError,
     ComputerUnreachableStopMiddleware,
 )
@@ -236,6 +238,73 @@ def test_a_turn_nobody_watches_stops_outside_the_error_handler():
         )
 
 
-def test_a_turn_someone_sent_leaves_the_failure_to_the_agent():
+def test_a_turn_someone_sent_only_adds_the_note():
     for stack in _stacks(TurnContext()):
-        assert not any(isinstance(m, ComputerUnreachableStopMiddleware) for m in stack)
+        mounted = [m for m in stack if isinstance(m, ComputerUnreachableStopMiddleware)]
+        assert len(mounted) == 1 and mounted[0]._stop is False
+    for stack in _stacks(TurnContext(unwatched=True)):
+        mounted = [m for m in stack if isinstance(m, ComputerUnreachableStopMiddleware)]
+        assert len(mounted) == 1 and mounted[0]._stop is True
+
+
+# ─── The offline note on a watched turn ───────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_watched_turn_gets_the_offline_note_after_the_error():
+    sandbox = _sandbox()
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False)
+
+    result = await middleware.awrap_tool_call(
+        _request(), _swallowing_tool((sandbox, _asleep()))
+    )
+
+    assert result.content.startswith("ERROR: Work Mac is not connected.")
+    assert result.content.endswith(OFFLINE_NOTE)
+    assert result.content.count(OFFLINE_NOTE) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_note_is_not_added_twice():
+    sandbox = _sandbox()
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False)
+
+    async def handler(request):
+        first = await _swallowing_tool((sandbox, _asleep()))(request)
+        return ToolMessage(content=first.content + "\n\n" + OFFLINE_NOTE, tool_call_id="call-1")
+
+    result = await middleware.awrap_tool_call(_request(), handler)
+    assert result.content.count(OFFLINE_NOTE) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_note_reaches_a_result_the_skill_loader_wrapped():
+    """A failed Read of a SKILL.md comes back inside the skill loader's
+    Command; the note goes on that call's message, and the rest of the
+    update is kept."""
+    sandbox = _sandbox()
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False)
+
+    async def handler(request):
+        failed = await _swallowing_tool((sandbox, _asleep()))(request)
+        return Command(update={"loaded_skills": ["dcf"], "messages": [failed]})
+
+    result = await middleware.awrap_tool_call(_request(), handler)
+
+    assert isinstance(result, Command)
+    assert result.update["loaded_skills"] == ["dcf"]
+    (message,) = result.update["messages"]
+    assert message.content.endswith(OFFLINE_NOTE)
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_error_gets_no_note():
+    sandbox = _sandbox()
+    middleware = ComputerUnreachableStopMiddleware(sandbox, stop=False)
+    refused = SSHConnectError("auth_failed", "Work Mac refused the key.")
+
+    for outcome in (refused, RuntimeError("boom")):
+        result = await middleware.awrap_tool_call(
+            _request(), _swallowing_tool((sandbox, outcome))
+        )
+        assert OFFLINE_NOTE not in result.content

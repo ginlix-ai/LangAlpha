@@ -5,24 +5,19 @@ from __future__ import annotations
 import pytest
 
 from src.server.services.brokerage_capabilities import (
-    ALL_BINDINGS,
-    _CURATION,
     _ORDER_TOOLS,
+    ALL_BINDINGS,
     GROUPS,
     CapabilityGroup,
     OrderMode,
     group_keys_for,
     order_modes,
 )
+from src.packs.finance.brokerage_curation import CURATION
 from src.server.services.egress.naming import fold_tool_name
-from src.server.services.trading_permission import (
-    TRADING_AGREEMENT_VERSION,
-    TradingPermission,
-    order_approval_overrides,
-)
 from src.server.services.tool_binding import (
-    BindingInputs,
     PRESET_COMPUTER_ONLY,
+    BindingInputs,
     Resolved,
     allowed_bindings,
     inputs_from_row,
@@ -33,6 +28,11 @@ from src.server.services.tool_binding import (
     resolve_tool,
     strip_disallowed_overrides,
     validate_overrides,
+)
+from src.server.services.trading_permission import (
+    TRADING_AGREEMENT_VERSION,
+    TradingPermission,
+    order_approval_overrides,
 )
 
 MOOMOO = "moomoo"
@@ -252,7 +252,7 @@ def test_a_live_order_asks_and_at_a_level_that_skips_only_its_own_switch_stops_i
     the pin keeps the tool on the direct path, so turning a switch off removes
     the stop without opening a sandbox way around it."""
     plan = resolve_plan(MOOMOO, ALL, BindingInputs())
-    live = frozenset(_CURATION[MOOMOO]["trading"])
+    live = frozenset(CURATION[MOOMOO]["trading"])
     assert _asks(plan) == live
     assert _asks(plan) <= plan.direct
 

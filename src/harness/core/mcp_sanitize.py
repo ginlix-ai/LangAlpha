@@ -256,9 +256,12 @@ def sanitize_tool_name(name: str) -> str | None:
     if not candidate.isidentifier():
         return None
     # Python forbids assigning __debug__. The generated module needs its
-    # dispatcher to stay callable even if a server uses the same name.
+    # dispatcher to stay its own even if a server uses the same name, and
+    # every dunder (its missing-name hook, __file__, __name__, __builtins__)
+    # to stay the module's.
     if (
-        candidate in {"__debug__", "_call_mcp_tool"}
+        candidate == "_call_mcp_tool"
+        or (candidate.startswith("__") and candidate.endswith("__"))
         or keyword.iskeyword(candidate)
         or keyword.issoftkeyword(candidate)
     ):

@@ -5,20 +5,27 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, TypedDict
 
+# The edit result and its resolution are owned by the core, whose sandbox
+# reports them too; named here beside the other shapes for the backends.
+from harness.core.edit_resolution import (
+    NOT_FOUND,
+    EditTextResult,
+    Resolution,
+    not_found,
+    resolve_edit,
+)
 
-class EditTextResult(TypedDict, total=False):
-    """What ``aedit_text`` reports back.
-
-    ``size`` is the character count of the file after the edit. It is here so a
-    caller that has to judge the edited file against a size cap does not read
-    the file back through the backend it just wrote through.
-    """
-
-    success: bool
-    error: str
-    message: str
-    occurrences: int
-    size: int
+__all__ = [
+    "NOT_FOUND",
+    "EditTextResult",
+    "GrepAnswer",
+    "Resolution",
+    "RouteRefused",
+    "RouteUnavailable",
+    "WriteTextResult",
+    "not_found",
+    "resolve_edit",
+]
 
 
 class WriteTextResult(TypedDict, total=False):

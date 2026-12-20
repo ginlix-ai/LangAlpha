@@ -6,7 +6,7 @@
 
 Working directory: `{{ working_directory }}`
 
-Everything below is relative to it, and so is every path you {{ "pass a tool" if role | default("analyst") == "chief_of_staff" else "write" }}{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which you write absolute, as `<scratchpad>` gives them, so they work from any directory{% endif %}.
+The paths below are relative to it.
 
 ## Directory Layout
 
@@ -39,29 +39,15 @@ Always organize data and charts into their subdirectories, never scatter loose f
 
 ## Path Rules
 
-Always use RELATIVE paths for {% if code_enabled | default(true) %}ExecuteCode and {% endif %}File tools{% if scratchpad_enabled | default(false) %}, except paths into your scratchpad, which stay absolute{% endif %}.{% if bash_enabled | default(true) %} Bash accepts both.{% endif +%}
-{% if guidance | default("detailed") == "detailed" and code_enabled | default(true) %}
+Write a path absolute, as tool results give it: `{{ working_directory }}/amd_analysis/charts/revenue_trend.png`. That goes for tool calls{% if code_enabled | default(true) or bash_enabled | default(true) %}, code you run once{% endif %}, your replies and links in Markdown files: it works in every tool from any directory, and the app still opens it after the workspace is renamed.
 
-```python
-# Task work — data and charts in subdirs
-with open('amd_analysis/data/prices.json', 'w') as f: ...
-plt.savefig('amd_analysis/charts/revenue_trend.png')
-
-# The deliverable
-with open('amd_analysis/amd_dcf_analysis.md', 'w') as f: ...
-```
+The one exception is {% if code_enabled | default(true) or bash_enabled | default(true) %}a script or {% else %}an {% endif %}HTML page you keep. A rename moves this folder and code does not follow it, so a path in one is relative:
+{% if code_enabled | default(true) or bash_enabled | default(true) %}
+- in a script, to the working directory: `open('amd_analysis/data/prices.json')`
 {% endif %}
+- in HTML, to the page's own folder: `<img src="charts/revenue_trend.png">`
 
-Two different rules for embedding a chart, depending on the document:
-
-{% if role | default("analyst") == "chief_of_staff" %}
-- **Markdown** (report `.md`, or your chat reply): write the absolute path, which opens the same file wherever the document sits: `![]({{ working_directory }}/amd_analysis/charts/revenue_trend.png)`.
-{% else %}
-- **Markdown** (report `.md`, or your chat reply): paths resolve from the working directory, so write the full path: `![](amd_analysis/charts/revenue_trend.png)`.
-{% endif %}
-- **HTML** (`.html` served in the file panel): paths resolve from the document's own directory, so write the short path — `<img src="charts/revenue_trend.png">`.
-
-A path relative to the working directory starts with its folder (`<task_name>/`, `{{ workspace_paths.data }}/`), never with a slash{% if code_enabled | default(true) or bash_enabled | default(true) %}: the file tools quietly read `/<task_name>/` as relative to the working directory, but {% if code_enabled | default(true) and bash_enabled | default(true) %}`open()` in ExecuteCode and a path in Bash go{% elif code_enabled | default(true) %}`open()` in ExecuteCode goes{% else %}a path in Bash goes{% endif %} to the real filesystem root, where none of these exist{% endif %}. Nothing here lives under `/workspace/`.
+A relative path starts with a folder name, never with `/`.
 {% if legacy_layout %}
 
 ## Older Files Here

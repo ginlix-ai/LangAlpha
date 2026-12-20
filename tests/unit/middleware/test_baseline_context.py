@@ -490,6 +490,47 @@ class TestCrossWriterChanges:
         assert second[STATE_BASELINE]["drift_updates"] == 1
 
     @pytest.mark.asyncio
+    async def test_agent_md_is_named_by_the_absolute_path_the_file_tools_print(self):
+        """``/agent.md`` reads from the filesystem root in Bash and code, so
+        the block and its rows name the file where it sits, as Write and Glob
+        print it."""
+        session = _session("# Notes\nalpha")
+        session.sandbox.normalize_path = MagicMock(
+            side_effect=lambda p: f"/home/workspace/research/./{p}"
+        )
+        mw = _middleware(session)
+        state = await mw.abefore_agent({}, None)
+        assert '<agentmd path="/home/workspace/research/agent.md">' in _text(
+            await _render(mw, state)
+        )
+
+        session.sandbox.aread_file_text = AsyncMock(return_value="# Notes\nalpha\nbeta")
+        row = _rows(await mw.abefore_agent(state, None))[0]
+        assert "/home/workspace/research/agent.md (frozen copy)" in row.content
+        assert " /agent.md" not in row.content
+        # Provenance keeps the file's identity, not where it sits.
+        assert row.additional_kwargs[RUNTIME_UPDATE_KEY]["provenance"]["path"] == "/agent.md"
+
+    @pytest.mark.asyncio
+    async def test_an_epoch_frozen_with_the_virtual_path_keeps_it_until_rebuilt(self):
+        """The block is byte-stable for its epoch, so one frozen before agent.md
+        was named absolute renders as it did; rows file against it as usual."""
+        session = _session("# Notes\nalpha")
+        mw = _middleware(session)
+        state = await mw.abefore_agent({}, None)
+        baseline = state[STATE_BASELINE]
+        state = {
+            **state,
+            STATE_BASELINE: {**baseline, "agent_md": {**baseline["agent_md"], "path": "/agent.md"}},
+        }
+        assert '<agentmd path="/agent.md">' in _text(await _render(mw, state))
+
+        _set_agent_md(session, "# Notes\nalpha\nbeta")
+        second = await mw.abefore_agent(state, None)
+        assert second[STATE_BASELINE]["epoch"] == baseline["epoch"]
+        assert "/home/workspace/agent.md (this row)" in _rows(second)[0].content
+
+    @pytest.mark.asyncio
     async def test_an_unchanged_source_emits_nothing_on_the_next_turn(self):
         mw = _middleware(_session("# Notes\nalpha"))
         state = await mw.abefore_agent({}, None)

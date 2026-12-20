@@ -297,9 +297,9 @@ class CompositeFilesystemBackend:
         return None
 
     def _spelling(self, path: str) -> str | None:
-        """``path`` relative to the turn's folder, as the agent spells it and
-        the Glob and Grep tools print it; None where it has no such spelling,
-        such as the computer root or another workspace's folder."""
+        """``path`` relative to the turn's folder, as the agent may spell it;
+        None where it has no such spelling, such as the computer root or
+        another workspace's folder."""
         virtual = self._sandbox.virtualize_path(path)
         return virtual.strip("/") if virtual != path else None
 
@@ -638,7 +638,7 @@ class CompositeFilesystemBackend:
         try:
             return await route.agrep_rich(pattern, **kwargs)
         except UnsupportedPattern as refused:
-            return GrepAnswer((), [refused.note(self._sandbox.virtualize_path(searched))])
+            return GrepAnswer((), [refused.note(lexical_path(searched))])
         except RouteUnavailable as gone:
             return GrepAnswer((), [str(gone)])
 
