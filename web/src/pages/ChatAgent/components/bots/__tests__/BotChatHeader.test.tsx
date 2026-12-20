@@ -25,7 +25,7 @@ function renderPhoneHeader() {
   return render(
     <QueryClientProvider client={botsClient({ bots: [bot] })}>
       <MemoryRouter initialEntries={['/chat/t/t-bot']}>
-        <BotChatTitle bot={bot} name={bot.name} isMobile onScrollToTop={() => {}} />
+        <BotChatTitle threadId={bot.thread_id} running={false} waiting={false} bot={bot} name={bot.name} isMobile onScrollToTop={() => {}} />
         <BotHeaderMenu botId={bot.bot_id} name={bot.name} threadId="t-bot" workspaceId="ws-home" />
         <Routes><Route path="*" element={<Where />} /></Routes>
       </MemoryRouter>

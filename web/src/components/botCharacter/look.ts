@@ -54,7 +54,7 @@ export type BotLook = CharacterLook | PhotoLook;
 export const BOT_SHOWN_STATES = [
   'idle', 'thinking', 'working', 'waiting', 'done', 'listening', 'speaking', 'sleeping', 'blocked',
 ] as const;
-export const BOT_CHARACTER_STATES = [...BOT_SHOWN_STATES, 'still', 'hello'] as const;
+export const BOT_CHARACTER_STATES = [...BOT_SHOWN_STATES, 'still', 'hello', 'searching', 'reading', 'coding'] as const;
 export type BotCharacterState = (typeof BOT_CHARACTER_STATES)[number];
 
 const isIn = <T extends string>(list: readonly T[], value: unknown): value is T =>

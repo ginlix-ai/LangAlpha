@@ -108,6 +108,7 @@ export function BotTurnFoot<A extends Offered>({
           since={startedAt}
           waiting={waiting}
           busy={busy}
+          latestTurn={latestTurn}
           activity={liveActivity}
           workOpen={workOpen}
           onToggleWork={onToggleWork}

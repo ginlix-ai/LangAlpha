@@ -191,6 +191,7 @@ import { composerPlaceholder } from './chatView/composerPlaceholder';
 import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
 import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
 import { ThreadHandle } from './chatView/ThreadHandle';
+import { BotMotionContext, type BotMotionHandle } from './bots/useBotChatMotion';
 import { BotChatEmpty } from './bots/BotChatEmpty';
 import { turnModelsOf } from '@/lib/modelTuning';
 
@@ -531,6 +532,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const botChat = useBotChat(currentThreadId || threadId);
   // A bot that keeps its own description says so once it writes one.
   useBotDescriptionNotice(botChat, !!isLoading);
+  const botMotion = useRef<BotMotionHandle>(null);
+  const botPlayArea = useRef<HTMLDivElement>(null);
   const botName = botChat?.name || null;
   // Opened from a bot's conversation (its hand-off), the way back names the bot.
   const fromBotName = useBotChat(state?.fromThreadId)?.name || null;
@@ -1786,14 +1789,29 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           panel, so focus and a screen reader stay on what is shown, and
           isolated, so the chat's own raised layers (the jump-to-latest pill)
           stay under it rather than stacking against it. */}
-      <div className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')} inert={panelExpanded}>
+      <div
+        data-bot-gaze-scope={botChat ? '' : undefined}
+        className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')}
+        inert={panelExpanded}
+      >
         {/* Top bar */}
         {/* `drag` makes this the window's drag band inside the desktop shell.
             It already spans the titlebar and is mostly empty, so the shell gets
             a full-width band at no layout cost; the buttons in it opt out
             through the global no-drag rule. */}
-        <div data-chrome="drag" data-handoff="header" className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)', cursor: isMobile ? 'pointer' : undefined }} onClick={handleTopBarTap}>
-          <div className="flex items-center gap-4 min-w-0 shrink">
+        <div
+          data-chrome="drag"
+          data-handoff="header"
+          className={cn(
+            'items-center border-b min-w-0 shrink-0',
+            botChat
+              ? 'grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] gap-1 px-2 md:px-4 h-[calc(3.25rem+1px)]'
+              : 'flex justify-between px-4 py-2',
+          )}
+          style={{ borderColor: 'var(--color-border-muted)', cursor: isMobile ? 'pointer' : undefined }}
+          onClick={handleTopBarTap}
+        >
+          <div className={cn('flex items-center min-w-0 shrink', botChat ? 'gap-1 md:gap-4' : 'gap-4')}>
             <SidebarReveal titlebar />
             <button
               onClick={up}
@@ -1823,9 +1841,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 <Menu className="h-5 w-5" />
               </button>
             )}
-            {botChat ? (
-              <BotChatTitle bot={botChat.bot} name={botChat.name} isMobile={isMobile} onScrollToTop={scrollThreadToTop} />
-            ) : (
+            {!botChat && (
             <div className="flex min-w-0 flex-col items-start">
             <h1 className={cn('max-w-full min-w-0 title-font text-[length:var(--cs-text-heading,1rem)] font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate', isMobile ? 'leading-5' : 'leading-6')} style={{ color: 'var(--color-text-primary)' }}>
               {/* The bar's tap is a pointer's shortcut, and a bar holding buttons
@@ -1856,7 +1872,22 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2">
+          {botChat && (
+            <BotChatTitle
+              key={liveThreadId}
+              playArea={botPlayArea}
+              motionRef={botMotion}
+              threadId={liveThreadId}
+              running={isLoading}
+              waiting={!!pendingInterrupt}
+              last={messages.findLast(message => message.role === 'assistant')}
+              bot={botChat.bot}
+              name={botChat.name}
+              isMobile={isMobile}
+              onScrollToTop={scrollThreadToTop}
+            />
+          )}
+          <div className={cn('flex items-center', botChat ? 'justify-self-end gap-1 md:gap-2' : 'gap-2')}>
             {/* A phone has no sidebar search row and, mostly, no ⌘K. */}
             {isMobile && <PaletteSearchButton />}
             {isActive && panelThreadId && activeAgentId === 'main' && (
@@ -1984,6 +2015,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               list, which a streamed frame does not re-render. */}
                           <DispatchStatusProvider>
                             <TurnEndContext value={setTurnEnd}>
+                            <BotMotionContext value={botChat ? botMotion : null}>
                             <LiveMessageList
                               store={liveMessages}
                               isLoading={isLoading}
@@ -1998,9 +2030,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               holding={heldBeforeWork}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
-                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} look={botChat.bot?.settings?.avatar} />}
+                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
                               onCountedRows={setCountedRows}
                             />
+                            </BotMotionContext>
                             </TurnEndContext>
                           </DispatchStatusProvider>
                         </MessageActionsProvider>
@@ -2090,6 +2123,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               )}
             </div>
 
+            {botChat && (
+              <div
+                ref={botPlayArea}
+                className="absolute inset-x-0 top-0 z-10 pointer-events-none"
+                style={{ bottom: 'var(--composer-h, 0px)' }}
+              />
+            )}
+
             {/* Input Area */}
             {/* Floats over the message list, which runs the full column height.
                 The rows over the composer float with the transcript showing
@@ -2141,7 +2182,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       />
                     )}
                     <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
-                      <div data-handoff="composer">
+                      <div data-handoff="composer" onInputCapture={botChat ? e => botMotion.current?.onInput(e) : undefined}>
                         <ChatInput
                           ref={chatInputRef}
                           onSend={handleSendWithAttachments}

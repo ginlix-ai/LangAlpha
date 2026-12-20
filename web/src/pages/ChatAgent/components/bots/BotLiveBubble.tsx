@@ -25,6 +25,7 @@ import {
 } from '../messageList/liveZoneTiming';
 import { useSteadyStep, type StepTiming } from '../messageList/subagentRun/useSteadyStep';
 import { activityLabel, LABEL_KINDS, parseActivityKey } from './botActivity';
+import { BotMotionContext } from './useBotChatMotion';
 import { BotLiveWork } from './BotLiveWork';
 import './botSurface.css';
 import './BotTurn.css';
@@ -83,6 +84,7 @@ interface BotLiveBubbleProps {
   /** What the turn is doing now (`liveActivityKey`), named while it has no
    *  plan. */
   activity?: string;
+  latestTurn?: boolean;
   /** The turn's full work is open in place (`See the work`). */
   workOpen?: boolean;
   onToggleWork?: () => void;
@@ -101,7 +103,7 @@ interface BotLiveBubbleProps {
  * Its width is set by the longest phrase it can say, so a new step changes
  * the words and nothing else: the outline and the clock hold still.
  */
-export function BotLiveBubble({ turn, steps, since, waiting, busy, activity, workOpen, onToggleWork }: BotLiveBubbleProps): React.ReactElement {
+export function BotLiveBubble({ turn, steps, since, waiting, busy, activity, latestTurn, workOpen, onToggleWork }: BotLiveBubbleProps): React.ReactElement {
   const { t } = useTranslation();
   const { botId } = useBotChatMode();
   const [open, setOpen] = useState(() => readOpen(botId));
@@ -192,20 +194,23 @@ export function BotLiveBubble({ turn, steps, since, waiting, busy, activity, wor
   const working = t('bots:live.working');
   const label = waiting ? t('bots:live.waiting') : stepText ?? working;
   const position = hasPlan ? `${at + 1}/${total}` : null;
-  // Named only with no plan and no question open; otherwise the line follows
-  // what it is given, so it starts afresh from the work when that returns.
+  // Hold one activity for the label and the character. A plan replaces
+  // the label but the character still follows the work behind it.
   const naming = !hasPlan && !waiting;
-  const doing = parseActivityKey(activity);
-  // With nothing in flight the bubble says "Working" as a step of its own, so
-  // it neither blanks nor flashes past when the next step comes close behind.
   const step = useSteadyStep(
-    !naming ? { text: '' }
-      : doing ? { text: activityLabel(doing, t), ...(doing.kind === 'think' ? { between: true as const } : {}) }
-        : { text: working, idle: true },
-    naming,
+    waiting ? { text: '' }
+      : activity ? { text: activity, ...(activity === 'think' ? { between: true as const } : {}) }
+        : { text: 'working', idle: true },
+    !waiting,
     BOT_LIVE_TIMING,
   );
-  const named = step.text || working;
+  const doing = step.idle ? undefined : parseActivityKey(step.text);
+  const named = doing ? activityLabel(doing, t) : working;
+  const motion = React.useContext(BotMotionContext);
+  const kind = busy ? 'message' : doing?.kind;
+  useEffect(() => {
+    if (latestTurn) motion?.current?.onActivity(waiting ? undefined : kind);
+  }, [motion, latestTurn, waiting, kind]);
 
   const glyph = waiting
     ? <Circle size={9} strokeWidth={2} aria-hidden className="shrink-0 text-(--color-text-quaternary)" />

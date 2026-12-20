@@ -14,9 +14,9 @@ export type { BotAvatarProps } from './BotAvatarView';
 const View = lazy(() => loadBotAvatarView().then((m) => ({ default: m.BotAvatar })));
 
 /**
- * A bot's avatar: its character, or its own photo, round. Decorative: the
- * name always sits beside it. Until its drawing has loaded it holds its box,
- * empty, so nothing beside it moves.
+ * A bot's avatar: its character, or its own photo, round. Live characters
+ * respond to pats and the rest are decorative. The fallback holds its
+ * box until the drawing loads, so nothing beside it moves.
  */
 export function BotAvatar(props: BotAvatarProps) {
   const size = props.size ?? 22;

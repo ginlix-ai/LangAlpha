@@ -1,26 +1,20 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
-import { MoreHorizontal, Settings2, Share2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { ChevronDown, Copy, MoreHorizontal, Settings2, Share2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Popover, PopoverAnchor } from '@/components/ui/popover';
+import { copyWithToast } from '@/lib/clipboard';
+import { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ThreadSharePopoverContent } from '../ShareButton';
 import { botSettingsPath } from '../../utils/chatRoutes';
-import { BotAvatar } from './BotAvatar';
+import { BotAvatar, type BotAvatarProps } from './BotAvatar';
 import { useBotReachLine } from './useBotReachLine';
-import { useBotTurnState } from './useBotTurnState';
-import { cn } from '@/lib/utils';
+import { useBotChatMotion, type BotMotionTurn } from './useBotChatMotion';
 import type { Bot } from '@/types/bots';
 
-const MONO = "'JetBrains Mono', 'Menlo', monospace";
-
-/**
- * The chat header's title for a bot's conversation: its avatar, its name, its
- * handle and where it works. On a phone, as an ordinary thread's title there,
- * the name over the handle, the name scrolling the chat to its top; the avatar
- * gives its room to the name, which the header's actions leave little of.
- */
-export function BotChatTitle({ bot, name, isMobile, onScrollToTop }: {
+/** The middle column yields to the controls on narrow chat panes. */
+export function BotChatTitle({ bot, name, isMobile, onScrollToTop, playArea, ...turn }: BotMotionTurn & {
+  playArea?: BotAvatarProps['playArea'];
   bot: Bot | undefined;
   name: string;
   isMobile: boolean;
@@ -28,41 +22,73 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop }: {
 }) {
   const { t } = useTranslation();
   const reach = useBotReachLine(bot);
-  const turnState = useBotTurnState(bot?.thread_id);
-  const nameClass = 'min-w-0 max-w-full title-font text-[length:var(--cs-text-heading,1rem)] font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate';
-  if (isMobile) {
-    return (
-      <div className="flex min-w-0 flex-col items-start">
-        <h1 className={cn(nameClass, 'leading-5')} style={{ color: 'var(--color-text-primary)' }}>
-          <button type="button" className="block max-w-full truncate text-left" title={t('chatView:chat.scrollToTop')} onClick={onScrollToTop}>
-            {name}
-          </button>
-        </h1>
-        {bot && (
-          <span className="max-w-full truncate text-xs leading-4" style={{ fontFamily: MONO, color: 'var(--color-text-tertiary)' }}>
-            @{bot.handle}
-          </span>
-        )}
-      </div>
-    );
-  }
+  const state = useBotChatMotion(turn);
+  const action = 'flex w-full items-center gap-2 rounded-sm px-2.5 row-inset text-sm hover:bg-(--color-border-muted) focus-visible:bg-(--color-border-muted)';
   return (
-    <div className="flex min-w-0 items-center gap-2.5">
-      <BotAvatar name={name} size={32} look={bot?.settings?.avatar} motion="live" state={turnState} />
-      <h1 className={cn(nameClass, 'leading-6')} style={{ color: 'var(--color-text-primary)' }}>
-        {name}
-      </h1>
-      {bot && (
-        <span className="shrink-0 text-[0.8125rem]" style={{ fontFamily: MONO, color: 'var(--color-text-secondary)' }}>
-          @{bot.handle}
-        </span>
+    <Popover>
+      <PopoverAnchor asChild>
+        <div
+          data-bot-title=""
+          className="flex h-11 min-w-0 max-w-full items-center justify-self-center gap-2 rounded-full border border-(--color-border-muted) bg-card pl-2 pr-3"
+        >
+          <BotAvatar
+            name={name}
+            size={32}
+            look={bot?.settings?.avatar}
+            motion="live"
+            playArea={playArea}
+            state={state}
+          />
+          <div className="min-w-0">
+            <h1 className="title-font truncate text-sm font-semibold leading-5 text-(--color-text-primary)">
+              {isMobile ? (
+                <button type="button" className="block max-w-full truncate text-left" title={t('chatView:chat.scrollToTop')} onClick={onScrollToTop}>
+                  {name}
+                </button>
+              ) : bot ? (
+                <PopoverTrigger asChild>
+                  <button type="button" className="flex max-w-full items-center gap-1.5">
+                    <span className="truncate">{name}</span>
+                    <ChevronDown className="size-3.5 shrink-0 text-(--color-text-tertiary)" />
+                  </button>
+                </PopoverTrigger>
+              ) : name}
+            </h1>
+            {bot && isMobile && (
+              <div className="truncate text-xs leading-4 text-(--color-text-tertiary)">@{bot.handle}</div>
+            )}
+          </div>
+        </div>
+      </PopoverAnchor>
+      {bot && !isMobile && (
+        <PopoverContent
+          aria-label={t('nav.bots.options', { name })}
+          className="w-56 p-1"
+          sideOffset={6}
+        >
+          <div className="mb-1 border-b border-(--color-border-muted) px-2.5 py-2">
+            <div className="truncate text-sm font-medium">@{bot.handle}</div>
+            {reach && <div className="text-xs text-(--color-text-tertiary)">{reach}</div>}
+          </div>
+          <PopoverClose asChild>
+            <Link className={action} to={botSettingsPath(bot.bot_id)}>
+              <Settings2 className="size-4" />
+              {t('bots:settings.open')}
+            </Link>
+          </PopoverClose>
+          <PopoverClose asChild>
+            <button
+              type="button"
+              className={action}
+              onClick={() => copyWithToast(`@${bot.handle}`, t('chat.threadHandle.copied'), t('chat.threadHandle.copyFailed'))}
+            >
+              <Copy className="size-4" />
+              {t('chat.threadHandle.copy')}
+            </button>
+          </PopoverClose>
+        </PopoverContent>
       )}
-      {reach && (
-        <span className="min-w-0 truncate text-[0.8125rem]" style={{ color: 'var(--color-text-tertiary)' }}>
-          {reach}
-        </span>
-      )}
-    </div>
+    </Popover>
   );
 }
 

@@ -332,9 +332,10 @@ export interface BotCharacterProps {
   /** Seconds into its loops, so bots side by side do not blink in step. */
   phase?: number;
   className?: string;
+  reaction?: 'smile' | 'delight';
 }
 
-export function BotCharacter({ look, size, state = 'idle', phase = 0, className }: BotCharacterProps) {
+export function BotCharacter({ look, size, state = 'idle', phase = 0, className, reaction }: BotCharacterProps) {
   const gid = `bc${useId().replace(/[^\w-]/g, '')}`;
   const shape = look.shape;
   const s = SHAPES[shape];
@@ -352,7 +353,7 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
     <g transform={`translate(${x} ${s.ey})`}>
       <g className="bc-e">
         <g className="bc-ex">
-          <Eye kind={look.eyes} state={state} glint={!compact} color={eyeColor} panda={panda} />
+          <Eye kind={look.eyes} state={reaction ? 'hello' : state} glint={!compact} color={eyeColor} panda={panda} />
         </g>
       </g>
     </g>
@@ -399,6 +400,17 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
           data-part="body"
           style={look.hue === 'snow' ? { fill: c.base, stroke: c.shade, strokeWidth: 1.2 } : fill(c.base)}
         />
+        {reaction === 'delight' && look.accessory === 'sprout' && (
+          <g transform={`translate(50 ${s.top - 22})`}>
+            <path d="M0 13V0" style={line(INK.leafStem, 2)} />
+            <g className="bc-flower">
+              {[0, 60, 120, 180, 240, 300].map((angle) => (
+                <ellipse key={angle} cy="-6" rx="4" ry="6" transform={`rotate(${angle})`} style={fill(HUE_FILL.rose.light)} />
+              ))}
+              <circle r="5" style={fill(HUE_FILL.ochre.base)} />
+            </g>
+          </g>
+        )}
         {front && worn && <g data-part="accessory">{worn.node}</g>}
         {look.face && (
           <>
@@ -416,6 +428,18 @@ export function BotCharacter({ look, size, state = 'idle', phase = 0, className 
         )}
         {look.accessory === 'glasses' && <g data-part="accessory"><Glasses s={s} /></g>}
       </g>
+      {reaction === 'delight' && look.accessory !== 'sprout' && (
+        look.accessory === 'santa' ? (
+          <g className="bc-flurry">
+            {[[6, 23], [93, 46], [9, 70], [87, 83]].map(([x, y], i) => (
+              <g key={i} transform={`translate(${x} ${y})`}>
+                <path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4" style={line(HUE_FILL.blue.light, 3)} />
+                <circle r="3" style={fill(INK.glint)} />
+              </g>
+            ))}
+          </g>
+        ) : <path d={starPath(8, 24, 1) + starPath(90, 14, 1.35)} style={fill(HUE_FILL.ochre.light)} />
+      )}
       {state === 'working' && !compact && (
         <g className="bc-orb">
           <circle cx="50" cy={s.top - 4} r="3.2" style={{ fill: c.light, stroke: c.shade, strokeWidth: 1.2 }} />
