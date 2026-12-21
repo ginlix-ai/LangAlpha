@@ -34,12 +34,14 @@ from src.server.database.mcp_servers import (
 )
 from src.server.database.mcp_tool_schemas import (
     SchemaWrite,
+    get_user_tool_schemas,
     upsert_user_tool_schemas,
 )
 from src.server.database.pool import get_db_connection
 from src.server.models.mcp_server import OK_VERDICTS, ProbeResult
 from src.server.services import connector_families
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new
+from src.server.services.mcp_discovery import RELIST_AFTER_S, relist_due
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.lifecycle import (
     TokenUnavailable,
@@ -108,6 +110,26 @@ def crossed_servable(write: SchemaWrite, *, now_ok: bool) -> bool:
     return (write.replaced_verdict in OK_VERDICTS) is not now_ok
 
 
+def surface_moved(write: SchemaWrite, *, now_ok: bool, schema_digest: str = "", **_) -> bool:
+    """Whether sessions have to resolve again after this write: the row crossed
+    in or out of the servable set, or its tools are not the ones it replaced."""
+    return write.row is not None and (
+        crossed_servable(write, now_ok=now_ok)
+        or (now_ok and write.replaced_digest != schema_digest)
+    )
+
+
+async def list_to_replace(user_id: str, server_name: str, fingerprint: str) -> str | None:
+    """When the list a relist sets out to replace was taken, or None when no
+    list is due any more. Read before the credential, so a sign-in to another
+    account either comes first and is what gets listed, or moves this list and
+    turns the write away."""
+    for row in await get_user_tool_schemas(user_id):
+        if row["server_name"] == server_name and row["config_hash"] == fingerprint:
+            return row["discovered_at"] if relist_due(row) else None
+    return None
+
+
 def _superseded(server_name: str) -> TokenUnavailable:
     """The catalog config moved while we were on the network.
 
@@ -167,6 +189,11 @@ class _SnapshotWriter:
     # one. None keeps the fingerprint as the only fence, which is what the
     # paths with no kick behind them (a direct refresh, the add form) get.
     claimed_at: datetime | None = None
+    # When the list was taken that this is a routine second look at. Only a
+    # success is written, and only over that same list, so an outage while
+    # nobody was using the server costs the row nothing. A credential that
+    # died is found where it matters, by the call it refuses.
+    replaces: str | None = None
 
     def _reprobed_since(self, current: dict) -> bool:
         kicked = current.get("probe_kicked_at")
@@ -194,12 +221,15 @@ class _SnapshotWriter:
                 write = await land_verdict(
                     conn, user_id=self.user_id, server_name=self.server_name,
                     fingerprint=self.fingerprint, connection_id=self.connection_id,
-                    probe=probe, now_ok=now_ok, describe=True, **upsert_kwargs,
+                    probe=probe, now_ok=now_ok, describe=True,
+                    replaces=self.replaces, **upsert_kwargs,
                 )
         if write.row is not None and now_ok:
             connector_families.note_unclassified(
                 current.get("url"), upsert_kwargs.get("tools") or ()
             )
+        if write.superseded:
+            raise _reprobed(self.server_name)
         if write.row is None:
             # Refused under the write's own lock, whichever way the credential
             # moved: a disconnect already purged what we would be re-adding, or
@@ -214,10 +244,17 @@ class _SnapshotWriter:
     async def fail(self, probe: ProbeResult) -> dict:
         return (await self.write(**verdict_write(probe))).row
 
-    async def settle(self, outcome: ProbeOutcome) -> dict:
+    async def settle(self, outcome: ProbeOutcome) -> dict | None:
         """Land a probe's verdict: an error row, or the tools plus a bump when
-        the surface moved."""
+        the surface moved. None for a relist that failed, which lands nothing,
+        or that found the same tools, which nobody has to be told."""
         probe = probe_result(outcome)
+        if not outcome.ok and self.replaces:
+            logger.info(
+                "[mcp_discovery] kept the last tool list of %s, a relist failed: %s",
+                self.server_name, outcome.error,
+            )
+            return None
         if not outcome.ok:
             logger.warning(
                 "[mcp_discovery] discovery failed for %s: %s",
@@ -236,6 +273,8 @@ class _SnapshotWriter:
             "[mcp_discovery] discovered %d tools on %s (digest %s)",
             len(outcome.tools), self.server_name, landed["schema_digest"][:12],
         )
+        if self.replaces and not surface_moved(write, **landed):
+            return None
         return write.row
 
 
@@ -305,23 +344,24 @@ async def land_verdict(
     # there and decline the bump its row needs. The crossing arm also carries
     # the vendor-side recovery, which comes back with the same tools and so
     # the same digest.
-    digest = upsert_kwargs.get("schema_digest")
-    if write.row is not None and (
-        crossed_servable(write, now_ok=now_ok)
-        or (now_ok and write.replaced_digest != digest)
-    ):
+    if surface_moved(write, now_ok=now_ok, **upsert_kwargs):
         async with conn.cursor() as cur:
             await bump_user_versions(cur, user_id)
     return write
 
 
 async def refresh_user_tool_schemas(
-    user_id: str, server_name: str, *, claimed_at: datetime | None = None
-) -> dict:
+    user_id: str,
+    server_name: str,
+    *,
+    claimed_at: datetime | None = None,
+    relist: bool = False,
+) -> dict | None:
     """Discover an OAuth server's tools host-side and cache the snapshot.
 
     Returns the cache row. Never raises for discovery failures — they land as
     an ``error`` row (the no-downgrade upsert keeps the last good snapshot).
+    A ``relist`` returns None unless it landed tools that moved.
     Raises :class:`TokenUnavailable` when the connection is unusable, including
     when it stops being usable while this discovery is in flight.
     """
@@ -349,15 +389,18 @@ async def refresh_user_tool_schemas(
     if not same_consented_url(connection.server_url, row.get("url")):
         raise TokenUnavailable("needs_reauth", "server URL changed since consent")
 
+    fingerprint = mcp_discovery_fingerprint(user_row_to_server_config(row))
+    replaces = await list_to_replace(user_id, server_name, fingerprint) if relist else None
+    if relist and replaces is None:
+        return None
     writer = _SnapshotWriter(
-        user_id, server_name,
-        mcp_discovery_fingerprint(user_row_to_server_config(row)),
-        connection.connection_id,
-        claimed_at,
+        user_id, server_name, fingerprint, connection.connection_id, claimed_at, replaces
     )
     try:
         token = await ensure_fresh_access_token(connection.connection_id)
     except TokenUnavailable as e:
+        if relist:
+            raise
         # Recorded as an OAuth verdict rather than a bare failure: this row
         # holds a connection whose token cannot be minted, and reconnecting is
         # the whole repair.
@@ -379,7 +422,11 @@ async def refresh_user_tool_schemas(
 
 
 async def discover_catalog_server(
-    user_id: str, server_name: str, *, claimed_at: datetime | None = None
+    user_id: str,
+    server_name: str,
+    *,
+    claimed_at: datetime | None = None,
+    relist: bool = False,
 ) -> dict | None:
     """Discover one catalog row from this process, whatever it authenticates with.
 
@@ -421,15 +468,14 @@ async def discover_catalog_server(
     # rather than quietly falling back to the headers.
     if connection is not None and connection.status is not ConnectionStatus.REVOKED:
         return await refresh_user_tool_schemas(
-            user_id, server_name, claimed_at=claimed_at
+            user_id, server_name, claimed_at=claimed_at, relist=relist
         )
 
-    writer = _SnapshotWriter(
-        user_id, server_name,
-        mcp_discovery_fingerprint(user_row_to_server_config(row)),
-        None,
-        claimed_at,
-    )
+    fingerprint = mcp_discovery_fingerprint(user_row_to_server_config(row))
+    replaces = await list_to_replace(user_id, server_name, fingerprint) if relist else None
+    if relist and replaces is None:
+        return None
+    writer = _SnapshotWriter(user_id, server_name, fingerprint, None, claimed_at, replaces)
     # A secret the headers cannot resolve lands as the row's verdict rather
     # than a log line: the user changed a secret, and the page is where they
     # will look for what it broke.
@@ -462,7 +508,12 @@ SELF_HEAL_INTERVAL_S = 120.0
 
 
 async def _discovery_pass(
-    user_id: str, name: str, reason: str, *, claimed_at: datetime | None = None
+    user_id: str,
+    name: str,
+    reason: str,
+    *,
+    claimed_at: datetime | None = None,
+    relist: bool = False,
 ) -> None:
     """One discovery, plus the live-sandbox resync a changed surface owes.
 
@@ -472,7 +523,9 @@ async def _discovery_pass(
     from src.server.services.mcp_oauth.connect import resync_live_sandboxes
 
     try:
-        row = await discover_catalog_server(user_id, name, claimed_at=claimed_at)
+        row = await discover_catalog_server(
+            user_id, name, claimed_at=claimed_at, relist=relist
+        )
     except TokenUnavailable as e:
         # A connection the user has to repair: nothing to write, the
         # connection status already says what to do.
@@ -518,7 +571,12 @@ async def _stamp_probe_kick(
 
 
 def schedule_catalog_discovery(
-    user_id: str, name: str, *, reason: str, throttle: bool = False
+    user_id: str,
+    name: str,
+    *,
+    reason: str,
+    throttle: bool = False,
+    relist: bool = False,
 ) -> None:
     """Discover a catalog row in the background, then resync live sandboxes.
 
@@ -526,6 +584,8 @@ def schedule_catalog_discovery(
     hold a write's response. ``throttle`` is for callers that merely noticed a
     row without a snapshot (the list route) rather than changed one: those
     kicks are rate-limited per row, while a write always gets its probe.
+    ``relist`` asks a server that works for its list again, at most once per
+    ``RELIST_AFTER_S`` across every worker, and writes only a success.
 
     A write that lands while a probe is on the wire queues one more pass
     instead of returning. The running probe is asking about the configuration
@@ -534,7 +594,7 @@ def schedule_catalog_discovery(
     """
     key = (user_id, name)
     if (running := _in_flight.get(key)) is not None and not running.done():
-        if not throttle:
+        if not (throttle or relist):
             _rerun.add(key)
             # The stamp lands here rather than on the rerun: the probe on the
             # wire dialled with the configuration this write just replaced, and
@@ -555,31 +615,37 @@ def schedule_catalog_discovery(
         return
 
     async def _run() -> None:
-        # Only the first pass carries the caller's throttle: a rerun is queued
-        # by a write alone, and a write is never rate-limited.
-        throttle_s = SELF_HEAL_INTERVAL_S if throttle else None
+        nonlocal relist
+        throttle_s = (
+            RELIST_AFTER_S if relist else SELF_HEAL_INTERVAL_S if throttle else None
+        )
         try:
             while True:
-                # Cleared before the claim, checked after the pass: a kick that
-                # arrives while this one is on the wire is newer than what it
-                # will land, and the loop owes it another round.
-                _rerun.discard(key)
                 # The write's stamp runs detached: claiming ahead of it takes
                 # an epoch the stamp then overtakes, and this pass would write
                 # under a fence its own kick had already moved past.
-                if (stamp := _pending_stamp.get(key)) is not None:
+                while (stamp := _pending_stamp.get(key)) is not None:
                     await asyncio.wait({stamp})
+                # A write queued behind this task, whether before its claim or
+                # during its pass, makes the round the write's own: never
+                # rate-limited, and its failure is the row's to show. Taken
+                # before the claim, looked for again after it: a kick that
+                # arrives from here on is newer than what this round lands.
+                if key in _rerun:
+                    _rerun.discard(key)
+                    throttle_s = None
+                    relist = False
                 claimed_at = await claim_probe_kick(
                     user_id, name, throttle_s=throttle_s
                 )
-                # Another worker stamped a newer probe inside the window, so
-                # this pass would only dial the same server again.
-                if not claimed_at:
-                    return
-                await _discovery_pass(user_id, name, reason, claimed_at=claimed_at)
+                # Unclaimed: another worker stamped a newer probe inside the
+                # window, so this pass would only dial the same server again.
+                if claimed_at:
+                    await _discovery_pass(
+                        user_id, name, reason, claimed_at=claimed_at, relist=relist
+                    )
                 if key not in _rerun:
                     return
-                throttle_s = None
         finally:
             _rerun.discard(key)
 

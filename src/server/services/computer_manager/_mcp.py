@@ -319,7 +319,7 @@ class McpSecretsMixin:
 
         # An unchanged workspace entry adds no resolution reads. Config versions
         # are per workspace, so a sibling's matching number says nothing here,
-        # and a built-in server reconnected since changes what one number means.
+        # and ``outdated`` covers what moves without a new number.
         # The organization's connector list is asked last, and costs nothing
         # where the deployment serves none: a change to it bumps the version
         # through its notice, and the digest covers a notice this worker's
@@ -330,7 +330,7 @@ class McpSecretsMixin:
             and ws_version is not None
             and prior.mcp_config_version == ws_version
             and prior.mcp_tool_summary is not None
-            and not prior.builtins_superseded()
+            and not prior.outdated()
             and prior.org_digest == await current_org_digest(user_id)
         ):
             # The relay JWT ages independently of the config version.
@@ -343,9 +343,11 @@ class McpSecretsMixin:
                 workspace_id, binding.computer_id, relay_session
             )
             if relay_session.egress_binding is not prior.egress_binding:
+                # A discovery may have stored a newer view while this waited.
+                view = self._workspace_tool_view(binding.computer_id, workspace_id, session)
                 self._store_tool_view(
                     binding.computer_id,
-                    replace(prior, egress_binding=relay_session.egress_binding),
+                    replace(view or prior, egress_binding=relay_session.egress_binding),
                 )
             return None
 
@@ -418,30 +420,40 @@ class McpSecretsMixin:
             view = replace(view, mcp_config_version=None)
         self._store_tool_view(binding.computer_id, view)
         self._mirror_tool_view_on_session(session, view)
-        self._kick_org_discovery(user_id, resolved, view)
+        self._kick_host_discovery(user_id, resolved, view)
         return resolved
 
     @staticmethod
-    def _kick_org_discovery(
+    def _kick_host_discovery(
         user_id: str | None, resolved: Any, view: WorkspaceToolView
     ) -> None:
-        """Discover, from the host, the organization connectors this view has
-        no tools for yet; the sandbox holds no credential to probe them with.
-        Throttled across workers by ``org_discovery``."""
-        connectors = getattr(resolved, "org_connectors", ())
-        if not user_id or not connectors:
+        """What this process lists itself: the organization connectors this view
+        has no tools for yet, which the sandbox holds no credential to probe,
+        and every server it listed that is due to be asked again. Throttled
+        across workers by the schedulers."""
+        if not user_id:
             return
         from src.server.services.mcp_config import Origin, State
+        from src.server.services.mcp_oauth.discovery import schedule_catalog_discovery
         from src.server.services.mcp_oauth.org_discovery import schedule_org_discovery
 
-        pending = {
-            e.name
-            for e in resolved.entries
-            if e.origin is Origin.ORG
-            and e.state is State.ACTIVE
-            and e.name not in view.mcp_settled_servers
-        }
-        schedule_org_discovery(user_id, [c for c in connectors if c.name in pending])
+        active = [e for e in resolved.entries if e.state is State.ACTIVE]
+        for entry in active:
+            if entry.origin is Origin.USER and entry.name in view.mcp_relist_on_host:
+                schedule_catalog_discovery(
+                    user_id, entry.name, reason="relist", relist=True
+                )
+        connectors = getattr(resolved, "org_connectors", ())
+        org = {e.name for e in active if e.origin is Origin.ORG}
+        schedule_org_discovery(
+            user_id,
+            [c for c in connectors if c.name in org - view.mcp_settled_servers],
+        )
+        schedule_org_discovery(
+            user_id,
+            [c for c in connectors if c.name in org & view.mcp_relist_on_host],
+            relist=True,
+        )
 
     async def _install_session_composite(
         self,
@@ -468,13 +480,15 @@ class McpSecretsMixin:
         untrusted_servers = [s for s in resolved.servers if is_untrusted_server(s)]
         tool_schemas: dict[str, list[dict]] = {}
         settled: set[str] = set()
+        relist_on_host: set[str] = set()
+        relist_in_sandbox: set[str] = set()
         if untrusted_servers:
             from src.server.database.home_workspace import acting_for
             from src.server.database.mcp_tool_schemas import (
                 get_tool_schemas,
                 get_user_tool_schemas,
             )
-            from src.server.services.mcp_discovery import ToolSnapshotIndex
+            from src.server.services.mcp_discovery import ToolSnapshotIndex, relist_due
 
             user_rows: list[dict] = []
             if user_id and any(s.source in ("user", "org") for s in untrusted_servers):
@@ -497,6 +511,12 @@ class McpSecretsMixin:
             )
             # Only a usable snapshot lets a server answer for itself.
             settled = set(tool_schemas)
+            for server in untrusted_servers:
+                listed = snapshots.ok(server)
+                if relist_due(listed):
+                    # A workspace's snapshot is the one its sandbox reported.
+                    due = relist_in_sandbox if "workspace_id" in listed else relist_on_host
+                    due.add(server.name)
         else:
             direct_mcp_tools = {}
 
@@ -531,6 +551,8 @@ class McpSecretsMixin:
             ),
             mcp_servers=tuple(resolved.servers),
             mcp_settled_servers=frozenset(settled),
+            mcp_relist_on_host=frozenset(relist_on_host),
+            mcp_relist_in_sandbox=frozenset(relist_in_sandbox),
             turn_profile=pack_turn_profile(resolved),
             org_digest=getattr(resolved, "org_digest", ""),
         )
@@ -561,7 +583,8 @@ class McpSecretsMixin:
         """Use fingerprint-valid snapshots, not tool counts, to decide discovery.
 
         Zero-tool or fully sanitized servers are settled. Pending, failed or
-        config-invalidated snapshots must be probed again."""
+        config-invalidated snapshots must be probed again, and so must a server
+        the sandbox listed that is due to be asked again."""
         from src.server.services.mcp_config import State
 
         view = (
@@ -576,6 +599,7 @@ class McpSecretsMixin:
             if view is not None
             else session.mcp_settled_servers
         )
+        relist = view.mcp_relist_in_sandbox if view is not None else frozenset()
         return [
             e.config
             for e in resolved.entries
@@ -583,7 +607,7 @@ class McpSecretsMixin:
             and is_untrusted_server(e.config)
             # OAuth discovery is host-side; the sandbox has no vendor token.
             and not e.host_side_oauth
-            and e.name not in settled
+            and (e.name not in settled or e.name in relist)
         ]
 
     def _kick_mcp_discovery(
@@ -621,7 +645,7 @@ class McpSecretsMixin:
                 from src.server.services.mcp_discovery import discover_and_cache
 
                 _t_disc = time.time()
-                await discover_and_cache(
+                rows = await discover_and_cache(
                     acting_for(user_id, workspace_id), session.sandbox, servers
                 )
                 logger.info(
@@ -633,7 +657,9 @@ class McpSecretsMixin:
                 # Publish discoveries immediately, but never overwrite a newer
                 # config or session. The version is a per-workspace counter, so
                 # the workspace has to match as well: two siblings both at
-                # version 1 must not install over each other.
+                # version 1 must not install over each other. Each changed list
+                # moved the counter by one itself; any further is an edit.
+                expected = version + sum(bool(r.get("version_bumped")) for r in rows)
                 current = self._workspace_tool_view(computer_id, workspace_id, session)
                 if (
                     current is not None
@@ -647,7 +673,7 @@ class McpSecretsMixin:
                     resolved = await resolve_mcp_config(
                         self.config, user_id or "", workspace_id
                     )
-                    if resolved.version == version and _session_live():
+                    if resolved.version == expected and _session_live():
                         updated = await self._install_session_composite(
                             session,
                             resolved,
@@ -655,15 +681,28 @@ class McpSecretsMixin:
                             workspace_id=workspace_id,
                             egress_binding=current.egress_binding,
                         )
+                        # The stored view reads as applied, so an upload that
+                        # fails is owed, or no later acquire would run it. A
+                        # sync owed already stays owed: it may want more than
+                        # this uploads, and may have read the view before this.
+                        owed, records = object(), self._machine(computer_id).sync_owed
+                        earlier = records.get(workspace_id)
+                        records[workspace_id] = owed
                         self._store_tool_view(computer_id, updated)
                         # Only the tool modules changed; the mount is the
                         # turn's to bring up.
-                        await self._sync_project_assets(
+                        synced = await self._sync_project_assets(
                             binding,
                             user_id,
                             session.sandbox,
                             reusing_sandbox=True,
                         )
+                        if (
+                            synced is not None
+                            and earlier is None
+                            and records.get(workspace_id) is owed
+                        ):
+                            del records[workspace_id]
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -893,7 +932,7 @@ class McpSecretsMixin:
     async def refresh_session_mcp(
         self, workspace_id: str, user_id: str | None = None
     ) -> None:
-        """Manual /discover changes schema snapshots without bumping mcp_config_version.
+        """Manual /discover can change schema snapshots without bumping mcp_config_version.
 
         Invalidate the session stamp so application reloads snapshots and wrappers."""
         # Lock-free invalidation costs at most a redundant resolve: proactive apply
