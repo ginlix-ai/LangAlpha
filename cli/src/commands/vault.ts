@@ -1,5 +1,6 @@
 import { linkSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { CLI_NAME } from "../name.js";
 import { usage } from "../errors.js";
 import { p } from "../http.js";
 import { print, table } from "../output.js";
@@ -32,7 +33,7 @@ function importReport(file: string, res: Imported, removal: Removal): string {
     lines.push(`Skipped: ${res.skipped.map((s) => `${s.name} (${s.reason.replaceAll("_", " ")})`).join(", ")}.`);
   }
   if (res.skipped.some((s) => s.reason === "already_saved")) {
-    lines.push(`An import never replaces a saved secret; to change one, la vault request NAME, so the user types it.`);
+    lines.push(`An import never replaces a saved secret; to change one, ${CLI_NAME} vault request NAME, so the user types it.`);
   }
   lines.push(`Read them in code with vault.get("NAME"), or vault.load_env() for all of them.`);
   lines.push(
@@ -120,7 +121,7 @@ export const vault: Command[] = [
   command({
     words: ["vault", "import"],
     summary:
-      "save a .env file's new variables to the user's vault, after the user approves their names in the app; la reads the file, so its values never pass through you",
+      `save a .env file's new variables to the user's vault, after the user approves their names in the app; ${CLI_NAME} reads the file, so its values never pass through you`,
     operands: ["file"],
     flags: {
       only: { type: "string", value: "A,B", help: "import only these variables" },

@@ -35,6 +35,9 @@ export async function main(argv: string[]): Promise<number> {
       return Exit.ok;
     }
     const args = bind(command, parsed);
+    if (process.env.LANGALPHA_SANDBOX_CLI && ["login", "logout"].includes(command.words[0]!)) {
+      throw new CliError("Manage personal sign-ins outside the computer job.", Exit.auth);
+    }
     const api = new Api(resolveCredential({ server: args.str("server"), token: args.str("token") }));
     return (await command.run({ api, args, json, argv: selection.passed })) ?? Exit.ok;
   } catch (e) {

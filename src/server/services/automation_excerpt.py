@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
 
+from src.config.cli import CLI_CALLS_KEY, RECORDED_CLI_NAMES
 from harness.agent.middleware.image_capture import (
     recorded_images,
     resolve_image_paths,
@@ -90,20 +91,21 @@ class RunAnswer(NamedTuple):
 # hold the list_message_targets tool it replaced.
 _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
 # One command on one line: a newline between words would start another.
-# Under either of the program's names, with its errors read too or not.
+# Under any of the program's names, with its errors read too or not.
 _TARGETS_LOOKUP = re.compile(
-    r"(?:la|langalpha)[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
+    r"([a-z][a-z0-9-]*)[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
 )
 
 
-def _looks_up_targets(call: dict[str, Any]) -> bool:
+def _looks_up_targets(call: dict[str, Any], recorded: str | None = None) -> bool:
     """Whether the call is the Bash tool running `la message targets` and
     nothing else."""
     args = call.get("args")
     command = args.get("command") if isinstance(args, dict) else None
     if call.get("name") != "Bash" or not isinstance(command, str):
         return False
-    return _TARGETS_LOOKUP.fullmatch(command.strip()) is not None
+    match = _TARGETS_LOOKUP.fullmatch(command.strip())
+    return match is not None and (match[1] in RECORDED_CLI_NAMES or match[1] == recorded)
 
 # Calls that are no work of the run's: the plan's close-out marks steps after
 # the answer, and a plan update anywhere only says where the work stands.
@@ -128,9 +130,11 @@ def _result_sent(
     for message in reversed(messages):
         if not isinstance(message, AIMessage):
             continue
+        programs = message.response_metadata.get(CLI_CALLS_KEY)
         for call in reversed(message.tool_calls or []):
             name = call.get("name")
-            if name in _NOT_WORK or _looks_up_targets(call):
+            recorded = programs.get(call.get("id")) if isinstance(programs, dict) else None
+            if name in _NOT_WORK or _looks_up_targets(call, recorded):
                 continue
             if name not in _MESSAGING_TOOLS:
                 return None

@@ -3,6 +3,7 @@
 // user's OK in the app when a computer's token sends them.
 import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
+import { CLI_NAME } from "../name.js";
 import { CliError, Exit } from "../errors.js";
 import { p } from "../http.js";
 import { print, table } from "../output.js";
@@ -17,8 +18,8 @@ type Omitted = "binary" | "too_large" | "cap";
 /** Why a file of a diff has no text, as `la catalog diff` says it. */
 const OMITTED: Record<Omitted, string> = {
   binary: "binary",
-  too_large: "too large to compare; fetch both with `la catalog get`",
-  cap: "left out: the diff passed its size limit; compare this file alone with `la catalog get`",
+  too_large: `too large to compare; fetch both with \`${CLI_NAME} catalog get\``,
+  cap: `left out: the diff passed its size limit; compare this file alone with \`${CLI_NAME} catalog get\``,
 };
 const MODE = { "+x": "now executable", "-x": "no longer executable" } as const;
 

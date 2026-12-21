@@ -12,6 +12,7 @@ import re
 from typing import Any, Literal
 
 import src.packs as packs
+from src.config.cli import cli_program
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.server.contracts.turn_kinds import is_notification_type
@@ -108,31 +109,6 @@ _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
     **dict.fromkeys(_USER_DATA_TOOL_NAMES, "scrub_user_id"),
     WAKEUP_TOOL_NAME: "blank",
 }
-# A command or code run that calls `la` answers with the rows the retired
-# account tools did, and its own text names the same ids. The match is loose
-# on purpose: the word `la` or `langalpha`, bare, escaped past an alias
-# (`\la`) or ending a path, wherever a shell or a string literal could start a
-# program, and ending at a redirection (`la</dev/null`) or at an escaped quote,
-# as in arguments the stream could not parse (`[\"la\", ...]`). A command that
-# only mentions the word loses its text on a share; a real call left out would
-# publish another thread's output.
-_COMMAND_ARG = {"Bash": "command", "ExecuteCode": "code"}
-_RUNS_LA = re.compile(
-    r"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?(?:la|langalpha)(?=$|[\s;&|()`"'<>\\])"""
-)
-
-
-def _runs_la(name: Any, args: Any) -> bool:
-    """Whether a Bash or ExecuteCode call may run the `la` CLI.
-
-    Arguments the stream could not parse arrive as text, which still says
-    what ran.
-    """
-    arg = _COMMAND_ARG.get(name) if isinstance(name, str) else None
-    if arg is None:
-        return False
-    text = args.get(arg) if isinstance(args, dict) else args
-    return isinstance(text, str) and _RUNS_LA.search(text) is not None
 
 
 def _is_order_result(data: dict[str, Any], pack_keys: frozenset[str]) -> bool:
@@ -361,7 +337,8 @@ class ShareRedaction:
         for call in calls:
             if isinstance(call, dict):
                 name = call.get("name")
-                kind = _LA_RUN if _runs_la(name, call.get("args")) else name
+                recorded = call.get("cli_call") is True
+                kind = _LA_RUN if recorded or cli_program(name, call.get("args")) else name
                 if call.get("id"):
                     self._call_names[str(call["id"])] = (
                         kind if isinstance(kind, str) else ""
@@ -370,6 +347,7 @@ class ShareRedaction:
                     call, data.get("id")
                 ):
                     call = {**call, "args": {}}
+                    call.pop("cli_call", None)
                 elif kind == WAKEUP_TOOL_NAME:
                     call = {**call, "args": _wakeup_args(call.get("args"))}
             shown.append(call)

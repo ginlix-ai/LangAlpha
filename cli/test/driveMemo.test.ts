@@ -46,7 +46,7 @@ describe("drive memos", () => {
   it("names memo mark when the file is not a memo", async () => {
     serve({ "POST /memo": () => json(409, { detail: { type: "not_memo", message: "nope" } }) });
     const err = (await run(["drive", "memo", "set", "_cli/a.txt", "--status", "final"]).catch((e) => e)) as CliError;
-    expect(err.message).toBe("_cli/a.txt is not a memo. Mark it first: la drive memo mark _cli/a.txt");
+    expect(err.message).toBe("_cli/a.txt is not a memo. Mark it first: langalpha drive memo mark _cli/a.txt");
     expect(err.code).toBe(Exit.conflict);
   });
 
@@ -115,7 +115,7 @@ describe("drive memos", () => {
     serve({ "POST /memo/checkout": () => json(200, answer) });
     await run(["drive", "checkout", "_cli/a.md", "cut", "risks"]);
     expect(body("POST /memo/checkout")).toEqual({ path: "_cli/a.md", reason: "cut risks" });
-    expect(out.join("")).toBe('Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; la drive checkout _cli/a.md --continue then carries the same change on.\n');
+    expect(out.join("")).toBe('Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; langalpha drive checkout _cli/a.md --continue then carries the same change on.\n');
     fetchMock.mockClear();
     await run(["drive", "checkout", "_cli/a.md", "--", "- tightened valuation"]);
     expect(body("POST /memo/checkout").reason).toBe("- tightened valuation");
@@ -150,25 +150,25 @@ describe("drive memos", () => {
       const err = (await run(argv!).catch((e) => e)) as CliError;
       expect(err.code).toBe(Exit.usage);
       expect(err.message.startsWith(lead[n]!)).toBe(true);
-      expect(err.message).toContain("la drive checkout _cli/a.md '<what you are changing and why>'");
-      expect(err.message).toContain("la drive checkout _cli/a.md --continue");
+      expect(err.message).toContain("langalpha drive checkout _cli/a.md '<what you are changing and why>'");
+      expect(err.message).toContain("langalpha drive checkout _cli/a.md --continue");
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("names the space in the commands it suggests for a file outside the personal space", async () => {
     const err = (await run(["drive", "checkout", ".agents/drive/team-alpha/_cli/a.md"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain("la drive checkout _cli/a.md '<what you are changing and why>' --space team-alpha  or  la drive checkout _cli/a.md --continue --space team-alpha");
+    expect(err.message).toContain("langalpha drive checkout _cli/a.md '<what you are changing and why>' --space team-alpha  or  langalpha drive checkout _cli/a.md --continue --space team-alpha");
     const answer = { change_id: "c1", path: "_cli/a.md", reason: "r", continued: false, versions: 0, first_seq: null, last_seq: null, head_seq: 4, adopted_seq: null };
     serve({ "POST /memo/checkout": () => json(200, answer) });
     await run(["drive", "checkout", "_cli/a.md", "r", "--space", "org"]);
-    expect(out.join("")).toContain("la drive checkout _cli/a.md --continue --space org then carries the same change on.");
+    expect(out.join("")).toContain("langalpha drive checkout _cli/a.md --continue --space org then carries the same change on.");
     fetchMock.mockClear();
   });
 
   it("quotes a path that a shell would split in the command it suggests", async () => {
     const err = (await run(["drive", "checkout", "notes/q3 $(x)'s.md"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain(`la drive checkout 'notes/q3 $(x)'\\''s.md' --continue`);
+    expect(err.message).toContain(`langalpha drive checkout 'notes/q3 $(x)'\\''s.md' --continue`);
   });
 
   it("checks in with and without a reason, and says when no change was made", async () => {
@@ -384,7 +384,7 @@ describe("drive memos", () => {
     await run(["drive", "history", "_cli/m.md"]);
     const text = out.join("");
     expect(text.split("\n").filter((l) => /^[123]\s/.test(l))).toHaveLength(3);
-    expect(text).toContain("Who changed what and why: la drive record _cli/m.md");
+    expect(text).toContain("Who changed what and why: langalpha drive record _cli/m.md");
     expect(text).not.toContain("keeps one earlier copy");
     expect(text).not.toContain("history clear");
   });
@@ -465,7 +465,7 @@ describe("drive memos", () => {
       fetchMock.mockClear();
       const alone = await run(["drive", "put", localFile("a.md", "x"), ".agents/drive/team-x/r.md", "--space", "personal"]).catch((e) => e);
       expect(alone.message).toContain("two Drive spaces, personal and team-x");
-      expect(alone.message).toMatch(/To move or copy a file between spaces, use `la drive mv` or `la drive cp`\.$/);
+      expect(alone.message).toMatch(/To move or copy a file between spaces, use `langalpha drive mv` or `langalpha drive cp`\.$/);
       await expect(run(["drive", "checkout", ".agents/drive/personal/notes/a.md", "r", "--space", "team-x"])).rejects.toThrow(/two Drive spaces, team-x and personal/);
       expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -493,7 +493,7 @@ describe("drive memos", () => {
         expect(got.url).toContain("/drive/org/move-between");
         expect(got.body).toEqual({ from: "a.md", to: "b/c.md", to_space: "team-x" });
         expect(out.join("")).toBe(
-          "Moved a.md to b/c.md in team-x. The original, with its earlier versions, is in the trash of org; restore it with `la drive trash restore t9 --space org`.\n",
+          "Moved a.md to b/c.md in team-x. The original, with its earlier versions, is in the trash of org; restore it with `langalpha drive trash restore t9 --space org`.\n",
         );
       });
 
@@ -501,7 +501,7 @@ describe("drive memos", () => {
         serve({ "POST /move-between": () => json(200, moved) });
         await run(["drive", "mv", "a.md", "b/c.md", "--to-space", "team-x"]);
         expect(post("POST /move-between").url).toContain("/drive/personal/move-between");
-        expect(out.join("")).toMatch(/restore it with `la drive trash restore t9`\.\n$/);
+        expect(out.join("")).toMatch(/restore it with `langalpha drive trash restore t9`\.\n$/);
         out.length = 0;
         await run(["drive", "mv", "a.md", "b/c.md", "--to-space", "org", "--json"]);
         expect(JSON.parse(out.join("")).trash_id).toBe("t9");
@@ -617,7 +617,7 @@ describe("drive memos", () => {
         const err = await run(["drive", "checkout", ".agents/drive/team-x/notes/a.md", "r", "--space", "s1"]).catch((e) => e);
         expect(err.code).toBe(Exit.usage);
         expect(err.message).toContain("two Drive spaces, s1 and team-x, and acts in one.");
-        expect(err.message).toContain("use `la drive mv` or `la drive cp`.");
+        expect(err.message).toContain("use `langalpha drive mv` or `langalpha drive cp`.");
         expect(sent("POST /memo/checkout")).toBeUndefined();
       });
 

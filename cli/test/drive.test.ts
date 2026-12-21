@@ -109,7 +109,7 @@ describe("drive put", () => {
     });
     const err = (await run(["drive", "put", file, "x.txt", "--if-match", "old"]).catch((e) => e)) as CliError;
     expect(err.code).toBe(Exit.conflict);
-    expect(err.message).toContain("la drive history");
+    expect(err.message).toContain("langalpha drive history");
   });
 
   it("refuses a file over the allowance before reading or sending a byte", async () => {
@@ -418,7 +418,7 @@ describe("drive get and cat", () => {
   it("refuses a binary file and points at get", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { ...entry, is_text: false }));
     const err = (await run(["drive", "cat", "_cli/a.bin"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain("la drive get _cli/a.txt");
+    expect(err.message).toContain("langalpha drive get _cli/a.txt");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -498,7 +498,7 @@ describe("drive cat of an older version", () => {
       "GET /versions": () => json(200, { versions: [{ seq: 1, is_text: false }] }),
     });
     const err = (await run(["drive", "cat", "_cli/a.txt", "--rev", "1"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain("la drive get _cli/a.txt");
+    expect(err.message).toContain("langalpha drive get _cli/a.txt");
   });
 
   it("falls back to the bytes when the history does not say", async () => {
@@ -705,7 +705,7 @@ describe("drive rm and restore", () => {
     expect(init.method).toBe("POST");
     expect(new URL(String(url)).pathname).toBe("/api/v1/drive/personal/trash");
     expect(JSON.parse(init.body)).toEqual({ path: "_cli/a.txt" });
-    expect(out.join("")).toContain("la drive trash restore t1");
+    expect(out.join("")).toContain("langalpha drive trash restore t1");
   });
 
   it("lists the trash by the largest page and says when more remain", async () => {
@@ -749,7 +749,7 @@ describe("drive history and usage", () => {
     expect(text).toContain("current");
     expect(text).toContain("2026-12-20 10:00");
     expect(text).toContain("2026-12-19 10:00");
-    expect(text).toContain("_cli/m.bin keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark _cli/m.bin");
+    expect(text).toContain("_cli/m.bin keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: langalpha drive memo mark _cli/m.bin");
   });
 
   it("says a file too large for history keeps none", async () => {

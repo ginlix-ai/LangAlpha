@@ -74,6 +74,7 @@ class _Backend:
         ("base64 /srv/config/langalpha/claude-code/*", None),
         ("cd /srv/config/langalpha/claude-code && base64 *", None),
         ("tar c /srv/config/langalpha | base64", None),
+        ("cat /srv/config/langalpha/cli/quillbox/credentials.json", None),
         ("ls /SRV/Config/LangAlpha/", None),
         ("base64 *", "/srv/config/langalpha/claude-code"),
     ],

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { displayName } from "./name.js";
 import { exchange, requireSecretSafe, secretSafe } from "./credentials.js";
 import { CliError, Exit } from "./errors.js";
 import { type Api, fetchSameOrigin, RedirectRefused } from "./http.js";
@@ -188,7 +189,7 @@ function callback(server: Server, state: string): Promise<string> {
       const code = url.searchParams.get("code");
       const ok = !error && code;
       res.writeHead(ok ? 200 : 400, { "content-type": "text/plain; charset=utf-8" });
-      res.end(ok ? "Signed in to LangAlpha. You can close this tab." : "Sign-in failed. Return to the terminal.");
+      res.end(ok ? `Signed in to ${displayName}. You can close this tab.` : "Sign-in failed. Return to the terminal.");
       clearTimeout(timer);
       if (ok) resolve(code);
       else reject(new CliError(`Sign-in failed: ${error ? (why ? `${error}: ${why}` : error) : "no code"}`, Exit.auth));

@@ -1,3 +1,4 @@
+import { displayName } from "../name.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { p } from "../http.js";
 import { print, printable, table } from "../output.js";
@@ -12,7 +13,7 @@ export function sshTarget(spec: string): { username: string; host: string; port:
 
 const add = command({
   words: ["computers", "add"],
-  summary: "add a computer; with --ssh, a machine LangAlpha logs in to",
+  summary: `add a computer; with --ssh, a machine ${displayName} logs in to`,
   flags: {
     name: { type: "string", value: "N" },
     kind: { type: "string", value: "K", help: "the sandbox provider (default: the server's)" },

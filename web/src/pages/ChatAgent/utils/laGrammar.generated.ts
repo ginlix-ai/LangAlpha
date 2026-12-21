@@ -163,6 +163,9 @@ export function workspaceRef(ref: string): WorkspaceRef {
 
 // The command table, from cli/src/commands.
 
+export const LA_AGENT_COMMAND = "la";
+export const LA_PROGRAMS: readonly string[] = ["langalpha","la"];
+
 /** The options every command takes, which may also come before its words. */
 export const LA_GLOBAL_FLAGS: FlagSpecs = {
   "server": {

@@ -5,8 +5,12 @@
 // only a person would notice.
 // Run against the release's own address before the package is published.
 import { readFileSync } from "node:fs";
+import { buildServer, identity } from "./identity.mjs";
 
-const server = (process.env.LANGALPHA_CLI_DEFAULT_SERVER ?? "").replace(/\/+$/, "");
+if (identity.namespace === "langalpha" && !process.env.LANGALPHA_CLI_DEFAULT_SERVER) {
+  throw new Error("Set LANGALPHA_CLI_DEFAULT_SERVER to the release server before checking it");
+}
+const server = buildServer().replace(/\/+$/, "");
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 // The server is asked with the CLI's own headers, so an edge that treats
 // clients differently answers this check as it will answer the CLI; the

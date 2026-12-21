@@ -27,7 +27,7 @@
     "dockerNotOffered": "Not offered here: a container on this system can't reach the app's server. Pick another option.",
     "cloudTitle": "Cloud VM",
     "cloudDesc": "Isolated on Daytona or E2B, with your own key. Your files live with that vendor.",
-    "cloudReach": "Without a public address for this server, the file mount, connectors and the la CLI don't work.",
+    "cloudReach": "Without a public address for this server, the file mount, connectors and the {{cli}} CLI don't work.",
     "cloudVendor": "Cloud vendor",
     "cloudKey": "{{vendor}} API key",
     "cloudKeyMissing": "Add a {{vendor}} API key to run there, or pick another option.",

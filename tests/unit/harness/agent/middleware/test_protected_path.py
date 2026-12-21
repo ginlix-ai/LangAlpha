@@ -35,6 +35,8 @@ async def _ran(command: str) -> bool:
         "grep -r . ~/.config/langalpha",
         "ls ~/.config/langalpha/",
         "ls $XDG_CONFIG_HOME/langalpha",
+        "cat $XDG_CONFIG_HOME/langalpha/cli/quillbox/credentials.json",
+        "cat ~/.config/langalpha/cli/quillbox/credentials.json",
         "ls ${XDG_CONFIG_HOME}/langalpha/claude-code",
         "base64 $XDG_CONFIG_HOME/langalpha/claude-code/*",
         "base64 ~/.config/langalpha/claude-code/*",

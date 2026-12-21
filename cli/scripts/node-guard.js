@@ -10,7 +10,7 @@ var laNodeProblem = function (version) {
   var major = m ? Number(m[1]) : 0;
   return major >= 20
     ? ""
-    : "langalpha needs Node.js 20 or newer (this is v" +
+    : laProgram + " needs Node.js 20 or newer (this is v" +
         version.replace(/^v/, "") +
         "). Install a current Node.js LTS: https://nodejs.org";
 };

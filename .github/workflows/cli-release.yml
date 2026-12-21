@@ -72,9 +72,9 @@ jobs:
             exit 1
           fi
           pnpm run build
+          node scripts/check-package.mjs
         env:
           LANGALPHA_CLI_DEFAULT_SERVER: ${{ vars.LANGALPHA_CLI_DEFAULT_SERVER }}
-      - run: node scripts/check-package.mjs
       # The default above is only a string until the server behind it answers
       # the sign-in `langalpha login` asks for.
       - name: Default server offers the CLI sign-in

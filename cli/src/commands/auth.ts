@@ -1,3 +1,4 @@
+import { ENV } from "../name.js";
 import { requireSecretSafe } from "../credentials.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { Api } from "../http.js";
@@ -18,7 +19,7 @@ export const auth: Command[] = [
       const baseUrl = api.baseUrl;
       const cli = await discover(api).catch((e: unknown) => {
         if (api.credential.fromDefault && e instanceof CliError && e.reason === "unreachable") {
-          throw new CliError(`${e.message}\nTo use another server, pass --server URL or set LANGALPHA_URL.`, e.code, { reason: e.reason });
+          throw new CliError(`${e.message}\nTo use another server, pass --server URL or set ${ENV.url}.`, e.code, { reason: e.reason });
         }
         throw e;
       });

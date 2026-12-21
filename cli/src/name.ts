@@ -1,8 +1,19 @@
 import { basename } from "node:path";
+import identity from "../sandbox/identity.json" with { type: "json" };
 
-/** The name to put in usage lines and hints: `la` only when that is what was
- *  typed, since many shells already alias `la` to `ls`, so `langalpha` is the
- *  one sure to work. A computer's shim passes the name it was run by; an npm
- *  bin's own name arrives as argv[1]. */
-export const CLI_NAME =
-  (process.env.LANGALPHA_CLI_NAME || basename(process.argv[1] ?? "")) === "la" ? "la" : "langalpha";
+// Only the spelling of a hint depends on argv or the shim. Neither can
+// select a different distribution, server default or credential store.
+export const { command, aliases = [], displayName, namespace, defaultServer: sourceServer } = identity;
+export const programs = [command, ...aliases];
+// Keep the original variables for existing installations. A new namespace
+// must never pick up another tool's generic NAME_TOKEN or NAME_URL.
+const prefix = namespace === "langalpha" ? "LANGALPHA" : `${namespace.toUpperCase()}_CLI`;
+export const ENV = {
+  token: `${prefix}_TOKEN`,
+  tokenFile: `${prefix}_TOKEN_FILE`,
+  url: `${prefix}_URL`,
+  allowHttp: `${prefix}_ALLOW_HTTP`,
+};
+const invoked = process.env[`${namespace.toUpperCase()}_CLI_NAME`] || basename(process.argv[1] ?? "");
+export const invokedProgram = programs.find(name => name === invoked);
+export const CLI_NAME = invokedProgram ?? command;

@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { CLI_NAME } from "../name.js";
 import { CliError, Exit, exitFor } from "../errors.js";
 import type { Api } from "../http.js";
 import { printable } from "../output.js";
@@ -144,10 +145,10 @@ const REFUSALS: Record<string, (limit?: number) => string> = {
       ? `That file is larger than the ${bytesOf(limit)} one file may be in this Drive. Split it into smaller files or compress it.`
       : "That file is larger than one file may be in this Drive. Split it into smaller files or compress it.",
   over_quota: () =>
-    "The Drive has no room for that file. Remove files you no longer need with `la drive rm`; if it still does not fit, the user empties the trash in the app.",
-  too_many_entries: () => "The Drive holds as many files as it may. Remove files you no longer need with `la drive rm`.",
+    `The Drive has no room for that file. Remove files you no longer need with \`${CLI_NAME} drive rm\`; if it still does not fit, the user empties the trash in the app.`,
+  too_many_entries: () => `The Drive holds as many files as it may. Remove files you no longer need with \`${CLI_NAME} drive rm\`.`,
   changed: () =>
-    "The file changed since the version you named. See what it holds now with `la drive history`, then run the command again with its hash.",
+    `The file changed since the version you named. See what it holds now with \`${CLI_NAME} drive history\`, then run the command again with its hash.`,
   exists: () => "Something is already at that path. Leave out --new to replace it, or choose another path.",
   too_many_uploads: () =>
     "Eight uploads are already open. Run the same command again to continue an interrupted one; an upload nobody touches closes after a day.",
@@ -491,7 +492,7 @@ async function putParts(
       const st = await again(() => api.json<UploadStatus>("GET", upload));
       if (st.state === "done") {
         if (st.entry) return st.entry;
-        throw new CliError("The file landed, then was changed or removed before it could be read back; see `la drive ls`");
+        throw new CliError(`The file landed, then was changed or removed before it could be read back; see \`${CLI_NAME} drive ls\``);
       }
       if (st.state === "failed") {
         const { type = "failed", message = "The upload failed", status = 500 } = st.error ?? {};
@@ -647,7 +648,7 @@ async function ownDownload(path: string, out: string): Promise<() => void> {
     }
     const owner = await lockOwner(path);
     if (alive(owner)) {
-      throw new CliError(`Another \`la drive get\` is already writing ${out}; wait for it to finish.`, Exit.conflict);
+      throw new CliError(`Another \`${CLI_NAME} drive get\` is already writing ${out}; wait for it to finish.`, Exit.conflict);
     }
     try {
       renameSync(path, `${path}.${process.pid}`);

@@ -1,5 +1,6 @@
 // `la knowledge`: the organization's and teams' knowledge bases. They are read through Drive
 // (`la drive ls --space kb-org`); what is here is how a file or a thread gets into one.
+import { CLI_NAME } from "../name.js";
 import { CliError, Exit } from "../errors.js";
 import { type Api, p } from "../http.js";
 import { print, table } from "../output.js";
@@ -62,7 +63,7 @@ async function entriesOf(ctx: Pick<Ctx, "api">, kb: string, limit = Infinity): P
   return items;
 }
 
-const TO = { type: "string", value: "KB", required: true, help: "the knowledge base: its folder (kb-org, kb-team-<slug>) or id; `la knowledge spaces` lists them" } as const;
+const TO = { type: "string", value: "KB", required: true, help: `the knowledge base: its folder (kb-org, kb-team-<slug>) or id; \`${CLI_NAME} knowledge spaces\` lists them` } as const;
 
 export const knowledge: Command[] = [
   command({
@@ -94,7 +95,7 @@ export const knowledge: Command[] = [
   }),
   command({
     words: ["knowledge", "history"],
-    summary: "list the publishes of one entry, newest first; <entry> is its path as `la knowledge ls` shows it, or its id",
+    summary: `list the publishes of one entry, newest first; <entry> is its path as \`${CLI_NAME} knowledge ls\` shows it, or its id`,
     operands: ["space", "entry"],
     async run(ctx) {
       const { publications } = await ctx.api.json<{ publications: Publication[] }>(
@@ -176,7 +177,7 @@ export const knowledge: Command[] = [
   command({
     words: ["knowledge", "unpublish"],
     summary:
-      "take an entry out of a knowledge base (its history stays for a manager); <entry> is its path as `la knowledge ls` shows it, or its id. Run from a computer, it waits for the user's OK in the app",
+      `take an entry out of a knowledge base (its history stays for a manager); <entry> is its path as \`${CLI_NAME} knowledge ls\` shows it, or its id. Run from a computer, it waits for the user's OK in the app`,
     operands: ["space", "entry"],
     async run(ctx) {
       const { trash_id } = await ctx.api.json<{ trash_id: string }>(

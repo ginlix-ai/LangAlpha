@@ -48,7 +48,7 @@ import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
-import { formatContextBlock, sideChatReferencePrefix } from './chat-input.wire';
+import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
 
 /** A thread that follows Settings for both. */
 const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
@@ -468,7 +468,7 @@ function ChatInput({
   // numbering its quotes after those already there.
   const fillDraft = useCallback((draft: Pick<ComposerDraft, 'text' | 'mentions' | 'commands'>) => {
     setMessage(draft.text);
-    setMentionedFiles(draft.mentions);
+    setMentionedFiles(draft.mentions.map(restoreSideReference));
     resetSlash();
     restoreSlash(draft.commands);
   }, [setMentionedFiles, resetSlash, restoreSlash]);
@@ -558,7 +558,7 @@ function ChatInput({
     },
     giveBack(text, files = [], { mentions = [], commands = [], focus = true } = {}) {
       // Through a ref, for what else comes back in the same commit to number against.
-      const back = readGivenBack(text, mentions, givenBackBesideRef.current);
+      const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
       givenBackBesideRef.current = [...givenBackBesideRef.current, ...back.mentions];
       if (back.text) setMessage((prev) => withGivenBack(prev, back.text));
       restoreFiles(files);

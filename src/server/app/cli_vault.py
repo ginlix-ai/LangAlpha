@@ -23,6 +23,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from src.config.cli import CLI_COMMAND
 from src.server.app.errors import SECRET_BODY
 from src.server.database.user_vault_secrets import (
     MAX_SECRETS_PER_USER,
@@ -46,7 +47,7 @@ from src.server.services.vault_invalidation import push_secrets
 async def _computer(principal: CurrentPrincipal) -> None:
     """Before any scope is read, so a token no scope could let in is told so."""
     if not cli_approval.held_for_approval(principal):
-        raise forbidden("la vault runs only on a computer; manage secrets in the app")
+        raise forbidden(f"{CLI_COMMAND} vault runs only on a computer; manage secrets in the app")
 
 
 router = APIRouter(

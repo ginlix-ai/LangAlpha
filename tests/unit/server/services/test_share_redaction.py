@@ -534,6 +534,31 @@ def test_keeps_a_run_that_does_not_call_la(name, args):
     assert _answers(shown) == ["a.csv b.csv"]
 
 
+def test_rollback_still_scrubs_a_custom_cli_call_and_its_answer_only():
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from src.server.services.history.projector import history_events_to_sse, messages_to_history_events
+
+    reply = AIMessage(
+        content="",
+        tool_calls=[
+            {"id": "one", "name": "Bash", "args": {"command": "qbx threads output private"}},
+            {"id": "two", "name": "Bash", "args": {"command": "qbx-extra list"}},
+        ],
+        response_metadata={"cli_program_by_call": {"one": "qbx"}},
+    )
+    events = messages_to_history_events([
+        reply,
+        ToolMessage("private result", tool_call_id="one"),
+        ToolMessage("public result", tool_call_id="two"),
+    ])
+    shown = _shown(history_events_to_sse(events, thread_id="thread"))
+    first, second = _calls(shown)
+    assert first["args"] == {} and "cli_call" not in first
+    assert second["args"] == {"command": "qbx-extra list"}
+    assert _answers(shown) == ["", "public result"]
+
+
 def test_keeps_the_answer_of_a_call_that_reuses_an_la_run_id():
     shown = _shown(
         [

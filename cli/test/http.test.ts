@@ -211,6 +211,16 @@ describe("approval wait", () => {
     expect(auth).toEqual(["Bearer old", "Bearer old", "Bearer new", "Bearer new"]);
   });
 
+  it("cancels a 401 without retrying when the credential can no longer be renewed", async () => {
+    const expired = reply(401, { detail: "expired token" });
+    fetchMock.mockResolvedValueOnce(expired);
+    const error = new CliError("token file changed", Exit.auth);
+    const client = api({ ...credential, renew: async () => { throw error; } });
+    await expect(client.send("GET", "/x")).rejects.toBe(error);
+    expect(expired.bodyUsed).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("lets an unreachable re-send propagate", async () => {
     fetchMock.mockResolvedValueOnce(pending("a1")).mockRejectedValueOnce(new TypeError("fetch failed"));
     const err = await failure(api().send("DELETE", "/x"));

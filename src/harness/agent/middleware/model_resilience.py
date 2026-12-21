@@ -47,6 +47,7 @@ from harness.agent.middleware.thinking_binding import (
     without_thinking,
 )
 
+from src.config.cli import stamp_cli_calls
 from src.llms.error_classification import (
     UnfinishedReplyError,
     extract_status_code,
@@ -231,6 +232,7 @@ def _mark(response: ModelResponse, marks: dict[str, str]) -> None:
     for msg in getattr(response, "result", None) or ():
         if isinstance(msg, AIMessage):
             msg.response_metadata = {**(msg.response_metadata or {}), **marks}
+            stamp_cli_calls(msg)
 
 
 def _distinct(fallbacks: list[tuple[str, Any]], primary: str | None) -> list[tuple[str, Any]]:

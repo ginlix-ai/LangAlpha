@@ -1,3 +1,4 @@
+import { displayName } from "../name.js";
 import { print, table } from "../output.js";
 import { type Command, command } from "./command.js";
 
@@ -15,7 +16,7 @@ interface ModelRow {
 export function billsTo(m: ModelRow): string {
   switch (m.payer) {
     case "credits":
-      return "LangAlpha credits";
+      return `${displayName} credits`;
     case "server_key":
       return "the server's key";
     case "own_key":

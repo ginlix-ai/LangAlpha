@@ -122,6 +122,7 @@ from harness.agent.transcript.classify import ORCHESTRATOR_SOURCE, reentry_trigg
 from harness.agent.transcript.sender import name_senders
 from harness.agent.transcript.store import TranscriptTarget
 from harness.agent.prompts import release
+from src.config.cli import stamp_cli_calls
 from src.llms.claude_code import MESSAGE_ID_KEY as CLAUDE_MESSAGE_ID
 from src.llms.claude_code import ClaudeTurnFailed, PlanStopped, another_model_replied_last, computer_lost, last_reply_index
 from src.llms.model_identity import CATALOG_MODEL_KEY
@@ -1405,6 +1406,7 @@ def build_claude_code_graph(
         # Code turn never passes through it.
         ai.response_metadata[CATALOG_MODEL_KEY] = turn.spec.catalog_model
         ai.response_metadata[CLAUDE_MESSAGE_ID] = message.id
+        stamp_cli_calls(ai)
         uuids = run.assistant_records(message.id)
         await run.settle(uuids)
         turn.settled(state)

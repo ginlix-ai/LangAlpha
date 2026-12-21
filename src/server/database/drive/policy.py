@@ -31,6 +31,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from harness.core.paths import DRIVE_PERSONAL
+from src.config.cli import CLI_COMMAND
 from src.server.database.drive.records import KB_KINDS_SQL, Actor, DriveError, Entry, MemoChange
 
 
@@ -43,7 +44,7 @@ def la_drive(folder: str, *words: str) -> str:
     """A ``la drive`` command that acts in the space shown as ``folder``:
     without ``--space`` it acts in the personal one, wherever the file is."""
     space = f" --space {shlex.quote(folder)}" if shared(folder) else ""
-    return f"la drive {' '.join(words)}{space}"
+    return f"{CLI_COMMAND} drive {' '.join(words)}{space}"
 
 #: ``history``: each version of the files ``%(ids)s`` with its ``role`` and
 #: whether it is ``small`` enough to be kept as an undo copy (``%(max)s``,

@@ -8,7 +8,7 @@
  * the step keeps the generic rendering it always had.
  */
 import {
-  bind, LA_COMMANDS, LA_GLOBAL_FLAGS, parse, select, workspaceRef, type Parsed, type WorkspaceRef,
+  bind, LA_COMMANDS, LA_GLOBAL_FLAGS, LA_PROGRAMS, parse, select, workspaceRef, type Parsed, type WorkspaceRef,
 } from './laGrammar.generated';
 
 export type LaStepKind =
@@ -65,7 +65,9 @@ export const LA_STEP_LABELS: Readonly<Record<string, LaStepLabel>> = {
 };
 
 /** The binary by name, or by a plain path to it. */
-const PROGRAM = /^(?:[A-Za-z0-9._/-]*\/)?(?:la|langalpha)$/;
+function isProgram(word: string): boolean {
+  return /^[A-Za-z0-9._/-]+$/.test(word) && LA_PROGRAMS.includes(word.slice(word.lastIndexOf('/') + 1));
+}
 
 /**
  * Splits a command into words under POSIX quoting, or null when anything in
@@ -143,7 +145,7 @@ export function shellWords(command: string): string[] | null {
 /** The `la` step a Bash command runs, or null when it is anything else. */
 export function parseLaCommand(command: string): LaStep | null {
   const words = shellWords(command.trim());
-  if (!words || words.length === 0 || !PROGRAM.test(words[0]!)) return null;
+  if (!words || words.length === 0 || !isProgram(words[0]!)) return null;
   try {
     const { command: spec, rest } = select(LA_COMMANDS, LA_GLOBAL_FLAGS, words.slice(1));
     const label = spec && LA_STEP_LABELS[spec.words.join(' ')];
@@ -254,7 +256,7 @@ export function parseAppCommand(command: string): AppCommand | null {
   const [head, tail] = splitAtOperator(command.trim());
   if (!feedsStdinOnly(tail)) return null;
   const words = shellWords(head);
-  if (!words || words.length === 0 || !PROGRAM.test(words[0]!)) return null;
+  if (!words || words.length === 0 || !isProgram(words[0]!)) return null;
   // Global options may come before the app, as the CLI reads them. Help, the
   // version or an option the CLI refuses there ends the call before the app.
   const after = select(APP_SPECS, LA_GLOBAL_FLAGS, words.slice(1)).words;

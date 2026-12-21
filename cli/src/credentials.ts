@@ -2,17 +2,15 @@ import { readFileSync } from "node:fs";
 import { CliError, Exit, unreachable } from "./errors.js";
 import { fetchSameOrigin } from "./http.js";
 import { type OAuthLogin, putLogin, readStore, withStoreLock } from "./store.js";
-import { CLI_NAME } from "./name.js";
+import { CLI_NAME, ENV, invokedProgram, namespace, sourceServer } from "./name.js";
 
 declare const __LA_DEFAULT_SERVER__: string;
-
-const LOCAL_SERVER = "http://localhost:8000";
 
 /** The server a command talks to when nothing names one: the hosted service in
  *  the build npm publishes, which `build.mjs` defines from
  *  `LANGALPHA_CLI_DEFAULT_SERVER`, and a local server in a build from source. */
 export function defaultServer(): string {
-  return (typeof __LA_DEFAULT_SERVER__ === "string" && __LA_DEFAULT_SERVER__) || LOCAL_SERVER;
+  return (typeof __LA_DEFAULT_SERVER__ === "string" && __LA_DEFAULT_SERVER__) || sourceServer;
 }
 // Refresh this long before the access token runs out, so a call in flight
 // never carries one that lapses on the way.
@@ -45,22 +43,42 @@ export interface CredentialOptions {
  *  this build's default. */
 export function resolveCredential(opts: CredentialOptions = {}): Credential {
   const env = opts.env ?? process.env;
-  const given = opts.token || env.LANGALPHA_TOKEN || undefined;
-  const filePath = given ? undefined : env.LANGALPHA_TOKEN_FILE;
-  // An empty value, as `LANGALPHA_URL=` in a .env file, names no server.
-  const server = opts.server || env.LANGALPHA_URL || undefined;
+  // A job can find a co-installed CLI on the login PATH. It must never
+  // inherit that installation's personal token, selected profile or server.
+  const job = env.LANGALPHA_SANDBOX_CLI;
+  const filePath = env[ENV.tokenFile];
+  if (job) {
+    // A retired shim may still point at this bundle after an update.
+    if (job !== namespace || !invokedProgram) throw new CliError(`${CLI_NAME} is not this computer's configured CLI.`, Exit.auth);
+    if (opts.token) {
+      // A computer's token file only names the recipient of its own token.
+      if (!opts.server) throw new CliError("In a computer job, --token requires --server.", Exit.auth);
+      return overTls(fixed(trimUrl(opts.server), opts.token));
+    }
+    if (!filePath) throw new CliError(`This computer needs ${ENV.tokenFile}.`, Exit.auth);
+    return tokenFile(opts.server, filePath);
+  }
+  // A token paired with a URL belongs to that server. --server alone
+  // selects the other server's credentials, never forwards the pair.
+  const envUrl = env[ENV.url];
+  const server = opts.server || envUrl || undefined;
+  const otherServer = opts.server && envUrl && !sameServer(opts.server, envUrl);
+  const given = opts.token || (otherServer ? undefined : env[ENV.token]);
+  if (given) {
+    const named = server ?? readStore().current;
+    return overTls({ ...fixed(trimUrl(named ?? defaultServer()), given), fromDefault: !named });
+  }
   if (filePath) return tokenFile(server, filePath);
   const store = readStore();
   const named = server ?? store.current;
   const baseUrl = trimUrl(named ?? defaultServer());
-  if (given) return overTls({ ...fixed(baseUrl, given), fromDefault: !named });
   const login = store.servers[baseUrl];
   if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN });
   if (login?.kind === "oauth") return overTls(oauth(baseUrl, login));
   return {
     baseUrl,
     fromDefault: !named,
-    loginHint: `Sign in with \`${CLI_NAME} login\`, or set LANGALPHA_TOKEN.`,
+    loginHint: `Sign in with \`${CLI_NAME} login\`, or set ${ENV.token}.`,
     token: async () => undefined,
     renew: async () => false,
   };
@@ -102,7 +120,7 @@ function isPrivateNetwork(hostname: string): boolean {
 }
 
 function allowsHttp(env: NodeJS.ProcessEnv): boolean {
-  return env.LANGALPHA_ALLOW_HTTP === "1" || env.LANGALPHA_ALLOW_HTTP === "true";
+  return env[ENV.allowHttp] === "1" || env[ENV.allowHttp] === "true";
 }
 
 /** Whether a secret may go to ``url``: over https; over plain http to this
@@ -197,7 +215,7 @@ export function requireSecretSafe(url: string): void {
   if (!secretSafe(url)) {
     const https = URL.canParse(url) ? `https://${new URL(url).host}` : "the https address";
     throw new CliError(
-      `${trimUrl(url)} is plain http to a host outside your private network, so the saved login is not sent to it. Use the https address (${https}), or set LANGALPHA_ALLOW_HTTP=1 to send it anyway.`,
+      `${trimUrl(url)} is plain http to a host outside your private network, so the saved login is not sent to it. Use the https address (${https}), or set ${ENV.allowHttp}=1 to send it anyway.`,
       Exit.auth,
     );
   }
@@ -224,11 +242,13 @@ function overTls(cred: Credential): Credential {
   };
 }
 
-function origin(url: string): string {
+// Two installations can share a host and port under different base paths.
+function sameServer(a: string, b: string): boolean {
+  if (a === b) return true;
   try {
-    return new URL(url).origin;
+    return trimUrl(new URL(a).href) === trimUrl(new URL(b).href);
   } catch {
-    return url;
+    return false;
   }
 }
 
@@ -264,31 +284,37 @@ function readTokenFile(path: string): TokenFile | undefined {
 function tokenFile(server: string | undefined, path: string): Credential {
   const first = readTokenFile(path);
   if (!first) {
-    throw new CliError(`LANGALPHA_TOKEN_FILE is set, but ${path} holds no token. Unset it to use your own sign-in.`, Exit.auth);
+    throw new CliError(`${ENV.tokenFile} is set, but ${path} holds no token. Unset it to use your own sign-in.`, Exit.auth);
   }
   // The file names the server its token was issued for; sending the token
   // anywhere else would hand a computer's credential to an unrelated host.
-  if (server && first.base_url && origin(server) !== origin(first.base_url)) {
+  if (server && first.base_url && !sameServer(server, first.base_url)) {
     throw new CliError(
-      `${path} holds a token for ${trimUrl(first.base_url)}, not ${trimUrl(server)}. Drop --server and LANGALPHA_URL, or unset LANGALPHA_TOKEN_FILE.`,
+      `${path} holds a token for ${trimUrl(first.base_url)}, not ${trimUrl(server)}. Drop --server and ${ENV.url}, or unset ${ENV.tokenFile}.`,
       Exit.auth,
     );
   }
   const baseUrl = server ?? first.base_url;
   if (!baseUrl) {
-    throw new CliError(`LANGALPHA_TOKEN_FILE is set, but ${path} names no server. Pass --server or set LANGALPHA_URL.`, Exit.auth);
+    throw new CliError(`${ENV.tokenFile} is set, but ${path} names no server. Pass --server or set ${ENV.url}.`, Exit.auth);
   }
+  // A command can outlive a rotation or a change of server on this computer.
+  // Never use a replacement token against the previous server.
+  const currentToken = (): string => {
+    const next = readTokenFile(path);
+    if (!next || (first.base_url && !next.base_url) || (next.base_url && !sameServer(next.base_url, baseUrl))) {
+      throw new CliError(`${ENV.tokenFile} no longer holds a token for ${baseUrl}.`, Exit.auth);
+    }
+    return next.token;
+  };
   let used = first.token;
   return {
     baseUrl: trimUrl(baseUrl),
     token: async () => {
-      used = readTokenFile(path)?.token ?? used;
+      used = currentToken();
       return used;
     },
-    renew: async () => {
-      const now = readTokenFile(path)?.token;
-      return now !== undefined && now !== used;
-    },
+    renew: async () => currentToken() !== used,
   };
 }
 

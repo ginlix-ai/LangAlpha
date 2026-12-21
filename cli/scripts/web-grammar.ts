@@ -5,6 +5,7 @@
 // test/webGrammar.test.ts regenerates it and fails on any difference.
 import { readFileSync } from "node:fs";
 import type { Flags } from "../src/args.js";
+import { command, programs } from "../src/name.js";
 import { GLOBAL } from "../src/commands/command.js";
 import { COMMANDS } from "../src/commands/index.js";
 
@@ -46,6 +47,9 @@ export function webGrammar(): string {
 
 ${grammar}
 // The command table, from cli/src/commands.
+
+export const LA_AGENT_COMMAND = ${JSON.stringify(programs.includes("la") ? "la" : command)};
+export const LA_PROGRAMS: readonly string[] = ${JSON.stringify(programs)};
 
 /** The options every command takes, which may also come before its words. */
 export const LA_GLOBAL_FLAGS: FlagSpecs = ${JSON.stringify(parseOnly(GLOBAL), null, 2)};

@@ -2,6 +2,7 @@ import { createWriteStream, existsSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { CLI_NAME } from "../name.js";
 import type { Flag } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { print, printable, table } from "../output.js";
@@ -137,11 +138,11 @@ export const drive: Command[] = [
         known = versions.find((v) => v.seq === rev)?.is_text;
       }
       if (known === false) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: ${CLI_NAME} drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       const bytes = await ctx.api.bytes("GET", `${base(ctx)}/content`, { query: { path, seq: rev } });
       if (!(rev !== undefined && known === true) && bytes.includes(0)) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: ${CLI_NAME} drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       // An escape sequence in a file anyone with Drive access can write must
       // not reach a terminal; a pipe gets the bytes as they are.
@@ -251,7 +252,7 @@ export const drive: Command[] = [
       print(ctx.json, entry, () => {
         if (!there) return `Moved ${from} to ${entry.path}.`;
         const restore = entry.trash_id
-          ? ` The original, with its earlier versions, is in the trash of ${there.fromFolder}; restore it with \`la drive trash restore ${entry.trash_id}${spaceFlagFor(there.fromFolder)}\`.`
+          ? ` The original, with its earlier versions, is in the trash of ${there.fromFolder}; restore it with \`${CLI_NAME} drive trash restore ${entry.trash_id}${spaceFlagFor(there.fromFolder)}\`.`
           : "";
         return `Moved ${from} to ${entry.path} in ${there.toFolder}.${restore}`;
       });
@@ -276,7 +277,7 @@ export const drive: Command[] = [
     async run(ctx) {
       const path = ctx.args.op("path");
       const { trash_id } = await ctx.api.json<{ trash_id: string }>("POST", `${base(ctx)}/trash`, { body: { path } });
-      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: la drive trash restore ${trash_id}${spaceFlag(ctx)}`);
+      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: ${CLI_NAME} drive trash restore ${trash_id}${spaceFlag(ctx)}`);
     },
   }),
   driveCommand({
@@ -334,9 +335,9 @@ export const drive: Command[] = [
         if (listing.too_large_for_history) {
           lines.push(`${path} is too large to keep earlier versions: saving over it replaces it.`);
         } else if (memo) {
-          lines.push(`Who changed what and why: la drive record ${sh(path)}${spaceFlag(ctx)}`);
+          lines.push(`Who changed what and why: ${CLI_NAME} drive record ${sh(path)}${spaceFlag(ctx)}`);
         } else {
-          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
+          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: ${CLI_NAME} drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
         }
         return lines.join("\n");
       });
