@@ -40,8 +40,9 @@ In a terminal, `langalpha` takes the first credential it finds.
    changes server, including its base path.
    Where it is set, nothing below is tried: a file with no token, or naming
    no server without `--server`, is an error.
-4. Your sign-in, from `langalpha login`, kept in `~/.config/langalpha/credentials.json`
-   (owner-only). A refresh, `langalpha login` and `langalpha logout` take a lock beside it,
+4. Your sign-in, from `langalpha login`, kept in `$XDG_CONFIG_HOME/langalpha/credentials.json`
+   (owner-only). An unset or relative config home defaults to `~/.config`.
+   A refresh, `langalpha login` and `langalpha logout` take a lock beside it,
    so commands run side by side spend the rotating refresh token once and share
    what it bought, and a refresh never writes back a sign-in removed or
    replaced meanwhile.
@@ -56,6 +57,14 @@ A different distribution refuses the job.
 Run `login` and `logout` outside jobs to manage personal sign-ins.
 Upgrade every CLI on the job's PATH. Older releases ignore the job marker
 and can still use personal sign-ins.
+
+**On a computer the agent can use**, the marker prevents accidental use of
+personal sign-ins. Code running as your OS user can change its environment
+and read files you own. Home's file tools block the `langalpha` directory
+under the login's config home. A terminal with a different `XDG_CONFIG_HOME`
+can save credentials outside that directory. To keep personal sign-ins
+inaccessible to agent code, use a separate OS account or a filesystem the
+agent cannot access.
 
 `langalpha login` asks the server (`GET /api/v1/auth/cli`) how to sign in. It opens
 the browser (authorization code with PKCE, answered on a `127.0.0.1` port)
@@ -396,11 +405,15 @@ Rebuild old bundles with `pnpm build` before installing on a computer.
 The installer checks the bundle's executable names and namespace.
 Use separate computer roots for separate deployments. Start with a fresh
 root when changing executable names. An old shim can survive an in-place
-update. Jobs reject retired names. Share redaction and automation results
-also recognize the stock commands in recorded runs. New checkpoints record
-custom CLI calls so that a later rename or rollback preserves redaction
-and automation results. Every server reading those checkpoints must support
-CLI identities. Upgrade all readers before writing custom CLI history.
+update. Jobs reject retired names.
+
+**Before enabling custom commands**, verify that both public replay servers
+and automation workers read the CLI identity recorded in checkpoints.
+Keep those readers in service during rollback, even when returning to the
+stock CLI. If only older readers are available, stop serving affected shares
+and pause settlement of affected runs until compatible readers are back.
+Older versions can expose private command output or deliver the wrong
+automation result.
 
 Choose distinct executable names (lowercase letters, digits and hyphens,
 starting with a letter) and a unique namespace (lowercase letters and digits,
@@ -409,8 +422,7 @@ and environment variables before reserving names. An alias shares the main
 command's sign-ins. The example reads only `QUILLBOX_CLI_URL`, `QUILLBOX_CLI_TOKEN`,
 `QUILLBOX_CLI_TOKEN_FILE` and `QUILLBOX_CLI_ALLOW_HTTP` for connection settings.
 `QUILLBOX_CLI_NAME` selects a configured spelling for hints only.
-Profiles and refresh locks have their own directory under the folder
-that every agent already protects. For this example the directory is
+Profiles and refresh locks have their own directory. For this example it is
 `$XDG_CONFIG_HOME/langalpha/cli/quillbox/` when the config home is absolute,
 otherwise `~/.config/langalpha/cli/quillbox/`. Explicit `--server` and `--token`
 still win. As in the stock CLI, set the matching URL when supplying a token

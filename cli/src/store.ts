@@ -34,11 +34,10 @@ const LOCK_STALE_MS = 30_000;
 const LOCK_POLL_MS = 50;
 
 export function configDir(): string {
-  // Match the agent's file guards. A relative config home would put
-  // sign-ins inside whichever workspace the command ran in.
+  // A relative config home would put sign-ins inside the current workspace.
   const home = process.env.XDG_CONFIG_HOME;
-  // Every agent already denies this tree, including agents installed
-  // before a second distribution existed. Keep profiles and locks separate.
+  // Home's file tools deny this tree when the login and CLI use the same
+  // config home. Each distribution has its own profiles and refresh lock.
   const root = join(home && isAbsolute(home) ? home : join(homedir(), ".config"), "langalpha");
   return namespace === "langalpha" ? root : join(root, "cli", namespace);
 }

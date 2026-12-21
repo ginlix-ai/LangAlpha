@@ -41,6 +41,10 @@ Install with \`npm install -g ${pkg.name}\`. Run \`${next.command} login\` to si
 and \`${next.command} --help\` for commands. Pass \`--server URL\` or set
 \`${prefix}_CLI_URL\` to choose a server. Sign-ins live in
 \`$XDG_CONFIG_HOME/langalpha/cli/${next.namespace}/credentials.json\` (default \`~/.config/langalpha/cli/${next.namespace}/credentials.json\`).
+
+Code running as your OS user can read your saved sign-ins. To keep them
+private from agent jobs, use a separate OS account or a filesystem the
+agent cannot access. In a computer job, pass \`--server\` with \`--token\`.
 `);
 
 // Built-in instructions include literal shell examples in tool descriptions,
