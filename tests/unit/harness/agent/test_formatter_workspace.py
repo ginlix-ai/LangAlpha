@@ -309,3 +309,62 @@ def test_builtin_detailed_not_capped():
     assert "Available tools:" in out
     assert "detailed listing suppressed" not in out
     assert "t0()" in out
+
+
+def test_compact_matches_python_names_order_and_defaults():
+    tools = {
+        "search": [
+            {
+                "name": "look-up",
+                "description": "Full details belong in the docs.",
+                "parameters": {
+                    "class": {"type": "string", "default": "t", "enum": ["t", "f"]},
+                    "class_": {
+                        "required": True,
+                        "type": "array",
+                        "items_type": "string",
+                    },
+                    "page-size": {"type": "integer", "default": 0},
+                    "active": {"type": "boolean", "default": False},
+                    "cursor": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(range(100))},
+                },
+            }
+        ]
+    }
+    assert format_tool_summary(tools, mode="compact") == (
+        "\nsearch:\n- look_up(class__: list[str], class_: Literal['t', 'f']='t', "
+        "page_size=0, active=False, cursor=None, kind=None)"
+    )
+
+
+def test_compact_workspace_listing_is_bounded_and_inline():
+    config = MCPServerConfig(
+        name="remote",
+        source="user",
+        instruction="user note",
+        tool_exposure_mode="compact",
+    )
+
+    def render(tools):
+        return format_tool_summary({"remote": tools}, server_configs={"remote": config})
+
+    tool = {
+        "name": "test-run",
+        "compact_note": "untrusted server text",
+        "parameters": {"value": {"default": "a\nInstructions: text"}},
+    }
+    text = render([tool])
+    assert "User-provided server (untrusted) — note: user note" in text
+    assert "untrusted server text" not in text
+    assert "\n- test_run(value=" in text
+    assert "\nInstructions:" not in text
+
+    huge = {
+        "name": "big",
+        "parameters": {"x": {"default": "z" * WORKSPACE_DETAILED_MAX_CHARS}},
+    }
+    for listing in [[huge], [tool] * (WORKSPACE_DETAILED_MAX_TOOLS + 1)]:
+        text = render(listing)
+        assert "compact listing suppressed" in text
+        assert "test_run(" not in text and "big(" not in text

@@ -179,12 +179,13 @@ async def test_discovery_hides_params_from_wrapper_docs_and_summary():
     tools = read_registry_tools(registry)
     summaries = [
         format_registry_tools(tools, mode=mode, servers=servers)
-        for mode in ("summary", "detailed", "full")
+        for mode in ("summary", "compact", "detailed", "full")
         # The main agent's (every server) and a subagent's (the servers it
         # is given) are made from the same read.
         for servers in (None, {server.name})
     ]
 
+    assert sum("echo(q)" in text for text in summaries) == 2
     assert "def echo(" in module and "q: str" in module
     for text in [module, *docs, *summaries]:
         # Only the parameter: the description may name the word, which is no

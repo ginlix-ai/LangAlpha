@@ -290,7 +290,7 @@ async def test_a_configured_market_reads_intraday_bars_inside_the_window():
         )
 
     assert_ok_envelope(result, source="acme", interval="5min", count=1)
-    assert result["data"][0]["date"] == "2026-03-02 09:30:00"
+    assert result["data"][0]["date"] == "2026-03-02T09:30:00"
     assert routes.calls[0][1]["schema"] == "ohlcv-5m"
 
 

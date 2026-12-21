@@ -8,6 +8,7 @@ output schemas on either path. This module never writes the file; regeneration
 lives in ``scripts/utils/export_market_data_tools.py``.
 """
 
+import ast
 import asyncio
 import importlib
 import json
@@ -58,3 +59,43 @@ def test_export_matches_servers():
         "`uv run python scripts/utils/export_market_data_tools.py` and commit it "
         "with the tool change."
     )
+
+
+def test_compact_market_signatures_cover_the_export():
+    from harness.agent.prompts.formatter import format_tool_summary
+    from harness.config.core import MCPServerConfig
+    from harness.core.mcp_schema import MCPToolInfo
+
+    root = Path(__file__).resolve().parents[3]
+    manifest = json.loads(
+        (root / "plugins/langalpha_market_data/plugin.json").read_text()
+    )
+    servers = manifest["extensions"]["ai.langalpha"]["servers"]
+    for name, server in json.loads(EXPORT_PATH.read_text()).items():
+        config = MCPServerConfig(name=name, **servers[name])
+        assert config.tool_exposure_mode == "compact"
+        tools = [
+            MCPToolInfo(t["name"], t["description"], t["inputSchema"], name)
+            for t in server["tools"]
+        ]
+        roster = format_tool_summary(
+            {name: [t.to_dict() for t in tools]}, server_configs={name: config}
+        )
+        signatures = [line[2:] for line in roster.splitlines() if line.startswith("- ")]
+        for tool, signature in zip(tools, signatures, strict=True):
+            fn = ast.parse(f"def {signature}: pass").body[0]
+            assert fn.name == tool.name
+            params = tool.get_parameters()
+            assert roster.count("0.05 = 5%") == 1
+            assert "output_version" not in roster
+            assert [a.arg for a in fn.args.args] == list(params)
+            assert [ast.literal_eval(v) for v in fn.args.defaults] == [
+                p["default"] for p in params.values() if not p["required"]
+            ]
+            assert tool.description not in roster
+        if name == "options":
+            assert "get_options_snapshot(symbols: list[str])" in roster
+            assert "contract_type: Literal['call', 'put']=None" in roster
+        if name == "fundamentals":
+            assert "indicator: Literal['rsi'," in roster
+            assert "period: Literal['annual', 'quarter']='annual'" in roster

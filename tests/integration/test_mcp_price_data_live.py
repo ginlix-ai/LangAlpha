@@ -66,21 +66,21 @@ class TestGetAssetDataLive:
     async def test_commodity(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 
-        result = await get_asset_data("GCUSD", asset_type="commodity")
+        result = await get_asset_data("GCUSD", asset_class="commodity")
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
 
     async def test_crypto(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 
-        result = await get_asset_data("BTCUSD", asset_type="crypto")
+        result = await get_asset_data("BTCUSD", asset_class="crypto")
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
 
     async def test_forex(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 
-        result = await get_asset_data("EURUSD", asset_type="forex")
+        result = await get_asset_data("EURUSD", asset_class="forex")
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
 
@@ -144,15 +144,15 @@ class TestGetShortDataLive:
         # `count` is a plain int totalling every record across sections.
         assert result["count"] == len(data["short_interest"]) + len(data["short_volume"])
 
-        # Short data is newest-first (per the tool docstring).
+        # Short data is oldest-first (per the tool docstring).
         si = data["short_interest"]
         if len(si) > 1:
-            assert si[0]["settlement_date"] >= si[1]["settlement_date"]
+            assert si[0]["settlement_date"] <= si[1]["settlement_date"]
         sv = data["short_volume"]
         if len(sv) > 1:
-            assert sv[0]["date"] >= sv[1]["date"]
+            assert sv[0]["date"] <= sv[1]["date"]
 
-        # Verify vendor-native fields.
+        # Verify normalized fields and the short-volume scale.
         si_row = si[0]
         assert "short_interest" in si_row
         assert "settlement_date" in si_row
@@ -160,14 +160,15 @@ class TestGetShortDataLive:
 
         sv_row = sv[0]
         assert "short_volume" in sv_row
-        assert "short_volume_ratio" in sv_row
+        assert "short_volume_fraction" in sv_row
+        assert result["units"]["short_volume.short_volume_fraction"] == "fraction"
         assert "total_volume" in sv_row
 
     async def test_short_interest_only_with_date_filter(self):
         mod = await _init_langalpha_data()
         result = await mod.get_short_data(
             "AAPL", data_type="short_interest",
-            from_date="2025-01-01", to_date="2025-12-31", limit=5,
+            start_date="2025-01-01", end_date="2025-12-31", limit=5,
         )
         assert "error" not in result, result.get("error")
         data = result["data"]

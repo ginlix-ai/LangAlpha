@@ -139,8 +139,8 @@ class TestGetOptionsPrices:
     @pytest.mark.parametrize(
         "lo, hi, detail",
         [
-            ("2025-01-31", "2025-01-01", "start is after end"),
-            ("01/01/2025", "2025-01-31", "from_date must be YYYY-MM-DD, not '01/01/2025'"),
+            ("2025-01-31", "2025-01-01", "start_date is after end_date"),
+            ("01/01/2025", "2025-01-31", "start_date must be YYYY-MM-DD, not '01/01/2025'"),
         ],
     )
     async def test_bounds_refused_as_the_price_tools_refuse_them(self, lo, hi, detail):
@@ -258,7 +258,7 @@ class TestGetOptionsSnapshot:
             result = await mod.get_options_snapshot(_OPT)
 
         row = result["data"][0]
-        assert row["session"]["last_updated"] == "2026-10-23 10:54:03"
+        assert row["session"]["last_updated"] == "2026-10-23T10:54:03"
         assert row["session"]["stale"] is True
         assert row["implied_volatility"] == 2.8
         assert "greeks" in row

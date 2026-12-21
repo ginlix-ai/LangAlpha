@@ -27,6 +27,8 @@ class TestEconomicIndicatorLive:
         row = result["data"][0]
         assert "date" in row
         assert "value" in row
+        assert result["currency"] == "USD"
+        assert result["units"]["value"] == "currency"
 
     async def test_cpi(self):
         from plugins.langalpha_market_data.macro_mcp_server import get_economic_indicator
@@ -42,7 +44,7 @@ class TestEconomicCalendarLive:
         from plugins.langalpha_market_data.macro_mcp_server import get_economic_calendar
 
         result = await get_economic_calendar(
-            from_date="2025-03-01", to_date="2025-03-07",
+            start_date="2025-03-01", end_date="2025-03-07",
         )
         assert "error" not in result, result.get("error")
         assert result["data_type"] == "economic_calendar"
@@ -56,10 +58,12 @@ class TestTreasuryRatesLive:
         from plugins.langalpha_market_data.macro_mcp_server import get_treasury_rates
 
         result = await get_treasury_rates(
-            from_date="2025-03-01", to_date="2025-03-05",
+            start_date="2025-03-01", end_date="2025-03-05",
         )
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
+        assert result["units"]["year_10_rate"] == "fraction"
+        assert "year_10_rate" in result["data"][0]
 
 
 @skip_no_fmp
@@ -73,6 +77,8 @@ class TestMarketRiskPremiumLive:
         # Find US entry
         us = [r for r in result["data"] if r.get("country") == "United States"]
         assert len(us) > 0
+        assert result["units"]["total_equity_risk_premium"] == "fraction"
+        assert "total_equity_risk_premium" in us[0]
 
 
 @skip_no_fmp
@@ -81,7 +87,7 @@ class TestEarningsCalendarLive:
         from plugins.langalpha_market_data.macro_mcp_server import get_earnings_calendar
 
         result = await get_earnings_calendar(
-            from_date="2025-01-27", to_date="2025-01-31",
+            start_date="2025-01-27", end_date="2025-01-31",
         )
         assert "error" not in result, result.get("error")
         assert result["count"] > 0

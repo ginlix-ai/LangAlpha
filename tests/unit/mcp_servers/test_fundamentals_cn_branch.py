@@ -117,9 +117,9 @@ class TestStatementsCnBranch:
             result = await get_financial_statements("600519.SS", statement_type="all")
 
         assert_ok_envelope(result, source="tushare", count=3)
-        assert result["data"]["income_statement"] == _INCOME
-        assert result["data"]["balance_sheet"] == _BALANCE
-        assert result["data"]["cash_flow"] == _CASH
+        assert result["data"]["income_statement"] == [{"date": "2025-03-31", "revenue": 500.0, "net_income": 50.0}]
+        assert result["data"]["balance_sheet"] == [{"date": "2025-03-31", "total_assets": 3000.0}]
+        assert result["data"]["cash_flow"] == [{"date": "2025-03-31", "operating_cash_flow": 80.0}]
 
     @pytest.mark.asyncio
     async def test_empty_tushare_falls_through_to_fmp(self):
@@ -302,8 +302,8 @@ class TestOtherToolsCnBranch:
 
         assert_ok_envelope(result, symbol="600519.SH", source="tushare")
         assert result["data"] == {
-            "key_metrics": [{"date": "2025-03-31", "returnOnEquity": 0.26}],
-            "ratios": [{"date": "2025-03-31", "netProfitMargin": 0.5}],
+            "key_metrics": [{"date": "2025-03-31", "return_on_equity": 0.26}],
+            "ratios": [{"date": "2025-03-31", "net_profit_margin": 0.5}],
         }
         ts.get_key_metrics_periods.assert_awaited_once_with("600519.SH", period="annual", limit=5)
         client.get_key_metrics.assert_not_awaited()
@@ -321,7 +321,7 @@ class TestOtherToolsCnBranch:
 
         assert_ok_envelope(result, source="fmp", extra_keys=("fallback_from",))
         assert result["fallback_from"] == "tushare"
-        assert result["data"]["key_metrics"][0]["marketCap"] == 4.0
+        assert result["data"]["key_metrics"][0]["market_cap"] == 4.0
 
     @pytest.mark.asyncio
     async def test_growth_derives_income_statement_growth(self):
@@ -337,11 +337,13 @@ class TestOtherToolsCnBranch:
             result = await get_growth_metrics("600519.SS")
 
         assert_ok_envelope(result, source="tushare")
-        assert result["data"]["financial_growth"] == growth
+        assert result["data"]["financial_growth"] == [{
+            "date": "2024-12-31", "revenue_growth": 0.15, "net_income_growth": 0.12, "eps_growth": 0.10,
+        }]
         isg = result["data"]["income_statement_growth"][0]
         assert isg == {
-            "date": "2024-12-31", "growthRevenue": 0.15,
-            "growthNetIncome": 0.12, "growthEPS": 0.10,
+            "date": "2024-12-31", "revenue_growth": 0.15,
+            "net_income_growth": 0.12, "eps_growth": 0.10,
         }
 
     @pytest.mark.asyncio

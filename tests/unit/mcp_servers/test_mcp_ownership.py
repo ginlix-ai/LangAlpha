@@ -132,7 +132,7 @@ async def test_a_page_of_a_replaced_build_is_the_rebuilt_error():
                                        build="g1")
     assert (got["error"], got["symbol"]) == ("rebuilt", "AAPL")
     assert got["detail"] == ("the build passed was replaced since the last page; start again at offset 0 with the "
-                             "same period and no build")
+                             "same quarter_end and no build")
     unknown = await own.holders_from_route(_reader(get_holders_page_v2=_status(422, "bad")), "K", "K", period=None,
                                            limit=5, offset=0, build=None)
     assert (unknown["error"], unknown["detail"]) == ("invalid_argument", "bad")
@@ -143,7 +143,7 @@ async def test_a_page_of_a_replaced_build_is_the_rebuilt_error():
     none = await own.holders_from_route(_reader(get_holders_page_v2=None), "K", "K", period="2026-09-30", limit=5,
                                         offset=0, build=None)
     assert (none["error"], none["symbol"]) == ("not_found", "K")
-    assert none["detail"] == ("no 13F holders are stored for K for 2026-09-30; pass another quarter end as period, "
+    assert none["detail"] == ("no 13F holders are stored for K for 2026-09-30; pass another quarter_end, "
                               "or check that K is a US-listed ticker")
     latest = await own.holders_from_route(_reader(get_holders_page_v2=None), "K", "K", period=None, limit=5, offset=0,
                                           build=None)
@@ -252,7 +252,7 @@ async def test_a_filed_report_listing_no_positions_is_an_empty_page_with_its_fil
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", AsyncMock(return_value=book)):
         from mcp_servers._ownership_tools import get_manager_holdings
 
-        got = await get_manager_holdings("1067983", period="2026-06-30")
+        got = await get_manager_holdings("1067983", quarter_end="2026-06-30")
         assert (got.get("error"), got["url"], got["positions_total"], got["data"]) == (None, "u-empty", 0, [])
 
 
@@ -285,7 +285,7 @@ async def test_without_langalpha_data_holders_come_from_fmp_ranked_and_paged():
         assert (await get_institutional_holders("BRK.B"))["symbol"] == "BRK-B"
         assert holders.await_args.args[1] == "BRK-B"
         assert (await get_institutional_holders("AAPL", limit=600))["error"] == "invalid_argument"
-        assert (await get_institutional_holders("AAPL", period="2026-08-31"))["error"] == "invalid_argument"
+        assert (await get_institutional_holders("AAPL", quarter_end="2026-08-31"))["error"] == "invalid_argument"
         holders.side_effect = _FMPError("FMP rate limit (429)")
         assert (await get_institutional_holders("AAPL")) == {
             "error": "rate_limited", "detail": "FMP rate limit (429)", "symbol": "AAPL"}
@@ -325,23 +325,23 @@ async def test_a_listing_on_a_known_non_us_venue_is_refused_before_any_source_is
 async def test_without_langalpha_data_a_later_page_asked_with_a_build_is_rebuilt():
     from mcp_servers._ownership_tools import get_institutional_holders, get_manager_holdings
 
-    rebuilt = "the build passed was replaced since the last page; start again at offset 0 with the same period and no build"
+    rebuilt = "the build passed was replaced since the last page; start again at offset 0 with the same quarter_end and no build"
     ranked = [{"holder": f"H{i}", "filer_cik": f"{i:010d}", "shares": 100 - i} for i in range(5)]
     with _no_langalpha_data(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(return_value=AsyncMock())), \
             patch(f"{_DIRECT}.fmp_ownership.holders", AsyncMock(return_value=ranked)) as holders:
-        assert (await get_institutional_holders("AAPL", period="2026-06-30", offset=2, build="g1")) == {
+        assert (await get_institutional_holders("AAPL", quarter_end="2026-06-30", offset=2, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "symbol": "AAPL"}
         holders.assert_not_awaited()
-        first = await get_institutional_holders("AAPL", period="2026-06-30", limit=2, build="g1")
+        first = await get_institutional_holders("AAPL", quarter_end="2026-06-30", limit=2, build="g1")
         assert (first["holders_total"], first["build"]) == (5, None)
     with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f.manager_portfolio", AsyncMock()) as read:
-        assert (await get_manager_holdings("1067983", period="2026-06-30", offset=500, build="g1")) == {
+        assert (await get_manager_holdings("1067983", quarter_end="2026-06-30", offset=500, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "manager": "1067983"}
         read.assert_not_awaited()
     with _no_langalpha_data(), patch(f"{_DIRECT}.engine_available", return_value=True), \
             patch(f"{_DIRECT}.edgar_13f_filers.find_managers", AsyncMock(return_value={"rows": [], "total": 0})) as find:
-        assert (await get_manager_holdings("Berkshire Hathaway", period="2026-06-30", offset=500, build="g1")) == {
+        assert (await get_manager_holdings("Berkshire Hathaway", quarter_end="2026-06-30", offset=500, build="g1")) == {
             "error": "rebuilt", "detail": rebuilt, "manager": "Berkshire Hathaway"}
         find.assert_not_awaited()
         assert (await get_manager_holdings("Berkshire Hathaway", limit=5001, offset=500, build="g1"))["error"] == (
@@ -360,7 +360,7 @@ async def test_without_langalpha_data_a_manager_comes_from_edgar():
             patch(f"{_DIRECT}.edgar_13f_filers.find_managers", AsyncMock(return_value={
                 "rows": [{"filer_cik": "0001067983", "filer_name": "BERKSHIRE HATHAWAY INC"}], "total": 1})) as find, \
             patch(f"{_DIRECT}._today", return_value=date(2026, 11, 26)):
-        await get_manager_holdings("Berkshire Hathaway", period="2019-12-31")
+        await get_manager_holdings("Berkshire Hathaway", quarter_end="2019-12-31")
         find.assert_awaited_with("Berkshire Hathaway", "2019-12-31")  # an older period's filers are searched too
         got = await get_manager_holdings("Berkshire Hathaway", limit=1)
         find.assert_awaited_with("Berkshire Hathaway", None)
@@ -374,7 +374,7 @@ async def test_without_langalpha_data_a_manager_comes_from_edgar():
         assert (await get_manager_holdings("9999999999")) == {
             "error": "not_found", "manager": "9999999999",
             "detail": "manager '9999999999' reported no 13F holdings for 2026-09-30: it filed no report, or one "
-                      "listing no positions; pass another quarter end as period, or check that the manager files "
+                      "listing no positions; pass another quarter_end, or check that the manager files "
                       "Form 13F"}
         read.side_effect = RuntimeError("boom")
         assert (await get_manager_holdings("1067983")) == {
@@ -610,7 +610,8 @@ async def test_the_roster_and_the_breakdown_map_the_route():
     reader = _reader(get_ownership_breakdown_v2={"kind": "ownership_breakdown", "period": "2026-06-30",
                                                  "publisher": "sec", "data": _BREAKDOWN})
     got = await own.breakdown_from_route(reader, "AAPL.XNAS", "AAPL", period=None)
-    assert set(got) == {"symbol", "period", "count", "data", "source"}
+    assert set(got) == {"symbol", "quarter_end", "period", "count", "data", "source"}
+    assert got["period"] == got["quarter_end"]
     assert (got["period"], got["count"], list(got["data"])) == ("2026-06-30", 1, list(own.BREAKDOWN_FIELDS))
     assert got["data"]["institutions_count"] == 6112 and got["data"]["insider_shares"] == 8524884
     reader.get_ownership_breakdown_v2.assert_awaited_once_with("AAPL.XNAS", period=None)
@@ -623,7 +624,7 @@ async def test_the_roster_and_the_breakdown_map_the_route():
         missing = await own.breakdown_from_route(_reader(get_ownership_breakdown_v2=body), "K", "K",
                                                  period="2026-09-30")
         assert (missing["error"], missing["detail"]) == ("not_found", (
-            "no SEC ownership data is stored for K for 2026-09-30; pass another quarter end as period, or check "
+            "no SEC ownership data is stored for K for 2026-09-30; pass another quarter_end, or check "
             "that K is a US-listed ticker"))
     assert (await own.roster_from_route(_reader(get_insider_roster_v2=None), "K", "K"))["error"] == "not_found"
 

@@ -619,7 +619,8 @@ async def test_post_throttle_failure_is_silent(recording_handler):
 
 
 @pytest.mark.asyncio
-async def test_skips_when_batch_already_quoted(recording_handler):
+@pytest.mark.parametrize("key", ["symbols", "tickers"])
+async def test_skips_when_batch_already_quoted(recording_handler, key):
     # The AIMessage that made the batch called a quote tool for a watched symbol
     # (case-insensitive) → the model already has a fresh price, so skip injection.
     mw = _mw()
@@ -628,7 +629,7 @@ async def test_skips_when_batch_already_quoted(recording_handler):
             content="NVDA  $230.00", tool_call_id="tc-q", name="get_quote", id="tm-q"
         )
     ]
-    tool_calls = [{"name": "get_quote", "args": {"symbols": ["nvda"]}, "id": "tc-q"}]
+    tool_calls = [{"name": "get_quote", "args": {key: ["nvda"]}, "id": "tc-q"}]
     request = _batch_request(tools, tool_calls)
 
     with _patched(["NVDA"]):

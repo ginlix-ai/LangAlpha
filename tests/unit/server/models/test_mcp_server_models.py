@@ -359,7 +359,8 @@ def test_instruction_cap():
 
 
 def test_tool_exposure_mode_enum():
-    assert McpServerInput(**_stdio(tool_exposure_mode="detailed")).tool_exposure_mode == "detailed"
+    for mode in ("summary", "compact", "detailed"):
+        assert McpServerInput(**_stdio(tool_exposure_mode=mode)).tool_exposure_mode == mode
     with pytest.raises(ValidationError):
         McpServerInput(**_stdio(tool_exposure_mode="verbose"))
 

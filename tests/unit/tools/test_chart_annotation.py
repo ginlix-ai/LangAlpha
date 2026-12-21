@@ -136,7 +136,8 @@ class TestManageChartLayers:
         ]
 
     @pytest.mark.asyncio
-    async def test_list_scoped_to_timeframe(self, fake_db):
+    @pytest.mark.parametrize("key", ["interval", "timeframe"])
+    async def test_list_scoped_to_timeframe(self, fake_db, key):
         """list returns only the requested instance, not other timeframes."""
         self._seed_layer(fake_db, "daily")
         self._seed_layer(fake_db, "hourly", timeframe="1hour")
@@ -144,7 +145,7 @@ class TestManageChartLayers:
         hourly = await manage_chart_layers.ainvoke(
             _tool_call(
                 "manage_chart_layers",
-                {"symbol": "NVDA", "timeframe": "1hour", "action": "list"},
+                {"symbol": "NVDA", key: "1hour", "action": "list"},
             ),
             config=_config(),
         )
