@@ -70,7 +70,7 @@ export default function TickerAutocomplete({ value, onChange, label }: TickerAut
             <button
               key={item.symbol}
               type="button"
-              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[0.8125rem] hover:bg-accent/15"
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[0.8125rem] hover:bg-(--color-bg-hover)"
               onClick={() => {
                 setQuery(item.symbol);
                 onChange(item.symbol);

@@ -26,8 +26,10 @@
 
 .draft-token {
   border-radius: 3px;
-  background-color: var(--color-accent-soft);
-  box-shadow: 0 0 0 2px var(--color-accent-soft);
+  /* This layer can sit above the textarea's own glyphs. */
+  --draft-mark: color-mix(in srgb, var(--color-graphite) 12%, transparent);
+  background-color: var(--draft-mark);
+  box-shadow: 0 0 0 2px var(--draft-mark);
 }
 
 .draft-token-layer[data-shows-text] {
@@ -40,7 +42,7 @@
 
 .draft-token-quote {
   position: relative;
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
   cursor: text;
   pointer-events: auto;
 }
@@ -70,7 +72,7 @@
   max-width: min(288px, 100%);
   /* One text line of the draft beside it, so the two share a baseline. */
   min-height: 1.625em;
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
   font-size: 0.875rem;
   line-height: 1.625;
 }
@@ -224,6 +226,19 @@
   cursor: pointer;
   font-size: 0.8125rem;
   transition: background-color var(--motion-quick) var(--ease-out);
+}
+
+/* Focus stays in the composer. Mark the row that Enter will choose. */
+.mention-autocomplete-item.is-active {
+  background-color: var(--color-bg-hover);
+  box-shadow: inset 3px 0 var(--color-graphite);
+}
+
+@media (forced-colors: active) {
+  .mention-autocomplete-item.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* A column of its own, so every description starts at one x. */
@@ -474,7 +489,7 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--color-accent-primary, #b88a2c);
+  background: var(--color-accent-bright);
   flex-shrink: 0;
 }
 
@@ -605,8 +620,8 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-accent-soft);
-  color: var(--color-accent-primary);
+  background: var(--color-graphite-soft);
+  color: var(--color-graphite);
   overflow: hidden;
 }
 

@@ -4,7 +4,6 @@ import { Popover } from '@/components/ui/aria-popover';
 import { Input } from '@/components/ui/input';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
-import { useScrollReveal } from '../hooks/useScrollReveal';
 import { DAY_SLOTS, MORNING, parseTime, sameTime, stepTime, type TimeOfDay } from '../utils/timeOfDay';
 import { formatTimeOfDay } from '../utils/time';
 import './TimeField.css';
@@ -26,7 +25,6 @@ export function TimeSlotList({ value, min, onPick, className }: TimeSlotListProp
   const { t } = useTranslation();
   const locale = useLocale();
   const ref = useRef<HTMLDivElement>(null);
-  const revealScroll = useScrollReveal();
   const floor = min ? minutes(min) : 0;
   const rest = value ?? (minutes(MORNING) >= floor ? MORNING : min!);
 
@@ -46,8 +44,7 @@ export function TimeSlotList({ value, min, onPick, className }: TimeSlotListProp
       ref={ref}
       role="listbox"
       aria-label={t('automation:time')}
-      className={cn('automation-time-list automations-scroller', className)}
-      onScroll={revealScroll}
+      className={cn('automation-time-list', className)}
     >
       {DAY_SLOTS.map((s) => (
         <button

@@ -250,11 +250,12 @@ export function EnabledToggle({
       onClick={onToggle}
       className="tap-target relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
       style={{
-        backgroundColor: enabled ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
+        backgroundColor: enabled ? 'var(--color-graphite)' : 'var(--color-border-muted)',
       }}
     >
       <motion.span
         className="inline-block h-4 w-4 rounded-full bg-white"
+        style={{ backgroundColor: enabled ? 'var(--color-bg-page)' : undefined }}
         animate={{ x: enabled ? 18 : 2 }}
         transition={SPRING_INDICATOR}
       />

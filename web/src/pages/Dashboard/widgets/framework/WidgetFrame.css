@@ -642,7 +642,7 @@ button.term-more:hover,
 }
 
 .react-grid-item.react-grid-placeholder {
-  background-color: var(--color-accent-soft) !important;
+  background-color: var(--color-graphite-soft) !important;
   border-radius: 8px;
   opacity: 1;
 }

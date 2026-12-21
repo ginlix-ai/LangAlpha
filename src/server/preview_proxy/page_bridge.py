@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from src.server.services.served_paths import is_utf8
+from src.server.utils.frame_scrollbars import EMBED_SCROLLBARS, STYLES_OWN_SCROLLBAR
 
 __all__ = [
     "Bridge",
@@ -71,25 +72,6 @@ _META = re.compile(rb"<meta\b", re.IGNORECASE)
 _NAMES_COLOR_SCHEME = re.compile(
     rb"\bname\s*=\s*[\"']?color-scheme\b", re.IGNORECASE
 )
-# The viewer's scrollbar, matching the app's (web/src/styles/tokens.css): the
-# thumb inset from the frame's edge and short of both ends. The fallback colour
-# covers the moment before the first theme push. A document with WebKit
-# scrollbar rules of its own gets none of it: the two would merge rule by rule,
-# and a 6px scrollbar less this 3px inset on each side paints no thumb at all.
-# `scrollbar-width` and `scrollbar-color` cannot merge that way, so a document
-# that sets only those still gets it, and a browser without them shows it.
-_EMBED_SCROLLBARS = (
-    b"<style>"
-    b"::-webkit-scrollbar{width:12px;height:12px}"
-    b"::-webkit-scrollbar-track{background:transparent;margin:4px}"
-    b"::-webkit-scrollbar-thumb{"
-    b"background-color:var(--color-border-elevated,rgba(128,128,128,.45));"
-    b"background-clip:padding-box;border:3px solid transparent;border-radius:6px}"
-    b"::-webkit-scrollbar-thumb:hover{"
-    b"background-color:var(--color-text-tertiary,rgba(128,128,128,.7))}"
-    b"</style>"
-)
-_STYLES_OWN_SCROLLBAR = re.compile(rb"-webkit-scrollbar", re.IGNORECASE)
 
 _HEAD = re.compile(rb"<head\b", re.IGNORECASE)
 _HTML = re.compile(rb"<html\b", re.IGNORECASE)
@@ -133,7 +115,7 @@ def _assemble(variant: Variant) -> Bridge:
     source = _OPEN + "\n".join(_part(name) for name in parts) + hello + _CLOSE
     script = f"<script>{source}</script>".encode("ascii")
     viewer_frame = variant != "nested"
-    dress = _COLOR_SCHEME + _EMBED_SCROLLBARS if viewer_frame else b""
+    dress = _COLOR_SCHEME + EMBED_SCROLLBARS if viewer_frame else b""
     digest = hashlib.sha256(dress + script).hexdigest()[:12]
     return Bridge(script=script, digest=digest, viewer_frame=viewer_frame)
 
@@ -226,8 +208,8 @@ def with_bridge(document: bytes, bridge: Bridge) -> bytes:
     """
     tag = bridge.script
     if bridge.viewer_frame:
-        if not _STYLES_OWN_SCROLLBAR.search(document):
-            tag = _EMBED_SCROLLBARS + tag
+        if not STYLES_OWN_SCROLLBAR.search(document):
+            tag = EMBED_SCROLLBARS + tag
         if not _declares_color_scheme(document):
             tag = _COLOR_SCHEME + tag
     content = _outside_comments(_CONTENT, document, len(document))

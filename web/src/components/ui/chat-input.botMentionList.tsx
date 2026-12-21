@@ -67,7 +67,7 @@ function BotItem({ row, active, onSelect, onHover }: {
     <div
       data-slot="menu-item"
       aria-disabled={blocked !== null || undefined}
-      className={cn('mention-autocomplete-item', active && blocked === null && 'bg-accent/15', blocked !== null && 'is-blocked')}
+      className={cn('mention-autocomplete-item', active && blocked === null && 'is-active', blocked !== null && 'is-blocked')}
       onMouseDown={(e) => { e.preventDefault(); if (blocked === null) onSelect(); }}
       onMouseEnter={() => { if (blocked === null) onHover(); }}
     >

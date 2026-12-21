@@ -305,7 +305,7 @@ export function PillToggle({
     fontWeight: 500,
     color: blocked
       ? 'var(--color-text-quaternary, #9ca3af)'
-      : active ? 'var(--color-accent-light)' : 'var(--color-text-muted, #8b8fa3)',
+      : active ? 'var(--color-graphite)' : 'var(--color-text-muted, #8b8fa3)',
     border: '1px solid transparent',
     opacity: blocked ? 0.6 : 1,
     cursor: blocked ? 'not-allowed' : 'pointer',
@@ -434,7 +434,7 @@ export function IconToggle({
 }) {
   const className = 'inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg border-none bg-transparent transition-colors';
   const style: CSSProperties = {
-    color: active ? 'var(--color-accent-light)' : 'var(--color-text-muted)',
+    color: active ? 'var(--color-graphite)' : 'var(--color-text-muted)',
   };
   if (measureOnly) {
     return <button type="button" tabIndex={-1} className={className} style={style}>{children}</button>;
@@ -502,7 +502,7 @@ export function MentionAutocompleteList({
             <div
               key={filePath}
               data-slot="menu-item"
-              className={cn('mention-autocomplete-item', idx === activeIndex && 'bg-accent/15')}
+              className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
               onMouseDown={(e) => { e.preventDefault(); onSelect(filePath); }}
               onMouseEnter={() => onHover(idx)}
             >
@@ -541,7 +541,7 @@ export function SlashCommandList({
           <div
             key={cmd.name}
             data-slot="menu-item"
-            className={cn('mention-autocomplete-item', idx === activeIndex && 'bg-accent/15')}
+            className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
             onMouseDown={(e) => { e.preventDefault(); onSelect(cmd); }}
             onMouseEnter={() => onHover(idx)}
           >

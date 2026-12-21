@@ -12,6 +12,7 @@ import './index.css'
 import './lib/inputModality'
 import { applyCardStyle, getCardStyle } from './lib/cardStyle'
 import { trackVisualViewport } from './lib/visualViewport'
+import { trackScrollbars } from './lib/trackScrollbars'
 import { Toaster } from './components/ui/toaster'
 import { StaleBuildBoundary } from './components/StaleBuildBoundary'
 import { captureException, initSentry, reportAbsorbedDomError } from './lib/sentry'
@@ -32,6 +33,7 @@ const queryClient = new QueryClient({
 tolerateTranslatedDom(reportAbsorbedDomError)
 applyCardStyle(getCardStyle())
 trackVisualViewport()
+trackScrollbars()
 // This module is the entry chunk once built, so its URL names the release.
 initSentry(import.meta.url, isStaleBuildError)
 

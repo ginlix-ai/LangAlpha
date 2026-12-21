@@ -28,7 +28,7 @@ export function PlanTicks({ steps, clip = false }: { steps: PlanStep[]; clip?: b
           className={cn(
             'h-[3px] rounded-full',
             width,
-            step.status === 'in_progress' ? 'bg-(--color-accent-primary)'
+            step.status === 'in_progress' ? 'bg-(--color-progress-fill)'
               : step.status === 'completed' ? 'bg-(--color-text-quaternary)'
                 : 'bg-(--color-border-default)',
           )}

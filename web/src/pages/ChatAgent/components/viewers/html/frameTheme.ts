@@ -91,7 +91,7 @@ export const LIGHT_PALETTE = {
     '--color-text-quaternary': '#767571',
     '--color-text-muted': '#6b6a66',
     '--color-accent-primary': '#d17d33',
-    '--color-accent-soft': '#d07d331a',
+    '--color-accent-soft': '#36363514',
     '--color-profit': '#1a7f37',
     '--color-profit-soft': '#1a7f3714',
     '--color-loss': '#cf222e',

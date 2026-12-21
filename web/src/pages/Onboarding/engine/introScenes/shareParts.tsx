@@ -27,7 +27,7 @@ function href(path: string): string {
 const sm = 'text-[7px] leading-none';
 const xs = 'text-[6px] leading-none';
 
-/** The app's switch (`ToggleSwitch`): the accent with its knob at the right
+/** The app's switch (`ToggleSwitch`): graphite with its knob at the right
     once on; off, `offFill` (the popover's own switch sits on the muted
     border, the dialog's on the raised page). */
 function Switch({ on, offFill }: { on: boolean; offFill: string }) {
@@ -35,19 +35,19 @@ function Switch({ on, offFill }: { on: boolean; offFill: string }) {
     <span
       className="relative inline-flex h-[10.5px] w-[19px] shrink-0 rounded-full border transition-colors duration-quick"
       style={{
-        background: on ? 'var(--color-accent-primary)' : offFill,
+        background: on ? 'var(--color-graphite)' : offFill,
         borderColor: on ? 'transparent' : 'var(--color-border-muted)',
       }}
     >
       <span
         className="absolute left-[0.75px] top-[0.75px] h-[8px] w-[8px] rounded-full bg-white shadow-sm transition-transform duration-quick"
-        style={{ transform: on ? 'translateX(8.5px)' : undefined }}
+        style={{ backgroundColor: on ? 'var(--color-bg-page)' : undefined, transform: on ? 'translateX(8.5px)' : undefined }}
       />
     </span>
   );
 }
 
-/** A checkbox as the browser draws one, ticked in the accent. */
+/** A checkbox as the browser draws one, ticked in graphite. */
 function CheckBox({ on }: { on: boolean }) {
   return (
     <span
@@ -55,13 +55,13 @@ function CheckBox({ on }: { on: boolean }) {
       style={
         on
           ? {
-              background: 'var(--color-accent-primary)',
-              borderColor: 'var(--color-accent-primary)',
+              background: 'var(--color-graphite)',
+              borderColor: 'var(--color-graphite)',
             }
           : { borderColor: 'var(--color-text-tertiary)' }
       }
     >
-      {on && <Check className="h-[5px] w-[5px] text-white" strokeWidth={4} />}
+      {on && <Check className="h-[5px] w-[5px] text-(--color-bg-page)" strokeWidth={4} />}
     </span>
   );
 }

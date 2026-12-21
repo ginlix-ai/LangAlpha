@@ -343,8 +343,8 @@ export function RowClip({ shown, on }: { shown: boolean; on: boolean }) {
       className="row-attach"
       style={{
         opacity: shown ? 1 : 0,
-        background: on ? 'var(--color-accent-soft)' : 'transparent',
-        color: on ? 'var(--color-accent-primary)' : 'var(--color-text-tertiary)',
+        background: on ? 'var(--color-graphite-soft)' : 'transparent',
+        color: on ? 'var(--color-graphite)' : 'var(--color-text-tertiary)',
       }}
     >
       <Paperclip className="h-3 w-3" />

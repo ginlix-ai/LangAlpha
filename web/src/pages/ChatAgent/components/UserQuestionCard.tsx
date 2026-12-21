@@ -257,7 +257,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
     <ResolveSwap resolved={isResolved} settled={settled}>
       {/* Question text */}
       <div className="flex items-start gap-2 pb-2">
-        <HelpCircle className="h-4 w-4 shrink-0 mt-1" style={{ color: 'var(--color-accent-light)' }} />
+        <HelpCircle className="h-4 w-4 shrink-0 mt-1" style={{ color: 'var(--color-graphite)' }} />
         <div className="text-[0.9375rem] font-medium min-w-0" style={{ color: 'var(--color-text-primary)' }}>
           <Markdown variant="compact" content={question} />
         </div>
@@ -320,7 +320,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setOtherText(e.target.value)}
           onKeyDown={handleOtherKeyDown}
           disabled={inert}
-          className="flex-1 text-sm px-3 py-2 rounded-md transition-colors focus:border-(--color-accent-overlay)"
+          className="flex-1 text-sm px-3 py-2 rounded-md transition-colors focus:border-(--color-graphite)"
           style={{
             backgroundColor: 'var(--color-border-muted)',
             border: '1px solid var(--color-border-muted)',

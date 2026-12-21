@@ -194,7 +194,7 @@
 }
 
 .cwm-dropzone-text span {
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
   font-weight: 500;
 }
 
@@ -409,21 +409,21 @@
 }
 
 .cwm-upload-file-status--uploading {
-  color: var(--color-accent-primary);
+  color: var(--color-graphite);
 }
 
 .cwm-progress-bar {
   width: 100%;
   height: 4px;
   border-radius: 2px;
-  background-color: var(--color-border-muted);
+  background-color: var(--color-border-default);
   overflow: hidden;
 }
 
 .cwm-progress-bar-fill {
   height: 100%;
   border-radius: 2px;
-  background-color: var(--color-accent-primary);
+  background-color: var(--color-progress-fill);
   transition: width var(--motion-fold) var(--ease-out);
 }
 

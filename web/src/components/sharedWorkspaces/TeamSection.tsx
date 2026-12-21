@@ -29,8 +29,8 @@ function TeamMark({ size }: { size: number }) {
       style={{
         width: size,
         height: size,
-        background: 'linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-page)',
-        color: 'var(--color-accent-light)',
+        background: 'var(--color-graphite-soft)',
+        color: 'var(--color-graphite)',
       }}
     >
       <Users style={{ width: size * 0.5, height: size * 0.5 }} />

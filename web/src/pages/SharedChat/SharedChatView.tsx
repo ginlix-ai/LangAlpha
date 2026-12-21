@@ -726,7 +726,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                         Powered by{' '}
-                        <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }}>
+                        <Link to="/" className="font-medium text-(--color-graphite) hover:underline">
                           {BRAND_NAME}
                         </Link>
                       </span>
@@ -734,7 +734,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                         disabled
                         className="flex items-center justify-center w-8 h-8 rounded-lg"
                         style={{
-                          backgroundColor: 'var(--color-accent-disabled)',
+                          backgroundColor: 'var(--color-graphite-soft)',
                           color: 'var(--color-text-tertiary)',
                           cursor: 'not-allowed',
                         }}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import {
@@ -40,6 +40,9 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
   const [comment, setComment] = useState('');
   const [consentHumanReview, setConsentHumanReview] = useState(false);
+
+  const commentId = useId();
+  const reviewBodyId = useId();
 
   const toggleCategory = (cat: string): void => {
     setSelectedCategories(prev => {
@@ -89,12 +92,13 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
             return (
               <button
                 key={cat}
+                aria-pressed={selected}
                 onClick={() => toggleCategory(cat)}
                 className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors"
                 style={{
-                  backgroundColor: selected ? 'var(--color-accent-soft)' : 'transparent',
-                  color: selected ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
-                  border: `1px solid ${selected ? 'var(--color-accent-primary)' : 'var(--color-border-muted)'}`,
+                  backgroundColor: selected ? 'var(--color-graphite-soft)' : 'transparent',
+                  color: selected ? 'var(--color-graphite)' : 'var(--color-text-secondary)',
+                  border: `1px solid ${selected ? 'var(--color-graphite)' : 'var(--color-border-muted)'}`,
                 }}
               >
                 {t(`chatView:report.thumbs.categories.${key}`)}
@@ -104,10 +108,11 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
         </div>
 
         {/* Comment */}
-        <p className="text-sm mb-1" style={{ color: 'var(--color-text-secondary)' }}>
+        <label className="block text-sm mb-1" htmlFor={commentId} style={{ color: 'var(--color-text-secondary)' }}>
           {t('chatView:report.thumbs.commentLabel')}
-        </p>
+        </label>
         <textarea
+          id={commentId}
           value={comment}
           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
           maxLength={4000}
@@ -125,36 +130,28 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
             nobody would review it. */}
         {reports === true && humanReview && (
           <div
-            className="rounded-lg pl-2.5 pr-3 py-2.5 cursor-pointer"
+            className="rounded-lg pl-2.5 pr-3 py-2.5 pointer-coarse:pt-0"
             style={{
               backgroundColor: 'var(--color-bg-surface)',
               border: `1px solid ${consentHumanReview ? 'var(--color-border-elevated)' : 'var(--color-border-muted)'}`,
             }}
-            onClick={() => setConsentHumanReview(!consentHumanReview)}
           >
-            <div className="flex items-center gap-2.5">
-              <div
-                className="w-4 h-4 rounded shrink-0 flex items-center justify-center"
-                style={{
-                  border: `1.5px solid ${consentHumanReview ? 'var(--color-accent-primary)' : 'var(--color-border-muted)'}`,
-                  backgroundColor: consentHumanReview ? 'var(--color-accent-primary)' : 'transparent',
-                }}
-              >
-                {consentHumanReview && (
-                  <svg width="10" height="8" viewBox="0 0 10 8" fill="none">
-                    <path d="M1 4L3.5 6.5L9 1" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                  </svg>
-              )}
-            </div>
-            <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+            <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm font-medium text-(--color-text-primary) pointer-coarse:min-h-[44px]">
+              <input
+                type="checkbox"
+                checked={consentHumanReview}
+                onChange={(event) => setConsentHumanReview(event.currentTarget.checked)}
+                aria-describedby={reviewBodyId}
+                className="h-4 w-4 shrink-0 cursor-pointer accent-(--color-graphite)"
+              />
               {t('chatView:report.thumbs.reviewTitle')}
+            </label>
+            {/* Touch browsers can redirect a tap near the explanation to the label. */}
+            <span id={reviewBodyId} className="text-xs mt-1.5 flex items-start gap-1 text-(--color-text-tertiary) pointer-coarse:mt-[12px]">
+              <Info aria-hidden className="h-3 w-3 shrink-0 mt-0.5" />
+              {t('chatView:report.thumbs.reviewBody')}
             </span>
           </div>
-          <p className="text-xs mt-1.5 flex items-start gap-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            <Info className="h-3 w-3 shrink-0 mt-0.5" />
-            {t('chatView:report.thumbs.reviewBody')}
-          </p>
-        </div>
         )}
 
         {/* Action buttons */}
@@ -172,11 +169,7 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
           <button
             onClick={handleSubmit}
             disabled={selectedCategories.size === 0}
-            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-            style={{
-              backgroundColor: 'var(--color-loss)',
-              color: 'var(--color-text-on-accent)',
-            }}
+            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
           >
             {t('chatView:report.thumbs.submit')}
           </button>

@@ -100,7 +100,7 @@ function ContextCard({ style }: { style?: CSSProperties }) {
     >
       <span
         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px]"
-        style={{ background: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
+        style={{ background: 'var(--color-graphite-soft)', color: 'var(--color-graphite)' }}
       >
         <Newspaper className="h-2 w-2" />
       </span>

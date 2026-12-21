@@ -277,10 +277,6 @@
   overflow-y: auto;
   padding-bottom: 8px;
 }
-.file-panel-tree-list::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-muted);
-}
-
 /* An open file reads as a first-class row; the one on screen carries the
    panel's focus tint. Neither gets an edge marker: a list entry is not a
    status, and the tint already says which is which. The open card styles

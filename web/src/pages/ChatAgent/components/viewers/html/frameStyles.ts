@@ -25,19 +25,17 @@ ${OUTER_ELEMENT}:not(button, input, select, textarea, a, img, svg, canvas, video
 }`;
 
 /**
- * The widget is a separate document, so it inherits none of the app's chrome and
- * draws the platform's default scrollbar: a bright slab against a dark surface.
- * An inline widget with its own scrolling table shows the same one. Matches `styles/tokens.css`; keep them in step. A widget with
- * WebKit scrollbar rules of its own gets none of it: the two would merge rule by
- * rule, and a 6px scrollbar less this 3px inset on each side paints no thumb at
- * all. `scrollbar-width` and `scrollbar-color` cannot merge that way, so a
- * widget that sets only those still gets it, and a browser without them shows it.
+ * Widgets inherit no app CSS. Match styles/tokens.css and the server's
+ * frame_scrollbars.py, but leave custom WebKit scrollbars alone. Adding
+ * our 3px inset on both sides of a 6px scrollbar would erase the thumb.
  */
 const SCROLLBARS = `
-::-webkit-scrollbar { width: 12px; height: 12px; }
+@media (forced-colors: none) {
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; margin: 4px; }
-::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
-::-webkit-scrollbar-thumb:hover { background-color: var(--color-text-tertiary); }`;
+::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--color-text-tertiary); }
+}`;
 
 /** The widget styles its own WebKit scrollbar, and the inset one would break it (SCROLLBARS). */
 export function ownsScrollbar(html: string): boolean {
@@ -76,8 +74,8 @@ const BASE_STYLES = `
 :where(button, input[type=button], input[type=submit], input[type=reset]) { background: var(--color-bg-card); border: 1px solid var(--color-border-default); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:hover:not(:disabled)) { background: color-mix(in srgb, var(--color-bg-card), var(--color-text-primary) 8%); }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:disabled) { opacity: .5; cursor: default; }
-:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-accent-primary); }
-:where(:focus-visible) { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-text-primary); }
+:where(:focus-visible) { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
 :where(code, pre, kbd) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
 :where(pre) { background: var(--color-bg-surface); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
 :where(hr) { border: 0; border-top: 1px solid var(--color-border-default); margin: 16px 0; }`;
