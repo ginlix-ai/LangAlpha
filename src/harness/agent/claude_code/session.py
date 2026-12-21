@@ -52,6 +52,8 @@ def claude_code_rules(values: Mapping[str, Any]) -> dict[str, Any] | None:
     return rules
 #: The record the CLI writes for a call a PreToolUse hook deferred.
 _DEFERRED = "hook_deferred_tool"
+#: The record the CLI writes where a hook's ``continue: false`` stopped it.
+_STOPPED = "hook_stopped_continuation"
 #: The record of the prompt and tools a launch ran on, which the CLI writes
 #: at each launch and replays, the newest of them, on every later one.
 _PROMPT_SNAPSHOT = "prompt_snapshot"
@@ -190,8 +192,7 @@ def session_records_reducer(
 
 
 def _snapshot(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    attachment = entry.get("attachment") if entry.get("type") == "attachment" else None
-    return attachment if isinstance(attachment, Mapping) and attachment.get("type") == _PROMPT_SNAPSHOT else None
+    return _attached(entry, _PROMPT_SNAPSHOT)
 
 
 def same_pin(a: SessionPin, b: SessionPin) -> bool:
@@ -219,15 +220,30 @@ def unpinned(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     to another pin. The CLI replays the newest such record, and before the
     compaction it replays none, so the launch then runs on the prompt and
     tools it is given. Thinking already in the session stays, and Claude
-    reads past what was written under another prefix. The CLI reads the
-    session back along each record's ``parentUuid``, so a record whose
-    parent is left out takes that parent's own."""
+    reads past what was written under another prefix."""
     start = _last_boundary(entries)
     if start is None:
         return [dict(e) for e in entries]
-    dropped = {e.get("uuid"): e.get("parentUuid") for i, e in enumerate(entries)
-               if i > start and _snapshot(e) is not None and e.get("uuid")}
-    kept = [dict(e) for i, e in enumerate(entries) if i <= start or _snapshot(e) is None]
+    return _without(entries, {i for i, e in enumerate(entries) if i > start and _snapshot(e) is not None})
+
+
+def unstopped(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``entries`` without the records of a hook stopping the CLI, which is how
+    a gate pauses a run and a result ends a turn. The CLI reads one as the
+    turn's end (since 2.1.323), so a run carried on with no query would wait
+    for a prompt that never comes, and it sends Claude the stop's note after
+    the next prompt, as if about that. They are left out of every launch, not
+    only the next: the checkpoint keeps them, and one sent later would change
+    what Claude has already read."""
+    return _without(entries, {i for i, e in enumerate(entries) if _attached(e, _STOPPED) is not None})
+
+
+def _without(entries: Sequence[Mapping[str, Any]], left_out: set[int]) -> list[dict[str, Any]]:
+    """``entries`` less those at ``left_out``. The CLI reads the session back
+    along each record's ``parentUuid``, so a record whose parent is left out
+    takes that parent's own."""
+    dropped = {e.get("uuid"): e.get("parentUuid") for i, e in enumerate(entries) if i in left_out and e.get("uuid")}
+    kept = [dict(e) for i, e in enumerate(entries) if i not in left_out]
     for e in kept:
         parent, seen = e.get("parentUuid"), set()
         while parent in dropped and parent not in seen:
@@ -276,7 +292,7 @@ def resume_from(records: SessionRecords | None, messages: Sequence[BaseMessage])
         return entries, None
     at = next((i for i, m in enumerate(messages) if isinstance(m, ToolMessage) and m.tool_call_id == held), None)
     if at is None:
-        return [e for e in entries if _deferred_call(e) != held], None
+        return _without(entries, {i for i, e in enumerate(entries) if _deferred_call(e) == held}), None
     if any(isinstance(m, HumanMessage) for m in messages[at + 1 :]):
         return answered_in(entries, messages[at]), None
     return entries, messages[at]
@@ -303,8 +319,14 @@ def answered_in(entries: Sequence[Mapping[str, Any]], message: ToolMessage) -> l
 
 def _deferred_call(entry: Mapping[str, Any]) -> str | None:
     """The call a record says a PreToolUse hook deferred, when it is such a record."""
+    attachment = _attached(entry, _DEFERRED)
+    return attachment.get("toolUseID") if attachment is not None else None
+
+
+def _attached(entry: Mapping[str, Any], kind: str) -> Mapping[str, Any] | None:
+    """A record's attachment, when it is an attachment record of ``kind``."""
     attachment = entry.get("attachment") if entry.get("type") == "attachment" else None
-    return attachment.get("toolUseID") if isinstance(attachment, dict) and attachment.get("type") == _DEFERRED else None
+    return attachment if isinstance(attachment, Mapping) and attachment.get("type") == kind else None
 
 
 def _answers(entry: Mapping[str, Any], tool_use_id: str) -> bool:

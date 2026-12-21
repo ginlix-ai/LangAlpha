@@ -68,7 +68,7 @@ pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio]
 
 SPEC = spec("claude-haiku-5-5")
 PNG = base64.b64encode(bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"
 )).decode()
 PDF = base64.b64encode(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").decode()
 #: Past the SDK's default line limit (1 MiB) once the CLI writes it base64.
@@ -635,11 +635,12 @@ async def test_a_compaction_whose_summary_is_refused_fails_in_its_own_words_and_
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
-async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_our_instructions(model):
-    """Every other model's is the CLI's own, which ends on the last prompt
-    with its own request after it. The answer a Haiku launch is handed is in
-    neither that request nor anything later turns send."""
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6"])
+async def test_a_summary_request_ends_on_the_last_answer_and_only_haikus_carries_our_instructions(model):
+    """Both end on the last answer with the request after it: every other
+    model's on the CLI's own request, a Haiku's on ours. The answer a Haiku
+    launch is handed is in neither that request nor anything later turns
+    send."""
     given = spec(model)
     graph = new_graph()
     async with FakeMessagesAPI(first_party=True) as api:
@@ -656,7 +657,7 @@ async def test_only_haikus_summary_request_ends_on_its_last_answer_and_carries_o
     assert "Noted." not in json.dumps(summary["messages"]) + json.dumps(nxt["messages"]) + json.dumps(after["claude_session"])
     last, prompt = (json.dumps(m) for m in summary["messages"][-2:])
     assert (COMPACT_INSTRUCTIONS in prompt) is haiku
-    assert ("say hi" in prompt) is not haiku and ("ECHO say hi" in last) is haiku
+    assert "ECHO say hi" in last and "say hi" not in prompt
 
 
 @pytest.mark.needs_host("loopback")
@@ -876,7 +877,8 @@ async def test_a_reply_with_no_blocks_is_dropped_and_the_cli_asking_again_carrie
         nxt = api.model_requests[asked]
     replies = [m for m in values["messages"] if isinstance(m, AIMessage)]
     assert asked == 2
-    assert [m.text for m in replies] == ([""] if "ALWAYS" in prompt else [f"ECHO [Your {NO_OUTPUT}. Please continue and produce a user-visible response.]"])
+    (reply,) = replies
+    assert reply.text == "" if "ALWAYS" in prompt else NO_OUTPUT in reply.text
     entries = values["claude_session"]["entries"]
     recorded = {(e.get("message") or {}).get("id") for e in entries if e.get("type") == "assistant"}
     assert recorded == {m.response_metadata["claude_message_id"] for m in replies if m.text}
@@ -1051,7 +1053,7 @@ async def test_calls_run_as_the_cli_asks_for_them_one_at_a_time_and_read_only_on
 async def test_a_model_the_machines_settings_do_not_allow_fails_the_turn_before_any_reply():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
-        launcher = _Configured(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, settings={"availableModels": ["claude-sonnet-5-5"]})
+        launcher = _Configured(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, settings={"availableModels": ["claude-sonnet-5-6"]})
         with pytest.raises(ClaudeTurnFailed) as failed:
             await run_turn(SPEC, launcher, graph, "t-not-allowed", [HumanMessage("ECHO hi")])
     assert failed.value.kind == "model_unavailable"
@@ -1341,7 +1343,7 @@ async def test_the_steers_a_turn_opened_with_are_shown_and_closed_once_claude_ha
 
 
 @pytest.mark.needs_host("loopback")
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6"])
 async def test_a_steer_that_takes_a_session_on_an_old_pin_to_the_threshold_moves_it_before_the_cli_gets_it(model):
     """The turn starts under the threshold on the old pin, and its next query
     would take it there, where the CLI would compact on that pin and run the
@@ -1782,10 +1784,14 @@ async def test_a_cli_that_exits_during_the_close_out_leaves_the_turn_ending_on_i
 
 @pytest.mark.needs_host("loopback")
 async def test_a_steer_sent_during_the_close_out_is_the_turns_next_query():
+    """On a new CLI, since the one the close-out stopped would tell Claude of
+    the stop, and the next turn's launch would not."""
     async with FakeMessagesAPI() as api:
         values, streamed = await _planned_turn(api, "t-close-out-steer", "CLOSE_OUT", steer="Use the other file.")
         requests = len(api.model_requests)
+        sent = json.dumps(api.model_requests[-1]["messages"])
     assert requests == 3
+    assert "Use the other file." in sent and "stopped continuation" not in sent
     _, answer, ask, reply, result, trigger, steering, steered = values["messages"]
     assert runtime_update_from_message(ask).kind == PLAN_CLOSE_OUT_ROW_KIND and reply.additional_kwargs[CLOSE_OUT_KEY]
     assert result.content == "Plan finished." and values["plan"] == FINISHED_PLAN

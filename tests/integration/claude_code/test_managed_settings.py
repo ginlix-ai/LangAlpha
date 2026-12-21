@@ -16,7 +16,7 @@ import dataclasses
 import json
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
@@ -65,7 +65,7 @@ def _configured(m: Machine, api: FakeMessagesAPI, settings: dict) -> _Configured
 
 @pytest.mark.parametrize(("files", "sources"), [
     ({"managed-settings.json": {"permissions": {"deny": ["WebFetch"]}}}, ("settings",)),
-    ({"managed-settings.d/10-org.json": {"availableModels": ["claude-sonnet-5-5"]}}, ("dropins",)),
+    ({"managed-settings.d/10-org.json": {"availableModels": ["claude-sonnet-5-6"]}}, ("dropins",)),
     ({"managed-mcp.json": {"mcpServers": {}}}, ("mcp",)),
 ], ids=["settings", "dropins", "mcp"])
 async def test_a_computer_with_an_organizations_policy_installed_is_refused_before_the_cli_starts(
@@ -86,30 +86,33 @@ async def test_a_computer_with_an_organizations_policy_installed_is_refused_befo
     assert api.requests == [] and machine.clis() == []
 
 
-async def test_a_call_the_policy_denies_never_runs_and_keeps_the_clis_refusal(machine, api):
-    ran = []
-
+async def test_a_tool_the_policy_denies_is_never_offered_and_the_others_still_are(machine, api):
     @tool("Bash")
     async def bash(command: str) -> str:
         """Run a shell command."""
-        ran.append(command)
-        return f"ran: {command}"
+        raise AssertionError("a denied tool ran")
+
+    @tool("Grep")
+    async def grep(pattern: str) -> str:
+        """Search files."""
+        return ""
 
     await write_machine_token(await machine.link(), TOKEN)
-    graph = build_claude_code_graph(ToolNode([bash]), checkpointer=InMemorySaver())
+    tools = [bash, grep]
+    graph = build_claude_code_graph(ToolNode(tools), checkpointer=InMemorySaver())
     launcher = _configured(machine, api, {"permissions": {"deny": ["mcp__langalpha__Bash"]}})
-    values = await run_turn(SPEC, launcher, graph, "t-denied", [HumanMessage("RUN_TOOL please")])
-    call, refused, reply = values["messages"][1:]
-    assert ran == []
-    assert (refused.tool_call_id, refused.content, refused.status) == (
-        call.tool_calls[0]["id"], "Permission to use Bash has been denied.", "error")
-    assert isinstance(refused, ToolMessage) and "Permission to use Bash has been denied." in reply.text
+    asked = len(api.model_requests)
+    values = await run_turn(dataclasses.replace(SPEC, tools=tools), launcher, graph, "t-denied", [HumanMessage("RUN_TOOL please")])
+    (request,) = api.model_requests[asked:]
+    assert [t["name"] for t in request["tools"]] == ["Grep"]
+    (reply,) = values["messages"][1:]
+    assert reply.text == "ECHO RUN_TOOL please"
 
 
 async def test_a_model_the_policy_does_not_allow_fails_the_turn_before_any_reply(machine, api):
     await write_machine_token(await machine.link(), TOKEN)
     graph = build_claude_code_graph(ToolNode([]), checkpointer=InMemorySaver())
-    launcher = _configured(machine, api, {"availableModels": ["claude-sonnet-5-5"]})
+    launcher = _configured(machine, api, {"availableModels": ["claude-sonnet-5-6"]})
     with pytest.raises(ClaudeTurnFailed) as failed:
         await run_turn(SPEC, launcher, graph, "t-model", [HumanMessage("ECHO hi")])
     assert failed.value.kind == "model_unavailable"

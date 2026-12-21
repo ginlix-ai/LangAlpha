@@ -68,7 +68,7 @@ from harness.agent.claude_code.compaction import (
     report_usage,
 )
 from harness.agent.claude_code.launcher import Launcher, Prepared
-from harness.agent.claude_code.mid_turn import NOT_RUN, ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering
+from harness.agent.claude_code.mid_turn import ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering, not_run
 from harness.agent.middleware.credit_gate import account_ends, credit_stops, refuse_ended_account
 from harness.agent.middleware.repeat_guard import tool_rounds
 from harness.agent.claude_code.plan import PlanWatch
@@ -776,8 +776,11 @@ class ClaudeTurn:
         A query the turn holds back (``_held_back``) ends the run instead:
         the next step then compacts and moves the session as a turn start
         does, or stops at the credit gate before it is sent, as a langalpha
-        turn's next model call is, and launches the query on a new CLI.
-        What waits stays for the next turn."""
+        turn's next model call is, and launches the query on a new CLI. So
+        does one after a query a hook stopped (``Query.last_batch``): the CLI
+        still running would send Claude the stop's note with it, which no
+        later launch sends (``unstopped``). What waits stays for the next
+        turn."""
         if not (senders := await self.steering.waiting(config)) or not await self._room(run):
             return []
         if (message := await self.steering.take(config)) is None:
@@ -787,7 +790,7 @@ class ClaudeTurn:
         )
         sent = ensure_message_ids([trigger, message])
         prompt = _followed_by(state, sent, shared=self.spec.shared, follow=self.follow)
-        if await self._held_back(state, prompt):
+        if run.query.last_batch or await self._held_back(state, prompt):
             await run.close()
             self._run, self._sent_before = None, run.queries
         else:
@@ -1621,12 +1624,9 @@ def node_updates(out: Any) -> Iterator[dict[str, Any]]:
 
 
 def _not_run(messages: Sequence[BaseMessage]) -> bool:
-    """Whether the latest round holds a call the CLI answered as not run,
-    because another in its batch waited for the user (``NOT_RUN``): Claude is
-    asked again to make it, as a native turn would have run it."""
-    rounds = tool_rounds(messages)
-    latest = next(rounds, None)
-    return latest is not None and any(str(m.content).endswith(NOT_RUN) for m in latest[1])
+    """Whether the latest round holds a call that was not run (``not_run``)."""
+    latest = next(tool_rounds(messages), None)
+    return latest is not None and any(not_run(m) for m in latest[1])
 
 
 def _tool_messages(out: Any) -> list[ToolMessage]:

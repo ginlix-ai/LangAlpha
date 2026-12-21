@@ -15,6 +15,7 @@ from harness.agent.claude_code.session import (
     pending_deferral,
     resume_from,
     session_records_reducer,
+    unstopped,
 )
 from src.llms.claude_code import COMPUTER_LOST, ClaudeTurnFailed
 
@@ -219,3 +220,12 @@ def test_a_cli_resumed_on_a_message_after_the_answer_holds_the_answer_in_place_o
     records = {"entries": [_result("x"), _deferred("a")]}
     answer = ToolMessage("User answered: apple", tool_call_id="a")
     assert resume_from(records, [answer, HumanMessage("actually, banana")]) == (answered_in(records["entries"], answer), None)
+
+
+def test_every_hook_stop_is_left_out_and_the_records_after_one_follow_what_it_followed():
+    def stop(uuid, parent):
+        return {"type": "attachment", "uuid": uuid, "parentUuid": parent, "attachment": {"type": "hook_stopped_continuation"}}
+
+    result, reply = {**_result("a"), "uuid": "r"}, {"type": "assistant", "uuid": "m"}
+    entries = [result, stop("s1", "r"), stop("s2", "s1"), {**reply, "parentUuid": "s2"}, stop("s3", "m")]
+    assert unstopped(entries) == [result, {**reply, "parentUuid": "r"}]
