@@ -20,14 +20,14 @@ _TIERED_OPENAI_IDS = (
 
 class TestModelPricingResolution:
     def test_anthropic_direct_pricing(self):
-        pricing = find_model_pricing("claude-opus-5-5", provider="anthropic")
+        pricing = find_model_pricing("claude-opus-5-6", provider="anthropic")
         assert pricing is not None
         assert pricing["input"] > 0 and pricing["output"] > 0
 
     def test_oauth_variant_inherits_parent_pricing(self):
         """claude-oauth has no pricing list; inherits anthropic for the same id."""
-        direct = find_model_pricing("claude-opus-5-5", provider="anthropic")
-        pricing = find_model_pricing("claude-opus-5-5", provider="claude-oauth")
+        direct = find_model_pricing("claude-opus-5-6", provider="anthropic")
+        pricing = find_model_pricing("claude-opus-5-6", provider="claude-oauth")
         assert pricing is not None
         assert pricing == direct
 
@@ -47,8 +47,8 @@ class TestModelPricingResolution:
         assert cn["output"] != intl["output"]
 
     def test_sonnet_resolves_and_oauth_inherits(self):
-        direct = find_model_pricing("claude-sonnet-5-5", provider="anthropic")
-        oauth = find_model_pricing("claude-sonnet-5-5", provider="claude-oauth")
+        direct = find_model_pricing("claude-sonnet-5-6", provider="anthropic")
+        oauth = find_model_pricing("claude-sonnet-5-6", provider="claude-oauth")
         assert direct is not None
         assert direct["input"] > 0 and direct["output"] > 0
         assert oauth == direct

@@ -160,11 +160,11 @@ class TestClaude:
         model = lambda name: SimpleNamespace(model_name=name)  # noqa: E731
 
         assert mw._cutoff(history, model("deepseek-flash")) == 6
-        assert mw._cutoff(history, model("us.anthropic.claude-opus-5-5")) == 4
+        assert mw._cutoff(history, model("us.anthropic.claude-opus-5-6")) == 4
 
 
 def test_no_tail_takes_more_than_a_third_of_the_threshold():
-    claude = SimpleNamespace(model_name="claude-sonnet-5-5")
+    claude = SimpleNamespace(model_name="claude-sonnet-5-6")
     other = SimpleNamespace(model_name="deepseek-flash")
 
     assert measure.keep_tokens_for(claude, 20_000, 32_000, 120_000) == 32_000

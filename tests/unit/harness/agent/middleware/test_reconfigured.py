@@ -21,7 +21,7 @@ from harness.agent.prompts import release
 from harness.agent.subagents.ceiling import ToolCeiling
 from tests.unit.harness.agent.prefix_stability import reply
 
-CLAUDE = SimpleNamespace(model_name="claude-opus-5-5")
+CLAUDE = SimpleNamespace(model_name="claude-opus-5-6")
 GPT = SimpleNamespace(model_name="gpt-6.2-sol", metadata={"provider_route": "openai"})
 OFF = ToolCeiling.of(["web", "code"], ["connectors"])
 EARLIER = "a bot's earlier profile"
@@ -74,7 +74,7 @@ def _built(static: str) -> SystemMessage:
     return append_to_system_message(SystemMessage(static), "<baseline/>")
 
 
-def _pinned(static: str, *, model: str = "claude-opus-5-5", **extra) -> dict:
+def _pinned(static: str, *, model: str = "claude-opus-5-6", **extra) -> dict:
     sources = {"source_digest": release.source_digest(), "prompt_version": release.prompt_version()}
     return {"model": model, "content": _built(static).content, **sources, **extra}
 
@@ -271,7 +271,7 @@ def test_the_baseline_rebuilds_its_blocks_when_the_configuration_changes():
     assert held.configuration == "finance" and rows
 
 
-SONNET = SimpleNamespace(model_name="claude-sonnet-5-5")
+SONNET = SimpleNamespace(model_name="claude-sonnet-5-6")
 
 
 def test_a_fallback_answering_from_the_rebuild_records_it_for_the_primary():
@@ -303,9 +303,9 @@ def test_a_fallback_answering_from_the_rebuild_records_it_for_the_primary():
         assert fallback(after, history=after)[1] == update
 
     assert kept is None and change == "no_bound_thinking"
-    assert update["model"] == "claude-opus-5-5" and update["configuration"] == release.configuration()
+    assert update["model"] == "claude-opus-5-6" and update["configuration"] == release.configuration()
     assert update["content"] == _built("Prompt B.").content
-    view = [*after, reply(3, text="b", model_name="claude-sonnet-5-5"), HumanMessage("Get c.")]
+    view = [*after, reply(3, text="b", model_name="claude-sonnet-5-6"), HumanMessage("Get c.")]
     plan = TurnStartRebuilds(5_000).plan(_request(update), view, 1_000, 10_000, 1_010.0, first_call=True)
     assert not plan.due and not plan.forced
     # Left untouched, the pin would be forced again after every such fallback.

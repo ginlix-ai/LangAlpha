@@ -118,7 +118,7 @@ features:
 #                                    trading instead.
 # policy:
 #   models:
-#     allowed: [claude-sonnet-5-5, claude-haiku-5-5]
+#     allowed: [claude-sonnet-5-6, claude-haiku-5-5]
 #   own_model_access:
 #     api_keys: false
 #     subscriptions: false

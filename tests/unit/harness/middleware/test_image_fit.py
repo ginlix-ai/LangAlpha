@@ -423,7 +423,7 @@ class TestThroughTheStripMiddleware:
     @pytest.mark.asyncio
     async def test_an_undecodable_image_on_a_vision_target_gets_the_guided_placeholder(self):
         history = [HumanMessage(content=[_image_url(b"not an image")])]
-        forwarded = await _forwarded("claude-sonnet-5-5", history)
+        forwarded = await _forwarded("claude-sonnet-5-6", history)
         text = forwarded[0].content[0]["text"]
         assert text.startswith("[Image attached in a prior turn, not visible to the current model.")
         assert PLACEHOLDER_GUIDANCE in text
@@ -441,8 +441,8 @@ class TestThroughTheStripMiddleware:
         }
         after = [*before, HumanMessage(content=[pdf])]
 
-        first = await _forwarded("claude-sonnet-5-5", before)
-        second = await _forwarded("claude-sonnet-5-5", after)
+        first = await _forwarded("claude-sonnet-5-6", before)
+        second = await _forwarded("claude-sonnet-5-6", after)
 
         assert PLACEHOLDER_GUIDANCE in first[0].content[0]["text"]
         assert second[0].content == first[0].content

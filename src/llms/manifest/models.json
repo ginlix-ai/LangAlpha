@@ -182,11 +182,11 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-opus-5-5": {
+  "claude-opus-5-6": {
     "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "provider": "anthropic",
-    "display_name": "Claude Opus 5.5",
+    "display_name": "Claude Opus 5.6",
     "visible": true,
     "speed": 3,
     "intelligence": 5,
@@ -223,14 +223,14 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-sonnet-5-5": {
+  "claude-sonnet-5-6": {
     "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
+    "model_id": "claude-sonnet-5-6",
     "provider": "anthropic",
-    "display_name": "Claude Sonnet 5.5",
+    "display_name": "Claude Sonnet 5.6",
     "visible": true,
     "speed": 4,
-    "intelligence": 4,
+    "intelligence": 5,
     "context": 1000000,
     "compaction_profile": "expansive",
     "input_modalities": [
@@ -1314,11 +1314,11 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-opus-5-5-oauth": {
+  "claude-opus-5-6-oauth": {
     "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "provider": "claude-oauth",
-    "display_name": "Claude Opus 5.5",
+    "display_name": "Claude Opus 5.6",
     "visible": true,
     "speed": 3,
     "intelligence": 5,
@@ -1355,14 +1355,14 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-sonnet-5-5-oauth": {
+  "claude-sonnet-5-6-oauth": {
     "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
+    "model_id": "claude-sonnet-5-6",
     "provider": "claude-oauth",
-    "display_name": "Claude Sonnet 5.5",
+    "display_name": "Claude Sonnet 5.6",
     "visible": true,
     "speed": 4,
-    "intelligence": 4,
+    "intelligence": 5,
     "context": 1000000,
     "compaction_profile": "expansive",
     "input_modalities": [
@@ -1466,11 +1466,11 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-opus-5-5-code": {
+  "claude-opus-5-6-code": {
     "prompt_guidance": "lean",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "provider": "claude-code",
-    "display_name": "Claude Opus 5.5",
+    "display_name": "Claude Opus 5.6",
     "visible": true,
     "speed": 3,
     "intelligence": 5,
@@ -1496,14 +1496,14 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "claude-sonnet-5-5-code": {
+  "claude-sonnet-5-6-code": {
     "prompt_guidance": "lean",
-    "model_id": "claude-sonnet-5-5",
+    "model_id": "claude-sonnet-5-6",
     "provider": "claude-code",
-    "display_name": "Claude Sonnet 5.5",
+    "display_name": "Claude Sonnet 5.6",
     "visible": true,
     "speed": 4,
-    "intelligence": 4,
+    "intelligence": 5,
     "context": 1000000,
     "compaction_profile": "expansive",
     "input_modalities": [

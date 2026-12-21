@@ -1716,13 +1716,13 @@ async def test_a_turn_that_opened_on_a_brief_replays_its_mark_ahead_of_the_reply
     turn = _turn(
         0,
         [AIMessage(content="picking up", id="ai-1")],
-        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-5-code")],
+        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-6-code")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))
     items = await build_checkpoint_replay_items(thread_rows([_query(0)], {0: _response(0)}))
     assert [i["event"] for i in items] == ["user_message", "context_window", "message_chunk"]
     data = items[1]["data"]
-    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-5-code")
+    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-6-code")
     assert data["summary_text"] == "BRIEF BODY" and data["turn_index"] == 0
 
 
@@ -1739,7 +1739,7 @@ async def test_a_turn_that_waited_for_a_claude_code_cli_replays_each_wait_where_
     turn = _turn(
         0,
         [AIMessage(content="first", id="ai-1"), AIMessage(content="done", id="ai-2")],
-        new_ui_records=[handoff_mark(brief, to="claude-opus-5-5-code"), opening.mark(329, "human-0"),
+        new_ui_records=[handoff_mark(brief, to="claude-opus-5-6-code"), opening.mark(329, "human-0"),
                         later.mark(12, "ai-1")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))

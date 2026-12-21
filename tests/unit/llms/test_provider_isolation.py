@@ -108,8 +108,8 @@ CUSTOM_ROUTES = {
     "z-ai-coding/glm-5.3": {"model_id": "glm-5.3", "provider": "z-ai-coding"},
     "z-ai-cn-coding/glm-5.3": {"model_id": "glm-5.3", "provider": "z-ai-cn-coding"},
     "minimax-coding/MiniMax-M3": {"model_id": "MiniMax-M3", "provider": "minimax-coding"},
-    "deepseek/claude-opus-5-5": {"model_id": "claude-opus-5-5", "provider": "deepseek"},
-    "openrouter/anthropic/claude-opus-5-5": {"model_id": "anthropic/claude-opus-5-5", "provider": "openrouter"},
+    "deepseek/claude-opus-5-6": {"model_id": "claude-opus-5-6", "provider": "deepseek"},
+    "openrouter/anthropic/claude-opus-5-6": {"model_id": "anthropic/claude-opus-5-6", "provider": "openrouter"},
 }
 
 _KEY = "sk-placeholder-not-a-key"
@@ -528,7 +528,7 @@ def test_the_stack_keeps_the_main_agents_order():
     ):
         AgentBuilder(config).build(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
 
-    ours = [type(m) for m in _stack("claude-sonnet-5-5", llm, "prompt", market_watch=runs("finance"))]
+    ours = [type(m) for m in _stack("claude-sonnet-5-6", llm, "prompt", market_watch=runs("finance"))]
     assert [type(m) for m in built[0] if type(m) in ours] == ours
 
 
@@ -663,7 +663,7 @@ async def test_no_claude_only_field_reaches_another_model(monkeypatch, target):
 
 # -- the recorded render -------------------------------------------------------
 
-RENDER_TARGETS = ["claude-sonnet-5-5", "deepseek-flash"]
+RENDER_TARGETS = ["claude-sonnet-5-6", "deepseek-flash"]
 # One render per deployment: finance adds its market calendar, its identity
 # lines and its market watch to the main agent's.
 _GOLDEN = Path(__file__).parent / "golden" / "thread_render.json"
@@ -731,7 +731,7 @@ def _stamp_prices(call: _Call) -> list[str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", ["claude-sonnet-5-5", "gpt-6.2-sol", "gpt-6.2-sol-oauth"])
+@pytest.mark.parametrize("target", ["claude-sonnet-5-6", "gpt-6.2-sol", "gpt-6.2-sol-oauth"])
 async def test_every_stamp_stays_in_the_history(monkeypatch, target):
     """No path the thread takes (a skill load, a deploy, images) leaves a
     stamp out of a later request before a summary takes it: the model's own
@@ -763,7 +763,7 @@ async def test_the_subscription_route_caches_every_marker_for_an_hour(monkeypatc
     """A subscription's turns are paced by a person, so claude-oauth asks for
     a 1-hour cache on every marker the stack places. The API-key route's bytes,
     5-minute markers included, are held by its recorded render above."""
-    network, _ = await _run_thread(monkeypatch, "claude-sonnet-5-5-oauth")
+    network, _ = await _run_thread(monkeypatch, "claude-sonnet-5-6-oauth")
     markers = [marker for call in network.calls if call.kind == "anthropic" for marker in _cache_markers(call.body)]
 
     assert markers, "the thread sent no cache marker"

@@ -88,15 +88,15 @@ def test_a_report_keeps_only_the_windows_it_carried_and_credits_only_where_it_kn
 def test_the_weekly_fable_limit_is_read_and_holds_only_fable():
     reading = PlanReading.of({"status": "rejected", "rateLimitType": "seven_day_overage_included", "resetsAt": 100}, NOW, "x")
     assert reading.limit == PlanLimit("seven_day_overage_included", datetime.fromtimestamp(100, UTC))
-    assert reading.limit.binds("claude-fable-5-1") and not reading.limit.binds("claude-sonnet-5-5")
+    assert reading.limit.binds("claude-fable-5-1") and not reading.limit.binds("claude-sonnet-5-6")
 
 
 def test_a_model_is_held_by_the_binding_limit_that_lasts_longest():
     week = PlanLimit("seven_day_opus", NOW + timedelta(days=3))
     hour = PlanLimit("five_hour", NOW + timedelta(hours=2))
-    assert binding_limit([week, hour], "claude-opus-5-5", NOW) == week
-    assert binding_limit([week, hour], "claude-sonnet-5-5", NOW) == hour
-    assert binding_limit([week, hour], "claude-sonnet-5-5", NOW + timedelta(hours=3)) is None
+    assert binding_limit([week, hour], "claude-opus-5-6", NOW) == week
+    assert binding_limit([week, hour], "claude-sonnet-5-6", NOW) == hour
+    assert binding_limit([week, hour], "claude-sonnet-5-6", NOW + timedelta(hours=3)) is None
 
 
 @pytest.mark.asyncio
@@ -144,10 +144,10 @@ async def test_a_limit_another_run_kept_on_the_row_stops_this_one_and_names_its_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("limit", "model", "stops"), [
-    (PlanLimit("seven_day_opus", LATER), "claude-sonnet-5-5", False),
-    (PlanLimit("seven_day_opus", LATER), "claude-opus-5-5", True),
-    (PlanLimit("seven_day", LATER), "claude-sonnet-5-5", True),
-    (PlanLimit("five_hour", NOW - timedelta(days=1)), "claude-sonnet-5-5", False),
+    (PlanLimit("seven_day_opus", LATER), "claude-sonnet-5-6", False),
+    (PlanLimit("seven_day_opus", LATER), "claude-opus-5-6", True),
+    (PlanLimit("seven_day", LATER), "claude-sonnet-5-6", True),
+    (PlanLimit("five_hour", NOW - timedelta(days=1)), "claude-sonnet-5-6", False),
 ])
 async def test_the_row_stops_a_run_only_while_its_limit_lasts_and_on_the_family_it_binds(limit, model, stops):
     assert await (await PlanWatch.open(_source(_Log(limit)), model, enforce=True)).gate() is stops

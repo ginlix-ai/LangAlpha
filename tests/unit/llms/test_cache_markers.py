@@ -121,8 +121,8 @@ def _request(client: ChatAnthropic) -> dict:
 
 
 def test_each_anthropic_client_sends_the_scope_and_the_oauth_one_its_hour_after_it():
-    api_key = ChatAnthropic(model="claude-opus-5-5", api_key="sk-ant-test")
-    oauth = ChatAnthropicOAuth(model="claude-opus-5-5", api_key="sk-ant-oat-test")
+    api_key = ChatAnthropic(model="claude-opus-5-6", api_key="sk-ant-test")
+    oauth = ChatAnthropicOAuth(model="claude-opus-5-6", api_key="sk-ant-oat-test")
 
     assert "cache_control" in _request(api_key)
     with cache_scope("last_tool"):
@@ -135,7 +135,7 @@ def test_each_anthropic_client_sends_the_scope_and_the_oauth_one_its_hour_after_
 
 def test_openrouters_claude_sends_the_scope_on_its_system_messages_alone():
     """Its markers sit on content blocks, the system's among the messages."""
-    client = ChatOpenRouterClient(model="anthropic/claude-opus-5-5", api_key="sk-or-test")
+    client = ChatOpenRouterClient(model="anthropic/claude-opus-5-6", api_key="sk-or-test")
     messages = [
         SystemMessage([{"type": "text", "text": "prompt", "cache_control": {"type": "ephemeral"}}]),
         HumanMessage([{"type": "text", "text": "history", "cache_control": {"type": "ephemeral"}}]),

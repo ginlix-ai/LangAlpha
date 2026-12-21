@@ -233,7 +233,7 @@ async def test_a_static_prompt_a_deploy_changes_stays_pinned_for_the_thread(monk
 async def test_a_call_to_another_model_leaves_the_pin_for_claude():
     """A fallback answering for Claude must not clear the pin the thread's
     Claude thinking was produced under."""
-    stored = {"model": "claude-opus-5-5", "content": "Prompt v1.", "stale": True}
+    stored = {"model": "claude-opus-5-6", "content": "Prompt v1.", "stale": True}
     request = MagicMock(
         model=GenericFakeChatModel(messages=iter([])),
         system_message=SystemMessage("Prompt v2."),
@@ -252,7 +252,7 @@ def _unthinking(n: int, text: str) -> AIMessage:
     return AIMessage(
         content=[{"type": "text", "text": text}],
         id=f"msg_{n:02d}",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "end_turn"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "end_turn"},
         usage_metadata={"input_tokens": 1000, "output_tokens": 50, "total_tokens": 1050},
     )
 
@@ -293,7 +293,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "The user asked for help.", "signature": "cmp-1"}],
         id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 

@@ -87,7 +87,7 @@ ENVELOPE_CASES: dict[str, dict] = {
     },
     "envelope/baseline_files.md.j2": {},
     "envelope/baseline_model.md.j2": {
-        "content": "Claude Opus 5.5, reasoning effort high",
+        "content": "Claude Opus 5.6, reasoning effort high",
     },
     "envelope/baseline_mcp_servers.md.j2": {
         "content": "### market_data\n- get_quote: the last trade",
@@ -290,7 +290,7 @@ class TestBaselineDeterminism:
         main = _render("envelope/baseline_model.md.j2", "detailed")
         assert main.strip() == (
             "<model>\n"
-            "You run on Claude Opus 5.5, reasoning effort high. The user picks the "
+            "You run on Claude Opus 5.6, reasoning effort high. The user picks the "
             "model; `la models list` shows the models they can run and who each "
             "one bills to.\n"
             "</model>"

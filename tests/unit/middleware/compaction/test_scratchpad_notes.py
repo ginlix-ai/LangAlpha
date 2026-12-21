@@ -711,7 +711,7 @@ def _thought() -> AIMessage:
         (_pin(BEFORE), _thought(), False),
         (_pin(AFTER), _thought(), True),
         (_pin(BEFORE), AIMessage("On it.", id="msg_01"), True),
-        (_pin(BEFORE, "claude-opus-5-5"), _thought(), True),
+        (_pin(BEFORE, "claude-opus-5-6"), _thought(), True),
         ({}, _thought(), True),
     ],
     ids=["pinned-before", "pinned-after", "no-bound-thinking", "pinned-for-another-model", "no-pin"],
@@ -828,7 +828,7 @@ def test_the_reminder_measures_as_the_main_compaction_does():
     assert notes_due._token_threshold == 123_000
     assert notes_due._estimate.counter is _chars
     # And counts as the turn's model does, as the trigger counts it.
-    assert _middleware(model="claude-sonnet-5-5")._estimate.counter is count_tokens_claude
+    assert _middleware(model="claude-sonnet-5-6")._estimate.counter is count_tokens_claude
 
 
 def test_only_the_main_agents_copy_names_the_notes():

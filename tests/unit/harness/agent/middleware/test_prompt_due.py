@@ -25,7 +25,7 @@ from harness.agent.middleware.runtime_context.frozen_prompt import (
 from harness.agent.prompts import release
 from tests.unit.harness.agent.prefix_stability import reply
 
-CLAUDE = SimpleNamespace(model_name="claude-opus-5-5")
+CLAUDE = SimpleNamespace(model_name="claude-opus-5-6")
 BASELINE = "<baseline>agent.md</baseline>"
 
 
@@ -47,7 +47,7 @@ def _built(static: str) -> SystemMessage:
 
 
 def _pinned(static: str, **extra) -> dict:
-    return {"model": "claude-opus-5-5", "content": _built(static).content, **extra}
+    return {"model": "claude-opus-5-6", "content": _built(static).content, **extra}
 
 
 def test_the_static_prompt_is_the_first_block_whatever_shape_the_message_has():
@@ -157,7 +157,7 @@ def test_a_thread_holding_no_bound_thinking_is_not_due_since_its_call_takes_the_
 def test_another_model_is_never_due_since_it_takes_the_build_at_once():
     pinned = _pinned("Prompt A.", stale=True)
 
-    assert not _due(_request(SystemMessage("Prompt B."), pinned, model=SimpleNamespace(model_name="claude-sonnet-5-5")))
+    assert not _due(_request(SystemMessage("Prompt B."), pinned, model=SimpleNamespace(model_name="claude-sonnet-5-6")))
     assert not _due(_request(SystemMessage("Prompt B."), pinned, model=SimpleNamespace(model_name="deepseek-chat")))
 
 

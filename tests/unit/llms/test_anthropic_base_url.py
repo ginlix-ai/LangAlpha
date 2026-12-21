@@ -94,7 +94,7 @@ class TestClientBuilder:
     def test_no_base_url_leaves_the_sdk_default(self, monkeypatch):
         for name in ("ANTHROPIC_API_URL", "ANTHROPIC_BASE_URL"):
             monkeypatch.delenv(name, raising=False)
-        client = LLM("claude-sonnet-5-5", api_key="test-key").get_llm()
+        client = LLM("claude-sonnet-5-6", api_key="test-key").get_llm()
         assert client.anthropic_api_url == "https://api.anthropic.com"
 
 

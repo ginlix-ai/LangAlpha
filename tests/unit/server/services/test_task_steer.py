@@ -349,15 +349,15 @@ _HOME = get_home_workspace_id("user-1")
 @pytest.mark.parametrize(
     ("on_claude_code", "live", "cap", "full", "thread_model", "pin", "rows", "pinned", "workspace"),
     [
-        pytest.param(True, 2, 4, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="room-for-both"),
-        pytest.param(True, 3, 4, True, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="room-for-the-turn-only"),
+        pytest.param(True, 2, 4, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="room-for-both"),
+        pytest.param(True, 3, 4, True, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="room-for-the-turn-only"),
         pytest.param(True, 3, 4, False, "gpt-6.1-terra", _PIN_RUNS, True, True, "ws-1", id="room-for-the-run-on-a-thread-of-another-model"),
         pytest.param(True, 4, 4, True, "gpt-6.1-terra", _PIN_RUNS, True, True, "ws-1", id="no-room-on-a-thread-of-another-model"),
         pytest.param(True, 3, 4, True, None, _PIN_RUNS, True, True, "ws-1", id="a-thread-on-the-account-default"),
-        pytest.param(False, 4, 4, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="not-claude-code"),
-        pytest.param(True, 4, None, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="size-unknown"),
+        pytest.param(False, 4, 4, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="not-claude-code"),
+        pytest.param(True, 4, None, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="size-unknown"),
         pytest.param(
-            True, 0, 1, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1",
+            True, 0, 1, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1",
             id="a-computer-that-never-fits-the-turn-and-the-run-posts-it",
         ),
         pytest.param(
@@ -387,7 +387,7 @@ async def test_a_computer_is_full_for_a_resume_without_room_for_the_turn_and_the
     A thread naming none runs the account default, a Claude Code one here."""
     runs = "src.server.database.runs.subagent_runs"
     with (
-        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-5-code"})),
+        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-6-code"})),
         patch("src.server.services.claude_code.flow.rows_on", new=AsyncMock(return_value=rows)),
         patch("src.server.services.llm.claude_code.admitted_there", new=AsyncMock(return_value=pin)),
         patch("src.server.services.llm.subagents.pinned_to_claude_code", new=AsyncMock(return_value=pinned)) as compiled,
@@ -414,10 +414,10 @@ async def test_a_computer_is_full_for_a_resume_without_room_for_the_turn_and_the
 @pytest.mark.parametrize(
     ("held", "default", "workspace", "cos_runs", "full"),
     [
-        pytest.param(None, "claude-sonnet-5-5-code", _HOME, None, False, id="home-on-a-claude-code-default-it-does-not-run"),
-        pytest.param(None, "claude-sonnet-5-5-code", _HOME, object(), True, id="home-on-a-claude-code-default-it-runs"),
-        pytest.param("model-gone", "claude-sonnet-5-5-code", _HOME, None, False, id="home-whose-model-left-the-catalog"),
-        pytest.param(None, "claude-sonnet-5-5-code", "ws-1", None, True, id="an-analyst-on-a-claude-code-default"),
+        pytest.param(None, "claude-sonnet-5-6-code", _HOME, None, False, id="home-on-a-claude-code-default-it-does-not-run"),
+        pytest.param(None, "claude-sonnet-5-6-code", _HOME, object(), True, id="home-on-a-claude-code-default-it-runs"),
+        pytest.param("model-gone", "claude-sonnet-5-6-code", _HOME, None, False, id="home-whose-model-left-the-catalog"),
+        pytest.param(None, "claude-sonnet-5-6-code", "ws-1", None, True, id="an-analyst-on-a-claude-code-default"),
         pytest.param(None, "gpt-6.1-terra", "ws-1", None, False, id="an-analyst-on-another-default"),
         pytest.param(None, "gpt-6.1-terra", _HOME, object(), False, id="home-on-another-default"),
     ],
@@ -468,7 +468,7 @@ async def test_a_resume_is_held_for_room_where_its_cli_would_run_now():
     live = AsyncMock(return_value=1)
     placement = AsyncMock(return_value=OnOwn(studio, picked=True))
     with (
-        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-5-code"})),
+        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-6-code"})),
         patch("src.server.services.claude_code.flow.rows_on", new=AsyncMock(return_value=True)),
         patch(f"{runs}.ran_on_claude_code", new=AsyncMock(return_value=True)),
         patch(f"{runs}.live_clis", new=live),

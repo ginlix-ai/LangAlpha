@@ -196,13 +196,13 @@ class TestUnusableFile:
 
     def test_a_missing_file_is_a_warning(self, isolated_file, caplog):
         with caplog.at_level(logging.WARNING, logger=task_costs.__name__):
-            assert task_cost("claude-sonnet-5-5", LADDER) is None
+            assert task_cost("claude-sonnet-5-6", LADDER) is None
         assert str(isolated_file) in caplog.text
 
     def test_malformed_json_is_a_warning(self, isolated_file, caplog):
         isolated_file.write_text("{not json")
         with caplog.at_level(logging.WARNING, logger=task_costs.__name__):
-            assert task_cost("claude-sonnet-5-5", LADDER) is None
+            assert task_cost("claude-sonnet-5-6", LADDER) is None
         assert caplog.text
 
     @pytest.mark.parametrize(
@@ -212,8 +212,8 @@ class TestUnusableFile:
             "{not json",
             json.dumps(
                 {
-                    "baseline": {"model": "claude-sonnet-5-5", "effort": "nope"},
-                    "models": {"claude-sonnet-5-5": {"medium": 0.5}},
+                    "baseline": {"model": "claude-sonnet-5-6", "effort": "nope"},
+                    "models": {"claude-sonnet-5-6": {"medium": 0.5}},
                 }
             ),
         ],

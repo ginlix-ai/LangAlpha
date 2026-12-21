@@ -622,17 +622,17 @@ async def test_patch_onto_claude_code_has_the_model_it_leaves_write_a_brief_inst
         ),
         patch(
             f"{THREADS_MOD}.update_thread_fields",
-            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-5-code")),
+            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-6-code")),
         ),
         patch(HAND_OFF, new=AsyncMock()) as hand_off,
         patch(BRIEF, new=AsyncMock(return_value=briefed)) as brief,
         patch(RUNS_CLAUDE_CODE, new=AsyncMock(return_value=True)),
     ):
-        resp = await _patch(app, {"llm_model": "claude-sonnet-5-5-code"})
+        resp = await _patch(app, {"llm_model": "claude-sonnet-5-6-code"})
 
     assert resp.status_code == 200
     assert resp.json()["brief_handoff"] is briefed and resp.json()["summary_handoff"] is None
-    brief.assert_awaited_once_with("t-1", USER, "claude-sonnet-5-5-code")
+    brief.assert_awaited_once_with("t-1", USER, "claude-sonnet-5-6-code")
     hand_off.assert_not_awaited()
 
 
@@ -648,13 +648,13 @@ async def test_a_committed_switch_whose_routing_cannot_be_read_still_succeeds():
         ),
         patch(
             f"{THREADS_MOD}.update_thread_fields",
-            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-5-code")),
+            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-6-code")),
         ),
         patch(HAND_OFF, new=AsyncMock()) as hand_off,
         patch(BRIEF, new=AsyncMock()) as brief,
         patch(RUNS_CLAUDE_CODE, new=AsyncMock(side_effect=RuntimeError("pool closed"))),
     ):
-        resp = await _patch(app, {"llm_model": "claude-sonnet-5-5-code"})
+        resp = await _patch(app, {"llm_model": "claude-sonnet-5-6-code"})
 
     assert resp.status_code == 200
     assert resp.json()["brief_handoff"] is None and resp.json()["summary_handoff"] is None

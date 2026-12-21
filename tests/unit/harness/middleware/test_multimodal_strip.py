@@ -407,12 +407,12 @@ class TestResolveModalities:
         carries no stamp. Lending it the configured model's modalities let a
         vision parent replay image blocks into a text-only subagent — the exact
         400 this strip exists to prevent."""
-        mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-5")
-        assert "image" in get_input_modalities("claude-sonnet-5-5")  # parent sees images
+        mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-6")
+        assert "image" in get_input_modalities("claude-sonnet-5-6")  # parent sees images
         assert mw._resolve_target(_request(None))[1] == ["text"]
 
     def test_a_client_with_no_metadata_at_all_is_text_only(self):
-        mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-5")
+        mw = MultimodalStripMiddleware(model_name="claude-sonnet-5-6")
         no_metadata = types.SimpleNamespace(model=types.SimpleNamespace())
         assert mw._resolve_target(no_metadata)[1] == ["text"]
 
@@ -494,7 +494,7 @@ class TestAwrapModelCall:
             seen["request"] = request
             return "ok"
 
-        request = _ModelCallRequest("claude-sonnet-5-5", self._image_history())
+        request = _ModelCallRequest("claude-sonnet-5-6", self._image_history())
         response = await MultimodalStripMiddleware().awrap_model_call(request, handler)
         assert getattr(response, "model_response", response) == "ok"
         assert seen["request"] is request, "vision target must not be cloned or stripped"
@@ -537,8 +537,8 @@ class TestManifestModelStampRoundTrip:
     rename on either cannot pass."""
 
     def test_the_key_the_producer_writes_is_the_key_the_middleware_reads(self):
-        client = LLM("claude-sonnet-5-5", api_key="unused-offline").get_llm()
-        assert client.metadata["manifest_model"] == "claude-sonnet-5-5"
+        client = LLM("claude-sonnet-5-6", api_key="unused-offline").get_llm()
+        assert client.metadata["manifest_model"] == "claude-sonnet-5-6"
 
         # Configured for a text-only model, handed a vision client: the stamp is
         # what must win, which only works if both sides name the same key.
@@ -549,7 +549,7 @@ class TestManifestModelStampRoundTrip:
     def test_the_stamp_is_the_manifest_key_not_the_provider_model_id(self):
         """``get_input_modalities`` looks up models.json keys; the API model id
         would silently resolve to text-only for every renamed model."""
-        client = LLM("claude-sonnet-5-5", api_key="unused-offline").get_llm()
+        client = LLM("claude-sonnet-5-6", api_key="unused-offline").get_llm()
         stamped = client.metadata["manifest_model"]
         assert get_input_modalities(stamped) != ["text"]
 
@@ -631,7 +631,7 @@ class TestToolResultsPrecedeInjectedMedia:
             _media(),
             ToolMessage(content="file1", tool_call_id="toolu_B"),
         )
-        request = _ModelCallRequest("claude-sonnet-5-5", history)
+        request = _ModelCallRequest("claude-sonnet-5-6", history)
         await MultimodalStripMiddleware().awrap_model_call(request, handler)
 
         kinds = [type(m).__name__ for m in seen["request"].messages]
@@ -757,7 +757,7 @@ class TestPDFPageCeilingIsPerTarget:
 
     @pytest.mark.asyncio
     async def test_a_long_pdf_survives_to_a_1m_context_route(self):
-        blocks, _ = await _blocks_reaching("claude-sonnet-5-5", _pdf_block(300))
+        blocks, _ = await _blocks_reaching("claude-sonnet-5-6", _pdf_block(300))
         assert [b["type"] for b in blocks] == ["text", "file"]
 
     @pytest.fixture
@@ -864,7 +864,7 @@ class TestImageSideRule:
             ]),
             AIMessage(
                 content=[*answer, {"type": "text", "text": "A chart."}],
-                response_metadata={"model_name": "claude-sonnet-5-5"},
+                response_metadata={"model_name": "claude-sonnet-5-6"},
             ),
             HumanMessage(content="And now?"),
         ]
@@ -877,7 +877,7 @@ class TestImageSideRule:
             seen["request"] = request
             return "ok"
 
-        request = _ModelCallRequest("claude-sonnet-5-5", history)
+        request = _ModelCallRequest("claude-sonnet-5-6", history)
         request.state = state
         response = await MultimodalStripMiddleware().awrap_model_call(request, handler)
         image = next(
@@ -914,7 +914,7 @@ class TestImageSideRule:
             seen["request"] = request
             return "ok"
 
-        request = _ModelCallRequest("claude-sonnet-5-5", history)
+        request = _ModelCallRequest("claude-sonnet-5-6", history)
         request.state = {}
         response = await MultimodalStripMiddleware().awrap_model_call(request, handler)
 

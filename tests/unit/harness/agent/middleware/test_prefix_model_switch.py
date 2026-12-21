@@ -120,13 +120,13 @@ async def test_every_claude_request_sends_every_claude_block(monkeypatch, route)
     # Across Claude generations, with an OpenAI turn and an Anthropic-protocol
     # non-Claude turn in between.
     turns = [
-        f"claude-opus-5-5{route}",
-        f"claude-sonnet-5-5{route}",
+        f"claude-opus-5-6{route}",
+        f"claude-sonnet-5-6{route}",
         "gpt-6-luna",
         f"claude-haiku-5-5{route}",
         "deepseek-flash",
         f"claude-fable-5-2{route}",
-        f"claude-opus-5-5{route}",
+        f"claude-opus-5-6{route}",
     ]
     view = await _switch(monkeypatch, turns)
 
@@ -141,7 +141,7 @@ async def test_a_route_switch_still_sends_every_claude_block(monkeypatch):
     # so a switch between the routes edits every block's prefix whatever is
     # sent; leaving the blocks out would lose them for the way back too.
     view = await _switch(
-        monkeypatch, ["claude-opus-5-5", "claude-opus-5-5-oauth", "claude-sonnet-5-5", "claude-fable-5-2-oauth"]
+        monkeypatch, ["claude-opus-5-6", "claude-opus-5-6-oauth", "claude-sonnet-5-6", "claude-fable-5-2-oauth"]
     )
 
     assert len(view.payloads) == 8
@@ -156,7 +156,7 @@ async def test_an_unsigned_block_never_reaches_claude_and_breaks_nothing(monkeyp
             {"type": "text", "text": "I can't finish that.", "index": 1},
         ],
         id="msg_cut",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "refusal"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "refusal"},
     )
     wire = Wire(
         [
@@ -169,7 +169,7 @@ async def test_an_unsigned_block_never_reaches_claude_and_breaks_nothing(monkeyp
     ).install(monkeypatch)
     cfg = {"configurable": {"thread_id": "t-unsigned"}}
     saver = InMemorySaver()
-    for i, name in enumerate(["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]):
+    for i, name in enumerate(["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6"]):
         await _agent(anthropic_model(name), saver).ainvoke({"messages": [HumanMessage(f"turn {i}")]}, cfg)
 
     assert len(wire.payloads) == 5
