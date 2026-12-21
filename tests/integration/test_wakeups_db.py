@@ -858,8 +858,9 @@ async def test_a_fired_order_wakeup_leaves_room_to_watch_the_rest(thread, db_con
     assert str(again["wakeup_id"]) != str(first["wakeup_id"])
 
 
+@pytest.mark.parametrize("settings_available", [True, False])
 async def test_placing_an_order_sets_the_wakeup_its_result_names(
-    thread, db_conn, monkeypatch
+    thread, db_conn, monkeypatch, settings_available
 ):
     """The whole placement path on a real row: settle, arm, and the note."""
     import json
@@ -867,12 +868,15 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
     from langchain_core.messages import ToolMessage
 
     from src.server.services.brokerage_orders import adapter_for
+    from src.server.models.orders import RECEIPT_KEY
+    from src.server.services import features
+    from src.server.services.account_contract import NO_ORG
     from src.server.services.egress.order_ledger import (
         ORDER_WAKEUP_KEY,
         OrderAttemptLedger,
     )
-    from src.server.services.wakeups import placed
     from src.tools.wakeups import orders as order_wakeups
+    from src.tools.wakeups.wording import PLACED_WATCH
 
     args = {
         "acc_id": "1234567",
@@ -907,7 +911,10 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
     )
     attempt_id = (await cur.fetchone())["id"]
     monkeypatch.setattr(order_wakeups, "readback_on", lambda: True)
-    monkeypatch.setattr(placed, "user_feature_enabled_or", AsyncMock(return_value=True))
+    monkeypatch.setattr(features, "_platform_context", AsyncMock(return_value=(NO_ORG, None)))
+
+    if not settings_available:
+        monkeypatch.setattr(features, "read_feature_overrides", AsyncMock(side_effect=ConnectionError))
 
     ledger = OrderAttemptLedger(user_id=thread.user_id, thread_id=thread.id)
     settled = await ledger.complete(
@@ -917,6 +924,14 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
             tool_call_id="call-1",
         ),
     )
+
+    assert settled.receipt[RECEIPT_KEY]["outcome"]["vendor_order_id"] == "900101"
+    if not settings_available:
+        assert ORDER_WAKEUP_KEY not in settled.receipt
+        assert settled.note.endswith(PLACED_WATCH["settings_unavailable"])
+        cur = await db_conn.execute("SELECT 1 FROM wakeups WHERE attempt_id = %s", (attempt_id,))
+        assert await cur.fetchone() is None
+        return
 
     short_id = settled.receipt[ORDER_WAKEUP_KEY]["short_id"]
     assert settled.note.startswith(
