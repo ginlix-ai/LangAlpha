@@ -330,6 +330,12 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
     overrides, (account, access_tier) = await asyncio.gather(
         read_feature_overrides(user_id), _platform_context(user_id)
     )
+    return _feature_states(overrides, account, access_tier)
+
+
+def _feature_states(
+    overrides: dict[str, Any], account: Account | None, access_tier: int | None
+) -> list[FeatureState]:
     resolved = _resolve(overrides, account, access_tier)
     org_features = account.features if account is not None else None
     features = []
@@ -470,7 +476,7 @@ async def set_feature_override(
         raise FeatureNotOverridableError(key)
     # An unknown account does not refuse: the setting is the user's to keep,
     # and the organization's off still wins wherever the flag is resolved.
-    account = await accounts.account_for(user_id)
+    account, access_tier = await _platform_context(user_id)
     if account is not None and org_value(account.features, key) is False:
         raise FeatureSetByOrganizationError(key)
 
@@ -484,7 +490,9 @@ async def set_feature_override(
             user_id, other_preference={"feature_overrides": overrides or None}, conn=conn
         )
     await invalidate_user_prefs_cache(user_id)
-    states = await list_user_features(user_id)
+    # Use the snapshot this write committed. A second read could fail or
+    # see a later re-enable and skip cancellation of the old wakeups.
+    states = _feature_states(overrides, account, access_tier)
     if not any(s.enabled for s in states if s.key == key):
         await _run_feature_off_hooks(user_id, key)
     return states

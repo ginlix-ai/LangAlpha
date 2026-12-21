@@ -173,10 +173,6 @@ class TestPutFeatureOverride:
         upsert = AsyncMock(return_value={})
         invalidate = AsyncMock()
         with (
-            patch(
-                "src.server.services.features.read_feature_overrides",
-                new=AsyncMock(return_value={SAMPLE: True}),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -206,10 +202,6 @@ class TestPutFeatureOverride:
         locked.return_value = {"other_preference": {"feature_overrides": saved}}
         upsert = AsyncMock(return_value={})
         with (
-            patch(
-                "src.server.services.features.read_feature_overrides",
-                new=AsyncMock(return_value={**saved, SAMPLE: True}),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -220,6 +212,9 @@ class TestPutFeatureOverride:
                 f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        assert by_key["finder_sync"]["enabled"] is False
+        assert by_key[SAMPLE]["enabled"] is True
         locked.assert_awaited_once_with(USER_ID, conn=conn)
         upsert.assert_awaited_once_with(
             USER_ID,
@@ -235,10 +230,6 @@ class TestPutFeatureOverride:
         locked.return_value = {"other_preference": {"feature_overrides": {SAMPLE: True}}}
         upsert = AsyncMock(return_value={})
         with (
-            patch(
-                "src.server.services.features.read_feature_overrides",
-                new=AsyncMock(return_value={}),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -249,6 +240,9 @@ class TestPutFeatureOverride:
                 f"/api/v1/features/{SAMPLE}", json={"enabled": None}
             )
         assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        assert by_key[SAMPLE]["user_override"] is None
+        assert by_key[SAMPLE]["enabled"] is False
         # Emptied dict is written as None so the DB layer deletes the field.
         locked.assert_awaited_once_with(USER_ID, conn=conn)
         upsert.assert_awaited_once_with(

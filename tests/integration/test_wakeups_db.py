@@ -520,6 +520,25 @@ async def test_cancel_open_by_scope_closes_every_open_wakeup_in_it(thread, scope
     assert {o.outcome for o in done[thread.id]} == {"cancelled"}
 
 
+async def test_switching_wakeups_off_cancels_without_a_post_commit_read(
+    thread, db_conn, monkeypatch
+):
+    from src.server.services import features
+    from src.server.services.wakeups import cancel
+
+    wakeup = await _cron(thread, 2)
+    monkeypatch.setitem(features._FEATURE_OFF_HOOKS, "wakeups", [cancel.setting_off])
+    reread = AsyncMock(side_effect=ConnectionError("preference read unavailable"))
+    monkeypatch.setattr(features, "read_feature_overrides", reread)
+
+    states = await features.set_feature_override(thread.user_id, "wakeups", False)
+    assert not next(s for s in states if s.key == "wakeups").enabled
+    await features.set_feature_override(thread.user_id, "wakeups", True)
+    reread.assert_not_awaited()
+    row = await _row(db_conn, wakeup["wakeup_id"])
+    assert (row["status"], row["cancelled_by"]) == ("cancelled", "setting_off")
+
+
 # --- the order backstop -----------------------------------------------------
 
 
