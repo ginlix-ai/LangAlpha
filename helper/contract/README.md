@@ -158,7 +158,14 @@ both the final recipe (`ready`) and launcher layer (`browsers`) must match.
 After a matching receipt, the backend takes the bootstrap lock again, checks the active ID and stamp,
 the exact candidate pin, repair and carry markers and the package layer,
 then installs the same Playwright launchers as the bootstrap. Only that
-step writes the final recipe stamp. A lost reply leaves a reusable Python
+step writes the final recipe stamp. Before reporting success, the backend
+checks whether the computer can carry its installed browsers into the
+candidate without replacing a live sibling's launcher. A conflict requests
+a retry while the computer stays running. After a missed bootstrap join,
+v2 sends `reuse_finished=false` so the helper skips finished runtimes and
+can still share a Python-only stage.
+
+A lost reply leaves a reusable Python
 stage. Reuse also requires the matching package layer. A damaged record
 forces a rebuild on the next request. A launcher failure keeps the old
 runtime active. The backend never starts a second installer after the

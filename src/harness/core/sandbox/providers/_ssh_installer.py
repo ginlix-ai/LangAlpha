@@ -139,7 +139,7 @@ class RuntimeInstaller:
             if source and prepare_for is not None:
                 request = _ssh_prepare.request(
                     self.runtime.id, prepare_for, source, active, release, plan, report,
-                    pin=pin, timeout=self.timeout,
+                    pin=pin, timeout=self.timeout, reuse_finished=state != "join",
                 )
                 deadline = asyncio.get_running_loop().time() + self.timeout
                 candidate = await _ssh_prepare.send(self.link, request)
@@ -162,9 +162,14 @@ class RuntimeInstaller:
         finish = bootstrap.finish_launchers(
             self.runtime.id, source, active, candidate, plan, max(0, int(remaining) - 1)
         )
-        result = await self.runtime._framed(
-            self.link, finish, timeout=remaining, computer=False
-        )
+        # A framed command normally gets a separate slot wait and run budget.
+        try:
+            async with asyncio.timeout_at(deadline):
+                result = await self.runtime._framed(
+                    self.link, finish, timeout=remaining, computer=False
+                )
+        except TimeoutError as exc:
+            raise SandboxTransientError("Browser preparation timed out.") from exc
         if result.timed_out or result.exit_code in (None, 75):
             raise SandboxTransientError("Recheck the browser preparation.")
         return result

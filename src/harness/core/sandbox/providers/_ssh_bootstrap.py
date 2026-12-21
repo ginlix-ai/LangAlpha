@@ -95,7 +95,7 @@ Naming no groups installs everything but Chromium, and hashes as it always has.
 from __future__ import annotations
 
 from ._ssh_packages import GROUP_DISTRIBUTIONS as _GROUP_DISTRIBUTIONS, OPTIONS, runtime_probe
-from ._ssh_carry import BROWSER_CARRY, carry_script
+from ._ssh_carry import BROWSER_CARRY, carry_script, prior_source_script
 
 import hashlib
 import json
@@ -589,16 +589,21 @@ exec 9>"$L/{LOCK_FILE}"
 # A sibling may have finished this same candidate between the two locks.
 if grep -qxF {plan.fingerprint} "$R/{STAMP_FILE}"; then
   current browsers {browsers} || exit 75
-  exit 0
+else
+  grep -qxF {preparation_stamp(plan)} "$R/{STAMP_FILE}" || exit 75
+  phase() {{ :; }}
+  setup_browsers() {{
+    {_browsers_layer(p, plan.groups, browsers, staged=True)}
+  }}
+  setup_browsers
+  current browsers {browsers} || exit 1
+  {_stamp(plan.fingerprint, browsers)}
 fi
-grep -qxF {preparation_stamp(plan)} "$R/{STAMP_FILE}" || exit 75
-phase() {{ :; }}
-setup_browsers() {{
-  {_browsers_layer(p, plan.groups, browsers, staged=True)}
-}}
-setup_browsers
-current browsers {browsers} || exit 1
-{_stamp(plan.fingerprint, browsers)}
+# A ready recipe can still be unusable by this computer. Retry before
+# stopping it if a sibling now owns a launcher we would have to replace.
+{prior_source_script(STAMP_FILE)}{BROWSER_CARRY}
+o="$L/runtime/{active}"
+browsers check "$R" "$o" "$(prior_source "$o")" || exit 75
 """
 
 

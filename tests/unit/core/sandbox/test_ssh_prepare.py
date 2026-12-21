@@ -1,5 +1,6 @@
 """The backend can delegate a prepare, never the decision to switch."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -387,6 +388,10 @@ def test_reuse_skips_python_stages_that_cannot_finish(tmp_path, monkeypatch):
     assert prepare.reusable("", plan) is None
     layers.write_text(f"packages={plan['layer']}\nbrowsers={plan['browsers']}\n")
     assert prepare.reusable("", plan) == candidate
+    plan["reuse_finished"] = False
+    assert prepare.reusable(candidate.name, plan) is None
+    (candidate / ".bootstrap").write_text(plan["target"])
+    assert prepare.reusable("", plan) == candidate
 
 
 def test_collection_reclaims_interrupted_and_unpinned_builds(tmp_path, monkeypatch):
@@ -556,6 +561,46 @@ async def test_browser_receipt_only_certifies_python(plans, finish):
     assert "prep-12345678" in framed.await_args.args[1]
 
 
+@pytest.mark.asyncio
+async def test_browser_join_miss_skips_finished_helper_candidates(plans):
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    installer.runtime._helper_prepare_browsing = True
+    probe = installer.runtime._run_transfer
+    probe.return_value = probe.return_value.replace("stale ", "join ")
+    installer.runtime._framed.side_effect = [
+        SimpleNamespace(exit_code=_ssh_bootstrap.JOIN_MISSED),
+        SimpleNamespace(exit_code=0, timed_out=False),
+    ]
+    stage = _ssh_bootstrap.preparation_stamp(plan)
+    installer.link.helper_prepare.return_value = ScriptResult(
+        0, f"{OP} {stage} prep-12345678\n".encode(), b""
+    )
+    result = await installer.install(release, choice, prepare_for=OP)
+    assert result.exit_code == 0
+    payload = installer.link.helper_prepare.await_args.args[0]
+    assert not json.loads(payload.splitlines()[1])["reuse_finished"]
+
+
+@pytest.mark.asyncio
+async def test_launcher_slot_and_command_share_the_deadline(plans):
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    source = release.plan(installer.runtime._choice, system_python=False).fingerprint
+
+    async def slow_command(*args, **kwargs):
+        await asyncio.sleep(0.2)
+        return SimpleNamespace(exit_code=0, timed_out=False)
+
+    installer.runtime._framed.side_effect = slow_command
+    deadline = asyncio.get_running_loop().time() + 0.05
+    with pytest.raises(SandboxTransientError, match="timed out"):
+        await installer._finish_browsing(source, ACTIVE, "prep-12345678", plan, deadline)
+    installer.runtime._framed.assert_awaited_once()
+
+
 def test_only_finish_a_still_pinned_browser_build(plans, tmp_path):
     b = _ssh_bootstrap
     installer, release, _, _ = plans
@@ -608,6 +653,23 @@ def test_only_finish_a_still_pinned_browser_build(plans, tmp_path):
     assert finish() == 0
     assert os.access(launcher, os.X_OK)
     assert finish() == 0
+    # A sibling started using the finished stage after the helper selected
+    # it. Neither the active nor a prior source may displace its launcher.
+    sibling = record.parent.parent / "sibling" / b.RUNTIME_RECORD
+    sibling.parent.mkdir()
+    sibling.write_text(candidate.name + "\n")
+    prior = active.parent / "Previous"
+    for origin in (active, prior):
+        if origin == prior:
+            (active / ".bootstrap.layers").write_text(f"from={prior}\n")
+        build = origin / "ms-playwright/chromium-42"
+        build.mkdir(parents=True)
+        marker = build / "INSTALLATION_COMPLETE"
+        marker.touch()
+        assert finish() == 75
+        assert launcher.exists()
+        marker.unlink()
+        assert finish() == 0
     layers.write_text("packages=changed\n")
     assert finish() == 75
     assert record.read_text().strip() == ACTIVE

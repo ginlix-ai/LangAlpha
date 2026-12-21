@@ -279,6 +279,10 @@ def reusable(preferred, plan, *, pinned_only=False):
             # Another computer can finish launchers between the backend's
             # join probe and this lock. Never write a final stamp ourselves.
             finished = plan.get("private_links") and stamp == plan["ready"]
+            # A missed bootstrap join already ruled out ready environments
+            # for this computer. Still allow a shared Python-only build.
+            if finished and not plan.get("reuse_finished", True):
+                continue
             if stamp != plan["target"] and not finished:
                 continue
             if plan.get("private_links"):

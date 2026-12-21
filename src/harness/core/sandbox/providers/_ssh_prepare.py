@@ -36,6 +36,7 @@ def request(
     *,
     pin: str,
     timeout: int = MAX_TIMEOUT,
+    reuse_finished: bool = True,
 ) -> Request:
     if not re.fullmatch("[a-f0-9]{32}", computer) or not re.fullmatch(
         "[a-f0-9]{32}", operation
@@ -62,6 +63,7 @@ def request(
     if browsing:
         browser_fields = dict(
             private_links=True,
+            reuse_finished=reuse_finished,
             ready=plan.fingerprint,
             browsers=bootstrap.layer_hashes(plan.groups)["browsers"],
         )
