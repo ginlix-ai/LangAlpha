@@ -24,6 +24,24 @@ describe('ThumbDownModal: what it says about where the rating goes', () => {
     expect(screen.queryByText('Request human review')).not.toBeInTheDocument();
   });
 
+  it('describes human review without making the explanation an opt-in', async () => {
+    const user = userEvent.setup();
+    const submit = open(true);
+    const consent = screen.getByRole('checkbox', { name: 'Request human review' });
+    const explanation = screen.getByText(/Share this conversation with our engineering team/);
+    expect(consent).toHaveAccessibleDescription(explanation.textContent!);
+    await user.click(explanation);
+    expect(consent).not.toBeChecked();
+    await user.click(screen.getByText('Request human review'));
+    expect(consent).toBeChecked();
+    await user.click(explanation);
+    expect(consent).toBeChecked();
+    await user.click(consent);
+    await user.click(screen.getByRole('button', { name: 'Too slow' }));
+    await user.click(screen.getByRole('button', { name: 'Submit report' }));
+    expect(submit).toHaveBeenCalledWith(['Too slow'], null, false);
+  });
+
   it('lets the user opt in to human review by keyboard', async () => {
     const user = userEvent.setup();
     const submit = open(true);

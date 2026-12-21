@@ -129,29 +129,28 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
         {/* Human review consent, only where a report reaches the team: elsewhere
             nobody would review it. */}
         {reports === true && humanReview && (
-          <label
-            className="block rounded-lg pl-2.5 pr-3 py-2.5 cursor-pointer"
+          <div
+            className="rounded-lg pl-2.5 pr-3 py-2.5"
             style={{
               backgroundColor: 'var(--color-bg-surface)',
               border: `1px solid ${consentHumanReview ? 'var(--color-border-elevated)' : 'var(--color-border-muted)'}`,
             }}
           >
-            <span className="flex items-center gap-2.5 text-sm font-medium text-(--color-text-primary)">
+            <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm font-medium text-(--color-text-primary)">
               <input
                 type="checkbox"
                 checked={consentHumanReview}
                 onChange={(event) => setConsentHumanReview(event.currentTarget.checked)}
-                aria-label={t('chatView:report.thumbs.reviewTitle')}
                 aria-describedby={reviewBodyId}
                 className="h-4 w-4 shrink-0 cursor-pointer accent-(--color-graphite)"
               />
               {t('chatView:report.thumbs.reviewTitle')}
-            </span>
+            </label>
             <span id={reviewBodyId} className="text-xs mt-1.5 flex items-start gap-1 text-(--color-text-tertiary)">
               <Info aria-hidden className="h-3 w-3 shrink-0 mt-0.5" />
               {t('chatView:report.thumbs.reviewBody')}
             </span>
-          </label>
+          </div>
         )}
 
         {/* Action buttons */}
