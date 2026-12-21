@@ -1,0 +1,340 @@
+"""Bounded summaries of the nested wire keys in a computer tool's input schema."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from itertools import chain
+from typing import Any, NamedTuple
+
+# The same tool can reference a recursive definition from many arguments.
+# Bound traversal even when nothing is printed, and output even for tiny schemas.
+_MAX_NODES = 256
+_MAX_ARGUMENT_NODES = 64
+_MAX_REQUIRED = 64
+_MAX_DEPTH = 8
+_MAX_FIELDS = 12
+_MAX_ATOM = 64
+_MAX_SHAPE = 512
+_MAX_TOOL = 1024
+SHAPE_LABEL = "Shape (? = optional): "
+_LINE_OVERHEAD = len(f"            {SHAPE_LABEL}\n")
+_TYPES = ("object", "array", "string", "integer", "number", "boolean", "null")
+
+
+_ALTERNATIVES = ("$ref", "oneOf", "anyOf", "allOf")
+_NESTED = ("properties", "required", "items", *_ALTERNATIVES)
+_ANNOTATIONS = {"title", "description", "examples", "default", "deprecated"}
+_OPAQUE = (
+    "not",
+    "if",
+    "patternProperties",
+    "prefixItems",
+    "dependencies",
+    "dependentSchemas",
+    "dependentRequired",
+)
+
+
+def _literal(value: Any) -> str:
+    if isinstance(value, str) and len(value) <= _MAX_ATOM:
+        # Quote runs must survive the Python and Markdown sanitizers identically.
+        return (
+            repr(value)
+            .replace("`", r"\x60")
+            .replace('"""', r"\x22\x22\x22")
+            .replace("'''", r"\x27\x27\x27")
+        )
+    if value is None or isinstance(value, (bool, float)):
+        return repr(value)
+    if isinstance(value, int) and value.bit_length() <= 128:
+        return repr(value)
+    return "..."
+
+
+def _join(parts: Iterable[str], separator: str, limit: int) -> str:
+    """Cut between fields or alternatives so a partial value never looks valid."""
+    result = ""
+    for i, part in enumerate(parts):
+        prefix = result + separator if result else ""
+        if i >= _MAX_FIELDS or len(prefix) + len(part) > limit - len(separator) - 3:
+            return prefix + "..."
+        result = prefix + part
+    return result
+
+
+def _definition(schema: dict, ref: str) -> Any:
+    # Only single local definition names, never arbitrary paths or external URLs.
+    if len(ref) <= 256:
+        prefix, _, key = ref.rpartition("/")
+        if prefix in ("#/$defs", "#/definitions"):
+            definitions = schema.get(prefix[2:])
+            if isinstance(definitions, dict):
+                return definitions.get(key.replace("~1", "/").replace("~0", "~"))
+    return None
+
+
+def _scalar_type(value: str | bool | int | float | None) -> str:
+    # JSON distinguishes booleans from numbers and treats 1.0 as an integer.
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int) or value.is_integer():
+        return "integer"
+    return "number"
+
+
+def _shared_choices(rules: list[dict]) -> dict | None:
+    """Intersect bounded scalar choices and types in schema order."""
+    types = set(_TYPES)
+    common = None
+    for rule in rules:
+        if "type" in rule:
+            kind = rule["type"]
+            kinds = kind if isinstance(kind, list) else [kind]
+            if len(kinds) > len(_TYPES) or any(k not in _TYPES for k in kinds):
+                return None
+            types.intersection_update(
+                [*kinds, "integer"] if "number" in kinds else kinds
+            )
+        for keyword in ("const", "enum"):
+            if keyword not in rule:
+                continue
+            values = [rule["const"]] if keyword == "const" else rule["enum"]
+            if not isinstance(values, list) or len(values) > _MAX_FIELDS:
+                return None
+            # Only bounded, printable scalars can become keys.
+            if any(_literal(v) == "..." for v in values):
+                return None
+            choices = {(_scalar_type(v), v): v for v in values}
+            if common is None:
+                common = choices
+            else:
+                common = {k: v for k, v in common.items() if k in choices}
+    kept = [v for (kind, _), v in (common or {}).items() if kind in types]
+    return {"enum": kept} if kept else None
+
+
+class _Fields(NamedTuple):
+    """Object constraints carried through a union or local reference."""
+
+    # Keep the maps separate. Walking just the displayed keys avoids copying
+    # unbounded property dictionaries or losing constraints in a shallow merge.
+    layers: tuple[dict, ...]
+    required: list[str]
+    selector: dict
+
+    def keys(self) -> Iterable[str]:
+        def priority(key: str) -> int:
+            specs = (p[key] for p in self.layers if isinstance(p.get(key), dict))
+            if key in self.selector:
+                return 0
+            rank = 2
+            for spec in specs:
+                if "const" in spec:
+                    return 0
+                if "enum" in spec:
+                    rank = 1
+            return rank
+
+        seen = set()
+        for key in chain(sorted(self.required, key=priority), *self.layers):
+            if key not in seen:
+                seen.add(key)
+                yield key
+
+    def child(self, key: str) -> tuple[Any, _Fields | None]:
+        """A branch can narrow a shared field, never widen it."""
+        rules = [layer[key] for layer in self.layers if key in layer]
+        if len(rules) > 1:
+            # A branch that only annotates a field adds no constraint.
+            rules = [
+                r
+                for r in rules
+                if not (isinstance(r, dict) and r.keys() <= _ANNOTATIONS)
+            ]
+        if len(rules) < 2:
+            rule = rules[0] if rules else {}
+        else:
+            # Resolve only simple overlaps. Do not guess at an intersection.
+            if any(
+                not isinstance(r, dict) or any(k in r for k in _OPAQUE) for r in rules
+            ):
+                return None, None
+            if any(k in r for r in rules for k in (*_ALTERNATIVES, "items")):
+                return None, None
+            if any("const" in r or "enum" in r for r in rules):
+                return _shared_choices(rules), None
+            typed = [r for r in rules if "type" in r]
+            if len(typed) > 1 and any(
+                not isinstance(r["type"], str) or r["type"] != typed[0]["type"]
+                for r in typed
+            ):
+                return None, None
+            inherited = _Fields((), [], {})
+            for r in rules:
+                inherited = _fields(r, inherited)
+                if inherited is None:
+                    return None, None
+            rule = {"type": typed[0]["type"]} if typed else {}
+            if inherited.layers or inherited.required:
+                return rule, inherited
+        if (
+            key in self.selector
+            and isinstance(rule, dict)
+            and not ("enum" in rule or "const" in rule)
+        ):
+            rule = self.selector[key]
+        return rule, None
+
+
+def _fields(node: dict, common: _Fields | None) -> _Fields | None:
+    props, required = node.get("properties", {}), node.get("required", [])
+    if not isinstance(props, dict) or not isinstance(required, list):
+        return None
+    if len(required) > _MAX_REQUIRED or not all(
+        isinstance(k, str) and len(k) <= _MAX_ATOM for k in required
+    ):
+        return None
+    layers = (props,) if props else ()
+    if common is None:
+        return _Fields(layers, required, {})
+    if len(common.required) + len(required) > _MAX_REQUIRED:
+        return None
+    return _Fields(common.layers + layers, common.required + required, common.selector)
+
+
+def _mapped_selector(discriminator: Any, ref: str) -> dict:
+    """Some servers give the tag only in the discriminator's reference map."""
+    if not isinstance(discriminator, dict):
+        return {}
+    name, mapping = discriminator.get("propertyName"), discriminator.get("mapping")
+    if not isinstance(name, str) or len(name) > _MAX_ATOM:
+        return {}
+    if not isinstance(mapping, dict) or len(mapping) > _MAX_FIELDS:
+        return {}
+    tags = [tag for tag, target in mapping.items() if target == ref]
+    return {name: {"enum": tags}} if tags else {}
+
+
+class _Shape:
+    """Only object and array edges count toward depth. Every visit costs work."""
+
+    def __init__(self, schema: dict, nodes: int):
+        self.limit = min(nodes, _MAX_ARGUMENT_NODES)
+        self.schema = schema
+        self.visits = 0
+        self.has_fields = False
+
+    def render(
+        self, node: Any, room: int, depth: int = 0, shared: _Fields | None = None
+    ) -> str:
+        if depth > _MAX_DEPTH or self.visits >= self.limit or room < 8:
+            return "..."
+        self.visits += 1
+        if node is True:
+            return "any"
+        if not isinstance(node, dict):
+            return "..."
+        if "const" in node:
+            return _literal(node["const"])
+        enum = node.get("enum")
+        if isinstance(enum, list) and enum:
+            return _join(map(_literal, enum), " | ", room)
+
+        fields = _fields(node, shared)
+        if fields is None:
+            return "..."
+        # An unsupported intersection must not look like an unconstrained input.
+        if any(k in node for k in _OPAQUE):
+            return "..."
+        choices = [k for k in _ALTERNATIVES if k in node]
+        if len(choices) > 1:
+            return "..."
+        if choices:
+            return self._alternatives(node, choices[0], fields, room, depth)
+
+        def typed(kind: Any) -> str:
+            if kind == "object" and (fields.layers or fields.required):
+                self.has_fields = True
+                entries = self._entries(fields, room, depth)
+                return "{" + _join(entries, ", ", room - 2) + "}"
+            if kind == "array" and isinstance(node.get("items"), dict):
+                return "[" + self.render(node["items"], room - 2, depth + 1) + "]"
+            return kind if kind in _TYPES else "..."
+
+        kind = node.get("type")
+        if isinstance(kind, list) and kind:
+            return _join((typed(k) for k in kind), " | ", room)
+        if kind is None:
+            if fields.layers or fields.required:
+                kind = "object"
+            elif "items" in node:
+                kind = "array"
+            else:
+                return "any" if not node else "..."
+        return typed(kind)
+
+    def _alternatives(
+        self, node: dict, key: str, fields: _Fields, room: int, depth: int
+    ) -> str:
+        if key == "$ref":
+            ref = node[key]
+            target = _definition(self.schema, ref) if isinstance(ref, str) else None
+            return self.render(target, room, depth, fields)
+
+        variants = node[key]
+        if not isinstance(variants, list) or not variants:
+            return "..."
+        if key == "allOf" and len(variants) > 1:
+            return "..."
+
+        # Reserve space for later selectors before expanding optional details.
+        share = room if len(variants) == 1 else max(80, room // len(variants) - 6)
+
+        def branch(variant: Any) -> str:
+            context = fields
+            if isinstance(variant, dict) and isinstance(variant.get("$ref"), str):
+                selector = _mapped_selector(node.get("discriminator"), variant["$ref"])
+                if selector:
+                    context = fields._replace(selector=selector)
+            return self.render(variant, share, depth, context)
+
+        if len(variants) == 1:
+            return branch(variants[0])
+        return _join(map(branch, variants), " | ", room)
+
+    def _entries(self, fields: _Fields, room: int, depth: int) -> Iterable[str]:
+        for key in fields.keys():
+            if not isinstance(key, str) or len(key) > _MAX_ATOM:
+                yield "..."
+                continue
+            label = key if key.isidentifier() else _literal(key)
+            prefix = label + (": " if key in fields.required else "?: ")
+            child, inherited = fields.child(key)
+            detail = self.render(
+                child, room - len(prefix) - len("{, ...}"), depth + 1, inherited
+            )
+            yield prefix + detail
+
+
+def parameter_shapes(schema: dict, names: Iterable[str]) -> dict[str, str]:
+    """Spend one documentation budget in signature order, required inputs first."""
+    result = {}
+    budget, nodes = _MAX_TOOL, _MAX_NODES
+    for name in names:
+        room = min(_MAX_SHAPE, budget - _LINE_OVERHEAD)
+        if room < 64 or nodes <= 0:
+            break
+        prop = schema["properties"][name]
+        if not isinstance(prop, dict) or not any(k in prop for k in _NESTED):
+            continue
+        renderer = _Shape(schema, nodes)
+        shape = renderer.render(prop, room)
+        nodes -= renderer.visits
+        if renderer.has_fields and shape != "..." and len(shape) <= room:
+            result[name] = shape
+            budget -= _LINE_OVERHEAD + len(shape)
+    return result

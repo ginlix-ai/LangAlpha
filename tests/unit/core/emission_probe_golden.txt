@@ -76,6 +76,7 @@ def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mo
         count (integer) (required): Count. Ends with \\ and ''' fence
         ratio (number) (required)
         payload (object) (required)
+            Shape (? = optional): {type: 'text', body: string} | {type: 'file', format?: 'csv' | 'json'}
         flag (boolean): [default: False]
         mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
@@ -177,6 +178,7 @@ def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mo
         count (integer) (required): Count. Ends with \\ and \'\'\' fence
         ratio (number) (required)
         payload (object) (required)
+            Shape (? = optional): {type: 'text', body: string} | {type: 'file', format?: 'csv' | 'json'}
         flag (boolean): [default: False]
         mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
@@ -268,6 +270,7 @@ Second probe with a breakout attempt: """ and a backslash \.
 - `ratio` (number) - **Required**
 
 - `payload` (object) - **Required**
+  Shape (? = optional): `{type: 'text', body: string} | {type: 'file', format?: 'csv' | 'json'}`
 
 - `flag` (boolean) - Optional [default: False]
 
@@ -295,6 +298,7 @@ Second probe with a breakout attempt: \"\"\" and a backslash \.
 - `ratio` (number) - **Required**
 
 - `payload` (object) - **Required**
+  Shape (? = optional): `{type: 'text', body: string} | {type: 'file', format?: 'csv' | 'json'}`
 
 - `flag` (boolean) - Optional [default: False]
 
