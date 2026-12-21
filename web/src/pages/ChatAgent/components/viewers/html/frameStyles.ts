@@ -25,19 +25,17 @@ ${OUTER_ELEMENT}:not(button, input, select, textarea, a, img, svg, canvas, video
 }`;
 
 /**
- * The widget is a separate document, so it inherits none of the app's chrome and
- * draws the platform's default scrollbar: a bright slab against a dark surface.
- * An inline widget with its own scrolling table shows the same one. Matches `styles/tokens.css`; keep them in step. A widget with
- * WebKit scrollbar rules of its own gets none of it: the two would merge rule by
- * rule, and a 6px scrollbar less this 3px inset on each side paints no thumb at
- * all. `scrollbar-width` and `scrollbar-color` cannot merge that way, so a
- * widget that sets only those still gets it, and a browser without them shows it.
+ * Widgets inherit no app CSS. Match styles/tokens.css and the server's
+ * frame_scrollbars.py, but leave custom WebKit scrollbars alone. Adding
+ * our 3px inset on both sides of a 6px scrollbar would erase the thumb.
  */
 const SCROLLBARS = `
-::-webkit-scrollbar { width: 12px; height: 12px; }
+@media (forced-colors: none) {
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; margin: 4px; }
-::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
-::-webkit-scrollbar-thumb:hover { background-color: var(--color-text-tertiary); }`;
+::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--color-text-tertiary); }
+}`;
 
 /** The widget styles its own WebKit scrollbar, and the inset one would break it (SCROLLBARS). */
 export function ownsScrollbar(html: string): boolean {

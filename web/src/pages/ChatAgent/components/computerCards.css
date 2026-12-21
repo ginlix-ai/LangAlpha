@@ -1,3 +1,5 @@
+@reference '../../../styles/tokens.css';
+
 /* The Computers dialog: tall cards on a rail, one in the middle at a time,
    its neighbours either side and faded back. The drawing sits in an ArtFrame
    (machineArt.css). */
@@ -12,10 +14,9 @@
   padding: 2px calc(50% - var(--computer-card-w) / 2) 4px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scrollbar-width: none;
+  @apply scrollbar-none;
   overscroll-behavior-x: contain;
 }
-.computer-rail::-webkit-scrollbar { display: none; }
 @media (max-width: 600px) {
   .computer-rail { --computer-card-w: 272px; }
 }

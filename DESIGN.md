@@ -254,6 +254,23 @@ go, staying put, following, and following then returning to the start of the
 finished reply
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
 
+## Scrollbars
+
+Use `overflow: auto` on the pane that scrolls. The app shows its thumb while
+the pointer is over the pane, the pane has visible keyboard focus, or the
+pane is moving, and for 900ms after its last scroll. With increased contrast
+the thumb stays visible. In Chromium and WebKit, hovering or dragging the
+thumb increases its contrast. Only its color changes. The 4px thumb keeps its
+10px lane, with the browser choosing the geometry in Firefox and taking over
+in forced colors.
+
+`styles/tokens.css` owns the paint and `lib/trackScrollbars.ts` marks movement.
+Use `scrollbar-gutter: stable` where alignment depends on the lane. Reserve
+`scrollbar-none` for surfaces with another cue, such as a strip of tabs or
+the transcript with its minimap. The editor draws its own slider. Widgets,
+served HTML and filings have separate documents, so their default styles
+mirror the inset and keep the thumb visible without the app's listener.
+
 ## Illustrations
 
 The Computers dialog draws each machine a computer runs on

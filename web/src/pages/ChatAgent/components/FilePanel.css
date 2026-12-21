@@ -1,3 +1,5 @@
+@reference '../../../styles/tokens.css';
+
 .file-panel {
     display: flex;
     flex-direction: column;
@@ -48,11 +50,8 @@
     gap: 2px;
     padding: 0 0.5rem 0.25rem 0.75rem;
     overflow-x: auto;
-    scrollbar-width: none;
+    @apply scrollbar-none;
     flex-shrink: 0;
-  }
-  .browser-tab-strip::-webkit-scrollbar {
-    display: none;
   }
   .browser-tab {
     display: flex;
@@ -169,10 +168,6 @@
     inset: 0;
     overflow-y: auto;
   }
-  .file-panel-content::-webkit-scrollbar-thumb {
-    background-color: var(--color-border-muted);
-  }
-  
   /* ====== Resizable Split Layout ====== */
   .chat-split-container {
     display: flex;

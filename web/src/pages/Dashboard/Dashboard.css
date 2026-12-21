@@ -17,13 +17,6 @@
   background-color: var(--color-bg-page);
 }
 
-/* A quieter thumb that stays put under the pointer; its shape is the
-   app-wide one (tokens.css). */
-.dashboard-container ::-webkit-scrollbar-thumb,
-.dashboard-container ::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-border-muted);
-}
-
 /* === Monospace utility for financial data === */
 .dashboard-mono {
   font-family: var(--font-mono);

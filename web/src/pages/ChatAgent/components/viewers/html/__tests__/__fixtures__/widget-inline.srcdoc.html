@@ -41,10 +41,12 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
   margin: 0 auto !important;
 }
 
-::-webkit-scrollbar { width: 12px; height: 12px; }
+@media (forced-colors: none) {
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; margin: 4px; }
-::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
-::-webkit-scrollbar-thumb:hover { background-color: var(--color-text-tertiary); }
+::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--color-text-tertiary); }
+}
 </style>
 <script>
 (function(SEED,BASE){

@@ -1,3 +1,5 @@
+@reference '../../../styles/tokens.css';
+
 .market-chart-container {
   flex: 1;
   display: flex;
@@ -671,9 +673,8 @@
   align-items: center;
   gap: 1px;
   overflow-x: auto;
-  scrollbar-width: none;
+  @apply scrollbar-none;
 }
-.chart-range-selector::-webkit-scrollbar { display: none; }
 
 .range-btn {
   padding: 3px 8px;

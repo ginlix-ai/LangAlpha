@@ -203,15 +203,6 @@ body.col-resizing * {
   color: var(--color-text-primary);
 }
 
-/* The Dashboard's quieter thumb; its shape is the app-wide one (tokens.css). */
-.market-center-container::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-muted);
-}
-
-.market-center-container::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-border-default);
-}
-
 /* Mobile layout */
 .market-mobile-layout {
   display: flex;

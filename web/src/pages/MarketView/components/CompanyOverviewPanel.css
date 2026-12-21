@@ -10,14 +10,6 @@
   box-sizing: border-box;
 }
 
-.company-overview-panel::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-muted);
-}
-
-.company-overview-panel::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-text-tertiary);
-}
-
 .company-overview-header {
   display: flex;
   justify-content: space-between;

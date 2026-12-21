@@ -1,3 +1,5 @@
+@reference '../../../../styles/tokens.css';
+
 /* ConversationWidget: the hero chat module for chat-centered dashboards. The
    widget frame draws its card, so the module draws no edge or fill of its own. */
 
@@ -119,7 +121,7 @@
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  scrollbar-width: none;
+  @apply scrollbar-none;
   flex: 1 1 0;
   min-width: 0;
 }
@@ -138,8 +140,6 @@
     transparent 100%
   );
 }
-
-.conversation-widget__resume-chips::-webkit-scrollbar { display: none; }
 
 .conversation-widget__chip {
   display: inline-flex;

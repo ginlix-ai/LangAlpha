@@ -1,3 +1,5 @@
+@reference '../../styles/tokens.css';
+
 /* The Settings page shell: a rail of sections beside one scrolling content
    column, drawn as the Plugins page is (styles/pageRail.css). The scroll
    port is the column rather than the root, so the desktop shell's drag strip
@@ -125,7 +127,7 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  /* A section short enough to need no scrollbar must not sit 4px to the
+  /* A section short enough to need no scrollbar must not sit to the
      right of one that does; the gutter is reserved either way. */
   scrollbar-gutter: stable;
 }
@@ -465,10 +467,9 @@ label.settings-row-label { cursor: pointer; }
     gap: 6px;
     padding: 0 12px;
     overflow-x: auto;
-    scrollbar-width: none;
+    @apply scrollbar-none;
     scroll-padding-inline: 12px;
   }
-  .settings-rail-nav::-webkit-scrollbar { display: none; }
   /* Held at the row's start while the pills scroll under it, so the search
      stays one tap away whichever section the row has scrolled to. */
   .settings-search-toggle {
