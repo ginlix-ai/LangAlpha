@@ -172,6 +172,10 @@ The summary marks omitted detail with `...`. Complex intersections and
 inputs beyond the tool's size or traversal budget can have no summary.
 Keep essential constraints that need explanation in `Args:`.
 
+When changing the nested summary format, bump `OVERLAY_SELECTION_VERSION`
+in `src/harness/core/sandbox/tool_overlay.py`. This refreshes workspace
+docs and wrappers without restarting the computer's MCP supervisor.
+
 ## Examples for generated calls
 
 For a tool that only reads data, use `@mcp.tool(annotations=READ_ONLY)` from

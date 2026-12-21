@@ -809,19 +809,7 @@ _EMISSION_PROBE_TOOL_2 = MCPToolInfo(
             },
             "ratio": {"type": "number"},
             "flag": {"type": "boolean", "default": False},
-            "payload": {
-                "type": "object",
-                "oneOf": [
-                    {
-                        "properties": {"type": {"const": "text"}, "body": {"type": "string"}},
-                        "required": ["type", "body"],
-                    },
-                    {
-                        "properties": {"type": {"const": "file"}, "format": {"enum": ["csv", "json"]}},
-                        "required": ["type"],
-                    },
-                ],
-            },
+            "payload": {"type": "object"},
             "mode": {
                 "type": "string",
                 "enum": [f"m{i}" for i in range(_MAX_DOC_ENUM_VALUES + 2)],
