@@ -93,7 +93,7 @@ def launcher_steps(venv_bin: str, recorded: str, version: str) -> str:
         printf '%s' {shlex.quote(LAUNCHER)} > "$f" && chmod 755 "$f"; }} || exit 1
     done; then
     record browsers {recorded}
-    record launcher {version} || echo "Could not record the launcher update. Will retry on the next start." >&2
+    installed_launcher={version}
   else
     echo "Playwright's browser launcher was not set up." >&2
   fi

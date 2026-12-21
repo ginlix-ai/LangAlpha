@@ -497,12 +497,12 @@ def _browsers_layer(
     if [ -f "$d.langalpha-launcher" ] && [ ! -f "${{d}}INSTALLATION_COMPLETE" ]; then rm -rf "$d"; fi
   done
 {steps}"""
-    if staged:
-        return setup
-    return f"""if ! current browsers {recorded}; then
+    if not staged:
+        setup = f"""if ! current browsers {recorded}; then
   rm -f "$R/{STAMP_FILE}"
 {setup}fi
 """
+    return "installed_launcher=\n" + setup
 
 
 def _stamp(want: str, browsers: str) -> str:
@@ -514,7 +514,14 @@ def _stamp(want: str, browsers: str) -> str:
         return write
     # A browsers layer that did not install leaves the stamp unwritten, so the
     # next start runs the script again and retries it.
-    return f"if current browsers {browsers}; then\n  {write}\nfi"
+    # Until the stamp lands, an older backend may replay setup and replace
+    # our scripts. Only certify launchers installed by this invocation.
+    return f"""if current browsers {browsers}; then
+  {write}
+  if [ -n "$installed_launcher" ]; then
+    record launcher "$installed_launcher" || echo "Could not record the launcher update. Will retry on the next start." >&2
+  fi
+fi"""
 
 
 def preparation_stamp(plan: RuntimeBundle) -> str:
