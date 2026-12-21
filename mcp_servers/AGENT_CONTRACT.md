@@ -124,9 +124,11 @@ saved artifact shapes. Keep these readers on rollback. Older clients miss
 rows under `data` and need a refresh. Switch the data service and the
 LangAlpha workers together, service first, then refresh generated wrappers.
 
-Keep the Compact setting unavailable until all workers accept it. A worker
-that accepts only Summary and Detailed skips a server saved as Compact.
-Before rolling back to such workers, reset Compact entries to Summary.
+Keep the bundled plugins and worker code on the same revision. An old
+loader skips all four servers in the new market-data manifest. Follow the
+[Compact MCP transition](../deploy/k8s/README.md#compact-mcp-transition)
+for shared databases. Block and drain catalog writes before switching
+versions, including before resetting Compact to Summary on rollback.
 
 ### Migrating saved scripts
 

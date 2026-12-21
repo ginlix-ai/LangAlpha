@@ -812,6 +812,9 @@ replica the turns wait in the outbox until a pod is up.
 
 ## Upgrade
 
+When introducing Compact tool discovery, follow the
+[MCP transition](#compact-mcp-transition) before starting the backend rollout.
+
 **Crossing the release that adds the Finder sync switch?** Follow
 [the two-stage rollout](#finder-sync-transition) before changing tags.
 
@@ -823,6 +826,51 @@ logs <pod> -c migrate`). A web-only change rolls only the web pods; streams
 through them reconnect. A pack that writes accounts under a sign-in provider
 of its own writes them only once every backend runs it, since an old pod
 replaces those addresses at the next sign-in (see [Rollback](#rollback)).
+
+### Compact MCP transition
+
+Older workers skip an entire server if its exposure mode is `compact`.
+The account catalog can still show it. The backend image pairs the loader
+with its bundled manifests. If you mount files separately, upgrade and
+restore `src/`, `plugins/` and `mcp_servers/` from the same revision.
+An old loader with the new manifest drops all four market-data servers
+even with an empty account catalog.
+
+Before upgrading or rolling back, block catalog writes at every entry
+point to the shared database, including MCP imports and plugin installs
+and updates. Drain in-flight writes. Hiding the setting leaves API writes
+open. If you cannot isolate the writers, drain and stop all backends
+before switching versions. Keep writes blocked until **every** backend
+runs the target version.
+
+On upgrade, deploy the compatible web readers first. Follow the
+[market-data release order](../../mcp_servers/AGENT_CONTRACT.md#coordinating-an-upgrade-or-rollback)
+if you use a separate data service.
+
+On rollback, keep those web readers for saved results. Remove Compact
+overrides from the older backend's YAML. While writes are blocked and
+**before starting any older worker**, reset Compact to Summary in the
+application database. This includes disabled servers. Save the affected
+server IDs first if you plan to restore the preference later.
+
+```sql
+WITH changed AS (
+    UPDATE user_mcp_servers
+       SET tool_exposure_mode = 'summary', updated_at = now()
+     WHERE tool_exposure_mode = 'compact'
+    RETURNING user_id, enabled
+)
+UPDATE workspaces
+   SET mcp_config_version = mcp_config_version + 1
+ WHERE user_id IN (SELECT user_id FROM changed WHERE enabled);
+
+SELECT count(*) FROM user_mcp_servers WHERE tool_exposure_mode = 'compact';
+```
+
+The first statement invalidates cached configurations for accounts with
+changed live servers. The count must be zero. After either rollout, verify
+that an inheriting workspace can use its enabled servers before reopening
+writes.
 
 ### Finder sync transition
 
@@ -877,6 +925,9 @@ and set `SKIP_MIGRATIONS=true` on the backend, which then only waits for
 Postgres.
 
 ## Rollback
+
+For an image that predates Compact, follow the
+[MCP transition](#compact-mcp-transition) before changing tags.
 
 For an image that predates the Finder switch, follow the
 [Finder sync transition](#finder-sync-transition) instead.
