@@ -1,8 +1,8 @@
 # Agent-Facing Market-Data Contract
 
-The agent's only knowledge of these tools comes from their docstrings (parsed into
-prompts and generated sandbox wrappers), and agent-authored code consumes the return
-values at runtime. Both are therefore contracts. This document is the single
+The agent learns how to call these tools from their docstrings and input
+schemas. Agent-authored code consumes the return values at runtime. Both
+are therefore contracts. This document is the single
 authority for the market-data MCP servers (`price_data`, `options`, `fundamentals`,
 `macro`, `yf_*`).
 
@@ -160,6 +160,24 @@ types from `src/harness/core/mcp_schema.py`.
 - A docstring change needs no version bump to reach warm sandboxes:
   `MCP_CLIENT_CODEGEN_VERSION` is derived (runtime source + emission-probe hash,
   under a hand-set major), and server files resync by content hash regardless.
+
+## Nested inputs
+
+Declare keys and required fields on each object. Generated Markdown and
+Python docstrings summarize nested inputs with the wire keys, required
+keys first and `?` on optional keys. Give each union branch a `const` or
+`enum` for its discriminator. Only local definitions are expanded.
+
+Passing `None` for an optional wrapper argument omits it. For a required
+argument or a key inside a supplied object, `None` sends JSON `null`.
+
+The summary marks omitted detail with `...`. Complex intersections and
+inputs beyond the tool's size or traversal budget can have no summary.
+Keep essential constraints that need explanation in `Args:`.
+
+When changing the nested summary format, bump `OVERLAY_SELECTION_VERSION`
+in `src/harness/core/sandbox/tool_overlay.py`. This refreshes workspace
+docs and wrappers without restarting the computer's MCP supervisor.
 
 ## Examples for generated calls
 

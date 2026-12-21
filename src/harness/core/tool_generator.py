@@ -22,6 +22,7 @@ from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
 from .mcp_examples import example_inputs
+from .mcp_input_shape import SHAPE_LABEL, parameter_shapes
 from .mcp_sanitize import (
     DEFAULT_TOOL_TEXT_MAX_LEN,
     discovery_should_use_secrets,
@@ -435,6 +436,9 @@ except ImportError:
         # Add parameters
         if bindings:
             lines.append("Args:")
+            shapes = parameter_shapes(
+                tool.input_schema, ((b.wire, b.info["required"]) for b in bindings)
+            )
             for b in bindings:
                 escaped_desc = _escape(docs.args[b.wire])
                 # The schema `type` field is untrusted text like the
@@ -446,6 +450,8 @@ except ImportError:
                 detail = (escaped_desc + suffix).strip()
                 label = f"    {b.py} ({param_type}){required}"
                 lines.append(label + (f": {detail}" if detail else ""))
+                if shape := shapes.get(b.wire):
+                    lines.append(f"        {SHAPE_LABEL}{_escape(shape)}")
             lines.append("")
 
         lines.append("Returns:")
@@ -545,6 +551,9 @@ except ImportError:
 
         doc += "## Parameters\n\n"
         if bindings:
+            shapes = parameter_shapes(
+                tool.input_schema, ((b.wire, b.info["required"]) for b in bindings)
+            )
             for b in bindings:
                 required_marker = (
                     "**Required**" if b.info["required"] else "Optional"
@@ -559,6 +568,10 @@ except ImportError:
                 doc += f"- `{b.py}` ({param_type}) - {required_marker}{facts}\n"
                 if param_desc:
                     doc += f"  {param_desc}\n"
+                if shape := shapes.get(b.wire):
+                    if untrusted:
+                        shape = sanitize_tool_markdown(shape)
+                    doc += f"  {SHAPE_LABEL}`{shape}`\n"
                 doc += "\n"
         else:
             doc += "No parameters\n\n"
