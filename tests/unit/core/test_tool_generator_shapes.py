@@ -320,6 +320,44 @@ def test_untyped_alternatives_preserve_inherited_nullability(kind, branch, expec
         )
 
 
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf", "allOf", "$ref"])
+def test_array_alternatives_keep_enclosing_item_requirements(keyword):
+    extra = {"items": {"properties": {"label": {"type": "string"}}}}
+    request = {
+        "type": "array",
+        "items": {"properties": {"id": {"type": "string"}}, "required": ["id"]},
+        keyword: "#/$defs/Extra" if keyword == "$ref" else [extra],
+    }
+    wrapper, markdown = _generate(
+        {"$defs": {"Extra": extra}, "properties": {"request": request}}
+    )
+    for text in (wrapper.__doc__, markdown):
+        assert "[{id: string, label?: string}]" in text
+
+
+def test_item_rules_apply_only_to_arrays_and_unsupported_intersections_are_opaque():
+    items = {"properties": {"id": {"type": "string"}}, "required": ["id"]}
+    props = {
+        "entries": {"items": items, "anyOf": [{"type": "array"}, {"type": "null"}]},
+        "modes": {
+            "items": {"enum": ["quick", "full"]},
+            "anyOf": [{"items": {"enum": ["full", "other"]}}],
+        },
+        "unknown": {"items": {"$ref": "#/$defs/Item"}, "allOf": [{"items": items}]},
+    }
+    wrapper, markdown = _generate(
+        {
+            "$defs": {"Item": {"required": ["label"]}},
+            "properties": {"request": {"properties": props}},
+        }
+    )
+    for text in (wrapper.__doc__, markdown):
+        assert (
+            "{entries?: [{id: string}] | null, modes?: ['full'], unknown?: [...]}"
+            in text
+        )
+
+
 def test_scalar_choices_respect_sibling_constraints_without_a_shared_rule():
     props = {
         "mode": {"type": "string", "enum": ["quick", None]},

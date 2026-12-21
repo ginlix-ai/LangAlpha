@@ -151,6 +151,7 @@ class _Fields(NamedTuple):
     required: list[str]
     selector: dict
     kinds: tuple[str, ...] = ()
+    items: tuple[Any, ...] = ()
 
     def keys(self) -> Iterable[str]:
         def priority(key: str) -> int:
@@ -172,8 +173,20 @@ class _Fields(NamedTuple):
                 yield key
 
     def child(self, key: str) -> tuple[Any, _Fields | None]:
-        """A branch can narrow a shared field, never widen it."""
         rules = [layer[key] for layer in self.layers if key in layer]
+        rule, inherited = self.intersect(rules)
+        if (
+            key in self.selector
+            and inherited is None
+            and isinstance(rule, dict)
+            and not ("enum" in rule or "const" in rule)
+        ):
+            rule = self.selector[key]
+        return rule, inherited
+
+    @staticmethod
+    def intersect(rules: list[Any]) -> tuple[Any, _Fields | None]:
+        """A branch can narrow a shared property or array item, never widen it."""
         if len(rules) > 1:
             # A branch that only annotates a field adds no constraint.
             rules = [
@@ -189,7 +202,7 @@ class _Fields(NamedTuple):
                 not isinstance(r, dict) or any(k in r for k in _OPAQUE) for r in rules
             ):
                 return None, None
-            if any(k in r for r in rules for k in (*_ALTERNATIVES, "items")):
+            if any(k in r for r in rules for k in _ALTERNATIVES):
                 return None, None
             if any("const" in r or "enum" in r for r in rules):
                 return _shared_choices(rules), None
@@ -205,14 +218,8 @@ class _Fields(NamedTuple):
                 if inherited is None:
                     return None, None
             rule = {"type": typed[0]["type"]} if typed else {}
-            if inherited.layers or inherited.required:
+            if inherited.layers or inherited.required or inherited.items:
                 return rule, inherited
-        if (
-            key in self.selector
-            and isinstance(rule, dict)
-            and not ("enum" in rule or "const" in rule)
-        ):
-            rule = self.selector[key]
         return rule, None
 
 
@@ -225,11 +232,17 @@ def _fields(node: dict, common: _Fields | None) -> _Fields | None:
     ):
         return None
     layers = (props,) if props else ()
+    items = (node["items"],) if "items" in node else ()
     if common is None:
-        return _Fields(layers, required, {})
+        return _Fields(layers, required, {}, items=items)
     if len(common.required) + len(required) > _MAX_REQUIRED:
         return None
-    return _Fields(common.layers + layers, common.required + required, common.selector)
+    return _Fields(
+        common.layers + layers,
+        common.required + required,
+        common.selector,
+        items=common.items + items,
+    )
 
 
 def _mapped_selector(discriminator: Any, ref: str) -> dict:
@@ -308,15 +321,16 @@ class _Shape:
                 self.has_fields = True
                 entries = self._entries(fields, room, depth)
                 return "{" + _join(entries, ", ", room - 2) + "}"
-            if kind == "array" and isinstance(node.get("items"), dict):
-                item = self.render(node["items"], room - 2, depth + 1)
+            if kind == "array" and fields.items:
+                rule, inherited = fields.intersect(list(fields.items))
+                item = self.render(rule, room - 2, depth + 1, inherited)
                 return f"[{item or '...'}]"
             return kind
 
         if not kinds:
             if fields.layers or fields.required:
                 return typed("object")
-            if "items" in node:
+            if fields.items:
                 return typed("array")
             return "any" if not node else "..."
         if on_null and "null" in kinds:
