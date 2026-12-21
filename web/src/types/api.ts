@@ -314,6 +314,18 @@ export interface ThreadOrigin {
 export type ReportOutcome = 'completed' | 'error' | 'cancelled';
 
 /**
+ * A bot as an agent message names it on the wire, as it was when the message
+ * went: on a received message (`sender_bot`) and on a `message_agent` call's
+ * artifact (`bot`). Mirrors `MessageBot` in src/server/models/chat.py; read
+ * into `AgentMessageBot` by `readMessageBot`.
+ */
+export interface AgentMessageBotWire {
+  bot_id: string;
+  name: string;
+  handle: string;
+}
+
+/**
  * What a report-back turn reports on, stamped on its query row. The turn's own
  * message is written for the model, so history labels the turn from this
  * instead. Shares drop it. Mirrors `ReportSource` in src/server/models/chat.py.
@@ -353,6 +365,9 @@ export type ReportSource =
       message_id: string;
       /** The message as written. Shares drop it. */
       text?: string | null;
+      /** The bot whose conversation sent it; absent for any other sender
+       *  and on messages from before it was kept. */
+      sender_bot?: AgentMessageBotWire | null;
     }
   /** A member of a shared workspace called this bot in one of its threads
    *  (`bots_in_shared_workspaces`): the thread, who called and what they

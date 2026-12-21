@@ -107,11 +107,6 @@ export function usePanelTarget({
         tabs.openSources(target.messageId);
         onTargetHandled?.(target.seq);
         return;
-      case 'message':
-        cancelPending();
-        tabs.openMessage(target.messageId);
-        onTargetHandled?.(target.seq);
-        return;
       case 'post': {
         const { kind: _kind, seq, ...spec } = target;
         cancelPending();

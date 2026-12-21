@@ -1,7 +1,7 @@
 /**
  * A report-back, drawn in place of its hidden message as a line of its own on
  * the agent's side, since another agent sent it, not the reader. Another
- * thread's agent's message arrives the same way, with its text; an
+ * thread's agent's message arrives the same way, folded to its caption; an
  * automation's stop notice is a line.
  */
 import React, { useId } from 'react';
@@ -14,7 +14,7 @@ import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/use
 import { useRouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
 import { ReceivedMessageBox } from '../agentMessages/ReceivedMessageBox';
 import { MentionBox } from '../threadPosts/MentionBox';
-import { ReceivedMessageLine, ReceivedMessageRun, type ReceivedMember } from '../agentMessages/ReceivedMessages';
+import { ReceivedMessageRun, type ReceivedMember } from '../agentMessages/ReceivedMessages';
 import { OPEN_ACTION } from '../analystHandoff/HandoffParts';
 import { HANDOFF_PHASES, handoffPhase } from '../analystHandoff/handoffModel';
 import { commandName, commandOutcome, OUTCOME_KEYS } from '../commands/commandWords';
@@ -92,9 +92,7 @@ export function ReportRow({
           : provenance.kind === 'agent_message'
             ? (members && members.length > 1
               ? <ReceivedMessageRun members={members} readOnly={readOnly} />
-              : steered
-                ? <ReceivedMessageLine provenance={provenance} readOnly={readOnly} />
-                : <ReceivedMessageBox provenance={provenance} readOnly={readOnly} />)
+              : <ReceivedMessageBox provenance={provenance} readOnly={readOnly} steered={steered} />)
             : provenance.kind === 'automation_stopped'
               ? <AutomationStoppedRow provenance={provenance} readOnly={readOnly} />
               : provenance.kind === 'mention'

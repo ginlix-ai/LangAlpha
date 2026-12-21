@@ -40,13 +40,3 @@ export function plainPreview(markdown: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
-
-/** Each CJK character counts as a word, as a reader of those scripts counts length; anything else by whitespace. */
-const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g;
-
-/** How long a message reads, for the note under a clipped one. */
-export function countWords(text: string): number {
-  const cjk = text.match(CJK)?.length ?? 0;
-  const rest = text.replace(CJK, ' ').split(/\s+/).filter(Boolean).length;
-  return cjk + rest;
-}

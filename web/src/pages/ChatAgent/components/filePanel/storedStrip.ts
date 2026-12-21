@@ -10,7 +10,7 @@ import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN } from './types';
 import type { FileTab, StripBody, TabBody, TabsState } from './useFileTabs';
 
 /** The kinds that live only as long as the transcript, or the watch, they point into. */
-const EPHEMERAL_KINDS = ['tool', 'sources', 'message', 'chat', 'status', 'post', 'postFile'] as const satisfies readonly FileTab['kind'][];
+const EPHEMERAL_KINDS = ['tool', 'sources', 'chat', 'status', 'post', 'postFile'] as const satisfies readonly FileTab['kind'][];
 type EphemeralKind = (typeof EPHEMERAL_KINDS)[number];
 type PersistableTab = Exclude<FileTab, { kind: 'empty' | EphemeralKind }>;
 

@@ -5,7 +5,8 @@
  * function, not as a counter bump behind the same one.
  */
 import { describe, it, expect } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/utils';
 import { TabStrip } from '../TabStrip';
 import { useChangedFiles } from '../useChangedFiles';
 import type { FileTab } from '../useFileTabs';
@@ -42,7 +43,7 @@ describe('TabStrip changed dot', () => {
     let log: WriteEvent[] = [];
     const collectWrites = () => log;
     const store = createTranscriptStore({ messages: [], collectWrites });
-    render(<Strip transcript={store.reader} />);
+    renderWithProviders(<Strip transcript={store.reader} />);
     fireEvent.click(screen.getByText('read'));
     expect(screen.queryByTitle('Changed since you opened it')).toBeNull();
 

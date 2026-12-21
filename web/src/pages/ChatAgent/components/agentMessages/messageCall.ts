@@ -3,19 +3,26 @@
  * the sender's slip and the Status panel's Linked section. Pure.
  *
  * The call's artifact (`{thread_id, status, reason, message_id, title,
- * workspace_name, home}`) is the server's account, which the model never
+ * workspace_name, home, bot}`) is the server's account, which the model never
  * reads; its content is the line the model reads. A call from before the
- * artifact, or one whose tool errored, is read from what it has.
+ * artifact, or one whose tool errored, is read from what it has. Its
+ * arguments are `target` and `text`, and were `to` and `message` in threads
+ * saved before the rename, which keep them.
  */
+import type { AgentMessageBot } from '@/types/chat';
+import { readMessageBot } from './messageBot';
+
 /** The tool one thread's agent messages another's with, drawn as a slip. */
 export const MESSAGE_AGENT_TOOL = 'message_agent';
 
 /** Why a message was not sent, as the artifact names it. */
 export type NotSentReason =
-  | 'bad_target' | 'self' | 'not_found' | 'archived' | 'other_computer' | 'analyst_thread' | 'loop_limit' | 'failed';
+  | 'bad_target' | 'self' | 'not_found' | 'archived' | 'other_computer' | 'analyst_thread' | 'loop_limit'
+  | 'report_back_cap_thread' | 'report_back_cap_user' | 'failed';
 
 const REASONS: ReadonlySet<string> = new Set<NotSentReason>([
-  'bad_target', 'self', 'not_found', 'archived', 'other_computer', 'analyst_thread', 'loop_limit', 'failed',
+  'bad_target', 'self', 'not_found', 'archived', 'other_computer', 'analyst_thread', 'loop_limit',
+  'report_back_cap_thread', 'report_back_cap_user', 'failed',
 ]);
 
 /** Reasons that name no conversation the reader could open. */
@@ -30,7 +37,7 @@ export interface MessageCall {
   /** The send's id, set when it went; the receiver's row and the
    *  as-report read name it by this. */
   messageId: string | null;
-  /** The thread it went to, or was meant for: the server's, else read off `to`. */
+  /** The thread it went to, or was meant for: the server's, else read off its target. */
   threadId: string | null;
   /** The target's title, when the server read it. */
   title: string | null;
@@ -38,6 +45,8 @@ export interface MessageCall {
   workspaceName: string | null;
   /** The target is a Home (Chief of Staff) thread. */
   home: boolean;
+  /** The bot whose conversation the target is, when the server said. */
+  bot: AgentMessageBot | null;
   /** What the agent wrote; empty in a share, which blanks it. */
   text: string;
   /** Whether the slip may open the target. */
@@ -52,7 +61,7 @@ export interface MessageCallRecord {
   isFailed?: boolean;
 }
 
-/** A thread link anywhere in `to`, as the server's `_LINK` reads one
+/** A thread link anywhere in a target, as the server's `_LINK` reads one
  *  (src/tools/agent_messages/target.py). */
 const THREAD_LINK = /\/chat\/t\/([0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12})(?![0-9a-f-])/i;
 
@@ -74,7 +83,7 @@ function canonicalUuid(text: string): string | null {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** The thread `to` names, in the server's order (`parse_thread_target`): a
+/** The thread a target names, in the server's order (`parse_thread_target`): a
  *  link holding `/chat/t/<id>` anywhere in it, else the whole of it as an id. */
 export function threadOfTarget(to: unknown): string | null {
   if (typeof to !== 'string') return null;
@@ -92,7 +101,8 @@ function artifactOf(proc: MessageCallRecord): Record<string, unknown> | null {
 
 export function readMessageCall(proc: MessageCallRecord): MessageCall {
   const args = proc.toolCall?.args ?? {};
-  const text = typeof args.message === 'string' ? args.message : '';
+  const written = args.text ?? args.message;
+  const text = typeof written === 'string' ? written : '';
   const artifact = artifactOf(proc);
   const result = proc.toolCallResult;
   let status: MessageCallStatus;
@@ -111,7 +121,7 @@ export function readMessageCall(proc: MessageCallRecord): MessageCall {
     status = 'not_sent';
     if (result?.status === 'error' || proc.isFailed) reason = 'failed';
   }
-  const threadId = str(artifact?.thread_id) ?? threadOfTarget(args.to);
+  const threadId = str(artifact?.thread_id) ?? threadOfTarget(args.target ?? args.to);
   return {
     status,
     reason,
@@ -120,6 +130,7 @@ export function readMessageCall(proc: MessageCallRecord): MessageCall {
     title: str(artifact?.title),
     workspaceName: str(artifact?.workspace_name),
     home: artifact?.home === true,
+    bot: readMessageBot(artifact?.bot),
     text,
     opens: !!threadId && !(reason && NOTHING_TO_OPEN.has(reason)),
   };

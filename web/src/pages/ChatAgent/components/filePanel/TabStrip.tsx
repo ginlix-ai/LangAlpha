@@ -15,6 +15,7 @@ import { nameOf, parentOf } from '@/pages/Drive/drivePaths';
 import { isToolCallFailed } from './toolCallFailure';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 import { MESSAGE_AGENT_TOOL, readMessageCall } from '../agentMessages/messageCall';
+import { messageBotOf } from '../agentMessages/messageBot';
 import { appFaviconGlyph } from '../messaging/appGlyph';
 import { messagingAppName, platformOf, readMessageDelivery } from '../messaging/messageDelivery';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
@@ -22,12 +23,14 @@ import { useArtifactRecord } from '@/hooks/useArtifact';
 import { targetFor } from '@/lib/artifactTarget';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
-import { useTranscriptReads, type ReceivedMessage, type TranscriptReader } from './useTranscript';
-import { agentMessageSender } from '../agentMessages/sender';
+import { useTranscriptReads, type TranscriptReader } from './useTranscript';
 import { focusToggleWhenRendered } from './panelToggleFocus';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { useWorkspaceFolders, useWorkspaceId } from '../../contexts/WorkspaceContext';
 import { useLaNames } from '../../hooks/useLaNames';
+import { useLinkActions } from '../../contexts/LinkActionsContext';
+import { useBots } from '@/hooks/useBots';
+import type { Bot } from '@/types/bots';
 import type { LaNames } from '../laStepLabels';
 import type { NewTabMenu, PanelLauncher } from './panelLaunchers';
 import './TabStrip.css';
@@ -68,13 +71,12 @@ interface TabStripProps {
 }
 
 /** What a tool or sources tab is named from; the tab itself holds only an id. */
-type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | ReceivedMessage | string | undefined;
+type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | string | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
   if (tab.kind === 'chat') return tab.sideChat ? tab.title : reader.conversation(tab.chatId)?.agent.description.trim();
   if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId, tab.agentId);
   if (tab.kind === 'sources') return reader.sources(tab.messageId);
-  if (tab.kind === 'message') return reader.agentMessage(tab.messageId);
   return undefined;
 }
 
@@ -99,18 +101,20 @@ interface TabReading {
 
 // A call's record is replaced, never edited, when the call changes, so a tool
 // tab's reading is kept per record rather than worked out on every render.
-const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; names: LaNames | undefined; reading: TabReading }>();
+const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; names: LaNames | undefined; bots: readonly Bot[] | undefined; reading: TabReading }>();
 
-function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined, names: LaNames | undefined): TabReading {
+function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined, names: LaNames | undefined, bots: readonly Bot[] | undefined): TabReading {
   const toolName = proc.toolName || '';
   const call = proc.toolCall ? { ...proc.toolCall } : undefined;
   const artifact = proc.toolCallResult?.artifact;
   const title = isTaskTool(toolName) ? t('toolArtifact:subagentTask') : getCompletedRowTitle(toolName, call, t, { record: proc, root });
   if (toolName === MESSAGE_AGENT_TOOL) {
-    // Named as its slip is; the target's own title is the slip's to look up.
+    // Named as its slip is (`useMessageView`), a bot by its name as the list
+    // has it; the target's own title is the slip's to look up.
     const sent = readMessageCall(proc);
+    const bot = messageBotOf(bots, sent.threadId, sent.bot);
     return {
-      name: t('chatView:chat.messageSlip.to', { title: sent.title ?? t('chatView:chat.messageSlip.aConversation') }),
+      name: t('chatView:chat.messageSlip.to', { title: bot?.name ?? sent.title ?? t('chatView:chat.messageSlip.aConversation') }),
       Glyph: Mail,
       detail: null,
       failed: sent.status === 'not_sent' && !proc.isInProgress,
@@ -159,7 +163,7 @@ function postName({ byName, mine }: { byName: string | null; mine: boolean }, t:
   return byName ? t('filePanel:tabs.post', { name: byName }) : t('filePanel:tabs.postSomeone');
 }
 
-function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined): TabReading {
+function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined, bots: readonly Bot[] | undefined): TabReading {
   switch (tab.kind) {
     case 'empty':
       return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
@@ -191,19 +195,10 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       const proc = source as ToolCallProcessRecord | undefined;
       if (!proc) return { name: t('toolArtifact:toolCall'), Glyph: getToolIcon('', undefined), detail: null };
       const kept = toolReadings.get(proc);
-      if (kept?.t === t && kept.root === root && kept.names === names) return kept.reading;
-      const reading = readToolCall(proc, t, root, names);
-      toolReadings.set(proc, { t, root, names, reading });
+      if (kept?.t === t && kept.root === root && kept.names === names && kept.bots === bots) return kept.reading;
+      const reading = readToolCall(proc, t, root, names, bots);
+      toolReadings.set(proc, { t, root, names, bots, reading });
       return reading;
-    }
-    case 'message': {
-      // Named as its row's caption is; a message gone from the transcript keeps a plain name.
-      const message = source as ReceivedMessage | undefined;
-      return {
-        name: message ? t('chatView:chat.provenance.sentMessage', { sender: agentMessageSender(message, t) }) : t('chatView:chat.messageSlip.aMessage'),
-        Glyph: Mail,
-        detail: null,
-      };
     }
     case 'sources':
       return { name: t('filePanel:sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };
@@ -443,6 +438,8 @@ export function TabStrip({
   // A tool tab is named the way its row is, and a row reads its paths under
   // the computer's root.
   const root = useWorkspaceFolders()?.rootDir;
+  // A sent message's tab names a bot as the list has it; a share's reader has no bots.
+  const { data: bots } = useBots({ read: useLinkActions().threads });
   const listRef = useRef<HTMLDivElement>(null);
   // A long press opens the new tab menu and its release still clicks the
   // button, so a click while the menu is open is that release, not a new tab.
@@ -541,7 +538,7 @@ export function TabStrip({
         data-more-end={overflow.end || undefined}
       >
         {tabs.map((tab, i) => {
-          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root, laNames);
+          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root, laNames, bots);
           const hasHint = detail != null || tab.kind === 'file';
           const active = tab.id === activeId;
           const onLoan = isOnLoan(tab);

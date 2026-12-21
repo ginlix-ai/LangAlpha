@@ -12,12 +12,17 @@ import reportParts from 'virtual:packs/commandReports';
 import { mergeFields } from '@/packs/merge';
 import type { PackCommandReportProvenance } from '@/packs/wire';
 import type { CommandReportSource, ReportSource, ThreadOrigin } from '@/types/api';
-import type { ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
+import type { AgentMessageBot, ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
+import { readMessageBot } from '../components/agentMessages/messageBot';
 import { messagingAppDomain } from '../components/messaging/messageDelivery';
 import { readMentionSource } from '../components/threadPosts/botMentionWire';
 
 /** Every instruction the main agent writes to a subagent carries the same label. */
 export const MAIN_AGENT_PROVENANCE: MessageProvenance = Object.freeze({ kind: 'main_agent' });
+
+/** The sending bot's field, only where there is one, so a message from
+ *  anyone else keeps the shape it always had. */
+const withSenderBot = (bot: AgentMessageBot | null): { senderBot?: AgentMessageBot } => (bot ? { senderBot: bot } : {});
 
 /** The keys a query row's metadata names its sender by. */
 export interface SenderMetadata {
@@ -84,6 +89,7 @@ export function reportRowProvenance(source?: ReportSource): MessageProvenance | 
         senderName: source.sender_name ?? null,
         messageId: source.message_id,
         text: source.text ?? null,
+        ...withSenderBot(readMessageBot(source.sender_bot)),
       };
     case 'automation_stopped':
       return { kind: 'automation_stopped', automationId: source.automation_id, name: source.name };

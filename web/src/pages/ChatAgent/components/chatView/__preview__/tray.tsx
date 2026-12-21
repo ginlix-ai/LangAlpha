@@ -179,7 +179,7 @@ interface Scenario {
 
 const LINK_ROW: LinkedThread = {
   threadId: 'l1', workspaceId: 'w1', title: 'Q3 earnings model, segment margins and the guidance bridge', workspaceName: 'Earnings',
-  home: false, senderKind: null, senderName: null, sent: 2, received: 1,
+  home: false, senderKind: null, senderName: null, bot: null, sent: 2, received: 1,
 };
 const LINK_CHIEF: LinkedItem = { kind: 'startedBy', threadId: 'l0', title: null, chief: true, exchange: null };
 const LINK_MESSAGED: LinkedItem = { kind: 'messaged', row: LINK_ROW, title: LINK_ROW.title };

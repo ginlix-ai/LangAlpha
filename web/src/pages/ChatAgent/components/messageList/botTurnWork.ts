@@ -69,6 +69,20 @@ export function planUnder(message: ReportMessage & { id?: unknown }, plans: Read
   return plans.get(message.id as string);
 }
 
+/**
+ * A row that stands in a turn that draws nothing (`ConversationVoice.unposted`),
+ * in either kind of chat: the person's own (a steer still waiting on a turn
+ * that has said nothing is theirs to see), a call from a shared thread, whose
+ * answer went there, beside the note of where it answered, and another
+ * agent's message, begun with or taken in, which the reader sees whatever
+ * the bot made of it. The turn's own prose stays work all the same.
+ */
+export function standsInQuietTurn(message: ReportMessage): boolean {
+  if (message.role !== 'user') return false;
+  const kind = isReportRow(message) ? reportOf(message)?.kind : undefined;
+  return kind === undefined || kind === 'mention' || kind === 'agent_message';
+}
+
 /** How the list draws one turn. */
 export interface TurnView {
   /** How its bubbles draw (`botFoldOf`, `threadFoldOf`). */
@@ -91,8 +105,9 @@ export interface TurnPlan {
   bot: boolean;
   view: (turn: number | null) => TurnView;
   /** The settled turns that draw nothing (`ConversationVoice.unposted`),
-   *  which the list leaves out in either kind of chat. In a thread these are
-   *  only the turns the server stamped (`threadVoice`). */
+   *  which the list leaves out in either kind of chat, but for the rows that
+   *  stand in them (`standsInQuietTurn`). In a thread these are only the
+   *  turns the server stamped (`threadVoice`). */
   leftOut: ReadonlySet<number>;
 }
 
@@ -264,10 +279,12 @@ export interface ListRow {
  * A bot's chat groups messages until a pause or a change of local day.
  * Housekeeping is left out, and so is
  * a turn that draws nothing (`ConversationVoice.unposted`), which nobody
- * asked for and which says nothing: no row for what opened it and no foot,
- * only the blocks it keeps whole and any row of the person's. While it runs its last bubble stays, to carry the
- * live bubble, which leaves with it. Once such a turn posts it draws as any
- * turn. Its prose is not reachable from the chat, as a quiet check's is not.
+ * asked for and which says nothing: no foot, and of its rows only the blocks
+ * it keeps whole and those that stand in it (`standsInQuietTurn`), such as
+ * another agent's message that began it. While it runs its last bubble
+ * stays, to carry the live bubble, which leaves with it. Once such a turn
+ * posts it draws as any turn. Its prose is not reachable from the chat, as a
+ * quiet check's is not.
  *
  * A row that draws nothing keeps its place, so its bubble stays mounted for
  * when its turn opens, but starts no group and is not counted.
@@ -291,12 +308,7 @@ export function planBotRows(
     if (item.kind === 'entry') {
       const { message, turnIndex } = visible[item.index];
       let forLive = false;
-      // The person's own row always stands: a steer still waiting on a turn
-      // that has said nothing is theirs to see. So does a call from a shared
-      // thread, whose answer went there and not here: what was asked of the
-      // bot, beside the note of where it answered.
-      if (turnIndex !== null && unposted.has(turnIndex)
-        && !(message.role === 'user' && (!isReportRow(message) || reportOf(message)?.kind === 'mention'))) {
+      if (turnIndex !== null && unposted.has(turnIndex) && !standsInQuietTurn(message)) {
         if (message.role !== 'assistant') continue;
         if (!retains(item.index)) {
           if (leftOut.has(turnIndex) || !tails[item.index]) continue;

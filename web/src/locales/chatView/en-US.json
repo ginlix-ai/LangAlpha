@@ -468,11 +468,10 @@
       "taskFailed": "failed",
       "commandStoppedEarly": "stopped early",
       "sentMessage": "{{sender}} sent a message",
+      "openBotChat": "Open {{name}}'s chat",
+      "openSenderChat": "Open the conversation",
       "sentMessages_other": "{{sender}} sent {{count}} messages",
       "messagesFromAgents_other": "{{count}} messages from {{agents}} agents",
-      "showAll": "Show all",
-      "messageWords_one": "{{count}} word",
-      "messageWords_other": "{{count}} words",
       "stoppedRunning": "stopped running"
     },
     "messageSlip": {
@@ -488,7 +487,6 @@
       "messageCount_other": "{{count}} messages",
       "aConversation": "a conversation",
       "aMessage": "Message",
-      "gone": "This message is no longer in the chat. Close the tab.",
       "sending": "Sending…",
       "sent": "Sent",
       "sentAsReport": "Sent as the report",
@@ -502,6 +500,8 @@
         "other_computer": "on another computer",
         "analyst_thread": "an Analyst's conversation",
         "loop_limit": "too many messages back and forth",
+        "report_back_cap_thread": "too many report-backs due here",
+        "report_back_cap_user": "too many report-backs due",
         "failed": "couldn't be saved"
       },
       "open": "Open",

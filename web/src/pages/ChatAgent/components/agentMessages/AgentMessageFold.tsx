@@ -12,11 +12,16 @@ import {
 const OPEN_LINK = 'tap-target [--tap-target-h:26px] relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs font-medium text-(--color-text-secondary) outline-hidden transition-colors hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-ring';
 
 /** The way into a thread, above its row's stretched button so it takes its own click. */
-export function OpenThreadLink({ onOpen, className }: { onOpen: () => void; className?: string }) {
+export function OpenThreadLink({ onOpen, className, label }: {
+  onOpen: () => void;
+  className?: string;
+  /** The words, where Open alone would not say which thread. */
+  label?: string;
+}) {
   const { t } = useTranslation();
   return (
     <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className={cn(OPEN_LINK, className)}>
-      {t('chatView:chat.messageSlip.open')}
+      {label ?? t('chatView:chat.messageSlip.open')}
       <ArrowUpRight aria-hidden className="h-3 w-3" />
     </button>
   );

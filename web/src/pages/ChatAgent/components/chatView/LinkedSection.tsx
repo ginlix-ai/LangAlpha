@@ -15,8 +15,9 @@ import type { TFn } from '@/lib/elapsed';
 import { useOpenLinkedThread } from '../../hooks/useOpenLinkedThread';
 import { threadDetailQuery } from '../../utils/threadQueries';
 import { agentMessageSender } from '../agentMessages/sender';
+import { BotAvatar } from '../bots/BotAvatar';
 import { StatusSection } from '../StatusSection';
-import { linkedItemKey, linkedThreadFallback, type LinkedItem, type LinkedThread } from './linkedThreads';
+import { linkedItemKey, linkedThreadFallback, linkedTitle, type LinkedItem, type LinkedThread } from './linkedThreads';
 import { RowClose, TRAY_ROW } from './statusRows';
 import { useOpenLinkedItem } from './useOpenLinkedItem';
 
@@ -62,7 +63,7 @@ function exchanged(row: Pick<LinkedThread, 'sent' | 'received'> | null | undefin
  * A thread's row, named by the title it is known by, else its own record's,
  * else `fallback`. Its record is read only when no title is known.
  */
-function ThreadRow({ threadId, workspaceId, knownTitle, fallback, detail, agent }: {
+function ThreadRow({ threadId, workspaceId, knownTitle, fallback, detail, agent, face }: {
   threadId: string;
   workspaceId: string | null;
   knownTitle: string | null;
@@ -70,6 +71,8 @@ function ThreadRow({ threadId, workspaceId, knownTitle, fallback, detail, agent 
   detail: string;
   /** Who sent from there: a Bot for an agent, a clock for an automation. */
   agent: 'agent' | 'automation' | 'message';
+  /** What stands in the glyph's place: a bot's face. */
+  face?: ReactNode;
 }): ReactElement {
   const openThread = useOpenLinkedThread();
   const { data: thread } = useQuery({ ...threadDetailQuery(threadId), enabled: !knownTitle });
@@ -77,7 +80,7 @@ function ThreadRow({ threadId, workspaceId, knownTitle, fallback, detail, agent 
   const Icon = agent === 'automation' ? Clock : agent === 'agent' ? Bot : Mail;
   return (
     <LinkedRow
-      icon={<Icon className="h-3 w-3" />}
+      icon={face ?? <Icon className="h-3 w-3" />}
       title={title}
       detail={detail}
       onOpen={() => openThread(threadId, workspaceId ?? thread?.workspace_id)}
@@ -101,22 +104,25 @@ export function LinkedItemRow({ item }: { item: LinkedItem }): ReactElement {
           fallback={linkedThreadFallback(item, t)}
           detail={joined(t('chatView:chat.status.startedBy'), item.chief && !item.bot ? t('agents.home') : null, exchanged(item.exchange, t))}
           agent="agent"
+          face={item.bot && <BotAvatar name={item.bot.name} look={item.bot.look} size={18} />}
         />
       );
     case 'messaged': {
-      const { row } = item;
+      const { row, bot } = item;
       const sender = row.senderKind
-        ? agentMessageSender({ senderKind: row.senderKind, senderName: row.senderName, workspaceName: row.workspaceName }, t)
+        ? agentMessageSender({ senderKind: row.senderKind, senderName: row.senderName, workspaceName: row.workspaceName }, t, bot)
         : null;
-      const place = row.home ? t('agents.home') : row.workspaceName;
+      // A bot is placed by its handle, as its messages place it.
+      const place = bot ? (bot.handle ? `@${bot.handle}` : null) : row.home ? t('agents.home') : row.workspaceName;
       return (
         <ThreadRow
           threadId={row.threadId}
           workspaceId={row.workspaceId}
-          knownTitle={item.title}
+          knownTitle={linkedTitle(item)}
           fallback={linkedThreadFallback(item, t)}
           detail={joined(t('chatView:chat.status.messaged'), exchanged(row, t), place !== sender ? place : null)}
           agent={row.senderKind === 'automation' ? 'automation' : 'message'}
+          face={bot && <BotAvatar name={bot.name} look={bot.look} size={18} />}
         />
       );
     }
