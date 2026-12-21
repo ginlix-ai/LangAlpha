@@ -236,6 +236,21 @@ def _lookup(call_id, command):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command, expected", [
+    ("qbx message targets --json", "The brief."),
+    ("qbx message targets && date", None),
+    ("qbx-extra message targets", None),
+])
+async def test_rollback_recognizes_only_the_recorded_lookup(command, expected):
+    lookup, result = _lookup("l1", command)
+    lookup.response_metadata["cli_program_by_call"] = {"l1": "qbx"}
+    answer = await _read(
+        _send("c1", "The brief."), _result("c1", "failed"), lookup, result, AIMessage("Done.")
+    )
+    assert answer.sent == expected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "lookup",
     [

@@ -41,6 +41,7 @@ from harness.agent.tools.plan import (
     settled,
 )
 from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
+from src.config.cli import CLI_CALLS_KEY
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
@@ -337,6 +338,14 @@ def _project_ai_message(
         events.append(HistoryEvent("text", agent, message_id, text_data))
 
     if tool_calls:
+        # Only the classification rides the replay line. The program name
+        # stays on the checkpoint for automation settlement.
+        programs = message.response_metadata.get(CLI_CALLS_KEY)
+        if isinstance(programs, dict):
+            tool_calls = [
+                {**call, "cli_call": True} if call.get("id") in programs else call
+                for call in tool_calls
+            ]
         for tool_call in tool_calls:
             if tool_call.get("id"):
                 tool_call_index[tool_call["id"]] = tool_call

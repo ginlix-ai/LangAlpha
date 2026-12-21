@@ -3,6 +3,10 @@
 import json
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from langchain_core.messages import AIMessage
 
 _cli = Path(__file__).resolve().parents[2] / "cli"
 try:
@@ -24,8 +28,7 @@ if any(not re.fullmatch("[a-z][a-z0-9-]*", name) for name in CLI_NAMES):
 CLI_COMMAND = "la" if "la" in CLI_NAMES else CLI_NAMES[0]
 # Stored runs and public shares can predate a switch from the stock CLI.
 # Only CLI_NAMES belongs on the computer's PATH.
-_recorded_names = dict.fromkeys((*CLI_NAMES, "langalpha", "la"))
-RECORDED_CLI_PROGRAM = "(?:" + "|".join(map(re.escape, _recorded_names)) + ")"
+RECORDED_CLI_NAMES = tuple(dict.fromkeys((*CLI_NAMES, "langalpha", "la")))
 CLI_NAMESPACE = _identity["namespace"]
 if not re.fullmatch("[a-z][a-z0-9]*", CLI_NAMESPACE):
     raise ValueError("Invalid CLI credential namespace")
@@ -52,3 +55,52 @@ def check_cli_bundle(bundle: Path) -> None:
         or built.get("namespace") != CLI_NAMESPACE
     ):
         raise ValueError("Missing or mismatched CLI identity. Rebuild the CLI with pnpm build.")
+
+
+# A command or code run that calls `la` answers with the rows the retired
+# account tools did, and its own text names the same ids. The match is loose
+# on purpose: a configured CLI name, bare, escaped past an alias
+# (`\la`) or ending a path, wherever a shell or a string literal could start a
+# program, and ending at a redirection (`la</dev/null`) or at an escaped quote,
+# as in arguments the stream could not parse (`[\"la\", ...]`). A command that
+# only mentions the word loses its text on a share; a real call left out would
+# publish another thread's output.
+_COMMAND_ARG = {"Bash": "command", "ExecuteCode": "code"}
+_PROGRAM = "|".join(map(re.escape, RECORDED_CLI_NAMES))
+_RUNS_CLI = re.compile(
+    rf"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?({_PROGRAM})(?=$|[\s;&|()`"'<>\\])"""
+)
+
+
+def cli_program(name: Any, args: Any) -> str | None:
+    """The first CLI name a Bash or ExecuteCode call may run.
+
+    Arguments the stream could not parse arrive as text, which still says
+    what ran.
+    """
+    arg = _COMMAND_ARG.get(name) if isinstance(name, str) else None
+    if arg is None:
+        return None
+    text = args.get(arg) if isinstance(args, dict) else args
+    match = _RUNS_CLI.search(text) if isinstance(text, str) else None
+    return match[1] if match else None
+
+
+CLI_CALLS_KEY = "cli_program_by_call"
+
+
+def stamp_cli_calls(message: "AIMessage") -> None:
+    """Keep custom commands recognizable after a rename or rollback.
+
+    Both agent runtimes save this on the reply before its tools run. Stock
+    names are always recognized, including on checkpoints without a stamp.
+    """
+    if CLI_NAMESPACE == "langalpha":
+        return
+    programs = {
+        call["id"]: program
+        for call in message.tool_calls
+        if call.get("id") and (program := cli_program(call.get("name"), call.get("args")))
+    }
+    if programs:
+        message.response_metadata[CLI_CALLS_KEY] = programs

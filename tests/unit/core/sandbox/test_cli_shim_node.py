@@ -54,6 +54,8 @@ def test_a_standalone_harness_needs_no_cli_but_a_bundle_needs_its_identity(tmp_p
 
 
 def test_stock_commands_still_identify_recorded_runs_after_a_switch(tmp_path):
+    from langchain_core.messages import AIMessage
+
     module = tmp_path / "src/config/cli.py"
     module.parent.mkdir(parents=True)
     shutil.copyfile(_CLI.parent / "src/config/cli.py", module)
@@ -63,11 +65,18 @@ def test_stock_commands_still_identify_recorded_runs_after_a_switch(tmp_path):
 
     configured = runpy.run_path(str(module))
     assert configured["CLI_NAMES"] == ("quillbox", "qbx")
-    recorded = re.compile(configured["RECORDED_CLI_PROGRAM"])
+    recorded = configured["cli_program"]
     for name in ("quillbox", "qbx", "langalpha", "la"):
-        assert recorded.fullmatch(name)
+        assert recorded("Bash", {"command": f"{name} threads list"}) == name
     for other in ("lab", "qbx-extra", "myquillbox"):
-        assert not recorded.fullmatch(other)
+        assert recorded("Bash", {"command": f"{other} threads list"}) is None
+    reply = AIMessage(content="", tool_calls=[
+        {"id": "a", "name": "Bash", "args": {"command": "qbx message targets"}},
+        {"id": "b", "name": "ExecuteCode", "args": {"code": "os.system('quillbox threads list')"}},
+        {"id": "c", "name": "Bash", "args": {"command": "qbx-extra message targets"}},
+    ])
+    configured["stamp_cli_calls"](reply)
+    assert reply.response_metadata["cli_program_by_call"] == {"a": "qbx", "b": "quillbox"}
 
 
 def test_installer_checks_the_bundle_against_the_active_identity(tmp_path):
