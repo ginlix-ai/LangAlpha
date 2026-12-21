@@ -394,11 +394,14 @@ npm pack
 For an app build, export the **whole repository** instead (`git archive HEAD`),
 run `pnpm install --frozen-lockfile` in the exported `cli/` first, then
 `node scripts/configure.mjs /absolute/path/to/identity.json --with-agent`.
-This regenerates the web grammar and renders CLI examples in exported
-Python, prompts and skills. Build the CLI, web, backend and desktop from
-that same export. Keep new examples in backticks or on a shell line
-starting with the command. Inspect the rendered examples when adding a
-new surface. Existing agent identity, workspace roots, computer token file,
+This regenerates the web grammar and renders CLI examples under `src/`
+and `plugins/`, excluding `AGENTS.md`. In Python strings and docstrings,
+wrap each command in backticks, for example `` `la threads list` ``.
+In `.md` and `.md.j2` files you can also start a shell line with `la`
+or `$ la`. Inspect the rendered examples when adding a new surface.
+Build the CLI, web, backend and desktop from that same export.
+
+Existing agent identity, workspace roots, computer token file,
 `LANGALPHA_NODE`, chart variables, HTTP headers and token formats stay unchanged.
 The backend and desktop copy `dist/la.mjs` and `sandbox/` together.
 Rebuild old bundles with `pnpm build` before installing on a computer.
