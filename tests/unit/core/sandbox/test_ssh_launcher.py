@@ -230,9 +230,9 @@ def test_busy_lock_defers_only_the_refresh_and_never_a_repair(tmp_path):
     (runtime / ".bootstrap.layers").write_text(f"browsers={bootstrap.layer_hashes(plan.groups)['browsers']}\n")
     script = bootstrap.bootstrap_script(lock_wait_s=0, computer="mine", plan=plan, join_only=True)
 
-    def start():
+    def start(*options):
         return subprocess.run(
-            ["bash", "-c", "uname() { echo Linux; }\n" + script],
+            ["bash", *options, "-c", "uname() { echo Linux; }\n" + script],
             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, timeout=5,
         ).returncode
 
@@ -240,10 +240,12 @@ def test_busy_lock_defers_only_the_refresh_and_never_a_repair(tmp_path):
     path = tmp_path / bootstrap.STATE_DIR / bootstrap.LOCK_FILE
     path.mkdir()
     assert start() == 0
+    assert start("--posix") == 0
     assert "launcher=" not in (runtime / ".bootstrap.layers").read_text()
     repair = computer / bootstrap.REPAIR_REQUEST
     repair.touch()
     assert start() != 0
+    assert start("--posix") != 0
     repair.unlink()
     path.rmdir()
     with path.open("w") as lock:

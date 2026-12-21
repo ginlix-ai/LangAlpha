@@ -673,7 +673,8 @@ defer_refresh() {{
   if [ -n "$R" ] && {f"current browsers {browser_layer}" if browser_layer else "false"} && stamped "$R"; then phase end; exit 0; fi
 }}
 phase lock
-exec 9>"$L/{LOCK_FILE}" || {{ defer_refresh; exit 1; }}
+# Open on the group. POSIX mode makes a failed open on exec fatal.
+{{ exec 9>&8; }} 8>"$L/{LOCK_FILE}" || {{ defer_refresh; exit 1; }}
 if ! lock 0; then
   defer_refresh
   lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
