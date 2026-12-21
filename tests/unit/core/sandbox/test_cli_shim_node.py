@@ -53,6 +53,23 @@ def test_a_standalone_harness_needs_no_cli_but_a_bundle_needs_its_identity(tmp_p
         runpy.run_path(str(module))
 
 
+def test_stock_commands_still_identify_recorded_runs_after_a_switch(tmp_path):
+    module = tmp_path / "src/config/cli.py"
+    module.parent.mkdir(parents=True)
+    shutil.copyfile(_CLI.parent / "src/config/cli.py", module)
+    manifest = tmp_path / "cli/sandbox/identity.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"command": "quillbox", "aliases": ["qbx"], "namespace": "quillbox"}))
+
+    configured = runpy.run_path(str(module))
+    assert configured["CLI_NAMES"] == ("quillbox", "qbx")
+    recorded = re.compile(configured["RECORDED_CLI_PROGRAM"])
+    for name in ("quillbox", "qbx", "langalpha", "la"):
+        assert recorded.fullmatch(name)
+    for other in ("lab", "qbx-extra", "myquillbox"):
+        assert not recorded.fullmatch(other)
+
+
 def test_installer_checks_the_bundle_against_the_active_identity(tmp_path):
     from src.config.cli import check_cli_bundle
 

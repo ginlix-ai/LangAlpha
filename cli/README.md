@@ -395,7 +395,10 @@ Rebuild old bundles with `pnpm build` before installing on a computer.
 The installer checks the bundle's executable names and namespace.
 Use separate computer roots for separate deployments. Start with a fresh
 root when changing executable names. An old shim can survive an in-place
-update. Jobs reject retired names and shares recognize the active names.
+update. Jobs reject retired names. Share redaction and automation results
+also recognize the stock commands in recorded runs. If you retire custom
+names, keep them in the recorded names in `src/config/cli.py` for as long
+as you keep that history.
 
 Choose distinct executable names (lowercase letters, digits and hyphens,
 starting with a letter) and a unique namespace (lowercase letters and digits,

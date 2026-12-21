@@ -12,7 +12,7 @@ import re
 from typing import Any, Literal
 
 import src.packs as packs
-from src.config.cli import CLI_PROGRAM
+from src.config.cli import RECORDED_CLI_PROGRAM
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.server.contracts.turn_kinds import is_notification_type
@@ -119,7 +119,7 @@ _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
 # publish another thread's output.
 _COMMAND_ARG = {"Bash": "command", "ExecuteCode": "code"}
 _RUNS_LA = re.compile(
-    rf"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?{CLI_PROGRAM}(?=$|[\s;&|()`"'<>\\])"""
+    rf"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?{RECORDED_CLI_PROGRAM}(?=$|[\s;&|()`"'<>\\])"""
 )
 
 

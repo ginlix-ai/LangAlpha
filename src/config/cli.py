@@ -22,7 +22,10 @@ CLI_NAMES = (_identity["command"], *_aliases)
 if any(not re.fullmatch("[a-z][a-z0-9-]*", name) for name in CLI_NAMES):
     raise ValueError("Invalid CLI executable name")
 CLI_COMMAND = "la" if "la" in CLI_NAMES else CLI_NAMES[0]
-CLI_PROGRAM = "(?:" + "|".join(map(re.escape, CLI_NAMES)) + ")"
+# Stored runs and public shares can predate a switch from the stock CLI.
+# Only CLI_NAMES belongs on the computer's PATH.
+_recorded_names = dict.fromkeys((*CLI_NAMES, "langalpha", "la"))
+RECORDED_CLI_PROGRAM = "(?:" + "|".join(map(re.escape, _recorded_names)) + ")"
 CLI_NAMESPACE = _identity["namespace"]
 if not re.fullmatch("[a-z][a-z0-9]*", CLI_NAMESPACE):
     raise ValueError("Invalid CLI credential namespace")

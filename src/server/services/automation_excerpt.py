@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
 
-from src.config.cli import CLI_PROGRAM
+from src.config.cli import RECORDED_CLI_PROGRAM
 from harness.agent.middleware.image_capture import (
     recorded_images,
     resolve_image_paths,
@@ -93,7 +93,7 @@ _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
 # One command on one line: a newline between words would start another.
 # Under any of the program's names, with its errors read too or not.
 _TARGETS_LOOKUP = re.compile(
-    rf"{CLI_PROGRAM}[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
+    rf"{RECORDED_CLI_PROGRAM}[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
 )
 
 
