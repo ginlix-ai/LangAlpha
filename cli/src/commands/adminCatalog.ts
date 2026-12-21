@@ -2,6 +2,7 @@
 // maintainers. Hidden from `la --help`; `la admin --help` lists them. Sent with a computer's
 // token, each one waits for the user's OK in the app (the server holds it; `Api.send` waits).
 import { resolve } from "node:path";
+import { CLI_NAME } from "../name.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { p } from "../http.js";
 import { print, table } from "../output.js";
@@ -35,7 +36,7 @@ export const adminCatalog: Command[] = [
     operands: ["folder"],
     flags: {
       note: { ...NOTE, help: "what changed in this version, kept with it" },
-      draft: { type: "bool", help: "publish as a draft: only you get it until `la admin catalog live` makes it live" },
+      draft: { type: "bool", help: `publish as a draft: only you get it until \`${CLI_NAME} admin catalog live\` makes it live` },
     },
     hidden: true,
     async run({ api, args, json }) {
@@ -65,7 +66,7 @@ export const adminCatalog: Command[] = [
   }),
   command({
     words: ["admin", "catalog", "unpublish"],
-    summary: "take a catalog skill's live version down, so it reaches no one; its versions stay, and `la admin catalog live` puts one back",
+    summary: `take a catalog skill's live version down, so it reaches no one; its versions stay, and \`${CLI_NAME} admin catalog live\` puts one back`,
     operands: ["name"],
     hidden: true,
     async run({ api, args, json }) {
@@ -174,7 +175,7 @@ export const adminCatalog: Command[] = [
   }),
   command({
     words: ["admin", "catalog", "dismiss"],
-    summary: "dismiss an open request for a catalog skill's audience, by the id `la admin catalog requests` shows",
+    summary: `dismiss an open request for a catalog skill's audience, by the id \`${CLI_NAME} admin catalog requests\` shows`,
     operands: ["request-id"],
     hidden: true,
     async run({ api, args, json }) {

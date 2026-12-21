@@ -3,7 +3,7 @@ import { CliError, Exit } from "./errors.js";
 import { type Api, p, type RequestOptions } from "./http.js";
 import { print, printable } from "./output.js";
 import { frames, type SseFrame } from "./sse.js";
-import { CLI_NAME } from "./name.js";
+import { CLI_NAME, displayName } from "./name.js";
 
 /** What an interrupt asks about, as the server's HITL middleware puts it. */
 export interface ActionRequest {
@@ -307,7 +307,7 @@ export function describeInterrupt(thread: string, interrupt: Interrupt): string 
   const requests = interrupt.action_requests;
   if (isOrder(interrupt)) {
     const orders = requests.map((r) => `  ${String(r.description ?? r.name ?? "an order")}\n`).join("");
-    return `The agent is waiting for you to approve an order:\n${orders}Approve or reject it in the LangAlpha app.\n`;
+    return `The agent is waiting for you to approve an order:\n${orders}Approve or reject it in the ${displayName} app.\n`;
   }
   const question = requests.find((r) => r.type === "ask_user_question");
   if (question) {

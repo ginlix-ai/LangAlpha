@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { ENV, displayName } from "../name.js";
 import { Args, asUsage, type Flag, type Flags, type Parsed, parse } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { bind as bindOperands, flagName, operandSpec, type Selection as GrammarSelection, select as selectIn } from "../grammar.js";
@@ -8,11 +9,11 @@ import { print } from "../output.js";
 export type Row = Record<string, unknown>;
 
 export const GLOBAL = {
-  server: { type: "string", value: "URL", help: "the LangAlpha server (else LANGALPHA_URL, the one you signed in to, or this build's default)" },
+  server: { type: "string", value: "URL", help: `the ${displayName} server (else ${ENV.url}, the one you signed in to, or this build's default)` },
   token: {
     type: "string",
     value: "T",
-    help: "a token for this call (else LANGALPHA_TOKEN, LANGALPHA_TOKEN_FILE, your sign-in)",
+    help: `a token for this call (else ${ENV.token}, ${ENV.tokenFile}, your sign-in)`,
   },
   json: { type: "bool", help: "machine-readable output; turn streams print one JSON event per line" },
   help: { type: "bool", short: "h", help: "show the commands, or one command's options" },

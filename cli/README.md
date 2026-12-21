@@ -29,13 +29,15 @@ Guides for each part of the CLI are in the [CLI docs](https://docs.langalpha.ai/
 
 The [signing in](https://docs.langalpha.ai/cli/signing-in/) and [sign-in commands](https://docs.langalpha.ai/cli/auth/) pages walk through each route.
 
-`langalpha` takes the first credential it finds:
+In a terminal, `langalpha` takes the first credential it finds.
 
 1. `--token T`
 2. `LANGALPHA_TOKEN`
 3. `LANGALPHA_TOKEN_FILE`, the file the server keeps fresh inside a computer
    (the agent's commands have it set). Read on every request, and again
    after a 401, since the server rewrites it under a running command.
+   A command stops if the file disappears, loses its server binding or
+   changes server, including its base path.
    Where it is set, nothing below is tried: a file with no token, or naming
    no server without `--server`, is an error.
 4. Your sign-in, from `langalpha login`, kept in `~/.config/langalpha/credentials.json`
@@ -45,6 +47,14 @@ The [signing in](https://docs.langalpha.ai/cli/signing-in/) and [sign-in command
    replaced meanwhile.
 5. None, which a self-hosted server in oss mode takes. Which server that is
    follows [Choosing the server](#choosing-the-server).
+
+In a computer job the server sets `LANGALPHA_SANDBOX_CLI` to the active
+namespace. The matching CLI uses the computer token file and ignores
+personal sign-ins and ambient URL and token variables. Explicit `--token`
+and `--server` still work. A different distribution refuses the job.
+Run `login` and `logout` outside jobs to manage personal sign-ins.
+Upgrade every CLI on the job's PATH. Older releases ignore the job marker
+and can still use personal sign-ins.
 
 `langalpha login` asks the server (`GET /api/v1/auth/cli`) how to sign in. It opens
 the browser (authorization code with PKCE, answered on a `127.0.0.1` port)
@@ -68,7 +78,10 @@ token, and otherwise reads a personal access token (`la_pat_...`) from stdin;
 
 Where `LANGALPHA_TOKEN_FILE` is set, the `base_url` in that file is the
 server instead of a saved sign-in or the default; `--server` or
-`LANGALPHA_URL` must then have the same origin, or the command is refused.
+`LANGALPHA_URL` must then name the same server including its base path.
+If you set both `LANGALPHA_URL` and `LANGALPHA_TOKEN`, overriding the URL
+with `--server` selects the other server's credentials. To supply a token
+for that server, pass `--token` explicitly.
 
 If `langalpha login` cannot reach the default and no sign-in is saved, it
 says to pass `--server URL` or set `LANGALPHA_URL`. To sign in to a
@@ -335,6 +348,74 @@ request is recorded with that thread, refused ones included
 it sends, is marked as from that thread (`origin: {type: agent, agent: cli}`),
 which the app shows as "From another thread". The thread is the command's
 own report: another process on the computer could send a sibling's id.
+
+## Building a separate distribution
+
+The stock build uses `sandbox/identity.json`. To make a second install, put a
+manifest like this **outside** the source tree. All fields except `aliases`
+are required. Omit it or pass `[]` to install only the main command.
+
+```json
+{
+  "packageName": "quillbox-cli",
+  "command": "quillbox",
+  "aliases": ["qbx"],
+  "displayName": "Quill Box",
+  "namespace": "quillbox",
+  "defaultServer": "https://api.example.test"
+}
+```
+
+From the repository root, configure a fresh export once. Configuration
+writes the export's npm manifest, package README, identity and shim. Keep
+the generated files out of the upstream checkout.
+
+```bash
+stage=$(mktemp -d)
+git archive HEAD cli | tar -x -C "$stage"
+cd "$stage/cli"
+node scripts/configure.mjs /absolute/path/to/identity.json
+pnpm install --frozen-lockfile
+pnpm build
+node scripts/check-package.mjs
+npm pack
+```
+
+For an app build, export the **whole repository** instead (`git archive HEAD`),
+run `pnpm install --frozen-lockfile` in the exported `cli/` first, then
+`node scripts/configure.mjs /absolute/path/to/identity.json --with-agent`.
+This regenerates the web grammar and renders CLI examples in exported
+Python, prompts and skills. Build the CLI, web, backend and desktop from
+that same export. Keep new examples in backticks or on a shell line
+starting with the command. Inspect the rendered examples when adding a
+new surface. Existing agent identity, workspace roots, computer token file,
+`LANGALPHA_NODE`, chart variables, HTTP headers and token formats stay unchanged.
+The backend and desktop copy `dist/la.mjs` and `sandbox/` together.
+Rebuild old bundles with `pnpm build` before installing on a computer.
+The installer checks the bundle's executable names and namespace.
+Use separate computer roots for separate deployments. Start with a fresh
+root when changing executable names. An old shim can survive an in-place
+update. Jobs reject retired names and shares recognize the active names.
+
+Choose distinct executable names (lowercase letters, digits and hyphens,
+starting with a letter) and a unique namespace (lowercase letters and digits,
+starting with a letter). Check the target machines for conflicting commands
+and environment variables before reserving names. An alias shares the main
+command's sign-ins. The example reads only `QUILLBOX_CLI_URL`, `QUILLBOX_CLI_TOKEN`,
+`QUILLBOX_CLI_TOKEN_FILE` and `QUILLBOX_CLI_ALLOW_HTTP` for connection settings.
+`QUILLBOX_CLI_NAME` selects a configured spelling for hints only.
+Profiles and refresh locks live under `$XDG_CONFIG_HOME/quillbox/` when
+the config home is absolute, otherwise under `~/.config/quillbox/`. Explicit `--server` and `--token` still win. As in the
+stock CLI, set the matching URL when supplying a token directly.
+
+`QUILLBOX_CLI_DEFAULT_SERVER` overrides the manifest at build time.
+Use the same environment for the build and package check. The check compares
+the embedded identity, including the effective default server.
+A distributor owns the endpoint and issuer checks, package metadata,
+versioning, registry permissions and release workflow. Use a fresh package
+name and HTTPS for releases. The existing tag workflow publishes only the
+upstream package. Run the stock suites in the original checkout, then smoke
+test the staged package and app with temporary homes before release.
 
 ## Releasing
 

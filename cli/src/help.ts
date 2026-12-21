@@ -2,7 +2,7 @@ import { type Command, flagList, GLOBAL, listed, synopsis } from "./commands/com
 import { COMMANDS } from "./commands/index.js";
 import { Exit } from "./errors.js";
 import { VERSION } from "./http.js";
-import { CLI_NAME } from "./name.js";
+import { aliases, CLI_NAME, command, displayName } from "./name.js";
 import { printable } from "./output.js";
 
 // A synopsis this long or shorter keeps its summary on the same line.
@@ -22,10 +22,12 @@ export function help(): string {
   const group = (c: Command) => (c.words.length > 1 ? c.words[0] : "");
   const shown = listed(COMMANDS);
   const groups = [...new Set(shown.map(group))].map((g) => commandLines(shown.filter((c) => group(c) === g)));
-  return `langalpha ${VERSION}: LangAlpha from the command line
+  const note = aliases.length === 0 ? "" : aliases.length === 1 && aliases[0] === "la"
+    ? "\n       la is the short name, where your shell does not alias it to ls"
+    : `\n       Aliases: ${aliases.join(", ")}`;
+  return `${command} ${VERSION}: ${displayName} from the command line
 
-Usage: ${CLI_NAME} <command> [options]          ${CLI_NAME} <command> --help shows its options
-       la is the short name, where your shell does not alias it to ls
+Usage: ${CLI_NAME} <command> [options]          ${CLI_NAME} <command> --help shows its options${note}
 
 ${groups.join("\n\n")}
 

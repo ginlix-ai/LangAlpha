@@ -256,7 +256,7 @@ describe("vault import", () => {
     await run({ json: answering(answer) }, file, [["remove", ""]]);
     const text = String(out.mock.calls[0]![0]);
     expect(text).toContain("Skipped: B (already saved), line 3 (unparsed).");
-    expect(text).toContain("An import never replaces a saved secret; to change one, la vault request NAME");
+    expect(text).toContain("An import never replaces a saved secret; to change one, langalpha vault request NAME");
     expect(text).toContain(`Kept ${file}: it holds variables that were not imported.`);
     expect(existsSync(file)).toBe(true);
   });

@@ -151,7 +151,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
 
 #: Literals not yet read from the product, each waiting on the owner: skill
 #: text and plugin authors change LangAlpha's shipped skill bytes, a route's
-#: docstring is its published API description, and the CLI is another binary.
+#: docstring is its published API description.
 #: This table only shrinks; a new literal reads ``get_product().name`` instead.
 WAITING: dict[str, int] = {
     # The dashboard-page skill's description, which mirrors its SKILL.md.
@@ -180,15 +180,6 @@ WAITING: dict[str, int] = {
     # Route docstrings, which are the API's published descriptions.
     "src/server/app/computers.py": 1,
     "src/server/app/computers_ssh.py": 1,
-    # The la CLI.
-    "cli/src/commands/command.ts": 1,
-    "cli/src/commands/computers.ts": 1,
-    "cli/src/commands/models.ts": 1,
-    "cli/src/commands/threads.ts": 1,
-    "cli/src/help.ts": 1,
-    "cli/src/http.ts": 1,
-    "cli/src/login.ts": 1,
-    "cli/src/turn.ts": 1,
 }
 
 # The name as a word: ``LangAlphaHelper_`` and ``goToLangAlpha`` are identifiers.

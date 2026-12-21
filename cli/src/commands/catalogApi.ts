@@ -1,5 +1,6 @@
 // What `la catalog` and `la admin catalog` share: the catalog's records as the server
 // sends them, and how a command names a skill, a version or a team in it.
+import { CLI_NAME } from "../name.js";
 import { CliError, Exit, usage } from "../errors.js";
 import type { Api } from "../http.js";
 
@@ -82,7 +83,7 @@ export const catalogPage = (api: Api) => api.json<Page>("GET", `${CATALOG}/items
 /** The item `name` names in a listing, matched exactly. */
 export function itemIn(page: Page, name: string): Item {
   const found = page.items.find((i) => i.name === name);
-  if (!found) throw new CliError(`No skill named "${name}" in the catalog; \`la catalog list\` shows what is there`, Exit.notFound);
+  if (!found) throw new CliError(`No skill named "${name}" in the catalog; \`${CLI_NAME} catalog list\` shows what is there`, Exit.notFound);
   return found;
 }
 

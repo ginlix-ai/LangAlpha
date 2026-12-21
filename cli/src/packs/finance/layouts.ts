@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { CLI_NAME, ENV } from "../../name.js";
 import { CliError, usage } from "../../errors.js";
 import { p } from "../../http.js";
 import { print, table } from "../../output.js";
@@ -61,10 +62,10 @@ export const layouts: Command[] = [
     summary: "capture the visible layout from the MarketView tab that sent this message",
     flags: { current: { type: "bool", help: "use the originating layout" } },
     async run({ api, args, json }) {
-      if (!args.has("current")) throw usage("Use la layouts inspect --current.");
+      if (!args.has("current")) throw usage(`Use ${CLI_NAME} layouts inspect --current.`);
       const views = JSON.parse(process.env.LANGALPHA_CHART_VIEWS || process.env.PTC_CHART_VIEWS || "[]");
       const id = views.reverse().find((v: {layout?: {id?: string}}) => v.layout?.id)?.layout.id;
-      if (!id) throw usage("No open layout in this message. Use la layouts snapshot on the layout JSON.");
+      if (!id) throw usage(`No open layout in this message. Use ${CLI_NAME} layouts snapshot on the layout JSON.`);
       const { png, report } = await api.json<{png: string; report: string}>(
         "POST", p`/api/v1/users/me/market-layouts/inspect/${id}`, { body: {} });
       const dir = resolve(process.env.LANGALPHA_CHART_SNAPSHOT_DIR || process.env.PTC_CHART_SNAPSHOT_DIR || ".agents/charts");
@@ -126,6 +127,6 @@ export const layouts: Command[] = [
 
 // The standalone CLI can point at any server. Inside a computer, advertise
 // these commands only when the turn's server runs the finance pack.
-if (process.env.LANGALPHA_TOKEN_FILE && !process.env.LANGALPHA_MARKET_LAYOUTS) {
+if (process.env[ENV.tokenFile] && !process.env.LANGALPHA_MARKET_LAYOUTS) {
   for (const command of layouts) command.hidden = true;
 }

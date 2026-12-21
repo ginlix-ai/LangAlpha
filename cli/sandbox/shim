@@ -1,8 +1,6 @@
 #!/bin/sh
-# The CLI inside a computer, shipped as both `langalpha` and `la` on every
-# agent command's PATH. The bundle sits beside this directory;
-# LANGALPHA_TOKEN_FILE says where its token is. The name it was run by goes
-# along, so its hints name a command that works here.
+# One copy per name on the agent's PATH. Pass the spelling through to
+# the bundle beside this directory so hints use a command that works here.
 name=${0##*/}
 # LANGALPHA_NODE is the desktop app's own binary where it runs this computer, a
 # Node the machine itself may not have.

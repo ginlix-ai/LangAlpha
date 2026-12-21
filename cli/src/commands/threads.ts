@@ -1,5 +1,5 @@
 import { type Api, p } from "../http.js";
-import { CLI_NAME } from "../name.js";
+import { CLI_NAME, displayName } from "../name.js";
 import { print, table } from "../output.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { isOrder, pendingInterrupt, shownAs, turn, type ThreadRef } from "../turn.js";
@@ -61,7 +61,7 @@ const answer = (verdict: "approve" | "reject") =>
       const ref = await threadRef(api, args.op("id"));
       const interrupt = await pendingInterrupt(api, ref, args.str("interrupt"));
       if (isOrder(interrupt)) {
-        throw new CliError(`Thread ${shownAs(ref)} is waiting on an order, which only the LangAlpha app approves or rejects`, Exit.auth);
+        throw new CliError(`Thread ${shownAs(ref)} is waiting on an order, which only the ${displayName} app approves or rejects`, Exit.auth);
       }
       const decision = { type: verdict, message: args.str("message") };
       const decisions = interrupt.action_requests.map(() => decision);

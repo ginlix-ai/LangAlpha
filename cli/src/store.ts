@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { namespace } from "./name.js";
 import { CliError, Exit } from "./errors.js";
 
 export interface OAuthLogin {
@@ -33,7 +34,10 @@ const LOCK_STALE_MS = 30_000;
 const LOCK_POLL_MS = 50;
 
 export function configDir(): string {
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "langalpha");
+  // Match the agent's file guards. A relative config home would put
+  // sign-ins inside whichever workspace the command ran in.
+  const home = process.env.XDG_CONFIG_HOME;
+  return join(home && isAbsolute(home) ? home : join(homedir(), ".config"), namespace);
 }
 
 /** Owner-only, including a directory an earlier version or the user made. */

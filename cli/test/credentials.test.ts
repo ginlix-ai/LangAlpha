@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
@@ -32,6 +32,16 @@ describe("resolveCredential", () => {
     expect(await fromFile.token()).toBe("lac1.file");
   });
 
+  it("uses only the selected server's credentials when overriding a URL and token pair", async () => {
+    const env = { LANGALPHA_URL: "https://one.test/root/", LANGALPHA_TOKEN: "first" };
+    const server = "https://two.test";
+    await saveLogin(server, { kind: "pat", token: "second" }, { select: true });
+    expect(await resolveCredential({ env, server }).token()).toBe("second");
+    expect(await resolveCredential({ env, server: "https://ONE.test:443/root" }).token()).toBe("first");
+    expect(await resolveCredential({ env, server: "https://one.test/other" }).token()).toBeUndefined();
+    expect(await resolveCredential({ env, server, token: "flag" }).token()).toBe("flag");
+  });
+
   it("offers the rewritten token after a 401, and only a different one", async () => {
     const file = join(dir, "t.json");
     writeFileSync(file, JSON.stringify({ token: "old", base_url: "http://box:8000" }));
@@ -41,6 +51,20 @@ describe("resolveCredential", () => {
     writeFileSync(file, JSON.stringify({ token: "new", base_url: "http://box:8000" }));
     expect(await cred.renew()).toBe(true);
     expect(await cred.token()).toBe("new");
+  });
+
+  it("refuses a rotated computer token if the file changes servers or loses the binding", async () => {
+    const file = join(dir, "token.json");
+    writeFileSync(file, JSON.stringify({ token: "first", base_url: "https://one.test" }));
+    const cred = resolveCredential({ env: { LANGALPHA_TOKEN_FILE: file } });
+    for (const base_url of ["https://two.test", "https://one.test/other", undefined]) {
+      writeFileSync(file, JSON.stringify({ token: "second", base_url }));
+      await expect(cred.renew()).rejects.toThrow("no longer holds a token");
+      await expect(cred.token()).rejects.toThrow("no longer holds a token");
+    }
+    rmSync(file);
+    await expect(cred.token()).rejects.toThrow("no longer holds a token");
+    await expect(cred.renew()).rejects.toThrow("no longer holds a token");
   });
 
   it("keeps a token file's token on the server it was issued for", async () => {

@@ -13,7 +13,7 @@ function run(version: string, tty = false) {
     stderr: { isTTY: tty, write: (s: string) => out.push(s) },
     exit: (c: number) => exits.push(c),
   };
-  new Function("process", src)(fake);
+  new Function("process", "laProgram", src)(fake, "langalpha");
   return { out: out.join(""), exits };
 }
 

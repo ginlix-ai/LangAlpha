@@ -1,6 +1,7 @@
 // What every `la drive` command shares: the Drive's answers as types, the
 // route prefix, the flags that name a space and a reason, and how a refusal is
 // put in the CLI's words.
+import { CLI_NAME } from "../name.js";
 import type { Flag, Flags } from "../args.js";
 import { CliError, Exit } from "../errors.js";
 import { type Api, p } from "../http.js";
@@ -62,12 +63,12 @@ export interface Version {
   is_text?: boolean;
 }
 
-export const SPACE: Flag = { type: "string", value: "SPACE", help: "the Drive space: its folder name under .agents/drive/ or its id (default: personal); `la drive spaces` lists them" };
+export const SPACE: Flag = { type: "string", value: "SPACE", help: `the Drive space: its folder name under .agents/drive/ or its id (default: personal); \`${CLI_NAME} drive spaces\` lists them` };
 export const TO_SPACE: Flag = { type: "string", value: "SPACE", help: "the space <to> is in, where it is not the source's" };
 export const NOTE: Flag = {
   type: "string",
   value: "WHY",
-  help: "why you made the change, in one line; kept with the version (a memo is changed after `la drive checkout`)",
+  help: `why you made the change, in one line; kept with the version (a memo is changed after \`${CLI_NAME} drive checkout\`)`,
 };
 
 export const base = (ctx: Pick<Ctx, "api" | "args">) => p`/api/v1/drive/${ctx.args.str("space") ?? "personal"}`;
@@ -149,7 +150,7 @@ const twoSpaces = (a: string, b: string, side?: "source" | "destination") =>
       ? `The source path is in ${b} but --space names ${a}. Name the source's space once; --to-space names where it goes.`
       : side === "destination"
         ? `The destination path is in ${b} but --to-space names ${a}. Name the destination's space once.`
-        : `This command names two Drive spaces, ${a} and ${b}, and acts in one. To move or copy a file between spaces, use \`la drive mv\` or \`la drive cp\`.`,
+        : `This command names two Drive spaces, ${a} and ${b}, and acts in one. To move or copy a file between spaces, use \`${CLI_NAME} drive mv\` or \`${CLI_NAME} drive cp\`.`,
     Exit.usage,
   );
 

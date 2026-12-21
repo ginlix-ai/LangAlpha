@@ -1,3 +1,4 @@
+import { displayName } from "./name.js";
 import type { Credential } from "./credentials.js";
 import { rawResponse } from "./rawHttp.js";
 import { CliError, detailMessage, detailReason, Exit, exitFor, unreachable } from "./errors.js";
@@ -99,7 +100,7 @@ const PENDING_PAUSE_MS = 1_000;
 /** On a success that took the user's OK in the app, naming that approval. */
 const APPROVED_HEADER = "x-langalpha-approved";
 /** Where the user answers an approval, in both lines that mention it. */
-const THE_APP = "the LangAlpha app";
+const THE_APP = `the ${displayName} app`;
 
 /** Minutes until the request expires, for the waiting line only. Measured
  *  from the reply's own `Date` when it has one, since the machine's clock may
