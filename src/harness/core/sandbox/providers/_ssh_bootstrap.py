@@ -468,7 +468,7 @@ def _launcher_steps(p: RuntimePaths, recorded: str) -> str:
   # never failing the install: browsing alone goes without. set -e does not
   # reach into an if's condition, so each write's failure is checked. The
   # mark goes first, so a launcher left half written is cleared as one.
-  if missing=$(PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -c {shlex.quote(_MISSING_BROWSERS)}) &&
+  if missing=$(PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -I -c {shlex.quote(_MISSING_BROWSERS)}) &&
     printf '%s\\n' "$missing" | while IFS= read -r f; do
       case "$f" in "$B"/*) ;; *) continue ;; esac
       rel="${{f#"$B"/}}"
@@ -507,7 +507,17 @@ def _chromium_steps(p: RuntimePaths, recorded: str) -> str:
 """
 
 
-def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: str) -> str:
+_LAYER_RECORDS = f"""current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
+record() {{
+  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
+  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
+}}
+"""
+
+
+def _browsers_layer(
+    p: RuntimePaths, groups: frozenset[str] | None, recorded: str, *, staged: bool = False
+) -> str:
     if not recorded:
         return ""
     steps = (
@@ -515,21 +525,24 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
         if groups is not None and "chromium" in groups
         else _launcher_steps(p, recorded)
     )
-    return f"""if ! current browsers {recorded}; then
-  phase browsers
+    # An interrupted helper finalization can have recorded a launcher layer
+    # without publishing the final stamp. Recreate its launchers on replay.
+    setup = f"""  phase browsers
   B="{p.browsers}"
-  mkdir -p "$B" || {{ echo "Could not create the browser directory." >&2; return 0; }}
-  # Whatever was installed is about to go, so neither the stamp nor the record
-  # may say it is there until these steps put it back.
-  rm -f "$R/{STAMP_FILE}"
   record browsers ""
+  mkdir -p "$B" || {{ echo "Could not create the browser directory." >&2; return 0; }}
   # Launchers from an earlier install go first, so the probe sees only
   # Playwright's own browsers. One that `playwright install` has since
   # replaced with the real build, marked complete, stays.
   for d in "$B"/*/; do
     if [ -f "$d.langalpha-launcher" ] && [ ! -f "${{d}}INSTALLATION_COMPLETE" ]; then rm -rf "$d"; fi
   done
-{steps}fi
+{steps}"""
+    if staged:
+        return setup
+    return f"""if ! current browsers {recorded}; then
+  rm -f "$R/{STAMP_FILE}"
+{setup}fi
 """
 
 
@@ -543,6 +556,50 @@ def _stamp(want: str, browsers: str) -> str:
     # A browsers layer that did not install leaves the stamp unwritten, so the
     # next start runs the script again and retries it.
     return f"if current browsers {browsers}; then\n  {write}\nfi"
+
+
+def preparation_stamp(plan: RuntimeBundle) -> str:
+    """The helper certifies Python packages before the backend sets up launchers."""
+    if plan.groups and "browsing" in plan.groups:
+        return _hash("python-only-v1", plan.fingerprint)
+    return plan.fingerprint
+
+
+def finish_launchers(
+    computer: str, source: str, active: str, candidate: str, plan: RuntimeBundle, wait: int
+) -> str:
+    """Finish only the acknowledged pin. Ordinary starts never join a Python-only stamp."""
+    assert plan.partial and plan.groups and "browsing" in plan.groups
+    if not re.fullmatch(r"(prep-)?[a-zA-Z0-9]{8}", active) or not re.fullmatch(
+        r"prep-[a-zA-Z0-9]{8}", candidate
+    ):
+        raise ValueError("Invalid runtime identity")
+    p = RuntimePaths.of("$L", "$R")
+    browsers = layer_hashes(plan.groups)["browsers"]
+    return f"""set -euo pipefail
+L="$HOME/{STATE_DIR}"; D="$HOME/{COMPUTERS}/"{shlex.quote(computer)}
+R="$L/runtime/{candidate}"
+exec 9>"$L/{LOCK_FILE}"
+{LOCK_SH}lock {int(wait)} || exit 75
+[ ! -e "$D/{REPAIR_REQUEST}" ] && [ ! -L "$R" ] && [ ! -e "$R/{CARRY_PENDING}" ] &&
+  grep -qxF {active} "$D/{RUNTIME_RECORD}" &&
+  grep -qxF {shlex.quote(source)} "$L/runtime/{active}/{STAMP_FILE}" &&
+  grep -qxF {candidate} "$D/{RUNTIME_RECORD}.full" || exit 75
+{_LAYER_RECORDS}current packages {package_layer(plan.groups, plan.digest)} || exit 75
+# A sibling may have finished this same candidate between the two locks.
+if grep -qxF {plan.fingerprint} "$R/{STAMP_FILE}"; then
+  current browsers {browsers} || exit 75
+  exit 0
+fi
+grep -qxF {preparation_stamp(plan)} "$R/{STAMP_FILE}" || exit 75
+phase() {{ :; }}
+setup_browsers() {{
+  {_browsers_layer(p, plan.groups, browsers, staged=True)}
+}}
+setup_browsers
+current browsers {browsers} || exit 1
+{_stamp(plan.fingerprint, browsers)}
+"""
 
 
 def package_sources(home: str, computer_dir: str) -> str:
@@ -651,12 +708,7 @@ uvo() {{
     {{ echo "The computer's folder is gone." >&2; exit 1; }}
   {f'rm -f {active}.full' if clear_candidate else ':'}
 }}
-current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
-record() {{
-  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
-  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
-}}
-{BROWSER_CARRY if plan else ""}
+{_LAYER_RECORDS}{BROWSER_CARRY if plan else ""}
 setup_browsers() {{
   {_browsers_layer(p, groups, layers["browsers"]) or ":"}
 }}

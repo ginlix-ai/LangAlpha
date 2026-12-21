@@ -322,9 +322,9 @@ impl server::Handler for Login {
         session: &mut Session,
     ) -> Result<()> {
         #[cfg(target_os = "linux")]
-        if name == "langalpha-inventory-v1"
-            || (name == "langalpha-prepare-v1" && crate::prepare::available())
-        {
+        let prepare = matches!(name, "langalpha-prepare-v1" | "langalpha-prepare-v2");
+        #[cfg(target_os = "linux")]
+        if name == "langalpha-inventory-v1" || (prepare && crate::prepare::available()) {
             let Some(channel) = self.channels.remove(&id) else {
                 session.channel_failure(id)?;
                 return Ok(());
@@ -332,11 +332,11 @@ impl server::Handler for Login {
             session.channel_success(id)?;
             let busy = self.machine.busy.hold();
             let home = self.machine.account.home.clone();
-            let prepare = name == "langalpha-prepare-v1";
+            let private_links = name == "langalpha-prepare-v2";
             tokio::spawn(async move {
                 let (rx, tx) = channel.split();
                 let result = if prepare {
-                    crate::prepare::run(rx, &home).await
+                    crate::prepare::run(rx, &home, private_links).await
                 } else {
                     drop(rx);
                     crate::inventory::report().await.map(|report| (0, report))

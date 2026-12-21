@@ -144,6 +144,7 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         working_dir: str,
         load_key: Callable[[], Awaitable[str]],
         bootstrap_timeout: int,
+        helper_prepare_browsing: bool = False,
         login_from: tuple[str, ...] = (),
         choice: RuntimeChoice = RuntimeChoice(),
     ) -> None:
@@ -155,6 +156,7 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         self._target = target
         self._load_key = load_key
         self._login_from = login_from
+        self._helper_prepare_browsing = helper_prepare_browsing
         self._choice = choice
         self._release_arch = None
 

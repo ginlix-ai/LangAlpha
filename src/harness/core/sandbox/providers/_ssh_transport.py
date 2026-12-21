@@ -594,8 +594,11 @@ class Link:
     async def helper_inventory(self) -> ScriptResult | None:
         return await self._helper_request("langalpha-inventory-v1", None, 15)
 
-    async def helper_prepare(self, payload: bytes, timeout: int) -> ScriptResult | None:
-        return await self._helper_request("langalpha-prepare-v1", payload, timeout)
+    async def helper_prepare(
+        self, payload: bytes, timeout: int, *, private_links: bool
+    ) -> ScriptResult | None:
+        name = "langalpha-prepare-v2" if private_links else "langalpha-prepare-v1"
+        return await self._helper_request(name, payload, timeout)
 
     async def _helper_request(self, name: str, payload: bytes | None, timeout: int) -> ScriptResult | None:
         """Old helpers refuse this subsystem. A transport failure still needs a retry."""

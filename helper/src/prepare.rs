@@ -17,6 +17,8 @@ const LIMIT: usize = HEADER + 256 * 1024;
 #[derive(serde::Deserialize)]
 struct Limits {
     timeout: Option<u64>,
+    #[serde(default)]
+    private_links: bool,
 }
 
 pub fn available() -> bool {
@@ -39,7 +41,7 @@ async fn request(mut rx: ChannelReadHalf) -> Result<Vec<u8>> {
     anyhow::bail!("incomplete preparation request")
 }
 
-pub async fn run(rx: ChannelReadHalf, home: &Path) -> Result<(u32, String)> {
+pub async fn run(rx: ChannelReadHalf, home: &Path, private_links: bool) -> Result<(u32, String)> {
     let Ok(request) = timeout(Duration::from_secs(10), request(rx)).await else {
         return Ok((124, String::new()));
     };
@@ -71,6 +73,7 @@ pub async fn run(rx: ChannelReadHalf, home: &Path) -> Result<(u32, String)> {
     // A worker can go away while the job remains live. Enforce its budget
     // here even if there is no SSH channel left to report the timeout.
     let limits: Limits = serde_json::from_slice(&bytes[HEADER..])?;
+    ensure!(limits.private_links == private_links);
     let seconds = limits.timeout.unwrap_or(1800).clamp(1, 1800);
     let mut cmd = Command::new("/usr/bin/timeout");
     cmd.args(["-k", "5"])

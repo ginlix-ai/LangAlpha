@@ -142,6 +142,29 @@ sending a plan, the backend checks that Python can start and import the
 installer's standard library modules. If the check fails, the backend
 uses the existing bootstrap with staged release files.
 
+For selections that include Browsing, the deployment setting
+`sandbox.ssh.helper_prepare_browsing` defaults to false. When enabled,
+the backend requests `langalpha-prepare-v2` with `private_links=true`.
+A v1 helper would ignore this field and can run out of space making a second copy of the
+unpacked wheels. Helper 0.5 requires this flag for v2 and rejects it on
+v1. A subsystem refusal keeps this selection on the original bootstrap.
+The helper uses a temporary uv cache inside the private build directory
+and hardlinks from it to the venv. It discards the cache before verification.
+It never links the venv to a shared wheel store or another runtime.
+
+Here `target` identifies the Python stage alone. The helper may also reuse
+a stage a sibling finished while this request was in flight. In that case
+both the final recipe (`ready`) and launcher layer (`browsers`) must match.
+After a matching receipt, the backend takes the bootstrap lock again, checks the active ID and stamp,
+the exact candidate pin, repair and carry markers and the package layer,
+then installs the same Playwright launchers as the bootstrap. Only that
+step writes the final recipe stamp. A lost reply leaves a reusable Python
+stage. Reuse also requires the matching package layer. A damaged record
+forces a rebuild on the next request. A launcher failure keeps the old
+runtime active. The backend never starts a second installer after the
+helper accepts the request. This path does not install Chrome, system
+packages or the browser engine.
+
 The request starts with the 32 lowercase hex characters of the computer's
 runtime ID and a newline. Up to 256 KiB of JSON follows, terminated by EOF.
 If the encoded plan exceeds that limit, the backend uses its staged
@@ -152,7 +175,8 @@ installer without opening a subsystem channel. The backend encoder in
   Until then the backend uses its own installer for other revisions.
 - `operation` is the durable upgrade ID. `active` names the expected runtime.
   `source`, `target` and `layer` are the prior and requested recipe stamps
-  and the package layer stamp.
+  and the package layer stamp. For v2, the requested stamp is specific to
+  the Python stage so older workers cannot join an unfinished candidate.
 - `timeout` is the backend bootstrap limit in seconds, including time
   waiting for the bootstrap lock. The helper caps detached work at 1,800
   seconds. For longer timeouts the backend uses the staged installer

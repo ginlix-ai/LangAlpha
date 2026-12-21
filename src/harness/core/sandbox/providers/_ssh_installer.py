@@ -18,7 +18,7 @@ from ._ssh_preflight import SYSTEM_PYTHON, inventory_script
 from ._ssh_report import receipt_script, transfer_report
 from ._ssh_transport import FramedResult, Link
 from .ssh_errors import SSHConnectError
-from ..runtime import ProgressReporter, RuntimePhase
+from ..runtime import ProgressReporter, RuntimePhase, SandboxTransientError
 
 if TYPE_CHECKING:
     from .ssh_runtime import SSHRuntime
@@ -79,15 +79,14 @@ class RuntimeInstaller:
         else:
             assert release.runtime
             digest, plan = release.runtime, None
-        # Ordinary joins and browser setup stay with the bootstrap.
         source = None
         if (
-            # v1 implements only the revision 2 layout. A new layout needs a new subsystem.
+            # Both helper protocols implement only the revision 2 layout.
             prepare_for is not None
-            and plan and plan.partial
+            and plan and plan.partial and plan.groups
             and bootstrap.RECIPE_REVISION == 2
             and self.timeout <= _ssh_prepare.MAX_TIMEOUT
-            and "browsing" not in choice.options
+            and ("browsing" not in plan.groups or self.runtime._helper_prepare_browsing)
             and answered_by_helper(self.link.conn)
         ):
             source = release.plan(self.runtime._choice, system_python=plan.system_python).fingerprint
@@ -138,18 +137,37 @@ class RuntimeInstaller:
             sources, rejected, downloaded = await self.stage(plan)
             report = transfer_report(release, choice, plan, sources, rejected, downloaded)
             if source and prepare_for is not None:
-                payload = _ssh_prepare.request(
+                request = _ssh_prepare.request(
                     self.runtime.id, prepare_for, source, active, release, plan, report,
                     pin=pin, timeout=self.timeout,
                 )
-                if await _ssh_prepare.send(
-                    self.link, payload, self.timeout, prepare_for, plan.fingerprint
-                ):
-                    return None
+                deadline = asyncio.get_running_loop().time() + self.timeout
+                candidate = await _ssh_prepare.send(self.link, request)
+                if candidate:
+                    if not request.browsing:
+                        return None
+                    return await self._finish_browsing(source, active, candidate, plan, deadline)
             receipt = receipt_script(report)
         else:
             await self.transfer(release.artifact(digest))
         return await bootstrap_once(False)
+
+    async def _finish_browsing(
+        self, source: str, active: str, candidate: str, plan: RuntimeBundle, deadline: float
+    ) -> FramedResult:
+        """Share the helper's original time budget with the final launcher step."""
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise SandboxTransientError("Browser preparation timed out.")
+        finish = bootstrap.finish_launchers(
+            self.runtime.id, source, active, candidate, plan, max(0, int(remaining) - 1)
+        )
+        result = await self.runtime._framed(
+            self.link, finish, timeout=remaining, computer=False
+        )
+        if result.timed_out or result.exit_code in (None, 75):
+            raise SandboxTransientError("Recheck the browser preparation.")
+        return result
 
     async def stage_browser(self, release: LinuxRelease, requirements: dict[str, str]) -> None:
         """Only send pins the installed browser and this release agree on."""

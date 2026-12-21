@@ -613,12 +613,18 @@ async fn linux_inventory_uses_a_read_only_subsystem() -> Result<()> {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn preparation_refuses_invalid_computer() -> Result<()> {
+    for name in ["langalpha-prepare-v1", "langalpha-prepare-v2"] {
+        reject_invalid_computer(name).await?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn reject_invalid_computer(name: &str) -> Result<()> {
     let rig = Rig::new()?;
     let handle = rig.login().await?;
     let mut channel = handle.channel_open_session().await?;
-    channel
-        .request_subsystem(true, "langalpha-prepare-v1")
-        .await?;
+    channel.request_subsystem(true, name).await?;
     channel.data(&b"../other\n{}"[..]).await?;
     channel.eof().await?;
     while let Some(msg) = channel.wait().await {
@@ -650,6 +656,41 @@ fn installer(script: &str) -> Result<(Rig, String)> {
     fs::write(&python, script)?;
     fs::set_permissions(&python, fs::Permissions::from_mode(0o700))?;
     Ok((rig, computer))
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_requires_the_negotiated_storage_mode() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ncat >/dev/null\nexit 0\n")?;
+    let handle = rig.login().await?;
+    for (name, links, expected) in [
+        ("langalpha-prepare-v2", true, 0),
+        ("langalpha-prepare-v2", false, 1),
+        ("langalpha-prepare-v1", true, 1),
+        ("langalpha-prepare-v1", false, 0),
+    ] {
+        let mut channel = handle.channel_open_session().await?;
+        channel.request_subsystem(true, name).await?;
+        channel
+            .data(
+                format!(
+                    r#"{id}
+{{"private_links":{links}}}"#
+                )
+                .as_bytes(),
+            )
+            .await?;
+        channel.eof().await?;
+        let mut status = None;
+        while let Some(msg) = channel.wait().await {
+            if let ChannelMsg::ExitStatus { exit_status } = msg {
+                status = Some(exit_status);
+                break;
+            }
+        }
+        assert_eq!(status, Some(expected));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
