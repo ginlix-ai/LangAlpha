@@ -12,6 +12,7 @@ only this turn machinery is shared.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import uuid
@@ -188,6 +189,39 @@ def message_turn(owed: Owed, request_key: str) -> tuple[str, dict]:
     return "messages", body
 
 
+@dataclass
+class TakenIn:
+    """What a pipeline's ``take_in`` hands the POST of a report's own turn:
+    the report as that turn tells it, and how the POST went (``settle``),
+    which says whether anything set up for the turn is kept."""
+
+    owed: Any
+    #: A POST that got no definite answer: it may have been admitted.
+    unanswered: bool = False
+    outcome: Optional[str] = None
+    #: The run the POST dispatched, or adopted as one an earlier POST of the
+    #: same request key started.
+    run_id: Optional[str] = None
+
+    async def on_unanswered(self) -> None:
+        self.unanswered = True
+
+    def settle(self, outcome: str, run_id: Optional[str] = None) -> None:
+        self.outcome, self.run_id = outcome, run_id
+
+    @property
+    def admitted_maybe(self) -> bool:
+        """Whether the turn may have been admitted: it was (``dispatched``,
+        an earlier POST's run adopted included), or a POST got no definite
+        answer. Every other outcome answered that nothing started."""
+        return self.unanswered or self.outcome == "dispatched"
+
+
+@contextlib.asynccontextmanager
+async def _as_is(owed: Any):
+    yield TakenIn(owed)
+
+
 @dataclass(frozen=True)
 class ReportPipeline:
     """One kind of report-back on its thread's own chain: how its executor
@@ -222,6 +256,10 @@ class ReportPipeline:
     owner: Optional[Callable[[Mapping[str, Any], Any], Awaitable["Owed | NotOwed"]]] = None
     #: The thread route and body of the turn an owed report posts.
     turn: Callable[[Any, str], tuple[str, dict]] = message_turn
+    #: Around the POST of a report's own turn: sets up what the turn is to
+    #: carry (``TakenIn``), as the turn is admitted, and keeps it only if
+    #: the turn may have been. None posts the report as it is.
+    take_in: Optional[Callable[[Mapping[str, Any], Any], Any]] = None
     #: Park behind a thread that holds notifications, until a turn's ending
     #: releases the job. False for a kind the thread is held for, whose
     #: verdict decides when it may post: a refused POST asks again by the
@@ -327,35 +365,37 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         ):
             return None
 
-        route, body = p.turn(verdict, p.request_key(job_id))
-        if card_run is not None:
-            logger.info(
-                f"{log} Setting aside the card of run {card_run} on thread "
-                f"{thread_id} for {subject}: unanswered past "
-                f"{parking_db.CARD_IDLE.total_seconds() / 60:.0f} min"
-            )
-            body = {**body, "set_aside_card_of": card_run}
-
         async def _still_due() -> bool:
             if p.still_due is not None:
                 return await p.still_due(job)
             return not isinstance(await p.verdict(job), NotOwed)
 
-        outcome, rb_run_id = await post_notification_turn(
-            thread_id=thread_id,
-            body=body,
-            user_id=verdict.user_id,
-            wait_cap=p.busy_cap,
-            heartbeat=_fence,
-            log_prefix=log,
-            subject=subject,
-            still_due=_still_due if p.recheck or p.still_due else None,
-            # A pipeline's own check asks whether the report may still be
-            # delivered at all, which an unanswered POST does not settle.
-            recheck_unanswered=p.still_due is not None,
-            room_fails_fast=True,
-            route=route,
-        )
+        async with (p.take_in(job, verdict) if p.take_in else _as_is(verdict)) as taken:
+            route, body = p.turn(taken.owed, p.request_key(job_id))
+            if card_run is not None:
+                logger.info(
+                    f"{log} Setting aside the card of run {card_run} on thread "
+                    f"{thread_id} for {subject}: unanswered past "
+                    f"{parking_db.CARD_IDLE.total_seconds() / 60:.0f} min"
+                )
+                body = {**body, "set_aside_card_of": card_run}
+            outcome, rb_run_id = await post_notification_turn(
+                thread_id=thread_id,
+                body=body,
+                user_id=verdict.user_id,
+                wait_cap=p.busy_cap,
+                heartbeat=_fence,
+                log_prefix=log,
+                subject=subject,
+                still_due=_still_due if p.recheck or p.still_due else None,
+                # A pipeline's own check asks whether the report may still be
+                # delivered at all, which an unanswered POST does not settle.
+                recheck_unanswered=p.still_due is not None,
+                on_unanswered=taken.on_unanswered,
+                room_fails_fast=True,
+                route=route,
+            )
+            taken.settle(outcome, rb_run_id)
         if outcome == "lost":
             return None  # reclaimed: the live owner resumes; no teardown
         if outcome == "full":

@@ -442,7 +442,7 @@ async def test_analyst_offer_steers_an_owed_report():
     assert offer.job_id == "job-1"
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     )
     assert offer.shown["report_source"] == {
@@ -610,7 +610,7 @@ async def test_analyst_offer_carries_where_the_work_was_asked_for_inline():
 
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     ) + build_directive_reminder(
         [DirectiveContext(content="Asked in a Slack conversation.")]

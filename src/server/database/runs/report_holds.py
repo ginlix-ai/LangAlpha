@@ -4,7 +4,8 @@ their close or release after, and the recently delivered ones a client that
 missed a wake reads back.
 """
 
-from typing import Any, Dict, List, Mapping, Sequence, Set
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
 
 from psycopg.rows import dict_row
 
@@ -138,7 +139,21 @@ async def close_unowed_held_alerts(job_ids: List[str], run_id: str) -> List[str]
             return [str(r[0]) for r in await cur.fetchall()]
 
 
-async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[str]:
+@dataclass(frozen=True)
+class HeldWatch:
+    """The report-back watch a live turn reserved for the watched messages
+    it takes in (``report_back.agent_message.watch_for_hold``): the thread
+    they report back to, the generation reserved for them, and their job
+    ids."""
+
+    home: str
+    gen: str
+    job_ids: Sequence[str]
+
+
+async def hold_steered_report_jobs(
+    job_ids: List[str], *, run_id: str, watch: Optional[HeldWatch] = None
+) -> List[str]:
     """Park report-backs and alerts a live turn is taking in as a steer,
     stamped with its run; returns the ids won.
 
@@ -156,15 +171,26 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
     closing text as a group chat's answer, since it may answer them: the
     same statement marks the call's stamp
     (``MIXED_CALL_SET_SQL``), so either both happen or neither.
+
+    ``watch`` is the report-back the live turn reserved for the watched
+    messages among them. The run reports back to one thread, so it takes
+    them only while it reports to ``watch.home`` or nowhere, and, holding
+    any, is stamped in the same transaction with the generation as its own,
+    the newest, as a hand-off steered into it is (``steers.admit_steer``);
+    each of those rows is marked with it (``watched_gen``), which is how the
+    run's ending knows its report covers that message
+    (``drop_reported_messages``). A message taken in unwired carries none.
     """
     if not job_ids:
         return []
+    watched = list(watch.job_ids) if watch else []
     async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.transaction(), conn.cursor() as cur:
             await cur.execute(
                 f"""
                 WITH owner AS (
-                    SELECT 1 FROM conversation_responses
+                    SELECT metadata->>'origin_home_thread_id' AS home
+                    FROM conversation_responses
                     WHERE conversation_response_id = %s::uuid
                       AND status = 'in_progress'
                     FOR NO KEY UPDATE
@@ -172,11 +198,14 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
                     UPDATE hook_outbox
                     SET next_retry_at = 'infinity'::timestamptz,
                         -- Parked: a due_at left on would let the claim take it.
-                        payload = (COALESCE(payload, '{{}}'::jsonb) - 'due_at')
+                        -- A watch marker is this hold's alone (below).
+                        payload = (COALESCE(payload, '{{}}'::jsonb) - 'due_at' - 'watched_gen')
                             || jsonb_build_object('steered_run_id', %s::text)
                     WHERE hook_outbox_id = ANY(%s::uuid[])
                       AND {alert_table().steerable_report_sql}
                       AND EXISTS (SELECT 1 FROM owner)
+                      AND (NOT hook_outbox_id = ANY(%s::uuid[])
+                           OR COALESCE((SELECT home FROM owner), %s) = %s)
                     RETURNING hook_outbox_id, hook_type, run_id
                 ), mixed AS (
                     UPDATE conversation_responses
@@ -187,9 +216,55 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
                 )
                 SELECT hook_outbox_id FROM held
                 """,
-                (run_id, run_id, job_ids, run_id, run_id),
+                (
+                    run_id,
+                    run_id,
+                    job_ids,
+                    watched,
+                    watch.home if watch else None,
+                    watch.home if watch else None,
+                    run_id,
+                    run_id,
+                ),
             )
-            return [str(r[0]) for r in await cur.fetchall()]
+            won = [str(r[0]) for r in await cur.fetchall()]
+            taken = sorted(set(won) & set(watched))
+            if watch and taken:
+                await cur.execute(_STAMP_NEWEST_SQL, {"run": run_id, "home": watch.home, "gen": watch.gen})
+                await cur.execute(
+                    """
+                    UPDATE hook_outbox
+                    SET payload = payload || jsonb_build_object('watched_gen', %s::text)
+                    WHERE hook_outbox_id = ANY(%s::uuid[])
+                    """,
+                    (watch.gen, taken),
+                )
+            return won
+
+
+# A run takes a watch in as its own: the thread it reports to, the newest
+# generation as its own, and the one it displaces kept with the new one in
+# ``dispatch_gens``, as ``steers.admit_steer`` stamps a hand-off steered in.
+_STAMP_NEWEST_SQL = """
+    UPDATE conversation_responses
+    SET metadata = COALESCE(metadata, '{}'::jsonb)
+        || jsonb_build_object(
+            'origin_home_thread_id', %(home)s::text,
+            'origin_dispatch_gen', %(gen)s::text,
+            'dispatch_gens',
+            (COALESCE(metadata->'dispatch_gens', '[]'::jsonb)
+                - %(gen)s::text
+                - COALESCE(metadata->>'origin_dispatch_gen', ''))
+            || CASE
+                WHEN metadata->>'origin_dispatch_gen' IS NULL
+                  OR metadata->>'origin_dispatch_gen' = %(gen)s
+                THEN '[]'::jsonb
+                ELSE jsonb_build_array(metadata->>'origin_dispatch_gen')
+               END
+            || jsonb_build_array(%(gen)s::text)
+        )
+    WHERE conversation_response_id = %(run)s::uuid
+"""
 
 
 async def release_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[str]:
@@ -233,6 +308,39 @@ async def unhold_run_reports(conn, thread_id: str, run_id: str) -> int:
               AND {alert_table().report_types_sql}
             """,
             (thread_id, str(thread_id), run_id),
+        )
+        return cur.rowcount
+
+
+async def drop_reported_messages(conn, thread_id: str, run_id: str) -> int:
+    """At a stopped or failed ``run_id``'s finalize, on the caller's
+    connection: close the watched messages it held and never read whose
+    report-back it carries (the hold marked them with a generation the run
+    took), as
+    the run's ending drops the agents' hand-off steers it took
+    (``steers.settle_run_steers``). Its report says it stopped or failed;
+    delivered again, the message would start a turn that reports a second
+    time. The hold goes with it, as a dropped steer's does
+    (``_closed_steer_set``): ``steered_run_id`` on a closed message names
+    the run that read it, and this run did not."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            UPDATE hook_outbox o
+            SET status = 'done', completed_at = NOW(), next_retry_at = NULL,
+                payload = o.payload - 'steered_run_id'
+            FROM conversation_responses r
+            WHERE r.conversation_response_id = %s::uuid
+              AND o.status = 'pending'
+              AND o.conversation_thread_id = %s
+              AND o.hook_type = 'agent_message'
+              AND o.payload->>'steered_run_id' = %s::text
+              AND o.payload->>'sender_thread_id' = r.metadata->>'origin_home_thread_id'
+              AND (o.payload->>'watched_gen' = r.metadata->>'origin_dispatch_gen'
+                   OR COALESCE(r.metadata->'dispatch_gens', '[]'::jsonb)
+                      ? (o.payload->>'watched_gen'))
+            """,
+            (run_id, thread_id, run_id),
         )
         return cur.rowcount
 

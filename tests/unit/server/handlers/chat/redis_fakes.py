@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from src.server.contracts import handoff_keys as keys
-from src.server.services.report_back.handoff import pointer, reserve
+from src.server.services.report_back.handoff import phantoms, pointer, reserve
 
 
 class FakePipeline:
@@ -305,7 +305,7 @@ class FakeClient:
                     self.sets[set_key].discard(member)
                     removed += 1
             return removed
-        if script is reserve.ORPHAN_RESOLVE_LUA:
+        if script is phantoms.ORPHAN_RESOLVE_LUA:
             (
                 origin_key,
                 watch_key,
@@ -435,6 +435,10 @@ class FakeClient:
                 self.sets.setdefault(user_key, set()).add(analyst_id)
             self.ttls[user_key] = int(ttl)
             og = json.loads(origin_json)
+            if isinstance(prev, dict):
+                og["prev_origin"] = json.dumps(
+                    {k: v for k, v in prev.items() if k != "prev_origin"}
+                )
             og["owns_watch"] = not in_watch
             og["owns_user"] = not in_user
             if isinstance(prev, dict) and isinstance(
