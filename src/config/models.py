@@ -385,6 +385,18 @@ class SharedWorkspacesPolicy(BaseModel):
     )
 
 
+class BotsPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    others_may_call: StrictBool = Field(
+        default=True,
+        description=(
+            "Others in the user's group chats calling the user's bots, on the "
+            "user's credits, where the user lets them"
+        ),
+    )
+
+
 class PolicyLayer(BaseModel):
     """Restrictions on what users may do, one layer of the effective policy.
 
@@ -420,6 +432,7 @@ class PolicyLayer(BaseModel):
     shared_workspaces: SharedWorkspacesPolicy = Field(
         default_factory=SharedWorkspacesPolicy
     )
+    bots: BotsPolicy = Field(default_factory=BotsPolicy)
 
 
 class MarketWatchConfig(BaseModel):
