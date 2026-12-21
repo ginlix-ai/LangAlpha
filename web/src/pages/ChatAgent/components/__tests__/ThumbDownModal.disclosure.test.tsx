@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import { screen } from '@testing-library/react';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
@@ -9,7 +10,9 @@ vi.mock('@/hooks/useReportsEnabled', () => ({ useReportsState: () => state.repor
 
 function open(reports: boolean | undefined, humanReview = true) {
   state.reports = reports;
-  renderWithProviders(<ThumbDownModal isOpen humanReview={humanReview} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+  const onSubmit = vi.fn();
+  renderWithProviders(<ThumbDownModal isOpen humanReview={humanReview} onSubmit={onSubmit} onCancel={vi.fn()} />);
+  return onSubmit;
 }
 
 // The server forwards a thumbs-down whenever the deployment takes reports, so
@@ -21,10 +24,23 @@ describe('ThumbDownModal: what it says about where the rating goes', () => {
     expect(screen.queryByText('Request human review')).not.toBeInTheDocument();
   });
 
-  it('offers a review where reports reach the team', () => {
-    open(true);
+  it('lets the user opt in to human review by keyboard', async () => {
+    const user = userEvent.setup();
+    const submit = open(true);
     expect(screen.getByText(/goes to our team/)).toBeInTheDocument();
-    expect(screen.getByText('Request human review')).toBeInTheDocument();
+    const reason = screen.getByRole('button', { name: 'Too slow' });
+    await user.click(reason);
+    expect(reason).toHaveAttribute('aria-pressed', 'true');
+    await user.tab();
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    await user.tab();
+    const consent = screen.getByRole('checkbox', { name: 'Request human review' });
+    expect(consent).toHaveFocus();
+    expect(consent).not.toBeChecked();
+    await user.keyboard('[Space]');
+    expect(consent).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Submit report' }));
+    expect(submit).toHaveBeenCalledWith(['Too slow'], null, true);
   });
 
   it('keeps it local where the deployment takes no reports', () => {
