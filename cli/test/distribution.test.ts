@@ -152,9 +152,13 @@ it("isolates both distributions' defaults, tokens, per-server sign-ins, refresh 
     await expect(other(["whoami"], { ...job, QUILLBOX_CLI_TOKEN_FILE: "" })).rejects.toThrow("needs QUILLBOX_CLI_TOKEN_FILE");
     await other(["whoami"], job);
     expect(seen.at(-1)).toBe("/api/v1/auth/principal Bearer computer");
-    await other(["whoami", "--token", "direct"], job);
-    expect(seen.at(-1)).toBe("/api/v1/auth/principal Bearer direct");
-    await other(["whoami", "--token", "direct", "--server", shared], job);
+    const before = seen.length;
+    await expect(other(["whoami", "--token", "direct"], job)).rejects.toThrow("--token requires --server");
+    await expect(other(["whoami", "--token", "direct"], {
+      ...job, QUILLBOX_CLI_URL: "", QUILLBOX_CLI_TOKEN_FILE: "",
+    })).rejects.toThrow("--token requires --server");
+    expect(seen).toHaveLength(before);
+    await other(["whoami", "--token", "direct", "--server", shared], { ...job, QUILLBOX_CLI_TOKEN_FILE: "" });
     expect(seen.at(-1)).toBe("/login/api/v1/auth/principal Bearer direct");
     await other(["whoami"], env);
     expect(seen.at(-1)).toBe("/api/v1/auth/principal Bearer computer");

@@ -50,8 +50,9 @@ In a terminal, `langalpha` takes the first credential it finds.
 
 In a computer job the server sets `LANGALPHA_SANDBOX_CLI` to the active
 namespace. The matching CLI uses the computer token file and ignores
-personal sign-ins and ambient URL and token variables. Explicit `--token`
-and `--server` still work. A different distribution refuses the job.
+personal sign-ins and ambient URL and token variables. In a job, `--token`
+requires `--server` so the computer cannot choose where to send your token.
+A different distribution refuses the job.
 Run `login` and `logout` outside jobs to manage personal sign-ins.
 Upgrade every CLI on the job's PATH. Older releases ignore the job marker
 and can still use personal sign-ins.

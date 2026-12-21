@@ -50,10 +50,13 @@ export function resolveCredential(opts: CredentialOptions = {}): Credential {
   if (job) {
     // A retired shim may still point at this bundle after an update.
     if (job !== namespace || !invokedProgram) throw new CliError(`${CLI_NAME} is not this computer's configured CLI.`, Exit.auth);
-    if (opts.token && opts.server) return overTls(fixed(trimUrl(opts.server), opts.token));
+    if (opts.token) {
+      // A computer's token file only names the recipient of its own token.
+      if (!opts.server) throw new CliError("In a computer job, --token requires --server.", Exit.auth);
+      return overTls(fixed(trimUrl(opts.server), opts.token));
+    }
     if (!filePath) throw new CliError(`This computer needs ${ENV.tokenFile}.`, Exit.auth);
-    const computer = tokenFile(opts.server, filePath);
-    return opts.token ? overTls(fixed(computer.baseUrl, opts.token)) : computer;
+    return tokenFile(opts.server, filePath);
   }
   // A token paired with a URL belongs to that server. --server alone
   // selects the other server's credentials, never forwards the pair.
