@@ -482,7 +482,9 @@ class MCPServerConnector:
                 headers=headers,
                 timeout=timeout or httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
                 auth=auth,
-                follow_redirects=False,
+                # The SDK follows redirects within an origin itself, whatever
+                # ``follow_redirects`` says, and stops only at this.
+                max_redirects=0,
                 trust_env=False,
                 transport=transport if pinned is None else _PinnedTransport(pinned, transport),
             )

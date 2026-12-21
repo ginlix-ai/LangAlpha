@@ -63,7 +63,7 @@ DEFAULT_DEPENDENCIES = [
     # Core
     # Exact pin, never a range: mcp_setup joins this list into a shell
     # command, where "<" would parse as a redirect.
-    "mcp==2.0.0",
+    "mcp==2.4.0",
     "fastapi",
     "pandas",
     "requests",

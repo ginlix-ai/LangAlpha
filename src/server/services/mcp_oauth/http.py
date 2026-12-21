@@ -276,6 +276,8 @@ def pinned_stream_client(
     return httpx2.AsyncClient(
         transport=PinnedSessionTransport(target, max_bytes=max_bytes),
         follow_redirects=False,
+        # The MCP SDK ignores the line above and stops only at this.
+        max_redirects=0,
         trust_env=False,
         timeout=DEFAULT_TIMEOUT,
         # The transport owns Host, the SNI pin and the framing headers

@@ -204,8 +204,8 @@ def relay_http_client(**kwargs: Any) -> Any:
         if token:
             request.headers[EXECUTION_HEADER] = token
 
-    # ``follow_redirects`` is what the factory already does and not one of its
-    # parameters, so the transport passing it explicitly has to be dropped.
+    # The transport passes ``follow_redirects``, which is not one of the
+    # factory's parameters; the SDK decides redirects itself.
     kwargs.pop("follow_redirects", None)
     client = create_mcp_http_client(**{k: v for k, v in kwargs.items() if v is not None})
     client.event_hooks.setdefault("request", []).append(attach_grant)
