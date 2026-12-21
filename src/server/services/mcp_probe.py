@@ -45,6 +45,7 @@ from src.server.models.mcp_server import (
 )
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.http import (
+    DISCOVERY_MAX_BYTES,
     OAuthHopBlocked,
     oauth_http_client,
     pinned_discovery_client,
@@ -694,7 +695,7 @@ async def _probe(
     timeout_s: float,
     secrets: tuple[str, ...],
 ) -> ProbeOutcome:
-    from harness.core.mcp_schema import client_identity
+    from harness.core.mcp_schema import client_identity, list_all_tools
     from src.server.services.mcp_discovery import sanitize_discovered_tools
 
     # The first attempt's failure, when it never connected and a second one
@@ -733,10 +734,15 @@ async def _probe(
                         target, headers=headers
                     ) as http_client:
                         # The streams context manager IS the SDK's Transport
-                        # protocol.
-                        transport = streamable_http_client(url, http_client=http_client)
+                        # protocol. Its own 1 MiB cap on a streamed reply gives
+                        # way to the one the pinned client already holds.
+                        transport = streamable_http_client(
+                            url,
+                            http_client=http_client,
+                            max_sse_event_size=DISCOVERY_MAX_BYTES,
+                        )
                         async with Client(transport) as client:
-                            result = await client.list_tools(cache_mode="refresh")
+                            listed = await list_all_tools(client)
                             # The handshake already asked who this is; read it
                             # here rather than reconnect later. Never raises.
                             identity = client_identity(client)
@@ -783,8 +789,9 @@ async def _probe(
             "input_schema": t.input_schema or {},
             "output_schema": getattr(t, "output_schema", None),
             "read_only_hint": read_only_hint(t),
+            "meta": t.meta,
         }
-        for t in result.tools
+        for t in listed
     ]
     kept, skipped = sanitize_discovered_tools(raw)
     return ProbeOutcome(

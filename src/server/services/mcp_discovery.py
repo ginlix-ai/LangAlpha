@@ -16,6 +16,7 @@ from typing import Any
 
 from harness.config.core import MCPServerConfig
 from harness.core.mcp_sanitize import (
+    app_only,
     compact_data_shape,
     discovery_affecting_payload,
     sanitize_tool_name,
@@ -158,7 +159,8 @@ def sanitize_discovered_tools(
     Keeps the ORIGINAL tool name (wrappers must call the server by its real
     name; identifier sanitization happens again at codegen), but drops tools
     whose names cannot become a legal identifier or that collide after
-    sanitization, sanitizes description text, and enforces count/size caps.
+    sanitization, drops tools meant only for the server's own app, sanitizes
+    description text, and enforces count/size caps.
     Returns ``(kept, skipped)`` where skipped entries are ``(name, reason)``.
 
     The schema container is validated here, not downstream: a malformed
@@ -175,6 +177,9 @@ def sanitize_discovered_tools(
     shapes = []
     for tool in tools:
         name = str(tool.get("name") or "")
+        if app_only(tool.get("meta")):
+            skipped.append((name, "only the server's own app may call it"))
+            continue
         sanitized = sanitize_tool_name(name)
         if sanitized is None:
             skipped.append((name, "name is not a valid Python identifier"))
