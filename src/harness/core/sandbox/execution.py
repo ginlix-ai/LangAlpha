@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from src.config.cli import CLI_NAMESPACE, CLI_TOKEN_ENV
 from src.observability import (
     safe_record,
     sandbox_execute_duration_ms,
@@ -296,9 +297,9 @@ def _job_env(
         WORKSPACE_CONFIG_ENV: sandbox.workspace().mcp_client_config,
         # A script's prints reach the log as they happen.
         "PYTHONUNBUFFERED": "1",
-        # Where the `la` CLI finds the token and address it calls the API
-        # with; absent until the server writes one.
-        "LANGALPHA_TOKEN_FILE": sandbox.layout.cli_token,
+        # A different CLI on the login PATH must not use a personal sign-in.
+        "LANGALPHA_SANDBOX_CLI": CLI_NAMESPACE,
+        CLI_TOKEN_ENV: sandbox.layout.cli_token,
     }
     if context.thread_id:
         env[SNAPSHOT_DIR_ENV] = sandbox.workspace().join(

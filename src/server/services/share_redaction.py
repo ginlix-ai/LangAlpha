@@ -12,6 +12,7 @@ import re
 from typing import Any, Literal
 
 import src.packs as packs
+from src.config.cli import CLI_PROGRAM
 from harness.agent.middleware.direct_mcp import METADATA_KEY
 from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.server.contracts.turn_kinds import is_notification_type
@@ -110,7 +111,7 @@ _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
 }
 # A command or code run that calls `la` answers with the rows the retired
 # account tools did, and its own text names the same ids. The match is loose
-# on purpose: the word `la` or `langalpha`, bare, escaped past an alias
+# on purpose: a configured CLI name, bare, escaped past an alias
 # (`\la`) or ending a path, wherever a shell or a string literal could start a
 # program, and ending at a redirection (`la</dev/null`) or at an escaped quote,
 # as in arguments the stream could not parse (`[\"la\", ...]`). A command that
@@ -118,7 +119,7 @@ _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
 # publish another thread's output.
 _COMMAND_ARG = {"Bash": "command", "ExecuteCode": "code"}
 _RUNS_LA = re.compile(
-    r"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?(?:la|langalpha)(?=$|[\s;&|()`"'<>\\])"""
+    rf"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?{CLI_PROGRAM}(?=$|[\s;&|()`"'<>\\])"""
 )
 
 

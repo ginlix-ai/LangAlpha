@@ -17,6 +17,7 @@ import structlog
 from chartkit import protocol as chart_protocol
 
 from harness.core.paths import SandboxLayout
+from src.config.cli import CLI_NAMES, check_cli_bundle
 
 from .browser_runtime import protocol as browser_protocol
 from .livefs_runtime import protocol as livefs_protocol
@@ -133,8 +134,6 @@ TOOLSET_SOURCE_DIR = Path(__file__).with_name("toolset_runtime")
 _CLI_BIN = PurePosixPath(SandboxLayout.CLI_BIN_DIR).relative_to(
     SandboxLayout.INTERNAL_SRC_DIR
 )
-#: The names the CLI answers to on a computer's PATH.
-CLI_NAMES = ("langalpha", "la")
 #: Names the directory that ``sitecustomize.py`` chdirs into.
 TURN_CWD_ENV = "LANGALPHA_TURN_CWD"
 #: Names the file ``sitecustomize.py`` writes a code run's own unhandled
@@ -414,9 +413,9 @@ def _internal_package_uploads(
         files.append((data, Path(TOOLSET_SOURCE_DIR.name) / name, None))
     cli_bundle = src_dir.parent / "cli" / "dist" / "la.mjs"
     if cli_bundle.is_file():
+        check_cli_bundle(cli_bundle)
         files.append((cli_bundle, Path(_CLI_BIN.parent, "la.mjs"), None))
-        # Run by name from PATH, so executable. `langalpha` is the CLI's name,
-        # `la` its short one; one shim answers to both.
+        # Run by name from PATH, one shim per configured spelling.
         shim = src_dir.parent / "cli" / "sandbox" / "shim"
         for name in CLI_NAMES:
             files.append((shim, Path(_CLI_BIN, name), 0o755))

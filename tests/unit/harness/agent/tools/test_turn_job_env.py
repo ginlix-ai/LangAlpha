@@ -56,6 +56,8 @@ class TestJobEnv:
 
     def test_the_turn_adds_its_views(self):
         env = self._env(JobContext(thread_id="t1", env={CHART_VIEWS_ENV: _VIEWS}))
+        assert env["LANGALPHA_SANDBOX_CLI"] == "langalpha"
+        assert env["LANGALPHA_TOKEN_FILE"] == "/root/_internal/la/token"
         assert env[_EARLIER[CHART_VIEWS_ENV]] == _VIEWS
         assert env["MCP_TRACE_FILE"] == "/root/.jobs/c1/trace"
         assert env[_EARLIER[CHART_FILE_ENV]] == f"/root/.jobs/c1/{OUTBOX_FILE}"

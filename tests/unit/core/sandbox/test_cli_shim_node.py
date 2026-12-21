@@ -1,10 +1,16 @@
 """The computer's ``langalpha`` shim, run by ``/bin/sh`` where no ``node`` is
 on the PATH, as on a Mac whose Homebrew is off an SSH login's PATH: it names
-the Node lines the bundle's own guard takes, so a Node 23 reads as too old."""
+the Node lines the bundle's own guard takes, including the version floor."""
 
+import json
 import re
+import runpy
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 _CLI = Path(__file__).resolve().parents[4] / "cli"
 SHIM = _CLI / "sandbox" / "shim"
@@ -13,7 +19,7 @@ GUARD = _CLI / "scripts" / "node-guard.js"
 
 def _guard_floors() -> str:
     found = re.search(
-        r'"langalpha needs (Node\.js [^(]+?) \(this is', GUARD.read_text()
+        r'" needs (Node\.js [^(]+?) \(this is', GUARD.read_text()
     )
     assert found is not None, "node-guard.js no longer says which Node it needs"
     return found[1]
@@ -32,3 +38,45 @@ def test_no_node_names_the_lines_the_guard_takes(tmp_path):
     assert done.stdout == ""
     assert _guard_floors() in done.stderr
     assert done.stderr.startswith("shim: ")
+
+
+def test_a_standalone_harness_needs_no_cli_but_a_bundle_needs_its_identity(tmp_path):
+    module = tmp_path / "src/config/cli.py"
+    module.parent.mkdir(parents=True)
+    shutil.copyfile(_CLI.parent / "src/config/cli.py", module)
+    standalone = runpy.run_path(str(module))
+    assert standalone["CLI_NAMES"] == ("langalpha", "la")
+    bundle = tmp_path / "cli/dist/la.mjs"
+    bundle.parent.mkdir(parents=True)
+    bundle.touch()
+    with pytest.raises(FileNotFoundError):
+        runpy.run_path(str(module))
+
+
+def test_installer_checks_the_bundle_against_the_active_identity(tmp_path):
+    from src.config.cli import check_cli_bundle
+
+    bundle = tmp_path / "la.mjs"
+    manifest = json.loads((_CLI / "sandbox/identity.json").read_text())
+
+    def write(**changes):
+        bundle.write_text("#!/usr/bin/env node\n// cli-identity " + json.dumps({**manifest, **changes}) + "\n")
+
+    write()
+    check_cli_bundle(bundle)
+    for change in ({"namespace": "quillbox"}, {"aliases": []}, {"command": "quillbox"}):
+        write(**change)
+        with pytest.raises(ValueError, match="mismatched CLI identity"):
+            check_cli_bundle(bundle)
+    for header in ("", "// cli-identity {", "// cli-identity {}", "// cli-identity null"):
+        bundle.write_text("#!/usr/bin/env node\n" + header)
+        with pytest.raises(ValueError, match="Rebuild the CLI"):
+            check_cli_bundle(bundle)
+
+
+def test_backend_can_import_cli_identity_before_the_sandbox():
+    subprocess.run(
+        [sys.executable, "-c", "from src.config.cli import CLI_NAMES"],
+        cwd=_CLI.parent,
+        check=True,
+    )

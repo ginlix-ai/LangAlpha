@@ -10,6 +10,7 @@ import structlog
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.provenance.trace import RELAY_CALL_KEY
 from harness.core.sandbox import drive_mount, livefs_mount
+from src.config.cli import protected_config_dirs
 
 logger = structlog.get_logger(__name__)
 
@@ -52,7 +53,10 @@ async def run_guarded(
         error = (file_tools_errors or {}).get(only, file_tools_error)
         return error.format(dir=only), {"mcp_trace": []}
     folder = await backend.config_folder()
-    if folder is not None and re.search(rf"{re.escape(folder)}(?![\w.-])", text, re.IGNORECASE):
+    if folder is not None and any(
+        re.search(rf"{re.escape(path)}(?![\w.-])", text, re.IGNORECASE)
+        for path in protected_config_dirs(folder)
+    ):
         # Here, not at the top: the middleware package imports the tools.
         from harness.agent.middleware.tool.protected_path import BLOCKED_RESPONSE
 

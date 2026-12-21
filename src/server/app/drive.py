@@ -28,6 +28,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
+from src.config.cli import CLI_COMMAND
 from src.config.core import get_infrastructure_config
 from src.server import runtime
 from src.server.app.drive_http import Errors, actor, byte_range, etag_of, http_error, receive
@@ -496,7 +497,7 @@ async def list_versions(
 #: What a computer's agent is told when it asks to clear a file's history.
 CLEAR_REFUSED = (
     "Only the user clears a file's earlier versions, from the Drive page or "
-    "their own la login. Ask them to."
+    f"their own {CLI_COMMAND} login. Ask them to."
 )
 
 
