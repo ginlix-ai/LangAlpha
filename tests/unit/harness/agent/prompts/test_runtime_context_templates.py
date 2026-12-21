@@ -458,7 +458,7 @@ class TestTheRosterSplit:
 
     def test_the_main_prompt_points_at_the_baseline_element(self):
         prompt = init_loader().get_system_prompt()
-        assert "`<mcp-servers>` element of the runtime-context block" in prompt
+        assert "servers listed in `<mcp-servers>` in the runtime context" in prompt
 
     def test_a_subagent_states_its_roster_inline(self):
         rendered = init_loader().render(

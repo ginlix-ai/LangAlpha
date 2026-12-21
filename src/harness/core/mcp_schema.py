@@ -403,10 +403,12 @@ class MCPToolInfo:
         filled_params: frozenset[str] = frozenset(),
         *,
         read_only_hint: bool = False,
+        output_schema: dict[str, Any] | None = None,
     ) -> None:
         self.name = name
         self.description = description
         self.input_schema = input_schema
+        self.output_schema = output_schema
         self.server_name = server_name
         #: The parameters of the server's ``host_arguments`` the relay fills
         #: on this tool's calls (``hide_host_arguments``); any other it takes

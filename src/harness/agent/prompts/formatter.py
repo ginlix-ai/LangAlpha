@@ -6,19 +6,21 @@ and are kept in Python rather than templates.
 
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 
+from harness.core.mcp_examples import example_call
 from harness.core.mcp_sanitize import (
     is_untrusted_server,
     sanitize_tool_markdown,
     sanitize_tool_name,
     sanitize_tool_text,
     selected_tools,
+    wrapper_name,
 )
-from harness.core.mcp_schema import base_annotation, prompt_parameters
+from harness.core.mcp_schema import MCPToolInfo, base_annotation, prompt_parameters
 from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
@@ -577,6 +579,25 @@ def _format_tool_summary_detailed(
     return "\n".join(lines)
 
 
+def _compact_example(server: str, tools: list[MCPToolInfo]) -> str | None:
+    """Pick one short, copyable import and call from the available wrappers."""
+    if sanitize_tool_name(server) != server:
+        return None
+    for tool in tools:
+        call = example_call(tool, show_enum_default=True)
+        if not call or len(call) > 120:
+            continue
+        output = getattr(tool, "output_schema", None)
+        properties = output.get("properties") if isinstance(output, dict) else None
+        data = properties.get("data") if isinstance(properties, dict) else None
+        if isinstance(data, dict) and data.get("type") == "array":
+            call += "['data'][-3:]"
+        else:
+            call = f"str({call})[:500]"
+        return f"from tools.{server} import {wrapper_name(tool.name)}\n    print({call})"
+    return None
+
+
 @dataclass(frozen=True)
 class RegistryTools:
     """One read of an MCP registry: its tools per server and its server configs.
@@ -587,6 +608,7 @@ class RegistryTools:
 
     tools_by_server: dict[str, list[dict]]
     server_configs: dict[str, Any]
+    examples: dict[str, str] = field(default_factory=dict)
 
     def servers(self) -> dict[str, Any]:
         """Each server it holds, with tools or a config, by name, with its
@@ -611,6 +633,7 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
                 s.name: s for s in mcp_registry.config.mcp.servers if s.enabled
             }
         tools_dict = {}
+        examples = {}
         for name, tools in tools_by_server.items():
             config = server_configs.get(name)
             if name.casefold() == "__init__":
@@ -618,7 +641,13 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
             untrusted = config is None or is_untrusted_server(config)
             selected = selected_tools(tools, untrusted=untrusted)
             tools_dict[name] = [tool.to_dict() for tool in selected]
-        return RegistryTools(tools_dict, server_configs)
+            if (
+                getattr(config, "source", None) == "builtin"
+                and getattr(config, "tool_exposure_mode", None) == "compact"
+                and (example := _compact_example(name, selected))
+            ):
+                examples[name] = example
+        return RegistryTools(tools_dict, server_configs, examples)
     except Exception:
         logger.warning("failed to build MCP tool summary", exc_info=True)
         return None
@@ -656,6 +685,11 @@ def format_registry_tools(
         summary = format_tool_summary(
             tools_dict, mode=mode, server_configs=tools.server_configs
         )
+        # Subagents share the registry snapshot but have different visible servers.
+        for name in tools_dict:
+            if name in tools.examples:
+                summary = f"Example:\n    {tools.examples[name]}\n\n{summary}"
+                break
         if lead:
             summary = (
                 f"\nPrefer these servers: {', '.join(lead)}. Use another only when "

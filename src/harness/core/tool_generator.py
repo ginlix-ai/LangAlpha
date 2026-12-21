@@ -21,7 +21,7 @@ import structlog
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
-from .mcp_examples import example_inputs
+from .mcp_examples import example_call
 from .mcp_input_shape import SHAPE_LABEL, parameter_shapes
 from .mcp_sanitize import (
     DEFAULT_TOOL_TEXT_MAX_LEN,
@@ -470,9 +470,9 @@ except ImportError:
         lines.append("Returns:")
         lines.append(indent(_escape(docs.returns or "Tool execution result"), "    "))
 
-        example_call = self._render_example_call(tool, bindings)
-        if example_call:
-            lines.extend(["", "Example:", f"    result = {_escape(example_call)}"])
+        call = example_call(tool)
+        if call:
+            lines.extend(["", "Example:", f"    result = {_escape(call)}"])
 
         return indent("\n".join(lines), "    ").lstrip()
 
@@ -496,23 +496,6 @@ except ImportError:
             elif not info["required"]:
                 parts.append("[default outside allowed values, pass an explicit value]")
         return (" " + " ".join(parts)) if parts else ""
-
-    def _render_example_call(
-        self, tool: MCPToolInfo, bindings: list[_ParamBinding]
-    ) -> str | None:
-        """Only show an executable example for an explicitly read-only tool."""
-        if getattr(tool, "read_only_hint", False) is not True:
-            return None
-        params = {b.wire: b.info for b in bindings if b.wire not in tool.filled_params}
-        for args in example_inputs(tool.input_schema, params):
-            values = [f"{b.py}={args[b.wire]!r}" for b in bindings if b.wire in args]
-            call = f"{wrapper_name(tool.name)}({', '.join(values)})"
-            # The example must fit both renderers without truncation or a fence breakout.
-            if len(call) + call.count("\\") > DEFAULT_TOOL_TEXT_MAX_LEN:
-                continue
-            if not any(fence in call for fence in ('"""', "'''", "```")):
-                return call
-        return None
 
     def generate_tool_documentation(
         self, tool: MCPToolInfo, *, untrusted: bool = False
@@ -591,14 +574,14 @@ except ImportError:
 
         doc += f"## Returns\n\n{returns}\n\n"
 
-        example_call = self._render_example_call(tool, bindings)
-        doc += "## Example\n\n" if example_call else "## Import\n\n"
+        call = example_call(tool)
+        doc += "## Example\n\n" if call else "## Import\n\n"
         doc += "```python\n"
         doc += f"from tools.{tool.server_name} import {func_name}\n"
-        if example_call:
+        if call:
             # The values are already Python literals. Docstring escaping
             # would change their values when copied from Markdown.
-            doc += f"\nresult = {example_call}\n"
+            doc += f"\nresult = {call}\n"
             doc += "print(result)  # noqa: T201\n"
         doc += "```\n"
 

@@ -151,6 +151,15 @@ Set `tool_exposure_mode` to `compact` and publish choices in each tool's
 `tools/list` on discovery. It uses the wrapper's Python names and defaults.
 The same rules apply to bundled and connected servers.
 
+The registry adds one Python example above the listing. It takes the first
+short, validated read-only call from a visible bundled server in compact
+mode, in the agent's preferred server order. Declare `readOnlyHint` and
+supply [input examples](../mcp_servers/AGENT_CONTRACT.md#examples-for-generated-calls).
+If the output schema declares `data` as an array, the example prints its
+last three rows. Otherwise it prints up to 500 characters. Keep server
+instructions for constraints such as required date ranges. If no eligible
+call exists, the listing omits the example.
+
 - Use `enum` for a closed set. Up to ten short scalar values appear in full.
   Longer sets show the first three as examples. Put common values first.
   Identical choices for the same argument appear once per server. If the

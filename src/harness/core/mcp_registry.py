@@ -734,6 +734,7 @@ class MCPServerConnector:
             name=tool.name,
             description=tool.description or "",
             input_schema=view.schema,
+            output_schema=getattr(tool, "output_schema", None),
             server_name=self.config.name,
             filled_params=view.filled,
             read_only_hint=read_only_hint(tool),

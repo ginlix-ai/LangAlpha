@@ -24,7 +24,7 @@
         "price_data": {
           "tool_word": "market_data",
           "description": "Historical OHLCV and short sales.",
-          "instruction": "Intraday needs both dates.\n    from tools.price_data import get_short_data\n    print(get_short_data('AAPL', limit=2))",
+          "instruction": "Intraday bars require start_date and end_date.",
           "tool_exposure_mode": "compact"
         },
         "fundamentals": {
