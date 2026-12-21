@@ -30,6 +30,7 @@ FILE = "55555555-5555-4555-8555-555555555555"
 PATHS = [
     "/api/v1/group-chats",
     "/api/v1/group-chats/messages?chat=group:tsmc-4821",
+    "/api/v1/group-chats/members?chat=group:tsmc-4821",
     "/api/v1/group-chats/files?message=group:tsmc-4821/41",
     f"/api/v1/group-chats/files/{FILE}/content",
 ]
@@ -72,6 +73,7 @@ def reads():
         "read_messages": AsyncMock(return_value={"text": "No messages yet.", "matched": 0, "shown": 0, "messages": []}),
         "message_files": AsyncMock(return_value=[]),
         "readable_file": AsyncMock(),
+        "chat_members": AsyncMock(return_value={"text": "People: 1", "people": [], "complete": True, "bots": []}),
     }
     with patch.multiple(READS, **mocks):
         yield SimpleNamespace(**mocks)
@@ -188,6 +190,20 @@ async def test_a_messages_files_are_listed(client, caller, reads):
 
 
 @pytest.mark.asyncio
+async def test_a_chats_members_are_read_as_typed(client, caller, reads):
+    resp = await client.get("/api/v1/group-chats/members", params={"chat": "group:tsmc-4821"})
+    assert (resp.status_code, resp.json()) == (200, reads.chat_members.return_value)
+    reads.chat_members.assert_awaited_once_with(BOT, "group:tsmc-4821")
+
+
+@pytest.mark.asyncio
+async def test_members_need_a_chat(client, caller, reads):
+    resp = await client.get("/api/v1/group-chats/members")
+    assert resp.status_code == 422
+    reads.chat_members.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_files_need_a_message(client, caller, reads):
     resp = await client.get("/api/v1/group-chats/files")
     assert resp.status_code == 422
@@ -210,6 +226,7 @@ async def test_files_need_a_message(client, caller, reads):
     "path, service",
     [
         ("/api/v1/group-chats/messages?chat=tsmc-4821", "read_messages"),
+        ("/api/v1/group-chats/members?chat=tsmc-4821", "chat_members"),
         ("/api/v1/group-chats/files?message=tsmc-4821/41", "message_files"),
         (f"/api/v1/group-chats/files/{FILE}/content", "readable_file"),
     ],
@@ -247,3 +264,83 @@ async def test_a_files_bytes_are_served_inert(client, caller, reads):
     assert resp.headers["content-security-policy"] == "sandbox; default-src 'none'"
     # The CLI saves it under the name the listing gave: no disposition is sent.
     assert "content-disposition" not in resp.headers
+
+
+# -- a workspace bot, on its workspace's computer ---------------------------------
+
+HOLDER = "shared-6a3c1f3e-0000-4000-8000-0000000000aa"
+RUN = "66666666-6666-4666-8666-666666666666"
+CALLER_A = "u-caller-a"
+
+
+@pytest_asyncio.fixture
+async def holder_client():
+    from src.server.app.bot_group_chats import router
+    from src.server.utils.api import get_current_user_id
+
+    app = create_test_app(router)
+    app.dependency_overrides[get_current_user_id] = lambda: HOLDER
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+def shared_caller():
+    """The feature is on, and the command runs in a conversation of the
+    workspace bot ``b-9``, filed by the run ``RUN``."""
+    call = CliCall(MagicMock(), "c-1", CONVERSATION, run_id=RUN)
+    meta = AsyncMock(
+        return_value={
+            "user_id": HOLDER, "bot_id": "b-9", "bot_role": "conversation", "workspace_id": "w-1",
+            "bot_member_id": None,
+        }
+    )
+    with (
+        patch(f"{SEATS}.is_feature_enabled_system", return_value=True),
+        patch(f"{PRINCIPAL}.computer_call", return_value=call) as filed,
+        patch(f"{ROUTES}.get_thread_auth_meta", meta),
+        patch("src.server.services.bots.shared_calls.deployment_on", return_value=True),
+        patch(
+            "src.server.services.bots.shared_calls.org_allows", AsyncMock(return_value=True)
+        ) as allows,
+        patch(
+            "src.server.database.shared_workspaces.get_shared_workspace",
+            AsyncMock(return_value=MagicMock()),
+        ),
+    ):
+        yield SimpleNamespace(call=filed, meta=meta, allows=allows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("allowed", "status"), [(False, 404), (None, 503)])
+async def test_a_workspace_bot_reads_nothing_while_its_organization_has_them_off(
+    holder_client, shared_caller, reads, allowed, status
+):
+    """The holder's token holds ``groups:read`` while bots live there; the
+    organization's switch is read at use, as the workspace-bots routes read it."""
+    shared_caller.allows.return_value = allowed
+    resp = await holder_client.get("/api/v1/group-chats")
+    assert resp.status_code == status
+    reads.list_chats.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_id", [RUN, None])
+async def test_a_workspace_bot_reads_as_itself_whoever_filed_the_command(
+    holder_client, shared_caller, reads, run_id
+):
+    # No turn's caller is bound to the command, with a filing run or none.
+    shared_caller.call.return_value = CliCall(MagicMock(), "c-1", CONVERSATION, run_id=run_id)
+    resp = await holder_client.get("/api/v1/group-chats")
+    assert resp.status_code == 200
+    reads.list_chats.assert_awaited_once_with(GroupBot("b-9", HOLDER, workspace_id="w-1", shared=True))
+
+
+@pytest.mark.asyncio
+async def test_a_private_chats_turn_reads_as_the_bot_too(holder_client, shared_caller, reads):
+    shared_caller.meta.return_value = {
+        **shared_caller.meta.return_value, "bot_member_id": CALLER_A,
+    }
+    resp = await holder_client.get("/api/v1/group-chats")
+    assert resp.status_code == 200
+    reads.list_chats.assert_awaited_once_with(GroupBot("b-9", HOLDER, workspace_id="w-1", shared=True))

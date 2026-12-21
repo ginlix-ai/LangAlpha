@@ -119,6 +119,24 @@ async def test_a_handoff_approved_in_advance_runs_without_a_card(other_preferenc
 
 
 @pytest.mark.asyncio
+async def test_a_teammates_call_to_the_users_bot_asks_the_user_for_every_handoff(
+    other_preference, ran
+):
+    """The turn runs as the user, but they approved in advance only their own
+    agents' hand-offs, never one a teammate's words proposed."""
+    from src.server.contracts.group_chat import TEAMMATE_CALL_CONFIG_KEY
+
+    other_preference[AUTO_APPROVE_HANDOFFS] = True
+    out = await _agent(ran, "e").ainvoke(
+        {"messages": [("user", "go")]},
+        {"configurable": {"thread_id": "t5", TEAMMATE_CALL_CONFIG_KEY: "u-bo"}},
+    )
+
+    assert ran == []
+    assert out["__interrupt__"]
+
+
+@pytest.mark.asyncio
 async def test_turning_the_setting_on_while_a_card_waits_keeps_the_users_no(
     other_preference, ran
 ):

@@ -318,7 +318,11 @@ async def test_a_bots_turn_resolves_its_config_under_its_profile(deploy):
     ):
         resolver = thread_resolver(
             "u", "t", route, identity=SimpleNamespace(owner="u"),
-            thread={"bot_id": "b", "bot_role": "conversation"}, is_byok=False,
+            thread={
+                "bot_id": "b", "bot_role": "conversation", "bot_chat_id": None,
+                "workspace_shared_at": None,
+            },
+            is_byok=False,
         )
         await resolver(None)
         await resolver("other")
@@ -343,7 +347,10 @@ async def test_a_thread_a_bot_handed_work_to_resolves_with_every_part():
     ):
         resolver = thread_resolver(
             "u", "t", route, identity=SimpleNamespace(owner="u"),
-            thread={"bot_id": "b", "bot_role": "work"}, is_byok=False,
+            thread={
+                "bot_id": "b", "bot_role": "work", "bot_chat_id": None, "workspace_shared_at": None,
+            },
+            is_byok=False,
         )
         await resolver(None)
 
@@ -379,11 +386,15 @@ async def test_a_turn_resolves_and_builds_from_one_read_of_its_bot(deploy):
         patch("src.server.services.thread_agent._chat_handle", AsyncMock(return_value=None)),
         patch("src.server.services.egress.direct_tools.direct_tools_for_turn", AsyncMock()),
     ):
-        bot = await agent_profiles.TurnBot.read("b", user_id="u")
+        bot = await agent_profiles.TurnBot.read("b", user_id="u", chat=None)
         await thread_resolver(
             "u", "t", SimpleNamespace(workspace_id="ws-1", role="analyst"),
             identity=SimpleNamespace(owner="u"),
-            thread={"bot_id": "b", "bot_role": "conversation"}, is_byok=False, bot=bot,
+            thread={
+                "bot_id": "b", "bot_role": "conversation", "bot_chat_id": None,
+                "workspace_shared_at": None,
+            },
+            is_byok=False, bot=bot,
         )(None)
         inputs = await AgentInputs.read(
             SimpleNamespace(computer_id="c-1"), identity=TurnIdentity("u", "u", "u"),
@@ -411,6 +422,79 @@ def test_a_bot_on_the_default_profile_runs_the_ordinary_configuration(deploy):
     deploy("finance")
     with agent_profiles.TurnScope.of(_bot("general")).bound():
         assert release.configuration() != release.UNSCOPED
+
+
+OUTSIDE = {
+    "bot_id": "b", "bot_role": "conversation", "bot_member_id": None,
+    "bot_chat_id": "11111111-1111-4111-8111-11111111111A", "workspace_shared_at": None,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize(
+    ("thread", "saves_nothing"),
+    [
+        (OUTSIDE, True),
+        # For a chat of the bot's own workspace, a private chat, and a
+        # person's bot's.
+        ({**OUTSIDE, "workspace_shared_at": "2026-12-20"}, False),
+        ({**OUTSIDE, "bot_chat_id": None, "bot_member_id": "u"}, False),
+        ({**OUTSIDE, "bot_chat_id": None}, False),
+    ],
+    ids=["outside", "own-chat", "private-chat", "persons-bot"],
+)
+async def test_the_thread_alone_says_a_turn_saves_nothing(thread, saves_nothing, deleted):
+    """Whatever the bot's profile and tools, and with the bot gone since."""
+    from unittest.mock import AsyncMock
+
+    from harness.agent.prompts import release
+
+    found = None if deleted else _bot("general")
+    with patch("src.server.services.bots.profile.read_bot_turn", AsyncMock(return_value=found)):
+        turn = await agent_profiles.TurnBot.of_thread(thread, user_id="u")
+    assert turn.scope.saves_nothing is saves_nothing
+    assert (turn.chat is not None and turn.chat.outside) is saves_nothing
+    with turn.scope.bound():
+        # A pin taken by a turn that saves is never read as one that does not.
+        assert (release.configuration() != _configuration_of(found)) is saves_nothing
+
+
+def _configuration_of(bot) -> object:
+    from harness.agent.prompts import release
+
+    with agent_profiles.TurnScope.of(bot).bound():
+        return release.configuration()
+
+
+def test_a_row_without_what_decides_it_is_refused_not_read_as_ordinary():
+    from src.server.contracts.group_chat import chat_for, is_chat_conversation
+
+    for missing in ("bot_chat_id", "workspace_shared_at"):
+        row = {k: v for k, v in OUTSIDE.items() if k != missing}
+        with pytest.raises(KeyError):
+            chat_for(row)
+    with pytest.raises(KeyError):
+        is_chat_conversation({"bot_id": "b", "bot_role": "conversation"})
+    assert chat_for(None) is None and not is_chat_conversation(None)
+
+
+def test_a_turn_names_the_chats_its_conversation_lets_it():
+    """For another workspace's chat that chat alone, for one of the bot's own
+    workspace that workspace's, and anywhere else whatever its seats cover."""
+    from src.server.contracts.group_chat import GroupBot, chat_for
+
+    chat = OUTSIDE["bot_chat_id"]
+    outside = GroupBot("b", "shared-x", "w", shared=True, chat=chat_for(OUTSIDE))
+    assert outside.names(chat, "other")
+    assert not outside.names("another", "other") and not outside.names("another", "w")
+    inside = GroupBot(
+        "b", "shared-x", "W", shared=True,
+        chat=chat_for({**OUTSIDE, "workspace_shared_at": "2026-12-20"}),
+    )
+    assert inside.names(chat, "w") and inside.names("another", "w")
+    assert not inside.names("another", "other")
+    assert GroupBot("b", "u").names("another", "other")
 
 
 def test_a_skill_command_outside_a_bots_profile_is_left_as_text(deploy):

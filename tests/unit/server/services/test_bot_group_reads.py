@@ -132,7 +132,7 @@ def _read(address: str):
 async def test_a_read_asks_whether_the_bot_was_called_and_a_post_only_its_seat(db, to_read):
     asked, unasked = (db.may, db.may_post) if to_read else (db.may_post, db.may)
     await reach(BOT, "group:tsmc-4821", to_read=to_read)
-    asked.assert_awaited_once_with("b-1", ALAN, THREAD)
+    asked.assert_awaited_once_with("b-1", ALAN, THREAD, caller=None)
     unasked.assert_not_awaited()
 
 
@@ -151,8 +151,8 @@ async def test_a_read_asks_whether_the_bot_was_called_and_a_post_only_its_seat(d
 )
 async def test_an_address_names_the_chat_with_or_without_its_prefix(db, address, number):
     got = await _read(address)
-    db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821")
-    db.may.assert_awaited_once_with("b-1", ALAN, THREAD)
+    db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821", within=None)
+    db.may.assert_awaited_once_with("b-1", ALAN, THREAD, caller=None)
     assert (got.thread_id, got.handle) == (THREAD, "tsmc-4821")
     if number is None:
         assert got.post is None and got.top_id is None
@@ -167,7 +167,7 @@ async def test_the_old_slash_form_is_a_chat_name_not_message_41(db):
     """`tsmc-4821/41` is no longer a message address: the whole string is the chat."""
     db.resolve.return_value = None
     await _refused(_read("tsmc-4821/41"), "group_chat_not_found")
-    db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821/41")
+    db.resolve.assert_awaited_once_with(ALAN, "tsmc-4821/41", within=None)
     db.numbered.assert_not_awaited()
 
 
@@ -743,7 +743,7 @@ async def test_a_file_the_bot_may_read_is_its_row(db):
     with patch.object(files_db, "file_in_chat", AsyncMock(return_value=row)) as get:
         assert await bot_reads.readable_file(BOT, "f-1") == row
     get.assert_awaited_once_with("f-1")
-    db.may.assert_awaited_once_with("b-1", ALAN, THREAD)
+    db.may.assert_awaited_once_with("b-1", ALAN, THREAD, caller=None)
 
 
 # -- the list ---------------------------------------------------------------------
@@ -769,3 +769,51 @@ async def test_the_list_names_each_chat_and_its_writers(db):
 async def test_the_list_of_a_bot_called_nowhere_says_none(db):
     db.called_threads.return_value = []
     assert await bot_reads.list_chats(BOT) == {"text": "group chats you were called in: none", "chats": []}
+
+
+# -- a workspace bot's reads, bound to where its request was let in --------------
+
+HOLDER = "shared-5f19e0c2"
+SHARED_BOT = GroupBot("b-1", HOLDER, workspace_id="w-bot", shared=True)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_list_is_bound_to_its_holder_and_workspace(db):
+    """``readable_workspaces`` and the bulk read both name the holder and
+    workspace the request was let in for, so a move that commits between
+    them reads nothing with the new workspace's reach."""
+    callee = {"bot_id": "b-1", "holder_id": HOLDER, "workspace_id": "w-bot"}
+    seats = [{"workspace_id": "w-bot", "thread_id": None}]
+    with (
+        patch(
+            "src.server.database.shared_bots.callees", AsyncMock(return_value={"b-1": callee})
+        ),
+        patch(
+            "src.server.services.bots.shared_calls.readable_workspaces",
+            AsyncMock(return_value=seats),
+        ) as readable,
+    ):
+        await bot_reads.list_chats(SHARED_BOT)
+    readable.assert_awaited_once_with(callee, holder_id=HOLDER, workspace_id="w-bot")
+    db.called_threads.assert_awaited_once_with(
+        "b-1", seats, limit=bot_reads.CHATS + 1, bound=(HOLDER, "w-bot")
+    )
+    db.counting.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bot_moved_since_reads_no_chat(db):
+    """The row read now names the new holder: the real rule reads nothing."""
+    moved = {"bot_id": "b-1", "holder_id": "shared-new", "workspace_id": "w-new"}
+    db.called_threads.return_value = []
+    with (
+        patch("src.server.database.shared_bots.callees", AsyncMock(return_value={"b-1": moved})),
+        patch("src.server.services.bots.shared_calls.deployment_on", return_value=True),
+        patch(
+            "src.server.database.shared_workspaces.get_shared_workspace", AsyncMock()
+        ) as read,
+    ):
+        listed = await bot_reads.list_chats(SHARED_BOT)
+    assert listed["chats"] == []
+    read.assert_not_awaited()
+    assert db.called_threads.await_args.args[1] == []

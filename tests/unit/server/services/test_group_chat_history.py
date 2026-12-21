@@ -24,8 +24,9 @@ def _post(minute: int, text: str, **more) -> dict:
     """A post as the database reads it: number and post_id follow the minute."""
     row = {
         "post_id": f"p-{minute}", "number": minute, "author_kind": "member", "user_id": ALAN,
-        "user_name": "Alan", "bot_name": None, "to_bot_name": "Ada", "to_bot_handle": "ada",
-        "to_bot_owner_id": ALAN, "to_bot_owner_name": "Alan", "text": text,
+        "user_name": "Alan", "bot_name": None, "text": text,
+        "to_bots": [{"bot_id": "b-ada", "name": "Ada", "handle": "ada", "owner_id": ALAN,
+                     "owner_name": "Alan", "look": None}],
         "created_at": T0 + timedelta(minutes=minute), "post_seq": 100 + minute,
         "parent_id": None, "parent_number": None,
     }
@@ -35,7 +36,7 @@ def _post(minute: int, text: str, **more) -> dict:
 
 def _comment(minute: int, parent: int, text: str = "c", **more) -> dict:
     return _post(
-        minute, text, parent_id=f"p-{parent}", parent_number=parent, to_bot_name=None, **more
+        minute, text, parent_id=f"p-{parent}", parent_number=parent, to_bots=[], **more
     )
 
 
@@ -159,7 +160,7 @@ async def test_with_comment_counts_counts_only_top_level_messages(db):
 @pytest.mark.asyncio
 async def test_a_quote_reads_on_one_line_after_its_number_and_writer(db):
     (message,) = await history.with_comment_counts(
-        [_post(41, "so?", to_bot_name=None, **_quoting(quote_text='up, "not"\ndown ' + "w" * 300))],
+        [_post(41, "so?", to_bots=[], **_quoting(quote_text='up, "not"\ndown ' + "w" * 300))],
         HANDLE,
     )
     got = history.entry(message, UTC, cap=100)
@@ -172,8 +173,8 @@ async def test_a_quote_reads_on_one_line_after_its_number_and_writer(db):
 
 @pytest.mark.asyncio
 async def test_a_whole_quote_names_the_quoted_files_and_a_selection_does_not(db):
-    whole = _post(2, "this", to_bot_name=None, **_quoting(quote_post_text="", quote_file_names=["deck.pdf"]))
-    picked = _post(1, "that", to_bot_name=None, **_quoting(quote_text="the", quote_file_names=["deck.pdf"]))
+    whole = _post(2, "this", to_bots=[], **_quoting(quote_post_text="", quote_file_names=["deck.pdf"]))
+    picked = _post(1, "that", to_bots=[], **_quoting(quote_text="the", quote_file_names=["deck.pdf"]))
     picked_msg, whole_msg = await history.with_comment_counts([picked, whole], HANDLE)
     assert whole_msg.quoting.endswith("[files: deck.pdf]") and whole_msg.names_files
     assert picked_msg.quoting.endswith('"the"') and not picked_msg.names_files
@@ -181,7 +182,7 @@ async def test_a_whole_quote_names_the_quoted_files_and_a_selection_does_not(db)
 
 @pytest.mark.asyncio
 async def test_a_quote_whose_original_is_gone_keeps_its_words_and_names_nobody(db):
-    row = _post(2, "so?", to_bot_name=None, **_quoting(quote_post_id=None, quote_author_kind=None, quote_text="kept"))
+    row = _post(2, "so?", to_bots=[], **_quoting(quote_post_id=None, quote_author_kind=None, quote_text="kept"))
     (message,) = await history.with_comment_counts([row], HANDLE)
     assert message.quoting == '"kept"'
 
@@ -189,8 +190,8 @@ async def test_a_quote_whose_original_is_gone_keeps_its_words_and_names_nobody(d
 @pytest.mark.asyncio
 async def test_a_messages_files_are_named_on_its_line_three_at_most(db):
     got = await _entries([
-        _post(1, "see", to_bot_name=None, files=_files("deck.pdf")),
-        _post(2, "", to_bot_name=None, files=_files("a.pdf", "b]\n[x.xlsx", "c.csv", "d", "e")),
+        _post(1, "see", to_bots=[], files=_files("deck.pdf")),
+        _post(2, "", to_bots=[], files=_files("a.pdf", "b]\n[x.xlsx", "c.csv", "d", "e")),
     ])
     assert got == [
         "#1 [2026-12-15 09:01] Alan (fedc20) [files: deck.pdf]: see",
@@ -260,7 +261,7 @@ async def test_a_mention_is_never_held_up_by_its_context(db):
 
 @pytest.mark.asyncio
 async def test_a_call_from_comments_pushes_its_message_then_the_newest_comments(db):
-    parent = _post(1, "the message", to_bot_name=None)
+    parent = _post(1, "the message", to_bots=[])
     db["comment_summaries"].return_value = {"p-1": {"count": 9}}
     db["rows"].return_value = [_comment(m, 1, "c" * 600) for m in range(3, 10)]
     got = await history.recent_comments(THREAD, parent, UTC, leave_out="p-9", handle=HANDLE)
@@ -279,7 +280,7 @@ async def test_a_call_from_comments_pushes_its_message_then_the_newest_comments(
 
 @pytest.mark.asyncio
 async def test_a_call_from_comments_keeps_its_message_when_the_comments_fail(db):
-    parent = _post(1, "the message", to_bot_name=None)
+    parent = _post(1, "the message", to_bots=[])
     db["rows"].side_effect = RuntimeError("database down")
     got = await history.recent_comments(THREAD, parent, UTC, leave_out="p-9", handle=HANDLE)
     assert got.entries == ("#1 [2026-12-15 09:01] Alan (fedc20): the message",)

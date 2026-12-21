@@ -43,6 +43,7 @@ def _state(*, latest="run-1", status="cancelled", no_turn=False, **meta):
         "status": status,
         "metadata": {RESTART_INTERRUPTED_META: True, **meta},
         "created_at": _STARTED,
+        "cancel_requested_at": datetime.now(timezone.utc),
     }
 
 
@@ -334,15 +335,39 @@ async def test_a_resume_acks_once_its_turn_is_admitted():
 
 
 @pytest.mark.asyncio
+async def test_the_resume_keeps_the_subagents_the_stopped_turn_was_sent_with():
+    key = "00000000-0000-4000-8000-000000000001"
+    _route, body = restart.resume_turn(await _verdict(_state(subagents_enabled=["research"])), key)
+    assert body["subagents_enabled"] == ["research"]
+    # An empty choice is one too; none made stays unsaid.
+    _route, body = restart.resume_turn(await _verdict(_state(subagents_enabled=[])), key)
+    assert body["subagents_enabled"] == []
+    _route, body = restart.resume_turn(await _verdict(_state()), key)
+    assert "subagents_enabled" not in body
+
+
+@pytest.mark.asyncio
+async def test_a_thread_no_longer_its_bots_is_not_resumed():
+    bots = {"bot_id": "b-1", "bot_role": "conversation"}
+    ran_as_it = _state(bot_id="b-1")
+    assert isinstance(await _verdict(ran_as_it), NotOwed)
+    assert isinstance(await _verdict({**_state(), **bots}), NotOwed)
+    assert isinstance(await _verdict({**ran_as_it, **bots}), restart.OwedResume)
+
+
+@pytest.mark.asyncio
 async def test_a_draining_process_hands_the_job_back():
-    run = AsyncMock()
+    """Uncounted: a drain outlasting the retries must not run the resume dead
+    before there is a next process."""
+    run, wait = AsyncMock(), AsyncMock()
     with (
         patch("src.server.services.runs.restart_drain.draining", return_value=True),
         patch.object(restart, "run_report_back", run),
+        patch("src.server.database.runs.outbox_alerts.wait_for_room", wait),
     ):
-        with pytest.raises(RuntimeError):
-            await restart.execute_restart_resume(_job())
+        await restart.execute_restart_resume(_job())
     run.assert_not_awaited()
+    assert wait.await_args.kwargs["attempts"] == 1
 
 
 @pytest.mark.asyncio
@@ -356,6 +381,7 @@ async def test_a_declined_resume_settles_the_stopped_run(settled, refire):
     with (
         patch("src.server.services.runs.restart_drain.draining", return_value=False),
         patch.object(restart, "run_report_back", AsyncMock(return_value=declined)),
+        patch("src.server.database.thread_post_calls.close_cut_calls", AsyncMock()),
         patch("src.server.database.runs.restart_resume.settle_declined", settle),
         patch("src.server.services.automation_settlement.settle_unresumed", unresumed),
         patch(

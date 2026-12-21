@@ -76,6 +76,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("GET", "/api/v1/shared-workspaces/service/{workspace_id}"),
     ("GET", "/api/v1/shared-workspaces/service/teams/{team_id}"),
     ("PUT", "/api/v1/shared-workspaces/service/{workspace_id}/managers/{user_id}"),
+    ("PATCH", "/api/v1/shared-workspaces/service/{workspace_id}/settings"),
     ("DELETE", "/api/v1/shared-workspaces/service/{workspace_id}"),
 }
 
@@ -533,8 +534,8 @@ async def _call(path):
 @pytest.mark.asyncio
 async def test_with_teams_on_a_request_pays_one_cached_read_at_most():
     keys = [
-        "platform_membership:v6:u",
-        "platform_membership:last_known:v6:u",
+        "platform_membership:v7:u",
+        "platform_membership:last_known:v7:u",
         "platform_membership:unreachable:u",
         "platform_membership:epoch:u",
         "platform_membership:suspended:u",

@@ -40,9 +40,10 @@ SINGLE_ACCOUNT_TOKEN_SITES: Counter[tuple[str, str]] = Counter({
 #: name the account in their job; where a job names none, they ask
 #: ``thread_person``, which never answers a shared workspace's holder. These
 #: read the thread's owner directly for other ends (labels, a model pin, the
-#: thread's workspace and existence): the module posts turns, so each read
+#: thread's workspace and existence, whose bot it is): the module posts turns, so each read
 #: is a decision.
 THREAD_OWNER_FALLBACKS: Counter[tuple[str, str]] = Counter({
+    ("src/server/services/report_back/mention.py", "still_owed"): 1,
     ("src/server/services/report_back/handoff/status.py", "read_report_back_slice"): 1,
     ("src/server/services/report_back/subagent.py", "_with_owner"): 1,
     ("src/server/services/report_back/task_steer.py", "_computer_full"): 1,

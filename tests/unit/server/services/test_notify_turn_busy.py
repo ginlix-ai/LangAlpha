@@ -232,6 +232,15 @@ async def test_a_caller_that_asks_again_by_the_clock_hears_at_once_there_is_no_r
 
 
 @pytest.mark.asyncio
+async def test_a_caller_that_closes_on_a_refusal_may_count_no_room_as_one():
+    busy = {"detail": {"type": "claude_code_off", "reason": "too_many_turns", "message": "limit"}}
+    session, told = _Session([_Resp(400, busy)]), AsyncMock()
+
+    assert await _post(session, on_refusal=told, room_refuses=True) == ("refused", None)
+    told.assert_awaited_once_with(busy["detail"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("waits", "outcome"), [(False, "drop"), (True, "suspended")])
 async def test_a_suspended_accounts_refusal_waits_only_for_a_caller_that_keeps_its_message(
     waits, outcome

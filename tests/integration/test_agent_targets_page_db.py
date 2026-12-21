@@ -220,3 +220,58 @@ async def test_bots_leave_out_the_asker_and_keep_to_a_workspace(
     assert await handles(sender_thread_id=otto_thread) == ["rio"]
     assert await handles(sender_thread_id=otto_thread, workspace_id=home) == []
     assert await handles(sender_thread_id=str(uuid4()), workspace_id=desk) == ["rio"]
+
+
+async def test_a_workspace_bot_and_its_chats_are_out_of_reach(seed_user, patched_get_db_connection):
+    """A bot that lives in a shared workspace is its holder's: neither its
+    conversation for a group chat nor the person's own private chat with it
+    is listed, as a bot or a conversation, and a send naming either by
+    thread id finds nothing."""
+    from src.server.database import agent_messages as db
+    from src.server.database import bots as bots_db
+    from src.server.database.conversation.threads_write import BotConversation, create_thread
+    from src.server.database.shared_workspaces import insert_holder
+    from src.server.services import agent_messages
+
+    conn = patched_get_db_connection
+    user = seed_user["user_id"]
+    holder = f"shared-{uuid4()}"
+    async with conn() as c, c.cursor() as cur:
+        await insert_holder(cur, holder, "Semis")
+    desk = await _ws(conn, holder, "Desk")
+    bot_id = str(uuid4())
+    async with conn() as c, c.transaction():
+        await bots_db.insert_bot(
+            c, bot_id=bot_id, user_id=holder, name="Desk", handle="desk",
+            description="Answer the desk.", reach="workspace", workspace_id=desk, settings={},
+            keeps_description=False, created_by=user,
+        )
+    calls, chat = str(uuid4()), str(uuid4())
+    await create_thread(
+        conversation_thread_id=calls, workspace_id=desk, current_status="completed",
+        title="Desk", bot=BotConversation(bot_id, chat_id=str(uuid4()), shared=True),
+    )
+    await create_thread(
+        conversation_thread_id=chat, workspace_id=desk, current_status="completed",
+        title="Desk", created_by=user, bot=BotConversation(bot_id, member_id=user),
+    )
+    mine = await _ws(conn, user, "Mine")
+    asker = await _thread(conn, mine, hours=0)
+    otto = await _bot(conn, user, "otto")
+    otto_thread = await _thread(conn, mine, hours=1, bot_id=otto)
+
+    rows, total = await db.read_reached_page(
+        user, sender_thread_id=asker, started_by=None, workspace_id=None, limit=50, offset=0
+    )
+    bots = await db.read_reached_bots(user, sender_thread_id=asker, workspace_id=None)
+    assert rows == [] and total == 0
+    assert [(b["handle"], b["thread_id"]) for b in bots] == [("otto", otto_thread)]
+    for thread_id in (calls, chat):
+        assert agent_messages.place_refusal(user, await db.read_thread(thread_id)) == "not_found"
+        sent = await agent_messages.send(
+            user_id=user, sender_thread_id=asker, run_id=None, target_thread_id=thread_id,
+            text="hi", message_id=str(uuid4()),
+        )
+        assert (sent.thread_id, sent.refusal) == (thread_id, "not_found")
+    # Its handle names no bot of the user's either.
+    assert await bots_db.conversation_by_handle(user, "desk") is None

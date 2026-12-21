@@ -60,7 +60,7 @@ async def _write(
     from src.server.contracts.group_chat import GroupBot
     from src.server.database import thread_posts as posts_db
 
-    author = GroupBot(bot, user, answers=answers) if bot else posts_db.Member(user, calls)
+    author = GroupBot(bot, user, answers=answers) if bot else posts_db.Member(user, (calls,) if calls else ())
     teams = (TEAM,) if user == TEO else ()
     try:
         return await posts_db.write_post(posts_db.NewPost(

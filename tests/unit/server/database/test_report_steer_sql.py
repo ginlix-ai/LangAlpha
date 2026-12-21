@@ -71,7 +71,7 @@ async def test_a_turn_that_takes_in_words_owed_elsewhere_marks_its_call(
     assert (
         f"UPDATE conversation_responses SET {MIXED_CALL_SET_SQL} "
         "WHERE conversation_response_id = %s::uuid AND metadata ? 'mention' "
-        "AND EXISTS (SELECT 1 FROM held WHERE (hook_type IN ('bot_mention', 'agent_message')"
+        "AND EXISTS (SELECT 1 FROM held WHERE (hook_type IN ('bot_mention', 'bot_call', 'agent_message')"
         " OR run_id IS DISTINCT FROM %s::uuid))"
     ) in sql
     # The last parameter is the holding run, the one whose own work is not mixed.
@@ -155,7 +155,7 @@ async def test_a_live_turn_lists_command_notices_on_both_their_keys(
     sql = _sql(mock_cursor)
     assert (
         "hook_type IN ('task_report_back', 'report_back', 'command_report_back', "
-        "'agent_message', 'automation_stopped', 'bot_mention')"
+        "'agent_message', 'automation_stopped', 'bot_mention', 'bot_call')"
     ) in sql
     assert "'command_notice'" in sql
     thread, keys, _ = _params(mock_cursor)
