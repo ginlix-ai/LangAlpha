@@ -7,12 +7,12 @@ const MIN = 60_000;
 const at = (day: number, hour: number, minute: number, second = 0) => new Date(2026, 11, day, hour, minute, second).toISOString();
 
 function member(id: string, userId: string, created: string): ThreadPost {
-  return { post_id: id, thread_id: 't1', text: id, to_bot: null, created_at: created, author: { kind: 'member', user_id: userId, name: userId } };
+  return { post_id: id, thread_id: 't1', text: id, to_bots: [], created_at: created, author: { kind: 'member', user_id: userId, name: userId } };
 }
 
 function bot(id: string, ownerId: string, created: string, botId = 'b-ada'): ThreadPost {
   return {
-    post_id: id, thread_id: 't1', text: id, to_bot: null, created_at: created,
+    post_id: id, thread_id: 't1', text: id, to_bots: [], created_at: created,
     author: { kind: 'bot', user_id: ownerId, name: 'Ada', bot_id: botId, bot_name: 'Ada', bot_handle: 'ada', owner_name: ownerId },
   };
 }

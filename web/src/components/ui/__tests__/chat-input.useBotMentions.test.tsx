@@ -60,12 +60,20 @@ describe('the @ bot menu over rows that cannot be picked', () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves Tab and the arrows to the field over a bot the draft cannot call', () => {
-    typed([ada, axe], '@ada look @ax');
+  it('leaves Tab and the arrows to the field over a bot past what a message calls', () => {
+    const five = ['Cy', 'Dee', 'Eli', 'Fay', 'Gus'].map((name): MentionBot => ({ bot_id: `b-${name}`, name, handle: name.toLowerCase(), ownerName: 'Alan', mine: true }));
+    typed([...five, axe], '@cy @dee @eli @fay @gus look @ax');
+    expect(screen.getByText('Axe').closest('[data-slot=menu-item]')).toHaveTextContent('Up to 5 bots per message');
     for (const key of ['ArrowDown', 'ArrowUp', 'Tab']) {
       expect(fireEvent.keyDown(field(), { key })).toBe(true);
     }
-    expect(field()).toHaveValue('@ada look @ax');
+    expect(field()).toHaveValue('@cy @dee @eli @fay @gus look @ax');
+  });
+
+  it('picks another bot beside one the draft calls', () => {
+    typed([ada, axe], '@ada look @ax');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(field()).toHaveValue('@ada look @axe ');
   });
 
   it('keeps the keys while a row can be picked', () => {

@@ -48,7 +48,7 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'pages/ChatAgent/components/chatView/hostSendParts.ts': [1, 'the agent reads it'],
   'pages/ChatAgent/components/filePanel/SideChatPane.tsx': [2, 'the agent reads it, and an abort reason'],
   'pages/ChatAgent/components/filePanel/sideChat.ts': [1, 'the agent reads it'],
-  'pages/ChatAgent/components/laStepLabels.ts': [22, 'the names for callers with no `t`; the catalogs hold the same'],
+  'pages/ChatAgent/components/laStepLabels.ts': [23, 'the names for callers with no `t`; the catalogs hold the same'],
   'pages/ChatAgent/components/machineArt/MachineArt.tsx': [2, 'a drawn terminal'],
   'pages/ChatAgent/components/machineArt/machine.ts': [3, 'product names'],
   'pages/ChatAgent/components/mcp/JsonTree.tsx': [1, 'JSON'],

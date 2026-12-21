@@ -6,7 +6,9 @@ import { SharedThreadContext } from '../../messageList/SharedThreadContext';
 import type { SharedThreadView } from '../../../session/sharedThread';
 import { CommentRow, ThreadPostRow } from '../ThreadPostRow';
 import { MentionBox } from '../MentionBox';
-import type { ThreadPost } from '@/types/bots';
+import type { SeatedBot, ThreadPost } from '@/types/bots';
+import { queryKeys } from '@/lib/queryKeys';
+import { chatBotDirectory, ChatBotsContext } from '../chatBots';
 
 const openThread = vi.fn();
 vi.mock('../../../hooks/useOpenLinkedThread', () => ({ useOpenLinkedThread: () => openThread }));
@@ -22,10 +24,10 @@ const view = (me: string): SharedThreadView => ({
 const member: ThreadPost = {
   post_id: 'm1', thread_id: 't1', text: 'redo the NVDA comps', created_at: '2026-12-15T10:00:00Z',
   author: { kind: 'member', user_id: 'u-alan', name: 'Alan' },
-  to_bot: { bot_id: 'b-ada', name: 'Ada', handle: 'ada' },
+  to_bots: [{ bot_id: 'b-ada', name: 'Ada', handle: 'ada' }],
 };
 const answer: ThreadPost = {
-  post_id: 'r1', thread_id: 't1', text: 'Done: margins updated.', created_at: '2026-12-15T10:01:00Z', to_bot: null,
+  post_id: 'r1', thread_id: 't1', text: 'Done: margins updated.', created_at: '2026-12-15T10:01:00Z', to_bots: [],
   author: { kind: 'bot', user_id: 'u-alan', name: 'Ada', bot_id: 'b-ada', bot_name: 'Ada', bot_handle: 'ada', owner_name: 'Alan' },
 };
 
@@ -52,17 +54,56 @@ describe('ThreadPostRow', () => {
   });
 
   it("shows a member's call with the bot's handle, and where it went until the bot answers", () => {
-    const { rerender } = inThread('u-bo', <ThreadPostRow post={member} awaiting="sent" />);
+    const { rerender } = inThread('u-bo', <ThreadPostRow post={member} awaiting={{ state: 'sent', bots: ['b-ada'] }} />);
     expect(screen.getByText('Sent to Ada')).toBeTruthy();
     expect(document.querySelector('[data-post-id="m1"]')?.textContent).toContain('@ada');
     rerender(<MemoryRouter><SharedThreadContext.Provider value={view('u-bo')}><ThreadPostRow post={member} /></SharedThreadContext.Provider></MemoryRouter>);
     expect(screen.queryByTestId('post-sent-to')).toBeNull();
   });
+
+  it("shows each bot a call went to, in its order, and names only those yet to answer", () => {
+    const both: ThreadPost = { ...member, to_bots: [...member.to_bots, { bot_id: 'b-rex', name: 'Rex', handle: 'rex' }] };
+    const { rerender } = inThread('u-bo', <ThreadPostRow post={both} awaiting={{ state: 'sent', bots: ['b-ada', 'b-rex'] }} />);
+    expect(screen.getAllByTestId('post-called-bot').map((chip) => chip.textContent)).toEqual(['@ada', '@rex']);
+    expect(document.querySelector('[data-post-id="m1"] .pf-bubble, [data-post-id="m1"]')?.textContent).toContain('redo the NVDA comps');
+    expect(screen.getByTestId('post-sent-to').textContent).toBe('Sent to Ada and Rex');
+    rerender(<MemoryRouter><SharedThreadContext.Provider value={view('u-bo')}><ThreadPostRow post={both} awaiting={{ state: 'unanswered', bots: ['b-rex'] }} /></SharedThreadContext.Provider></MemoryRouter>);
+    expect(screen.getAllByTestId('post-called-bot')).toHaveLength(2);
+    expect(screen.getByTestId('post-sent-to').textContent).toBe("Rex didn't answer");
+  });
+
+  it('names each bot a call went to with its own owner, where another bot here shares its name', () => {
+    const seat = (bot_id: string, name: string, handle: string, owner: { user_id: string; name: string }): SeatedBot => ({
+      bot_id, name, handle, owner, mine: false, callable: true, added_at: '', place: 'workspace', chat_count: 0,
+    });
+    const seated = [
+      seat('b-ada', 'Ada', 'ada', { user_id: 'u-alan', name: 'Alan' }),
+      seat('b-ada2', 'Ada', 'ada-2', { user_id: 'u-cy', name: 'Cy' }),
+      seat('b-rex', 'Rex', 'rex', { user_id: 'u-bo', name: 'Bo' }),
+    ];
+    const dir = chatBotDirectory({ seated, seatedRead: true, posts: [], mine: [], meId: 'u-dee' });
+    const mixed: ThreadPost = {
+      ...member,
+      to_bots: [
+        { bot_id: 'b-ada', name: 'Ada', handle: 'ada', owner: { user_id: 'u-alan', name: 'Alan' } },
+        { bot_id: 'b-ada2', name: 'Ada', handle: 'ada-2', owner: { user_id: 'u-cy', name: 'Cy' } },
+        { bot_id: 'b-rex', name: 'Rex', handle: 'rex', owner: { user_id: 'u-bo', name: 'Bo' } },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <SharedThreadContext.Provider value={view('u-dee')}>
+          <ChatBotsContext value={dir}><ThreadPostRow post={mixed} awaiting={{ state: 'sent', bots: ['b-ada', 'b-ada2', 'b-rex'] }} /></ChatBotsContext>
+        </SharedThreadContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('post-sent-to').textContent).toBe("Sent to Alan's Ada, Cy's Ada, and Rex");
+  });
 });
 
 describe('ThreadPostRow quotes', () => {
   const quoting = (quote: ThreadPost['quote']): ThreadPost => ({
-    post_id: 'q1', thread_id: 't1', text: 'this is the line', created_at: '2026-12-15T10:02:00Z', to_bot: null,
+    post_id: 'q1', thread_id: 't1', text: 'this is the line', created_at: '2026-12-15T10:02:00Z', to_bots: [],
     author: { kind: 'member', user_id: 'u-bo', name: 'Bo' }, quote,
   });
   const adaQuote = { post_id: 'r1', author: answer.author, text: 'margins updated', whole: false };
@@ -107,7 +148,7 @@ describe('a message about a place in a file', () => {
   const html = { file_id: 'f1', name: 'deck.html', mime_type: 'text/html', size: 10 };
   const note = { file_id: 'f2', name: 'notes.md', mime_type: 'text/markdown', size: 10 };
   const about = (extra: Partial<ThreadPost> = {}): ThreadPost => ({
-    post_id: 's1', thread_id: 't1', text: 'is this right?', created_at: '2026-12-15T10:03:00Z', to_bot: null,
+    post_id: 's1', thread_id: 't1', text: 'is this right?', created_at: '2026-12-15T10:03:00Z', to_bots: [],
     author: { kind: 'member', user_id: 'u-bo', name: 'Bo' }, files: [html],
     spot: { root_post_id: 's1', file: html, file_on: null, label: null, quote: 'CoWoS grows', anchor: null },
     ...extra,
@@ -147,7 +188,7 @@ describe('CommentRow and a place', () => {
   const html = { file_id: 'f1', name: 'deck.html', mime_type: 'text/html', size: 10 };
   const spot = (root: string) => ({ root_post_id: root, file: html, file_on: null, label: null, quote: 'CoWoS grows', anchor: null });
   const reply = (id: string, root: string): ThreadPost => ({
-    post_id: id, thread_id: 't1', text: 'yes', created_at: '2026-12-15T10:04:00Z', to_bot: null, parent_id: 's1',
+    post_id: id, thread_id: 't1', text: 'yes', created_at: '2026-12-15T10:04:00Z', to_bots: [], parent_id: 's1',
     author: { kind: 'member', user_id: 'u-bo', name: 'Bo' }, spot: spot(root),
   });
 
@@ -164,21 +205,32 @@ describe('CommentRow and a place', () => {
 
 describe('CommentRow', () => {
   it("shows the @handle of a called bot, except under that bot's own message", () => {
-    const { unmount } = inThread('u-alan', <CommentRow post={member} impliedBotId="b-kit" awaiting="sent" />);
+    const { unmount } = inThread('u-alan', <CommentRow post={member} impliedBotId="b-kit" awaiting={{ state: 'sent', bots: ['b-ada'] }} />);
     expect(document.querySelector('[data-post-id="m1"]')?.textContent).toContain('@ada');
     unmount();
-    inThread('u-alan', <CommentRow post={member} impliedBotId="b-ada" awaiting="sent" />);
+    inThread('u-alan', <CommentRow post={member} impliedBotId="b-ada" awaiting={{ state: 'sent', bots: ['b-ada'] }} />);
     expect(document.querySelector('[data-post-id="m1"]')?.textContent).not.toContain('@ada');
     expect(screen.getByText('Sent to Ada')).toBeTruthy();
   });
 });
 
+/** A client whose signed-in reader is `me`, as `useUser` reads them. */
+function readerClient(me: string): QueryClient {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(queryKeys.user.me(), { user_id: me, name: null });
+  return client;
+}
+
 describe('MentionBox', () => {
+  const asReader = (me: string) => ({ wrapper: ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={readerClient(me)}>{children}</QueryClientProvider>
+  ) });
+
   it('draws a call on the side of its owner in the outlined bubble, under where it came from', () => {
     render(<MentionBox provenance={{
       kind: 'mention', threadId: 't1', threadHandle: 'nvda-margins-4821', threadTitle: null, workspaceId: 'w1',
       workspaceName: 'Semis coverage', postId: 'm1', senderName: 'Alan', text: 'redo the NVDA comps',
-    }} />);
+    }} />, asReader('u-alan'));
     expect(screen.getByText('From Semis coverage, nvda-margins-4821')).toBeTruthy();
     const box = screen.getByTestId('mention-box');
     expect(box.className).toContain('items-end');
@@ -186,5 +238,52 @@ describe('MentionBox', () => {
     expect(box.textContent).not.toContain('Alan');
     screen.getByRole('button').click();
     expect(openThread).toHaveBeenCalledWith('t1', 'w1');
+  });
+
+  // A call names its caller whenever that is not the bot's owner.
+  const call = {
+    kind: 'mention' as const, threadId: 't1', threadHandle: 'nvda-margins-4821', threadTitle: null, workspaceId: 'w1',
+    workspaceName: 'Semis coverage', postId: 'm1', senderName: 'Bo Bell', text: 'redo the NVDA comps',
+  };
+  const people: SharedThreadView = {
+    me: { userId: 'u-ana', name: 'Ana Abbot' }, avatars: {}, names: {}, lastOthersTurn: -1, ownTurns: new Set(),
+  };
+  const inSharedChat = (provenance: Parameters<typeof MentionBox>[0]['provenance']) => render(
+    <SharedThreadContext.Provider value={people}><MentionBox provenance={provenance} /></SharedThreadContext.Provider>,
+    asReader('u-ana'),
+  );
+
+  it("draws another member's call at the start under their name and initials, with where it came from", () => {
+    inSharedChat({ ...call, caller: { userId: 'u-bo', name: 'Bo Bell' } });
+    const box = screen.getByTestId('mention-box');
+    expect(box.className).toContain('items-start');
+    expect(box.className).not.toContain('ml-auto');
+    expect(screen.getByTestId('message-sender').textContent).toBe('Bo Bell');
+    expect(screen.getByTestId('message-sender-avatar').textContent).toBe('BB');
+    expect(screen.getByText('From Semis coverage, nvda-margins-4821')).toBeTruthy();
+    expect(box.querySelector('.pf-bubble-outlined')?.textContent).toBe('redo the NVDA comps');
+  });
+
+  it("keeps the reader's own call on their side, naming nobody", () => {
+    inSharedChat({ ...call, caller: { userId: 'u-ana', name: 'Ana Abbot' } });
+    const box = screen.getByTestId('mention-box');
+    expect(box.className).toContain('items-end');
+    expect(screen.queryByTestId('message-sender-avatar')).toBeNull();
+    expect(box.textContent).not.toContain('Ana');
+  });
+
+  it("draws a teammate's call into a person's own bot chat as theirs, with their name", () => {
+    // A person's own bot's chat has no sender view: the reader is the signed-in person.
+    render(<MentionBox provenance={{ ...call, caller: { userId: 'u-bo', name: null } }} />, asReader('u-alan'));
+    const box = screen.getByTestId('mention-box');
+    expect(box.dataset.sender).toBe('theirs');
+    expect(box.className).toContain('items-start');
+    expect(screen.getByTestId('message-sender').textContent).toBe('Bo Bell');
+  });
+
+  it("keeps the owner's own call, which names no caller, on their side", () => {
+    render(<MentionBox provenance={call} />, asReader('u-alan'));
+    expect(screen.getByTestId('mention-box').className).toContain('items-end');
+    expect(screen.queryByTestId('message-sender')).toBeNull();
   });
 });

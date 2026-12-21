@@ -37,6 +37,15 @@ describe('sharedRefusal', () => {
       .toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.limit', values: { limit: 3 } });
   });
 
+  it('names the bots a workspace still has, joined, and falls back without names', () => {
+    expect(sharedRefusal(refused(409, { type: 'workspace_has_bots', bot_ids: ['a', 'b'], bot_names: ['Sage', 'Ledger'] })))
+      .toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.hasBots', values: { bots: 'Sage, Ledger' } });
+    expect(sharedRefusal(refused(409, { type: 'workspace_has_bots', bot_ids: ['a'] })))
+      .toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.hasBotsUnnamed' });
+    expect(sharedRefusal(refused(409, { type: 'workspace_has_bots', bot_names: [] })))
+      .toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.hasBotsUnnamed' });
+  });
+
   it('reads an absent route or a lost listing as no access, and an unreadable account as unavailable', () => {
     expect(sharedRefusal(refused(404, 'Not Found'))).toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.noAccess' });
     expect(sharedRefusal(refused(403, 'Forbidden'))).toEqual({ kind: 'text', key: 'sharedWorkspace.refusal.noAccess' });

@@ -163,7 +163,7 @@ function draw(node: React.ReactNode) {
 }
 
 const posted = (files: ThreadPostFile[], text = '', user = 'u-bo'): ThreadPost => ({
-  post_id: 'p1', thread_id: 't1', text, to_bot: null, created_at: '2026-12-15T10:00:00Z', files,
+  post_id: 'p1', thread_id: 't1', text, to_bots: [], created_at: '2026-12-15T10:00:00Z', files,
   author: { kind: 'member', user_id: user, name: user === 'u-bo' ? 'Bo' : 'Alan' },
 });
 

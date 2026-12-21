@@ -18,7 +18,7 @@ import { toast } from '@/components/ui/use-toast';
 const mockToast = vi.mocked(toast);
 
 const empty = makeBot({ name: 'Remy', description: '', settings: { keeps_description: true } });
-const chatOf = (bot: Bot) => ({ botId: bot.bot_id, bot, name: bot.name });
+const chatOf = (bot: Bot) => ({ botId: bot.bot_id, bot, name: bot.name, groupChat: null });
 
 function setup(initial: Bot) {
   const client = botsClient({ bots: [initial] });

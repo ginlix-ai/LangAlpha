@@ -36,11 +36,11 @@ let n = 0;
 const at = () => `2026-12-16T15:${String(++n).padStart(2, '0')}:00Z`;
 const spotOf = (root: string, anchor: ArtifactCommentAnchor | null = null) => ({ root_post_id: root, file: FILE, file_on: null, label: null, quote: 'CoWoS grows', anchor });
 const memberPost = (id: string, extra: Partial<ThreadPost> = {}): ThreadPost => ({
-  post_id: id, thread_id: 'g1', text: 'words', to_bot: null, created_at: at(), parent_id: null,
+  post_id: id, thread_id: 'g1', text: 'words', to_bots: [], created_at: at(), parent_id: null,
   author: { kind: 'member', user_id: ME.user_id, name: ME.name }, ...extra,
 });
 const botPost = (id: string, root: string): ThreadPost => ({
-  post_id: id, thread_id: 'g1', text: 'answer', to_bot: null, created_at: at(), parent_id: root,
+  post_id: id, thread_id: 'g1', text: 'answer', to_bots: [], created_at: at(), parent_id: root,
   author: { kind: 'bot', user_id: ME.user_id, name: ME.name, bot_id: 'kit', bot_name: 'Kit', bot_handle: 'kit' },
   spot: spotOf(root),
 });
@@ -81,7 +81,7 @@ describe('the spots on a message\'s file', () => {
   const ask = { workspaceId: 'ws', path: 'm1/f1', ensure: true, others: null };
 
   it('reads each message about a place as one comment, its bot\'s answers as the bot\'s, a call by name said', async () => {
-    const root = memberPost('c1', { spot: spotOf('c1', ANCHOR), to_bot: { bot_id: 'kit', name: 'Kit', handle: 'kit' } });
+    const root = memberPost('c1', { spot: spotOf('c1', ANCHOR), to_bots: [{ bot_id: 'kit', name: 'Kit', handle: 'kit' }] });
     api.listPostFileSpots.mockResolvedValue([botPost('c2', 'c1'), root, memberPost('c3', { parent_id: 'c1', spot: spotOf('c1'), text: 'and this' })]);
     const { result } = mount(() => store.useComments(ask));
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -97,14 +97,17 @@ describe('the spots on a message\'s file', () => {
     api.listPostFileSpots.mockResolvedValue([]);
     api.createThreadPost.mockImplementation(async (_t, body) => memberPost('c9', { text: body.text, spot: spotOf('c9', ANCHOR) }));
     const { result } = mount(() => store.useSending({} as never));
-    const create = (text: string, bot: MentionBot | null) => calls(result.current).create({ path: 'm1/f1', anchor: ANCHOR }, { text, bot });
-    await act(() => create('look here', KIT));
+    const create = (text: string, bots: MentionBot[]) => calls(result.current).create({ path: 'm1/f1', anchor: ANCHOR }, { text, bots });
+    await act(() => create('look here', [KIT]));
     expect(api.createThreadPost).toHaveBeenLastCalledWith('g1', expect.objectContaining({
       text: 'look here', bot_id: 'kit', spot: { file_id: 'f1', anchor: ANCHOR }, request_key: expect.any(String),
     }));
     expect(api.createThreadPost.mock.calls[0][1]).not.toHaveProperty('parent_id');
-    const made = await act(() => create('plain words', null));
-    expect(api.createThreadPost).toHaveBeenLastCalledWith('g1', expect.objectContaining({ text: 'plain words', bot_id: null }));
+    const made = await act(() => create('plain words', []));
+    expect(api.createThreadPost).toHaveBeenLastCalledWith('g1', expect.objectContaining({ text: 'plain words' }));
+    // A post calling nobody sends no bot_id or bot_ids, so a server older than them still takes it.
+    expect(api.createThreadPost.mock.lastCall![1]).not.toHaveProperty('bot_ids');
+    expect(api.createThreadPost.mock.lastCall![1]).not.toHaveProperty('bot_id');
     expect(made.comment_id).toBe('c9');
   });
 
@@ -118,13 +121,13 @@ describe('the spots on a message\'s file', () => {
     const chain = result.current.read.comments![0];
 
     let sent!: Promise<unknown>;
-    act(() => { sent = calls(result.current.send).reply!(chain, { text: 'tighten it', bot: KIT }); });
+    act(() => { sent = calls(result.current.send).reply!(chain, { text: 'tighten it', bots: [KIT] }); });
     await waitFor(() => expect(qc.getQueryData<ThreadPost[]>(spotsKey)).toHaveLength(3));
     expect(qc.getQueryData<ThreadPost[]>(spotsKey)![2].post_id).toMatch(/^pending-/);
     expect(api.createThreadPost).toHaveBeenCalledWith('g1', expect.objectContaining({ text: 'tighten it', bot_id: 'kit', parent_id: 'c1' }));
 
     await act(async () => {
-      answer(memberPost('c3', { text: 'tighten it', parent_id: 'c1', spot: spotOf('c1'), to_bot: { bot_id: 'kit', name: 'Kit', handle: 'kit' } }));
+      answer(memberPost('c3', { text: 'tighten it', parent_id: 'c1', spot: spotOf('c1'), to_bots: [{ bot_id: 'kit', name: 'Kit', handle: 'kit' }] }));
       await sent;
     });
     const posts = qc.getQueryData<ThreadPost[]>(spotsKey)!;
@@ -140,7 +143,7 @@ describe('the spots on a message\'s file', () => {
     api.createThreadPost.mockResolvedValue(saved);
     const { result, qc } = mount(() => ({ read: store.useComments(ask), send: store.useSending({} as never) }));
     await waitFor(() => expect(result.current.read.loaded).toBe(true));
-    await act(() => calls(result.current.send).reply!(result.current.read.comments![0], { text: 'tighten it', bot: null }));
+    await act(() => calls(result.current.send).reply!(result.current.read.comments![0], { text: 'tighten it', bots: [] }));
     await waitFor(() => expect(result.current.read.comments![0].messages).toHaveLength(2));
     const key = result.current.read.comments![0].messages[1].message_id;
     expect(key).toMatch(/^pending-/);
@@ -159,7 +162,7 @@ describe('the spots on a message\'s file', () => {
     }));
     await waitFor(() => expect(result.current.read.loaded).toBe(true));
     let sent!: Promise<unknown>;
-    act(() => { sent = calls(result.current.send).reply!(result.current.read.comments![0], { text: 'tighten it', bot: null }); });
+    act(() => { sent = calls(result.current.send).reply!(result.current.read.comments![0], { text: 'tighten it', bots: [] }); });
     await waitFor(() => expect(result.current.read.comments![0].messages).toHaveLength(2));
     const key = result.current.read.comments![0].messages[1].message_id;
     const requestKey = api.createThreadPost.mock.calls[0][1].request_key as string;
@@ -182,9 +185,9 @@ describe('the spots on a message\'s file', () => {
     await waitFor(() => expect(result.current.read.loaded).toBe(true));
     const chain = result.current.read.comments![0];
 
-    const reply = () => calls(result.current.send).reply!(chain, { text: 'between us', bot: null });
+    const reply = () => calls(result.current.send).reply!(chain, { text: 'between us', bots: [] });
     await expect(act(reply)).rejects.toThrow();
-    expect(api.createThreadPost).toHaveBeenLastCalledWith('g1', expect.objectContaining({ bot_id: null, parent_id: 'c1' }));
+    expect(api.createThreadPost).toHaveBeenLastCalledWith('g1', expect.objectContaining({ parent_id: 'c1' }));
     expect(qc.getQueryData<ThreadPost[]>(spotsKey)!.map((p) => p.post_id)).toEqual(['c1', 'c2']);
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
     const first = api.createThreadPost.mock.calls[0][1].request_key;
@@ -234,9 +237,9 @@ describe('a workspace file in a group chat', () => {
     expect(result.current.read.comments).toEqual([]);
     expect(store.drafts).toBe('group:g1');
 
-    await act(() => calls(result.current.send).create({ path: 'results/deck.md', anchor: ANCHOR }, { text: 'see this', bot: null }));
+    await act(() => calls(result.current.send).create({ path: 'results/deck.md', anchor: ANCHOR }, { text: 'see this', bots: [] }));
     expect(api.createThreadPost).toHaveBeenCalledWith('g1', expect.objectContaining({
-      text: 'see this', bot_id: null, workspace_file: { path: 'results/deck.md', anchor: ANCHOR },
+      text: 'see this', workspace_file: { path: 'results/deck.md', anchor: ANCHOR },
     }));
     expect(api.createThreadPost.mock.calls[0][1]).not.toHaveProperty('parent_id');
     expect(h.openPostFile).toHaveBeenCalledWith(expect.objectContaining({ post_id: 'w1' }), file, { spot: 'w1' });

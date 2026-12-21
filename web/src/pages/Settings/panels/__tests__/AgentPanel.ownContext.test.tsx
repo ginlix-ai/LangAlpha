@@ -30,6 +30,7 @@ vi.mock('../components/SearchProviderSelect', () => ({ SearchProviderSelect: () 
 vi.mock('@/hooks/useSearchTierAllows', () => ({ useSearchTierAllows: () => () => true }));
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('../AutoApproveSettings', () => ({ AutoApproveSettings: () => null }));
+vi.mock('@/hooks/useAccount', () => ({ useAccount: () => ({ policy: null }) }));
 vi.mock('../OutputFormatRanking', () => ({ OutputFormatRanking: () => null }));
 
 import { AgentPanel } from '../AgentPanel';
