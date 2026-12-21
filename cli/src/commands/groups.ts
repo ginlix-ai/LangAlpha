@@ -10,6 +10,29 @@ interface Chats {
   text: string;
 }
 
+/** Who is in one group chat: the first people the server names, how many
+ *  it counts in all, and every bot seated there. */
+interface Members {
+  text: string;
+  people: {
+    label: string;
+    manager: boolean;
+    your_user: boolean;
+    posted: boolean;
+  }[];
+  /** Everyone counted, `people` naming the first of them. */
+  people_count: number;
+  /** False where more people can open the chat than could be named. */
+  complete: boolean;
+  bots: {
+    label: string;
+    handle: string;
+    you: boolean;
+    place: "workspace" | "chat";
+    kind: "person" | "org" | "team";
+  }[];
+}
+
 interface Found {
   file_id: string;
   name: string;
@@ -154,6 +177,15 @@ export const groups: Command[] = [
         limit: args.int("limit"),
       };
       const res = await api.json<Chats>("GET", "/api/v1/group-chats/messages", { query });
+      print(json, res, () => res.text);
+    },
+  }),
+  command({
+    words: ["groups", "members"],
+    summary: "list who is in a group chat you were called in: the people who can open it and the bots added there",
+    operands: ["chat"],
+    async run({ api, args, json }) {
+      const res = await api.json<Members>("GET", "/api/v1/group-chats/members", { query: { chat: args.op("chat") } });
       print(json, res, () => res.text);
     },
   }),
