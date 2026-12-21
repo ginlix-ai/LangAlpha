@@ -33,10 +33,10 @@ async def allowed(user_id: str) -> bool:
     flag = system_flag("finder_sync")
     if not flag.enabled or org_value(current.features, "finder_sync") is False:
         return False
-    # The default gate needs no preference or plan lookup per file.
-    return flag.gate is FeatureGate.NONE or await features.feature_enabled_for_account(
-        user_id, "finder_sync", current
-    )
+    if flag.gate is FeatureGate.NONE:
+        return True
+    # An existing lease must stop working on the first request after opt-out.
+    return await features.feature_enabled_for_account(user_id, "finder_sync", current)
 
 
 async def mint(computer_id: str, user_id: str) -> core.Minted | None:

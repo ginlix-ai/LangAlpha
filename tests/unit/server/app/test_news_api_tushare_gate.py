@@ -80,12 +80,7 @@ def _mock_cache():
 
 
 def _user_db(pack: bool, locale: str):
-    # The pack toggle rides the feature-flag framework: an opt_in override
-    # under other_preference.feature_overrides, read via services.features
-    # (which imports get_user_preferences at module level — patch it there).
-    prefs = AsyncMock(
-        return_value={"other_preference": {"feature_overrides": {"a_share_pack": pack}}}
-    )
+    prefs = AsyncMock(return_value={"a_share_pack": pack})
     user = AsyncMock(return_value={"user_id": "u1", "locale": locale})
     return prefs, user
 
@@ -99,7 +94,7 @@ async def test_eligible_user_gets_tushare_feed(client):
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock(return_value=source)) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock()) as get_chain,
@@ -126,7 +121,7 @@ async def test_ineligible_user_downgrades_to_chain(client, pack, locale):
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock()) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock(return_value=chain)) as get_chain,
@@ -153,7 +148,7 @@ async def test_an_unbuildable_feed_downgrades_for_an_eligible_user(client, _feed
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock()) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock(return_value=chain)),
@@ -174,7 +169,7 @@ async def test_eligibility_lookup_failure_downgrades(client):
     with (
         patch("src.server.app.news._cache", cache),
         patch(
-            "src.server.services.features.get_user_preferences",
+            "src.server.services.features.read_feature_overrides",
             AsyncMock(side_effect=RuntimeError("db down")),
         ),
         patch("src.data_client.get_news_source", AsyncMock()) as get_source,
@@ -195,7 +190,7 @@ async def test_other_providers_not_gated(client):
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.data_client.get_news_source", AsyncMock(return_value=source)) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock()),
     ):
@@ -229,7 +224,7 @@ async def test_null_db_locale_falls_back_to_accept_language(
     headers = {"Accept-Language": accept_language} if accept_language else {}
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock(return_value=source)) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock(return_value=chain)),
@@ -252,7 +247,7 @@ async def test_db_locale_wins_over_accept_language(client):
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock()) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock(return_value=chain)),
@@ -280,7 +275,7 @@ async def test_tushare_article_by_id_is_gated(client, pack):
 
     with (
         patch("src.server.app.news._cache", cache),
-        patch("src.server.services.features.get_user_preferences", prefs),
+        patch("src.server.services.features.read_feature_overrides", prefs),
         patch("src.server.database.user.get_user", user),
         patch("src.data_client.get_news_source", AsyncMock(return_value=source)) as get_source,
         patch("src.data_client.get_news_data_provider", AsyncMock()) as get_chain,

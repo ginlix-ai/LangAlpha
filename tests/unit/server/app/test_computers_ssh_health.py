@@ -441,6 +441,8 @@ async def test_finder_requires_the_owners_paired_mac(client, owned, monkeypatch)
     revoke = AsyncMock()
     monkeypatch.setattr(leases, "mint", mint)
     monkeypatch.setattr(leases, "revoke", revoke)
+    prefs = AsyncMock(return_value={})
+    monkeypatch.setattr("src.server.services.features.read_feature_overrides", prefs)
 
     assert (await client.post(url, params=params)).status_code == 409
     info.update(helper=True, os="Linux")
@@ -457,6 +459,9 @@ async def test_finder_requires_the_owners_paired_mac(client, owned, monkeypatch)
     assert response.status_code == 200
     assert response.json()["token"] == "test"
     assert response.headers["Cache-Control"] == "no-store"
+    prefs.return_value = {"finder_sync": False}
+    assert (await client.post(url, params=params)).status_code == 403
+    prefs.return_value = {}
     monkeypatch.setattr(
         "src.server.services.account.account_for",
         AsyncMock(return_value=SimpleNamespace(features={"finder_sync": False})),

@@ -572,8 +572,7 @@ async def load_user_context(
 
     from src.server.services.user_skills.audience import server_requirements
 
-    # Reuses this turn's prefs read; plan gates fetch the platform tier lazily
-    # inside the flag resolver, only when a plan feature exists.
+    # resolve_llm_config reads these overrides from the committed row for this turn.
     overrides = model_pref.get("feature_overrides")
     config.features = await effective_flags_for_user(
         user_id, overrides if isinstance(overrides, dict) else {}
@@ -779,7 +778,9 @@ async def resolve_llm_config(
         # nothing has to reason about whether it is still aliased to the caller's.
         config = base_config.model_copy(deep=True)
         # Every role below, the clients and the subagent pins read this view.
-        saved_pref = builtins_only(policy, await user_models.get_model_preference(user_id))
+        # This row also decides which features the turn can use. A cache hit
+        # can predate an opt-out if Redis accepted reads but refused writes.
+        saved_pref = builtins_only(policy, await user_models.get_model_preference(user_id, cached=False))
 
         # A role or fallback saved as a model this manifest lacks resolves as if
         # never set: without this a platform user's role reaches the name-based

@@ -23,7 +23,7 @@ def _config(monkeypatch, *, drive: bool) -> None:
         }
     )
     monkeypatch.setattr(features_config, "get_infrastructure_config", lambda: cfg)
-    monkeypatch.setattr(features, "_get_overrides", AsyncMock(return_value={}))
+    monkeypatch.setattr(features, "read_feature_overrides", AsyncMock(return_value={}))
     monkeypatch.setattr(features, "_access_tier", AsyncMock(return_value=None))
 
 

@@ -75,6 +75,28 @@ def base_config():
 
 class TestModelPriority:
     @pytest.mark.asyncio
+    async def test_turn_uses_committed_feature_choices(self, base_config):
+        from src.server.services.llm.config import resolve_llm_config
+
+        async def preferences(user_id, *, cached=True):
+            # The cache predates both opt-outs. Even a fresh row may contain
+            # an old model setting that conflicts with the server's Browser flag.
+            return {
+                "other_preference": {"feature_overrides": {"browser": cached, "bots": cached}},
+                "model_preference": {"feature_overrides": {"browser": True, "claude_oauth": True}},
+            }
+
+        with (
+            patch("src.server.database.user.get_user_preferences", preferences),
+            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
+            patch("src.llms.llm.LLM.get_model_config", return_value=_mock_model_config()),
+        ):
+            config = await resolve_llm_config(base_config, "user-1", None, False)
+        assert config.feature_enabled("browser") is False
+        assert config.feature_enabled("bots") is False
+        assert config.feature_enabled("claude_oauth") is False
+
+    @pytest.mark.asyncio
     async def test_system_default_used(self, base_config):
         """No per-request or preference → system default."""
         from src.server.services.llm.config import resolve_llm_config
@@ -1713,7 +1735,7 @@ class TestStaleModelPreference:
 
         call_count = {"n": 0}
 
-        async def prefs_sequence(_user_id):
+        async def prefs_sequence(_user_id, *, cached=True):
             """First call returns the stale snapshot (seen by resolve_llm_config).
             Second call (inside the scrub after cache-bust) returns the
             post-save fresh state."""

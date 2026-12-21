@@ -4,6 +4,8 @@ DB access is patched at the service's imports (get/upsert preferences, cache
 invalidation); resolution logic runs for real against the code catalog.
 """
 
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -16,10 +18,14 @@ from tests.unit.config.catalog import SAMPLE
 USER_ID = "test-user-123"  # matches create_test_app's auth override
 
 
-
-def _prefs(overrides=None):
-    other = {} if overrides is None else {"feature_overrides": overrides}
-    return {"user_id": USER_ID, "other_preference": other}
+@pytest.fixture
+def profile(monkeypatch):
+    """Only the read under the profile lock may supply the values to merge."""
+    conn = SimpleNamespace(transaction=nullcontext)
+    locked = AsyncMock(return_value=None)
+    monkeypatch.setattr("src.server.services.features.get_db_connection", lambda: nullcontext(conn))
+    monkeypatch.setattr("src.server.services.features.lock_user_preferences", locked)
+    return conn, locked
 
 
 @pytest_asyncio.fixture
@@ -35,10 +41,29 @@ async def features_client():
 
 class TestGetFeatures:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("override", [None, False, True])
+    async def test_bots_browser_and_finder_default_on_and_honor_saved_choices(
+        self, features_client, override
+    ):
+        keys = ("bots", "browser", "finder_sync")
+        prefs = {} if override is None else dict.fromkeys(keys, override)
+        with patch(
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value=prefs),
+        ):
+            resp = await features_client.get("/api/v1/features")
+        assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        for key in keys:
+            assert by_key[key]["gate"] == "opt_out"
+            assert by_key[key]["enabled"] is (override is not False)
+            assert by_key[key]["user_override"] is override
+
+    @pytest.mark.asyncio
     async def test_lists_catalog_with_effective_state(self, features_client, sample_feature):
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs()),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={}),
         ):
             resp = await features_client.get("/api/v1/features")
         assert resp.status_code == 200
@@ -58,8 +83,8 @@ class TestGetFeatures:
         self, features_client
     ):
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs()),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={}),
         ):
             resp = await features_client.get("/api/v1/features")
         mw = {f["key"]: f for f in resp.json()["features"]}["market_watch"]
@@ -75,8 +100,8 @@ class TestGetFeatures:
     @pytest.mark.asyncio
     async def test_names_the_packs_the_server_runs(self, features_client):
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs()),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={}),
         ):
             resp = await features_client.get("/api/v1/features")
         assert resp.json()["packs"] == ["finance"]
@@ -86,8 +111,8 @@ class TestGetFeatures:
         self, features_client, without_finance
     ):
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs()),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={}),
         ):
             resp = await features_client.get("/api/v1/features")
         assert resp.status_code == 200
@@ -102,8 +127,8 @@ class TestGetFeatures:
         killed = SystemFlag(enabled=False, gate=FeatureGate.OPT_IN, min_tier=None)
         with (
             patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs()),
+                "src.server.services.features.read_feature_overrides",
+                new=AsyncMock(return_value={}),
             ),
             patch("src.server.services.features.system_flag", lambda key: killed),
         ):
@@ -116,8 +141,8 @@ class TestGetFeatures:
     @pytest.mark.asyncio
     async def test_user_override_wins_and_is_reported(self, features_client, sample_feature):
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs({SAMPLE: True})),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={SAMPLE: True}),
         ):
             resp = await features_client.get("/api/v1/features")
         mw = {f["key"]: f for f in resp.json()["features"]}[SAMPLE]
@@ -129,9 +154,9 @@ class TestGetFeatures:
     async def test_an_override_for_a_retired_feature_is_inert(self, features_client, sample_feature):
         """A feature leaves the catalog while users still hold overrides for it."""
         with patch(
-            "src.server.services.features.get_user_preferences",
+            "src.server.services.features.read_feature_overrides",
             new=AsyncMock(
-                return_value=_prefs({"retired_feature": False, SAMPLE: True})
+                return_value={"retired_feature": False, SAMPLE: True}
             ),
         ):
             resp = await features_client.get("/api/v1/features")
@@ -143,14 +168,11 @@ class TestGetFeatures:
 
 class TestPutFeatureOverride:
     @pytest.mark.asyncio
-    async def test_sets_override_and_returns_new_state(self, features_client, sample_feature):
+    async def test_sets_override_and_returns_new_state(self, features_client, sample_feature, profile):
+        conn, locked = profile
         upsert = AsyncMock(return_value={})
         invalidate = AsyncMock()
         with (
-            patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(side_effect=[_prefs(), _prefs({SAMPLE: True})]),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -165,20 +187,21 @@ class TestPutFeatureOverride:
         assert set(resp.json()) == {"features"}
         mw = {f["key"]: f for f in resp.json()["features"]}[SAMPLE]
         assert mw["enabled"] is True
+        locked.assert_awaited_once_with(USER_ID, conn=conn)
         upsert.assert_awaited_once_with(
-            USER_ID, other_preference={"feature_overrides": {SAMPLE: True}}
+            USER_ID, other_preference={"feature_overrides": {SAMPLE: True}}, conn=conn
         )
         invalidate.assert_awaited_once_with(USER_ID)
 
     @pytest.mark.asyncio
-    async def test_setting_one_keeps_a_retired_features_override(self, features_client, sample_feature):
-        """Stored data is left alone: the bag is rewritten whole, retired keys too."""
+    async def test_setting_one_keeps_a_concurrent_opt_out_and_retired_keys(
+        self, features_client, sample_feature, profile
+    ):
+        conn, locked = profile
+        saved = {"retired_feature": False, "finder_sync": False}
+        locked.return_value = {"other_preference": {"feature_overrides": saved}}
         upsert = AsyncMock(return_value={})
         with (
-            patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs({"retired_feature": False})),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -189,21 +212,24 @@ class TestPutFeatureOverride:
                 f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        assert by_key["finder_sync"]["enabled"] is False
+        assert by_key[SAMPLE]["enabled"] is True
+        locked.assert_awaited_once_with(USER_ID, conn=conn)
         upsert.assert_awaited_once_with(
             USER_ID,
             other_preference={
-                "feature_overrides": {"retired_feature": False, SAMPLE: True}
+                "feature_overrides": {"retired_feature": False, "finder_sync": False, SAMPLE: True}
             },
+            conn=conn,
         )
 
     @pytest.mark.asyncio
-    async def test_clearing_last_override_deletes_the_key(self, features_client, sample_feature):
+    async def test_clearing_last_override_deletes_the_key(self, features_client, sample_feature, profile):
+        conn, locked = profile
+        locked.return_value = {"other_preference": {"feature_overrides": {SAMPLE: True}}}
         upsert = AsyncMock(return_value={})
         with (
-            patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(side_effect=[_prefs({SAMPLE: True}), _prefs()]),
-            ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
                 "src.server.services.features.invalidate_user_prefs_cache",
@@ -214,9 +240,13 @@ class TestPutFeatureOverride:
                 f"/api/v1/features/{SAMPLE}", json={"enabled": None}
             )
         assert resp.status_code == 200
+        by_key = {f["key"]: f for f in resp.json()["features"]}
+        assert by_key[SAMPLE]["user_override"] is None
+        assert by_key[SAMPLE]["enabled"] is False
         # Emptied dict is written as None so the DB layer deletes the field.
+        locked.assert_awaited_once_with(USER_ID, conn=conn)
         upsert.assert_awaited_once_with(
-            USER_ID, other_preference={"feature_overrides": None}
+            USER_ID, other_preference={"feature_overrides": None}, conn=conn
         )
 
     @pytest.mark.asyncio
@@ -286,8 +316,8 @@ class TestPlanGate:
                 AsyncMock(return_value=tier),
             )
             with patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs()),
+                "src.server.services.features.read_feature_overrides",
+                new=AsyncMock(return_value={}),
             ):
                 resp = await features_client.get("/api/v1/features")
             assert resp.status_code == 200
@@ -326,8 +356,8 @@ class TestOrganizationTier:
                 new=AsyncMock(return_value=self._member(sample=False)),
             ),
             patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs({SAMPLE: True})),
+                "src.server.services.features.read_feature_overrides",
+                new=AsyncMock(return_value={SAMPLE: True}),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
         ):
@@ -357,7 +387,7 @@ class TestOrganizationTier:
 
     @pytest.mark.asyncio
     async def test_an_unknown_account_lists_every_feature_off_and_keeps_the_toggle(
-        self, features_client, sample_feature
+        self, features_client, sample_feature, profile
     ):
         """Off, whatever the gate; the user's own setting is still theirs to save."""
         upsert = AsyncMock()
@@ -367,8 +397,8 @@ class TestOrganizationTier:
                 new=AsyncMock(return_value=None),
             ),
             patch(
-                "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs({SAMPLE: True})),
+                "src.server.services.features.read_feature_overrides",
+                new=AsyncMock(return_value={SAMPLE: True}),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch("src.server.services.features.invalidate_user_prefs_cache", new=AsyncMock()),
@@ -429,8 +459,8 @@ class TestRequires:
         from src.config.models import InfrastructureConfig
 
         with patch(
-            "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs()),
+            "src.server.services.features.read_feature_overrides",
+            new=AsyncMock(return_value={}),
         ):
             listed = await features_client.get("/api/v1/features")
             by_key = {f["key"]: f for f in listed.json()["features"]}

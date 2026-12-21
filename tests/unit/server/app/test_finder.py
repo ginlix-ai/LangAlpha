@@ -29,6 +29,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest_asyncio.fixture
 async def client(monkeypatch):
+    monkeypatch.setattr("src.server.services.features.read_feature_overrides", AsyncMock(return_value={}))
     monkeypatch.setattr(runtime, "store", InMemoryStore(), raising=False)
     monkeypatch.setattr(
         leases,
@@ -80,6 +81,25 @@ async def test_metadata_only_and_no_command_or_delete_routes(client, monkeypatch
     }
     direct = await client.get("list?path=workspaces")
     assert [item["name"] for item in direct.json()["entries"]] == [WORKSPACE]
+
+
+async def test_opt_out_blocks_an_existing_lease(client, monkeypatch):
+    prefs = {"finder_sync": False}
+    monkeypatch.setattr(
+        "src.server.services.features.read_feature_overrides", AsyncMock(return_value=prefs)
+    )
+    assert (await client.get("list")).status_code == 403
+
+
+async def test_preference_outage_is_retryable_and_does_not_authorize_an_existing_lease(client, monkeypatch):
+    from psycopg import OperationalError
+
+    read = AsyncMock(side_effect=[OperationalError("unavailable"), {"finder_sync": False}])
+    monkeypatch.setattr("src.server.services.features.read_feature_overrides", read)
+    response = await client.get("list")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "2"
+    assert (await client.get("list")).status_code == 403
 
 
 async def test_policy_applies_to_an_existing_lease(client, monkeypatch):

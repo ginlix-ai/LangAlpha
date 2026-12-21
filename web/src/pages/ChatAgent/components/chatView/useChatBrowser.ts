@@ -34,7 +34,7 @@ export function useChatBrowser({
   computer: Computer | null;
   /** The chat's workspace is shared with the reader, whose computer they are not sent. */
   shared: boolean;
-  /** The reader turned the browser on in Settings. */
+  /** Whether Browser is enabled for the reader. */
   browserOn: boolean;
   isMobile: boolean;
   /** The file panel is open, so a tab comes up beside what it shows. */

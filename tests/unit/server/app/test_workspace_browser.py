@@ -64,7 +64,7 @@ async def _post(path: str, body: dict, *patches):
 
 
 @pytest.mark.parametrize("start", [False, True])
-async def test_a_person_who_has_not_turned_the_browser_on_is_shown_none(start: bool):
+async def test_browser_off_blocks_view_and_control_for_the_caller(start: bool):
     """Each person's own switch, read for whoever calls: in a shared workspace
     the owner having it on says nothing about a member."""
     patches, acquire, if_running = _setup(on=False)

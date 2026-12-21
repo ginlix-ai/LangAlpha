@@ -191,6 +191,7 @@ PLACED_LINES = {
 PLACED_AT_AVG = " at an average {avg}"
 PLACED_WATCH = {
     "set": "Order wakeup {short_id} was set for you: you hear here when this order fills, even partly, or ends unfilled, so don't set another for it; it lapses {lapses} if it does neither. Wakeups on price or time, such as at the trade's exit levels, are still yours to set.",
+    "settings_unavailable": "No order wakeup was set because the wakeup settings were unavailable. Check the order status separately.",
     "auto_off": "No order wakeup was set: the user turned automatic order wakeups off. Set one if you need to hear how it ends.",
     "full": "No order wakeup was set: this conversation already has 20 pending wakeups. Cancel one and set an order wakeup if you need to hear how it ends.",
     "unreadable": "No order wakeup can watch it: {vendor} orders can't be read back. Set a timer to check on it.",

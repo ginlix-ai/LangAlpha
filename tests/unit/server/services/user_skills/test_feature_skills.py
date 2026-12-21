@@ -522,7 +522,7 @@ def _door_shut(monkeypatch):
     """The real resolver as an open-source deployment runs it: the teams door
     shut, so no account is in an organization."""
     monkeypatch.setattr("src.server.services.membership.teams_door_open", lambda: False)
-    monkeypatch.setattr(features, "_get_overrides", AsyncMock(return_value={}))
+    monkeypatch.setattr(features, "read_feature_overrides", AsyncMock(return_value={}))
     monkeypatch.setattr(
         "src.server.database.shared_workspaces.shared_of_holder", AsyncMock(return_value=SHARED)
     )

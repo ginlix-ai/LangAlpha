@@ -2,9 +2,9 @@
 
 User overrides live under ``user_preferences.other_preference.feature_overrides``
 — the server-managed JSONB bag that is deliberately excluded from the agent's
-sandbox view, so the LLM can never edit a flag. Reads ride the existing
-Redis-cached preferences fetch; writes merge-upsert the sub-dict and
-invalidate that cache. Plan-gated features resolve against the platform
+sandbox view, so the LLM can never edit a flag. Feature checks use committed
+overrides even if Redis invalidation fails. Writes merge
+under the profile lock and invalidate the cache. Plan gates use the platform
 access tier (Redis-cached, fetched only when a plan-gated feature exists).
 The organization tier comes from ``services.account``, which reads nothing
 unless the deployment enables ``teams``; while it cannot say which
@@ -35,9 +35,12 @@ from src.server.services import account as accounts
 from src.server.services import membership
 from src.server.services.account_contract import Account, Org
 from src.server.services.policy import Policy
+from src.server.database.pool import get_db_connection
 from src.server.database.user import (
     get_user_preferences,
     invalidate_user_prefs_cache,
+    lock_user_preferences,
+    read_feature_overrides,
     upsert_user_preferences,
 )
 from src.server.database import shared_workspaces as shared_rows
@@ -90,8 +93,7 @@ class FeatureOffFailed(RuntimeError):
     the override was not saved."""
 
 
-async def _get_overrides(user_id: str) -> dict[str, Any]:
-    prefs = await get_user_preferences(user_id)
+def _overrides_from(prefs: dict[str, Any] | None) -> dict[str, Any]:
     other = (prefs or {}).get("other_preference") or {}
     overrides = other.get("feature_overrides")
     return dict(overrides) if isinstance(overrides, dict) else {}
@@ -145,23 +147,15 @@ async def effective_flags_for_user(
     user_id: str, overrides: dict[str, Any] | None = None
 ) -> dict[str, bool]:
     """Resolved feature map for one user; ``overrides`` skips the prefs read
-    when the caller already holds the user's ``feature_overrides``. Every
+    when the caller already holds a fresh snapshot of the overrides. Every
     feature reads off while the user's account is unknown."""
     if overrides is None:
         overrides, (account, access_tier) = await asyncio.gather(
-            _get_overrides(user_id), _platform_context(user_id)
+            read_feature_overrides(user_id), _platform_context(user_id)
         )
     else:
         account, access_tier = await _platform_context(user_id)
     return _resolve(overrides, account, access_tier)
-
-
-def granted_override_keys() -> list[str]:
-    """The features on the ``grant`` gate, whose override only the server
-    writes: Reset preferences keeps them, since the user never set them."""
-    return [
-        key for key in feature_catalog() if system_flag(key).gate is FeatureGate.GRANT
-    ]
 
 
 async def user_feature_enabled(user_id: str, key: str) -> bool:
@@ -183,10 +177,12 @@ async def user_feature_enabled_or(user_id: str, key: str, *, on_error: bool) -> 
         return on_error
 
 
-async def flags_for_account(user_id: str, account: Account | None) -> dict[str, bool]:
+async def flags_for_account(
+    user_id: str, account: Account | None
+) -> dict[str, bool]:
     """:func:`effective_flags_for_user` for an account the caller has already
     read through ``account_for``, so the membership is not read twice."""
-    overrides = await _get_overrides(user_id)
+    overrides = await read_feature_overrides(user_id)
     return _resolve(overrides, account, await _access_tier(user_id))
 
 
@@ -283,7 +279,7 @@ async def owner_flags(
                 return {}
         return await shared_org_flags(shared, sender=sender)
     overrides, (account, access_tier) = await asyncio.gather(
-        _get_overrides(owner_id), _platform_context(owner_id)
+        read_feature_overrides(owner_id), _platform_context(owner_id)
     )
     if account is None:
         return None
@@ -332,8 +328,14 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
     entry would render a Settings toggle that can never turn on.
     """
     overrides, (account, access_tier) = await asyncio.gather(
-        _get_overrides(user_id), _platform_context(user_id)
+        read_feature_overrides(user_id), _platform_context(user_id)
     )
+    return _feature_states(overrides, account, access_tier)
+
+
+def _feature_states(
+    overrides: dict[str, Any], account: Account | None, access_tier: int | None
+) -> list[FeatureState]:
     resolved = _resolve(overrides, account, access_tier)
     org_features = account.features if account is not None else None
     features = []
@@ -371,9 +373,7 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
 
 
 async def _get_skills_prefs(user_id: str) -> dict[str, Any]:
-    """The ``other_preference.skills`` sub-dict — the same server-managed
-    JSONB bag as ``feature_overrides``, so it rides the cached preferences
-    fetch and the agent can never edit it."""
+    """Read the server-managed ``other_preference.skills`` from cached preferences."""
     prefs = await get_user_preferences(user_id)
     other = (prefs or {}).get("other_preference") or {}
     skills = other.get("skills")
@@ -383,8 +383,7 @@ async def _get_skills_prefs(user_id: str) -> dict[str, Any]:
 async def _write_skills_prefs(user_id: str, skills: dict[str, Any]) -> None:
     """Rewrite the whole ``skills`` sub-dict (the JSONB merge in
     ``upsert_user_preferences`` is one-level shallow, so a partial write would
-    drop sibling keys); an emptied dict deletes the key outright. Same
-    last-writer-wins posture as ``set_feature_override``."""
+    drop sibling keys); an emptied dict deletes the key outright."""
     await upsert_user_preferences(
         user_id, other_preference={"skills": skills or None}
     )
@@ -453,6 +452,13 @@ async def set_skill_command_override(
     return {str(k): str(v) for k, v in overrides.items()}
 
 
+def _apply_override(overrides: dict[str, Any], key: str, enabled: bool | None) -> None:
+    if enabled is None:
+        overrides.pop(key, None)
+    else:
+        overrides[key] = enabled
+
+
 async def set_feature_override(
     user_id: str, key: str, enabled: bool | None
 ) -> list[FeatureState]:
@@ -470,38 +476,23 @@ async def set_feature_override(
         raise FeatureNotOverridableError(key)
     # An unknown account does not refuse: the setting is the user's to keep,
     # and the organization's off still wins wherever the flag is resolved.
-    account = await accounts.account_for(user_id)
+    account, access_tier = await _platform_context(user_id)
     if account is not None and org_value(account.features, key) is False:
         raise FeatureSetByOrganizationError(key)
 
-    # Read-modify-write of the whole feature_overrides bag: concurrent PUTs on
-    # different keys can drop each other. Accepted — this is a single user's
-    # settings toggle, so last-writer-wins is fine at the expected rate.
-    overrides = await _get_overrides(user_id)
-    if enabled is None:
-        overrides.pop(key, None)
-    else:
-        overrides[key] = enabled
-
-    before = _FEATURE_BEFORE_OFF_HOOKS.get(key, ())
-    if before and not (await effective_flags_for_user(user_id, overrides)).get(key, False):
-        try:
-            for hook in before:
-                await hook(user_id)
-        except Exception as exc:
-            logger.warning(
-                "[Features] off hook for %s failed before save user_id=%s",
-                key,
-                user_id,
-                exc_info=True,
-            )
-            raise FeatureOffFailed(key) from exc
-
-    await upsert_user_preferences(
-        user_id, other_preference={"feature_overrides": overrides or None}
-    )
+    await _before_feature_save(user_id, key, enabled)
+    # Read and merge under the same lock even when the user has no row yet.
+    async with get_db_connection() as conn, conn.transaction():
+        prefs = await lock_user_preferences(user_id, conn=conn)
+        overrides = _overrides_from(prefs)
+        _apply_override(overrides, key, enabled)
+        await upsert_user_preferences(
+            user_id, other_preference={"feature_overrides": overrides or None}, conn=conn
+        )
     await invalidate_user_prefs_cache(user_id)
-    states = await list_user_features(user_id)
+    # Use the snapshot this write committed. A second read could fail or
+    # see a later re-enable and skip cancellation of the old wakeups.
+    states = _feature_states(overrides, account, access_tier)
     if not any(s.enabled for s in states if s.key == key):
         await _run_feature_off_hooks(user_id, key)
     return states
@@ -528,6 +519,29 @@ def register_feature_off_hook(
     hooks = registry.setdefault(key, [])
     if hook not in hooks:
         hooks.append(hook)
+
+
+async def _before_feature_save(user_id: str, key: str, enabled: bool | None) -> None:
+    """Hooks may write preferences. Run them before taking the profile lock
+    and discard the snapshot they used to decide whether to stop work."""
+    before = _FEATURE_BEFORE_OFF_HOOKS.get(key, ())
+    if not before:
+        return
+    proposed = await read_feature_overrides(user_id)
+    _apply_override(proposed, key, enabled)
+    if (await effective_flags_for_user(user_id, proposed)).get(key, False):
+        return
+    try:
+        for hook in before:
+            await hook(user_id)
+    except Exception as exc:
+        logger.warning(
+            "[Features] off hook for %s failed before save user_id=%s",
+            key,
+            user_id,
+            exc_info=True,
+        )
+        raise FeatureOffFailed(key) from exc
 
 
 async def _run_feature_off_hooks(user_id: str, key: str) -> None:

@@ -29,7 +29,7 @@
   "riskTolerance": "Risk tolerance",
   "investmentStyle": "Investment style",
   "resetPreferences": "Reset preferences",
-  "resetConfirmMsg": "This will clear your risk tolerance, investment style, agent settings and dashboard layout. Your models, model settings and API keys stay as they are. You can set everything up again anytime in Settings or via the agent. Are you sure?",
+  "resetConfirmMsg": "This clears your risk tolerance, investment style, agent settings and dashboard layout. Your feature switches, models, model settings and API keys stay as they are.",
   "resetting": "Resetting...",
   "completeProfile": "Set up your investing profile",
   "completeProfileDesc": "A few questions so the agent's research fits how you invest.",
@@ -43,7 +43,7 @@
     "trading": "How far the agent may go with orders at your brokerages."
   },
   "investingAnswers": "Your answers",
-  "resetPreferencesDesc": "Clears your investing answers and agent settings. Your models and API keys stay as they are.",
+  "resetPreferencesDesc": "Clears your investing answers and agent settings. Your feature switches, models and API keys stay as they are.",
   "desktop": {
     "menubarItems": "In the menu bar",
     "menubarItemsDesc": "Shown next to the icon. Drag to reorder.",

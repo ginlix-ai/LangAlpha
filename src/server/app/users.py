@@ -57,7 +57,6 @@ from src.server.services.llm.thread_model import (
 )
 from src.server.services.llm.user_models import model_preference_of
 from src.server.services.claude_code.plan import credits_unknown
-from src.server.services.features import granted_override_keys
 from src.server.services.onboarding import maybe_complete_onboarding
 from src.server.models.onboarding import (
     ACCOUNT_SETUP_KEY,
@@ -655,14 +654,14 @@ def _refuse_renamed_model_keys(*bags: dict | None) -> None:
                 )
 
 
-def _refuse_server_owned_keys(other_pref: dict | None) -> None:
+def _refuse_server_owned_keys(other_pref: dict | None, model_pref: dict | None) -> None:
     """Refuse ``feature_overrides``, which only the server writes: a user sets
     a feature through PUT /features, which refuses the gates they may not set
     (a ``grant`` among them). Refuse the account setup stamp
     (``ACCOUNT_SETUP_KEY``) too, set or cleared: /users/me/onboarding reads it
     as the time the hosted onboarding finished, which a user's write could fake
     or erase."""
-    if other_pref and "feature_overrides" in other_pref:
+    if any(bag and "feature_overrides" in bag for bag in (other_pref, model_pref)):
         raise HTTPException(status_code=422, detail="feature_overrides is set through /api/v1/features.")
     if other_pref and ACCOUNT_SETUP_KEY in other_pref:
         raise HTTPException(status_code=422, detail=f"{ACCOUNT_SETUP_KEY} is not a user preference.")
@@ -747,7 +746,7 @@ async def update_preferences(
     model_pref = request.model_preference.model_dump(exclude_unset=True) if request.model_preference else None
 
     _refuse_renamed_model_keys(model_pref, other_pref)
-    _refuse_server_owned_keys(other_pref)
+    _refuse_server_owned_keys(other_pref, model_pref)
 
     # The model keys live in their own column now. A client still
     # sending them under other_preference is honored for one release so an old
@@ -924,16 +923,13 @@ async def update_preferences(
 @handle_api_exceptions("delete preferences", logger)
 async def delete_preferences(user_id: CurrentUserId):
     """Clear the user's investing answers and agent settings, and reset
-    onboarding_completed to false. Model settings stay: the reset belongs to
-    the investing profile, not to the models turns run on. A feature the server
-    granted (``granted_override_keys``) stays granted: the user never set it,
-    and a grant lost here could not be given back. The account setup stamp
-    stays for the same reason (``delete_user_preferences``)."""
+    onboarding_completed to false. Keep their model settings, feature
+    switches, server grants and account setup stamp."""
     user = await db_get_user(user_id)
     if not user:
         raise_not_found("User")
 
-    await db_delete_user_preferences(user_id, keep_overrides=granted_override_keys())
+    await db_delete_user_preferences(user_id)
     await invalidate_user_prefs_cache(user_id)
     await invalidate_user_profile_cache(user_id)
     await db_update_user(user_id=user_id, onboarding_completed=False)

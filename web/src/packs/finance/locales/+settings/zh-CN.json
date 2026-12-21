@@ -29,7 +29,7 @@
   "riskTolerance": "风险偏好",
   "investmentStyle": "投资风格",
   "resetPreferences": "重置偏好",
-  "resetConfirmMsg": "这将清除您的风险偏好、投资风格、Agent 设置和仪表盘布局。您的模型、模型设置和 API 密钥保持不变。您可以随时在设置中或通过 Agent 重新设置。确定吗？",
+  "resetConfirmMsg": "这将清除您的风险偏好、投资风格、Agent 设置和仪表盘布局。功能开关、模型、模型设置和 API 密钥保持不变。",
   "resetting": "重置中...",
   "completeProfile": "设置投资画像",
   "completeProfileDesc": "回答几个问题，让 Agent 更了解你的投资习惯，提供更适合你的研究。",
@@ -43,7 +43,7 @@
     "trading": "Agent 在你的券商账户中下单的权限范围。"
   },
   "investingAnswers": "你的回答",
-  "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。模型和 API 密钥保持不变。",
+  "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。功能开关、模型和 API 密钥保持不变。",
   "desktop": {
     "menubarItems": "菜单栏显示",
     "menubarItemsDesc": "显示在图标旁边。拖动可调整顺序。",

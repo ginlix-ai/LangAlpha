@@ -114,11 +114,9 @@ async def features_client():
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("without_finance")
 async def test_settings_neither_list_nor_take_a_flag_of_a_pack_not_run(features_client):
-    prefs = {"user_id": "test-user-123", "other_preference": {
-        "feature_overrides": dict.fromkeys(FINANCE, True)
-    }}
+    prefs = dict.fromkeys(FINANCE, True)
     with patch(
-        "src.server.services.features.get_user_preferences",
+        "src.server.services.features.read_feature_overrides",
         new=AsyncMock(return_value=prefs),
     ):
         listed = await features_client.get("/api/v1/features")
