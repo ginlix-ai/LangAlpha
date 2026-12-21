@@ -91,9 +91,13 @@ export async function tabTo(page, sel, max = 40) {
  * utility is two, so a `ring-2` creeping back reads as no halo.
  */
 export async function edgeOn(page, sel) {
-  return page.evaluate((s) => {
+  return page.evaluate(async (s) => {
     const el = document.querySelector(s);
     if (!el) throw new Error(`${s} is not on the page`);
+    // A negative check can otherwise pass at the first frame of a focus transition.
+    await Promise.allSettled(el.getAnimations()
+      .filter((animation) => animation instanceof CSSTransition)
+      .map((animation) => animation.finished));
     const cs = getComputedStyle(el);
     const probe = document.createElement('div');
     probe.style.borderColor = 'var(--color-graphite)';

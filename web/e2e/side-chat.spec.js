@@ -136,9 +136,13 @@ test('the side chat field rings only for keyboard navigation and never lights it
   const pane = page.locator('[data-side-chat]');
   await expect(pane.getByText('Only in this side chat.', { exact: true })).toBeVisible();
   await expect.poll(() => sideFieldRing(page)).toBe('quiet');
-  await pane.getByRole('textbox').click();
+  const field = pane.getByRole('textbox');
+  const box = '[data-side-chat] :has(> textarea)';
+  await field.blur();
+  const resting = await edgeOn(page, box);
+  await field.click();
   expect(await sideFieldRing(page)).toBe('quiet');
-  await expect.poll(() => edgeOn(page, '[data-side-chat] :has(> textarea)')).toMatchObject({ accent: false, halo: false });
+  expect(await edgeOn(page, box)).toEqual(resting);
 
   await page.getByRole('button', { name: 'Close What changed?' }).click();
   await expect(pane).toHaveCount(0);
@@ -146,6 +150,7 @@ test('the side chat field rings only for keyboard navigation and never lights it
   await reopenByKeyboard(page, 'What changed?');
   await expect(pane.getByText('Replayed side answer.', { exact: true })).toBeVisible();
   await expect.poll(() => sideFieldRing(page)).toBe('ringed');
+  expect(await edgeOn(page, box)).toEqual(resting);
 });
 
 test('Forward waits for the original side question to be accepted', async ({ page }) => {

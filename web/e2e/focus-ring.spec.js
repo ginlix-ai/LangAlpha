@@ -338,6 +338,8 @@ test.describe('a borderless field inside a box that owns the edge', () => {
       if (open) await open(page);
       const target = page.locator(sel);
       await expect(target).toBeVisible(FIRST_PAINT);
+      if (!lit) await target.blur();
+      const restingBox = lit ? null : await edgeOn(page, box);
       const resting = await outlineOn(page, sel);
 
       await target.click();
@@ -345,8 +347,8 @@ test.describe('a borderless field inside a box that owns the edge', () => {
       expect(clicked.focused).toBe(true);
       expect(unpainted(clicked.style, clicked.color)).toBe(true);
       expect(clicked.shadow).toBe(resting.shadow);
-      // The boxes transition their edge, so the read waits for it to settle.
-      await expect.poll(() => edgeOn(page, box)).toMatchObject({ accent: lit });
+      if (lit) await expect.poll(() => edgeOn(page, box)).toMatchObject({ accent: true });
+      else expect(await edgeOn(page, box)).toEqual(restingBox);
     });
   }
 });
