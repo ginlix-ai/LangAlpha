@@ -1,8 +1,12 @@
 # Agent-Facing Market-Data Contract
 
 The prompt and generated Python wrappers share each tool's input schema.
-The four LangAlpha market-data servers use `compact` exposure. Their signatures
-show defaults, short enums and collection types. The generated docs carry
+The four LangAlpha market-data servers use [compact discovery](../plugins/README.md#compact-tool-discovery).
+Their signatures show defaults and collection types. Declare canonical choices
+with `enum` from the same constants used for validation. For `get_asset_data`,
+`interval` uses `x-enum-by` to narrow the stock intervals for other asset
+classes. Open series names use `examples` so additional series remain valid.
+The generated docs carry
 the full docstring, including output fields, units and provider rules.
 Agent-authored code consumes the return values at runtime. The schema,
 docstring and results are all contracts. This document covers the
@@ -88,7 +92,7 @@ array indexes. For example, `units["session.change_fraction"]` describes
 Envelope fields like `count` and pagination offsets are outside that map.
 The screener compares London price thresholds in pence and returns prices in
 pounds. The four servers publish the shared unit rule in `x-compact-note`
-so their compact listing shows it once.
+so the agent sees it once before calling any of them.
 
 ### Migrating saved scripts
 

@@ -47,6 +47,7 @@ from market_protocol import market_of, to_canonical, to_display
 
 try:
     from _envelope import (
+        CANONICAL_INTERVALS,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -56,6 +57,7 @@ try:
     )
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._envelope import (
+        CANONICAL_INTERVALS,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -87,9 +89,7 @@ from mcp_servers._schemas import (
 _langalpha_data = get_langalpha_data_mcp_client()
 
 # The LangAlpha Data option aggregates endpoint serves the full canonical vocab.
-_OPTION_INTERVALS = {
-    "1min", "5min", "15min", "30min", "1hour", "4hour", "1day", "1week", "1month",
-}
+OptionInterval = Annotated[str, Field(json_schema_extra={"enum": list(CANONICAL_INTERVALS)})]
 
 
 @asynccontextmanager
@@ -258,7 +258,7 @@ async def get_options_prices(
     symbol: Annotated[str, Field(examples=["O:AAPL260618C00220000"])],
     start_date: Annotated[str, Field(examples=["2026-06-01"])],
     end_date: Annotated[str, Field(examples=["2026-06-05"])],
-    interval: str = "1day",
+    interval: OptionInterval = "1day",
 ) -> _OUT_GET_OPTIONS_PRICES:
     """Fetch OHLCV bars for one options contract.
 
@@ -282,7 +282,7 @@ async def get_options_prices(
     opt = symbol.strip()
     _underlying, currency, timezone = _underlying_context(opt)
 
-    canonical, err = resolve_interval(interval, _OPTION_INTERVALS, symbol=opt)
+    canonical, err = resolve_interval(interval, CANONICAL_INTERVALS, symbol=opt)
     if err is not None:
         return err
 

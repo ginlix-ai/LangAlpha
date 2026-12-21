@@ -46,7 +46,7 @@
           "title": "get_financial_statementsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -177,7 +177,7 @@
           "title": "get_financial_ratiosArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -295,7 +295,7 @@
           "title": "get_growth_metricsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -404,7 +404,7 @@
           "title": "get_analyst_ratingsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -519,7 +519,7 @@
           "title": "get_analyst_estimatesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -625,7 +625,7 @@
           "title": "get_earnings_surprisesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -728,7 +728,7 @@
           "title": "get_insider_tradesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -859,7 +859,7 @@
           "title": "get_institutional_holdersArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "period": "quarter_end"
@@ -1021,7 +1021,7 @@
           "title": "get_manager_holdingsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "period": "quarter_end"
           }
@@ -1198,7 +1198,7 @@
           "title": "get_mutual_fund_holdersArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1311,7 +1311,7 @@
           "title": "get_insider_rosterArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1414,7 +1414,7 @@
           "title": "get_ownership_breakdownArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "period": "quarter_end"
@@ -1539,7 +1539,7 @@
           "title": "get_proposed_insider_salesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1656,7 +1656,7 @@
           "title": "get_dividends_and_splitsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1757,7 +1757,7 @@
           "title": "get_shares_floatArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1855,7 +1855,7 @@
           "title": "get_key_executivesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1971,6 +1971,15 @@
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
               "title": "Interval",
               "type": "string"
             }
@@ -1982,7 +1991,7 @@
           "title": "get_technical_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "timeframe": "interval",
@@ -2120,7 +2129,11 @@
           "properties": {
             "indicator": {
               "examples": [
-                "GDP"
+                "GDP",
+                "CPI",
+                "unemploymentRate",
+                "federalFundsRate",
+                "inflationRate"
               ],
               "title": "Indicator",
               "type": "string"
@@ -2161,7 +2174,7 @@
           "title": "get_economic_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date",
@@ -2294,7 +2307,7 @@
           "title": "get_economic_calendarArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date"
@@ -2431,7 +2444,7 @@
           "title": "get_treasury_ratesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date"
@@ -2547,7 +2560,7 @@
           "title": "get_market_risk_premiumArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`."
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages."
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2653,7 +2666,7 @@
           "title": "get_earnings_calendarArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date",
@@ -2838,7 +2851,7 @@
           "title": "get_options_chainArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "underlying_ticker": "symbol",
@@ -2961,6 +2974,17 @@
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day",
+                "1week",
+                "1month"
+              ],
               "title": "Interval",
               "type": "string"
             }
@@ -2973,7 +2997,7 @@
           "title": "get_options_pricesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3091,7 +3115,7 @@
           "title": "get_options_snapshotArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "tickers": "symbols",
             "options_tickers": "symbols"
@@ -3188,6 +3212,15 @@
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
               "title": "Interval",
               "type": "string"
             },
@@ -3222,7 +3255,7 @@
           "title": "get_stock_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3348,7 +3381,7 @@
       },
       {
         "name": "get_asset_data",
-        "description": "Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.\n\nIntervals: 1min|5min|1hour|1day; intraday needs dates.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_class: stock|commodity|crypto|forex.\n    interval: See above.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, asset_class, interval, currency?, timezone, count, data, units,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[THH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
+        "description": "OHLCV bars by asset class.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_class: stock|commodity|crypto|forex.\n    interval: 1min|5min|1hour|1day. Stocks add 15min|30min|4hour.\n        Intraday needs both dates.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, asset_class, interval, currency?, timezone, count, data, units,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[THH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -3373,8 +3406,39 @@
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
               "title": "Interval",
-              "type": "string"
+              "type": "string",
+              "x-enum-by": {
+                "asset_class": {
+                  "commodity": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ],
+                  "crypto": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ],
+                  "forex": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ]
+                }
+              }
             },
             "start_date": {
               "anyOf": [
@@ -3408,7 +3472,7 @@
           "title": "get_asset_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3594,7 +3658,7 @@
           "title": "get_short_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "snake_case fields. Rates, returns, growth and IV are fractions (0.05 = 5%). Absolute amounts and counts. See `units`.",
+          "x-compact-note": "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Multiply by 100 only for display. Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",

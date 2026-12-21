@@ -95,7 +95,19 @@ def test_compact_market_signatures_cover_the_export():
             assert tool.description not in roster
         if name == "options":
             assert "get_options_snapshot(symbols: list[str])" in roster
-            assert "contract_type: Literal['call', 'put']=None" in roster
+            assert "contract_type=None" in roster
+            assert "contract_type: call|put" in roster
+            assert "interval: 1min|5min|15min|30min|1hour|4hour|1day|1week|1month" in roster
         if name == "fundamentals":
-            assert "indicator: Literal['rsi'," in roster
-            assert "period: Literal['annual', 'quarter']='annual'" in roster
+            assert "indicator: rsi|ema|sma|wma|adx|williams|dema|tema|standardDeviation" in roster
+            assert roster.count("period: annual|quarter") == 1
+            assert "interval: 1min|5min|15min|30min|1hour|4hour|1day" in roster
+        if name == "price_data":
+            assert roster.count("interval: 1min|5min|15min|30min|1hour|4hour|1day") == 1
+            assert "asset_class: stock|commodity|crypto|forex" in roster
+            assert (
+                "get_asset_data.interval when asset_class=commodity|crypto|forex: "
+                "1min|5min|1hour|1day"
+            ) in roster
+        if name == "macro":
+            assert "indicator: e.g. GDP|CPI|unemploymentRate|federalFundsRate|inflationRate" in roster

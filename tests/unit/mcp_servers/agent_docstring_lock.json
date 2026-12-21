@@ -887,14 +887,13 @@
   },
   "mcp:price_data:get_asset_data": {
     "doc_lines": [
-      "Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.",
-      "",
-      "Intervals: 1min|5min|1hour|1day; intraday needs dates.",
+      "OHLCV bars by asset class.",
       "",
       "Args:",
       "    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".",
       "    asset_class: stock|commodity|crypto|forex.",
-      "    interval: See above.",
+      "    interval: 1min|5min|1hour|1day. Stocks add 15min|30min|4hour.",
+      "        Intraday needs both dates.",
       "    start_date: \"YYYY-MM-DD[ HH:MM]\".",
       "    end_date: Same format.",
       "",

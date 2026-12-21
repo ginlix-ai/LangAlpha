@@ -72,8 +72,8 @@ instead of bending `mcp.json`:
 - **`servers`** is keyed by the `mcp.json` entry key. `description` and
   `instruction` reach the agent's prompt, so they are worth writing carefully;
   `tool_exposure_mode` sets how much the agent sees up front. `summary` shows
-  the tool count. `compact` lists Python signatures with defaults, small enums
-  and collection types, derived from the same schemas as the wrappers.
+  the tool count. [`compact`](#compact-tool-discovery) lists Python signatures with
+  defaults, collection types and choices derived from the wrapper schemas.
   A shared `x-compact-note` on all of a bundled server's input schemas
   adds one line for the servers that share it. The four bundled market
   servers use it for [result units](../mcp_servers/AGENT_CONTRACT.md#result-units).
@@ -143,6 +143,56 @@ instead of bending `mcp.json`:
   ship their logo with the frontend instead, so a self-host with no outbound
   network still draws them. An uploaded plugin without one shows its
   homepage's mark, or the account's avatar when that homepage is on GitHub.
+
+## Compact tool discovery
+
+Set `tool_exposure_mode` to `compact` and publish choices in each tool's
+`inputSchema.properties`. The listing follows the schema returned by
+`tools/list` on discovery. It uses the wrapper's Python names and defaults.
+The same rules apply to bundled and connected servers.
+
+- Use `enum` for a closed set. Up to ten short scalar values appear in full.
+  Longer sets show the first three as examples. Put common values first.
+  Identical choices for the same argument appear once per server. If the
+  choices differ, the listing names the tools they apply to.
+- Use `examples` on an open argument. Two or more examples show up to five
+  with `e.g.`. One example stays in the generated docs. Short tokens such
+  as `1hour` and `en-US` work best. Long or complex values stay out of the
+  listing.
+- To narrow an enum based on one other argument, add `x-enum-by` to the
+  dependent property. Use the sibling's wire name and map its string values
+  to subsets of the full enum. Unlisted cases keep the full set. This
+  extension guides discovery. The server still validates the combination.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "format": {"type": "string", "enum": ["png", "svg"]},
+    "scale": {
+      "type": "integer",
+      "enum": [1, 2, 3],
+      "default": 1,
+      "x-enum-by": {"format": {"svg": [1]}}
+    }
+  },
+  "required": ["format"]
+}
+```
+
+A tool named `export_image` with this schema appears as
+
+```text
+- export_image(format, scale=1)
+  format: png|svg
+  scale: 1|2|3
+  export_image.scale when format=svg: 1
+```
+
+A bundled server can put one shared result convention in `x-compact-note`
+at the root of every input schema. The prompt groups identical notes across
+servers in all exposure modes. User and organization servers cannot supply
+these notes.
 
 ## Writing a skill
 

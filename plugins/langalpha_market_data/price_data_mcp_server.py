@@ -80,6 +80,7 @@ from market_protocol.symbology import FUTURES_MIC
 
 try:
     from _envelope import (
+        STOCK_INTERVALS,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -90,6 +91,7 @@ try:
     )
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._envelope import (
+        STOCK_INTERVALS,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -109,7 +111,7 @@ from mcp_servers._dates import (
     intraday_window,
     whole_daily_days,
 )
-from mcp_servers._inputs import READ_ONLY, Ticker
+from mcp_servers._inputs import READ_ONLY, StockInterval, Ticker
 from data_client.market_units import bar_output
 from mcp_servers._market import NormalizedMarketServer
 from mcp_servers._schemas import (
@@ -136,14 +138,18 @@ logger = logging.getLogger(__name__)
 
 _langalpha_data = get_langalpha_data_mcp_client()
 
-# Intervals served by each family. Stock/index route through the LangAlpha Data
-# (CN daily, US) + FMP (global) fetch clients, which cover intraday + daily only.
-_STOCK_INTRADAY = {"1min", "5min", "15min", "30min", "1hour", "4hour"}
-_STOCK_INTERVALS = _STOCK_INTRADAY | {"1day"}
-# FMP commodity/crypto/forex intraday coverage is narrower.
+# FMP commodity/crypto/forex intraday coverage is narrower than stocks.
 _ASSET_TYPES = ["stock", "commodity", "crypto", "forex"]
-_ASSET_INTRADAY = {"1min", "5min", "1hour"}
-_ASSET_INTERVALS = _ASSET_INTRADAY | {"1day"}
+_ASSET_INTERVALS = ("1min", "5min", "1hour", "1day")
+AssetInterval = Annotated[
+    str,
+    Field(json_schema_extra={
+        "enum": list(STOCK_INTERVALS),
+        "x-enum-by": {
+            "asset_class": {k: list(_ASSET_INTERVALS) for k in _ASSET_TYPES if k != "stock"}
+        },
+    }),
+]
 
 #: Calendar days of daily bars an undated CN request gets. The CN source would
 #: fill two years, the window its live cache entry covers; an agent's undated
@@ -369,7 +375,7 @@ async def _fetch_stock_bars(
     end_date: Optional[str],
 ) -> tuple[Optional[dict], Optional[dict]]:
     display, legacy, currency, timezone, ref = resolved
-    canonical, err = resolve_interval(interval, _STOCK_INTERVALS, symbol=display)
+    canonical, err = resolve_interval(interval, STOCK_INTERVALS, symbol=display)
     if err is not None:
         return None, err
 
@@ -608,7 +614,7 @@ _OUT_GET_STOCK_DATA = output_model(
 @mcp.tool(annotations=READ_ONLY)
 async def get_stock_data(
     symbol: Ticker,
-    interval: str = "1day",
+    interval: StockInterval = "1day",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> _OUT_GET_STOCK_DATA:
@@ -656,18 +662,17 @@ _OUT_GET_ASSET_DATA = output_model(
 async def get_asset_data(
     symbol: Annotated[str, Field(examples=["BTCUSD"])],
     asset_class: Annotated[str, Field(examples=["crypto"], json_schema_extra={"enum": _ASSET_TYPES})],
-    interval: str = "1day",
+    interval: AssetInterval = "1day",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> _OUT_GET_ASSET_DATA:
-    """Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.
-
-    Intervals: 1min|5min|1hour|1day; intraday needs dates.
+    """OHLCV bars by asset class.
 
     Args:
         symbol: Commodity "GCUSD", crypto "BTCUSD", forex "EURUSD".
         asset_class: stock|commodity|crypto|forex.
-        interval: See above.
+        interval: 1min|5min|1hour|1day. Stocks add 15min|30min|4hour.
+            Intraday needs both dates.
         start_date: "YYYY-MM-DD[ HH:MM]".
         end_date: Same format.
 

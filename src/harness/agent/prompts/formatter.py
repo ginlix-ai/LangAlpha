@@ -4,6 +4,7 @@ These functions generate dynamic content based on runtime data
 and are kept in Python rather than templates.
 """
 
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +18,7 @@ from harness.core.mcp_sanitize import (
     sanitize_tool_text,
     selected_tools,
 )
-from harness.core.mcp_schema import base_annotation, wrapper_parameters
+from harness.core.mcp_schema import base_annotation, prompt_parameters
 from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
@@ -208,6 +209,12 @@ def _format_tool_summary_per_server(
     for server_name, tools in tools_by_server.items():
         config = server_configs.get(server_name)
 
+        # Share a result convention only among trusted servers declaring it throughout.
+        if tools and getattr(config, "source", None) == "builtin":
+            note = tools[0].get("compact_note")
+            if isinstance(note, str) and note and all(t.get("compact_note") == note for t in tools):
+                shared.setdefault(note, []).append(server_name)
+
         # Determine mode for this server (per-server override or global default)
         server_mode = default_mode
         if config and config.tool_exposure_mode:
@@ -218,7 +225,7 @@ def _format_tool_summary_per_server(
             continue
 
         if server_mode == "compact":
-            listing = _format_server_compact(server_name, tools, config, shared)
+            listing = _format_server_compact(server_name, tools, config)
         else:
             listing = _format_server_detailed(server_name, tools, config)
         if _is_workspace_source(config) and _listing_over_cap(tools, listing):
@@ -280,17 +287,71 @@ def _format_server_brief(server_name: str, tools: list, config: Any) -> list:
     return lines
 
 
-def _format_server_compact(
-    server_name: str, tools: list, config: Any, shared: dict[str, list[str]]
-) -> list[str]:
+_MAX_CHOICES = 10
+
+
+def _choice_text(values: Any) -> str:
+    """Only short, unambiguous scalar choices belong in the prompt."""
+    if not isinstance(values, list) or not 0 < len(values) <= _MAX_CHOICES:
+        return ""
+    tokens = []
+    for value in values:
+        if isinstance(value, str) and re.fullmatch(r"[\w./:+-]{1,48}", value):
+            # Preserve strings that would otherwise look like Python constants.
+            quoted = value in ("True", "False", "None") or re.fullmatch(r"[+-]?[0-9.]+", value)
+            tokens.append(repr(value) if quoted else value)
+        elif value is None or isinstance(value, (int, float)):
+            tokens.append(repr(value))
+        else:
+            return ""
+    text = "|".join(tokens)
+    return text if len(text) <= 160 else ""
+
+
+def _compact_choices(info: dict) -> str:
+    enum = info.get("enum")
+    if isinstance(enum, list) and enum:
+        if len(enum) <= _MAX_CHOICES:
+            return _choice_text(enum)
+        examples = enum[:3]
+    else:
+        examples = info.get("examples")
+        # A lone example usually exists to make a generated call runnable.
+        if not isinstance(examples, list) or len(examples) < 2:
+            return ""
+    text = _choice_text(examples[:5])
+    return f"e.g. {text}" if text else ""
+
+
+def _choice_restrictions(info: dict, params: dict) -> list[str]:
+    """Group identical subsets for one visible sibling selector."""
+    by = info.get("x-enum-by")
+    if not isinstance(by, dict) or len(by) != 1 or not _choice_text(info.get("enum")):
+        return []
+    selector, cases = next(iter(by.items()))
+    keys = params.get(selector, {}).get("enum")
+    if not _choice_text(keys) or not isinstance(cases, dict) or len(cases) > len(keys):
+        return []
+    groups: dict[str, list[str]] = {}
+    for key, values in cases.items():
+        text = _choice_text(values)
+        if (
+            not text
+            or not isinstance(key, str)
+            or key not in keys
+            or any(v not in info["enum"] for v in values)
+        ):
+            return []
+        groups.setdefault(text, []).append(key)
+    return [f"when {selector}={_choice_text(group)}: {text}" for text, group in groups.items()]
+
+
+def _format_server_compact(server_name: str, tools: list, config: Any) -> list[str]:
     """Show the callable Python surface without copying tool descriptions."""
     lines = _server_header_lines(server_name, config)
     workspace = _is_workspace_source(config)
-    # Share a convention once, scoped to the trusted servers that declare it.
-    if tools and getattr(config, "source", None) == "builtin" and (note := tools[0].get("compact_note")):
-        if all(t.get("compact_note") == note for t in tools):
-            shared.setdefault(note, []).append(server_name)
-    shown = set()
+    choices: dict[str, dict[str, list[str]]] = {}
+    restrictions = []
     for tool in tools:
         name = (
             _safe_tool_name(tool["name"], workspace=workspace)
@@ -306,20 +367,27 @@ def _format_server_compact(
         else:
             args = []
             # Registry snapshots have already resolved collisions in wire order.
-            entries = params.items() if "server_name" in tool else (
-                (py, info) for _, py, info in wrapper_parameters(params) if py is not None
-            )
-            for arg, info in entries:
-                # The compact list can fit the nine technical indicators.
-                # Wrappers keep their shorter annotation and list choices in docs.
-                hint = base_annotation(info, max_values=10)
-                if hint.startswith(("Literal[", "list", "dict")) and (arg, hint) not in shown:
-                    shown.add((arg, hint))
+            if "server_name" not in tool:
+                params = prompt_parameters(params)
+            for arg, info in params.items():
+                domains = choices.setdefault(arg, {})
+                domains.setdefault(_compact_choices(info), []).append(name)
+                for rule in _choice_restrictions(info, params):
+                    restrictions.append(f"{name}.{arg} {rule}")
+                hint = base_annotation(info, max_values=0)
+                if hint.startswith(("list", "dict")):
                     arg += f": {hint}"
                 if not info.get("required"):
                     arg += f"={info.get('default')!r}"
                 args.append(_safe_param_text(arg, workspace=workspace))
         lines.append(f"- {name}({', '.join(args)})")
+    # An unconstrained use of the same name also requires tool-specific labels.
+    for arg, variants in choices.items():
+        for text, names in variants.items():
+            if text:
+                label = arg if len(variants) == 1 else f"{arg} ({', '.join(names)})"
+                lines.append("  " + _safe_param_text(f"{label}: {text}", workspace=workspace))
+    lines.extend("  " + _safe_param_text(rule, workspace=workspace) for rule in restrictions)
     return lines
 
 

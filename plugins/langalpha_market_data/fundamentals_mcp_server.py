@@ -73,6 +73,7 @@ from data_client.normalize import (
 from data_client.langalpha_data import close_langalpha_data_mcp_client, get_langalpha_data_mcp_client
 from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 from mcp_servers._envelope import (
+    STOCK_INTERVALS,
     chronological,
     error_from_exception,
     limit_error,
@@ -81,7 +82,7 @@ from mcp_servers._envelope import (
     resolve_interval,
 )
 from mcp_servers._ownership_tools import register as register_ownership_tools
-from mcp_servers._inputs import READ_ONLY, Ticker
+from mcp_servers._inputs import READ_ONLY, StockInterval, Ticker
 from mcp_servers._market import NormalizedMarketServer
 from mcp_servers._schemas import (
     BAR_LABELS,
@@ -117,7 +118,6 @@ _CLIENT_UNAVAILABLE = "FMP client is unavailable"
 _UPSTREAM_FAILED = "FMP request failed"
 _CN_FAILED = "tushare failed"
 
-_BAR_SIZES = {"1min", "5min", "15min", "30min", "1hour", "4hour", "1day"}
 _INDICATORS = ("rsi", "ema", "sma", "wma", "adx", "williams", "dema", "tema", "standardDeviation")
 
 _tushare_financial = None
@@ -877,7 +877,7 @@ async def get_technical_indicator(
     symbol: Ticker,
     indicator: Annotated[str, Field(examples=["rsi"], json_schema_extra={"enum": list(_INDICATORS)})],
     lookback: int = 14,
-    interval: str = "1day",
+    interval: StockInterval = "1day",
 ) -> _OUT_GET_TECHNICAL_INDICATOR:
     """Fetch a technical indicator over OHLCV bars.
 
@@ -898,7 +898,7 @@ async def get_technical_indicator(
         bar. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
-    canonical, err = resolve_interval(interval, _BAR_SIZES, symbol=disp)
+    canonical, err = resolve_interval(interval, STOCK_INTERVALS, symbol=disp)
     if err is not None:
         return err
     key = indicator.strip().lower()

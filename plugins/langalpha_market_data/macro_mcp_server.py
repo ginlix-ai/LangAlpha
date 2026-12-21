@@ -169,7 +169,9 @@ _OUT_GET_ECONOMIC_INDICATOR = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 async def get_economic_indicator(
-    indicator: Annotated[str, Field(examples=["GDP"])],
+    indicator: Annotated[str, Field(examples=[
+        "GDP", "CPI", "unemploymentRate", "federalFundsRate", "inflationRate"
+    ])],
     limit: int = 50,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,

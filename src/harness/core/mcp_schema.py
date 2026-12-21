@@ -71,7 +71,7 @@ def resolve_schema_type(prop: dict[str, Any]) -> ResolvedType:
         t = non_null[0] if len(non_null) == 1 else None
     if not isinstance(t, str):
         t = "any"
-    enum = node.get("enum")
+    enum = prop.get("enum", node.get("enum"))
     if not (isinstance(enum, list) and enum):
         enum = None
     items_type = None
@@ -374,6 +374,23 @@ def wrapper_parameters(parameters: dict[str, dict[str, Any]]) -> Iterator[tuple[
             optional.append((wire, py, info))
     yield from optional
 
+
+def prompt_parameters(parameters: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Use the visible Python names for both parameters and their selectors."""
+    entries = list(wrapper_parameters(parameters))
+    names = {wire: py for wire, py, _ in entries if py is not None}
+    result = {}
+    for _, py, info in entries:
+        if py is None:
+            continue
+        by = info.get("x-enum-by")
+        if isinstance(by, dict):
+            by = {names[k]: v for k, v in by.items() if k in names}
+            info = {**info, "x-enum-by": by}
+        result[py] = info
+    return result
+
+
 class MCPToolInfo:
     """Snapshot of a single tool's schema as reported by its MCP server."""
 
@@ -434,6 +451,9 @@ class MCPToolInfo:
                 "enum": resolved.enum,
                 "items_type": resolved.items_type,
             }
+            for key in ("examples", "x-enum-by"):
+                if key in param_info:
+                    params[param_name][key] = param_info[key]
 
         return params
 
@@ -447,7 +467,7 @@ class MCPToolInfo:
             **({"compact_note": note} if isinstance(note, str) and note else {}),
             "name": wrapper_name(self.name),
             "description": self.description,
-            "parameters": {py: info for _, py, info in self.wrapper_parameters() if py is not None},
+            "parameters": prompt_parameters(self.get_parameters()),
             "server_name": self.server_name,
             "return_type": extract_return_type(self.description),
         }

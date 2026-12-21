@@ -8,10 +8,11 @@ which data clients it loads.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from typing import Any, Optional
 
 # Canonical interval vocabulary (AGENT_CONTRACT.md).
-CANONICAL_INTERVALS = (
+STOCK_INTERVALS = (
     "1min",
     "5min",
     "15min",
@@ -19,9 +20,8 @@ CANONICAL_INTERVALS = (
     "1hour",
     "4hour",
     "1day",
-    "1week",
-    "1month",
 )
+CANONICAL_INTERVALS = (*STOCK_INTERVALS, "1week", "1month")
 
 # Provider-native and legacy spellings accepted as input.
 _INTERVAL_ALIASES = {
@@ -201,7 +201,7 @@ def limit_error(limit: int, most: int | None = None, **context: Any) -> dict | N
 
 
 def resolve_interval(
-    interval: str, served: set[str], *, symbol: str
+    interval: str, served: Collection[str], *, symbol: str
 ) -> tuple[Optional[str], Optional[dict]]:
     """Normalize aliases before applying each source's supported bar sizes."""
     canonical = normalize_interval(interval)
