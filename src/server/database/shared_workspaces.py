@@ -52,6 +52,9 @@ def new_holder_id() -> str:
 Role = Literal["manager", "member"]
 #: Who may share the workspace's work outside it (migration 144).
 ShareOut = Literal["managers", "members", "none"]
+#: Who may make bots in the workspace (migration 190): anyone it reaches, or
+#: its managers alone.
+BotMakers = Literal["members", "managers"]
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,11 @@ class SharedRow:
     #: Members may bring their bots here; while false no seat on it counts
     #: (``services/bots/seats.py``, migration 179).
     member_bots: bool = True
+    #: Who may make the workspace's own bots (migration 190).
+    bot_makers: BotMakers = "members"
+    #: The workspace's bots answer calls from other workspaces' group chats
+    #: (migration 190); off by default (``services/bots/shared_calls.py``).
+    bot_outside_calls: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "team_ids", tuple(self.team_ids))
@@ -84,7 +92,7 @@ SHARED_COLS = """
            WHERE t.workspace_id = s.workspace_id ORDER BY t.position) AS team_ids,
     s.member_context,
     EXISTS (SELECT 1 FROM shared_workspace_drive g WHERE g.workspace_id = s.workspace_id) AS has_drive,
-    s.access_revision, s.member_bots
+    s.access_revision, s.member_bots, s.bot_makers, s.bot_outside_calls
 """
 
 
@@ -402,7 +410,8 @@ async def _name_teams(cur, workspace_id: str, team_ids: tuple[str, ...]) -> None
 async def set_audience(
     workspace_id: str, *, everyone: bool, team_ids: tuple[str, ...] = (),
     by: str, expected: int, sharing: ShareOut | None = None, member_context: bool | None = None,
-    member_bots: bool | None = None, conn=None,
+    member_bots: bool | None = None, bot_makers: BotMakers | None = None,
+    bot_outside_calls: bool | None = None, conn=None,
 ) -> None:
     """Commit the final audience and settings together. Only that state can owe a takedown."""
     from src.server.database.drive import publications
@@ -426,16 +435,61 @@ async def set_audience(
                     everyone_since = CASE WHEN %s THEN COALESCE(everyone_since, now()) END,
                     everyone = %s, share_out = COALESCE(%s, share_out),
                     member_context = COALESCE(%s, member_context),
-                    member_bots = COALESCE(%s, member_bots)
+                    member_bots = COALESCE(%s, member_bots),
+                    bot_makers = COALESCE(%s, bot_makers),
+                    bot_outside_calls = COALESCE(%s, bot_outside_calls)
                 WHERE workspace_id = %s
                 """,
-                (everyone, everyone, sharing, member_context, member_bots, workspace_id),
+                (
+                    everyone, everyone, sharing, member_context, member_bots, bot_makers,
+                    bot_outside_calls, workspace_id,
+                ),
             )
             if team_ids:
                 await _name_teams(cur, workspace_id, team_ids)
         await publications.owe_takedown_of_workspace(
             conn, workspace_id, by=by, reason="kept_in", anchor=anchor
         )
+
+
+async def set_bot_settings(
+    workspace_id: str, *, bot_makers: BotMakers | None = None, bot_outside_calls: bool | None = None
+) -> bool:
+    """Set who may make the workspace's bots and whether they answer calls
+    from other workspaces' group chats (None keeps either), advancing its
+    access revision, so a bot's create or a post that checked the old rule
+    before this commits is refused at its own (:func:`hold_access`). False
+    for a workspace that is no live shared workspace."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            """
+            UPDATE shared_workspaces s
+               SET bot_makers = COALESCE(%s, s.bot_makers),
+                   bot_outside_calls = COALESCE(%s, s.bot_outside_calls),
+                   access_revision = s.access_revision + 1
+              FROM workspaces w
+             WHERE s.workspace_id = %s AND w.workspace_id = s.workspace_id
+               AND w.status <> 'deleted'
+            """,
+            (bot_makers, bot_outside_calls, workspace_id),
+        )
+        return cur.rowcount == 1
+
+
+async def hold_access(conn, workspace_id: str, revision: int) -> None:
+    """In the caller's transaction, hold the workspace's access as it stood
+    at ``revision``, the one the caller's rights were read at, until the
+    caller commits: a change of who reaches it, who manages it, who makes
+    its bots or whether they answer other workspaces' calls waits, and one that committed since raises
+    :class:`AccessChanged`. Take it after the workspace's own row, the order
+    a delete locks them in."""
+    cur = await conn.execute(
+        "SELECT 1 FROM shared_workspaces WHERE workspace_id = %s AND access_revision = %s"
+        " FOR SHARE",
+        (workspace_id, revision),
+    )
+    if await cur.fetchone() is None:
+        raise AccessChanged()
 
 
 async def edit_members(

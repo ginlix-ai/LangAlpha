@@ -98,18 +98,31 @@ async def hidden(thread_ids: Iterable[str], user_id: str, *, conn=None) -> set[s
             return ids - {row[0] for row in await cur.fetchall()}
 
 
+async def is_outside_conversation(thread_id: str, *, conn=None) -> bool:
+    """Whether the thread is where a workspace bot answers another
+    workspace's group chat now (``_sql.outside_conversation``)."""
+    async with pool.get_db_connection(conn) as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM conversation_threads t WHERE t.conversation_thread_id = %s"
+            f" AND {_sql.outside_conversation('t')}",
+            (thread_id,),
+        )
+        return await cur.fetchone() is not None
+
+
 def unreached_folders_sql(user: str) -> str:
     """The prefixes of ``%(names)s`` that some thread of workspace
     ``%(workspace)s`` has and every such thread ``user`` reaches. The
     ``(workspace_id, ...)`` index narrows to the workspace before the
-    prefix test."""
+    prefix test. ``IS TRUE``, since ``bool_and`` passes over a NULL: a
+    thread with no starter is one ``user`` does not reach."""
     return f"""
         SELECT left(t.conversation_thread_id::text, 8)
           FROM conversation_threads t
          WHERE t.workspace_id = %(workspace)s::uuid
            AND left(t.conversation_thread_id::text, 8) = ANY(%(names)s::text[])
          GROUP BY 1
-        HAVING bool_and({reaches_sql('t', user)})
+        HAVING bool_and({reaches_sql('t', user)} IS TRUE)
     """
 
 
@@ -149,22 +162,28 @@ async def served_on_computer(thread_id: str, *, conn=None) -> bool:
     return bool(row and row[0])
 
 
+#: What :func:`private_to` names for a thread whose events are nobody's: no
+#: account has it, so every reader that compares it with a person's id drops
+#: the event, where None would send it to the whole workspace.
+NOBODY = ""
+
+
+def _events_for(
+    created_by: Optional[str], shared_at: Optional[datetime], bot_chat_id: object
+) -> Optional[str]:
+    if shared_at is not None:
+        return None
+    # A workspace bot's conversation for another workspace's group chat, or
+    # one a reset, a move or a delete left behind: it never has a starter.
+    return NOBODY if bot_chat_id is not None else created_by
+
+
 async def private_to(thread_id: str, *, conn=None) -> Optional[str]:
     """The one person the thread's events are for: its starter while they
-    keep it private, None once it is shared, outside a shared workspace,
-    before a starter is named and for no such thread."""
-    thread_id = normalize_uuid(thread_id)
-    if thread_id is None:
-        return None
-    async with pool.get_db_connection(conn) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                "SELECT created_by FROM conversation_threads"
-                " WHERE conversation_thread_id = %s AND workspace_shared_at IS NULL",
-                (thread_id,),
-            )
-            row = await cur.fetchone()
-    return row[0] if row else None
+    keep it private, :data:`NOBODY` for a workspace bot's conversation for
+    another workspace's group chat, None once it is shared, outside a shared
+    workspace, before a starter is named and for no such thread."""
+    return (await thread_audience(thread_id, conn=conn))[1]
 
 
 async def shared_since(thread_ids: Iterable[str]) -> dict[str, Optional[datetime]]:
@@ -195,14 +214,12 @@ async def thread_audience(thread_id: str, *, conn=None) -> tuple[bool, Optional[
     async with pool.get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                "SELECT created_by, workspace_shared_at FROM conversation_threads"
-                " WHERE conversation_thread_id = %s",
+                "SELECT created_by, workspace_shared_at, bot_chat_id"
+                " FROM conversation_threads WHERE conversation_thread_id = %s",
                 (thread_id,),
             )
             row = await cur.fetchone()
-    if row is None:
-        return False, None
-    return True, (row[0] if row[1] is None else None)
+    return (True, _events_for(*row)) if row else (False, None)
 
 
 @dataclass(frozen=True)

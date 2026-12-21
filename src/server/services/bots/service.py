@@ -17,6 +17,7 @@ Every refusal is an ``HTTPException`` whose ``detail`` carries ``type`` and
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import Any, NoReturn
@@ -169,10 +170,61 @@ async def own_workspace_id(user_id: str, workspace_id: str) -> str:
     return str(row["workspace_id"])
 
 
-async def list_bots(user_id: str) -> list[dict[str, Any]]:
-    """The person's bots as ``bots_db`` reads them, each with its
-    conversation."""
-    return await bots_db.list_bots(user_id)
+async def _workspace_reach(user_id: str) -> Any:
+    """The caller as someone who may have workspace bots (``shared_rights``),
+    and the reach ``bots_db.list_bots`` lists theirs by; (None, None) while
+    they may not or their account cannot be read."""
+    from src.server.services import account
+    from src.server.services.bots.shared_rights import audience_of
+
+    try:
+        viewer = await audience_of(user_id)
+    except account.AccountUnknown:
+        logger.warning("[bots] workspace bots left out of %s's list: account unread", user_id)
+        return None, None
+    if viewer is None:
+        return None, None
+    return viewer, bots_db.SharedReach(viewer.org_id, tuple(sorted(viewer.seat.team_ids)))
+
+
+async def shared_bot_kind(user_id: str, handle: str) -> str | None:
+    """``workspace`` when ``handle`` (any case) names a bot of a shared
+    workspace the person reaches, which ``message_agent`` names as one it
+    does not reach; None for any other handle, and while their account
+    cannot be read."""
+    _viewer, reach = await _workspace_reach(user_id)
+    if reach is None:
+        return None
+    for row in await bots_db.list_bots(user_id, shared=reach):
+        if row["user_id"] != user_id and str(row["handle"]).lower() == handle.lower():
+            return "workspace"
+    return None
+
+
+async def list_bots(user_id: str, *, workspace_bots: bool = True) -> list[dict[str, Any]]:
+    """The person's bots and those of the shared workspaces they reach, the
+    latest active first, as ``bots_db`` reads them, each with its
+    conversation: for a workspace bot, the person's own private chat with
+    it, none before they open one. A workspace bot carries ``shared``: its
+    ``workspace_id``, ``workspace_name`` and ``may_edit``. Only their own with ``workspace_bots`` off (a
+    computer's token, which reaches no shared workspace's thread) and while
+    their account cannot be read, so an outage hides the workspace bots
+    rather than the list."""
+    viewer, reach = await _workspace_reach(user_id) if workspace_bots else (None, None)
+    rows = await bots_db.list_bots(user_id, shared=reach)
+    others = [r for r in rows if r["user_id"] != user_id]
+    if viewer is None or not others:
+        return [r for r in rows if r["user_id"] == user_id]
+    homes = [r.get("shared") or {} for r in others]
+    viewer.knows((h["row"], h.get("role")) for h in homes if h.get("row") is not None)
+    edits = await asyncio.gather(*(viewer.may_edit(r) for r in others))
+    for row, home, may_edit in zip(others, homes, edits):
+        row["shared"] = {
+            "workspace_id": str(home.get("workspace_id") or row.get("workspace_id")),
+            "workspace_name": home.get("workspace_name"),
+            "may_edit": may_edit,
+        }
+    return rows
 
 
 async def get_bot(user_id: str, bot_id: str) -> dict[str, Any]:
@@ -206,45 +258,76 @@ async def create_bot(user_id: str, body: BotCreateIn) -> dict[str, Any]:
             _refuse(403, "forbidden", "Forbidden")
         thread_workspace_id = str(home["workspace_id"])
 
-    settings = _sent_settings(body.settings)
-    _check_look_and_tools(settings)
-    keeps = bool(settings.pop("keeps_description", False))
-    bot_id, thread_id = str(uuid.uuid4()), str(uuid.uuid4())
+    settings = checked_settings(body.settings)
     try:
         async with pool.get_db_connection() as conn, conn.transaction():
-            await bots_db.insert_bot(
+            row = await insert_with_conversation(
                 conn,
-                bot_id=bot_id,
-                user_id=user_id,
-                name=body.name,
-                handle=body.handle,
-                description=body.description,
-                reach=body.reach,
+                user_id,
+                body,
                 workspace_id=workspace_id,
+                thread_workspace_id=thread_workspace_id,
                 settings=settings,
-                keeps_description=keeps,
             )
-            await create_thread(
-                conversation_thread_id=thread_id,
-                workspace_id=thread_workspace_id,
-                current_status="completed",
-                title=body.name,
-                llm_model=body.model,
-                reasoning_effort=body.effort,
-                bot=BotConversation(bot_id),
-                conn=conn,
-            )
-            # Titled with the bot's name, so no title call names it.
-            await issue_new(thread_id, body.name, conn=conn)
-            # Read in the transaction that made it, which no delete can pass.
-            row = await bots_db.get_bot(bot_id, user_id, conn=conn)
     except bots_db.HandleTaken as e:
         _handle_taken(e.handle)
     except bots_db.DescriptionRequired:
         _description_required()
     except bots_db.WorkspaceGone:
         _workspace_not_found()
-    logger.info("[bots] created bot_id=%s thread_id=%s", bot_id, thread_id)
+    logger.info("[bots] created bot_id=%s thread_id=%s", row["bot_id"], row.get("thread_id"))
+    return row
+
+
+def checked_settings(settings: BotSettings | None) -> dict[str, Any]:
+    """The settings a new bot is made with, as stored, its picks checked
+    (``_check_look_and_tools``); ``keeps_description`` stays in them for
+    ``insert_with_conversation`` to take out."""
+    sent = _sent_settings(settings)
+    _check_look_and_tools(sent)
+    return sent
+
+
+async def insert_with_conversation(
+    conn,
+    user_id: str,
+    body: BotCreateIn,
+    *,
+    workspace_id: str | None,
+    thread_workspace_id: str,
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Insert the person's bot, its conversation's thread and the thread's
+    handle on ``conn``, inside the caller's transaction, and return the bot
+    as read there. Raises ``bots_db``'s refusals for the caller to answer."""
+    keeps = bool(settings.pop("keeps_description", False))
+    bot_id, thread_id = str(uuid.uuid4()), str(uuid.uuid4())
+    await bots_db.insert_bot(
+        conn,
+        bot_id=bot_id,
+        user_id=user_id,
+        name=body.name,
+        handle=body.handle,
+        description=body.description,
+        reach=body.reach,
+        workspace_id=workspace_id,
+        settings=settings,
+        keeps_description=keeps,
+    )
+    await create_thread(
+        conversation_thread_id=thread_id,
+        workspace_id=thread_workspace_id,
+        current_status="completed",
+        title=body.name,
+        llm_model=body.model,
+        reasoning_effort=body.effort,
+        bot=BotConversation(bot_id),
+        conn=conn,
+    )
+    # Titled with the bot's name, so no title call names it.
+    await issue_new(thread_id, body.name, conn=conn)
+    # Read in the transaction that made it, which no delete can pass.
+    row = await bots_db.get_bot(bot_id, user_id, conn=conn)
     assert row is not None
     return row
 
@@ -317,12 +400,65 @@ async def update_bot(user_id: str, bot_id: str, body: BotUpdateIn) -> dict[str, 
             title=changes["name"],
             # The title write's own time, which a client orders title events by.
             updated_at=conversation["updated_at"],
+            shared_org=await _audience_org(user_id, str(conversation["workspace_id"])),
         )
+    if "name" in changes and _is_holder(user_id):
+        await _publish_private_titles(bot_id, changes["name"])
     return row
 
 
+def _is_holder(user_id: str) -> bool:
+    from src.server.database.shared_workspaces import is_holder
+
+    return is_holder(user_id)
+
+
+async def _publish_private_titles(bot_id: str, title: str) -> None:
+    """Tell each person who has a private chat with a workspace bot of its
+    new name, on their own channel: the chat is theirs alone. Only those
+    who still reach its workspace: one who left it keeps no chat to hear
+    of. Its conversations for group chats are in no list that shows a title.
+    Best effort, as every title event is."""
+    from src.server.database.shared_bots import callees, private_chats
+    from src.server.services.bots.shared_rights import still_for
+    from src.server.services.thread_feed import publish_thread_title
+
+    try:
+        chats = await private_chats(bot_id)
+        bot = (await callees([bot_id])).get(bot_id) if chats else None
+        members = await still_for(bot, (c["member_id"] for c in chats)) if bot else set()
+    except Exception:
+        logger.warning("[bots] private chats unread bot_id=%s", bot_id, exc_info=True)
+        return
+    for chat in (c for c in chats if c["member_id"] in members):
+        await publish_thread_title(
+            user_id=chat["member_id"],
+            thread_id=chat["thread_id"],
+            workspace_id=chat["workspace_id"],
+            title=title,
+            updated_at=chat["updated_at"],
+        )
+
+
+async def _audience_org(owner_id: str, workspace_id: str) -> str | None:
+    """For a workspace bot (``owner_id`` its workspace's holder), the
+    organization whose channel carries its conversations' events, as every
+    thread of the workspace's; None for a person's bot, whose events go to
+    them alone, and when it cannot be read, since a publish is best effort."""
+    from src.server.database.shared_workspaces import is_holder
+    from src.server.services.shared_workspaces.access import shared_org_of
+
+    if not is_holder(owner_id):
+        return None
+    try:
+        return await shared_org_of(workspace_id)
+    except Exception:
+        logger.warning("[bots] workspace bot org unread ws=%s", workspace_id, exc_info=True)
+        return None
+
+
 async def delete_bot(user_id: str, bot_id: str) -> None:
-    """Archive the bot's conversation and delete the bot in one transaction,
+    """Archive the bot's conversations and delete the bot in one transaction,
     then end what archiving a thread ends (its wakeups and background
     commands), and delete its photo. The threads it handed work to stay
     where they are, unmarked."""
@@ -333,12 +469,9 @@ async def delete_bot(user_id: str, bot_id: str) -> None:
     if deleted is None:
         _not_found()
     archived, removed = deleted
-    if archived:
-        await thread_archived(
-            user_id=user_id,
-            thread_id=archived["thread_id"],
-            workspace_id=archived["workspace_id"],
-        )
+    org = await _audience_org(user_id, archived[0]["workspace_id"]) if archived else None
+    for thread in archived:
+        await thread_archived(user_id=user_id, **thread, shared_org=org)
     logger.info("[bots] deleted bot_id=%s", bot_id)
     # Last: a slow or failed storage call must not hold up or skip what
     # archiving ends, and a photo left behind is only storage.

@@ -1242,9 +1242,9 @@ async def get_run_ending(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_active_run(thread_id: str) -> Optional[Dict[str, Any]]:
+async def get_active_run(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """The thread's live run, if any — one row by the slot index."""
-    async with pool.get_db_connection() as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """

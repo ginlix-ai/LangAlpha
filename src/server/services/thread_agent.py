@@ -72,7 +72,6 @@ def thread_resolver(
     reads it once.
     """
     from src.server import runtime
-    from src.server.models.bot import conversation_bot_id
     from src.server.services.llm.config import resolve_llm_config
 
     row = thread or {}
@@ -84,7 +83,7 @@ def thread_resolver(
         if not read:
             # The bot whose own conversation it is: a thread a bot handed
             # work to runs with every part.
-            read.append(await TurnBot.read(conversation_bot_id(row), user_id=identity.owner))
+            read.append(await TurnBot.of_thread(thread, user_id=identity.owner))
         with read[0].scope.bound():
             return await resolve_llm_config(
                 runtime.agent_config,
@@ -181,7 +180,8 @@ class AgentInputs:
     #: The computer the session runs on, where a Claude Code turn's CLI may.
     computer_id: str | None
     #: The thread's own transcript, for the file tools of a turn in a thread
-    #: its sender keeps private in a shared workspace (``ThreadHistory``).
+    #: its sender keeps private in a shared workspace or of a workspace bot's
+    #: conversation (``ThreadHistory``).
     thread_history: ThreadHistory | None = None
     #: A snapshot fork's turns before its own, whose files its transcript
     #: pointers name in the chats it was forked from (``ThreadStart``).
@@ -219,6 +219,7 @@ class AgentInputs:
         fork: ForkLineage | None = None,
         bot: TurnBot = NO_BOT,
         answers: str | None = None,
+        call: tuple[str | None, str | None, str | None] = (None, None, None),
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
@@ -226,7 +227,10 @@ class AgentInputs:
         its row, and ``bot`` the turn's one read of the bot whose own
         conversation the thread is (``TurnBot.read``), which its config was
         resolved under. ``answers`` is the group chat post whose call the
-        turn answers, which the bot's posts name."""
+        turn answers, which the bot's posts name, and ``call`` that call, its
+        caller and its chat's workspace as the turn's stamp keeps them
+        (``mention.call_of``). A workspace bot's caller is the turn's sender,
+        whose call every one of its turns answers."""
         from dataclasses import replace
 
         from harness.agent.subagents.ceiling import registry_servers, turn_reach
@@ -282,10 +286,19 @@ class AgentInputs:
             # A new dict: the profile read may be the cached one, shared.
             user_profile = {**(user_profile or {}), **own_bot.profile(role)}
             if own_bot.group_bot is not None:
+                _post, caller, _chat_workspace = call
+                if own_bot.group_bot.shared:
+                    caller = identity.sender
                 # Its files are read from where the turn runs.
                 own_bot = replace(
                     own_bot,
-                    group_bot=replace(own_bot.group_bot, workspace_id=workspace_id, answers=answers),
+                    group_bot=replace(
+                        own_bot.group_bot,
+                        workspace_id=workspace_id,
+                        answers=answers,
+                        caller=caller,
+                        chat=bot.chat,
+                    ),
                 )
         return cls(
             identity=identity,

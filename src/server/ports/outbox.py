@@ -5,6 +5,7 @@ The tables are filled at boot, before the drainer starts, by the same calls on
 every worker, and the drainer reads these very objects.
 """
 
+from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 LEASE_SECONDS = 60
@@ -43,6 +44,18 @@ def register_hook_executor(
         _CLOSE_FOLLOWUPS[hook_type] = on_closed
     if on_exhausted is not None:
         _EXHAUST_FOLLOWUPS[hook_type] = on_exhausted
+
+
+#: Set by the drainer around the job it runs, for :func:`only_waits_now`.
+ONLY_WAITS: ContextVar[Optional[Callable[[], None]]] = ContextVar("outbox_only_waits", default=None)
+
+
+def only_waits_now() -> None:
+    """Said by an executor whose job has nothing left to do but wait, lease
+    held, for the turn it started to end: the drainer then stops counting it
+    against the slots every type of job shares (``hook_outbox``)."""
+    if (tell := ONLY_WAITS.get()) is not None:
+        tell()
 
 
 # The wake of this process's drainer, handed over when the drainer is made.

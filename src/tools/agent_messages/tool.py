@@ -75,8 +75,16 @@ _SENT = "Sent to thread {to}."
 _SENT_BOT = "Sent to {to}."
 #: A bot's handle that names no bot of the user's.
 _NO_BOT = "Not sent: the user has no bot with the handle {to}; `la message agents` lists the bots you reach."
+#: A handle naming a workspace bot of a shared workspace the user reaches.
+_SHARED_BOT = "Not sent: {to} is {whose} bot, which messages do not reach; `la message agents` lists the bots you reach."
+_WHOSE = {"workspace": "a shared workspace's"}
 #: A bot the user has that a send finds ``not_found``: one in a shared workspace.
 _BOT_SHARED = "Not sent: {to} works in a shared workspace, which messages do not reach; `la message agents` lists the bots you reach."
+#: A turn answering a teammate's call to the user's bot (``teammate_call``).
+_TEAMMATE_CALL = (
+    "Not sent: this turn answers a teammate's call, and only the user may have you "
+    "message their other conversations and bots. Answer the teammate in the group chat."
+)
 _NOT_SENT = {
     "not_found": "Not sent: no conversation you reach has the thread id {to}; `la message agents` lists them.",
     "self": "Not sent: {to} is this conversation.",
@@ -218,6 +226,22 @@ def _unknown_handle(ref: str) -> str:
     return f"Not sent: {why[:1].lower()}{why[1:]}"
 
 
+async def _no_bot(user_id: str, handle: str) -> str:
+    """The line for a bot's handle that names no bot of the user's: a
+    workspace bot of a shared workspace they reach is named as one, since
+    messages reach none."""
+    from src.server.services.bots.service import shared_bot_kind
+
+    try:
+        kind = await shared_bot_kind(user_id, handle)
+    except Exception:
+        logger.warning(f"[AGENT_MESSAGE] Reading workspace bot @{handle} failed", exc_info=True)
+        kind = None
+    if kind in _WHOSE:
+        return _SHARED_BOT.format(to=f"@{handle}", whose=_WHOSE[kind])
+    return _NO_BOT.format(to=f"@{handle}")
+
+
 def build_message_agent_tool(role: str) -> BaseTool:
     """The tool for a main agent of ``role``, which picks its description."""
 
@@ -229,12 +253,18 @@ def build_message_agent_tool(role: str) -> BaseTool:
         state: Optional[dict] = None,
         report_back: bool = False,
     ) -> tuple[str, dict[str, Any]]:
+        from src.server.contracts.group_chat import teammate_call
         from src.server.database import bots as bots_db
         from src.server.services import agent_messages, thread_handles
         from src.server.services.report_back.handoff import requested_from
         from src.server.services.turn_origin import CONFIG_KEY
         from src.server.utils.pg_sanitize import normalize_uuid
 
+        if teammate_call(config):
+            # The turn runs as the user, on a teammate's words, which reach
+            # no further than the user let teammates call the bot.
+            refused = agent_messages.SendResult(None, "teammate_call")
+            return _TEAMMATE_CALL, _artifact(refused)
         configurable = (config or {}).get("configurable") or {}
         user_id = configurable.get("user_id")
         sender = configurable.get("thread_id")
@@ -265,7 +295,7 @@ def build_message_agent_tool(role: str) -> BaseTool:
                 unresolved = _NOT_SENT["failed"], "failed"
             else:
                 if to_thread is None:
-                    unresolved = _NO_BOT.format(to=f"@{bot}"), "not_found"
+                    unresolved = await _no_bot(str(user_id), bot), "not_found"
         if not user_id or not sender:
             result = agent_messages.SendResult(to_thread, "failed")
         else:

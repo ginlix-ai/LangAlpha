@@ -434,7 +434,31 @@ class ThreadMutationRunner:
                             exc_info=True,
                         )
 
-    async def _take_exclusive_t(self, conn, thread_id: str) -> bool:
+    async def hold_too(self, conn, thread_id: str, *, busy: str) -> None:
+        """The gates of a delete for a further thread one mutation deletes
+        with its own, in the transaction ``conn`` is in, which holds
+        ``thread_id``'s row: refused (``busy`` is the message) while a turn, a
+        background task or another mutation is on it, and none starts until
+        that transaction ends. On that one session, as a pinned one each
+        would spend the budget every running turn draws on."""
+        from src.server.database.runs import lifecycle as tl_db
+        from src.server.database.runs import subagent_runs as sr_db
+        from src.server.services import writer_guard as wg
+
+        if (
+            thread_id in self._local
+            or await tl_db.get_active_run(thread_id, conn=conn)
+            or (
+                wg.guard_enabled()
+                and not await self._take_exclusive_t(conn, thread_id, to_transaction_end=True)
+            )
+            or await sr_db.count_open_runs_for_thread(thread_id, conn=conn)
+        ):
+            raise MutationConflict("workflow_active", "delete", busy)
+
+    async def _take_exclusive_t(
+        self, conn, thread_id: str, *, to_transaction_end: bool = False
+    ) -> bool:
         """Try-acquire exclusive T with a brief retry so a just-finalized
         run's lock release can land; never blocks unboundedly."""
         from psycopg.rows import dict_row
@@ -442,11 +466,12 @@ class ThreadMutationRunner:
         from src.server.services import writer_guard as wg
 
         key = wg.thread_key(thread_id)
+        take = "pg_try_advisory_xact_lock" if to_transaction_end else "pg_try_advisory_lock"
         deadline = asyncio.get_running_loop().time() + wg.LOCK_RETRY_WINDOW
         delay = 0.05
         while True:
             async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute("SELECT pg_try_advisory_lock(%s) AS ok", (key,))
+                await cur.execute(f"SELECT {take}(%s) AS ok", (key,))
                 row = await cur.fetchone()
                 if row and row["ok"]:
                     return True

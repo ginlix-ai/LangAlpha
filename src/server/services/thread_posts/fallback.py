@@ -3,7 +3,8 @@
 A turn that answers a call in a bot's conversation is stamped at its start
 (``MENTION_RUN_META``, the call), and so is a turn that continues it
 (``carry.carried_mention``). When it completes, its finalize writes a
-``mention_fallback`` job in the same transaction
+``mention_fallback`` job in the same transaction, ``bot_call_fallback`` for
+a call delivered as ``bot_call`` (``hook_jobs.CALL_HOOK``)
 (``hook_jobs.build_finalize_jobs``), and this executor posts the turn's
 final text where the call is answered, unless a post of the bot's answers
 it (``answers_post_id``, written from ``GroupBot.answers``). That is how a
@@ -15,7 +16,8 @@ more, for a turn of its own.
 
 Everything it decides by is in Postgres (the run's row, its checkpoint, the
 chat's posts), so any worker may run it, and the post's request key is the
-call's: a second job for it finds the first post and writes none.
+call's and the bot's: a second job for it finds the first post and writes
+none. The bot is the conversation's, as a call may go to several.
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 from src.llms.reply_end import noted_text, replies, whole_text
 from src.server.contracts.group_chat import GroupBot
 from src.server.database import thread_posts as posts_db
-from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK
+from src.server.database.conversation import get_thread_auth_meta
+from src.server.database.runs.hook_jobs import CALL_FALLBACK_HOOK, MENTION_FALLBACK_HOOK
+from src.server.database.shared_workspaces import is_holder
 from src.server.models.thread_post import POST_MAX
 from src.server.utils.assistant_content import is_close_out_reply
 from src.server.utils.pg_sanitize import strip_pg_nul_str
@@ -74,10 +78,27 @@ async def execute(job: dict) -> None:
     run_id, thread_id = str(payload["run_id"]), str(payload["thread_id"])
     post_id = str(payload["post_id"])
     call = await posts_db.get_post(post_id)
-    if call is None or not call.get("to_bot_id"):
+    meta = await get_thread_auth_meta(thread_id)
+    bot_id = str(meta.get("bot_id") or "") if meta else ""
+    if call is None or bot_id not in {b["bot_id"] for b in call.get("to_bots") or ()}:
         return
-    bot = GroupBot(str(call["to_bot_id"]), str(payload["user_id"]), answers=post_id)
+    # The bot's owner is its conversation's, which the turn's sender is not
+    # for a workspace bot: its caller sends each of its turns.
+    owner_id = str(meta["user_id"])
+    caller = str(call["user_id"]) if call.get("user_id") else None
+    shared = is_holder(owner_id)
     source_id = str(call["thread_id"])
+    if shared and meta["bot_chat_id"] != source_id:
+        # Only the bot's conversation for that chat answers its calls, as
+        # their delivery reads it (``report_back.mention``).
+        return
+    bot = GroupBot(
+        bot_id,
+        owner_id,
+        answers=post_id,
+        caller=caller if shared or caller != owner_id else None,
+        shared=shared,
+    )
     if await posts_db.answered(bot.bot_id, post_id):
         return
     if payload.get("mixed"):
@@ -97,7 +118,7 @@ async def execute(job: dict) -> None:
             bot,
             source_id,
             clipped(text),
-            request_key=f"{posts_db.FALLBACK_KEY}{post_id}",
+            request_key=posts_db.fallback_key(post_id, bot.bot_id),
             unknown_raises=True,
             parent_id=parent_id,
             # The bot could not choose to: others wrote since, so the answer
@@ -105,6 +126,9 @@ async def execute(job: dict) -> None:
             quote_id=post_id if await posts_db.moved_on(call, bot.bot_id, parent_id) else None,
         )
     except BotMayNotPost as refused:
+        if refused.reason == "access_changed":
+            # Nobody judged it as it is now: the job asks again.
+            raise
         logger.info(
             "[mention_fallback] run %s posts nothing to %s: %s", run_id, source_id, refused.reason
         )
@@ -117,4 +141,7 @@ async def execute(job: dict) -> None:
 def register_outbox_executors() -> None:
     from src.server.ports.outbox import register_hook_executor
 
+    # One executor for both: the old type's rows are a person's call to their
+    # own one bot, which it reads the same (``hook_jobs.CALL_HOOK``).
     register_hook_executor(MENTION_FALLBACK_HOOK, execute)
+    register_hook_executor(CALL_FALLBACK_HOOK, execute)

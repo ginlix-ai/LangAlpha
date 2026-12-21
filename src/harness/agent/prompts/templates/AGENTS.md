@@ -12,6 +12,10 @@ index of its own work, and Home's workspace memory is how the user wants it to
 work. A shared section that describes the analyst's
 `agent.md` argues with `<role>`, and the model then keeps both layouts. Subagents
 render these sections without `role`, so they read the analyst's wording.
+A turn that saves nothing (`ToolCeiling.saves_nothing`) passes `reads_only`:
+`components/reads_only.md.j2` stands in for the sections on doing, delegating
+and keeping work, and the sections it keeps drop their lines on writing. A line
+you add on saving, running or delegating belongs behind the same gate.
 
 Preview any surface as it renders at runtime:
 

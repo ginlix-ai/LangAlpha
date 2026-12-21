@@ -136,6 +136,8 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                 free_of_computer=free,
                 main_only=True,
                 place=BEFORE_PLAN,
+                # What it posts is the turn's answer, not something kept.
+                saves_nothing=tuple(tool.name for tool in messaging),
             )
         )
     # The agent's own follow-ups on this thread: a wakeup comes back to it.

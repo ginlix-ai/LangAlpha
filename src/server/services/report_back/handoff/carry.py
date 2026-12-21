@@ -92,6 +92,29 @@ def _continued(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
     return prev if continues else None
 
 
+def carried_run(request, prior: PriorAttempt) -> Optional[str]:
+    """The run this turn continues, whose group chat calls are this turn's
+    from its start (``thread_posts.take_over_calls``), by the same rule its
+    stamp is carried by (:func:`carried_mention`)."""
+    prev = _answers_on(request, prior)
+    return str(prev["conversation_response_id"]) if prev else None
+
+
+def _answers_on(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
+    """The attempt this turn continues (``_continued``) and answers the group
+    chat calls of. Past the hour a restart's resume may come in, the
+    server's own turn is another matter's."""
+    prev = _continued(request, prior)
+    if (
+        prev is not None
+        and getattr(request, "query_type", None) == "system"
+        and is_restart_interrupted(prev)
+        and restart_resume_expired(prev["cancel_requested_at"])
+    ):
+        return None
+    return prev
+
+
 def carried_delivery(request, prior: PriorAttempt) -> dict | None:
     """The config naming the automation run a resumed or retried turn sends for.
 
@@ -118,17 +141,9 @@ def carried_delivery(request, prior: PriorAttempt) -> dict | None:
 
 def carried_mention(request, prior: PriorAttempt) -> dict:
     """START metadata naming the group chat call the turn this one continues
-    (``_continued``) answers, which its fallback is then owed for, with the
-    mark of what else that turn took in. Past the hour a restart's resume
-    may come in, the server's own turn is another matter's."""
-    prev = _continued(request, prior)
-    if (
-        prev is not None
-        and getattr(request, "query_type", None) == "system"
-        and is_restart_interrupted(prev)
-        and restart_resume_expired(prev["cancel_requested_at"])
-    ):
-        return {}
+    (``_answers_on``) answers, which its fallback is then owed for, with the
+    mark of what else that turn took in."""
+    prev = _answers_on(request, prior)
     stamp = (prev.get("metadata") or {}).get(MENTION_RUN_META) if prev else None
     return {MENTION_RUN_META: stamp} if stamp else {}
 

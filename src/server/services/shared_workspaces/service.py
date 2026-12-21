@@ -265,6 +265,8 @@ def _block(shared: SharedAccess, manager: bool, refs: list[TeamRef]) -> SharedBl
         teams=refs,
         team_admin=shared.team_admin,
         member_bots=shared.row.member_bots,
+        bot_makers=shared.row.bot_makers,
+        bot_outside_calls=shared.row.bot_outside_calls,
     )
 
 
@@ -328,9 +330,10 @@ async def members_view(shared: SharedAccess) -> MembersView:
     """The member list a client shows, each with whether their access through
     the organization has ended (suspended or removed)."""
     rows = await db.list_members(shared.workspace_id)
-    workspace, block, context, *active = await asyncio.gather(
+    workspace, block, set_bots, context, *active = await asyncio.gather(
         workspace_db.get_workspace(shared.workspace_id),
         shared_block(shared),
+        may_set_bots(shared),
         member_context.view_for(shared.caller, shared.row),
         *(account.active_in(row["user_id"], shared.org_id) for row in rows),
     )
@@ -345,12 +348,16 @@ async def members_view(shared: SharedAccess) -> MembersView:
         everyone=block.everyone,
         sharing=block.sharing,
         members=[Member(**row, active=a) for row, a in zip(rows, active)],
-        you=You.model_validate(block, from_attributes=True),
+        you=You.model_validate(block, from_attributes=True).model_copy(
+            update={"can_set_bots": set_bots}
+        ),
         team=block.team,
         teams=block.teams,
         access_revision=shared.row.access_revision,
         member_context=context,
         member_bots=shared.row.member_bots,
+        bot_makers=shared.row.bot_makers,
+        bot_outside_calls=shared.row.bot_outside_calls,
     )
 
 
@@ -406,8 +413,71 @@ async def update_sharing(shared: SharedAccess, patch: SharingUpdate) -> None:
         access_revision=row.access_revision if patch.access_revision is None else patch.access_revision,
         everyone=everyone, team_ids=[] if everyone else list(selected),
         sharing=patch.sharing, member_context=patch.member_context,
-        member_bots=patch.member_bots, drive_confirmation=patch.drive_confirmation,
+        member_bots=patch.member_bots, bot_makers=patch.bot_makers,
+        bot_outside_calls=patch.bot_outside_calls,
+        drive_confirmation=patch.drive_confirmation,
     ))
+
+
+async def may_set_bots(shared: SharedAccess) -> bool:
+    """Whether the caller may set who makes the workspace's bots and whether
+    they answer other workspaces: one of its managers, or an admin of its
+    organization who reaches it."""
+    if await acts_as_manager(shared):
+        return True
+    org = await account.member_of(shared.caller)
+    return org is not None and org.id == shared.org_id and org.admin
+
+
+async def set_bot_settings(
+    shared: SharedAccess, *, bot_makers: db.BotMakers | None = None,
+    bot_outside_calls: bool | None = None,
+) -> None:
+    """Set who may make the workspace's bots and whether they answer calls
+    from other workspaces' group chats, as someone who may
+    (:func:`may_set_bots`; 403 ``managers_only`` otherwise).
+    Neither grants reach, yet each advances the access revision, so a create
+    or a post that read the old rule is refused at its commit
+    (``db.set_bot_settings``)."""
+    if not await may_set_bots(shared):
+        raise _refusal(
+            403, "managers_only",
+            "Only a manager of this workspace or an admin of its organization can "
+            "change its bot settings.",
+        )
+    await _write_bot_settings(
+        shared.row, shared.caller, bot_makers=bot_makers, bot_outside_calls=bot_outside_calls
+    )
+
+
+async def _write_bot_settings(
+    row: SharedRow, actor_id: str, *, bot_makers: db.BotMakers | None = None,
+    bot_outside_calls: bool | None = None, from_console: bool = False,
+) -> None:
+    detail: dict[str, Any] = {}
+    if bot_makers is not None and bot_makers != row.bot_makers:
+        detail.update(bot_makers=bot_makers, was_bot_makers=row.bot_makers)
+    else:
+        bot_makers = None
+    if bot_outside_calls is not None and bot_outside_calls != row.bot_outside_calls:
+        detail.update(
+            bot_outside_calls=bot_outside_calls, was_bot_outside_calls=row.bot_outside_calls
+        )
+    else:
+        bot_outside_calls = None
+    if not detail:
+        return
+    if not await db.set_bot_settings(
+        row.workspace_id, bot_makers=bot_makers, bot_outside_calls=bot_outside_calls
+    ):
+        raise not_available()
+    if from_console:
+        detail["from_console"] = True
+    activity.record(
+        actor_id, Action.SHARED_WORKSPACE_SHARING_CHANGED,
+        resource=("workspace", row.workspace_id), workspace_id=row.workspace_id, detail=detail,
+    )
+    await publish_workspace_changed(row.org_id, row.workspace_id, "updated")
 
 
 async def add_member(
@@ -536,7 +606,13 @@ async def save_edits(
     sharing_changed = edits.sharing is not None and edits.sharing != row.share_out
     context_changed = edits.member_context is not None and edits.member_context != row.member_context
     bots_changed = edits.member_bots is not None and edits.member_bots != row.member_bots
-    settings_changed = sharing_changed or context_changed or bots_changed
+    makers_changed = edits.bot_makers is not None and edits.bot_makers != row.bot_makers
+    outside_changed = (
+        edits.bot_outside_calls is not None and edits.bot_outside_calls != row.bot_outside_calls
+    )
+    settings_changed = (
+        sharing_changed or context_changed or bots_changed or makers_changed or outside_changed
+    )
     if not (details_changed or settings_changed or audience_changed or added or edits.roles or edits.drive):
         # A no-op skips the conditional revision update in _commit.
         current = await db.get_shared_workspace(ws)
@@ -590,6 +666,13 @@ def _record_edits(
         detail.update(member_context=edits.member_context, was_member_context=row.member_context)
     if edits.member_bots is not None and edits.member_bots != row.member_bots:
         detail.update(member_bots=edits.member_bots, was_member_bots=row.member_bots)
+    if edits.bot_makers is not None and edits.bot_makers != row.bot_makers:
+        detail.update(bot_makers=edits.bot_makers, was_bot_makers=row.bot_makers)
+    if edits.bot_outside_calls is not None and edits.bot_outside_calls != row.bot_outside_calls:
+        detail.update(
+            bot_outside_calls=edits.bot_outside_calls,
+            was_bot_outside_calls=row.bot_outside_calls,
+        )
     if edits.drive:
         detail.update(
             drive=drive.summary(grants)[: activity.MAX_DETAIL_LIST],
@@ -637,6 +720,7 @@ async def _commit(
                     ws, everyone=edits.everyone, team_ids=tuple(edits.team_ids), by=caller,
                     expected=edits.access_revision, sharing=edits.sharing,
                     member_context=edits.member_context, member_bots=edits.member_bots,
+                    bot_makers=edits.bot_makers, bot_outside_calls=edits.bot_outside_calls,
                     conn=conn,
                 )
             else:
@@ -673,17 +757,23 @@ def _keep_in(row: Optional[SharedRow]) -> None:
 async def delete(workspace_id: str, caller: str, *, from_console: bool = False) -> None:
     """Delete the workspace with its computer and sandbox, through the
     computer's removal; the holder row stays as an inert owner of record.
-    ``from_console`` marks an organization admin's act in the console."""
+    ``from_console`` marks an organization admin's act in the console, which
+    deletes the workspace's bots with it; any other delete is refused while
+    bots live in it (``WorkspaceHasBots``), asked before anything stops and
+    again under the delete's lock."""
     workspace = await workspace_db.get_workspace(workspace_id)
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
+    if not from_console:
+        await workspace_db.refuse_if_bots(workspace_id)
     shared = await db.get_shared_workspace(workspace_id)
     computer_id = workspace.get("computer_id")
     manager = workspace_manager.WorkspaceManager.get_instance()
     if computer_id:
         try:
             await manager.remove_computer_with_workspaces(
-                str(computer_id), [workspace_id], delete_files=False
+                str(computer_id), [workspace_id], delete_files=False,
+                force_bots=from_console,
             )
         except ComputerRemovalRefused as e:
             # The computer is this workspace's alone, so what holds its
@@ -692,7 +782,7 @@ async def delete(workspace_id: str, caller: str, *, from_console: bool = False) 
                 await _delete_refusal(workspace_id, str(e))
             ) from None
     else:
-        await manager.delete_workspace(workspace_id)
+        await manager.delete_workspace(workspace_id, force_bots=from_console)
     activity.record(
         caller, Action.SHARED_WORKSPACE_DELETED, resource=("workspace", workspace_id),
         workspace_id=workspace_id,
@@ -779,9 +869,26 @@ async def make_manager_for_console(
         )
 
 
-async def delete_for_console(workspace_id: str, org_id: str, actor_id: str) -> None:
-    """Delete one of ``org_id``'s shared workspaces, as the owner or admin
+async def set_bot_settings_for_console(
+    workspace_id: str, org_id: str, actor_id: str, *, bot_makers: db.BotMakers | None = None,
+    bot_outside_calls: bool | None = None,
+) -> None:
+    """Set who may make one of ``org_id``'s shared workspaces' bots and
+    whether they answer other workspaces' calls, as the owner or admin
     ``actor_id`` asked in the console. 404 for another organization's."""
+    row = await db.get_live_in_org(workspace_id, org_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    await _write_bot_settings(
+        row, actor_id, bot_makers=bot_makers, bot_outside_calls=bot_outside_calls,
+        from_console=True,
+    )
+
+
+async def delete_for_console(workspace_id: str, org_id: str, actor_id: str) -> None:
+    """Delete one of ``org_id``'s shared workspaces with its bots, as the
+    owner or admin ``actor_id`` asked in the console. 404 for another
+    organization's."""
     if await db.get_live_in_org(workspace_id, org_id) is None:
         raise HTTPException(status_code=404, detail="Not found")
     await delete(workspace_id, actor_id, from_console=True)

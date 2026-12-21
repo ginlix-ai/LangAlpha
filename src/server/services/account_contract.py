@@ -44,7 +44,8 @@ _EMPTY: Mapping[str, Any] = MappingProxyType({})
 #: 4: the ``teams`` block, the account's teams in its organization.
 #: 5: the ``shared_workspaces_member_context`` feature.
 #: 6: the org block's ``role``, which tells an organization's admins.
-ACCOUNT_CONTRACT = 6
+#: 7: the ``bots.others_may_call`` rule.
+ACCOUNT_CONTRACT = 7
 
 
 @dataclass(frozen=True)

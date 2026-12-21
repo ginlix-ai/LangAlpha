@@ -3,7 +3,8 @@
 A person seats a bot of theirs on a shared workspace they reach, the whole
 of it or some of its group chats, never both; its members then see it
 there, and its owner can call it in the group chats its seat covers
-(``services/thread_posts``). A seat counts only while all of this
+(``services/thread_posts``), as can the others there once its owner lets
+them (``services/bots/calling.py``). A seat counts only while all of this
 holds, which :func:`_counts` alone decides and every reader goes through:
 the bot's owner still reaches the workspace and has this feature on (read
 again from their account on every request), the workspace's managers let
@@ -31,10 +32,12 @@ from src.server.database import bots as bots_db
 from src.server.database.conversation import get_thread_auth_meta
 from src.server.database.workspace import get_workspace
 from src.server.services import account
+from src.server.services.bots import calling
 from src.server.services.bots.service import _bot_id, _not_found, _workspace_not_found
 from src.config.features import is_feature_enabled_system
 from src.server.services.features import user_feature_enabled
 from src.server.services.shared_workspaces import access
+from src.server.utils.bounded import gather_bounded
 from src.server.utils.pg_sanitize import normalize_uuid
 
 FEATURE = "bots_in_shared_workspaces"
@@ -248,9 +251,11 @@ async def workspace_bots(
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Whether a shared workspace the caller reaches lets members bring
     their bots, and the bots whose seats there count, oldest seat first:
-    each with ``mine``, ``place`` (``workspace`` or ``chats``) and
-    ``chat_count``. With ``thread_id``, a thread of it the caller reaches,
-    only those that may be called there; 404 for any other thread."""
+    each with ``mine``, ``callable`` (the caller's, or one whose owner lets
+    others call it, ``bots.calling``), ``place`` (``workspace`` or
+    ``chats``) and ``chat_count``. With ``thread_id``, a thread of it the
+    caller reaches, only those that may be called there; 404 for any other
+    thread."""
     shared = await _reached_shared(caller, workspace_id)
     if thread_id is not None:
         meta = await get_thread_auth_meta(thread_id)
@@ -261,9 +266,114 @@ async def workspace_bots(
             # Bots are called in a group chat alone.
             return shared.row.member_bots, []
         thread_id = normalize_uuid(thread_id)
+    found = await seated_bots(shared.workspace_id, caller, thread_id)
+    allowing = await calling.owners_allowing(
+        b["owner_id"] for b in found if not b["mine"] and b.get("kind", "person") == "person"
+    )
+    return shared.row.member_bots, [
+        {**b, "callable": b.get("callable") or b["mine"] or b["owner_id"] in allowing}
+        for b in found
+    ]
+
+
+async def seated_bots(
+    workspace_id: str, caller: str, thread_id: Optional[str] = None
+) -> list[dict[str, Any]]:
+    """:func:`workspace_bots`' list, for a caller already known to reach the
+    workspace and, with ``thread_id``, that group chat of it: the seated
+    bots, then the workspace bots listed in every chat of it
+    (:func:`_workspace_bots`)."""
+    seated, living = await asyncio.gather(
+        _seated_bots(workspace_id, caller, thread_id), _workspace_bots(workspace_id, caller)
+    )
+    return seated + living
+
+
+def _listed(bot: dict[str, Any], workspace_id: str, verdict: str) -> dict[str, Any]:
+    """A workspace bot as a seat on the whole workspace ``workspace_id``
+    reads, for the list of the bots there."""
+    home = {"workspace_id": bot["workspace_id"], "name": bot.get("workspace_name")}
+    return {
+        "bot_id": bot["bot_id"],
+        "bot_name": bot["name"],
+        "bot_handle": bot["handle"],
+        "bot_look": bot.get("look"),
+        "owner_id": bot["holder_id"],
+        # Whose it is: its workspace's, by the workspace's name now.
+        "owner_name": bot.get("workspace_name"),
+        "workspace_id": workspace_id,
+        "added_at": bot["created_at"],
+        "mine": False,
+        "callable": verdict == "callable",
+        "place": "workspace",
+        "chat_count": 0,
+        "kind": "workspace",
+        "home_workspace": home,
+        "unavailable": None if verdict == "callable" else verdict,
+    }
+
+
+async def _workspace_bots(workspace_id: str, caller: str) -> list[dict[str, Any]]:
+    """The workspace bots listed in the workspace's chats, each as a seat on
+    the whole workspace reads, with ``kind`` ``workspace``,
+    ``home_workspace``, ``callable`` and ``unavailable``: those living in it,
+    which anyone who reaches a chat of it may call, then those of the other
+    shared workspaces the caller reaches, each callable here only while
+    ``shared_calls.verdict`` lets it be (greyed with its reason otherwise,
+    ``outside_calls_off`` by default).
+    None while the deployment or the workspace's organization has workspace
+    bots off or that cannot be read, as the bot list leaves them out in an
+    outage; only its own while the caller's account cannot be read, and for a
+    holder, who reaches no other workspace."""
+    from src.server.database import shared_bots as shared_bots_db
+    from src.server.database import shared_workspaces as shared_db
+    from src.server.database.shared_workspaces import is_holder
+    from src.server.services.bots import shared_calls
+
+    if not shared_calls.deployment_on():
+        return []
+    row = await shared_db.get_shared_workspace(workspace_id)
+    if row is None:
+        return []
+    if not await shared_calls.org_allows(row, sender=None if is_holder(caller) else caller):
+        return []
+    own = [
+        _listed(b, workspace_id, "callable")
+        for b in await shared_bots_db.living_in([workspace_id])
+    ]
+    if is_holder(caller):
+        return own
+    try:
+        seat = await access.caller_seat(caller)
+    except (account.AccountSuspended, account.AccountUnknown):
+        return own
+    if seat is None or seat.org_id != row.org_id:
+        return own
+    homes = {
+        home.workspace_id: seat.access(home, caller, role)
+        for home, role in await shared_db.list_for_member(caller, seat.org_id, sorted(seat.team_ids))
+        if home.workspace_id != row.workspace_id
+    }
+    others = await shared_bots_db.living_in(sorted(homes))
+    living = [homes[h] for h in dict.fromkeys(str(b["workspace_id"]) for b in others)]
+    # What a call is judged by there is the chat's workspace, not the caller's
+    # role in it, so none is read.
+    chat = seat.access(row, caller, None)
+    said = await gather_bounded(lambda home: shared_calls.verdict_from(home, chat), living)
+    verdicts = {home.workspace_id: verdict for home, verdict in zip(living, said)}
+    return own + [
+        _listed(b, workspace_id, verdicts[str(b["workspace_id"])])
+        for b in others
+        if str(b["workspace_id"]) in verdicts
+    ]
+
+
+async def _seated_bots(
+    workspace_id: str, caller: str, thread_id: Optional[str]
+) -> list[dict[str, Any]]:
     bots: dict[str, dict[str, Any]] = {}
     covers: set[str] = set()
-    for seat in await counting(await seats_db.seats_on_workspace(shared.workspace_id)):
+    for seat in await counting(await seats_db.seats_on_workspace(workspace_id)):
         bot = bots.setdefault(seat["bot_id"], {
             **{k: v for k, v in seat.items() if k not in ("thread_id", "thread_title", "chat_open")},
             "mine": seat["owner_id"] == caller,
@@ -281,7 +391,7 @@ async def workspace_bots(
     found = sorted(bots.values(), key=lambda b: (b["added_at"], b["bot_id"]))
     if thread_id is not None:
         found = [b for b in found if b["bot_id"] in covers]
-    return shared.row.member_bots, found
+    return found
 
 
 async def seat_counts(

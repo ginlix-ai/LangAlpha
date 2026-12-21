@@ -52,7 +52,7 @@ from src.server.app.status_stream import (
     sse_status_event,
     status_event_stream,
 )
-from src.server.database.workspace import WorkspaceBusyError
+from src.server.database.workspace import WorkspaceBusyError, WorkspaceHasBots
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.database.workspace_names import (
     WorkspaceNameInvalid,
@@ -1098,6 +1098,15 @@ async def delete_workspace(
         logger.info(f"Deleted workspace {workspace_id}")
         # Return 204 No Content
 
+    except WorkspaceHasBots as e:
+        # Its bots are moved or removed first; the console deletes them with it.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "type": e.type, "message": str(e), "bot_ids": e.bot_ids,
+                "bot_names": e.bot_names,
+            },
+        ) from e
     except WorkspaceBusyError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     except HTTPException:

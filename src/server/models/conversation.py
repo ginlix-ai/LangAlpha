@@ -68,6 +68,15 @@ class GroupChatLastPost(BaseModel):
     file_count: int = Field(0, description="How many files it carries.")
 
 
+class BotChatRef(BaseModel):
+    """The group chat a workspace bot's conversation is for."""
+
+    thread_id: str
+    title: Optional[str] = None
+    workspace_id: str
+    workspace_name: Optional[str] = Field(None, description="The workspace's name now.")
+
+
 class WorkspaceThreadListItem(BaseModel):
     """Response model for a thread in list view."""
     thread_id: str = Field(..., description="Thread ID")
@@ -253,6 +262,16 @@ class WorkspaceThreadListItem(BaseModel):
             "updated_at": "2025-10-15T14:45:00Z",
         },
     })
+
+
+class ThreadDetail(WorkspaceThreadListItem):
+    """One thread as ``GET /threads/{thread_id}`` answers it."""
+
+    bot_chat: Optional[BotChatRef] = Field(
+        None,
+        description="On a workspace bot's conversation for a group chat: that chat, "
+        "where people reply. Null on every other thread.",
+    )
 
 
 class ThreadByHandleResponse(BaseModel):

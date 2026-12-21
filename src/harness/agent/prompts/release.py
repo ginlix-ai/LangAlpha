@@ -111,6 +111,9 @@ def configuration() -> str:
     words, switches = (
         (sorted(ceiling.words_off), sorted(ceiling.switches_off)) if ceiling is not None else ([], [])
     )
+    if ceiling is not None and ceiling.saves_nothing:
+        # Only here, so every other turn's configuration reads as it was stored.
+        words = [*words, "saves_nothing"]
     return _configuration(names, words, switches)
 
 

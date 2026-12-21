@@ -199,6 +199,7 @@ harness.agent.parts.ToolSet.free_of_computer: field #3 tuple[str, ...] = ()
 harness.agent.parts.ToolSet.main_only: field #4 bool = False
 harness.agent.parts.ToolSet.name: required field #1 str
 harness.agent.parts.ToolSet.place: field #6 str = ''
+harness.agent.parts.ToolSet.saves_nothing: field #7 tuple[str, ...] = ()
 harness.agent.parts.ToolSet.skill: field #5 str | None = None
 harness.agent.parts.ToolSet.tools: required field #2 tuple[Any, ...]
 harness.agent.parts.TurnCalendar: protocol
@@ -218,6 +219,7 @@ harness.agent.parts.WheelRelease.url: required field #1 str
 harness.agent.roles.AgentRole: alias Literal['analyst', 'chief_of_staff']
 harness.agent.subagents.ceiling.ToolCeiling: dataclass frozen
 harness.agent.subagents.ceiling.ToolCeiling.of: classmethod def (cls, words_off: Iterable[str] | None, switches_off: Iterable[str] | None) -> ToolCeiling | None
+harness.agent.subagents.ceiling.ToolCeiling.saves_nothing: field #3 bool = False
 harness.agent.subagents.ceiling.ToolCeiling.switches_off: field #2 frozenset[str] = frozenset()
 harness.agent.subagents.ceiling.ToolCeiling.words_off: field #1 frozenset[str] = frozenset()
 harness.agent.subagents.definition.SubagentDefinition: dataclass
@@ -1112,6 +1114,8 @@ reserved.comment_anchor_kind.text
 reserved.dotless_name: a user feed event type or refusal code with no dot is the base's; a pack's is <pack>.<name>
 reserved.outbox_hook_type.agent_message
 reserved.outbox_hook_type.automation_stopped
+reserved.outbox_hook_type.bot_call
+reserved.outbox_hook_type.bot_call_fallback
 reserved.outbox_hook_type.bot_mention
 reserved.outbox_hook_type.command_notice
 reserved.outbox_hook_type.command_report_back

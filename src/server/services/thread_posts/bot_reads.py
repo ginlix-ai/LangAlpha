@@ -1,5 +1,5 @@
-"""What ``la groups`` answers a bot: its group chats, their messages, and the
-files one message names.
+"""What ``la groups`` answers a bot: its group chats, their messages, the
+files one message names, and who is in one.
 
 A bot reads the chats it was called in and may still post in
 (``service.bot_may_read``), checked on every request. A read is every post,
@@ -12,6 +12,7 @@ long result to a file itself.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,14 +28,19 @@ from src.server.contracts.group_chat import (
 )
 from src.server.contracts.message_refs import message_ref, quoted_ref, split_ref
 from src.server.contracts.wakeup_clock import Zone, zone_name
+from src.server.database import shared_workspaces as shared_db
 from src.server.database import thread_post_files as files_db
 from src.server.database import thread_posts as posts_db
+from src.server.database.conversation import get_thread_auth_meta
+from src.server.database.shared_workspaces import SharedRow
+from src.server.services import account
 from src.server.services.report_back.agent_message import quote_name
-from src.server.services.shared_workspaces.turn import short_id
+from src.server.services.shared_workspaces import teams
+from src.server.services.shared_workspaces.turn import member_label, short_id
 from src.server.services.thread_posts import history
 from src.server.services.thread_posts.bot_copies import carried_path
-from src.server.services.thread_posts.bot_reach import Reached, Unreached, reach
-from src.server.services.thread_posts.context import post_author
+from src.server.services.thread_posts.bot_reach import Reached, Unreached, reach, refused
+from src.server.services.thread_posts.context import bot_label, post_author
 
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 200
@@ -47,6 +53,8 @@ MESSAGE_CHARS = 2_000
 #: many of its writers.
 CHATS = 50
 WRITERS = 12
+#: How many people a list of who is in a chat names.
+PEOPLE = 50
 
 
 def _invalid(message: str) -> Unreached:
@@ -73,7 +81,7 @@ class Chat:
 async def _zone(bot: GroupBot) -> Zone:
     from src.server.services.report_back.mention import owner_zone
 
-    return await owner_zone(bot.owner_id)
+    return await owner_zone(bot.user)
 
 
 async def _called(bot: GroupBot, limit: int | None) -> list[dict[str, Any]]:
@@ -81,6 +89,23 @@ async def _called(bot: GroupBot, limit: int | None) -> list[dict[str, Any]]:
     most recently active first."""
     from src.server.services.bots import seats
 
+    if bot.shared:
+        # A workspace bot sits nowhere: it reads as itself the chats of its
+        # own workspace.
+        from src.server.database.shared_bots import callees
+        from src.server.services.bots.shared_calls import readable_workspaces
+
+        row = (await callees([bot.bot_id])).get(bot.bot_id)
+        if row is None or bot.workspace_id is None:
+            return []
+        # Bound to the holder and workspace the request was let in for, in
+        # both reads, so a move between them reads nothing.
+        counted = await readable_workspaces(
+            row, holder_id=bot.owner_id, workspace_id=bot.workspace_id
+        )
+        return await posts_db.called_threads(
+            bot.bot_id, counted, limit=limit, bound=(bot.owner_id, bot.workspace_id)
+        )
     counted = await seats.counting_seats_of_bot(bot.owner_id, bot.bot_id)
     return await posts_db.called_threads(bot.bot_id, counted, limit=limit)
 
@@ -421,6 +446,182 @@ async def readable_file(bot: GroupBot, file_id: str) -> dict[str, Any]:
     from src.server.services.thread_posts.service import bot_may_read
 
     row = await files_db.file_in_chat(file_id)
-    if row is None or await bot_may_read(bot.bot_id, bot.owner_id, row["thread_id"]):
+    if row is None or await bot_may_read(
+        bot.bot_id, bot.owner_id, row["thread_id"], caller=bot.caller
+    ):
         raise Unreached("file_not_found", f"No file of a {GROUP_CHAT} you can reach has that id.")
     return row
+
+
+# -- who is in a chat --------------------------------------------------------------
+
+
+@dataclass
+class _Person:
+    user_id: str
+    name: Optional[str]
+    manager: bool = False
+    posted: bool = False
+
+
+async def _rosters(row: SharedRow) -> tuple[list[teams.Roster], list[str]]:
+    """The people of each team the workspace names, as the auth service
+    says now, and the teams it could not say for. A team it no longer has
+    names nobody."""
+
+    async def one(team_id: str) -> teams.Roster | str | None:
+        try:
+            return await teams.read_roster(team_id, row.org_id)
+        except teams.TeamNotFound:
+            return None
+        except teams.RosterUnavailable:
+            return team_id
+
+    found = await asyncio.gather(*map(one, row.team_ids))
+    return [r for r in found if isinstance(r, teams.Roster)], [t for t in found if isinstance(t, str)]
+
+
+async def _unread_teams(bot: GroupBot, team_ids: list[str]) -> str:
+    """Those teams as the bot's owner knows them by name, from their own
+    account, since the auth service gave no roster to name them from."""
+    from src.server.services.shared_workspaces.access import caller_seat
+
+    try:
+        seat = await caller_seat(bot.user)
+    except (account.AccountUnknown, account.AccountSuspended):
+        seat = None
+    names = {t.id: t.name for t in (seat.teams if seat else ())}
+    if not all(names.get(t) for t in team_ids):
+        return "the team it names" if len(team_ids) == 1 else f"the {len(team_ids)} teams it names"
+    quoted = ", ".join(f'"{quote_name(names[t])}"' for t in team_ids)
+    return f"team {quoted}" if len(team_ids) == 1 else f"teams {quoted}"
+
+
+async def chat_members(bot: GroupBot, chat: Optional[str]) -> dict[str, Any]:
+    """Who is in one group chat: the people who can open it, as far as they
+    can be named, and the bots whose seats cover it.
+
+    The people are those listed on the workspace, those of the teams it
+    names, the owners of its bots, and those who have posted in it, each
+    while they still reach it. No list of an organization's people is kept here, so
+    for a workspace open to everyone in it, or a team whose roster the auth
+    service cannot give now, the list says who else can open it instead of
+    naming them."""
+    from src.server.services.bots import seats
+
+    if not (chat or "").strip():
+        raise _invalid(f"Name a {GROUP_CHAT}, such as group:<handle>. `la groups list` shows yours.")
+    reached = await reach(bot, chat, to_read=True)
+    meta = await get_thread_auth_meta(reached.thread_id)
+    row = await shared_db.get_shared_workspace(str(meta["workspace_id"])) if meta else None
+    if row is None:
+        raise refused("thread_not_found", split_ref(group_ref(chat))[0])
+    named, listed, written, bots, (rosters, unread) = await asyncio.gather(
+        _chat(reached),
+        shared_db.list_members(row.workspace_id),
+        posts_db.writers([reached.thread_id]),
+        seats.seated_bots(row.workspace_id, bot.user, reached.thread_id),
+        _rosters(row),
+    )
+
+    people: dict[str, _Person] = {}
+
+    def add(user_id: str, name: Optional[str], *, manager: bool = False) -> None:
+        person = people.setdefault(user_id, _Person(user_id, name))
+        person.name = person.name or name
+        person.manager = person.manager or manager
+
+    # A bot's seat counts only while its owner reaches the chat; a
+    # workspace bot is nobody's.
+    owners = [s for s in bots if s.get("kind", "person") == "person"]
+    posters = [w for w in written if w["author_kind"] == "member"]
+    # Someone else who posted can still open it where the workspace's reach
+    # is wider than the names read here.
+    named_ids = {
+        *(m.user_id for r in rosters for m in r.members if m.active),
+        *(s["owner_id"] for s in owners),
+        bot.user,
+    }
+    unnamed = [w for w in posters if w["user_id"] not in named_ids] if row.everyone or unread else []
+    # Whose access has ended, for everyone it is asked of at once: the
+    # listed members and the other posters, each once.
+    asked = list(dict.fromkeys([*(m["user_id"] for m in listed), *(w["user_id"] for w in unnamed)]))
+    found_active = await asyncio.gather(*(account.active_in(u, row.org_id) for u in asked))
+    # Unknown counts as in, as the workspace's own member list shows it.
+    active = dict(zip(asked, found_active))
+    for member in listed:
+        if active.get(member["user_id"]) is not False:
+            add(member["user_id"], member.get("name"), manager=member["role"] == "manager")
+    for roster in rosters:
+        for m in roster.members:
+            if m.active:
+                # A team's admins manage the workspaces it is named on.
+                add(m.user_id, m.name, manager=m.role == "admin")
+    for seated in owners:
+        add(seated["owner_id"], seated.get("owner_name"))
+    if not shared_db.is_holder(bot.user):
+        # A workspace bot reads as itself: it has no user to add.
+        add(bot.user, None)
+    for w in unnamed:
+        if w["user_id"] not in people and active.get(w["user_id"]) is not False:
+            add(w["user_id"], w.get("user_name"))
+    for w in posters:
+        if w["user_id"] in people:
+            people[w["user_id"]].posted = True
+
+    found = sorted(people.values(), key=lambda p: not p.manager)
+    head = f"People: {len(found)}"
+    if row.everyone:
+        head += " named; anyone else in the organization can open it too"
+    elif unread:
+        head += (
+            f" named; the members of {await _unread_teams(bot, unread)} can open it too, and "
+            "could not be listed now"
+        )
+    lines = [named.line, head]
+    out_people = []
+    # The JSON names the first ``PEOPLE`` too, and counts all of them.
+    for p in found[:PEOPLE]:
+        label = member_label(p.user_id, p.name)
+        marks = [
+            m for m, on in (
+                ("manager", p.manager), ("your user", p.user_id == bot.user),
+                ("has posted", p.posted),
+            ) if on
+        ]
+        lines.append(f"  {label}{': ' + ', '.join(marks) if marks else ''}")
+        out_people.append(
+            {
+                "label": label, "manager": p.manager, "your_user": p.user_id == bot.user,
+                "posted": p.posted,
+            }
+        )
+    if len(found) > PEOPLE:
+        lines.append(f"  {len(found) - PEOPLE:,} more not listed")
+    lines.append(f"Bots: {len(bots)}")
+    out_bots = []
+    for b in bots:
+        label = bot_label(b.get("bot_name"), b["bot_handle"], b["owner_id"], b.get("owner_name"))
+        you = b["bot_id"] == bot.bot_id
+        kind = b.get("kind", "person")
+        if kind != "person":
+            # Nobody adds it: it lives in the workspace, and anyone here calls
+            # it in any chat.
+            lines.append(f"  {label}: {'you, ' if you else ''}the workspace's bot, called in any chat")
+        else:
+            place = "the whole workspace" if b["place"] == "workspace" else "this chat"
+            lines.append(f"  {label}: {'you, ' if you else ''}added to {place}")
+        out_bots.append(
+            {
+                "label": label, "handle": b["bot_handle"], "you": you,
+                "place": "workspace" if b["place"] == "workspace" else "chat",
+                "kind": kind,
+            }
+        )
+    return {
+        "text": "\n".join(lines),
+        "people": out_people,
+        "people_count": len(found),
+        "complete": not (row.everyone or unread),
+        "bots": out_bots,
+    }

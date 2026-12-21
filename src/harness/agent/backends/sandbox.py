@@ -111,6 +111,10 @@ def _grep_answer(found: GrepFound, output_mode: str) -> list[Any]:
     )
 
 
+#: What a write or a command answers on a backend that saves nothing.
+SAVES_NOTHING = "Nothing can be saved or run on the computer in this conversation."
+
+
 class SandboxBackend(SandboxBackendProtocol):
     """deepagents backend implementation backed by `Sandbox`."""
 
@@ -124,6 +128,7 @@ class SandboxBackend(SandboxBackendProtocol):
         preview_owner: str | None = None,
         history: HistoryFiles | None = None,
         transcript_origin: TranscriptOrigin | None = None,
+        saves_nothing: bool = False,
     ) -> None:
         """Create a new SandboxBackend.
 
@@ -145,7 +150,14 @@ class SandboxBackend(SandboxBackendProtocol):
             transcript_origin: The thread's turns a snapshot fork shows from
                      the chats it was forked from, whose files its transcript
                      pointers name there (``TranscriptReach.origin``).
+            saves_nothing: Refuse every write and command, and point at no
+                     transcript: a turn whose conversation nobody on this
+                     computer may read (``ToolCeiling.saves_nothing``). The
+                     agent has no tool that writes there; this holds back
+                     what the harness itself would leave, such as an
+                     oversized result or an image a summary replaces.
         """
+        self.saves_nothing = saves_nothing
         self.sandbox = sandbox
         self._pinned_root = root_dir.rstrip("/") if root_dir else None
         self.root_dir = (root_dir or sandbox.config.filesystem.working_directory).rstrip("/")
@@ -170,6 +182,8 @@ class SandboxBackend(SandboxBackendProtocol):
     def transcripts(self) -> TranscriptReach | None:
         """Where this agent's transcripts reach its tools, or None while
         nothing serves them."""
+        if self.saves_nothing:
+            return None
         if self._history is not None:
             reach = TranscriptReach(self._history, shell=False)
         else:
@@ -354,6 +368,8 @@ class SandboxBackend(SandboxBackendProtocol):
         cannot cause silent clobbering, since any racing writer loses the
         reservation race and returns "already exists".
         """
+        if self.saves_nothing:
+            return WriteResult(error=SAVES_NOTHING)
         normalized_path = self._normalize_path(file_path)
 
         if not overwrite:
@@ -391,6 +407,8 @@ class SandboxBackend(SandboxBackendProtocol):
         replace_all: bool = False,
     ) -> EditResult:
         """Edit a file by exact-string replacement."""
+        if self.saves_nothing:
+            return EditResult(error=SAVES_NOTHING)
         normalized_path = self._normalize_path(file_path)
         try:
             result = await self.sandbox.aedit_file_text(
@@ -544,6 +562,8 @@ class SandboxBackend(SandboxBackendProtocol):
 
     async def aupload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
         """Batch-upload files to the sandbox."""
+        if self.saves_nothing:
+            return [FileUploadResponse(path=path, error=SAVES_NOTHING) for path, _ in files]
 
         async def _upload_one(path: str, content: bytes) -> FileUploadResponse:
             normalized = self._normalize_path(path)
@@ -574,6 +594,8 @@ class SandboxBackend(SandboxBackendProtocol):
         kwarg rather than passing `None` since `execute_bash_command` expects
         `int`, not `int | None`.
         """
+        if self.saves_nothing:
+            return ExecuteResponse(output=SAVES_NOTHING, exit_code=1, truncated=False)
         kwargs: dict[str, Any] = {"command": command, "working_dir": self.root_dir}
         if timeout is not None:
             kwargs["timeout"] = timeout
@@ -670,6 +692,8 @@ class SandboxBackend(SandboxBackendProtocol):
 
     async def awrite_text(self, file_path: str, content: str) -> bool:
         """Write UTF-8 text to a file (overwrite). Returns True on success."""
+        if self.saves_nothing:
+            return False
         normalized = self.normalize_path(file_path)
         return await self.sandbox.awrite_file_text(normalized, content)
 
@@ -682,6 +706,8 @@ class SandboxBackend(SandboxBackendProtocol):
         replace_all: bool = False,
     ) -> EditTextResult:
         """Edit by exact-string replacement. Returns Sandbox's raw result dict."""
+        if self.saves_nothing:
+            return {"success": False, "error": SAVES_NOTHING}
         normalized = self.normalize_path(file_path)
         return await self.sandbox.aedit_file_text(
             normalized, old_string, new_string, replace_all=replace_all

@@ -177,6 +177,7 @@ async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionC
     """Arm the firing and return no reason, else say why not; with the
     arming run's ``run_seq``, which bounds what a disarm may drop."""
     from harness.agent.claude_code.session import claude_code_rules
+    from src.server.contracts.group_chat import is_outside_conversation
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import threads_read
     from src.server.database.runs import lifecycle as tl_db
@@ -196,6 +197,9 @@ async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionC
     # A saved aside should cost no model work while the user is away.
     if isinstance(branch.fork, dict) and branch.fork.get("kind") == "side_chat":
         return "side_chat", run_seq
+    if is_outside_conversation(await threads_read.get_thread_auth_meta(thread_id)):
+        # What its chat says is worked on only for a call from there.
+        return "outside_chat", run_seq
     pointer = branch.checkpoint_id
     saved = await get_checkpointer().aget_tuple(build_checkpoint_config(thread_id, pointer)) if pointer else None
     if saved is None:

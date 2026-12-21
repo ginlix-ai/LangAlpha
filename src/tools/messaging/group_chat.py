@@ -89,7 +89,7 @@ async def _quoted(bot: GroupBot, reached: Any, quote: str) -> Optional[dict[str,
     if reached.top_id in (post["parent_id"], post["post_id"]) or (
         reached.top_id is None and post["parent_id"] is None
     ):
-        own_call = str(post["to_bot_id"] or "") == bot.bot_id
+        own_call = any(b["bot_id"] == bot.bot_id for b in post.get("to_bots") or ())
         if own_call and not await posts_db.moved_on(post, bot.bot_id, reached.top_id):
             return None
         return post

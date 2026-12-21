@@ -10,9 +10,15 @@
 </role>
 {% endif %}
 
+{% if reads_only | default(false) %}
+<reads_only>
+{% include 'components/reads_only.md.j2' %}
+</reads_only>
+{% else %}
 <task_workflow>
 {% include 'components/task_workflow.md.j2' %}
 </task_workflow>
+{% endif %}
 
 <working_with_the_user>
 {% include 'components/working_with_the_user.md.j2' %}
@@ -21,7 +27,7 @@
 <workspace_paths>
 {% include 'components/workspace_paths.md.j2' %}
 </workspace_paths>
-{% if memory_enabled | default(true) %}
+{% if memory_enabled | default(true) and not reads_only | default(false) %}
 
 <memory_system>
 {% include 'components/memory.md.j2' %}
@@ -53,10 +59,12 @@
 {% include 'components/langalpha_doc.md.j2' %}
 </langalpha_doc>
 {% endif %}
+{% if not reads_only | default(false) %}
 
 <subagent_coordination>
 {% include 'components/subagent_coordination.md.j2' %}
 </subagent_coordination>
+{% endif %}
 
 <time_rules>
 {% include 'components/time_rules.md.j2' %}
@@ -67,10 +75,12 @@
 {% include 'components/data_processing.md.j2' %}
 </data_processing>
 {% endif %}
+{% if not reads_only | default(false) %}
 <visualizations>
 {% include 'components/visualizations.md.j2' %}
 </visualizations>
 
+{% endif %}
 <output_guidelines>
 {% include 'components/output_guidelines.md.j2' %}
 </output_guidelines>

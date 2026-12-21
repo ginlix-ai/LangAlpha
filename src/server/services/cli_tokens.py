@@ -5,15 +5,18 @@ the server writes each computer a token of its own: ``lac1.<computer>.<secret>``
 opaque and stored as a digest like the file mount's (see
 ``src.server.auth.computer_token_core``), but its own kind. It differs from
 the mount's in who may read it, since agent code reads this one by design,
-and in what it reaches: the API routes that declare a scope in ``SCOPES``,
-for every computer of the user's and Home, under the rules every computer's
-token shares (``src.server.dependencies.principal``), among them the user's
+and in what it reaches: the API routes that declare a scope in
+``COMPUTER_SCOPES``, for every computer of the user's and Home, under the
+rules every computer's token shares (``src.server.dependencies.principal``), among them the user's
 OK in the app before it starts work on another computer.
 
-A shared computer acts as its workspace holder. Only Drive routes accept
-that credential. Files require a current grant. As on the mount, enabled
-Knowledge Bases are read-only and follow the workspace's organization and
-invited teams independently of those grants.
+A shared workspace's computer acts as its holder, with the scopes of what
+it serves alone: the Drive scopes, accepted only by Drive routes (files
+require a current grant, and as on the mount, enabled Knowledge Bases are
+read-only and follow the workspace's organization and invited teams
+independently of those grants), and while bots live in the workspace
+``groups:read``, for ``la groups``, which reads as the bot whose turn filed
+the command (``app.bot_group_chats``).
 
 Same lifecycle as the market-data token: written on acquire, start and
 reconnect, and by the sweep (``cli_token_sweep``) for a computer left
@@ -57,6 +60,17 @@ SCOPES: tuple[str, ...] = (
     "drive:read",
     "drive:write",
 )
+#: ``la groups``, which reads only for a bot's conversation the command runs
+#: in. Held by every computer's token, never asked of a person's sign-in
+#: (``SCOPES`` is what the CLI's sign-in asks for), since it reads nothing
+#: outside a computer.
+GROUPS_READ = "groups:read"
+COMPUTER_SCOPES: tuple[str, ...] = (*SCOPES, GROUPS_READ)
+#: A shared workspace's holder's computer: its Drive.
+DRIVE_HOLDER_SCOPES: tuple[str, ...] = ("drive:read", "drive:write")
+#: The same computer while bots live in its workspace: its Drive, and the
+#: group chats its bots are called in.
+BOT_HOLDER_SCOPES: tuple[str, ...] = (*DRIVE_HOLDER_SCOPES, GROUPS_READ)
 
 
 def _client() -> Any:
@@ -86,7 +100,7 @@ Throttled = core.Throttled
 class CliIdentity:
     computer_id: str
     user_id: str
-    scopes: tuple[str, ...] = SCOPES
+    scopes: tuple[str, ...] = COMPUTER_SCOPES
 
 
 def is_cli_token(token: str) -> bool:
@@ -100,19 +114,30 @@ async def authenticate(token: str) -> CliIdentity:
     computer is past its rate.
     """
     computer_id, digest = core.parse(token, PREFIX)
+    loaded: list[dict[str, Any]] = []
+
+    async def load() -> dict[str, Any] | None:
+        row = await db.load_token(computer_id)
+        if row is not None:
+            loaded.append(row)
+        return row
+
     admitted = await core.admit(
         KIND,
         computer_id,
         digest,
-        lambda: db.load_token(computer_id),
+        load,
         lambda row: row["user_id"],
         # Membership edits revoke a running holder in Postgres. A worker
         # can still have a warm mirror if the editor died just after commit.
+        # Its row says what it holds, so a holder is always read from it.
         recheck_cached=is_holder,
     )
-    if is_holder(admitted.who):
-        return CliIdentity(computer_id, admitted.who, ("drive:read", "drive:write"))
-    return CliIdentity(computer_id, admitted.who)
+    if not is_holder(admitted.who):
+        return CliIdentity(computer_id, admitted.who)
+    if loaded and loaded[-1].get("holds_bot"):
+        return CliIdentity(computer_id, admitted.who, BOT_HOLDER_SCOPES)
+    return CliIdentity(computer_id, admitted.who, DRIVE_HOLDER_SCOPES)
 
 
 def payload(minted: core.Minted, computer_id: str, base_url: str) -> dict[str, Any]:

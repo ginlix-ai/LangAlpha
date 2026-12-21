@@ -1,11 +1,17 @@
-"""``la groups``: the group chats a bot was called in, read by the bot.
+"""``la groups``: the group chats a bot was called in, read by the bot, and who is in one.
 
 Who asks is the bot whose conversation the command runs in, as the command
 filed it (``CliCall.thread_id``). Any of one person's agents could file
 another's, so between them this is a rule, not a boundary; the token says
 whose computer it is, and nothing here reads past that person's own bots.
+A workspace bot runs on its shared workspace's computer, whose token holds
+``groups:read`` while the workspace holds a bot, and reads as the bot
+itself, whoever's turn filed the command: the chats of its own workspace it
+was called in (``shared_calls.readable``).
 Every route answers 404, as a path that does not exist would, while the
-deployment has ``bots_in_shared_workspaces`` off.
+deployment has ``bots_in_shared_workspaces`` off, and for a workspace bot
+while the deployment or its workspace's organization has ``workspace_bots``
+off.
 """
 
 from __future__ import annotations
@@ -17,7 +23,8 @@ from fastapi.responses import StreamingResponse
 
 from src.server.contracts.group_chat import GroupBot
 from src.server.database.conversation import get_thread_auth_meta
-from src.server.dependencies.principal import ReadPrincipal, filed_call, forbidden
+from src.server.database.shared_workspaces import is_holder
+from src.server.dependencies.principal import GroupsReadPrincipal, filed_call, forbidden
 from src.server.models.bot import conversation_bot_id
 from src.server.services.bots import seats
 from src.server.services.thread_posts import bot_reads
@@ -36,7 +43,26 @@ _STATUS = {
 }
 
 
-async def _calling_bot(request: Request, principal: ReadPrincipal) -> GroupBot:
+async def _require_workspace_bots(workspace_id: str) -> None:
+    """A holder's token holds ``groups:read`` while bots live in its
+    workspace, which says nothing of the switches: 404 while the deployment
+    or the workspace's organization has workspace bots off, as their routes
+    answer, and 503 while the organization's cannot be read."""
+    from src.server.database.shared_workspaces import get_shared_workspace
+    from src.server.services.account import AccountUnknown
+    from src.server.services.bots import shared_calls
+
+    if not shared_calls.deployment_on():
+        raise HTTPException(status_code=404, detail="Not Found")
+    row = await get_shared_workspace(workspace_id)
+    allowed = await shared_calls.org_allows(row) if row is not None else False
+    if allowed is None:
+        raise AccountUnknown()
+    if not allowed:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+async def _calling_bot(request: Request, principal: GroupsReadPrincipal) -> GroupBot:
     if not seats.may_read():
         raise HTTPException(status_code=404, detail="Not Found")
     call = filed_call(request.scope)
@@ -48,7 +74,14 @@ async def _calling_bot(request: Request, principal: ReadPrincipal) -> GroupBot:
             "bot's own conversation.",
             "not_a_bot_conversation",
         )
-    return GroupBot(bot_id, principal.user_id, workspace_id=str(meta["workspace_id"]))
+    workspace_id = str(meta["workspace_id"])
+    if is_holder(principal.user_id):
+        await _require_workspace_bots(workspace_id)
+    # A workspace bot reads as itself: what it may read is the same for
+    # every turn of it, so no turn's caller is bound to the command.
+    return GroupBot(
+        bot_id, principal.user_id, workspace_id=workspace_id, shared=is_holder(principal.user_id)
+    )
 
 
 CallingBot = Annotated[GroupBot, Depends(_calling_bot)]
@@ -85,6 +118,14 @@ async def read_messages(
             bot, chat, writer=writer, grep=grep, context=context, since=since, until=until,
             after=after, before=before, around=around, with_files=files, limit=limit,
         )
+    except Unreached as e:
+        _refuse(e)
+
+
+@router.get("/members")
+async def list_members(bot: CallingBot, chat: str = Query(..., max_length=300)) -> dict[str, Any]:
+    try:
+        return await bot_reads.chat_members(bot, chat)
     except Unreached as e:
         _refuse(e)
 

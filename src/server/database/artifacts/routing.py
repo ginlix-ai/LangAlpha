@@ -31,7 +31,12 @@ from src.server.database.conversation.thread_reach import (
     personal_workspace_sql,
     visible_sql,
 )
-from src.server.database.conversation._sql import bot_conversation, conversation_of, group_chat
+from src.server.database.conversation._sql import (
+    bot_conversation,
+    conversation_of,
+    for_group_chat,
+    group_chat,
+)
 from src.server.database.home_workspace import excluding_stand_in, get_home_workspace_id
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import like_escape, normalize_uuid
@@ -106,9 +111,11 @@ def destination_sql(record: str, thread: str, workspace: str) -> str:
     personal workspace but Home's stand-in, which is no workspace of its own.
     A shared one is left out even when the owner holds it: its other members
     would read the comment. A group chat is never one: no agent runs there.
-    The caller joins ``workspace`` to the owner."""
+    Nor is a workspace bot's conversation for a group chat, where only that
+    chat's calls run. The caller joins ``workspace`` to the owner."""
     return (
         f"({thread}.archived_at IS NULL AND NOT {group_chat(thread)}"
+        f" AND {for_group_chat(thread)} IS NOT TRUE"
         f" AND ({thread}.workspace_id = {record}.workspace_id"
         f" OR ({record}.kind IN ({_HOME_KINDS_SQL})"
         f" AND {thread}.workspace_id = %(home_id)s)"

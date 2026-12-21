@@ -190,12 +190,17 @@ class OwedNotice:
         return automation_stopped_text(self.report)
 
 
-async def receiving_thread(job: Mapping[str, Any]) -> dict | NotOwed:
+async def receiving_thread(
+    job: Mapping[str, Any], *, shared_bot: bool = False
+) -> dict | NotOwed:
     """The receiving thread, while it can take a turn: one a send still
     reaches (``place_refusal``), and still of the account the message was
-    sent for, so a thread id reused under another account never takes it."""
+    sent for, so a thread id reused under another account never takes it.
+    A thread in a shared workspace takes none, but with ``shared_bot`` a
+    workspace bot's conversation there, for a call to it, while it is open
+    (``closed_refusal``): ``report_back.mention`` checks it is the bot's."""
     from src.server.database.shared_workspaces import is_holder
-    from src.server.services.agent_messages import place_refusal
+    from src.server.services.agent_messages import closed_refusal, place_refusal
 
     thread_id = job.get("conversation_thread_id")
     thread = await read_thread(str(thread_id)) if thread_id else None
@@ -204,6 +209,10 @@ async def receiving_thread(job: Mapping[str, Any]) -> dict | NotOwed:
     sent_for = (job.get("payload") or {}).get("user_id")
     if sent_for is not None and str(thread.get("user_id")) != str(sent_for):
         return NotOwed("its thread belongs to another account", wake=False)
+    if shared_bot and is_holder(thread.get("user_id")):
+        if closed_refusal(thread) is not None:
+            return NotOwed("its thread is archived, its workspace deleted or its side chat closed")
+        return thread
     refusal = place_refusal(str(thread.get("user_id")), thread)
     if refusal == "archived":
         return NotOwed("its thread is archived, its workspace deleted or its side chat closed")

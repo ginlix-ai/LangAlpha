@@ -207,11 +207,15 @@ async def thread_creator(thread_id: str) -> Optional[str]:
 
 async def stamp_thread_creator(thread_id: str, user_id: str) -> None:
     """Name who started a shared workspace's thread, once: the first send's
-    sender, whichever door made the row."""
+    sender, whichever door made the row. A workspace bot's conversation for
+    a group chat, or one a reset, a move or a delete left behind, never gets
+    a starter: they could then make everyone's calls private or delete them,
+    or alone read a chat of a workspace they left."""
     async with get_db_connection() as conn:
         await conn.execute(
             "UPDATE conversation_threads SET created_by = %s"
-            " WHERE conversation_thread_id = %s AND created_by IS NULL",
+            " WHERE conversation_thread_id = %s AND created_by IS NULL"
+            " AND workspace_shared_at IS NULL AND bot_chat_id IS NULL",
             (user_id, thread_id),
         )
 

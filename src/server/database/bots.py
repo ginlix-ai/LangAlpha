@@ -11,7 +11,7 @@ both on a bot's conversation (``app.threads.crud``).
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 import psycopg
 from psycopg.rows import dict_row, tuple_row
@@ -27,52 +27,81 @@ from src.server.database.conversation.threads_read import (
     TURN_COUNT_LATERAL,
 )
 from src.server.database.conversation.threads_write import ARCHIVE_SEEN_STAMP
+from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK
 
+#: One handle per owner: per person, and per shared workspace for its bots,
+#: since a workspace has one holder.
 _HANDLE_INDEX = "uq_bots_user_handle"
 _DESCRIPTION_CHECK = "ck_bots_description"
 
 _BOT_COLUMNS = (
     "bot_id", "user_id", "name", "handle", "description", "reach", "workspace_id",
-    "settings", "keeps_description", "created_at", "updated_at",
+    "settings", "keeps_description", "created_by", "llm_model", "reasoning_effort",
+    "created_at", "updated_at",
 )
+#: A workspace bot's row: its owner is a shared workspace's holder
+#: (migration 190). Spelled as ``is_holder`` reads an id.
+WORKSPACE_BOT = "b.user_id LIKE 'shared-%%'"
+
+
+class SharedReach(NamedTuple):
+    """Someone in ``org_id`` and the teams ``team_ids``, as :func:`list_bots`
+    lists the bots of the shared workspaces they reach beside their own."""
+
+    org_id: str
+    team_ids: tuple[str, ...] = ()
 
 #: What a row says of the bot's chat beside the bot, as the search index
 #: keeps it (``thread_search_turns``): its latest turn with words in it, what
 #: the person sent there (empty for a turn the server opened) and the head of
 #: the bot's reply, and when the turn was sent;
 #: then whether the words of its latest run, which has settled, are still to
-#: come. The index writes a row for every settled turn just after it settles,
+#: come, in the index or, for a call's turn, in its fallback post. The index writes a row for every settled turn just after it settles,
 #: words or none; one whose answer could not be read is held for its first
-#: retry, and after that stands as a turn with no reply.
+#: retry, and after that stands as a turn with no reply. A person's bot's
+#: latest post in a group chat (``lp``) stands for that turn when it is newer: a call
+#: is answered there, with ``send_message`` to the chat or by its fallback,
+#: so its own chat's turn has no words to index. Its owner reads the same
+#: words in the bot's conversation, which holds the call and the send. A
+#: workspace bot's posts stand for nobody's chat: each person reads their
+#: own private chat's last words.
 _ACTIVITY_COLUMNS = ("last_user_text", "last_reply_text", "last_turn_at", "last_message_pending")
-#: The list's order: the latest of that turn, its latest run's start and the
-#: bot's making.
-_LAST_ACTIVE = "GREATEST(b.created_at, lt.turn_at, c.latest_run_started_at)"
+#: The list's order: the latest of that turn, that post, its latest run's
+#: start and the bot's making.
+_LAST_ACTIVE = "GREATEST(b.created_at, lt.turn_at, lp.created_at, c.latest_run_started_at)"
+#: The bot's latest group chat post is newer than its own chat's last words.
+_POST_NEWER = "(lp.created_at IS NOT NULL AND (lt.turn_at IS NULL OR lp.created_at > lt.turn_at))"
 #: How much of each text the list reads: one past what ``plain_excerpt``
 #: reads (``EXCERPT_RAW_CHARS``), so it still knows a longer one was cut. A
 #: message of the person's that quotes is read whole, since what they typed
 #: follows the quote and ``typed_words`` needs its closing tag.
 _READ = 801
 
-_BOT_SELECT = f"""
+
+def _bot_select(conversation: str) -> str:
+    """The bot read with its conversation: the thread row ``conversation``
+    selects from ``conversation_threads t`` for the bot ``b``, one at most."""
+    return f"""
     SELECT {", ".join(f"b.{c}" for c in _BOT_COLUMNS)},
-           lt.user_text, lt.answer_text, lt.turn_at,
+           CASE WHEN {_POST_NEWER} THEN '' ELSE lt.user_text END,
+           CASE WHEN {_POST_NEWER} THEN lp.text ELSE lt.answer_text END,
+           GREATEST(lt.turn_at, lp.created_at),
            (c.latest_run_id IS NOT NULL AND c.latest_run_status <> 'in_progress'
-            AND NOT EXISTS (
+            AND (NOT EXISTS (
                 SELECT 1 FROM thread_search_turns w
                 WHERE w.conversation_response_id = c.latest_run_id
                   AND (w.answer_read OR w.answer_text <> '' OR w.read_failures > 1)
-            )),
+            ) OR EXISTS (
+                SELECT 1 FROM hook_outbox o
+                WHERE o.idempotency_key = c.latest_run_id::text || ':{MENTION_FALLBACK_HOOK}'
+                  AND o.status IN ('pending', 'claimed')
+            ))),
            c.*
     FROM bots b
     LEFT JOIN LATERAL (
         SELECT t.*, fq.content AS first_query_content, tc.turn_count,
                {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
-        FROM (
-            SELECT {_sql._THREAD_COLUMNS_T}, t.last_seen_run_seq
-            FROM conversation_threads t
-            WHERE {_sql.conversation_of("b.bot_id")}
-        ) t
+        FROM ({conversation}) t
         LEFT JOIN LATERAL ({_sql.first_query(untitled_only=True)}) fq ON TRUE
         {TURN_COUNT_LATERAL}
         {LATEST_ATTEMPT_LATERAL}
@@ -87,7 +116,31 @@ _BOT_SELECT = f"""
           AND (s.answer_text <> '' OR s.user_text <> '')
         ORDER BY s.turn_index DESC LIMIT 1
     ) lt ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT left(p.text, {_READ}) AS text, p.created_at
+        FROM thread_posts p
+        JOIN conversation_threads pt ON pt.conversation_thread_id = p.thread_id
+        JOIN workspaces pw ON pw.workspace_id = pt.workspace_id AND pw.status <> 'deleted'
+        WHERE NOT {WORKSPACE_BOT}
+          AND p.bot_id = b.bot_id AND p.author_kind = 'bot' AND p.text <> ''
+        ORDER BY p.created_at DESC LIMIT 1
+    ) lp ON TRUE
 """
+
+
+_THREAD_OF_BOT = f"SELECT {_sql._THREAD_COLUMNS_T}, t.last_seen_run_seq FROM conversation_threads t"
+#: A person's bot with its one conversation, or a workspace bot, which has
+#: none that is the bot's alone.
+_BOT_SELECT = _bot_select(f"{_THREAD_OF_BOT} WHERE {_sql.conversation_of('b.bot_id')}")
+#: A bot with its conversation as one viewer opens it: a person's bot's one,
+#: or for a workspace bot the viewer's private chat with it (its one ``%s``,
+#: the viewer). Two arms, each its own index's probe, of which the bot's
+#: kind runs one.
+_VIEWER_BOT_SELECT = _bot_select(
+    f"{_THREAD_OF_BOT} WHERE NOT {WORKSPACE_BOT} AND {_sql.conversation_of('b.bot_id')}"
+    f" UNION ALL {_THREAD_OF_BOT}"
+    f" WHERE {WORKSPACE_BOT} AND {_sql.member_chat_of('b.bot_id', '%s')}"
+)
 
 
 class HandleTaken(Exception):
@@ -221,16 +274,106 @@ def _refused(error: psycopg.errors.IntegrityError, handle: Optional[str]) -> Exc
     return error
 
 
-async def list_bots(user_id: str) -> list[dict[str, Any]]:
-    """The person's bots, the latest active first, each with its conversation."""
+async def list_bots(
+    user_id: str, *, shared: Optional[SharedReach] = None
+) -> list[dict[str, Any]]:
+    """The person's bots, the latest active first, each with its
+    conversation; with ``shared``, the bots of the live shared workspaces
+    they reach among them, each with the person's own private chat with it
+    as its conversation (none before they open one), carrying their own
+    seen cursor (``shared_thread_reads``), as a shared thread does: the
+    thread row's is no one's. Each of those carries ``shared``, its
+    workspace as :func:`_workspace_of` reads it."""
+    where, params = "b.user_id = %s", [user_id]
+    select = _BOT_SELECT
+    if shared is not None:
+        from src.server.database.shared_workspaces import reach_sql
+
+        # The conversation's arm binds the viewer before the WHERE does.
+        select, params = _VIEWER_BOT_SELECT, [user_id, user_id]
+        teams = "%s" if shared.team_ids else None
+        # Two sets, each read once by an index: the person's, by the handle
+        # index on ``bots (user_id, ...)``, and those of the workspaces they
+        # reach, by workspace. Gathered into an array first, so the bots
+        # and their laterals are read by primary key for those alone: an OR
+        # across the sets, or a semi-join, reads every bot.
+        where = f"""b.bot_id = ANY(ARRAY(
+            SELECT ob.bot_id FROM bots ob WHERE ob.user_id = %s
+            UNION ALL
+            SELECT sb.bot_id FROM shared_workspaces s
+              JOIN workspaces w ON w.workspace_id = s.workspace_id
+              JOIN bots sb ON sb.user_id = s.holder_id AND sb.workspace_id = s.workspace_id
+              LEFT JOIN shared_workspace_members m
+                ON m.workspace_id = s.workspace_id AND m.user_id = %s
+             WHERE s.org_id = %s AND w.status <> 'deleted'
+               AND {reach_sql("s", "m.user_id IS NOT NULL", teams)}))
+        """
+        params += [user_id, shared.org_id]
+        if shared.team_ids:
+            params.append(sorted(shared.team_ids))
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
-                f"{_BOT_SELECT} WHERE b.user_id = %s"
+                f"{select} WHERE {where}"
                 f" ORDER BY {_LAST_ACTIVE} DESC, b.created_at DESC, b.bot_id",
-                (user_id,),
+                params,
             )
-            return [_bot_row(cur, r) for r in await cur.fetchall()]
+            rows = [_bot_row(cur, r) for r in await cur.fetchall()]
+        others = [r for r in rows if r["user_id"] != user_id]
+        if not others:
+            return rows
+        homes = await _workspace_of(conn, [r["bot_id"] for r in others], user_id)
+        chats = [r["thread_id"] for r in others if r["thread_id"]]
+        seen: dict[str, int] = {}
+        if chats:
+            async with conn.cursor(row_factory=tuple_row) as cur:
+                await cur.execute(
+                    "SELECT conversation_thread_id::text, last_seen_run_seq"
+                    " FROM shared_thread_reads"
+                    " WHERE user_id = %s AND conversation_thread_id = ANY(%s::uuid[])",
+                    (user_id, chats),
+                )
+                seen = dict(await cur.fetchall())
+    for row in others:
+        row["shared"] = homes.get(row["bot_id"])
+        if row["conversation"] is not None:
+            # No read row reads from the start, as a member's baseline
+            # does in a workspace that is no shared workspace's.
+            row["conversation"]["last_seen_run_seq"] = seen.get(row["thread_id"], 0)
+    return rows
+
+
+async def _workspace_of(conn, bot_ids: list[str], viewer: str) -> dict[str, dict[str, Any]]:
+    """For each workspace bot of ``bot_ids``, by bot, the shared workspace
+    it lives in: ``workspace_id``, ``workspace_name``, ``role`` (the
+    viewer's listed role there, None when not listed) and ``row``, the
+    workspace's ``SharedRow``, for the caller to tell who may edit it."""
+    from src.server.database.shared_workspaces import SHARED_COLS, SharedRow
+
+    async with conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            SELECT b.bot_id::text, w.name, m.role, {SHARED_COLS}
+              FROM bots b
+              JOIN shared_workspaces s
+                ON s.workspace_id = b.workspace_id AND s.holder_id = b.user_id
+              JOIN workspaces w ON w.workspace_id = s.workspace_id
+              LEFT JOIN shared_workspace_members m
+                ON m.workspace_id = s.workspace_id AND m.user_id = %s
+             WHERE b.bot_id = ANY(%s::uuid[])
+            """,
+            (viewer, bot_ids),
+        )
+        found = await cur.fetchall()
+    return {
+        bot_id: {
+            "workspace_id": row[0],
+            "workspace_name": name,
+            "role": role,
+            "row": SharedRow(*row),
+        }
+        for bot_id, name, role, *row in found
+    }
 
 
 async def get_bot(bot_id: str, user_id: str, *, conn=None) -> Optional[dict[str, Any]]:
@@ -269,14 +412,16 @@ async def has_bot(bot_id: str, user_id: str, *, conn=None) -> bool:
 
 async def get_turn_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
     """The bot as a turn in its conversation reads it: the row without its
-    conversation, and ``workspace_name``, the name of its workspace, which
-    the turn tells a bot that hands work there."""
+    conversation, ``workspace_name``, the name of its workspace, which
+    the turn tells a bot that hands work there, and ``owner_name``, its
+    owner's name (for a workspace bot, its holder's)."""
     async with pool.get_db_connection() as db:
         async with db.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT b.*, w.name AS workspace_name FROM bots b"
+                "SELECT b.*, w.name AS workspace_name, u.name AS owner_name FROM bots b"
                 " LEFT JOIN workspaces w"
                 " ON w.workspace_id = b.workspace_id AND w.status != 'deleted'"
+                " LEFT JOIN users u ON u.user_id = b.user_id"
                 " WHERE b.bot_id = %s AND b.user_id = %s",
                 (bot_id, user_id),
             )
@@ -318,21 +463,27 @@ async def insert_bot(
     workspace_id: Optional[str],
     settings: dict[str, Any],
     keeps_description: bool,
+    created_by: Optional[str] = None,
+    llm_model: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> None:
     """Raises ``HandleTaken``, ``DescriptionRequired`` or ``WorkspaceGone``,
-    which end the caller's transaction."""
+    which end the caller's transaction. ``created_by`` is who made a
+    workspace bot, and ``llm_model`` and ``reasoning_effort`` what it runs
+    on; a person's bot records none of them."""
     if workspace_id is not None:
         await hold_live_workspace(conn, workspace_id)
     try:
         await conn.execute(
             """
             INSERT INTO bots (bot_id, user_id, name, handle, description, reach,
-                              workspace_id, settings, keeps_description)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              workspace_id, settings, keeps_description,
+                              created_by, llm_model, reasoning_effort)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 bot_id, user_id, name, handle, description, reach, workspace_id,
-                Json(settings), keeps_description,
+                Json(settings), keeps_description, created_by, llm_model, reasoning_effort,
             ),
         )
     except psycopg.errors.IntegrityError as e:
@@ -418,54 +569,60 @@ async def update_bot(
                 raise WorkspaceFixed()
             return None
         if name is not None:
+            # Every conversation of it: a workspace bot has several.
             await conn.execute(
                 "UPDATE conversation_threads t SET title = %s, updated_at = NOW()"
-                f" WHERE {_sql.conversation_of('%s')}",
+                f" WHERE {_sql.any_conversation_of('%s')}",
                 (name, bot_id),
             )
         return await get_bot(bot_id, user_id, conn=conn)
 
 
+async def archive_conversations(cur, bot_id: str) -> list[dict[str, str]]:
+    """In the caller's transaction, which holds the bot's row, archive every
+    conversation of the bot but a workspace bot's private chats, which are
+    their people's. Each one's ``thread_id`` and ``workspace_id``, for the
+    caller to end what archiving ends once it has committed."""
+    await cur.execute(
+        "SELECT t.conversation_thread_id::text AS thread_id FROM conversation_threads t"
+        f" WHERE {_sql.any_conversation_of('%s')} AND t.bot_member_id IS NULL"
+        " ORDER BY t.conversation_thread_id",
+        (bot_id,),
+    )
+    archived = []
+    for thread_id in [r["thread_id"] for r in await cur.fetchall()]:
+        await cur.execute(
+            f"""
+            UPDATE conversation_threads
+               SET archived_at = NOW(), {ARCHIVE_SEEN_STAMP}
+             WHERE conversation_thread_id = %s
+            RETURNING conversation_thread_id::text AS thread_id,
+                      workspace_id::text AS workspace_id
+            """,
+            (thread_id, thread_id),
+        )
+        if (row := await cur.fetchone()) is not None:
+            archived.append(dict(row))
+    return archived
+
+
 async def delete_bot(
     bot_id: str, user_id: str
-) -> Optional[tuple[dict[str, Any], list[dict[str, Any]]]]:
-    """Archive the bot's conversation and delete the bot, in one
-    transaction, leaving every thread it had as an ordinary one
-    (``_delete_bots``). The archived thread's ``thread_id`` and
-    ``workspace_id``, empty when the bot had no thread, for the caller to
-    end what archiving ends once this has committed, and the deleted bot as
-    ``_delete_bots`` returns it, for its photo; None when the bot is not the
-    person's."""
+) -> Optional[tuple[list[dict[str, str]], list[dict[str, Any]]]]:
+    """Archive the bot's conversations (:func:`archive_conversations`) and
+    delete the bot, in one transaction, leaving every thread it had as an
+    ordinary one (``_delete_bots``). The archived threads, and the deleted
+    bot as ``_delete_bots`` returns it, for its photo; None when the bot is
+    not the person's."""
     async with pool.get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"""
-                SELECT t.conversation_thread_id AS thread_id
-                FROM bots b
-                LEFT JOIN conversation_threads t ON {_sql.conversation_of("b.bot_id")}
-                WHERE b.bot_id = %s AND b.user_id = %s
-                FOR UPDATE OF b
-                """,
+                "SELECT 1 FROM bots WHERE bot_id = %s AND user_id = %s FOR UPDATE",
                 (bot_id, user_id),
             )
-            found = await cur.fetchone()
-            if found is None:
+            if await cur.fetchone() is None:
                 return None
-            archived: dict[str, Any] = {}
-            thread_id = found["thread_id"]
-            if thread_id is not None:
-                await cur.execute(
-                    f"""
-                    UPDATE conversation_threads
-                       SET archived_at = NOW(), {ARCHIVE_SEEN_STAMP}
-                     WHERE conversation_thread_id = %s
-                    RETURNING conversation_thread_id AS thread_id, workspace_id
-                    """,
-                    (thread_id, thread_id),
-                )
-                row = await cur.fetchone()
-                if row is not None:
-                    archived = {k: str(v) for k, v in row.items()}
+            archived = await archive_conversations(cur, bot_id)
             removed = await _delete_bots(cur, "bot_id = %s", (bot_id,))
     return archived, removed
 

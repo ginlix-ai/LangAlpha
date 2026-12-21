@@ -1,13 +1,14 @@
 """Messages in a shared workspace's group chats, and the bots in a shared
 workspace.
 
-A message belongs to no turn: a member's, which may call a bot of theirs in
-the chat, or the bot's answer. Every route answers 404, as a path that does
+A message belongs to no turn: a member's, which may call bots in the chat,
+or a bot's answer. Every route answers 404, as a path that does
 not exist would, while the deployment has ``bots_in_shared_workspaces``
 off. Reading (the messages, the seated bots) and writing a message for
 everyone need no more than reaching the chat does, so a member with no
-bots of their own takes part (``seats.may_read``); calling a bot needs
-their own ``bots`` too (``seats.may_act``). Where a bot sits is its owner's
+bots of their own takes part (``seats.may_read``); calling one of their
+own bots needs their own ``bots`` too (``seats.may_act``), and calling
+another's needs its owner's leave (``bots.calling``). Where a bot sits is its owner's
 to change (``app/bots.py``); a manager turns members' bots off for the
 whole workspace. Reads take any credential that may read the caller's
 threads; a message is the person's own session's. A message's files open
@@ -71,10 +72,14 @@ def _workspace_bot(seat: dict[str, Any]) -> WorkspaceBot:
         handle=seat["bot_handle"],
         owner=BotOwner(user_id=seat["owner_id"], name=seat.get("owner_name")),
         mine=seat["mine"],
+        callable=seat.get("callable", seat["mine"]),
         added_at=seat["added_at"],
         place=seat["place"],
         chat_count=seat["chat_count"],
         avatar=stored_look({"avatar": seat.get("bot_look")}),
+        kind=seat.get("kind", "person"),
+        home_workspace=seat.get("home_workspace"),
+        unavailable=seat.get("unavailable"),
     )
 
 
@@ -99,10 +104,13 @@ async def list_workspace_bots(
 
 @router.post("/api/v1/threads/{thread_id}/posts", status_code=201, response_model=ThreadPost)
 async def create_post(thread_id: str, body: ThreadPostIn, user_id: Writer) -> ThreadPost:
-    """A message in a group chat, for everyone, or with ``bot_id`` calling a
-    bot of the caller's there (on the whole workspace, or in this chat;
-    with ``join_bot`` put in this chat by the post itself when it is in
-    neither); with ``parent_id`` a comment on that message, with ``quote``
+    """A message in a group chat, for everyone, or with ``bot_ids`` calling
+    bots there, up to 5, each answering on its own: the caller's, or
+    another's whose owner lets others call it (403 ``not_your_bot``
+    otherwise), each on the whole workspace or in this chat; with
+    ``join_bot`` each of the caller's is put in this chat by the post itself
+    when it is in neither, which another's never is (403
+    ``join_not_your_bot``); with ``parent_id`` a comment on that message, with ``quote``
     quoting a post of the same place. With ``spot`` a message on a place in
     a file of the chat, whose comments are about it; with ``workspace_file``
     a message carrying a copy of a file of the shared workspace, on a place

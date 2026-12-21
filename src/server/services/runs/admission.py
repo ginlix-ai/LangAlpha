@@ -702,9 +702,14 @@ async def _refuse_private_thread(
     """Read on START's connection: START has written the thread row by then,
     so this comes after any make-private that committed first, and one still
     to come waits on START's row lock and then sees this run."""
-    from src.server.database.conversation.thread_reach import hidden
+    from src.server.database.conversation.thread_reach import hidden, is_outside_conversation
 
-    if await hidden([thread_id], user_id, conn=conn):
+    # A call to a workspace bot from another workspace's chat runs as its
+    # caller in a conversation no one is the starter of; the send read their
+    # reach of the chat, and what runs a turn there is the call alone.
+    if await hidden([thread_id], user_id, conn=conn) and not await is_outside_conversation(
+        thread_id, conn=conn
+    ):
         raise HTTPException(status_code=404, detail="Thread not found")
     if then is not None:
         await then(conn)
