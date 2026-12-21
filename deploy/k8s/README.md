@@ -926,15 +926,21 @@ Postgres.
 
 ## Rollback
 
-For an image that predates Compact, follow the
-[MCP transition](#compact-mcp-transition) before changing tags.
+Check both transitions before changing image tags. Follow each that applies.
 
-For an image that predates the Finder switch, follow the
-[Finder sync transition](#finder-sync-transition) instead.
+- If the target predates Compact, follow the [MCP transition](#compact-mcp-transition).
+  Roll back only `deployment/backend`. Keep `deployment/web` on its current
+  tag so saved price, options and market movers cards still show their rows.
+- If the target predates the Finder switch, follow the
+  [Finder sync transition](#finder-sync-transition) to preserve the overrides.
 
-Set the previous tags and apply, or `kubectl -n langalpha rollout undo
-deployment/backend` (and `deployment/web`). The older image's migrate step
-finds each chain ahead of its build, changes nothing, prints one line
+Apply the overlay with the previous backend tag. If neither transition
+applies, you can also use `kubectl -n langalpha rollout undo deployment/backend`.
+Roll back the web deployment separately only if its target image can read
+both saved result formats.
+
+The older backend image's migrate step finds each chain ahead of its
+build, changes nothing, prints one line
 (`NOTHING MIGRATED for the 'base' chain: ...`) and exits 0, and its server
 makes the same judgement, warns and serves. Migrations are not reversed. A
 database another line of the product built is refused only by that line's
