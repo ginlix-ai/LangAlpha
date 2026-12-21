@@ -610,6 +610,23 @@
           "cached_input": 0.015,
           "unit": "per_1m_tokens"
         }
+      },
+      {
+        "id": "minimax-deepseek-flash",
+        "name": "DeepSeek-Flash",
+        "alias": [
+          "DeepSeek-Flash",
+          "deepseek-flash"
+        ],
+        "is_reasoning": true,
+        "description": "DeepSeek V4.1 Flash served by MiniMax on the Token Plan / Coding Plan, with thinking that can be turned off, image input and 1M context",
+        "context_window": 1000000,
+        "pricing": {
+          "input": 0.15,
+          "output": 0.6,
+          "cached_input": 0.003,
+          "unit": "per_1m_tokens"
+        }
       }
     ],
     "dashscope": [

@@ -634,6 +634,34 @@
       "write": "parameters.output_config.effort"
     }
   },
+  "minimax-deepseek-flash": {
+    "model_id": "DeepSeek-Flash",
+    "provider": "minimax",
+    "display_name": "DeepSeek Flash",
+    "visible": true,
+    "speed": 4,
+    "intelligence": 2,
+    "context": 1000000,
+    "parameters": {
+      "max_tokens": 128000
+    },
+    "input_modalities": [
+      "text",
+      "image"
+    ],
+    "reasoning": {
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
   "qwen4-max": {
     "prompt_guidance": "lean",
     "model_id": "qwen4-max",
