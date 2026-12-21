@@ -139,7 +139,7 @@ async def _launch_failing_with(monkeypatch, message):
 async def test_a_user_machine_with_no_browser_is_reworded(monkeypatch):
     """The launcher a user's machine has in place of Playwright's Chromium
     reaches the agent as the reworded cause."""
-    from harness.core.sandbox.providers._ssh_bootstrap import NO_OWN_BROWSER
+    from harness.core.sandbox.providers._ssh_launcher import NO_OWN_BROWSER
 
     result = await _launch_failing_with(
         monkeypatch, f"BrowserType.launch: Target closed\n[pid=1][err] {NO_OWN_BROWSER}"

@@ -257,8 +257,8 @@ class TestInstallGroups:
             "ripgrep": [bootstrap.RIPGREP_VERSION, bootstrap._RIPGREP_SHA256],
             "browsers": digest(
                 bootstrap.SANDBOX_PLAYWRIGHT_VERSION,
-                bootstrap._LAUNCHER,
-                bootstrap._MISSING_BROWSERS,
+                bootstrap.launcher.SYSTEM_LAUNCHER,
+                bootstrap.launcher.MISSING_BROWSERS,
             ),
             "revision": 2,
         }
@@ -267,7 +267,11 @@ class TestInstallGroups:
         assert bootstrap.recipe_hash() == whole
         assert bootstrap.layer_hashes() == {
             "packages": digest(packages),
-            "browsers": recipe["browsers"],
+            "browsers": digest(
+                bootstrap.SANDBOX_PLAYWRIGHT_VERSION,
+                bootstrap.launcher.LAUNCHER,
+                bootstrap.launcher.MISSING_BROWSERS,
+            ),
         }
 
     def test_the_defaults_are_the_full_install(self):
