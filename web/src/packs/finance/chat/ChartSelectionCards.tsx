@@ -49,8 +49,8 @@ export function InlineSelectionCards({ selections }: { selections: SelectionPrev
                 width: 34,
                 height: 34,
                 borderRadius: 8,
-                background: 'var(--color-accent-soft)',
-                color: 'var(--color-accent-light)',
+                background: 'var(--color-graphite-soft)',
+                color: 'var(--color-graphite)',
               }}
             >
               <Icon className="h-4 w-4" />

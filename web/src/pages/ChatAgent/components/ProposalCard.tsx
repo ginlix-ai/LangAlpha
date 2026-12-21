@@ -69,7 +69,7 @@ export function ProposalCard({
       }
     >
       <div className="flex items-center gap-2 pb-3">
-        <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+        <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
         <span className="text-[0.9375rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
           {title}
         </span>

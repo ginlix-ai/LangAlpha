@@ -65,7 +65,7 @@ function Bar({ fraction, live, density }: { fraction: number; live: boolean; den
       <span
         className={cn(
           'absolute inset-y-0 left-0 rounded-full',
-          live ? 'bg-(--color-accent-primary)' : 'bg-(--color-text-tertiary)',
+          live ? 'bg-(--color-progress-fill)' : 'bg-(--color-text-tertiary)',
         )}
         style={{ width: `${fraction * 100}%` }}
       />

@@ -15,7 +15,7 @@ export const MENU_ROW = cn(
   // the row under the pointer is the only one that is lit. Focus lights a row
   // only from the keyboard: a pressed row keeps focus, and lit by it, it would
   // stay lit beside the hovered one after the pointer moved on.
-  'data-focus-visible:bg-accent/15 data-hovered:bg-accent/15',
+  'data-focus-visible:bg-(--color-bg-hover) data-hovered:bg-(--color-bg-hover)',
   'data-focus-visible:outline-current',
 );
 

@@ -74,8 +74,8 @@ const BASE_STYLES = `
 :where(button, input[type=button], input[type=submit], input[type=reset]) { background: var(--color-bg-card); border: 1px solid var(--color-border-default); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:hover:not(:disabled)) { background: color-mix(in srgb, var(--color-bg-card), var(--color-text-primary) 8%); }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:disabled) { opacity: .5; cursor: default; }
-:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-accent-primary); }
-:where(:focus-visible) { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-text-primary); }
+:where(:focus-visible) { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
 :where(code, pre, kbd) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
 :where(pre) { background: var(--color-bg-surface); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
 :where(hr) { border: 0; border-top: 1px solid var(--color-border-default); margin: 16px 0; }`;

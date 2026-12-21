@@ -261,7 +261,7 @@ html.desktop-mac .sidebar-history {
   width: 3px;
   height: 18px;
   border-radius: 0 3px 3px 0;
-  background: hsl(var(--sidebar-indicator));
+  background: var(--color-accent-bright);
 }
 
 .sidebar-panel-item-icon {
@@ -403,8 +403,8 @@ html.desktop-mac .sidebar-history {
   width: 28px;
   height: 28px;
   border-radius: var(--radius);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-light);
+  background: var(--color-graphite-soft);
+  color: var(--color-graphite);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -453,8 +453,8 @@ html.desktop-mac .sidebar-history {
   line-height: 1;
   padding: 3px 6px;
   border-radius: 999px;
-  background: var(--color-accent-soft);
-  color: var(--color-accent-light);
+  background: var(--color-graphite-soft);
+  color: var(--color-graphite);
   flex-shrink: 0;
   /* Bounded because the text is a backend value, not one of ours: the plan's
      display name is free-form, and unbounded next to a shrinkable name this
@@ -475,13 +475,11 @@ html.desktop-mac .sidebar-history {
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1;
-  color: var(--color-accent-light);
 }
 
 .sidebar-account-icon {
   width: 18px;
   height: 18px;
-  color: var(--color-accent-primary);
 }
 
 /* A finger's worth of row (web/AGENTS.md, .tap-target): the rows touch, so
@@ -508,10 +506,10 @@ html.desktop-mac .sidebar-history {
   padding: 6px 8px;
   border: none;
   border-radius: 8px;
-  background: var(--color-accent-soft);
+  background: var(--color-graphite-soft);
   /* The account row sits 4px below, so the touch box keeps to that. */
   --tap-target-h: 36px;
-  color: var(--color-accent-light);
+  color: var(--color-graphite);
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
@@ -528,7 +526,7 @@ html.desktop-mac .sidebar-history {
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: var(--color-accent-primary);
+  background: var(--color-accent-bright);
   color: var(--color-text-on-accent);
   flex-shrink: 0;
 }
@@ -567,7 +565,7 @@ html.desktop-mac .sidebar-history {
 }
 
 .app-update-link {
-  color: var(--color-accent-light);
+  color: var(--color-graphite);
   text-decoration: none;
 }
 
@@ -604,7 +602,7 @@ html.desktop-mac .sidebar-history {
 }
 
 .app-update-line--running::before {
-  background: var(--color-accent-primary);
+  background: var(--color-accent-bright);
 }
 
 .app-update-line b {
@@ -631,8 +629,8 @@ html.desktop-mac .sidebar-history {
 
 .app-update-btn--primary {
   border-color: transparent;
-  background: var(--color-accent-primary);
-  color: var(--color-text-on-accent);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-text);
 }
 
 .app-update-foot {

@@ -36,7 +36,7 @@
 .markdown-root mark {
   padding: 0 2px;
   border-radius: 2px;
-  background-color: var(--color-accent-soft);
+  background-color: var(--color-graphite-soft);
   color: inherit;
 }
 

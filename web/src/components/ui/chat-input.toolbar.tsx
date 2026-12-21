@@ -181,10 +181,10 @@ export function useToolbarItems({
           >
             <SubagentsGlyph
               on={subagentsOn}
-              style={subagentsOn ? { color: 'var(--color-accent-light)' } : undefined}
+              style={subagentsOn ? { color: 'var(--color-graphite)' } : undefined}
             />
             <span>{t('chatView:chat.pills.subagents')}</span>
-            {subagentsOn && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />}
+            {subagentsOn && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-graphite)' }} />}
           </DropdownMenuItem>
           <DropdownMenuItem asChild className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             <Link to="/plugins?tab=subagents">
@@ -217,9 +217,9 @@ export function useToolbarItems({
           title={t('chatView:chat.pills.watchTitle')}
           onSelect={(e) => { e.preventDefault(); setWatchMode(!watchMode); }}
         >
-          <Radar className="h-4 w-4" style={watchMode ? { color: 'var(--color-accent-light)' } : undefined} />
+          <Radar className="h-4 w-4" style={watchMode ? { color: 'var(--color-graphite)' } : undefined} />
           <span>{t('chatView:chat.pills.watch')}</span>
-          {watchMode && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />}
+          {watchMode && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-graphite)' }} />}
         </DropdownMenuItem>
       ),
     },

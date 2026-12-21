@@ -311,10 +311,10 @@ label.settings-row-label { cursor: pointer; }
   background: var(--color-text-tertiary);
 }
 .feature-switch-glyph.is-on {
-  border-color: var(--color-accent-primary);
-  background: var(--color-accent-primary);
+  border-color: var(--color-graphite);
+  background: var(--color-graphite);
 }
-.feature-switch-glyph.is-on::after { left: auto; right: 1.5px; background: var(--color-text-on-accent); }
+.feature-switch-glyph.is-on::after { left: auto; right: 1.5px; background: var(--color-bg-page); }
 .feature-dialog-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -536,7 +536,7 @@ label.settings-row-label { cursor: pointer; }
 }
 
 .settings-portal-status a {
-  color: var(--color-accent-light);
+  color: var(--color-graphite);
   text-decoration: underline;
   font-weight: 500;
 }

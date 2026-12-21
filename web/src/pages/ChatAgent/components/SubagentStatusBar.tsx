@@ -51,7 +51,7 @@ const AVATAR_BOX = 'w-10 h-10 rounded-lg flex items-center justify-center shrink
 function RobotAvatar({ active, terminal }: { active: boolean; terminal: boolean }): React.ReactElement {
   const { t } = useTranslation();
   return (
-    <div className={AVATAR_BOX} style={{ backgroundColor: active ? 'var(--color-accent-soft)' : 'var(--color-border-muted)' }}>
+    <div className={AVATAR_BOX} style={{ backgroundColor: active ? 'var(--color-graphite-soft)' : 'var(--color-border-muted)' }}>
       <img src={terminal ? iconRobo : iconRoboSing} alt={t('chatView:chat.subagentBar.avatarAlt')} className="h-5 w-5 subagent-avatar-glyph" />
     </div>
   );

@@ -8,12 +8,12 @@
   animation: turn-focus-out 1600ms var(--ease-out);
 }
 @keyframes turn-focus-out {
-  from { background-color: color-mix(in srgb, var(--color-accent-primary) 24%, transparent); }
-  35% { background-color: var(--color-accent-soft); }
+  from { background-color: color-mix(in srgb, var(--color-graphite) 24%, transparent); }
+  35% { background-color: var(--color-graphite-soft); }
   to { background-color: transparent; }
 }
 @keyframes turn-focus-hold {
-  from, to { background-color: var(--color-accent-soft); }
+  from, to { background-color: var(--color-graphite-soft); }
 }
 @media (prefers-reduced-motion: reduce) {
   /* motion-exempt: the same dwell, shown flat */

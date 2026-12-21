@@ -49,7 +49,7 @@ export function ComputerMenu({ hover }: { hover: boolean }) {
         className={row}
         style={
           hover
-            ? { background: 'color-mix(in srgb, var(--color-accent-primary) 15%, transparent)' }
+            ? { background: 'var(--color-bg-hover)' }
             : undefined
         }
       >

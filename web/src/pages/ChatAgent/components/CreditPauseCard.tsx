@@ -39,7 +39,7 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
   // --- Resolved (resumed) ---
   const settled = (
     <div className="flex items-center gap-2 py-1">
-      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
       <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
         {t('chatView:chat.creditPause.resumedLabel')}
       </span>
@@ -51,7 +51,7 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
     <ResolveSwap resolved={pauseData.status === 'resumed'} settled={settled}>
       {/* Header */}
       <div className="flex items-center gap-2 pb-3">
-        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
         <span className="text-[0.9375rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
           {t('chatView:chat.creditPause.title')}
         </span>
@@ -71,7 +71,7 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
           </div>
         )}
         {pauseData.links && pauseData.links.length > 0 && (
-          <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-accent-light)' }}>
+          <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-graphite)' }}>
             {pauseData.links.map((l) => (
               <ErrorLink key={`${l.url}|${l.label}`} {...l} />
             ))}

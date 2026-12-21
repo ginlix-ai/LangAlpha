@@ -40,7 +40,7 @@ const VIA_KEY: Record<DeliveryDefault['via'], string> = {
 const HEADING = 'pb-1 font-mono text-[11px] font-normal text-(--color-text-tertiary)';
 
 const MENU_ITEM =
-  'relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-focused:bg-accent/15 data-hovered:bg-accent/15 data-disabled:opacity-50';
+  'relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-focused:bg-(--color-bg-hover) data-hovered:bg-(--color-bg-hover) data-disabled:opacity-50';
 
 /** The apps in the order the reader knows them; any other after, by name. */
 function orderedApps(apps: Record<string, DeliveryApp>): [string, DeliveryApp][] {

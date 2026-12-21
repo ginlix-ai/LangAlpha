@@ -183,18 +183,18 @@ html {
   --Labels-Tertiary: rgba(255, 255, 255, 0.45);
   --Labels-Quaternary: rgba(255, 255, 255, 0.4);
 
-  /* Burnished amber — annotation language, never a CTA fill. The solid face
-     is derived from --primary (see the role table); the alpha variants below
-     stay literal because rgba() needs channels, not an hsl() twin. Flat: the
-     old three-stop gradient is retired; the token stays a gradient type
-     because call sites use it as background-image. */
+  /* Controls pair a solid graphite surface with a high-contrast foreground. */
+  --color-graphite: var(--color-text-primary);
+  --color-graphite-soft: hsl(var(--accent));
+  /* Widgets use this public token as a translucent overlay. */
+  --color-accent-soft: rgba(230, 230, 228, 0.10);
+
+  /* Bright amber backs an ink glyph or reinforces a label. Keep the
+     deeper shade for strokes and marks that must stand alone on white. */
+  --color-accent-bright: #FFAA21;
+  --color-progress-fill: var(--color-accent-bright);
   --color-accent-primary: hsl(var(--primary));
-  --color-accent-soft: rgba(233, 149, 74, 0.14);
-  --color-accent-disabled: rgba(233, 149, 74, 0.5);
-  /* Open/selected edges + glows. High alpha on purpose: at ~0.5 the amber
-     blends toward muddy brown over charcoal instead of reading as accent. */
   --color-accent-overlay: rgba(233, 149, 74, 0.75);
-  --color-accent-gradient: linear-gradient(90deg, #E9954A 0%, #E9954A 100%);
 
   /* Focus ring, for plain CSS files. Derived from --ring so Tailwind's
      ring-ring and a hand-written box-shadow can never drift apart. */
@@ -245,7 +245,6 @@ html {
   --color-chart-6: #0CA30C;
   --color-chart-7: #9085E9;
   --color-chart-8: #E66767;
-  --color-accent-light: #F2B67C;
   --color-btn-primary-bg: #ECECEA;
   --color-btn-primary-text: #1A1B1D;
   /* Stop-button hover: the paper send face warmed toward red — hover intent
@@ -379,8 +378,8 @@ html {
   --secondary-foreground: 60 4% 90%;
   --muted: 218 6% 63%;
   --muted-foreground: 60 4% 90% / 0.62;
-  --accent: 28 78% 60%;
-  --accent-foreground: 28 60% 8%;
+  --accent: 225 4% 19.6%;
+  --accent-foreground: var(--foreground);
   --destructive: 3 93% 63%;
   --destructive-foreground: 0 0% 98%;
   --border: 0 0% 100% / 0.08;
@@ -412,11 +411,8 @@ html {
   --sidebar-border: 0 0% 100% / 0.08;
   --sidebar-hover: 0 0% 100% / 0.06;
   --sidebar-icon: 0 0% 100% / 0.60;
-  /* Selection is two parts: the glyph darkens to -selected (that's the readable
-     signal) and -indicator paints the edge bar. Split because the accent alone is
-     under the 3:1 floor for a graphical indicator on the light rail. */
+  /* The glyph carries selection. The bright edge bar reinforces it. */
   --sidebar-icon-selected: 0 0% 100%;
-  --sidebar-indicator: 28 78% 60%;
 }
 
 /* ---------- Light theme overrides ---------- */
@@ -482,16 +478,12 @@ html {
   --Labels-Tertiary: rgba(31, 31, 30, 0.45);
   --Labels-Quaternary: rgba(31, 31, 30, 0.4);
 
-  /* Amber, one step darker than dark-theme so it reads on white (the solid
-     face follows the light --primary below). Annotation only — rules,
-     underlines, markers — never a button fill. */
-  --color-accent-soft: rgba(208, 125, 51, 0.10);
-  --color-accent-disabled: rgba(208, 125, 51, 0.5);
-  /* Matches the dark-theme note: high alpha so the edge stays amber, not a
-     chalky wash over paper. */
+  --color-graphite: #363635;
+  /* A progress bar can be the only sign of activity. The bright amber
+     reads at just 1.53:1 against its light track. */
+  --color-progress-fill: #BF6E00;
+  --color-accent-soft: rgba(54, 54, 53, 0.08);
   --color-accent-overlay: rgba(208, 125, 51, 0.65);
-  --color-accent-gradient: linear-gradient(90deg, #F8F2EA 0%, #F8F2EA 100%);
-
 
   --color-profit: #1A7F37;
   --color-profit-soft: rgba(26, 127, 55, 0.08);
@@ -527,7 +519,6 @@ html {
   --color-chart-6: #008300;
   --color-chart-7: #6250D6;
   --color-chart-8: #E34948;
-  --color-accent-light: #E09A57;
   /* Confirm/approve buttons in chat — deliberately ink, not the accent, so
      approving a request never reads as the same affordance as a brand action. */
   --color-btn-primary-bg: #1F1D1A;
@@ -599,8 +590,8 @@ html {
   --secondary-foreground: 60 2% 20%;
   --muted: 48 2% 54%;
   --muted-foreground: 60 2% 12% / 0.55;
-  --accent: 28 63% 51%;
-  --accent-foreground: 28 60% 8%;
+  --accent: 0 0% 93.3%;
+  --accent-foreground: var(--foreground);
   --destructive: 356 72% 47%;
   --destructive-foreground: 0 0% 100%;
   --border: 60 2% 12% / 0.09;
@@ -626,7 +617,6 @@ html {
   --sidebar-hover: 60 2% 12% / 0.04;
   --sidebar-icon: 60 2% 12% / 0.50;
   --sidebar-icon-selected: 60 2% 12%;
-  --sidebar-indicator: 28 63% 51%;
 }
 
 /* Focus rings.
@@ -716,9 +706,8 @@ html {
   /* Menu and listbox items are tabindex="-1" as well (roving focus), but they
      are the one landing spot the user drives through: someone arrowing down a
      menu needs the ring to travel with them. Inward, because the menu clips at
-     its own padding. currentColor rather than the ink token: a highlighted
-     item swaps its text to the accent foreground, and a ring in the page ink
-     drawn inside that fill reads at under 2:1 against it.
+     its own padding. The ring follows the item's text color, including on
+     destructive actions.
 
      The ring below it is transparent rather than absent, and it is on every
      item rather than the focused one: forced colors drops the highlight tint
@@ -773,12 +762,8 @@ html {
 
 /* Focused text fields.
 
-   The layer above answers one question: does a keyboard ring draw. This
-   answers a different one: does a field the pointer just clicked look
-   focused. It does, by its edge and nothing else -- the accent border that
-   marks the about-to-act moment everywhere else, plus a one-pixel halo of
-   the soft accent so that edge reads on a dark card. No outline and no
-   pointer gate: a field the mouse focused is about to receive typing.
+   A graphite border and one-pixel halo mark a field ready for typing,
+   whether the pointer or the keyboard put focus there.
 
    Unlayered and !important on purpose. Fields set their resting border as
    an inline style across the app, and inline beats every stylesheet rule
@@ -797,14 +782,14 @@ html {
    box that draws its focus otherwise says so in `--focus-edge`/`--focus-halo`
    (the dashboard search, in ink in the open card styles). */
 :where(input, textarea, select):focus:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [aria-invalid="true"], .owns-its-edge, .owns-its-edge *) {
-  border-color: var(--color-accent-primary) !important;
-  box-shadow: 0 0 0 1px var(--color-accent-soft) !important;
+  border-color: var(--color-graphite) !important;
+  box-shadow: 0 0 0 1px var(--color-graphite-soft) !important;
 }
 
 @supports selector(:has(*)) {
   .owns-its-edge:has(> :where(input, textarea):focus) {
-    border-color: var(--focus-edge, var(--color-accent-primary)) !important;
-    box-shadow: var(--focus-halo, 0 0 0 1px var(--color-accent-soft)) !important;
+    border-color: var(--focus-edge, var(--color-graphite)) !important;
+    box-shadow: var(--focus-halo, 0 0 0 1px var(--color-graphite-soft)) !important;
   }
 }
 

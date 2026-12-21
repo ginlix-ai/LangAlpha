@@ -74,7 +74,7 @@ export function DragArea(region: Region) {
       style={{
         ...boxOf(region),
         borderColor: 'var(--color-accent-primary)',
-        background: 'color-mix(in srgb, var(--color-accent-primary) 7%, transparent)',
+        background: 'color-mix(in srgb, var(--color-graphite) 7%, transparent)',
       }}
     />
   );

@@ -163,7 +163,7 @@
 
 .conversation-widget__chip:hover {
   transform: translateY(-1px);
-  border-color: var(--color-accent-overlay);
+  border-color: var(--color-border-strong);
   background: var(--color-bg-elevated);
   color: var(--color-text-primary);
 }
@@ -171,7 +171,7 @@
 .conversation-widget__chip:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
-  border-color: var(--color-accent-overlay);
+  border-color: var(--color-border-strong);
   color: var(--color-text-primary);
 }
 

@@ -49,9 +49,9 @@ function WorkspaceTile({
       className="group relative flex flex-col text-left overflow-hidden rounded-[10px] border transition-colors border-(--color-border-muted) hover:border-(--color-border-default)"
       style={{
         background: isHome
-          ? 'linear-gradient(135deg, var(--color-accent-soft) 0%, var(--color-bg-card) 75%)'
+          ? 'var(--color-graphite-soft)'
           : 'var(--color-bg-card)',
-        borderColor: isHome ? 'var(--color-accent-overlay)' : undefined,
+        borderColor: isHome ? 'var(--color-border-strong)' : undefined,
         minHeight: 86,
       }}
     >

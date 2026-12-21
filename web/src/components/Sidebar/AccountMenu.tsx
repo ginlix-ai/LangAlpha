@@ -182,7 +182,7 @@ const AccountMenu: React.FC = () => {
           {CONSOLE_ITEMS.map(({ href, icon: Icon, labelKey }) => href && (
             <DropdownMenuItem key={labelKey} asChild>
               <a href={href} className="flex items-center gap-2">
-                <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />
+                <Icon className="h-4 w-4" />
                 <span className="flex-1" style={{ color: 'var(--color-text-primary)' }}>
                   {t(labelKey)}
                 </span>

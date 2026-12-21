@@ -9,7 +9,7 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 ## Identity
 
 - **Temperature**: dark charcoal layers / light plain gray, no tint. No decorative
-  gradients anywhere (`--color-accent-gradient` is intentionally flat).
+  gradients anywhere.
 - **Accent**: burnished amber — `#E9954A` (dark) / `#D07D33` (light). It is an
   **annotation color, not a brand fill** (see Accent discipline).
 - **Radius**: soft, growing with the element. Pick from the scale, never a new value:
@@ -41,6 +41,8 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 | Primary text | `#E6E6E4` | `#1F1F1E` |
 | Secondary, tertiary, quaternary text (each holds 4.5:1) | `#9B9FA6`, 62%, 55% of primary | `#5F5E5A`, `#716F6B`, `#767571` |
 | Focus ring | = primary text | = primary text |
+| Bright amber (update icon, navigation markers) | `#FFAA21` | `#FFAA21` |
+| Progress fill | `#FFAA21` | `#BF6E00` |
 | Accent (annotation) | `#E9954A` | `#D07D33` |
 | Primary button | `#ECECEA` bg / `#1A1B1D` text | `#1F1D1A` bg / `#FAF9F7` text |
 | Profit / loss | `#3FB950` / `#F85149` | `#1A7F37` / `#CF222E` |
@@ -65,14 +67,25 @@ Tabular numerals (`font-variant-numeric: tabular-nums`) wherever digits align.
 
 ## Accent discipline (the rule that makes the system)
 
-Amber is **annotation-only**: small icons, dots, chips, thin indicators, the
-ascii liveness glyph. Never:
+Use graphite for controls, selected rows, avatar placeholders and chips.
+Pair `--color-graphite-soft` with `--color-graphite` for text and icons. The
+light pair is `#EEEEEE` and `#363635`, the dark pair `#303134` and `#E6E6E4`.
+Widgets retain `--color-accent-soft` as a translucent neutral overlay.
+Focused fields take a graphite edge. A mark over text needs a translucent
+background so the words remain visible.
 
-- a button or CTA fill, wash, ring, or glow;
-- a **one-sided accent bar** on a card, panel, or blockquote — liveness and
-  state are carried by glyphs + text, and borders stay uniform neutral. The
-  only sanctioned edge markers are **nav selection** (sidebar rail edge,
-  bottom-bar underline, watchlist active row).
+Use bright amber (`--color-accent-bright`) behind an ink glyph or beside a
+label that already conveys the state. The update arrow and navigation
+markers use this shade. Pair `--color-progress-fill` with a
+`--color-border-default` track so the bar clears 3:1 in both themes. Keep
+`--color-accent-primary` for annotation strokes and standalone marks.
+
+Keep button fills, focus rings and card borders neutral. Navigation can
+mark selection at the edge of the sidebar, bottom bar or watchlist.
+
+Menus, pickers and autocomplete lists use `--color-bg-hover` for the row
+under the pointer or highlighted by the keyboard. Keep the inset focus
+outline on menu items and options for keyboard navigation.
 
 The rule governs the product's own surfaces. Illustrations that *depict* the
 product are not one of them: the onboarding intro panels draw a miniature of the
@@ -81,7 +94,7 @@ washes, glows and fills. A picture of a branded thing reads as brand, not as
 state. The alternative is a picture whose color has to be kept in step with the
 brand by hand, which is how that panel spent a rebrand still showing the old one.
 
-**The sign-in page is the one product surface that is exempt**, and the reason
+**The sign-in page is exempt**, and the reason
 is that the rule has nothing to bite on there. It carries no chrome, no
 navigation and no data, so there is nothing for the accent to annotate. Amber
 is its whole interaction vocabulary instead: the submit button has always taken the

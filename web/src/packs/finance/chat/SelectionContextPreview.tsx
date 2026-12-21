@@ -96,7 +96,7 @@ export function SelectionContextPreview({
             className="text-base flex items-center gap-2"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />
+            <Icon className="h-4 w-4" style={{ color: 'var(--color-graphite)' }} />
             {selection?.symbol}:{selection?.timeframe}
           </DialogTitle>
           <DialogDescription className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>

@@ -386,22 +386,29 @@ export default function SourcesPanel({
   );
 }
 
+function SubagentBadge({ record }: { record: ProvenanceRecord }): React.ReactElement | null {
+  const { t } = useTranslation();
+  if (!isTaskAgentId(record.agent)) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-(--color-graphite-soft) px-1.5 py-0.5 text-[0.625rem] font-medium text-(--color-graphite)">
+      {t('chatView:chat.sources.subagent')}
+    </span>
+  );
+}
+
 /** The card's inner content: thumb, title/subtitle, optional subagent chip, and
  *  a trailing affordance. Shared by leaf cards and deck cards. */
 function SourceCardBody({
   record,
   title,
   subtitle,
-  subagent,
   trailing,
 }: {
   record: ProvenanceRecord;
   title: string;
   subtitle?: string;
-  subagent?: boolean;
   trailing: React.ReactNode;
 }): React.ReactElement {
-  const { t } = useTranslation();
   return (
     <>
       <SourceThumb record={record} />
@@ -415,14 +422,7 @@ function SourceCardBody({
           </span>
         )}
       </span>
-      {subagent && (
-        <span
-          className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium"
-          style={{ backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
-        >
-          {t('chatView:chat.sources.subagent')}
-        </span>
-      )}
+      <SubagentBadge record={record} />
       {trailing}
     </>
   );
@@ -493,7 +493,6 @@ function SourceRow({
           record={record}
           title={title}
           subtitle={subtitle}
-          subagent={isTaskAgentId(record.agent)}
           trailing={<ViewChevron />}
         />
       </button>
@@ -672,7 +671,6 @@ function SourceDeck({
                 record={r}
                 title={collapsedFront ? frontLabel : cardTitle}
                 subtitle={subtitle}
-                subagent={isTaskAgentId(r.agent)}
                 trailing={trailing}
               />
             )}
@@ -770,14 +768,7 @@ function SourceDetailDialog({
                 >
                   {typeLabel}
                 </span>
-                {record && isTaskAgentId(record.agent) && (
-                  <span
-                    className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium"
-                    style={{ backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
-                  >
-                    {t('chatView:chat.sources.subagent')}
-                  </span>
-                )}
+                {record && <SubagentBadge record={record} />}
               </div>
               <DialogTitle
                 className="truncate text-base leading-tight"
