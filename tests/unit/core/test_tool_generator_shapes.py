@@ -258,7 +258,9 @@ def test_shared_fields_apply_only_to_objects_and_keep_nested_requirements():
             {"type": "null"},
         ],
     }
-    wrapper, markdown = _generate({"properties": {"request": request}})
+    wrapper, markdown = _generate(
+        {"properties": {"request": request}, "required": ["request"]}
+    )
     for text in (wrapper.__doc__, markdown):
         assert "{page: {number: integer}} | null" in text
 
@@ -275,10 +277,52 @@ def test_alternatives_respect_the_enclosing_type(kind, expected):
         "type": kind,
         "anyOf": [{"properties": {"id": {"type": "string"}}}, {"type": "null"}],
     }
-    wrapper, markdown = _generate({"properties": {"request": request}})
+    wrapper, markdown = _generate(
+        {"properties": {"request": request}, "required": ["request"]}
+    )
     for text in (wrapper.__doc__, markdown):
         line = next(line for line in text.splitlines() if "Shape (" in line)
         assert line.split("): ", 1)[1].strip("`") == expected
+
+
+@pytest.mark.parametrize("untrusted", [True, False])
+def test_optional_none_is_omitted_but_required_and_nested_nulls_are_sent(untrusted):
+    obj = {"type": "object", "properties": {"id": {"type": ["string", "null"]}}}
+    request = {"anyOf": [obj, {"type": "null"}]}
+    wrapper, markdown = _generate(
+        {"properties": {"first": request, "second": request}, "required": ["first"]},
+        untrusted=untrusted,
+    )
+    assert wrapper(None, None) == {"first": None}
+    assert wrapper(None, {"id": None}) == {"first": None, "second": {"id": None}}
+    for text in (wrapper.__doc__, markdown):
+        shapes = [
+            line.split("): ", 1)[1].strip("`")
+            for line in text.splitlines()
+            if "Shape (" in line
+        ]
+        assert shapes == [
+            "{id?: string | null} | null",
+            "{id?: string | null} (None omits this argument)",
+        ]
+
+
+def test_null_matches_are_counted_per_union_without_an_enclosing_type():
+    branches = [{"type": ["string", "null"]}, {"type": ["integer", "null"]}]
+    props = {
+        "exclusive": {"oneOf": branches},
+        "either": {"anyOf": branches},
+        "nested": {"oneOf": [{"anyOf": branches}, {"type": "boolean"}]},
+        "choice": {"oneOf": [{"enum": ["a", None]}, {"const": None}]},
+        "implicit": {"oneOf": [{"properties": {"id": {}}}, {"type": "null"}]},
+    }
+    wrapper, markdown = _generate({"properties": {"request": {"properties": props}}})
+    for text in (wrapper.__doc__, markdown):
+        assert (
+            "{exclusive?: string | integer, either?: string | integer | null, "
+            "nested?: string | integer | boolean | null, choice?: 'a', "
+            "implicit?: {id?: any}}" in text
+        )
 
 
 def test_excluded_branches_still_cost_visits():

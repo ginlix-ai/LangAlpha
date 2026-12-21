@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass
 from itertools import chain
 from typing import Any, NamedTuple
 
@@ -258,6 +259,18 @@ def _mapped_selector(discriminator: Any, ref: str) -> dict:
     return {name: {"enum": tags}} if tags else {}
 
 
+@dataclass
+class _NullMatches:
+    """Count implicit matches for oneOf without inventing a new null choice."""
+
+    count: int = 0
+    explicit: bool = False
+
+    def add(self, *, explicit: bool) -> None:
+        self.count += 1
+        self.explicit |= explicit
+
+
 class _Shape:
     """Only object and array edges count toward depth. Every visit costs work."""
 
@@ -273,7 +286,7 @@ class _Shape:
         room: int,
         depth: int = 0,
         shared: _Fields | None = None,
-        on_null: Callable[[], None] | None = None,
+        nulls: _NullMatches | None = None,
     ) -> str:
         if depth > _MAX_DEPTH or self.visits >= self.limit or room < 8:
             return "..."
@@ -287,7 +300,7 @@ class _Shape:
         if "const" in node or "enum" in node:
             if choices:
                 return "..."
-            if not kinds and node.keys() <= _ANNOTATIONS | {"enum"}:
+            if nulls is None and not kinds and node.keys() <= _ANNOTATIONS | {"enum"}:
                 # A plain enum can be shown incrementally, even if very wide.
                 values = node["enum"]
                 if isinstance(values, list) and values:
@@ -297,8 +310,8 @@ class _Shape:
             if narrowed is None:
                 return "..."
             values = narrowed["enum"]
-            if on_null and any(value is None for value in values):
-                on_null()
+            if nulls is not None and any(value is None for value in values):
+                nulls.add(explicit=True)
                 values = [value for value in values if value is not None]
             return _join(map(_literal, values), " | ", room)
 
@@ -313,7 +326,7 @@ class _Shape:
                 return ""  # Impossible branch. It still consumed a visit.
         if choices:
             return self._alternatives(
-                node, choices[0], fields._replace(kinds=kinds), room, depth, on_null
+                node, choices[0], fields._replace(kinds=kinds), room, depth, nulls
             )
 
         def typed(kind: str) -> str:
@@ -328,13 +341,16 @@ class _Shape:
             return kind
 
         if not kinds:
+            # properties, required and items alone don't reject null.
+            if nulls is not None:
+                nulls.add(explicit=False)
             if fields.layers or fields.required:
                 return typed("object")
             if fields.items:
                 return typed("array")
             return "any" if not node else "..."
-        if on_null and "null" in kinds:
-            on_null()
+        if nulls is not None and "null" in kinds:
+            nulls.add(explicit=True)
             kinds = tuple(k for k in kinds if k != "null")
         if len(kinds) == 1:
             return typed(kinds[0])
@@ -347,12 +363,12 @@ class _Shape:
         fields: _Fields,
         room: int,
         depth: int,
-        on_null: Callable[[], None] | None,
+        nulls: _NullMatches | None,
     ) -> str:
         if key == "$ref":
             ref = node[key]
             target = _definition(self.schema, ref) if isinstance(ref, str) else None
-            return self.render(target, room, depth, fields, on_null)
+            return self.render(target, room, depth, fields, nulls)
 
         variants = node[key]
         if not isinstance(variants, list) or not variants:
@@ -363,12 +379,8 @@ class _Shape:
         # Reserve space for later selectors before expanding optional details.
         share = room if len(variants) == 1 else max(80, room // len(variants) - 6)
 
-        # Untyped branches can all inherit null. A oneOf must match it exactly once.
-        null_matches = 0
-
-        def count_null() -> None:
-            nonlocal null_matches
-            null_matches += 1
+        # Count within this union. A nested union contributes at most one match.
+        matches = _NullMatches()
 
         def branch(variant: Any) -> str:
             context = fields
@@ -376,13 +388,7 @@ class _Shape:
                 selector = _mapped_selector(node.get("discriminator"), variant["$ref"])
                 if selector:
                     context = fields._replace(selector=selector)
-            return self.render(
-                variant,
-                share,
-                depth,
-                context,
-                count_null if "null" in fields.kinds else on_null,
-            )
+            return self.render(variant, share, depth, context, matches)
 
         def branches() -> Iterable[str]:
             for variant in variants:
@@ -391,10 +397,10 @@ class _Shape:
                     return
                 if detail := branch(variant):
                     yield detail
-            if null_matches and (key != "oneOf" or null_matches == 1):
-                if on_null:
-                    on_null()
-                else:
+            if matches.count and (key != "oneOf" or matches.count == 1):
+                if nulls is not None:
+                    nulls.add(explicit=matches.explicit)
+                elif matches.explicit:
                     yield "null"
 
         return _join(branches(), " | ", room)
@@ -413,11 +419,13 @@ class _Shape:
             yield prefix + (detail or "...")
 
 
-def parameter_shapes(schema: dict, names: Iterable[str]) -> dict[str, str]:
+def parameter_shapes(
+    schema: dict, parameters: Iterable[tuple[str, bool]]
+) -> dict[str, str]:
     """Spend one documentation budget in signature order, required inputs first."""
     result = {}
     budget, nodes = _MAX_TOOL, _MAX_NODES
-    for name in names:
+    for name, required in parameters:
         room = min(_MAX_SHAPE, budget - _LINE_OVERHEAD)
         if room < 64 or nodes <= 0:
             break
@@ -425,9 +433,15 @@ def parameter_shapes(schema: dict, names: Iterable[str]) -> dict[str, str]:
         if not isinstance(prop, dict) or not any(k in prop for k in _NESTED):
             continue
         renderer = _Shape(schema, nodes)
-        shape = renderer.render(prop, room)
+        # Optional top-level None never reaches the wire. Nested values do.
+        omitted = None if required else _NullMatches()
+        shape = renderer.render(prop, room, nulls=omitted)
         nodes -= renderer.visits
-        if renderer.has_fields and shape != "..." and len(shape) <= room:
+        if renderer.has_fields and shape and shape != "..." and len(shape) <= room:
+            if omitted is not None and omitted.explicit:
+                note = " (None omits this argument)"
+                if len(shape) + len(note) <= room:
+                    shape += note
             result[name] = shape
             budget -= _LINE_OVERHEAD + len(shape)
     return result

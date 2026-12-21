@@ -436,7 +436,9 @@ except ImportError:
         # Add parameters
         if bindings:
             lines.append("Args:")
-            shapes = parameter_shapes(tool.input_schema, (b.wire for b in bindings))
+            shapes = parameter_shapes(
+                tool.input_schema, ((b.wire, b.info["required"]) for b in bindings)
+            )
             for b in bindings:
                 escaped_desc = _escape(docs.args[b.wire])
                 # The schema `type` field is untrusted text like the
@@ -549,7 +551,9 @@ except ImportError:
 
         doc += "## Parameters\n\n"
         if bindings:
-            shapes = parameter_shapes(tool.input_schema, (b.wire for b in bindings))
+            shapes = parameter_shapes(
+                tool.input_schema, ((b.wire, b.info["required"]) for b in bindings)
+            )
             for b in bindings:
                 required_marker = (
                     "**Required**" if b.info["required"] else "Optional"

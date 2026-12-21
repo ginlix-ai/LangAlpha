@@ -168,6 +168,9 @@ Python docstrings summarize nested inputs with the wire keys, required
 keys first and `?` on optional keys. Give each union branch a `const` or
 `enum` for its discriminator. Only local definitions are expanded.
 
+Passing `None` for an optional wrapper argument omits it. For a required
+argument or a key inside a supplied object, `None` sends JSON `null`.
+
 The summary marks omitted detail with `...`. Complex intersections and
 inputs beyond the tool's size or traversal budget can have no summary.
 Keep essential constraints that need explanation in `Args:`.
