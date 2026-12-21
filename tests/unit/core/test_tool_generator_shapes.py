@@ -294,6 +294,50 @@ def test_excluded_branches_still_cost_visits():
         assert "... | ..." not in text and "unvisited" not in text
 
 
+@pytest.mark.parametrize(
+    ("kind", "branch", "expected"),
+    [
+        (
+            "object",
+            {"properties": {"id": {"type": "string"}}, "required": ["id"]},
+            "{id: string}",
+        ),
+        ("array", {"items": {"type": "integer"}}, "[integer]"),
+    ],
+)
+def test_untyped_alternatives_preserve_inherited_nullability(kind, branch, expected):
+    nullable = {"type": [kind, "null"]}
+    props = {
+        "single": {**nullable, "anyOf": [branch]},
+        "either": {**nullable, "anyOf": [branch, {"type": "null"}]},
+        "exclusive": {**nullable, "oneOf": [branch, {"type": "null"}]},
+    }
+    wrapper, markdown = _generate({"properties": {"request": {"properties": props}}})
+    for text in (wrapper.__doc__, markdown):
+        assert (
+            f"{{single?: {expected} | null, either?: {expected} | null, "
+            f"exclusive?: {expected}}}" in text
+        )
+
+
+def test_scalar_choices_respect_sibling_constraints_without_a_shared_rule():
+    props = {
+        "mode": {"type": "string", "enum": ["quick", None]},
+        "flag": {"type": "integer", "const": False},
+        "size": {"type": "number", "enum": [1, True, 1.5]},
+        "key": {"const": "a", "enum": ["b"]},
+        "excluded": {"enum": ["quick", "full"], "not": {"const": "full"}},
+        "limit": {"enum": [1, 2], "minimum": 2},
+        "mixed": {"enum": [1, "a"], "anyOf": [{"type": "string"}]},
+    }
+    wrapper, markdown = _generate({"properties": {"request": {"properties": props}}})
+    for text in (wrapper.__doc__, markdown):
+        assert (
+            "{mode?: 'quick', flag?: ..., size?: 1 | 1.5, key?: ..., "
+            "excluded?: ..., limit?: ..., mixed?: ...}" in text
+        )
+
+
 def test_enclosing_types_follow_refs_but_do_not_constrain_child_values():
     item = {
         "type": ["object", "null"],

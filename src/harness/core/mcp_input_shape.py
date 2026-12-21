@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from itertools import chain
 from typing import Any, NamedTuple
 
@@ -24,6 +24,16 @@ _TYPES = ("object", "array", "string", "integer", "number", "boolean", "null")
 _ALTERNATIVES = ("$ref", "oneOf", "anyOf", "allOf")
 _NESTED = ("properties", "required", "items", *_ALTERNATIVES)
 _ANNOTATIONS = {"title", "description", "examples", "default", "deprecated"}
+_SCALAR_LIMITS = (
+    "pattern",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+)
 _OPAQUE = (
     "not",
     "if",
@@ -102,11 +112,12 @@ def _narrow_types(kind: Any, allowed: tuple[str, ...]) -> tuple[str, ...] | None
     return tuple(dict.fromkeys(result))
 
 
-def _shared_choices(rules: list[dict]) -> dict | None:
+def _shared_choices(rules: list[dict], types: tuple[str, ...] = _TYPES) -> dict | None:
     """Intersect bounded scalar choices and types in schema order."""
-    types = _TYPES
     common = None
     for rule in rules:
+        if any(k in rule for k in _SCALAR_LIMITS):
+            return None
         if "type" in rule:
             types = _narrow_types(rule["type"], types)
             if not types:
@@ -244,34 +255,42 @@ class _Shape:
         self.has_fields = False
 
     def render(
-        self, node: Any, room: int, depth: int = 0, shared: _Fields | None = None
+        self,
+        node: Any,
+        room: int,
+        depth: int = 0,
+        shared: _Fields | None = None,
+        on_null: Callable[[], None] | None = None,
     ) -> str:
         if depth > _MAX_DEPTH or self.visits >= self.limit or room < 8:
             return "..."
         self.visits += 1
         if node is True:
             node = {}
-        if not isinstance(node, dict):
+        if not isinstance(node, dict) or any(k in node for k in _OPAQUE):
             return "..."
         kinds = shared.kinds if shared else ()
-        if kinds and ("const" in node or "enum" in node):
-            node = _shared_choices([{"type": list(kinds)}, node])
-            if node is None:
+        choices = [k for k in _ALTERNATIVES if k in node]
+        if "const" in node or "enum" in node:
+            if choices:
                 return "..."
-        if "const" in node:
-            return _literal(node["const"])
-        enum = node.get("enum")
-        if isinstance(enum, list) and enum:
-            return _join(map(_literal, enum), " | ", room)
+            if not kinds and node.keys() <= _ANNOTATIONS | {"enum"}:
+                # A plain enum can be shown incrementally, even if very wide.
+                values = node["enum"]
+                if isinstance(values, list) and values:
+                    return _join(map(_literal, values), " | ", room)
+                return "..."
+            narrowed = _shared_choices([node], kinds or _TYPES)
+            if narrowed is None:
+                return "..."
+            values = narrowed["enum"]
+            if on_null and any(value is None for value in values):
+                on_null()
+                values = [value for value in values if value is not None]
+            return _join(map(_literal, values), " | ", room)
 
         fields = _fields(node, shared)
-        if fields is None:
-            return "..."
-        # An unsupported intersection must not look like an unconstrained input.
-        if any(k in node for k in _OPAQUE):
-            return "..."
-        choices = [k for k in _ALTERNATIVES if k in node]
-        if len(choices) > 1:
+        if fields is None or len(choices) > 1:
             return "..."
         if "type" in node:
             kinds = _narrow_types(node["type"], kinds or _TYPES)
@@ -281,7 +300,7 @@ class _Shape:
                 return ""  # Impossible branch. It still consumed a visit.
         if choices:
             return self._alternatives(
-                node, choices[0], fields._replace(kinds=kinds), room, depth
+                node, choices[0], fields._replace(kinds=kinds), room, depth, on_null
             )
 
         def typed(kind: str) -> str:
@@ -294,24 +313,32 @@ class _Shape:
                 return f"[{item or '...'}]"
             return kind
 
-        if "type" not in node:
-            if (fields.layers or fields.required) and (not kinds or "object" in kinds):
+        if not kinds:
+            if fields.layers or fields.required:
                 return typed("object")
-            if "items" in node and (not kinds or "array" in kinds):
+            if "items" in node:
                 return typed("array")
-            if not kinds:
-                return "any" if not node else "..."
+            return "any" if not node else "..."
+        if on_null and "null" in kinds:
+            on_null()
+            kinds = tuple(k for k in kinds if k != "null")
         if len(kinds) == 1:
             return typed(kinds[0])
         return _join(map(typed, kinds), " | ", room)
 
     def _alternatives(
-        self, node: dict, key: str, fields: _Fields, room: int, depth: int
+        self,
+        node: dict,
+        key: str,
+        fields: _Fields,
+        room: int,
+        depth: int,
+        on_null: Callable[[], None] | None,
     ) -> str:
         if key == "$ref":
             ref = node[key]
             target = _definition(self.schema, ref) if isinstance(ref, str) else None
-            return self.render(target, room, depth, fields)
+            return self.render(target, room, depth, fields, on_null)
 
         variants = node[key]
         if not isinstance(variants, list) or not variants:
@@ -322,16 +349,26 @@ class _Shape:
         # Reserve space for later selectors before expanding optional details.
         share = room if len(variants) == 1 else max(80, room // len(variants) - 6)
 
+        # Untyped branches can all inherit null. A oneOf must match it exactly once.
+        null_matches = 0
+
+        def count_null() -> None:
+            nonlocal null_matches
+            null_matches += 1
+
         def branch(variant: Any) -> str:
             context = fields
             if isinstance(variant, dict) and isinstance(variant.get("$ref"), str):
                 selector = _mapped_selector(node.get("discriminator"), variant["$ref"])
                 if selector:
                     context = fields._replace(selector=selector)
-            return self.render(variant, share, depth, context)
-
-        if len(variants) == 1:
-            return branch(variants[0])
+            return self.render(
+                variant,
+                share,
+                depth,
+                context,
+                count_null if "null" in fields.kinds else on_null,
+            )
 
         def branches() -> Iterable[str]:
             for variant in variants:
@@ -340,8 +377,13 @@ class _Shape:
                     return
                 if detail := branch(variant):
                     yield detail
+            if null_matches and (key != "oneOf" or null_matches == 1):
+                if on_null:
+                    on_null()
+                else:
+                    yield "null"
 
-        return _join(branches(), " | ", room) or "..."
+        return _join(branches(), " | ", room)
 
     def _entries(self, fields: _Fields, room: int, depth: int) -> Iterable[str]:
         for key in fields.keys():
