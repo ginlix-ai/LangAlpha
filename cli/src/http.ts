@@ -176,7 +176,15 @@ export class Api {
   private async once(method: string, path: string, opts: RequestOptions, approval?: string): Promise<Response> {
     const extra: Record<string, string> = approval ? { "x-langalpha-approval": approval } : {};
     const res = await this.attempt(method, path, opts, extra);
-    if (res.status !== 401 || opts.anonymous || !(await this.credential.renew())) return res;
+    if (res.status !== 401 || opts.anonymous) return res;
+    try {
+      if (!(await this.credential.renew())) return res;
+    } catch (error) {
+      // The caller never gets this response to consume it. Preserve the
+      // credential error even if the server has closed the stream.
+      await res.body?.cancel().catch(() => {});
+      throw error;
+    }
     await res.body?.cancel();
     return this.attempt(method, path, opts, extra);
   }
