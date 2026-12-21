@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { describeLocatorSize } from '@/pages/ChatAgent/utils/a1';
 import { mapOutsideCode } from '@/pages/ChatAgent/utils/markdownSegments';
+import { LA_AGENT_COMMAND } from '@/pages/ChatAgent/utils/laGrammar.generated';
 import type { ChipContext, QuoteContext, QuoteOrigin } from './chat-input.types';
 
 /*
@@ -316,4 +317,4 @@ export function parseSentMessage(content: string): SentPart[] {
 }
 
 export const sideChatReferencePrefix = (sideId: string) =>
-  `Read these side chat turns for context with la threads output ${sideId} `;
+  `Read these side chat turns for context with ${LA_AGENT_COMMAND} threads output ${sideId} `;

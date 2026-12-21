@@ -27,7 +27,7 @@
     "dockerNotOffered": "此处不提供：这个系统上的容器无法连接到应用的服务器。请选择其他选项。",
     "cloudTitle": "云端虚拟机",
     "cloudDesc": "在 Daytona 或 E2B 上隔离运行，使用你自己的密钥。文件存放在该服务商那里。",
-    "cloudReach": "这台服务器没有公网地址时，文件挂载、连接器和 la CLI 都无法使用。",
+    "cloudReach": "这台服务器没有公网地址时，文件挂载、连接器和 {{cli}} CLI 都无法使用。",
     "cloudVendor": "云服务商",
     "cloudKey": "{{vendor}} API 密钥",
     "cloudKeyMissing": "请添加 {{vendor}} API 密钥，或选择其他方式。",
