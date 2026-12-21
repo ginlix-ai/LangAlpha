@@ -228,6 +228,19 @@
   transition: background-color var(--motion-quick) var(--ease-out);
 }
 
+/* Focus stays in the composer. Mark the row that Enter will choose. */
+.mention-autocomplete-item.is-active {
+  background-color: var(--color-bg-hover);
+  box-shadow: inset 3px 0 var(--color-graphite);
+}
+
+@media (forced-colors: active) {
+  .mention-autocomplete-item.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 /* A column of its own, so every description starts at one x. */
 .mention-autocomplete-item .slash-cmd-name {
   flex: 0 0 11rem;

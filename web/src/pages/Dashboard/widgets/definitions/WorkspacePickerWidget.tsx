@@ -85,28 +85,19 @@ function WorkspaceTile({
           style={{ color: 'var(--color-text-secondary)' }}
         />
       </div>
-      <div className="px-3.5 pb-2.5 flex-1 flex flex-col justify-between gap-2">
+      <div
+        className="px-3.5 pb-2.5 flex-1 flex flex-col justify-between gap-2"
+        style={{ color: isHome ? 'var(--color-text-secondary)' : 'var(--color-text-tertiary)' }}
+      >
         {text.description ? (
-          <div
-            className="text-[0.7188rem] line-clamp-2 leading-snug"
-            style={{ color: 'var(--color-text-tertiary)' }}
-          >
-            {text.description}
-          </div>
+          <div className="text-[0.7188rem] line-clamp-2 leading-snug">{text.description}</div>
         ) : (
-          <div
-            className="text-[0.7188rem] italic"
-            style={{ color: 'var(--color-text-tertiary)', opacity: 0.7 }}
-          >
-            {t('dashboard:widgets.workspacePicker.noDescription')}
-          </div>
+          <div className="text-[0.7188rem] italic">{t('dashboard:widgets.workspacePicker.noDescription')}</div>
         )}
         {relative ? (
           <div className="flex items-center justify-between text-[0.625rem] dashboard-mono uppercase tracking-wider">
-            <span style={{ color: 'var(--color-text-tertiary)', opacity: 0.75 }}>
-              {text.tag}
-            </span>
-            <span style={{ color: 'var(--color-text-tertiary)' }}>{relative}</span>
+            <span>{text.tag}</span>
+            <span>{relative}</span>
           </div>
         ) : null}
       </div>

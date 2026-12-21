@@ -502,7 +502,7 @@ export function MentionAutocompleteList({
             <div
               key={filePath}
               data-slot="menu-item"
-              className={cn('mention-autocomplete-item', idx === activeIndex && 'bg-(--color-bg-hover)')}
+              className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
               onMouseDown={(e) => { e.preventDefault(); onSelect(filePath); }}
               onMouseEnter={() => onHover(idx)}
             >
@@ -541,7 +541,7 @@ export function SlashCommandList({
           <div
             key={cmd.name}
             data-slot="menu-item"
-            className={cn('mention-autocomplete-item', idx === activeIndex && 'bg-(--color-bg-hover)')}
+            className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
             onMouseDown={(e) => { e.preventDefault(); onSelect(cmd); }}
             onMouseEnter={() => onHover(idx)}
           >

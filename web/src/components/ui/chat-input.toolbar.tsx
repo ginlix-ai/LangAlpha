@@ -209,7 +209,7 @@ export function useToolbarItems({
           tooltip={t(watchMode ? 'chatView:chat.pills.watchOn' : 'chatView:chat.pills.watchOff')}
           measureOnly={measureOnly}
         >
-          <Radar className="h-4 w-4" />
+          <Radar className={watchMode ? 'h-6 w-6 rounded-full bg-(--color-graphite) p-1 text-(--color-bg-page)' : 'h-4 w-4'} />
         </IconToggle>
       ),
       menu: () => (

@@ -161,7 +161,7 @@
   height: 6px;
   margin-top: -3px;
   border-radius: 50%;
-  background: var(--color-accent-bright);
+  background: var(--color-accent-primary);
 }
 .surface-cell.is-just-added::before,
 .surface-cell.is-just-added::after { opacity: 1; transition-duration: var(--motion-quick); }
