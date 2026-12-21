@@ -295,6 +295,17 @@ class FakeClient:
             self.kv[run_key] = json.loads(value)
             self.ttls[run_key] = int(ttl)
             return 1
+        if script is reserve.SET_REQUESTS_LUA:
+            (origin_key,), (gen, requests) = keys, argv
+            origin_blob = self._decoded(origin_key)
+            if not (isinstance(origin_blob, dict) and origin_blob.get("dispatch_gen") == gen):
+                return 0
+            # KEEPTTL: value replaced, self.ttls entry untouched.
+            origin_blob = {k: v for k, v in origin_blob.items() if k != "requested_from"}
+            if requests:
+                origin_blob["requested_from"] = json.loads(requests)
+            self.kv[origin_key] = origin_blob
+            return 1
         if script is reserve.REAP_ORPHANS_LUA:
             set_key, origin_keys = keys[0], keys[1:]
             removed = 0
