@@ -1089,7 +1089,7 @@ class RunSSEProducer:
     def _note_quiet(self, message: BaseMessage, node: Any) -> None:
         """Keep the main agent's quiet ending, as the finalize records it.
 
-        The quiet guard ends the run on that result, so it stands only while
+        The turn-end guard ends the run on that result, so it stands only while
         nothing follows it: a model call after it (a background task's report
         re-invoking the agent) means the turn spoke after all.
         """

@@ -1,7 +1,9 @@
-"""Main-agent middleware for wakeups: ending a quiet wake turn, and telling the
-agent which of its wakeups the user cancelled.
+"""Main-agent middleware for wakeups: telling the agent which of its wakeups
+the user cancelled. Also the quiet mark a ``schedule_wakeup`` result carries,
+which the stream reads; the result's ``ENDS_TURN`` is what ends the turn
+(``turn_end``).
 
-Both are main agent only. A subagent never has ``schedule_wakeup``, and a
+Main agent only. A subagent never has ``schedule_wakeup``, and a
 cancel is news for the agent that set the wakeup.
 """
 
@@ -18,11 +20,9 @@ from langchain.agents.middleware.types import (
     AgentMiddleware,
     AgentState,
     PrivateStateAttr,
-    hook_config,
 )
 from langchain_core.messages import ToolMessage
 
-from harness.agent.middleware.repeat_guard import tool_rounds
 from harness.agent.middleware.runtime_context.changes import UPDATE_SCHEMA_VERSION
 from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
@@ -70,36 +70,6 @@ def quiet_result(message: Any) -> QuietMark | None:
     if isinstance(artifact, Mapping) and artifact.get("quiet") is True:
         return QuietMark(quiet=True, changed=artifact.get("changed") is True)
     return None
-
-
-def _quiet_round(messages: Sequence[Any]) -> bool:
-    """Whether the last round of tool calls holds an accepted ``quiet``.
-
-    Only a round with nothing after its results: anything there is something
-    new to answer.
-    """
-    latest = next(tool_rounds(messages), None)
-    return latest is not None and any(quiet_result(m) for m in latest[1])
-
-
-class WakeupQuietGuardMiddleware(AgentMiddleware):
-    """Ends the run after an accepted ``schedule_wakeup(quiet=...)``.
-
-    Before the model rather than from the tool, as ``RepeatCallGuardMiddleware``
-    does: a ``Command(goto=END)`` from a tool is one branch beside the tool
-    node's own edge back to the model, which is called anyway. Placed ahead
-    of the credit gate, steering and the context rows, so a model call that
-    never happens takes in no steer or report and writes no row; what arrived
-    after the quiet call waits for the next turn.
-    """
-
-    @hook_config(can_jump_to=["end"])
-    async def abefore_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        return {"jump_to": "end"} if _quiet_round(_messages(state)) else None
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        return {"jump_to": "end"} if _quiet_round(_messages(state)) else None
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +187,5 @@ __all__ = [
     "CancelNotices",
     "WakeupCancelNoticeMiddleware",
     "WakeupCancelNoticeState",
-    "WakeupQuietGuardMiddleware",
     "wakeup_cancels_window_carry",
 ]

@@ -5,6 +5,7 @@ import { useInRouterContext } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkMath from 'remark-math';
+import { remarkLooseDollars } from '../utils/remarkLooseDollars';
 import rehypeRaw from 'rehype-raw';
 import rehypeKatex from 'rehype-katex';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -635,7 +636,7 @@ export { CodeBlock };
 type MarkdownVariant = 'chat' | 'panel' | 'compact';
 
 const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [
-  [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath,
+  [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath, remarkLooseDollars,
 ];
 export type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
 // Math after the sanitizer: remark-math's `code.language-math` passes the

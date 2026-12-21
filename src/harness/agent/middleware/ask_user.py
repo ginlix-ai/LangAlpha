@@ -13,7 +13,7 @@ from langchain_core.tools import BaseTool
 from langgraph.types import Command, interrupt
 
 from harness.agent.tools.turn_tool import turn_tool
-from harness.agent.wire import rejection_feedback
+from harness.agent.wire import USER_REPLIED, rejection_feedback
 
 TOOL_NAME = "AskUserQuestion"
 
@@ -96,7 +96,11 @@ class AskUserMiddleware(AgentMiddleware):
             return Command(
                 update={
                     "messages": [
-                        ToolMessage(content=content, tool_call_id=tool_call_id),
+                        ToolMessage(
+                            content=content,
+                            tool_call_id=tool_call_id,
+                            artifact={USER_REPLIED: True},
+                        ),
                     ],
                 }
             )

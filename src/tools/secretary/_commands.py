@@ -12,7 +12,7 @@ from typing import Any
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command, interrupt
 
-from harness.agent.wire import read_decision
+from harness.agent.wire import USER_REPLIED, read_decision
 
 try:
     from langchain.tools import InjectedToolCallId
@@ -67,7 +67,13 @@ def decline_handoff_command(response: dict, tool_call_id: str) -> Command:
         "here, do not do it yourself instead: ask them where they want it."
     )
     return Command(
-        update={"messages": [ToolMessage(content=message, tool_call_id=tool_call_id)]}
+        update={
+            "messages": [
+                ToolMessage(
+                    content=message, tool_call_id=tool_call_id, artifact={USER_REPLIED: True}
+                )
+            ]
+        }
     )
 
 

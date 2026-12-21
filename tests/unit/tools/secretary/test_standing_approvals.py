@@ -517,7 +517,7 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     prefix."""
     from src.tools.secretary._commands import decline_handoff_command
 
-    from harness.agent.wire import _format_rejection_message
+    from harness.agent.wire import USER_REPLIED, _format_rejection_message
 
     bare = decline_handoff_command(
         {"decisions": [{"type": "reject", "message": _format_rejection_message(None)}]},
@@ -538,4 +538,8 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     )
     assert said.update["messages"][0].content.startswith(
         'User declined the hand-off, saying: "use my NVDA one". Unless'
+    )
+    # Either way it is the user's reply, which a step ending the turn still reads.
+    assert all(
+        c.update["messages"][0].artifact == {USER_REPLIED: True} for c in (bare, said)
     )

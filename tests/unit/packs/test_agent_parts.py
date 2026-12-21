@@ -112,7 +112,7 @@ ORDER_BUILD_MIDDLEWARE = [
     "TimeUpToolStopMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
+    "TurnEndGuardMiddleware",
     "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",

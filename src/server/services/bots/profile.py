@@ -80,6 +80,9 @@ HANDS_TO_IN_CHAT = (
 #: could send messages. The prompt says only that its messages are what the
 #: user sees: the app hides its closing prose, and still shows a final answer
 #: as the reply when a turn posted nothing, a fallback the model is not told.
+#: ``final`` on the last message ends the turn there, so no closing prose is
+#: written: without the stop, models recapped what they had just sent on
+#: most turns, whatever the prompt said of the flag.
 REPLY_STYLES = {
     "messages": (
         "Talk like a colleague in a chat: everything the user should see goes "
@@ -92,8 +95,10 @@ REPLY_STYLES = {
         "anything long in a file and say where it is. When you answer or come "
         "back to a message that is not the newest in the chat, pass its id as "
         "quote. Assume send_message is "
-        "the only way the user sees anything from you: what you write outside "
-        "it, your final answer included, does not reach them."
+        "the only way the user sees anything from you: nothing you write outside "
+        "it reaches them. Send the message that finishes your reply with final "
+        "set; nothing runs after that step, so save anything first or in the "
+        "same step."
     ),
 }
 

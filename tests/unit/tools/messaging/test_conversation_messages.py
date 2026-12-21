@@ -8,6 +8,7 @@ import httpx
 import pytest
 from langchain_core.messages import ToolMessage
 
+from harness.agent.wire import ENDS_TURN
 from src.config import env
 from src.server.contracts.message_refs import OwnChat
 from src.tools.messaging import build_conversation_tools, build_messaging_tools
@@ -86,14 +87,14 @@ class TestWhichToolsATurnGets:
         send = tools["send_message"]
         assert send.description == CONVERSATION_DESCRIPTION
         props = send.tool_call_schema.model_json_schema()["properties"]
-        assert set(props) == {"text", "quote"}
+        assert set(props) == {"text", "quote", "final"}
         assert props["quote"]["description"]
 
     @pytest.mark.parametrize(
         ("role", "props"),
         [
-            ("analyst", {"text", "files", "target", "quote", "new_thread"}),
-            ("chief_of_staff", {"text", "files", "workspace_id", "target", "quote", "new_thread"}),
+            ("analyst", {"text", "files", "target", "quote", "new_thread", "final"}),
+            ("chief_of_staff", {"text", "files", "workspace_id", "target", "quote", "new_thread", "final"}),
         ],
     )
     def test_with_a_gateway_a_target_sends_to_an_app(self, gateway, role, props):
@@ -126,6 +127,58 @@ class TestWhichToolsATurnGets:
 
     def test_outside_a_bots_conversation_nothing_changes(self, no_gateway):
         assert build_messaging_tools("analyst") == []
+
+
+class TestTheFinalMessage:
+    """``final`` marks a sent message as ending the turn, and only a sent one."""
+
+    @pytest.mark.asyncio
+    async def test_a_final_message_that_went_ends_the_turn(self, no_gateway):
+        result = await _invoke(_tools()["send_message"], {"text": "Done.", "final": True})
+
+        assert result.content.startswith("status: sent")
+        assert result.artifact == {"type": CONVERSATION_MESSAGE, "number": 2, ENDS_TURN: True}
+
+    @pytest.mark.asyncio
+    async def test_a_message_without_it_does_not(self, no_gateway):
+        result = await _invoke(_tools()["send_message"], {"text": "On it."})
+
+        assert ENDS_TURN not in result.artifact
+
+    @pytest.mark.asyncio
+    async def test_a_final_message_that_failed_lets_the_turn_go_on(self, no_gateway):
+        result = await _invoke(_tools()["send_message"], {"text": "  ", "final": True})
+
+        assert result.content.startswith("status: failed") and result.artifact is None
+
+    @pytest.mark.asyncio
+    async def test_a_final_send_to_an_app_ends_it_too(self, gateway):
+        result = await _invoke(
+            _tools()["send_message"], {"text": "Sent.", "target": "discord", "final": True}
+        )
+
+        assert result.content.startswith("status: sent") and result.artifact[ENDS_TURN] is True
+
+    @pytest.mark.parametrize("status", ["partial", "unknown", "failed"])
+    @pytest.mark.asyncio
+    async def test_a_final_send_to_an_app_that_did_not_all_go_lets_the_turn_go_on(
+        self, gateway, monkeypatch, status
+    ):
+        answer = httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"current": None, "targets": []}
+                if request.method == "GET"
+                else {"status": status, "address": "discord:@me"},
+            )
+        )
+        monkeypatch.setattr(messaging, "_client", lambda: httpx.AsyncClient(transport=answer))
+        result = await _invoke(
+            _tools()["send_message"], {"text": "Sent.", "target": "discord", "final": True}
+        )
+
+        assert result.content.startswith(f"status: {status}")
+        assert ENDS_TURN not in result.artifact
 
 
 class TestPostingHere:

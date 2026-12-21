@@ -150,9 +150,10 @@ const OPENS_TICKER_RE = new RegExp(String.raw`^\$${TICKER}`, 'u');
 function escapeCurrencyDollars(content: string): string {
   if (!content || typeof content !== 'string') return content;
   // A dollar standing for the unit (`85 $/bbl`, `($)`) opens nothing either;
-  // after a word it closes a formula, as in `($x$)`.
+  // after a word it closes a formula, as in `($x$)`. A price already escaped
+  // (an odd run of backslashes before it) is left as it is.
   const currency = content
-    .replace(/(?<!\$)\$(?!\$)(?=[-+]?\d)/g, '\\$')
+    .replace(/(?<!\$|(?<!\\)\\(?:\\\\)*)\$(?!\$)(?=[-+]?\d)/g, '\\$')
     .replace(/(?<=^|[\s(])\$(?=[/)])/gm, '\\$');
   return currency.replace(TICKER_DOLLAR_RE, (dollar, at: number) => (closesInlineMath(currency, at + 1) ? dollar : '\\$'));
 }

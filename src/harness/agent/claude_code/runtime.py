@@ -68,8 +68,9 @@ from harness.agent.claude_code.compaction import (
     report_usage,
 )
 from harness.agent.claude_code.launcher import Launcher, Prepared
-from harness.agent.claude_code.mid_turn import ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering
+from harness.agent.claude_code.mid_turn import NOT_RUN, ORDINARY, AfterTool, BeforeTool, HandOff, Query, TaskSteering, TurnSteering
 from harness.agent.middleware.credit_gate import account_ends, credit_stops, refuse_ended_account
+from harness.agent.middleware.repeat_guard import tool_rounds
 from harness.agent.claude_code.plan import PlanWatch
 from harness.agent.claude_code.relay import ClaudeStreamRelay, DeltaJoin, anthropic_content
 from harness.agent.claude_code.session import (
@@ -295,6 +296,11 @@ class _Run:
         self.queries = 1
         #: What the query running now may do (``again``).
         self.query = ORDINARY
+        #: The last reply the CLI kept no record of (``unrecorded``), while no
+        #: reply has come after it: kept if the run ends there, so the thread
+        #: still marks where Claude last answered and the next turn sends
+        #: only what came after it.
+        self.blank: AIMessage | None = None
         #: When the CLI was last handed something to send Claude (a query, or
         #: the results of a batch) or reported itself started, on this
         #: server's clock: the request it sends next starts after it.
@@ -509,6 +515,15 @@ class _Run:
         if self._pump.done():
             await self.finish()
         raise ClaudeTurnFailed("api_error", f"assistant message {message.id} ended before its message_stop")
+
+    def unrecorded(self, message_id: str, ai: AIMessage) -> bool:
+        """Whether the CLI kept no record of a whole message because it held nothing.
+
+        A reply with no blocks gets no record: the CLI asks Claude again, once,
+        with a note of its own, and that answer is the next message. The
+        note's record goes out with the next step's.
+        """
+        return message_id not in self._assistant and not ai.content and not ai.tool_calls and not ai.invalid_tool_calls
 
     def assistant_records(self, message_id: str) -> list[str]:
         """The records the CLI wrote for an assistant message it has finished streaming.
@@ -1347,9 +1362,15 @@ def build_claude_code_graph(
             return Command(update=turn.compacted(state, run), goto="model")
         if message is None:
             await run.finish()
-            if sent := await turn.again(state, config, run):
-                return Command(update={"messages": sent, **turn.commit(run.store.drain())},
+            blank, run.blank = [run.blank] if run.blank is not None else [], None
+            # A close-out's ask goes with its reply, as when it is kept below.
+            dropped = _still_in(state, run.query.dropped) if blank and run.query.keep is not None else []
+            blank = [] if dropped else blank
+            if sent := await turn.again({**state, "messages": [*state["messages"], *blank]}, config, run):
+                return Command(update={"messages": [*dropped, *blank, *sent], **turn.commit(run.store.drain())},
                                goto="model" if turn.started else held[0])
+            if blank or dropped:
+                return await end(turn, state, run, gone=dropped, kept=blank)
             if plan is not None and (step := await plan.close_out_step(turn, state, run)) is not None:
                 return step
             return await end(turn, state, run)
@@ -1358,6 +1379,13 @@ def build_claude_code_graph(
         await run.complete(message)
         if message.restarted:
             return Command(goto="model")
+        if run.unrecorded(message.id, ai):
+            ai.response_metadata.setdefault("model_name", turn.spec.model)
+            ai.response_metadata[CATALOG_MODEL_KEY] = turn.spec.catalog_model
+            ai.response_metadata[CLAUDE_MESSAGE_ID] = message.id
+            run.blank = ai
+            return Command(goto="model")
+        run.blank = None
         if (keep := run.query.keep) is not None:
             kept = keep(ai)
             ids = {c["id"] for c in kept.tool_calls}
@@ -1393,14 +1421,15 @@ def build_claude_code_graph(
             goto="tools" if ai.tool_calls else "model",
         )
 
-    async def end(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run, gone: Sequence[RemoveMessage] = ()) -> Command:
+    async def end(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run, gone: Sequence[RemoveMessage] = (),
+                  kept: Sequence[AIMessage] = ()) -> Command:
         """The step that ends the turn as its query ended, taking ``gone``
-        out first: the end reads the thread without them."""
+        out first and adding ``kept``: the end reads the thread as they leave it."""
         ids = {r.id for r in gone}
-        state = {**state, "messages": [m for m in state["messages"] if m.id not in ids]}
+        state = {**state, "messages": [*(m for m in state["messages"] if m.id not in ids), *kept]}
         update = {**turn.commit(run.store.drain()), **(await turn.ended(state, run)), RULES_KEY: turn.reading(run)}
-        if gone:
-            update["messages"] = [*gone, *update.get("messages", [])]
+        if gone or kept:
+            update["messages"] = [*gone, *kept, *update.get("messages", [])]
         return Command(update=update, goto=END)
 
     async def given_up(turn: ClaudeTurn, state: ClaudeCodeState, run: _Run) -> Command:
@@ -1486,10 +1515,20 @@ def build_claude_code_graph(
 
     async def held_call(state: ClaudeCodeState, config: RunnableConfig) -> Any:
         """The call the CLI deferred, run as ``tools`` would with no CLI, where
-        it may pause the run; nothing when a ``pause`` node answered it."""
+        it may pause the run; nothing when a ``pause`` node answered it.
+
+        Its round ends the turn as ``tools`` would have (``RuntimeSpec.ends_round``):
+        a final message beside a hand-off the user approved ahead ends there,
+        and one beside the user's answer to a question goes on to read it.
+        The ``tools`` step that held the call already ended the CLI's run and
+        saved its records, so the end adds nothing; after a pause the run is
+        gone with the request that paused."""
         _, calls = pending_calls(state["messages"])
         outs = [await tool_node.ainvoke([c], config) for c in calls]
-        return _step([u for out in outs for u in (out if isinstance(out, list) else [out])], {}, "model")
+        updates = [u for out in outs for u in (out if isinstance(out, list) else [out])]
+        thread = [*state["messages"], *(m for out in outs for m in _tool_messages(out))]
+        ends = _turn(config).spec.ends_round(thread) and not _not_run(thread)
+        return _step(updates, {}, END if ends else "model")
 
     held = [*(name for name, _ in pause), "held"]
     g = StateGraph(ClaudeCodeState)
@@ -1498,7 +1537,7 @@ def build_claude_code_graph(
     g.add_node("resume", resume, destinations=("model", "held"))
     g.add_node("model", model, destinations=("tools", "model", END))
     g.add_node("tools", tools, destinations=("model", END, held[0]))
-    g.add_node("held", held_call, destinations=("model",))
+    g.add_node("held", held_call, destinations=("model", END))
     for a, b in [*pairwise([START, *(name for name, _ in entry), "resume"]), *pairwise(held)]:
         g.add_edge(a, b)
     return g.compile(checkpointer=checkpointer)
@@ -1577,6 +1616,15 @@ def node_updates(out: Any) -> Iterator[dict[str, Any]]:
         update = item.update if isinstance(item, Command) else item
         if isinstance(update, dict):
             yield update
+
+
+def _not_run(messages: Sequence[BaseMessage]) -> bool:
+    """Whether the latest round holds a call the CLI answered as not run,
+    because another in its batch waited for the user (``NOT_RUN``): Claude is
+    asked again to make it, as a native turn would have run it."""
+    rounds = tool_rounds(messages)
+    latest = next(rounds, None)
+    return latest is not None and any(str(m.content).endswith(NOT_RUN) for m in latest[1])
 
 
 def _tool_messages(out: Any) -> list[ToolMessage]:

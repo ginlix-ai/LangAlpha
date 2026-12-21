@@ -49,6 +49,7 @@ from harness.agent.middleware.direct_mcp import (
 from harness.agent.middleware.tool.argument_parsing import parse_tool_args
 from harness.agent.middleware.tool.error_handling import format_tool_error
 from harness.agent.pending_calls import pending_calls
+from harness.agent.wire import USER_REPLIED
 
 # What the interrupt payload calls itself, and the artifact key a receipt
 # rides under. Both are read by the client.
@@ -98,6 +99,9 @@ class Refusal:
     #: The attempt as the ledger found it, so the card that asked settles on
     #: the same refusal the model was told. Opaque here; the client reads it.
     receipt: dict[str, Any] | None = None
+    #: The user rejected it: read back here when the pass that heard them was
+    #: lost before its rejection was saved, so it is still their reply.
+    user_replied: bool = False
 
 
 # The field a brokerage's own order confirmation asks for. Pinned by name: a
@@ -431,7 +435,10 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                     f"The user rejected this order ({_order_phrase(stamp)}); "
                     f"it was not sent.{said}"
                 )
-                receipt = await self._ledger.decide(attempt_id, "reject", message)
+                receipt = {
+                    **(await self._ledger.decide(attempt_id, "reject", message) or {}),
+                    USER_REPLIED: True,
+                }
             else:
                 # Absence is refusal. An answer that names no verdict for this
                 # attempt is not permission to place its order.
@@ -509,8 +516,13 @@ class OrderGovernanceMiddleware(AgentMiddleware):
 
         grant = await self._ledger.consume(attempt_id)
         if isinstance(grant, Refusal):
+            receipt = (
+                {**(grant.receipt or {}), USER_REPLIED: True}
+                if grant.user_replied
+                else grant.receipt
+            )
             return self._blocked(
-                request.tool_call, stamp, f"Refused: {grant.reason}", grant.receipt
+                request.tool_call, stamp, f"Refused: {grant.reason}", receipt
             )
 
         asked = OrderConfirmation()
