@@ -626,7 +626,8 @@ async def test_skips_when_batch_already_quoted(recording_handler, key):
     mw = _mw()
     tools = [
         ToolMessage(
-            content="NVDA  $230.00", tool_call_id="tc-q", name="get_quote", id="tm-q"
+            content="NVDA  $230.00", tool_call_id="tc-q", name="get_quote", id="tm-q",
+            artifact={"data": [{"symbol": "NVDA", "price": 230}]},
         )
     ]
     tool_calls = [{"name": "get_quote", "args": {key: ["nvda"]}, "id": "tc-q"}]
@@ -639,16 +640,44 @@ async def test_skips_when_batch_already_quoted(recording_handler, key):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["symbols", "tickers"])
+@pytest.mark.parametrize("artifact", [{"data": []}, {"data": [{"symbol": "NVDA", "price": None}]}, None])
+async def test_unpriced_quote_keeps_the_stamp(recording_handler, key, artifact):
+    tools = [ToolMessage(content="No quote", tool_call_id="tc-q", name="get_quote", artifact=artifact)]
+    request = _batch_request(tools, [{"name": "get_quote", "args": {key: ["NVDA"]}, "id": "tc-q"}])
+    with _patched(["NVDA"]):
+        await _call(_mw(), request, recording_handler)
+    _assert_stamped(request, recording_handler.seen[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call_id, price", [("tc-q", 230), ("tc-q", None), ("other", 230)])
+async def test_only_a_matching_priced_overview_suppresses_the_stamp(recording_handler, call_id, price):
+    tools = [ToolMessage(
+        content="Overview", tool_call_id=call_id, name="get_company_overview",
+        artifact={"symbol": "NVDA", "quote": {"price": price}},
+    )]
+    request = _batch_request(tools, [{"name": "get_company_overview", "args": {"symbol": "NVDA"}, "id": "tc-q"}])
+    with _patched(["NVDA"]):
+        await _call(_mw(), request, recording_handler)
+    if call_id == "tc-q" and price is not None:
+        assert recording_handler.seen[0] is request
+    else:
+        _assert_stamped(request, recording_handler.seen[0])
+
+
+@pytest.mark.asyncio
 async def test_partial_quote_coverage_still_injects(recording_handler):
-    # Quoting only ONE of two watched symbols must not suppress the stamp —
+    # Returning only ONE of two requested symbols must not suppress the stamp —
     # the un-quoted symbol would silently go stale for that model call.
     mw = _mw()
     tools = [
         ToolMessage(
-            content="NVDA  $230.00", tool_call_id="tc-q", name="get_quote", id="tm-q"
+            content="NVDA  $230.00", tool_call_id="tc-q", name="get_quote", id="tm-q",
+            artifact={"data": [{"symbol": "NVDA", "price": 230}]},
         )
     ]
-    tool_calls = [{"name": "get_quote", "args": {"symbols": ["nvda"]}, "id": "tc-q"}]
+    tool_calls = [{"name": "get_quote", "args": {"symbols": ["nvda", "TSLA"]}, "id": "tc-q"}]
     request = _batch_request(tools, tool_calls)
 
     with _patched(["NVDA", "TSLA"]):
