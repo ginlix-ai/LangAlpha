@@ -81,6 +81,7 @@ from market_protocol.symbology import FUTURES_MIC
 try:
     from _envelope import (
         STOCK_INTERVALS,
+        cooldown_fields,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -92,6 +93,7 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._envelope import (
         STOCK_INTERVALS,
+        cooldown_fields,
         error_from_exception,
         error_from_upstream,
         make_error,
@@ -894,6 +896,8 @@ async def get_short_data(
     extra: dict[str, Any] = {"data_type": data_type}
     if errors:
         extra["errors"] = errors
+        if raw.get("rate_limited"):
+            extra.update(cooldown_fields(raw.get("retry_after")))
     return make_response(
         data,
         source="langalpha-data",

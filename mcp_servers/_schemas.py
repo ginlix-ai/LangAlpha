@@ -182,6 +182,9 @@ def market_envelope_schema(data_shape: dict[str, Any], **kwargs: Any) -> dict[st
         "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). "
         "For per_row, check the row. Verify unknown or provider units before calculating.",
     )
+    props["retry_after_seconds"] = described(
+        INT, "Minimum wait for a rate-limited request or section. Keep any successful data."
+    )
     props["unit_warnings"] = described(
         STR_LIST, "Fields set to null because provider values conflicted or could not be converted."
     )

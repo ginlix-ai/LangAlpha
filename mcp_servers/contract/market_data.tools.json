@@ -141,6 +141,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -272,6 +276,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -405,6 +413,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -537,6 +549,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -652,6 +668,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -754,6 +774,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -870,6 +894,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -1032,6 +1060,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -1222,6 +1254,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -1357,6 +1393,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -1447,6 +1487,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -1562,6 +1606,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -1702,6 +1750,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -1817,6 +1869,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -1915,6 +1971,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -2012,6 +2072,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -2196,6 +2260,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -2353,6 +2421,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -2489,6 +2561,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -2631,6 +2707,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -2717,6 +2797,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -2834,6 +2918,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -3025,6 +3113,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -3170,6 +3262,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -3271,6 +3367,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -3457,6 +3557,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
@@ -3679,6 +3783,10 @@
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
             },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",
               "items": {
@@ -3838,6 +3946,10 @@
               },
               "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
               "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
             },
             "unit_warnings": {
               "description": "Fields set to null because provider values conflicted or could not be converted.",

@@ -128,6 +128,13 @@ def make_error(code: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"error": code, "detail": detail, **extra}
 
 
+def cooldown_fields(wait: Optional[float]) -> dict[str, int]:
+    """Keep a known wait on both complete refusals and partial results."""
+    if isinstance(wait, (int, float)) and math.isfinite(wait) and wait >= 0:
+        return {"retry_after_seconds": math.ceil(wait)}
+    return {}
+
+
 def error_from_upstream(
     detail: str, *, status: Optional[int] = None, retry_after: Optional[float] = None, **context: Any
 ) -> dict[str, Any]:
@@ -147,8 +154,7 @@ def error_from_upstream(
         code = "auth_failed"
     elif status == 429:
         code = "rate_limited"
-        if isinstance(retry_after, (int, float)) and math.isfinite(retry_after) and retry_after >= 0:
-            context["retry_after_seconds"] = math.ceil(retry_after)
+        context.update(cooldown_fields(retry_after))
     elif status is not None and 400 <= status < 500:
         code = "invalid_argument"
     else:

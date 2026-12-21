@@ -27,6 +27,10 @@ Report missing items and compute only from available values. This guidance
 applies to Python calls after the transport's internal recovery. The client
 does not automatically replay a batch.
 
+A partial `get_short_data` result keeps the successful section under `data`
+and names failed sections in `errors`. A top-level `retry_after_seconds`
+applies to the failed section. Request only that section once the wait expires.
+
 Agent-authored code consumes the return values at runtime. The schema,
 docstring and results are all contracts. This document covers the
 market-data MCP servers (`price_data`, `options`, `fundamentals`,
@@ -112,6 +116,17 @@ Envelope fields like `count` and pagination offsets are outside that map.
 The screener compares London price thresholds in pence and returns prices in
 pounds. The four servers publish the shared unit rule in `x-compact-note`
 so the agent sees it once before calling any of them.
+
+### Coordinating an upgrade or rollback
+
+Before switching the data service, ship the web readers that understand both
+saved artifact shapes. Keep these readers on rollback. Older clients miss
+rows under `data` and need a refresh. Switch the data service and the
+LangAlpha workers together, service first, then refresh generated wrappers.
+
+Keep the Compact setting unavailable until all workers accept it. A worker
+that accepts only Summary and Detailed skips a server saved as Compact.
+Before rolling back to such workers, reset Compact entries to Summary.
 
 ### Migrating saved scripts
 

@@ -761,7 +761,8 @@ class TestGetShortData:
         assert fetch.await_args.kwargs["data_type"] == "short_interest"
 
     @pytest.mark.asyncio
-    async def test_partial_error_is_annotated_not_fatal(self):
+    @pytest.mark.parametrize("wait", [None, 60.2])
+    async def test_partial_error_is_annotated_not_fatal(self, wait):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         canned = {
@@ -769,6 +770,8 @@ class TestGetShortData:
             "short_interest": [_SHORT_INTEREST_ROW],
             "short_volume_error": "boom",
         }
+        if wait is not None:
+            canned.update(rate_limited=True, retry_after=wait)
         with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
              patch.object(mod._langalpha_data, "fetch_short_data", new=AsyncMock(return_value=canned)):
             result = await mod.get_short_data("AAPL")
@@ -776,6 +779,7 @@ class TestGetShortData:
         assert_ok_envelope(result)  # still a success envelope
         assert "short_interest" in result["data"]
         assert result["errors"]["short_volume"] == "boom"
+        assert result.get("retry_after_seconds") == (61 if wait is not None else None)
 
     @pytest.mark.asyncio
     async def test_all_sections_failed(self):
