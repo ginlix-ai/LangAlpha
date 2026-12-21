@@ -8,6 +8,7 @@ import { createRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { draftKeys, flushDrafts, scheduleDraftSave } from '@/lib/composerDrafts';
+import { LA_AGENT_COMMAND } from '@/pages/ChatAgent/utils/laGrammar.generated';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
 import type { QuoteOrigin } from '../chat-input.types';
 
@@ -43,9 +44,11 @@ function renderInput(draftKey?: string) {
 const ANALYST: QuoteOrigin = { kind: 'message', speaker: 'Analyst' };
 
 describe('ChatInput — giveBack', () => {
+  const current: string = LA_AGENT_COMMAND;
+  const previous = current === 'la' ? 'quillbox' : 'la';
   const saved = {
     kind: 'chip', source: 'side-chat', parentId: 'p', sideId: 's', label: 'Aside',
-    snippet: 'Read these side chat turns for context with quillbox threads output s --from-turn 1 --to-turn 2 --through two',
+    snippet: `Read these side chat turns for context with ${previous} threads output s --from-turn 1 --to-turn 2 --through two`,
     after: null, throughTurn: 2, bookmark: 'two',
   } as const;
 
@@ -56,7 +59,7 @@ describe('ChatInput — giveBack', () => {
     const { box, onSend } = renderInput(key);
     fireEvent.keyDown(box, { key: 'Enter' });
     const sent = onSend.mock.calls[0][0];
-    const snippet = saved.snippet.replace('quillbox', 'la');
+    const snippet = saved.snippet.replace(`with ${previous} `, `with ${current} `);
     expect(sent.message).toContain(snippet);
     expect(sent.mentions).toEqual([{ ...saved, snippet }]);
   });
