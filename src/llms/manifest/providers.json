@@ -622,10 +622,33 @@
         "description": "DeepSeek V4.1 Flash served by MiniMax on the Token Plan / Coding Plan, with thinking that can be turned off, image input and 1M context",
         "context_window": 1000000,
         "pricing": {
-          "input": 0.15,
-          "output": 0.6,
-          "cached_input": 0.003,
-          "unit": "per_1m_tokens"
+          "input": 0.3,
+          "output": 1.2,
+          "cached_input": 0.006,
+          "unit": "per_1m_tokens",
+          "peak_utc": [
+            [
+              1,
+              4
+            ],
+            [
+              6,
+              10
+            ]
+          ],
+          "peak_days": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "peak_days_utc_offset": 8,
+          "off_peak": {
+            "input": 0.15,
+            "output": 0.6,
+            "cached_input": 0.003
+          }
         }
       }
     ],
