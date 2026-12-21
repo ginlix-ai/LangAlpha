@@ -9,8 +9,8 @@ import { StockScreenerTable } from '../chat/ScreenerPanel';
 import SecFilingViewer from '../chat/SecFilingViewer';
 import { StockPriceChart } from '../chat/StockPricePanel';
 
-const hasRows = (key: string) => (data: Record<string, unknown>): boolean => {
-  const rows = data[key];
+const hasRows = (key: string, legacyKey?: string) => (data: Record<string, unknown>): boolean => {
+  const rows = data[key] ?? (legacyKey && data[legacyKey]);
   return Array.isArray(rows) && rows.length > 0;
 };
 
@@ -32,8 +32,8 @@ const chatPanels: ChatPanelsPart = {
     quote: { Panel: QuotePanel, accepts: hasRows('quotes') },
     stock_screener: { Panel: StockScreenerTable },
     // An error or an empty result has no rows.
-    options_chain: { Panel: OptionsChainPanel, accepts: hasRows('results') },
-    market_movers: { Panel: MarketMoversPanel, accepts: hasRows('results') },
+    options_chain: { Panel: OptionsChainPanel, accepts: hasRows('data', 'results') },
+    market_movers: { Panel: MarketMoversPanel, accepts: hasRows('data', 'results') },
     sec_filing: { Panel: SecFilingViewer },
   },
 };

@@ -152,6 +152,9 @@ describe('McpServerModal: one field, kind detected from it', () => {
     expect(screen.getByText(/before it calls this connector's tools/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /summary/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /detailed/i })).toBeInTheDocument();
+    const compact = screen.getByRole('button', { name: 'Compact' });
+    fireEvent.click(compact);
+    expect(compact).toHaveAttribute('aria-pressed', 'true');
     const checkbox = screen.getByRole('checkbox', { name: /use my keys to list its tools/i });
     expect(checkbox).not.toBeChecked();
   });

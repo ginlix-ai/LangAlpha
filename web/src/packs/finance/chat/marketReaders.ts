@@ -14,6 +14,16 @@ import type { Freshness } from '@/types/market';
 import { percentMove } from '@/lib/priceMove';
 import { finite, isRecord, record, records, text } from '@/pages/ChatAgent/components/charts/cardReaders';
 
+/** Current artifacts store rates as fractions. Saved cards carry percentages. */
+function asPercent(value: unknown): number | undefined {
+  const fraction = finite(value);
+  return fraction === undefined ? undefined : fraction * 100;
+}
+
+function instantMs(value: unknown): number | null {
+  return typeof value === 'string' ? finite(Date.parse(value)) ?? null : null;
+}
+
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
@@ -35,12 +45,40 @@ export interface MarketOverviewUnwrap {
   hasSectors: boolean;
 }
 
-/**
- * The composite `market_overview` artifact's nested market_indices and
- * sector_performance artifacts (carried verbatim under `indices` and
- * `sectors`), and whether each holds anything to draw.
- */
+/** Adapt normalized rows to the index and sector cards also used by saved messages. */
 export function unwrapMarketOverview(artifact: Record<string, unknown>): MarketOverviewUnwrap {
+  const data = record(artifact.data);
+  if (data) {
+    const indices = records(data.indices);
+    const sectors = records(data.sectors).filter((s) => finite(s.change_fraction) !== undefined);
+    const entries = indices.map((row) => {
+      const stats = record(row.stats);
+      const freshness = record(row.freshness);
+      return [row.symbol, {
+        ...row,
+        stats: stats && {
+          ...stats,
+          period_change_pct: asPercent(stats.period_change_fraction),
+          volatility: asPercent(stats.volatility),
+        },
+        freshness: freshness && {
+          ...freshness,
+          expected_latest: instantMs(freshness.expected_latest),
+          actual_latest: instantMs(freshness.actual_latest),
+        },
+      }];
+    });
+    return {
+      indicesArtifact: { indices: Object.fromEntries(entries) },
+      sectorsArtifact: {
+        date: artifact.sector_date,
+        in_progress: artifact.sectors_in_progress,
+        sectors: sectors.map((s) => ({ sector: s.sector, changePercentage: asPercent(s.change_fraction) })),
+      },
+      hasIndices: indices.length > 0,
+      hasSectors: sectors.length > 0,
+    };
+  }
   const indicesArtifact = record(artifact.indices);
   const sectorsArtifact = record(artifact.sectors);
   const indices = record(indicesArtifact?.indices);
@@ -211,8 +249,9 @@ export interface StockPrices {
 export function readStockPrices(artifact: Record<string, unknown>): StockPrices {
   const symbol = text(artifact.symbol);
   const tz = timezoneForSymbol(symbol);
-  const stats = record(artifact.stats);
-  const sentRows = records(artifact.ohlcv);
+  const data = record(artifact.data);
+  const stats = record(data?.stats ?? artifact.stats);
+  const sentRows = records(data?.ohlcv ?? artifact.ohlcv);
   const usTradeDate = onUSTradeCalendar(symbol);
   const days = chartBars(sentRows, tz, usTradeDate);
   const intraday = chartBars(artifact.chart_ohlcv, tz);
@@ -236,11 +275,11 @@ export function readStockPrices(artifact: Record<string, unknown>): StockPrices 
       }
       : null,
     chartBars: inTimeOrder(intraday.length ? intraday : days),
-    changePct: finite(stats?.period_change_pct),
+    changePct: asPercent(stats?.period_change_fraction) ?? finite(stats?.period_change_pct),
     high: finite(stats?.period_high),
     low: finite(stats?.period_low),
     avgVolume: finite(stats?.avg_volume),
-    volatility: finite(stats?.volatility),
+    volatility: data ? asPercent(stats?.volatility) : finite(stats?.volatility),
     ma20: finite(stats?.ma_20),
     ma50: finite(stats?.ma_50),
     freshness: asFreshness(artifact.freshness),
@@ -410,25 +449,25 @@ const asOptionType = (v: unknown): OptionType | undefined => (v === 'call' || v 
 
 /** The rows of a `get_options_chain` artifact, in either shape it has had. */
 export function readOptionsChain(artifact: Record<string, unknown>, toolArgs?: Record<string, unknown>): OptionsChain {
-  const raw = records(artifact.results);
+  const raw = records(artifact.data ?? artifact.results);
   const rows = raw.map((c): OptionRow => {
     const session = record(c.session);
     return {
-      ticker: text(c.ticker) ?? '',
+      ticker: text(c.symbol ?? c.ticker) ?? '',
       type: asOptionType(c.contract_type) ?? asOptionType(artifact.contract_type),
       strike: finite(c.strike_price),
       expiry: text(c.expiration_date),
       last: finite(session?.close),
       change: finite(session?.change),
-      changePct: finite(session?.change_percent),
+      changePct: asPercent(session?.change_fraction) ?? finite(session?.change_percent),
       volume: finite(session?.volume),
       low: finite(session?.low),
       high: finite(session?.high),
       stale: session?.stale === true,
-      updated: text(session?.last_updated),
+      updated: text(session?.last_updated)?.replace('T', ' '),
     };
   });
-  const underlying = text(artifact.underlying) ?? text(raw[0]?.underlying_ticker) ?? text(toolArgs?.underlying)?.toUpperCase();
+  const underlying = text(artifact.underlying) ?? text(raw[0]?.underlying_ticker) ?? text(toolArgs?.symbol ?? toolArgs?.underlying)?.toUpperCase();
   return {
     underlying,
     rows,
@@ -464,16 +503,16 @@ export interface MarketMovers {
  * day's close, and the volume is the day's.
  */
 export function readMarketMovers(artifact: Record<string, unknown>, toolArgs?: Record<string, unknown>): MarketMovers {
-  const rows = records(artifact.results).map((s): MoverRow => {
+  const rows = records(artifact.data ?? artifact.results).map((s): MoverRow => {
     const day = record(s.day);
     const trade = record(s.last_trade ?? s.lastTrade);
     const symbol = text(s.symbol) ?? text(s.ticker) ?? '';
     return {
       symbol,
-      name: text(s.name) ?? text(s.companyName),
+      name: text(s.name) ?? text(s.company_name ?? s.companyName),
       price: finite(s.price) ?? finite(trade?.price) ?? finite(trade?.p) ?? finite(day?.close) ?? finite(day?.c),
       change: finite(s.change) ?? finite(s.todaysChange),
-      changePct: finite(s.change_percent) ?? finite(s.todaysChangePerc) ?? finite(s.changesPercentage),
+      changePct: asPercent(s.change_fraction) ?? finite(s.change_percent) ?? finite(s.todaysChangePerc) ?? finite(s.changesPercentage),
       volume: finite(s.volume) ?? finite(day?.volume) ?? finite(day?.v),
       currency: resolveCurrency(text(s.currency), symbol),
     };
@@ -519,20 +558,20 @@ export interface Screen {
 
 export function readScreener(artifact: Record<string, unknown>): Screen {
   return {
-    rows: records(artifact.results).map((s): ScreenerRow => {
+    rows: records(artifact.data ?? artifact.results).map((s): ScreenerRow => {
       const symbol = text(s.symbol);
       return {
         symbol,
-        name: text(s.companyName),
+        name: text(s.company_name ?? s.companyName),
         price: finite(s.price),
-        marketCap: finite(s.marketCap),
-        changePct: finite(s.change),
+        marketCap: finite(s.market_cap ?? s.marketCap),
+        changePct: asPercent(s.change_fraction) ?? finite(s.change),
         volume: finite(s.volume),
         beta: finite(s.beta),
-        dividend: finite(s.lastAnnualDividend),
+        dividend: finite(s.last_annual_dividend ?? s.lastAnnualDividend),
         sector: text(s.sector),
         industry: text(s.industry),
-        exchange: text(s.exchangeShortName),
+        exchange: text(s.exchange_short_name ?? s.exchangeShortName),
         country: text(s.country),
         // A screen can mix venues, so money resolves per row. The producer names
         // each row's currency, null for an unknown venue; a row saved before it

@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import chatTools from '../../slots/chatTools';
+import { readOptionsChain } from '../marketReaders';
 import { InlineOptionsChainCard } from '../InlineOptionsChainCard';
 import { OptionsChainPanel } from '../OptionsMoversPanels';
 
@@ -49,5 +51,19 @@ describe('OptionsChainPanel', () => {
     expect(screen.getByText('$15.00').closest('.term-stale')).toBeNull();
     expect(container.querySelectorAll('.term-stale')).toHaveLength(5);
     expect(container.querySelector('.term-stale .term-range')).not.toBeNull();
+  });
+});
+
+describe('Market tool arguments in current and replayed calls', () => {
+  it.each([{ symbol: 'ZZZZ' }, { underlying: 'ZZZZ' }])('shows the stock for %o', (args) => {
+    expect(readOptionsChain({}, args).underlying).toBe('ZZZZ');
+    expect(chatTools.tools.get_options_chain.inProgress?.(args, null)).toContain('ZZZZ');
+  });
+
+  it('identifies the same intraday chart with either spelling', () => {
+    const summary = chatTools.tools.manage_chart_layers.summary!;
+    const hourly = summary({ symbol: 'ZZZZ', interval: '1hour' });
+    expect(hourly).toEqual(summary({ symbol: 'ZZZZ', timeframe: '1hour' }));
+    expect(hourly).not.toEqual(summary({ symbol: 'ZZZZ' }));
   });
 });
