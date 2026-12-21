@@ -69,15 +69,15 @@ def test_launcher_finds_a_complete_carried_browser(tmp_path, machine, folder):
     assert run().stdout.strip() == "system"
 
 
-def test_launcher_edits_leave_the_catalog_and_runtime_stamps_alone(monkeypatch):
+def test_launcher_edits_preserve_catalog_runtime_and_shared_helper_stamps(monkeypatch):
     profiles = (None, bootstrap.MINIMAL_GROUPS | {"browsing"})
     before = [(bootstrap.recipe_hash(g), bootstrap.recipe_hash(g, bundle="a" * 64)) for g in profiles]
-    layer = bootstrap.layer_hashes()["browsers"]
+    layers = [bootstrap.layer_hashes(g) for g in profiles]
     monkeypatch.setattr(launcher_scripts, "LAUNCHER", "another forwarding script")
-    for groups, (catalog, runtime) in zip(profiles, before, strict=True):
+    for groups, (catalog, runtime), layer in zip(profiles, before, layers, strict=True):
         assert bootstrap.recipe_hash(groups) == catalog
         assert bootstrap.recipe_hash(groups, bundle="a" * 64) == runtime
-        assert bootstrap.layer_hashes(groups)["browsers"] != layer
+        assert bootstrap.layer_hashes(groups) == layer
 
 
 @pytest.mark.parametrize("joining", [False, True])
@@ -96,7 +96,7 @@ def test_refresh_only_managed_scripts_and_retry_failed_writes(tmp_path, joining)
     python.symlink_to("/bin/sh")
     (runtime / ".bootstrap").write_text(bootstrap.recipe_hash())
     layers = runtime / ".bootstrap.layers"
-    layers.write_text(f"packages=keep\nbrowsers={bootstrap._launcher_update(None)}\n")
+    layers.write_text(f"packages=keep\nbrowsers={bootstrap.layer_hashes()['browsers']}\n")
 
     def build(name, executable="chrome"):
         path = runtime / "ms-playwright" / name / "linux" / executable
@@ -164,6 +164,17 @@ def test_refresh_only_managed_scripts_and_retry_failed_writes(tmp_path, joining)
                     directory.chmod(0o700)
                 assert old.read_text() == launcher_scripts.SYSTEM_LAUNCHER
                 assert run(check) == "join"
+        # Enumeration can fail after the permission checks at either level.
+        scan = tools / "find"
+        for name in ("ms-playwright", "chromium-1248"):
+            scan.write_text(
+                f'#!/bin/sh\ncase "$1" in */{name}) exit 1;; esac\nexec /usr/bin/find "$@"\n'
+            )
+            scan.chmod(0o755)
+            run(install)
+            assert old.read_text() == launcher_scripts.SYSTEM_LAUNCHER
+            assert run(check) == "join"
+        scan.unlink()
     failure = tools / "mktemp"
     failure.write_text("#!/bin/sh\nexit 1\n")
     failure.chmod(0o755)
@@ -206,7 +217,7 @@ def test_busy_lock_defers_only_the_refresh_and_never_a_repair(tmp_path):
         tool.parent.mkdir(parents=True, exist_ok=True)
         tool.symlink_to("/usr/bin/true")
     (runtime / ".bootstrap").write_text(plan.fingerprint)
-    (runtime / ".bootstrap.layers").write_text(f"browsers={bootstrap._launcher_update(plan.groups)}\n")
+    (runtime / ".bootstrap.layers").write_text(f"browsers={bootstrap.layer_hashes(plan.groups)['browsers']}\n")
     script = bootstrap.bootstrap_script(lock_wait_s=0, computer="mine", plan=plan, join_only=True)
 
     def start():
@@ -217,6 +228,10 @@ def test_busy_lock_defers_only_the_refresh_and_never_a_repair(tmp_path):
 
     with (tmp_path / bootstrap.STATE_DIR / bootstrap.LOCK_FILE).open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        assert start() == 0
+        # A sibling refreshed the shared runtime after our initial probe.
+        with (runtime / ".bootstrap.layers").open("a") as layers:
+            layers.write(f"launcher={bootstrap._hash(launcher_scripts.LAUNCHER)}\n")
         assert start() == 0
         (computer / bootstrap.REPAIR_REQUEST).touch()
         assert start() == 75

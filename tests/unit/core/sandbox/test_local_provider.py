@@ -269,7 +269,7 @@ class TestInstallGroups:
             "packages": digest(packages),
             "browsers": digest(
                 bootstrap.SANDBOX_PLAYWRIGHT_VERSION,
-                bootstrap.launcher.LAUNCHER,
+                bootstrap.launcher.SYSTEM_LAUNCHER,
                 bootstrap.launcher.MISSING_BROWSERS,
             ),
         }

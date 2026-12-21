@@ -79,7 +79,7 @@ with sync_playwright() as p:
 """
 
 
-def launcher_steps(venv_bin: str, recorded: str) -> str:
+def launcher_steps(venv_bin: str, recorded: str, version: str) -> str:
     """Leaves the launcher where Playwright looks for its browser."""
     return f"""  # Left unstamped when it fails, so the next start tries it again, and
   # never failing the install: browsing alone goes without. set -e does not
@@ -93,20 +93,22 @@ def launcher_steps(venv_bin: str, recorded: str) -> str:
         printf '%s' {shlex.quote(LAUNCHER)} > "$f" && chmod 755 "$f"; }} || exit 1
     done; then
     record browsers {recorded}
+    record launcher {version} || echo "Could not record the launcher update. Will retry on the next start." >&2
   else
     echo "Playwright's browser launcher was not set up." >&2
   fi
 """
 
 
-def refresh_steps(previous: str, recorded: str) -> str:
+def refresh_steps(browsers: str, version: str) -> str:
     """Refresh only our scripts, never delete a directory on a live runtime.
 
     A Playwright download can replace a build without taking the bootstrap
     lock. Work from inside the executable directory so a rename cannot
     redirect the final write into the replacement build.
     """
-    return f"""current browsers {previous} || return 0
+    return f"""current browsers {browsers} || return 0
+  current launcher {version} && return 0
   [ "$(uname -s)" = Linux ] || return 0
   (
     # A glob silently skips inaccessible directories. Only acknowledge
@@ -115,13 +117,13 @@ def refresh_steps(previous: str, recorded: str) -> str:
     [ ! -L "$cache" ] || exit 1
     [ -e "$cache" ] || exit 0
     [ -d "$cache" ] && [ -r "$cache" ] && [ -x "$cache" ] || exit 1
-    for build in "$cache"/chromium*; do
-      [ -d "$build" ] && [ ! -L "$build" ] || continue
+    find "$cache" -mindepth 1 -maxdepth 1 -type d -name 'chromium*' -print0 |
+    while IFS= read -r -d '' build; do
       [ -x "$build" ] || exit 1
       [ -f "$build/.langalpha-launcher" ] && [ ! -e "$build/INSTALLATION_COMPLETE" ] || continue
       [ -r "$build" ] || exit 1
-      for dir in "$build"/*/; do
-        [ -d "$dir" ] && [ ! -L "${{dir%/}}" ] || continue
+      find "$build" -mindepth 1 -maxdepth 1 -type d -print0 |
+      while IFS= read -r -d '' dir; do
         (
           cd "$dir" || exit 1
           for file in chrome chrome-headless-shell headless_shell; do
@@ -139,7 +141,7 @@ def refresh_steps(previous: str, recorded: str) -> str:
             printf '%s' {shlex.quote(LAUNCHER)} > "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$file" || exit 1
           done
         ) || exit 1
-      done
-    done
+      done || exit 1
+    done || exit 1
   ) || {{ echo "Could not update Playwright launchers. Will retry on the next start." >&2; return 0; }}
-  record browsers {recorded} || echo "Could not record the launcher update. Will retry on the next start." >&2"""
+  record launcher {version} || echo "Could not record the launcher update. Will retry on the next start." >&2"""

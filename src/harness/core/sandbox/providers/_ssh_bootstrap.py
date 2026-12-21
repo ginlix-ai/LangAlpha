@@ -310,7 +310,7 @@ def recipe_hash(groups: frozenset[str] | None = None, *, bundle: str = "") -> st
         "python": PYTHON_VERSION,
         "packages": package_requirements(groups),
         "ripgrep": [RIPGREP_VERSION, _RIPGREP_SHA256],
-        "browsers": _browser_hash(groups, launcher.SYSTEM_LAUNCHER),
+        "browsers": _browser_hash(groups),
         "revision": RECIPE_REVISION,
     }
     if bundle:
@@ -331,23 +331,25 @@ def layer_hashes(groups: frozenset[str] | None = None) -> dict[str, str]:
     hash changes. ``browsers`` is empty where there is no Playwright to set up."""
     return {
         "packages": _hash(package_requirements(groups)),
-        "browsers": _browser_hash(groups, launcher.LAUNCHER),
+        "browsers": _browser_hash(groups),
     }
 
 
-def _launcher_update(groups: frozenset[str] | None) -> str:
-    """Only the original system-only forwarding scripts need the cache fallback."""
+def _launcher_browser_layer(groups: frozenset[str] | None) -> str:
+    """Only profiles with forwarding scripts need in-place launcher updates."""
     if groups is not None and ("browsing" not in groups or "chromium" in groups):
         return ""
-    return _browser_hash(groups, launcher.SYSTEM_LAUNCHER)
+    return _browser_hash(groups)
 
 
-def _browser_hash(groups: frozenset[str] | None, script: str) -> str:
+def _browser_hash(groups: frozenset[str] | None) -> str:
+    # Both versions of a rolling deployment must be able to finish the same
+    # helper candidate. Track in-place launcher edits outside that contract.
     if groups is not None and "browsing" not in groups:
         return ""
     if groups is not None and "chromium" in groups:
         return _hash(SANDBOX_PLAYWRIGHT_VERSION, _CHROMIUM_INSTALL)
-    return _hash(SANDBOX_PLAYWRIGHT_VERSION, script, launcher.MISSING_BROWSERS)
+    return _hash(SANDBOX_PLAYWRIGHT_VERSION, launcher.SYSTEM_LAUNCHER, launcher.MISSING_BROWSERS)
 
 
 def phase_seconds(output: str) -> dict[str, float]:
@@ -480,7 +482,7 @@ def _browsers_layer(
     steps = (
         _chromium_steps(p, recorded)
         if groups is not None and "chromium" in groups
-        else launcher.launcher_steps(p.venv_bin, recorded)
+        else launcher.launcher_steps(p.venv_bin, recorded, _hash(launcher.LAUNCHER))
     )
     # An interrupted helper finalization can have recorded a launcher layer
     # without publishing the final stamp. Recreate its launchers on replay.
@@ -615,8 +617,8 @@ def bootstrap_script(
     interpreter = "/usr/bin/python3.12" if system else f"{PYTHON_VERSION} --python-preference only-managed"
     want = recipe_hash(groups, bundle=bundle)
     layers = layer_hashes(groups)
-    previous = _launcher_update(groups)
-    refresh = launcher.refresh_steps(previous, layers["browsers"]) if previous else ":"
+    browser_layer = _launcher_browser_layer(groups)
+    refresh = launcher.refresh_steps(browser_layer, _hash(launcher.LAUNCHER)) if browser_layer else ":"
     uv_sha = " ".join(f"{a}={s}" for a, s in _UV_SHA256.items())
     rg_sha = " ".join(f"{a}={s}" for a, s in _RIPGREP_SHA256.items())
     if bundle:
@@ -661,10 +663,10 @@ read_active() {{
 }}
 phase lock
 if ! lock 0; then
-  # Cache discovery is optional. Never wait for another computer's
-  # install just to refresh an otherwise usable runtime.
+  # A sibling may have finished the refresh since the unlocked probe.
+  # Either way a healthy stamped runtime can start without the lock.
   read_active
-  if [ -n "$R" ] && {f"current browsers {previous}" if previous else "false"} && stamped "$R"; then phase end; exit 0; fi
+  if [ -n "$R" ] && {f"current browsers {browser_layer}" if browser_layer else "false"} && stamped "$R"; then phase end; exit 0; fi
   lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
 fi
 # Under the lock, so a removal that held it may have taken them.
@@ -936,9 +938,10 @@ esac
 """
     # A launcher update needs the lock, but no archive transfer.
     refresh = ""
-    if previous := _launcher_update(groups):
+    if browser_layer := _launcher_browser_layer(groups):
         refresh = (
-            f'if grep -qxF browsers={previous} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null '
+            f'if ! grep -qxF launcher={_hash(launcher.LAUNCHER)} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null '
+            f'&& grep -qxF browsers={browser_layer} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null '
             '&& [ "$(uname -s)" = Linux ]; then echo join; exit 0; fi; '
         )
     shared = ""
