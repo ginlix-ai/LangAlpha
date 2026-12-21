@@ -31,6 +31,12 @@ RECORDS_BY_KEY: dict[str, Any] = {
     "additionalProperties": {"type": "array", "items": {"type": "object"}},
 }
 
+
+def record_sections(*names: str) -> dict[str, Any]:
+    """Named row lists. A partial reply may omit an unavailable section."""
+    return {**RECORDS_BY_KEY, "properties": dict.fromkeys(names, RECORDS)}
+
+
 #: Single record object.
 OBJECT: dict[str, Any] = {"type": "object"}
 
@@ -140,7 +146,7 @@ def union_schema(
     }
 
 
-def envelope_schema(
+def _envelope_properties(
     data_shape: dict[str, Any],
     *,
     frame: tuple[str, ...] = (),
@@ -161,7 +167,28 @@ def envelope_schema(
     props["source"] = described(STR, "Upstream data source.")
     if echo:
         props.update(echo)
-    return union_schema(props, ("count", "data", "source"))
+    return props
+
+
+def envelope_schema(data_shape: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return union_schema(_envelope_properties(data_shape, **kwargs), ("count", "data", "source"))
+
+
+def market_envelope_schema(data_shape: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    """The four normalized servers publish the same schema at registration and discovery."""
+    props = _envelope_properties(data_shape, **kwargs)
+    props["units"] = described(
+        {"type": "object", "additionalProperties": STR},
+        "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). "
+        "For per_row, check the row. Verify unknown or provider units before calculating.",
+    )
+    props["retry_after_seconds"] = described(
+        INT, "Minimum wait for a rate-limited request or section. Keep any successful data."
+    )
+    props["unit_warnings"] = described(
+        STR_LIST, "Fields set to null because provider values conflicted or could not be converted."
+    )
+    return union_schema(props, ("count", "data", "source", "units"))
 
 
 class _EnvelopeBase(RootModel[dict[str, Any]]):

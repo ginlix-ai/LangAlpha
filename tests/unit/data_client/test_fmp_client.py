@@ -224,15 +224,16 @@ class TestEconomicIndicatorWindowWalk:
         monkeypatch.setattr(macro, "get_fmp_client", AsyncMock(return_value=client))
         try:
             result = await macro.get_economic_indicator("CPI", limit=200)
-            assert result["data"][-1]["date"] == "2010-03-01"
+            assert result["data"][0]["date"] == "2010-03-01"
+            assert result["data"][-1]["date"] == "2026-10-01"
             assert result["limit_reached"] and "truncated" not in result
             older = await macro.get_economic_indicator(
-                "CPI", from_date="2000-01-01", to_date="2010-02-28", limit=200
+                "CPI", start_date="2000-01-01", end_date="2010-02-28", limit=200
             )
-            assert older["count"] == 122 and older["data"][-1]["date"] == "2000-01-01"
+            assert older["count"] == 122 and older["data"][0]["date"] == "2000-01-01"
             assert "truncated" not in older and "limit_reached" not in older
             bad = await macro.get_economic_indicator(
-                "CPI", from_date="2010-02-01", to_date="2010-01-01"
+                "CPI", start_date="2010-02-01", end_date="2010-01-01"
             )
             assert bad["error"] == "invalid_argument"
         finally:

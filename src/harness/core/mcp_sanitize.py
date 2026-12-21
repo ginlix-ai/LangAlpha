@@ -156,6 +156,39 @@ def vault_refs(value: str) -> list[str]:
     return VAULT_REF_RE.findall(value or "")
 
 
+def compact_data_shape(output_schema: object) -> str:
+    """Describe just the first level of an envelope's data, omitting plain lists."""
+    props = output_schema.get("properties") if isinstance(output_schema, dict) else None
+    data = props.get("data") if isinstance(props, dict) else None
+    if not isinstance(data, dict):
+        return ""
+    variants = data.get("anyOf", [data])
+    if not isinstance(variants, list) or not 1 <= len(variants) <= 2:
+        return ""
+    shapes = []
+    for variant in variants:
+        if not isinstance(variant, dict):
+            return ""
+        if variant.get("type") == "array":
+            shapes.append("list")
+        elif variant.get("type") == "object":
+            fields = variant.get("properties", {})
+            if not isinstance(fields, dict):
+                return ""
+            if not fields:
+                shapes.append("record")
+            elif len(fields) <= 8 and all(
+                isinstance(k, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]{0,39}", k) for k in fields
+            ):
+                shapes.append("{" + ", ".join(fields) + "}")
+            else:
+                return ""
+        else:
+            return ""
+    hint = " | ".join(dict.fromkeys(shapes))
+    return hint if hint != "list" and len(hint) <= 128 else ""
+
+
 def read_only_hint(tool: object) -> bool:
     """Only for documentation. Server annotations never grant permission."""
     annotations = getattr(tool, "annotations", None)

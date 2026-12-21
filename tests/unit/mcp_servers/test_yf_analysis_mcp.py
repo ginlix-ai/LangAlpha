@@ -278,7 +278,7 @@ class TestGetNews:
                 "link": "https://example.com/article2",
             },
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=2)
         assert result["data"][0]["title"] == "Apple announces new product"
 
@@ -313,7 +313,7 @@ class TestGetNews:
 
     def test_tab_parameter(self, mock_ticker, mock_search):
         mock_ticker.get_news.return_value = []
-        get_news("AAPL", count=5, tab="press releases")
+        get_news("AAPL", limit=5, tab="press releases")
         mock_ticker.get_news.assert_called_once_with(count=5, tab="press releases")
 
     def test_empty_primary_falls_back_to_search_in_the_same_shape(
@@ -331,7 +331,7 @@ class TestGetNews:
                 "relatedTickers": ["AAPL", "MSFT"],
             }
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=1)
         assert result["data"][0] == {
             "id": "abc",
@@ -366,7 +366,7 @@ class TestGetNews:
         mock_search.return_value.news = [
             {"uuid": "abc", "title": "Headline", "providerPublishTime": 1700000000}
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=1)
         assert result["data"][0]["content"]["title"] == "Headline"
 

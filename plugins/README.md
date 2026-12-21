@@ -49,7 +49,7 @@ instead of bending `mcp.json`:
       "<mcp.json key>": {
         "description": "one line, shown in the UI and the prompt",
         "instruction": "when and how the agent should reach for it",
-        "tool_exposure_mode": "summary | detailed",
+        "tool_exposure_mode": "summary | compact | detailed",
         "vault_blueprints": [{ "name": "...", "label": "...", "regex": "..." }],
         "icon": "brand.example.com",
         "tool_word": "web"
@@ -71,8 +71,16 @@ instead of bending `mcp.json`:
 
 - **`servers`** is keyed by the `mcp.json` entry key. `description` and
   `instruction` reach the agent's prompt, so they are worth writing carefully;
-  `tool_exposure_mode` decides whether the agent sees full tool signatures
-  (`detailed`) or a summary. A server's `icon` is for one whose brand is not
+  `tool_exposure_mode` sets how much the agent sees up front. `summary` shows
+  the tool count. [`compact`](#compact-tool-discovery) lists Python signatures with
+  defaults, collection types and choices derived from the wrapper schemas.
+  A shared `x-compact-note` on all of a bundled server's input schemas
+  adds one line for the servers that share it. The four bundled market
+  servers use it for [result units](../mcp_servers/AGENT_CONTRACT.md#result-units).
+  `detailed` includes parameter types, return types and tool descriptions.
+  Full docs stay available in every mode. User and organization servers fall
+  back to counts above 25 tools or 8,000 characters per listing.
+  A server's `icon` is for one whose brand is not
   the package's, and takes the same values as the package's below. An
   uploaded plugin may declare `description`, `instruction`,
   `tool_exposure_mode` and `icon` too; `vault_blueprints` is read here only,
@@ -135,6 +143,74 @@ instead of bending `mcp.json`:
   ship their logo with the frontend instead, so a self-host with no outbound
   network still draws them. An uploaded plugin without one shows its
   homepage's mark, or the account's avatar when that homepage is on GitHub.
+
+## Compact tool discovery
+
+Set `tool_exposure_mode` to `compact` and publish choices in each tool's
+`inputSchema.properties`. The listing follows the schema returned by
+`tools/list` on discovery. It uses the wrapper's Python names and defaults.
+The same rules apply to bundled and connected servers.
+
+The registry adds one Python example above the listing. It takes the first
+short, validated read-only call from a visible bundled server in compact
+mode, in the agent's preferred server order. Declare `readOnlyHint` and
+supply [input examples](../mcp_servers/AGENT_CONTRACT.md#examples-for-generated-calls).
+If the output schema declares `data` as an array, the example prints its
+last three rows alongside the envelope metadata and preserves an error
+reply. Otherwise it prints up to 500 characters. Keep server
+instructions for constraints such as required date ranges. If no eligible
+call exists, the listing omits the example.
+
+- Declare `outputSchema.properties.data` to make compact discovery show the
+  result shape. Plain arrays need no hint. Objects show `→ record` or their
+  top-level `properties`, for example `→ {titles, authors}`. A two-way
+  `anyOf` can show `→ list | {titles, authors}`. Explain which input selects
+  the shape in the server instruction. These are possible keys, and a partial
+  result can omit a section. Keep record fields in the tool docs. Hints are
+  limited to eight short identifiers and 128 characters. Connected servers
+  pick them up on the next discovery.
+- Use `enum` for a closed set. Up to ten short scalar values appear in full.
+  Longer sets show the first three as examples. Put common values first.
+  Identical choices for the same argument appear once per server. If the
+  choices differ, the listing names the tools they apply to.
+- Use `examples` on an open argument. Two or more examples show up to five
+  with `e.g.`. One example stays in the generated docs. Short tokens such
+  as `1hour` and `en-US` work best. Long or complex values stay out of the
+  listing.
+- To narrow an enum based on one other argument, add `x-enum-by` to the
+  dependent property. Use the sibling's wire name and map its string values
+  to subsets of the full enum. Unlisted cases keep the full set. This
+  extension guides discovery. The server still validates the combination.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "format": {"type": "string", "enum": ["png", "svg"]},
+    "scale": {
+      "type": "integer",
+      "enum": [1, 2, 3],
+      "default": 1,
+      "x-enum-by": {"format": {"svg": [1]}}
+    }
+  },
+  "required": ["format"]
+}
+```
+
+A tool named `export_image` with this schema appears as
+
+```text
+- export_image(format, scale=1)
+  format: png|svg
+  scale: 1|2|3
+  export_image.scale when format=svg: 1
+```
+
+A bundled server can put one shared result convention in `x-compact-note`
+at the root of every input schema. The prompt groups identical notes across
+servers in all exposure modes. User and organization servers cannot supply
+these notes.
 
 ## Writing a skill
 

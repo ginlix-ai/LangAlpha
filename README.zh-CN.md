@@ -265,7 +265,7 @@ LangAlpha 从 2026 年 1 月首次发布起，就围绕程序化工具调用（p
 - **基本面与宏观**：财务报表和财务比率、分析师数据、内部人交易、财报日历和经济日历、宏观数据序列以及收益率曲线。
 - **披露文件与文本**：SEC 文件和财报电话会记录、X 帖子以及网页。
 
-LangAlpha 自己的数据 server 专为代码处理而设计：每个市场数据工具都返回同样的外层结构（`symbol`、`currency`、`timezone`、`count`、`data`、`source`），时间序列按从旧到新排列，失败时返回带类型的错误码，因此 Agent 代码直接按索引取用结果，不必解析文字。
+LangAlpha 的四个市场数据 server 成功时返回 `count`、`data`、`units` 和 `source`，并按需附带 `symbol`、`currency` 和 `timezone`。时间序列从旧到新排列。原生市场数据工具的结构化结果使用相同的[字段名和单位](mcp_servers/AGENT_CONTRACT.md#result-units)。利率和收益率用小数表示（0.05 = 5%），金额和数量用实际数值表示。失败时返回分类错误码。
 
 数据服务商按市场逐级回退：美股数据用 LangAlpha.ai 上的实时数据源，基本面和宏观用 FMP，Yahoo Finance 作为免费兜底。网页搜索支持 Tavily、Serper、Exa、Parallel、Perplexity、博查和 DeepSeek；网页抓取使用内置爬虫，可选择交给 Firecrawl 或 DeepSeek 处理，每个服务商都有各自的熔断器保护。
 
@@ -342,7 +342,7 @@ Key 和 OAuth token 都使用 pgcrypto 静态加密存储。
 
 - **技能按需加载**。提示词中每个技能只占一行清单条目，完整技能在使用斜杠命令或 Agent 读取其 `SKILL.md` 时才加载。技能自带的工具（例如自动化工具）在技能加载前保持隐藏。
 - **你的技能，你的命令**。把技能打包成 zip 上传，为它指定你想要的斜杠命令；也可以让 Agent 从 GitHub 安装技能到某个工作区。
-- **插件只有一个扩展块**。`mcp.json` 只接受该格式自身定义的字段。LangAlpha 增加的所有内容都放在 `plugin.json` 的 `extensions["ai.langalpha"]` 下，这是该格式唯一的扩展点：每个 server 的 `description` 和 `instruction`，会进入提示词；`tool_exposure_mode`，取值 `summary` 或 `detailed`，决定 Agent 预先能看到每个工具的多少信息；以及 `secrets`，列出 server 需要的每项凭据及其绑定位置。去掉这个扩展块，包仍然可以安装到任何 Agent Plugins 宿主中。详见 [`plugins/README.md`](plugins/README.md)。
+- **插件只有一个扩展块**。`mcp.json` 只接受该格式自身定义的字段。LangAlpha 增加的所有内容都放在 `plugin.json` 的 `extensions["ai.langalpha"]` 下，这是该格式唯一的扩展点：每个 server 的 `description` 和 `instruction`，会进入提示词；`tool_exposure_mode`，取值 `summary`、`compact` 或 `detailed`，决定 Agent 预先能看到每个工具的多少信息；以及 `secrets`，列出 server 需要的每项凭据及其绑定位置。去掉这个扩展块，包仍然可以安装到任何 Agent Plugins 宿主中。详见 [`plugins/README.md`](plugins/README.md)。
 - **第三方 server 隔离运行**。代码不归 LangAlpha 所有的 server 通过 `uvx` 或 `npx` 以固定版本启动，从不使用应用自身的环境，因此一侧的 SDK 升级不会影响另一侧。
 
 <p align="center">

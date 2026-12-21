@@ -139,8 +139,8 @@ class TestGetOptionsPrices:
     @pytest.mark.parametrize(
         "lo, hi, detail",
         [
-            ("2025-01-31", "2025-01-01", "start is after end"),
-            ("01/01/2025", "2025-01-31", "from_date must be YYYY-MM-DD, not '01/01/2025'"),
+            ("2025-01-31", "2025-01-01", "start_date is after end_date"),
+            ("01/01/2025", "2025-01-31", "start_date must be YYYY-MM-DD, not '01/01/2025'"),
         ],
     )
     async def test_bounds_refused_as_the_price_tools_refuse_them(self, lo, hi, detail):
@@ -258,7 +258,7 @@ class TestGetOptionsSnapshot:
             result = await mod.get_options_snapshot(_OPT)
 
         row = result["data"][0]
-        assert row["session"]["last_updated"] == "2026-10-23 10:54:03"
+        assert row["session"]["last_updated"] == "2026-10-23T10:54:03"
         assert row["session"]["stale"] is True
         assert row["implied_volatility"] == 2.8
         assert "greeks" in row
@@ -325,3 +325,17 @@ class TestTruncatedOptionsChain:
             result = await mod.get_options_chain("AAPL", limit=1)
 
         assert result.get("truncated", False) is more
+
+
+@pytest.mark.asyncio
+async def test_option_cooldown_survives_the_data_client():
+    import httpx
+    from plugins.langalpha_market_data import options_mcp_server as mod
+
+    response = httpx.Response(
+        429, request=httpx.Request("GET", "https://example.org"), headers={"Retry-After": "60.2"},
+    )
+    with _ensure(mod, True), patch.object(mod._langalpha_data, "request", AsyncMock(return_value=response)):
+        answer = await mod.get_options_chain("AAPL")
+    assert answer["error"] == "rate_limited"
+    assert answer["retry_after_seconds"] == 61

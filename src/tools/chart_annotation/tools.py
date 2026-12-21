@@ -46,10 +46,10 @@ async def manage_chart_layers(
     symbol: str,
     action: ChartLayerAction,
     config: RunnableConfig,
-    timeframe: Timeframe = "1day",
+    interval: Timeframe = "1day",
     ids: list[str] | None = None,
 ) -> tuple[str, dict]:
-    """List or delete the chart layers on a chart (``SYMBOL:timeframe``). A layer
+    """List or delete the chart layers on a chart (``SYMBOL:interval``). A layer
     is drawn, and changed, by publishing it from code (the chart-annotation skill).
 
     Returns:
@@ -60,7 +60,7 @@ async def manage_chart_layers(
         return "Error: chart layers need a workspace, and this thread has none.", {}
     # The spelling the rows and the chart id use (BRK.B is BRK-B), so the
     # event's symbol and its chart_id name one chart.
-    chart = ChartRef.of(workspace_id, symbol, timeframe)
+    chart = ChartRef.of(workspace_id, symbol, interval)
     fields = asdict(chart)
 
     match action:

@@ -580,6 +580,9 @@ def _backend_url_refusal(url: str) -> str | None:
     return None
 
 
+ToolExposureMode = Literal["summary", "compact", "detailed"]
+
+
 class MCPServerConfig(BaseModel):
     """Configuration for a single MCP server."""
 
@@ -602,7 +605,7 @@ class MCPServerConfig(BaseModel):
     # one, so its url is this process's already.
     backend_url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)  # For SSE/HTTP transports
-    tool_exposure_mode: Literal["summary", "detailed"] | None = None  # Per-server override
+    tool_exposure_mode: ToolExposureMode | None = None  # Per-server override
     vault_blueprints: list[VaultBlueprint] = Field(default_factory=list)
     # 'builtin' = from agent_config.yaml; 'user' = user-level server inherited
     # by every workspace of the user unless that workspace switched it off;
@@ -948,7 +951,7 @@ class MCPConfig(BaseModel):
     tool_discovery_enabled: bool = True
     lazy_load: bool = True
     cache_duration: int | None = None
-    tool_exposure_mode: Literal["summary", "detailed"] = "summary"
+    tool_exposure_mode: ToolExposureMode = "summary"
     # Networks (CIDR) where the relay, and discovery, may dial a built-in
     # that sets ``relay``, over http as well as https. Anywhere else it dials public addresses only, over
     # https; link-local is never reachable, and a list reaching into it is

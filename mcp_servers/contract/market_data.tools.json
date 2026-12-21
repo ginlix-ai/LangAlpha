@@ -4,7 +4,7 @@
     "tools": [
       {
         "name": "get_financial_statements",
-        "description": "Fetch raw historical financial statements for trend analysis or model\nbuilding. statement_type=\"all\" returns income, balance sheet, and cash flow.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    statement_type: \"income\" | \"balance\" | \"cash\" | \"all\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, statement_type, period,\n    fallback_from?}. One statement_type → a list of period records; \"all\" →\n    {income_statement, balance_sheet, cash_flow} lists with count the total.\n    Common camelCase fields: date, revenue, netIncome, eps, totalAssets,\n    operatingCashFlow. date is \"YYYY-MM-DD\"; records are newest-first.\n    fallback_from: source that failed before FMP answered. On error:\n    {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical financial statements for trend analysis or model\nbuilding. statement_type=\"all\" returns income, balance sheet, and cash flow.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    statement_type: \"income\" | \"balance\" | \"cash\" | \"all\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type, statement_type, period,\n    fallback_from?}. One statement_type → a list of period records; \"all\" →\n    {income_statement, balance_sheet, cash_flow} lists with count the total.\n    Fields include date, revenue, net_income, eps, total_assets,\n    operating_cash_flow. date is \"YYYY-MM-DD\"; records are oldest first.\n    fallback_from: source that failed before FMP answered. On error:\n    {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -44,7 +44,12 @@
             "symbol"
           ],
           "title": "get_financial_statementsArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -53,7 +58,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -72,7 +78,45 @@
               "description": "Number of records in data.",
               "type": "integer"
             },
-            "data": {},
+            "data": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "properties": {
+                    "income_statement": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "balance_sheet": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "cash_flow": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
             "source": {
               "description": "Upstream data source.",
               "type": "string"
@@ -89,6 +133,24 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -108,7 +170,7 @@
       },
       {
         "name": "get_financial_ratios",
-        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?}.\n    data is {key_metrics, ratios}: period records, newest first.\n    key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,\n    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,\n    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"\n    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A\n    quarter row's flow-based fields cover that quarter alone; its P/E\n    fields annualize the quarter's EPS (x4). fallback_from: source that\n    failed before FMP answered. On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.\n    data is {key_metrics, ratios}: period records, oldest first.\n    key_metrics fields: market_cap, enterprise_value, ev_to_ebitda, ev_to_sales,\n    free_cash_flow_yield. ratios fields: net_profit_margin, return_on_equity,\n    current_ratio, debt_to_equity_ratio, price_to_earnings_ratio. source \"tushare\"\n    rows lack both lists' price-based fields. date is \"YYYY-MM-DD\". A\n    quarter row's flow-based fields cover that quarter alone; its P/E\n    fields annualize the quarter's EPS (x4). fallback_from: source that\n    failed before FMP answered. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -137,7 +199,12 @@
             "symbol"
           ],
           "title": "get_financial_ratiosArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -146,7 +213,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -172,6 +240,20 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "key_metrics": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "ratios": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -187,6 +269,24 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -206,7 +306,7 @@
       },
       {
         "name": "get_growth_metrics",
-        "description": "Fetch raw historical growth rates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?}.\n    data is {financial_growth, income_statement_growth}, each a list, newest\n    first; count is the total. financial_growth fields: date, revenueGrowth,\n    netIncomeGrowth, epsgrowth; income_statement_growth fields: date,\n    growthRevenue, growthNetIncome, growthEPS. Growth values are decimal\n    fractions (0.1 = 10%); a quarter row grows on the prior quarter, not the\n    year-ago one. Field names are FMP-native camelCase; date is\n    \"YYYY-MM-DD\". fallback_from: source that failed before FMP answered.\n    On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical growth rates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.\n    data is {financial_growth, income_statement_growth}, each a list, oldest\n    first. Both include date (\"YYYY-MM-DD\"), revenue_growth, net_income_growth\n    and eps_growth as fractions (0.1 = 10%). Quarterly growth compares consecutive\n    quarters. count sums both lists. fallback_from identifies a failed source.\n    On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -235,7 +335,12 @@
             "symbol"
           ],
           "title": "get_growth_metricsArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -244,7 +349,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -270,6 +376,20 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "financial_growth": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "income_statement_growth": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -285,6 +405,24 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -304,7 +442,7 @@
       },
       {
         "name": "get_analyst_ratings",
-        "description": "Fetch analyst views: consensus price target, monthly rating counts, and\neach firm's rating changes and price targets. Firm lists are mostly US\nlistings.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"TSM\".\n    limit: Rows per list, 1 to 100.\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type}. data is\n    {target_consensus, rating_counts, rating_actions, price_targets}, lists\n    newest first; count sums them. target_consensus: at most one row\n    {high, low, median, mean}. rating_counts, monthly: date, strongBuy,\n    buy, hold, sell, strongSell. rating_actions: date, gradingCompany,\n    previousGrade, newGrade, action. price_targets: date, analystCompany,\n    priceTarget, priceWhenPosted, newsTitle, newsURL.\n    Prices in currency, dates \"YYYY-MM-DD\". On error: {error: <code>,\n    detail, symbol}.\n",
+        "description": "Fetch analyst views: consensus price target, monthly rating counts, and\neach firm's rating changes and price targets. Firm lists are mostly US\nlistings.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"TSM\".\n    limit: Rows per list, 1 to 100.\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type}. data is\n    {target_consensus, rating_counts, rating_actions, price_targets}, lists\n    oldest first; count sums them. target_consensus: at most one row\n    {high, low, median, mean}. rating_counts, monthly: date, strong_buy,\n    buy, hold, sell, strong_sell. rating_actions: date, grading_company,\n    previous_grade, new_grade, action. price_targets: date, analyst_company,\n    price_target, price_when_posted, news_title, news_url.\n    Prices in currency, dates \"YYYY-MM-DD\". On error: {error: <code>,\n    detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -324,7 +462,12 @@
             "symbol"
           ],
           "title": "get_analyst_ratingsArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -333,7 +476,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -359,6 +503,32 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "target_consensus": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "rating_counts": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "rating_actions": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "price_targets": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -371,6 +541,24 @@
             },
             "data_type": {
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -390,7 +578,7 @@
       },
       {
         "name": "get_analyst_estimates",
-        "description": "Fetch consensus analyst estimates by fiscal period for revenue, EBITDA,\nEBIT, net income, SG&A and EPS. Past periods keep their final consensus.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\" (a half-yearly reporter's are half-years).\n    limit: Periods back from the furthest one estimated, often years out\n        (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type, period}. data:\n    list, latest period end first, of date (period end, \"YYYY-MM-DD\"),\n    revenueAvg, revenueLow, revenueHigh, the same for ebitda, ebit,\n    netIncome, sgaExpense and eps, numAnalystsRevenue, numAnalystsEps.\n    Figures are in currency (the filings') and EPS on the statements'\n    per-share basis; null means no estimate. On error: {error: <code>,\n    detail, symbol}.\n",
+        "description": "Fetch consensus analyst estimates by fiscal period for revenue, EBITDA,\nEBIT, net income, SG&A and EPS. Past periods keep their final consensus.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\" (a half-yearly reporter's are half-years).\n    limit: Periods back from the furthest one estimated, often years out\n        (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type, period}. data:\n    list, earliest period end first, of date (period end, \"YYYY-MM-DD\"),\n    revenue_avg, revenue_low, revenue_high, the same for ebitda, ebit,\n    net_income, sga_expense and eps, num_analysts_revenue, num_analysts_eps.\n    Figures are in currency (the filings') and EPS on the statements'\n    per-share basis; null means no estimate. On error: {error: <code>,\n    detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -419,7 +607,12 @@
             "symbol"
           ],
           "title": "get_analyst_estimatesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -428,7 +621,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -467,6 +661,24 @@
             "period": {
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -485,7 +697,7 @@
       },
       {
         "name": "get_earnings_surprises",
-        "description": "Fetch each report's EPS and revenue against the consensus estimate\nbefore it, and the next scheduled report.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\".\n    limit: Reports, the next scheduled one included (default 12).\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type}. data: list,\n    newest first, of date (announcement day), fiscalDateEnding (end of\n    the quarter or half-year reported; null if still to come or\n    unmatched), epsActual, epsEstimated, revenueActual, revenueEstimated;\n    actuals are null for a report to come. EPS is the consensus basis,\n    which often leaves out one-time items, unlike statement epsDiluted.\n    currency is present only for a US listing that files in US dollars.\n    Dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch each report's EPS and revenue against the consensus estimate\nbefore it, and the next scheduled report.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\".\n    limit: Reports, the next scheduled one included (default 12).\n\nReturns:\n    dict: {symbol, currency?, count, data, units, source, data_type}. data: list,\n    oldest first, of date (announcement day), fiscal_date_ending (end of\n    the quarter or half-year reported; null if still to come or\n    unmatched), eps_actual, eps_estimated, revenue_actual, revenue_estimated;\n    actuals are null for a report to come. EPS is the consensus basis,\n    which often leaves out one-time items, unlike statement eps_diluted.\n    currency is present only for a US listing that files in US dollars.\n    Dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -505,7 +717,12 @@
             "symbol"
           ],
           "title": "get_earnings_surprisesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -514,7 +731,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -550,6 +768,24 @@
             "data_type": {
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -568,7 +804,7 @@
       },
       {
         "name": "get_insider_trades",
-        "description": "Fetch insider transactions from SEC Form 4 filings, with quarterly totals.\nHK and A-share listings return empty lists.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Number of recent transactions (default 50).\n\nReturns:\n    dict: {symbol, count, data, source, data_type}. data is {trades, stats},\n    each a list; count is the total across both. trades fields, newest\n    first: filingDate, transactionDate, reportingName, transactionType,\n    securitiesTransacted, price (null when the filing states none). Only\n    \"P-Purchase\" and \"S-Sale\" are open-market trades; others are awards,\n    exercises or tax withholding.\n    stats, one row per calendar quarter: year, quarter, totalPurchases,\n    totalSales (counts of P and S trades), totalAcquired, totalDisposed\n    (shares, all transaction types). Field names are FMP-native camelCase;\n    dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch insider transactions from SEC Form 4 filings, with quarterly totals.\nHK and A-share listings return empty lists.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Number of recent transactions (default 50).\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type}. data is {trades, stats},\n    oldest first by filing date and quarter. count sums both lists.\n    trades: filing_date, transaction_date, reporting_name, transaction_type,\n    securities_transacted, price (null when the filing states none). Only\n    \"P-Purchase\" and \"S-Sale\" are open-market trades; others are awards,\n    exercises or tax withholding.\n    stats, one row per calendar quarter: year, quarter, total_purchases,\n    total_sales (counts of P and S trades), total_acquired, total_disposed\n    (shares, all transaction types).\n    dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -588,7 +824,12 @@
             "symbol"
           ],
           "title": "get_insider_tradesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -597,7 +838,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -623,6 +865,20 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "trades": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "stats": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -631,6 +887,24 @@
             },
             "data_type": {
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -650,7 +924,7 @@
       },
       {
         "name": "get_institutional_holders",
-        "description": "Investment managers holding a US stock, from SEC Form 13F: each manager's share\nposition for one quarter and its change from the quarter before.\n13F covers managers with $100M+ in US equities, long share positions only.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline; a quarter before its\n        deadline is partial.\n    limit: Holders to return (default 100, at most 500).\n    offset: Holders to skip. Next page: offset=next_offset with the\n        answer's period and build. A build replaced since fails with error\n        rebuilt; start again at offset 0.\n\nReturns:\n    dict: {symbol, period, build, holders_total, offset, next_offset, count,\n    data, source}. data is a list of {holder, filer_cik, shares, value, pctheld,\n    pctchange, value_status, filing_date, accession, url}, most shares first;\n    next_offset is null on the last page. value is US dollars; pctheld (of\n    shares outstanding, null for multi-class issuers and ADRs) and pctchange\n    (null for a new holder, or when either quarter's reports are not all\n    held and readable) are fractions. value_status: as_filed, rescaled\n    (filed in thousands or with a unit error, now dollars), excluded\n    (value null) or null (units not checked). accession is \";\"-joined\n    when an amendment added lines; url is the 13F filing (the first listed\n    when accession holds several), null without an accession. Dates\n    \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Investment managers holding a US stock, from SEC Form 13F: each manager's share\nposition for one quarter and its change from the quarter before.\n13F covers managers with $100M+ in US equities, long share positions only.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    quarter_end: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline; a quarter before its\n        deadline is partial.\n    limit: Holders to return (default 100, at most 500).\n    offset: Next page uses next_offset and the same quarter_end.\n    build: Pass the previous page's build. On rebuilt, restart at offset 0.\n\nReturns:\n    dict: {symbol, quarter_end, build, holders_total, offset, next_offset, count,\n    data, units, source}. data is a list of {holder, filer_cik, shares, value, pct_held,\n    pct_change, value_status, filing_date, accession, url}, most shares first;\n    next_offset is null on the last page. value is US dollars; pct_held (of\n    shares outstanding, null for multi-class issuers and ADRs) and pct_change\n    (null for a new holder, or when either quarter's reports are not all\n    held and readable) are fractions. value_status: as_filed, rescaled\n    (filed in thousands or with a unit error, now dollars), excluded\n    (value null) or null (units not checked). accession is \";\"-joined\n    when an amendment added lines; url is the 13F filing (the first listed\n    when accession holds several), null without an accession. Dates\n    \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -660,7 +934,7 @@
               "title": "Symbol",
               "type": "string"
             },
-            "period": {
+            "quarter_end": {
               "anyOf": [
                 {
                   "type": "string"
@@ -670,7 +944,7 @@
                 }
               ],
               "default": null,
-              "title": "Period"
+              "title": "Quarter End"
             },
             "limit": {
               "default": 100,
@@ -699,7 +973,13 @@
             "symbol"
           ],
           "title": "get_institutional_holdersArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "period": "quarter_end"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -708,7 +988,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -737,8 +1018,15 @@
               "description": "Upstream data source.",
               "type": "string"
             },
-            "period": {
+            "quarter_end": {
               "description": "Quarter end the rows report, \"YYYY-MM-DD\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "period": {
+              "description": "Legacy echo of quarter_end.",
               "type": [
                 "string",
                 "null"
@@ -766,6 +1054,24 @@
               "description": "Holders in the whole ranked list.",
               "type": "integer"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -784,7 +1090,7 @@
       },
       {
         "name": "get_manager_holdings",
-        "description": "One investment manager's SEC Form 13F portfolio for a quarter, with what it bought\nand sold since the quarter before. 13F filers are managers (Berkshire Hathaway,\nVanguard Group), not single funds.\n\nArgs:\n    manager: SEC CIK, e.g. \"1067983\" or \"0001067983\", or the name as filed.\n        A name matching several managers returns invalid_argument with\n        candidates.\n    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline. A later quarter answers once\n        the manager has filed it.\n    limit: Positions to return (default 500, at most 5000).\n    offset: Positions to skip. Next page: offset=next_offset with the\n        answer's period and build. A build replaced since fails with error\n        rebuilt; start again at offset 0.\n\nReturns:\n    dict: {manager, filer_cik, period, build, filing_date, url, prior_url,\n    positions_total, offset, next_offset, count, data, source}. url is the\n    13F report's filing; prior_url the quarter before's, null when not\n    held. data is a list of {ticker, issuer, cusip, title_class, sh_prn,\n    put_call, shares, value, value_status, weight, change, shares_prior,\n    accession}, one per cusip, sh_prn and put_call,\n    largest value first, null values and sold_out last; next_offset is\n    null on the last page. value is US dollars; weight is a fraction of the\n    portfolio; change is new, increased, decreased, unchanged or sold_out\n    (shares 0). change and shares_prior are null when either quarter's\n    reports are not all held and readable. accession is the report a\n    position comes from, \";\"-joined when several, null for sold_out. On\n    error: {error: <code>, detail, manager, candidates?}.\n",
+        "description": "One investment manager's SEC Form 13F portfolio for a quarter, with what it bought\nand sold since the quarter before. 13F filers are managers (Berkshire Hathaway,\nVanguard Group), not single funds.\n\nArgs:\n    manager: SEC CIK, e.g. \"1067983\" or \"0001067983\", or the name as filed.\n        A name matching several managers returns invalid_argument with\n        candidates.\n    quarter_end: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline. A later quarter answers once\n        the manager has filed it.\n    limit: Positions to return (default 500, at most 5000).\n    offset: Next page uses next_offset and the same quarter_end.\n    build: Pass the previous page's build. On rebuilt, restart at offset 0.\n\nReturns:\n    dict: {manager, filer_cik, quarter_end, build, filing_date, url, prior_url,\n    positions_total, offset, next_offset, count, data, units, source}. url is the\n    13F report's filing; prior_url the quarter before's, null when not\n    held. data is a list of {ticker, issuer, cusip, title_class, sh_prn,\n    put_call, shares, value, value_status, weight, change, shares_prior,\n    accession}, one per cusip, sh_prn and put_call,\n    largest value first, null values and sold_out last; next_offset is\n    null on the last page. value is US dollars; weight is a fraction of the\n    portfolio; change is new, increased, decreased, unchanged or sold_out\n    (shares 0). change and shares_prior are null when either quarter's\n    reports are not all held and readable. accession is the report a\n    position comes from, \";\"-joined when several, null for sold_out. On\n    error: {error: <code>, detail, manager, candidates?}.\n",
         "inputSchema": {
           "properties": {
             "manager": {
@@ -794,7 +1100,7 @@
               "title": "Manager",
               "type": "string"
             },
-            "period": {
+            "quarter_end": {
               "anyOf": [
                 {
                   "type": "string"
@@ -804,7 +1110,7 @@
                 }
               ],
               "default": null,
-              "title": "Period"
+              "title": "Quarter End"
             },
             "limit": {
               "default": 500,
@@ -833,7 +1139,12 @@
             "manager"
           ],
           "title": "get_manager_holdingsArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "period": "quarter_end"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -842,7 +1153,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -878,8 +1190,15 @@
               "description": "The manager's SEC CIK, 10 digits.",
               "type": "string"
             },
-            "period": {
+            "quarter_end": {
               "description": "Quarter end the rows report, \"YYYY-MM-DD\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "period": {
+              "description": "Legacy echo of quarter_end.",
               "type": [
                 "string",
                 "null"
@@ -928,6 +1247,24 @@
               "description": "Positions in the whole ranked list.",
               "type": "integer"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -946,7 +1283,7 @@
       },
       {
         "name": "get_mutual_fund_holders",
-        "description": "Registered funds (mutual funds, ETFs, closed-end funds) holding a US-listed\nsecurity, from each fund's latest public SEC Form N-PORT report.\nNo money market funds. A fund's report turns public 60 days after its fiscal\nquarter ends, so funds report as of different dates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Holders to return (default 100, at most 500).\n    offset: Holders to skip. Next page: offset=next_offset with the\n        answer's build. A build replaced since fails with error rebuilt;\n        start again at offset 0.\n\nReturns:\n    dict: {symbol, build, holders_total, offset, next_offset, count, data,\n    source}.\n    data is a list of {fund, series_id, registrant, shares, value, pctheld,\n    pct_of_fund, pctchange, date_reported, filing_date, accession, url}, most\n    shares first; next_offset is null on the last page. value is US dollars\n    on date_reported; pctheld (of shares outstanding, null for multi-class\n    issuers and ADRs), pct_of_fund (of the fund's net assets) and pctchange\n    (null for a new holder) are fractions; url is the fund's N-PORT filing.\n    Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Registered funds (mutual funds, ETFs, closed-end funds) holding a US-listed\nsecurity, from each fund's latest public SEC Form N-PORT report.\nNo money market funds. A fund's report turns public 60 days after its fiscal\nquarter ends, so funds report as of different dates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Holders to return (default 100, at most 500).\n    offset: Pass next_offset for the next page.\n    build: Pass the previous page's build. On rebuilt, restart at offset 0.\n\nReturns:\n    dict: {symbol, build, holders_total, offset, next_offset, count, data, units,\n    source}.\n    data is a list of {fund, series_id, registrant, shares, value, pct_held,\n    pct_of_fund, pct_change, date_reported, filing_date, accession, url}, most\n    shares first; next_offset is null on the last page. value is US dollars\n    on date_reported; pct_held (of shares outstanding, null for multi-class\n    issuers and ADRs), pct_of_fund (of the fund's net assets) and pct_change\n    (null for a new holder) are fractions; url is the fund's N-PORT filing.\n    Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -983,7 +1320,12 @@
             "symbol"
           ],
           "title": "get_mutual_fund_holdersArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -992,7 +1334,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1043,6 +1386,24 @@
                 "null"
               ]
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -1061,7 +1422,7 @@
       },
       {
         "name": "get_insider_roster",
-        "description": "Insiders of a US company (officers, directors, 10% owners) and the shares each\nlast reported holding on SEC Forms 3, 4 and 5.\nNo filing marks an exit, so the roster lists owners who filed in the last two\nyears.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n\nReturns:\n    dict: {symbol, count, data, source}. data is a list of {name, owner_cik,\n    relationship, officer_title, shares_direct, as_of_direct,\n    shares_indirect, as_of_indirect, indirect_detail, latest_transaction,\n    latest_transaction_date, latest_filing_date, url}, most shares (direct\n    plus indirect) first. shares_* are common shares as of the latest report\n    stating them (as_of_*); indirect_detail is a list of {nature, shares};\n    relationship is a list of director, officer, ten_percent_owner, other;\n    latest_transaction is a Form 4 code, e.g. \"S-Sale\"; url is the latest\n    filing. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Insiders of a US company (officers, directors, 10% owners) and the shares each\nlast reported holding on SEC Forms 3, 4 and 5.\nNo filing marks an exit, so the roster lists owners who filed in the last two\nyears.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n\nReturns:\n    dict: {symbol, count, data, units, source}. data is a list of {name, owner_cik,\n    relationship, officer_title, shares_direct, as_of_direct,\n    shares_indirect, as_of_indirect, indirect_detail, latest_transaction,\n    latest_transaction_date, latest_filing_date, url}, most shares (direct\n    plus indirect) first. shares_* are common shares as of the latest report\n    stating them (as_of_*); indirect_detail is a list of {nature, shares};\n    relationship is a list of director, officer, ten_percent_owner, other;\n    latest_transaction is a Form 4 code, e.g. \"S-Sale\"; url is the latest\n    filing. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1076,7 +1437,12 @@
             "symbol"
           ],
           "title": "get_insider_rosterArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1085,7 +1451,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1114,6 +1481,24 @@
               "description": "Upstream data source.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -1132,7 +1517,7 @@
       },
       {
         "name": "get_ownership_breakdown",
-        "description": "The shares of a US company held by insiders (officers and directors, by their\nlast Forms 3, 4 and 5) and by 13F institutions, as fractions of shares\noutstanding, with the institution count.\nFractions are null for multi-class issuers and ADRs, which state no single share\ncount.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    period: 13F quarter end \"YYYY-MM-DD\"; default the latest quarter at\n        least 3 days past its 45-day filing deadline. Insider shares are the\n        latest reported, whatever the period.\n\nReturns:\n    dict: {symbol, period, count, data, source}. data is {insiders_pct,\n    institutions_pct, institutions_float_pct, institutions_count,\n    insider_shares, institution_shares, shares_outstanding,\n    shares_outstanding_date}. *_pct are fractions (0.66 = 66%), capped at 1\n    (managers sharing a block can both report it); institutions_float_pct\n    divides by shares outstanding less insider shares. On error: {error:\n    <code>, detail, symbol}.\n",
+        "description": "The shares of a US company held by insiders (officers and directors, by their\nlast Forms 3, 4 and 5) and by 13F institutions, as fractions of shares\noutstanding, with the institution count.\nFractions are null for multi-class issuers and ADRs, which state no single share\ncount.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    quarter_end: 13F quarter end \"YYYY-MM-DD\"; default the latest quarter at\n        least 3 days past its 45-day filing deadline. Insider shares are the\n        latest reported, whatever the period.\n\nReturns:\n    dict: {symbol, quarter_end, count, data, units, source}. data is {insiders_pct,\n    institutions_pct, institutions_float_pct, institutions_count,\n    insider_shares, institution_shares, shares_outstanding,\n    shares_outstanding_date}. *_pct are fractions (0.66 = 66%), capped at 1\n    (managers sharing a block can both report it); institutions_float_pct\n    divides by shares outstanding less insider shares. On error: {error:\n    <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1142,7 +1527,7 @@
               "title": "Symbol",
               "type": "string"
             },
-            "period": {
+            "quarter_end": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1152,14 +1537,20 @@
                 }
               ],
               "default": null,
-              "title": "Period"
+              "title": "Quarter End"
             }
           },
           "required": [
             "symbol"
           ],
           "title": "get_ownership_breakdownArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "period": "quarter_end"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1168,7 +1559,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1195,11 +1587,36 @@
               "type": "string"
             },
             "period": {
+              "description": "Legacy echo of quarter_end.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "quarter_end": {
               "description": "13F quarter end the institution figures report, \"YYYY-MM-DD\"; insider shares are the latest reported.",
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -1219,7 +1636,7 @@
       },
       {
         "name": "get_proposed_insider_sales",
-        "description": "Form 144 notices for a US company: an insider's or affiliate's planned sale of\nrestricted or control shares, filed when the order is placed, before any Form 4.\nA notice does not oblige the sale. EDGAR holds notices from 2023-04-13 on.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Notices to return (default 50, at most 100).\n    offset: Notices to skip. Next page: offset=next_offset with the\n        answer's build. A build replaced since fails with error rebuilt;\n        start again at offset 0.\n\nReturns:\n    dict: {symbol, build, notices_total, offset, next_offset, covered_from?,\n    count, data, source}. covered_from, present while older notices still\n    load, is the earliest filing date held.\n    data is a list of {filing_date, seller, seller_cik, relationship,\n    security_class, shares_to_sell, market_value, approx_sale_date,\n    plan_adoption_date, acquired, sold_past_3_months, accession, url, form,\n    amends}, one per notice and security class, newest filed first;\n    next_offset is null on the last page. form is 144 or 144/A; a 144/A\n    restates in full the notice whose accession is amends (null for a 144),\n    so use it in place of that notice. market_value is US dollars; relationship\n    is a list of director, officer, ten_percent_owner, other; acquired is a\n    list of {date, nature, shares}; sold_past_3_months of {date, shares,\n    proceeds}. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Form 144 notices for a US company: an insider's or affiliate's planned sale of\nrestricted or control shares, filed when the order is placed, before any Form 4.\nA notice does not oblige the sale. EDGAR holds notices from 2023-04-13 on.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Notices to return (default 50, at most 100).\n    offset: Pass next_offset for the next page.\n    build: Pass the previous page's build. On rebuilt, restart at offset 0.\n\nReturns:\n    dict: {symbol, build, notices_total, offset, next_offset, covered_from?,\n    count, data, units, source}. covered_from, present while older notices still\n    load, is the earliest filing date held.\n    data is a list of {filing_date, seller, seller_cik, relationship,\n    security_class, shares_to_sell, market_value, approx_sale_date,\n    plan_adoption_date, acquired, sold_past_3_months, accession, url, form,\n    amends}, one per notice and security class, newest filed first;\n    next_offset is null on the last page. form is 144 or 144/A; a 144/A\n    restates in full the notice whose accession is amends (null for a 144),\n    so use it in place of that notice. market_value is US dollars; relationship\n    is a list of director, officer, ten_percent_owner, other; acquired is a\n    list of {date, nature, shares}; sold_past_3_months of {date, shares,\n    proceeds}. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1256,7 +1673,12 @@
             "symbol"
           ],
           "title": "get_proposed_insider_salesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1265,7 +1687,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1320,6 +1743,24 @@
               "description": "Earliest filing date held while older notices still load; absent once every notice is held.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -1338,7 +1779,7 @@
       },
       {
         "name": "get_dividends_and_splits",
-        "description": "Fetch historical dividend payments and stock splits.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, source, data_type, fallback_from?}. data is\n    {dividends, splits}, each a list, newest first; count is the total\n    across both. dividends fields: date, recordDate, paymentDate,\n    declarationDate, adjDividend (split-adjusted), dividend (as paid), yield\n    (percent, 0.34 = 0.34%), frequency. splits fields: date, numerator,\n    denominator. Field names are FMP-native camelCase; date is \"YYYY-MM-DD\".\n    fallback_from: source that failed before FMP answered. On error:\n    {error: <code>, detail, symbol}.\n",
+        "description": "Fetch historical dividend payments and stock splits.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is\n    {dividends, splits}, each a list, oldest first; count is the total\n    across both. dividends fields: date, record_date, payment_date,\n    declaration_date, adj_dividend (split-adjusted), dividend (as paid), dividend_yield\n    (0.0034 = 0.34%), frequency. splits fields: date, numerator,\n    denominator.  date is \"YYYY-MM-DD\".\n    fallback_from: source that failed before FMP answered. On error:\n    {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1353,7 +1794,12 @@
             "symbol"
           ],
           "title": "get_dividends_and_splitsArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1362,7 +1808,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1388,6 +1835,20 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "dividends": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "splits": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -1400,6 +1861,24 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -1419,7 +1898,7 @@
       },
       {
         "name": "get_shares_float",
-        "description": "Fetch shares float, outstanding shares, and float percentage.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, source, data_type, fallback_from?}. data is\n    a list of records; count is the record total. Fields: symbol, date, freeFloat\n    (percent, 99.8 = 99.8%), floatShares, outstandingShares; an ADR counts\n    ADS units, not ordinary shares. date is \"YYYY-MM-DD\": the day FMP\n    refreshed the record, not the as-of date of the counts, which can be\n    months older; an A-share row's date is the trading day of its counts.\n    Field names are FMP-native camelCase. fallback_from: source that failed\n    before FMP answered. On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch shares float, outstanding shares, and float percentage.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is\n    a list, oldest first. Fields: symbol, date, free_float_fraction\n    (0.998 = 99.8%), float_shares, outstanding_shares; an ADR counts\n    ADS units, not ordinary shares. date is \"YYYY-MM-DD\": the day FMP\n    refreshed the record, not the as-of date of the counts, which can be\n    months older; an A-share row's date is the trading day of its counts.\n    fallback_from: source that failed\n    before FMP answered. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1434,7 +1913,12 @@
             "symbol"
           ],
           "title": "get_shares_floatArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1443,7 +1927,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1478,6 +1963,24 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -1497,7 +2000,7 @@
       },
       {
         "name": "get_key_executives",
-        "description": "Fetch key executives with title and compensation — identify the\nmanagement team or compare executive pay across peers.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, source, data_type, fallback_from?}. data is\n    a list of executive records; count is the record total. Fields: name,\n    title, pay, currencyPay, gender, yearBorn, titleSince. Field names are\n    FMP-native camelCase; pay is an integer in currencyPay units; not\n    time-ordered. fallback_from: source that failed before FMP answered.\n    On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch key executives with title and compensation — identify the\nmanagement team or compare executive pay across peers.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".\n\nReturns:\n    dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is\n    a list of executive records; count is the record total. Fields: name,\n    title, pay, currency_pay, gender, year_born, title_since. pay is an integer in currency_pay units; not\n    time-ordered. fallback_from: source that failed before FMP answered.\n    On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1512,7 +2015,12 @@
             "symbol"
           ],
           "title": "get_key_executivesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1521,7 +2029,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1557,6 +2066,24 @@
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -1575,7 +2102,7 @@
       },
       {
         "name": "get_technical_indicator",
-        "description": "Fetch a technical indicator time series over OHLCV bars.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    indicator: FMP name — \"rsi\", \"ema\", \"sma\", \"wma\", \"adx\", \"williams\".\n    period: Lookback length (default 14).\n    timeframe: FMP-native bar — \"1min\"…\"4hour\", \"1day\" (default \"1day\").\n\nReturns:\n    dict: {symbol, count, data, source, data_type, indicator, period,\n    timeframe, price_treatment, in_progress?}. data: list of {date, open,\n    high, low, close, volume, <indicator>} newest first, field names\n    FMP-native camelCase. date is \"YYYY-MM-DD\" (1day) or\n    \"YYYY-MM-DD HH:MM:SS\" (intraday). price_treatment:\n    raw|split_adjusted|dividend_adjusted. in_progress: date of the newest\n    bar while it forms. On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch a technical indicator over OHLCV bars.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    indicator: rsi, ema, sma, wma, adx, williams, dema, tema, standardDeviation.\n    lookback: Number of bars per calculation.\n    interval: 1min|5min|15min|30min|1hour|4hour|1day.\n\nReturns:\n    dict: {symbol, interval, currency?, timezone?, count, data, units, source,\n    data_type, indicator, lookback, price_treatment, in_progress?}. data:\n    {date, open, high, low, close, volume, <indicator>} rows, oldest first.\n    Index prices in points, others in major currency units.\n    Exchange-local date \"YYYY-MM-DD[THH:MM:SS]\".\n    price_treatment:\n    raw|split_adjusted|dividend_adjusted. in_progress: date of a forming\n    bar. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1586,20 +2113,40 @@
               "type": "string"
             },
             "indicator": {
+              "enum": [
+                "rsi",
+                "ema",
+                "sma",
+                "wma",
+                "adx",
+                "williams",
+                "dema",
+                "tema",
+                "standardDeviation"
+              ],
               "examples": [
                 "rsi"
               ],
               "title": "Indicator",
               "type": "string"
             },
-            "period": {
+            "lookback": {
               "default": 14,
-              "title": "Period",
+              "title": "Lookback",
               "type": "integer"
             },
-            "timeframe": {
+            "interval": {
               "default": "1day",
-              "title": "Timeframe",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
+              "title": "Interval",
               "type": "string"
             }
           },
@@ -1608,7 +2155,16 @@
             "indicator"
           ],
           "title": "get_technical_indicatorArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "timeframe": "interval",
+            "frequency": "interval",
+            "period": "lookback",
+            "time_period": "lookback"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1617,7 +2173,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1630,6 +2187,18 @@
           "properties": {
             "symbol": {
               "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "interval": {
+              "description": "Canonical interval echoed back.",
+              "type": "string"
+            },
+            "currency": {
+              "description": "ISO 4217 currency of price fields.",
+              "type": "string"
+            },
+            "timezone": {
+              "description": "IANA timezone of timestamps.",
               "type": "string"
             },
             "count": {
@@ -1649,15 +2218,22 @@
             "data_type": {
               "type": "string"
             },
+            "asset_class": {
+              "type": "string"
+            },
             "indicator": {
               "type": "string"
             },
+            "lookback": {
+              "description": "Indicator lookback in bars.",
+              "type": "integer"
+            },
             "period": {
-              "description": "Indicator lookback length.",
+              "description": "Legacy echo of lookback.",
               "type": "integer"
             },
             "timeframe": {
-              "description": "FMP-native bar size.",
+              "description": "Legacy echo of interval.",
               "type": "string"
             },
             "price_treatment": {
@@ -1676,6 +2252,24 @@
             "volume_note": {
               "description": "Why volume is unreliable; omitted when it is not.",
               "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -1700,14 +2294,18 @@
     "tools": [
       {
         "name": "get_economic_indicator",
-        "description": "US economic indicator levels. Without from_date, four empty years end the search.\n\nArgs:\n    name: GDP, CPI, unemploymentRate, federalFundsRate, inflationRate\n        (10Y breakeven), retailSales, consumerSentiment, nonFarmPayrolls.\n    limit: Positive observation count (default 50). Years depend on frequency.\n    from_date: Inclusive YYYY-MM-DD period start.\n    to_date: Inclusive YYYY-MM-DD (default today).\n\nReturns:\n    dict: {count, data, source, data_type, indicator, series?, missing_periods?}.\n    data: {date, value} newest first. CPI YoY % = 100 * (index / same month\n    last year - 1). If limit_reached, increase limit for older rows.\n    If truncated, 64 windows fell short. Repeat with to_date=next_to_date.\n    On error: {error, detail, indicator}.\n",
+        "description": "US economic indicator levels. Without start_date, four empty years end the search.\n\nArgs:\n    indicator: \"GDP\", \"CPI\", \"unemploymentRate\", \"federalFundsRate\", \"inflationRate\"\n        (10Y breakeven, not CPI), \"retailSales\", \"consumerSentiment\",\n        \"nonFarmPayrolls\".\n    limit: Positive count (default 50).\n    start_date: Inclusive YYYY-MM-DD period start.\n    end_date: Inclusive YYYY-MM-DD (default today).\n\nReturns:\n    dict: {count, data, units, source, data_type, indicator, series?, missing_periods?,\n    truncated?}. Rows {date, value} start with the oldest period.\n    Rates are fractions, USD and persons absolute. CPI is an index.\n    YoY % = 100 * (value / same month a year ago - 1). missing_periods lists gaps. If limit_reached, increase limit for older rows.\n    If truncated, repeat with end_date=next_to_date. On error: {error: <code>, detail, indicator}.\n",
         "inputSchema": {
           "properties": {
-            "name": {
+            "indicator": {
               "examples": [
-                "GDP"
+                "GDP",
+                "CPI",
+                "unemploymentRate",
+                "federalFundsRate",
+                "inflationRate"
               ],
-              "title": "Name",
+              "title": "Indicator",
               "type": "string"
             },
             "limit": {
@@ -1715,7 +2313,7 @@
               "title": "Limit",
               "type": "integer"
             },
-            "from_date": {
+            "start_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1725,9 +2323,9 @@
                 }
               ],
               "default": null,
-              "title": "From Date"
+              "title": "Start Date"
             },
-            "to_date": {
+            "end_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1737,14 +2335,21 @@
                 }
               ],
               "default": null,
-              "title": "To Date"
+              "title": "End Date"
             }
           },
           "required": [
-            "name"
+            "indicator"
           ],
           "title": "get_economic_indicatorArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "from_date": "start_date",
+            "to_date": "end_date",
+            "name": "indicator"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1753,7 +2358,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1808,6 +2414,24 @@
               },
               "type": "array"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -1826,10 +2450,10 @@
       },
       {
         "name": "get_economic_calendar",
-        "description": "Fetch economic events, such as Fed meetings, jobs reports, and CPI releases.\n\nReads about two years at most.\n\nArgs:\n    from_date: \"YYYY-MM-DD\" (default: yesterday UTC, or 7 days before an\n        earlier to_date).\n    to_date: \"YYYY-MM-DD\" (default: 7 days after from_date).\n\nReturns:\n    dict: {count, data, source, data_type, timezone, from_date, to_date,\n    truncated?}. data is a list of events, oldest first: date, country, event,\n    currency, previous, estimate, actual, change, changePercentage, impact,\n    unit. actual is null before release; change and changePercentage (null\n    before release) compare actual with previous, not estimate. date is UTC\n    \"YYYY-MM-DD HH:MM:SS\". truncated: true if a size cap cut the latest dates.\n    On error: {error: <code>, detail}.\n",
+        "description": "Fetch economic events, such as Fed meetings, jobs reports, and CPI releases.\n\nReads about two years at most.\n\nArgs:\n    start_date: \"YYYY-MM-DD\" (default: yesterday UTC, or 7 days before an\n        earlier end_date).\n    end_date: \"YYYY-MM-DD\" (default: 7 days after start_date).\n\nReturns:\n    dict: {count, data, units, source, data_type, timezone, start_date, end_date,\n    truncated?}. data is a list of events, oldest first: date, country, event,\n    currency, previous, estimate, actual, change, change_fraction, impact,\n    unit. Use each row’s unit for levels and change. change_fraction is relative\n    to previous. actual and both changes are null before release. UTC date\n    \"YYYY-MM-DDTHH:MM:SS\". truncated: true if a size cap cut the latest dates.\n    On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "from_date": {
+            "start_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1839,9 +2463,9 @@
                 }
               ],
               "default": null,
-              "title": "From Date"
+              "title": "Start Date"
             },
-            "to_date": {
+            "end_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1851,11 +2475,17 @@
                 }
               ],
               "default": null,
-              "title": "To Date"
+              "title": "End Date"
             }
           },
           "title": "get_economic_calendarArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "from_date": "start_date",
+            "to_date": "end_date"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1864,7 +2494,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1896,7 +2527,19 @@
             "data_type": {
               "type": "string"
             },
+            "start_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "from_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end_date": {
               "type": [
                 "string",
                 "null"
@@ -1911,6 +2554,24 @@
             "truncated": {
               "description": "Present and true if a size cap cut the latest dates.",
               "type": "boolean"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -1930,10 +2591,10 @@
       },
       {
         "name": "get_treasury_rates",
-        "description": "US Treasury yields for a risk-free rate or yield curve.\nUp to 128 windows of 90 days, four at a time. One request per uncached\nwindow, up to nine attempts including transient errors and 429 retries.\n\nArgs:\n    from_date: Inclusive YYYY-MM-DD (default recent rates).\n    to_date: Inclusive YYYY-MM-DD (default today).\n\nReturns:\n    dict: {count, data, source, data_type, from_date, to_date}. Daily\n    {date, month1, month2, month3, month6, year1, year2, year3, year5, year7,\n    year10, year20, year30}, newest first, YYYY-MM-DD, percent (4.5 = 4.5%).\n    truncated means the newest 11,520 days fit. timed_out means the 100s\n    budget kept fewer windows. For either, keep from_date and repeat with\n    to_date=next_to_date. On error: {error, detail}.\n",
+        "description": "US Treasury yields for a risk-free rate or yield curve.\nUp to 128 windows of 90 days, four at a time. One request per uncached\nwindow, up to nine attempts including transient errors and 429 retries.\n\nArgs:\n    start_date: Start date \"YYYY-MM-DD\" (default: recent data).\n    end_date: End date \"YYYY-MM-DD\" (default: today).\n\nReturns:\n    dict: {count, data, units, source, data_type, start_date, end_date, truncated?}.\n    Daily rows, oldest first. date is \"YYYY-MM-DD\". Rates are fractions\n    (year_10_rate=0.045 means 4.5%). Fields are month_{1,2,3,6}_rate\n    and year_{1,2,3,5,7,10,20,30}_rate. truncated means the newest\n    11,520 days fit. timed_out means the 100s budget kept fewer windows.\n    For either, keep start_date and repeat with end_date=next_to_date. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "from_date": {
+            "start_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1943,9 +2604,9 @@
                 }
               ],
               "default": null,
-              "title": "From Date"
+              "title": "Start Date"
             },
-            "to_date": {
+            "end_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -1955,11 +2616,17 @@
                 }
               ],
               "default": null,
-              "title": "To Date"
+              "title": "End Date"
             }
           },
           "title": "get_treasury_ratesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "from_date": "start_date",
+            "to_date": "end_date"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -1968,7 +2635,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -1996,7 +2664,19 @@
             "data_type": {
               "type": "string"
             },
+            "start_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "from_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end_date": {
               "type": [
                 "string",
                 "null"
@@ -2020,6 +2700,24 @@
               "description": "Inclusive end for the next older range.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2038,11 +2736,13 @@
       },
       {
         "name": "get_market_risk_premium",
-        "description": "Fetch market risk premium by country for CAPM/WACC — get the equity risk\npremium for a DCF cost of equity, or compare premiums across markets.\n\nReturns:\n    dict: {count, data, source, data_type, method, as_of}. data is a list of\n    country records; count is the record total. Fields: country, continent,\n    countryRiskPremium, totalEquityRiskPremium. Premiums are percent (5.5 =\n    5.5%). as_of is null: cite method (the source table) and report the figure\n    as undated. On error: {error: <code>, detail}.\n",
+        "description": "Fetch market risk premium by country for CAPM/WACC — get the equity risk\npremium for a DCF cost of equity, or compare premiums across markets.\n\nReturns:\n    dict: {count, data, units, source, data_type, method, as_of}. data is a list of\n    country records; count is the record total. Fields: country, continent,\n    country_risk_premium, total_equity_risk_premium. Premiums are fractions\n    (0.055 = 5.5%). as_of is null: cite method (the source table) and report the figure\n    as undated. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {},
           "title": "get_market_risk_premiumArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items."
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2051,7 +2751,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2090,6 +2791,24 @@
                 "null"
               ]
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2108,30 +2827,38 @@
       },
       {
         "name": "get_earnings_calendar",
-        "description": "Fetch the earnings calendar for all companies reporting in a date range —\nbuild a catalyst calendar.\n\nReads about a month in peak season. Rows carry no market cap; yf_market\nget_earnings_calendar ranks US listings by it.\n\nArgs:\n    from_date: \"YYYY-MM-DD\".\n    to_date: \"YYYY-MM-DD\".\n\nReturns:\n    dict: {count, data, source, data_type, from_date, to_date, truncated?}. data\n    is a list of reporter records, oldest first. Fields: symbol, date,\n    epsActual, epsEstimated, revenueActual, revenueEstimated, lastUpdated.\n    Amounts are in each listing's own currency, not converted (a suffixed\n    symbol such as 7203.T is non-US): compare only within one currency. date\n    is \"YYYY-MM-DD\". truncated: true if a size cap cut the latest dates. On\n    error: {error: <code>, detail}.\n",
+        "description": "Fetch the earnings calendar for all companies reporting in a date range —\nbuild a catalyst calendar.\n\nReads about a month in peak season. Rows carry no market cap; yf_market\nget_earnings_calendar ranks US listings by it.\n\nArgs:\n    start_date: \"YYYY-MM-DD\".\n    end_date: \"YYYY-MM-DD\".\n\nReturns:\n    dict: {count, data, units, source, data_type, start_date, end_date, truncated?}. data\n    is a list of reporter records, oldest first. Fields: symbol, date,\n    eps_actual, eps_estimated, revenue_actual, revenue_estimated, last_updated.\n    Amounts are in each listing's own currency, not converted (a suffixed\n    symbol such as 7203.T is non-US): compare only within one currency. date\n    is \"YYYY-MM-DD\". truncated: true if a size cap cut the latest dates. On\n    error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "from_date": {
+            "start_date": {
               "examples": [
                 "2025-10-27"
               ],
-              "title": "From Date",
+              "title": "Start Date",
               "type": "string"
             },
-            "to_date": {
+            "end_date": {
               "examples": [
                 "2025-10-31"
               ],
-              "title": "To Date",
+              "title": "End Date",
               "type": "string"
             }
           },
           "required": [
-            "from_date",
-            "to_date"
+            "start_date",
+            "end_date"
           ],
           "title": "get_earnings_calendarArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "from_date": "start_date",
+            "to_date": "end_date",
+            "start": "start_date",
+            "end": "end_date"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2140,7 +2867,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2168,6 +2896,12 @@
             "data_type": {
               "type": "string"
             },
+            "start_date": {
+              "type": "string"
+            },
+            "end_date": {
+              "type": "string"
+            },
             "from_date": {
               "type": "string"
             },
@@ -2177,6 +2911,24 @@
             "truncated": {
               "description": "Present and true if a size cap cut the latest dates.",
               "type": "boolean"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -2201,19 +2953,23 @@
     "tools": [
       {
         "name": "get_options_chain",
-        "description": "List an underlying's options contracts; use to find contract tickers.\n\nUS-listed underlyings only; a listing on a known non-US venue is refused.\n\nArgs:\n    underlying_ticker: Underlying stock ticker, e.g. \"AAPL\".\n    contract_type: \"call\" or \"put\" (default: both).\n    expiration_date_gte: Min expiration \"YYYY-MM-DD\".\n    expiration_date_lte: Max expiration \"YYYY-MM-DD\".\n    strike_price_gte: Min strike price.\n    strike_price_lte: Max strike price.\n    limit: Max contracts (default 50, max 1000).\n\nReturns:\n    dict: {symbol, underlying_ticker, currency?, timezone, count, data,\n    source, truncated?}. data: list of {ticker, contract_type,\n    expiration_date, strike_price, shares_per_contract, primary_exchange};\n    strike_price in `currency` major units. truncated: true if more\n    contracts match than limit. On error: {error: <code>, detail}.\n",
+        "description": "List an underlying's options contracts; use to find contract tickers.\n\nUS-listed underlyings only; a listing on a known non-US venue is refused.\n\nArgs:\n    symbol: Underlying stock ticker, e.g. \"AAPL\".\n    contract_type: \"call\" or \"put\" (default: both).\n    expiration_date_gte: Min expiration \"YYYY-MM-DD\".\n    expiration_date_lte: Max expiration \"YYYY-MM-DD\".\n    strike_min: Min strike price.\n    strike_max: Max strike price.\n    limit: Max contracts (default 20, max 1000).\n\nReturns:\n    dict: {symbol, underlying_ticker, currency?, timezone, count, data, units,\n    source, truncated?}. data: list of {symbol (OCC contract), contract_type,\n    expiration_date, strike_price, shares_per_contract, primary_exchange};\n    strike_price in `currency` major units. truncated: true if more\n    contracts match than limit. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "underlying_ticker": {
+            "symbol": {
               "examples": [
                 "AAPL"
               ],
-              "title": "Underlying Ticker",
+              "title": "Symbol",
               "type": "string"
             },
             "contract_type": {
               "anyOf": [
                 {
+                  "enum": [
+                    "call",
+                    "put"
+                  ],
                   "type": "string"
                 },
                 {
@@ -2247,7 +3003,7 @@
               "default": null,
               "title": "Expiration Date Lte"
             },
-            "strike_price_gte": {
+            "strike_min": {
               "anyOf": [
                 {
                   "type": "number"
@@ -2257,9 +3013,9 @@
                 }
               ],
               "default": null,
-              "title": "Strike Price Gte"
+              "title": "Strike Min"
             },
-            "strike_price_lte": {
+            "strike_max": {
               "anyOf": [
                 {
                   "type": "number"
@@ -2269,19 +3025,34 @@
                 }
               ],
               "default": null,
-              "title": "Strike Price Lte"
+              "title": "Strike Max"
             },
             "limit": {
-              "default": 50,
+              "default": 20,
+              "maximum": 1000,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
-            "underlying_ticker"
+            "symbol"
           ],
           "title": "get_options_chainArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "underlying_ticker": "symbol",
+            "underlying": "symbol",
+            "underlying_symbol": "symbol",
+            "strike_price_gte": "strike_min",
+            "strike_price_lte": "strike_max",
+            "min_strike": "strike_min",
+            "max_strike": "strike_max",
+            "option_type": "contract_type"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2290,7 +3061,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2334,6 +3106,24 @@
               "description": "Present and true if more contracts match than limit.",
               "type": "boolean"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2352,43 +3142,65 @@
       },
       {
         "name": "get_options_prices",
-        "description": "Fetch OHLCV bars for one options contract.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day|1week|1month (aliases like\n\"1d\"/\"daily\" accepted).\n\nArgs:\n    options_ticker: OCC contract ticker, e.g. \"O:AAPL260618C00220000\".\n    from_date: Start date \"YYYY-MM-DD\".\n    to_date: End date \"YYYY-MM-DD\".\n    interval: One of the intervals above.\n\nReturns:\n    dict: {symbol, interval, currency, timezone, count, data, source,\n    truncated?}. symbol echoes the contract ticker; currency/timezone are the\n    underlying's. data: list of {date, open, high, low, close, volume}\n    ascending (oldest first); date exchange-local \"YYYY-MM-DD[ HH:MM:SS]\";\n    prices in `currency` major units. truncated: true if a size cap cut the\n    oldest bars. On error: {error: <code>, detail}.\n",
+        "description": "Fetch OHLCV bars for one options contract.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day|1week|1month (aliases like\n\"1d\"/\"daily\" accepted).\n\nArgs:\n    symbol: OCC contract ticker, e.g. \"O:AAPL260618C00220000\".\n    start_date: Start date \"YYYY-MM-DD\".\n    end_date: End date \"YYYY-MM-DD\".\n    interval: One of the intervals above.\n\nReturns:\n    dict: {symbol, interval, currency, timezone, count, data, units, source,\n    truncated?}. symbol echoes the contract ticker; currency/timezone are the\n    underlying's. data: list of {date, open, high, low, close, volume}\n    ascending (oldest first); date exchange-local \"YYYY-MM-DD[THH:MM:SS]\";\n    prices in `currency` major units. truncated: true if a size cap cut the\n    oldest bars. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "options_ticker": {
+            "symbol": {
               "examples": [
                 "O:AAPL260618C00220000"
               ],
-              "title": "Options Ticker",
+              "title": "Symbol",
               "type": "string"
             },
-            "from_date": {
+            "start_date": {
               "examples": [
                 "2026-06-01"
               ],
-              "title": "From Date",
+              "title": "Start Date",
               "type": "string"
             },
-            "to_date": {
+            "end_date": {
               "examples": [
                 "2026-06-05"
               ],
-              "title": "To Date",
+              "title": "End Date",
               "type": "string"
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day",
+                "1week",
+                "1month"
+              ],
               "title": "Interval",
               "type": "string"
             }
           },
           "required": [
-            "options_ticker",
-            "from_date",
-            "to_date"
+            "symbol",
+            "start_date",
+            "end_date"
           ],
           "title": "get_options_pricesArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "from_date": "start_date",
+            "to_date": "end_date",
+            "timeframe": "interval",
+            "frequency": "interval",
+            "options_ticker": "symbol",
+            "option_symbol": "symbol"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2397,7 +3209,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2442,6 +3255,24 @@
               "description": "Present and true if a size cap cut the oldest rows.",
               "type": "boolean"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2460,22 +3291,34 @@
       },
       {
         "name": "get_options_snapshot",
-        "description": "Options snapshots: session prices, greeks, IV and open interest.\n\nArgs:\n    options_tickers: OCC tickers, comma-separated, e.g. \"O:AAPL260618C00220000\".\n\nReturns:\n    dict: {currency?, timezone?, count, data, source}. data: list of\n    {ticker, name, market_status, session, greeks, implied_volatility,\n    open_interest, break_even_price, underlying_asset, last_quote,\n    last_trade}, keys if known.\n    session: OHLCV, change, timeframe (\"DELAYED\": 15 min), last_updated\n    (when the feed showed it), stale (true: not traded this session;\n    close, change, volume are the last_updated day's); an undated session\n    may be from any past day. greeks {delta, gamma, theta, vega};\n    implied_volatility decimal; underlying_asset {ticker, price,\n    last_updated, timeframe}. Times exchange-local \"YYYY-MM-DD HH:MM:SS\";\n    prices in `currency` major units. On error: {error: <code>, detail}.\n",
+        "description": "Options snapshots: session prices, greeks, IV and open interest.\n\nArgs:\n    symbols: OCC contracts, e.g. [\"O:AAPL260618C00220000\"].\n\nReturns:\n    dict: {currency?, timezone?, count, data, units, source}. data: list of\n    {symbol (OCC contract), name, market_status, session, greeks, implied_volatility,\n    open_interest, break_even_price, underlying_asset, last_quote,\n    last_trade}, keys if known.\n    session: OHLCV, change, change_fraction, timeframe (\"DELAYED\": 15 min), last_updated\n    (feed time), stale. If stale, close, change and volume belong to the\n    last_updated day. Undated sessions may be older. Volume counts\n    contracts. greeks {delta, gamma, theta, vega}.\n    IV is a fraction (0.25 = 25%). underlying_asset {ticker, price,\n    last_updated, timeframe}. Times exchange-local \"YYYY-MM-DDTHH:MM:SS\";\n    prices in `currency` major units. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
-            "options_tickers": {
+            "symbols": {
               "examples": [
-                "O:AAPL280121C00200000"
+                [
+                  "O:AAPL280121C00200000"
+                ]
               ],
-              "title": "Options Tickers",
-              "type": "string"
+              "items": {
+                "type": "string"
+              },
+              "title": "Symbols",
+              "type": "array"
             }
           },
           "required": [
-            "options_tickers"
+            "symbols"
           ],
           "title": "get_options_snapshotArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "tickers": "symbols",
+            "options_tickers": "symbols"
+          },
+          "x-legacy-csv": "symbols"
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2484,7 +3327,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2517,6 +3361,24 @@
               "description": "Upstream data source.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2540,7 +3402,7 @@
     "tools": [
       {
         "name": "get_stock_data",
-        "description": "Fetch OHLCV price bars for a stock.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day. Intraday needs start_date\nand end_date.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\", LSE \"VOD.L\".\n    interval: See above.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, interval, currency?, timezone, count, data, source,\n    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:\n    list of {date, open, high, low, close, volume} ascending (oldest first);\n    date exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar; some daily feeds omit it.\n    truncated: true if a size cap cut the oldest bars. incomplete: true if\n    bars in the window are missing. On error: {error: <code>, detail}.\n",
+        "description": "Fetch OHLCV price bars for a stock.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day. Intraday needs start_date\nand end_date.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\", LSE \"VOD.L\".\n    interval: See above.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, interval, currency?, timezone, count, data, units, source,\n    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:\n    list of {date, open, high, low, close, volume} ascending (oldest first);\n    date exchange-local \"YYYY-MM-DD[THH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar; some daily feeds omit it.\n    truncated: true if a size cap cut the oldest bars. incomplete: true if\n    bars in the window are missing. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -2552,6 +3414,15 @@
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
               "title": "Interval",
               "type": "string"
             },
@@ -2584,7 +3455,16 @@
             "symbol"
           ],
           "title": "get_stock_dataArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "from_date": "start_date",
+            "to_date": "end_date",
+            "timeframe": "interval",
+            "frequency": "interval"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2593,7 +3473,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2666,6 +3547,27 @@
             "fallback_from": {
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
+            },
+            "asset_class": {
+              "type": "string"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",
@@ -2685,7 +3587,7 @@
       },
       {
         "name": "get_asset_data",
-        "description": "Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.\n\nIntervals: 1min|5min|1hour|1day; intraday needs dates.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_type: stock|commodity|crypto|forex.\n    interval: See above.\n    from_date: \"YYYY-MM-DD[ HH:MM]\".\n    to_date: Same format.\n\nReturns:\n    dict: {symbol, asset_type, interval, currency?, timezone, count, data,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
+        "description": "OHLCV bars by asset class.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_class: stock|commodity|crypto|forex.\n    interval: 1min|5min|1hour|1day. Stocks add 15min|30min|4hour.\n        Intraday needs both dates.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, asset_class, interval, currency?, timezone, count, data, units,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[THH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -2695,19 +3597,56 @@
               "title": "Symbol",
               "type": "string"
             },
-            "asset_type": {
+            "asset_class": {
+              "enum": [
+                "stock",
+                "commodity",
+                "crypto",
+                "forex"
+              ],
               "examples": [
                 "crypto"
               ],
-              "title": "Asset Type",
+              "title": "Asset Class",
               "type": "string"
             },
             "interval": {
               "default": "1day",
+              "enum": [
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "1hour",
+                "4hour",
+                "1day"
+              ],
               "title": "Interval",
-              "type": "string"
+              "type": "string",
+              "x-enum-by": {
+                "asset_class": {
+                  "commodity": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ],
+                  "crypto": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ],
+                  "forex": [
+                    "1min",
+                    "5min",
+                    "1hour",
+                    "1day"
+                  ]
+                }
+              }
             },
-            "from_date": {
+            "start_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -2717,9 +3656,9 @@
                 }
               ],
               "default": null,
-              "title": "From Date"
+              "title": "Start Date"
             },
-            "to_date": {
+            "end_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -2729,15 +3668,25 @@
                 }
               ],
               "default": null,
-              "title": "To Date"
+              "title": "End Date"
             }
           },
           "required": [
             "symbol",
-            "asset_type"
+            "asset_class"
           ],
           "title": "get_asset_dataArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "from_date": "start_date",
+            "to_date": "end_date",
+            "timeframe": "interval",
+            "frequency": "interval",
+            "asset_type": "asset_class"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2746,7 +3695,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2787,6 +3737,9 @@
               "description": "Upstream data source.",
               "type": "string"
             },
+            "asset_class": {
+              "type": "string"
+            },
             "asset_type": {
               "type": "string"
             },
@@ -2823,6 +3776,24 @@
               "description": "Present if the first source failed and FMP answered instead; names that source.",
               "type": "string"
             },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "description": "Machine-readable error code (error responses only).",
               "type": "string"
@@ -2841,7 +3812,7 @@
       },
       {
         "name": "get_short_data",
-        "description": "Fetch short interest and/or short volume for a US stock.\n\nShort interest is FINRA bi-monthly (settlement_date); short volume is daily\noff-exchange (date).\n\nArgs:\n    symbol: Stock ticker, e.g. \"AAPL\".\n    data_type: \"short_interest\", \"short_volume\", or \"both\" (default).\n    from_date: \"YYYY-MM-DD\" start filter (optional).\n    to_date: \"YYYY-MM-DD\" end filter (optional).\n    limit: Max records per section (default 20, max 50000).\n\nReturns:\n    dict: {symbol, timezone, count, data, source, data_type}. data is a dict\n    of {short_interest, short_volume} lists (requested sections only), newest\n    first. Record fields are vendor-native (e.g. settlement_date);\n    short_volume_ratio is a percent (43.3 = 43.3%). Partial failures appear\n    in an `errors` map. On error: {error: <code>, detail}.\n",
+        "description": "Fetch short interest and/or short volume for a US stock.\n\nShort interest is FINRA bi-monthly (settlement_date); short volume is daily\noff-exchange (date).\n\nArgs:\n    symbol: Stock ticker, e.g. \"AAPL\".\n    data_type: \"short_interest\", \"short_volume\", or \"both\" (default).\n    start_date: \"YYYY-MM-DD\" start filter (optional).\n    end_date: \"YYYY-MM-DD\" end filter (optional).\n    limit: Max records per section (default 20, max 50000).\n\nReturns:\n    dict: {symbol, timezone, count, data, units, source, data_type}. data is a dict\n    of {short_interest, short_volume} lists (requested sections only), oldest\n    first. Interest uses settlement_date. Volume uses date and\n    short_volume_fraction (0.433 = 43.3%). Partial failures appear\n    in an `errors` map. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -2861,7 +3832,7 @@
               "title": "Data Type",
               "type": "string"
             },
-            "from_date": {
+            "start_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -2871,9 +3842,9 @@
                 }
               ],
               "default": null,
-              "title": "From Date"
+              "title": "Start Date"
             },
-            "to_date": {
+            "end_date": {
               "anyOf": [
                 {
                   "type": "string"
@@ -2883,7 +3854,7 @@
                 }
               ],
               "default": null,
-              "title": "To Date"
+              "title": "End Date"
             },
             "limit": {
               "default": 20,
@@ -2895,7 +3866,14 @@
             "symbol"
           ],
           "title": "get_short_dataArguments",
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
+          "x-argument-aliases": {
+            "ticker": "symbol",
+            "from_date": "start_date",
+            "to_date": "end_date"
+          }
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2904,7 +3882,8 @@
               "required": [
                 "count",
                 "data",
-                "source"
+                "source",
+                "units"
               ]
             },
             {
@@ -2934,6 +3913,20 @@
                 },
                 "type": "array"
               },
+              "properties": {
+                "short_interest": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "short_volume": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "source": {
@@ -2946,6 +3939,24 @@
             "errors": {
               "description": "Per-section upstream errors on partial success.",
               "type": "object"
+            },
+            "units": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Units by dotted data path, omitting array indexes. Rates are fractions (0.05 = 5%). For per_row, check the row. Verify unknown or provider units before calculating.",
+              "type": "object"
+            },
+            "retry_after_seconds": {
+              "description": "Minimum wait for a rate-limited request or section. Keep any successful data.",
+              "type": "integer"
+            },
+            "unit_warnings": {
+              "description": "Fields set to null because provider values conflicted or could not be converted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "error": {
               "description": "Machine-readable error code (error responses only).",

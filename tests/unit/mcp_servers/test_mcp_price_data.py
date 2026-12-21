@@ -69,6 +69,30 @@ def _force_fmp_path(mod):
 
 class TestGetStockData:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("rows", [_RAW_ROWS, []])
+    async def test_stock_cooldown_keeps_fmp_fallback(self, rows):
+        import httpx
+        from plugins.langalpha_market_data import price_data_mcp_server as mod
+
+        client = _fmp_client(stock_price=rows)
+        response = httpx.Response(
+            429, request=httpx.Request("GET", "https://example.org"), headers={"Retry-After": "60"},
+        )
+        with (
+            patch.object(mod._langalpha_data, "ensure", AsyncMock(return_value=True)),
+            patch.object(mod._langalpha_data, "request", AsyncMock(return_value=response)),
+            patch(f"{_MOD}.get_fmp_client", return_value=client),
+        ):
+            result = await mod.get_stock_data("AAPL", start_date="2025-01-02", end_date="2025-01-03")
+
+        client.get_stock_price.assert_awaited_once()
+        if rows:
+            assert (result["source"], result["count"]) == ("fmp", len(rows))
+            assert "retry_after_seconds" not in result
+        else:
+            assert (result["error"], result["retry_after_seconds"]) == ("rate_limited", 60)
+
+    @pytest.mark.asyncio
     async def test_daily_fmp_envelope(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
@@ -185,6 +209,8 @@ class TestGetStockData:
             "^GSPC", "COMP", "^KS11",
         ]
         assert (index["symbol"], listing["symbol"]) == ("^GSPC", "COMP")
+        assert index["units"]["close"] == "index"
+        assert listing["units"]["close"] == "currency"
 
     @pytest.mark.asyncio
     async def test_intraday_fmp(self):
@@ -373,10 +399,10 @@ class TestGetAssetData:
         # A commodity's day settles at 17:00 New York, 17:15 on a delayed series.
         with patch(f"{_MOD}.get_fmp_client", return_value=client), \
                 frozen_clock(datetime(2025, 1, 3, 16, 30, tzinfo=_NY)):
-            result = await mod.get_asset_data("GCUSD", asset_type="commodity")
+            result = await mod.get_asset_data("GCUSD", asset_class="commodity")
         with patch(f"{_MOD}.get_fmp_client", return_value=client), \
                 frozen_clock(datetime(2025, 1, 3, 17, 16, tzinfo=_NY)):
-            settled = await mod.get_asset_data("GCUSD", asset_type="commodity")
+            settled = await mod.get_asset_data("GCUSD", asset_class="commodity")
 
         assert_ok_envelope(result, source="fmp", currency="USD", count=2)
         assert result["asset_type"] == "commodity"
@@ -393,8 +419,8 @@ class TestGetAssetData:
         client = _fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_asset_data(
-                "BTCUSD", asset_type="crypto", interval="5min",
-                from_date="2025-01-01", to_date="2025-01-07",
+                "BTCUSD", asset_class="crypto", interval="5min",
+                start_date="2025-01-01", end_date="2025-01-07",
             )
 
         assert_ok_envelope(
@@ -408,7 +434,7 @@ class TestGetAssetData:
 
         client = _fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await mod.get_asset_data("EURUSD", asset_type="forex")
+            result = await mod.get_asset_data("EURUSD", asset_class="forex")
 
         assert_ok_envelope(result, symbol="EUR-USD")
         client.get_forex_price.assert_awaited_once()
@@ -429,9 +455,23 @@ class TestGetAssetData:
 
         client = _fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            await mod.get_asset_data(symbol, asset_type=asset_type)
+            await mod.get_asset_data(symbol, asset_class=asset_type)
 
         assert getattr(client, method).await_args.args[0] == fmp_symbol
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("symbol", "asset"), [("BTC-USD", "crypto"), ("EURUSD=X", "forex")])
+    async def test_explicit_pair_uses_the_same_bars_and_volume_units(self, symbol, asset):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+            direct = await mod.get_stock_data(symbol)
+            explicit = await mod.get_asset_data(symbol, asset_class=asset)
+        assert direct["data"] == explicit["data"] and direct["count"] > 0
+        assert direct["asset_class"] == asset
+        assert direct["units"]["volume"] == explicit["units"]["volume"] == "provider"
+        client.get_stock_price.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_stock_routes_through_stock_path(self):
@@ -439,7 +479,7 @@ class TestGetAssetData:
 
         client = _fmp_client()
         with _force_fmp_path(mod), patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await mod.get_asset_data("AAPL", asset_type="stock", interval="1day")
+            result = await mod.get_asset_data("AAPL", asset_class="stock", interval="1day")
 
         assert_ok_envelope(result, source="fmp")
         assert result["asset_type"] == "stock"
@@ -449,7 +489,7 @@ class TestGetAssetData:
     async def test_invalid_asset_type(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        result = await mod.get_asset_data("X", asset_type="bond")
+        result = await mod.get_asset_data("X", asset_class="bond")
         assert_error(result, "invalid_argument")
         assert "supported" in result
 
@@ -459,7 +499,7 @@ class TestGetAssetData:
 
         client = _fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await mod.get_asset_data("GCUSD", asset_type="commodity", interval="30min")
+            result = await mod.get_asset_data("GCUSD", asset_class="commodity", interval="30min")
 
         assert_error(result, "unsupported_interval")
 
@@ -467,7 +507,7 @@ class TestGetAssetData:
     async def test_intraday_missing_dates(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        result = await mod.get_asset_data("BTCUSD", asset_type="crypto", interval="5min")
+        result = await mod.get_asset_data("BTCUSD", asset_class="crypto", interval="5min")
         assert_error(result, "invalid_argument")
 
 
@@ -487,7 +527,7 @@ class TestDateBounds:
         "start, end, detail",
         [
             ("not-a-date", None, "start_date must be YYYY-MM-DD, not 'not-a-date'"),
-            ("2026-09-30", "2026-09-01", "start is after end"),
+            ("2026-09-30", "2026-09-01", "start_date is after end_date"),
         ],
     )
     async def test_daily_refused_before_fmp(self, start, end, detail):
@@ -513,14 +553,14 @@ class TestDateBounds:
                 "AAPL", interval=interval, start_date="2026-10-01", end_date="11/03/2026"
             )
             asset = await mod.get_asset_data(
-                "AAPL", asset_type="stock", interval=interval,
-                from_date="2026-10-01", to_date="11/03/2026",
+                "AAPL", asset_class="stock", interval=interval,
+                start_date="2026-10-01", end_date="11/03/2026",
             )
 
         assert_error(stock, "invalid_argument")
         assert_error(asset, "invalid_argument")
         assert stock["detail"].startswith("end_date must be YYYY-MM-DD")
-        assert asset["detail"].startswith("to_date must be YYYY-MM-DD")
+        assert asset["detail"].startswith("end_date must be YYYY-MM-DD")
 
     @pytest.mark.asyncio
     async def test_undated_daily_read_asks_the_us_tier_for_fmps_window(self):
@@ -554,7 +594,7 @@ class TestDateBounds:
 
         assert_ok_envelope(result, source="fmp", count=3)
         assert [r["date"] for r in result["data"]] == [
-            "2026-10-16 10:00:00", "2026-10-16 10:30:00", "2026-10-16 11:00:00",
+            "2026-10-16T10:00:00", "2026-10-16T10:30:00", "2026-10-16T11:00:00",
         ]
         # FMP drops a bound with a time in it, so it is asked for the day.
         client.get_intraday_chart.assert_awaited_once_with(
@@ -573,7 +613,7 @@ class TestDateBounds:
             )
 
         assert_error(result, "invalid_argument")
-        assert result["detail"] == "start is after end"
+        assert result["detail"] == "start_date is after end_date"
         client.get_intraday_chart.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -598,13 +638,13 @@ class TestDateBounds:
         client = _fmp_client(crypto_intra=_INTRADAY_DAY)
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_asset_data(
-                "BTCUSD", asset_type="crypto", interval="5min",
-                from_date="2026-10-16 14:00", to_date="2026-10-16 15:00",
+                "BTCUSD", asset_class="crypto", interval="5min",
+                start_date="2026-10-16 14:00", end_date="2026-10-16 15:00",
             )
 
         assert_ok_envelope(result, count=3, timezone="UTC")
         assert [r["date"] for r in result["data"]] == [
-            "2026-10-16 14:00:00", "2026-10-16 14:30:00", "2026-10-16 15:00:00",
+            "2026-10-16T14:00:00", "2026-10-16T14:30:00", "2026-10-16T15:00:00",
         ]
         client.get_crypto_intraday_chart.assert_awaited_once_with(
             "BTCUSD", "5min", from_date="2026-10-16", to_date="2026-10-16",
@@ -617,13 +657,13 @@ class TestDateBounds:
         client = _fmp_client(commodity_intra=_INTRADAY_DAY)
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_asset_data(
-                "GCUSD", asset_type="commodity", interval="5min",
-                from_date="2026-10-16 10:00", to_date="2026-10-16 11:00",
+                "GCUSD", asset_class="commodity", interval="5min",
+                start_date="2026-10-16 10:00", end_date="2026-10-16 11:00",
             )
 
         assert_ok_envelope(result, count=3, timezone="America/New_York")
         assert [r["date"] for r in result["data"]] == [
-            "2026-10-16 10:00:00", "2026-10-16 10:30:00", "2026-10-16 11:00:00",
+            "2026-10-16T10:00:00", "2026-10-16T10:30:00", "2026-10-16T11:00:00",
         ]
         client.get_commodity_intraday_chart.assert_awaited_once_with(
             "GCUSD", "5min", from_date="2026-10-16", to_date="2026-10-16",
@@ -636,12 +676,12 @@ class TestDateBounds:
         client = _fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await mod.get_asset_data(
-                "GCUSD", asset_type="commodity",
-                from_date="2026-10-16", to_date="2026-10-01",
+                "GCUSD", asset_class="commodity",
+                start_date="2026-10-16", end_date="2026-10-01",
             )
 
         assert_error(result, "invalid_argument")
-        assert result["detail"] == "from is after to"
+        assert result["detail"] == "start_date is after end_date"
         client.get_commodity_price.assert_not_awaited()
 
 
@@ -691,7 +731,7 @@ class TestGetShortData:
         assert result["data_type"] == "both"
         assert "currency" not in result  # short data carries no price fields
         assert result["data"]["short_interest"][0]["short_interest"] == 133_000_000
-        assert result["data"]["short_volume"][0]["short_volume_ratio"] == 31.57
+        assert result["data"]["short_volume"][0]["short_volume_fraction"] == 0.3157
 
     @pytest.mark.asyncio
     async def test_short_data_reads_a_bare_alias_as_the_stock(self):
@@ -721,7 +761,8 @@ class TestGetShortData:
         assert fetch.await_args.kwargs["data_type"] == "short_interest"
 
     @pytest.mark.asyncio
-    async def test_partial_error_is_annotated_not_fatal(self):
+    @pytest.mark.parametrize("wait", [None, 60.2])
+    async def test_partial_error_is_annotated_not_fatal(self, wait):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         canned = {
@@ -729,6 +770,8 @@ class TestGetShortData:
             "short_interest": [_SHORT_INTEREST_ROW],
             "short_volume_error": "boom",
         }
+        if wait is not None:
+            canned.update(rate_limited=True, retry_after=wait)
         with patch.object(mod._langalpha_data, "ensure", new=AsyncMock(return_value=True)), \
              patch.object(mod._langalpha_data, "fetch_short_data", new=AsyncMock(return_value=canned)):
             result = await mod.get_short_data("AAPL")
@@ -736,6 +779,7 @@ class TestGetShortData:
         assert_ok_envelope(result)  # still a success envelope
         assert "short_interest" in result["data"]
         assert result["errors"]["short_volume"] == "boom"
+        assert result.get("retry_after_seconds") == (61 if wait is not None else None)
 
     @pytest.mark.asyncio
     async def test_all_sections_failed(self):
@@ -886,7 +930,7 @@ class TestSeriesLabels:
         client = _fmp_client(crypto=rows)
         with patch(f"{_MOD}.get_fmp_client", return_value=client), \
                 frozen_clock(datetime(2025, 1, 3, 23, 0, tzinfo=ZoneInfo("UTC"))):
-            result = await mod.get_asset_data("BTCUSD", asset_type="crypto")
+            result = await mod.get_asset_data("BTCUSD", asset_class="crypto")
 
         assert result["in_progress"] == "2025-01-03"
         assert "price_treatment" in result

@@ -449,6 +449,17 @@ class TestReplyHandling:
         ns["cleanup_mcp_servers"]()
 
 
+def test_discovery_forwards_only_the_shape_for_host_validation(tmp_path):
+    from harness.core.mcp_sanitize import compact_data_shape
+
+    ns, _ = _client_ns(tmp_path, "modern")
+    output = {"properties": {"data": {"type": "object", "description": "x" * 500_000}}}
+    ns["_discover_stdio"] = lambda name: [{"name": "read", "outputSchema": output}]
+    projected = ns["discover"]("fake")["tools"][0]["output_schema"]
+    assert len(str(projected)) < 256
+    assert compact_data_shape(projected) == "record"
+
+
 def test_discover_keeps_only_an_explicit_read_only_hint(tmp_path):
     ns, _ = _client_ns(tmp_path, "modern")
     ns["_discover_stdio"] = lambda name: [

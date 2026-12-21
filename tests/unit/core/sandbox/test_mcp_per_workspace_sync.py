@@ -426,6 +426,7 @@ class TestManifestRegression:
         assert "_bootstrap.py" in mcp_files
         assert "_envelope.py" in mcp_files
         assert "_schemas.py" in mcp_files
+        assert "_market.py" in mcp_files
 
     def test_shared_runtime_files_cover_all_sibling_imports(self):
         """Every ``_x`` sibling a shipped file imports must itself be in
@@ -486,7 +487,7 @@ class TestManifestRegression:
         files = manifest["modules"]["internal_packages"]["files"]
         assert "__init__.py" in files
         # Both packages present (any module file — names may be refactored)…
-        assert any(f.startswith("data_client/") and f.endswith(".py") for f in files)
+        assert "data_client/market_units.py" in files
         assert any(f.startswith("market_protocol/") and f.endswith(".py") for f in files)
         # …and the load-bearing non-.py seed is hashed, so it can't drop silently.
         assert "market_protocol/instruments.yaml" in files

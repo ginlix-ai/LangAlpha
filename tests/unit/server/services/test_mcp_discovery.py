@@ -778,3 +778,41 @@ def test_cached_read_only_hint_controls_documented_examples():
     ]
     assert "result = lookup(q='ABC')" in docs[0]
     assert all("## Import" in doc for doc in docs[1:])
+
+
+def test_connected_compact_discovery_keeps_only_bounded_data_shape(monkeypatch):
+    import json
+
+    from harness.core.sandbox import mcp_client_runtime as runtime
+
+    server = MCPServerConfig(name="books", transport="stdio", command="demo", source="user")
+    output = {"properties": {"data": {"type": "object", "properties": {
+        "titles": {"type": "array", "description": "x" * 500_000},
+        "authors": {"type": "array"},
+    }}}}
+    monkeypatch.setitem(runtime._SERVER_CONFIGS, "books", SimpleNamespace(transport="stdio"))
+    monkeypatch.setattr(runtime, "_discover_stdio", lambda _: [{"name": "lookup", "outputSchema": output}])
+    payload = runtime.discover("books")
+    assert len(json.dumps(payload)) < 512
+    kept, skipped = sanitize_discovered_tools([
+        *payload["tools"],
+        {**_tool("other"), "data_shape": "forged"},
+    ])
+    assert not skipped
+    assert "output_schema" not in kept[0] and "data_shape" not in kept[1]
+    builtin = SimpleNamespace(
+        config=CoreConfig.model_construct(mcp=MCPConfig()), get_all_tools=lambda: {},
+    )
+    registry = SchemaOnlyRegistry(builtin, [server], {"books": kept})
+    assert registry.get_all_tools()["books"][0].to_dict()["data_shape"] == "{titles, authors}"
+
+
+def test_shape_hints_cannot_displace_a_tool(monkeypatch):
+    import json
+
+    tools = [_tool("first"), _tool("second")]
+    expected, _ = sanitize_discovered_tools(tools)
+    capacity = sum(len(json.dumps(tool)) for tool in expected)
+    monkeypatch.setattr(mcp_discovery, "MAX_SCHEMA_CHARS_PER_SERVER", capacity)
+    tools[0]["output_schema"] = {"properties": {"data": {"type": "object"}}}
+    assert sanitize_discovered_tools(tools) == (expected, [])

@@ -236,7 +236,7 @@ class TestYfAnalysisLive:
         """Verify the news tool works with yfinance's xhr/ncp API."""
         from plugins.yfinance.yf_analysis_mcp_server import get_news
 
-        result = get_news(_SYMBOL, count=5)
+        result = get_news(_SYMBOL, limit=5)
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         # Verify we get actual article data (not all-None fields).
@@ -247,7 +247,7 @@ class TestYfAnalysisLive:
     def test_get_news_tab_press_releases(self):
         from plugins.yfinance.yf_analysis_mcp_server import get_news
 
-        result = get_news(_SYMBOL, count=5, tab="press releases")
+        result = get_news(_SYMBOL, limit=5, tab="press releases")
         # May be empty for some tickers (a success envelope with empty data);
         # if it does error, it must be a well-formed error envelope.
         assert "error" not in result or "detail" in result
@@ -389,7 +389,7 @@ class TestYfMarketLive:
         filters = [
             {"operator": "gt", "operands": ["percentchange", 1]},
         ]
-        result = screen_stocks(filters=filters, count=10)
+        result = screen_stocks(filters=filters, limit=10)
         assert "error" not in result, result.get("error")
         assert "data" in result
 

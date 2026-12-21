@@ -41,7 +41,7 @@ class TestSearchTickers:
         mock_search.news = []
         mock_yf.Search.return_value = mock_search
 
-        search_tickers("xyz", max_results=3, news_count=0)
+        search_tickers("xyz", limit=3, news_count=0)
 
         mock_yf.Search.assert_called_once_with("xyz", max_results=3, news_count=0)
 
@@ -117,7 +117,7 @@ class TestScreenStocks:
             {"operator": "gt", "operands": ["percentchange", 3]},
             {"operator": "lt", "operands": ["price", 100]},
         ]
-        result = screen_stocks(filters, sort_field="price", sort_asc=True, count=10)
+        result = screen_stocks(filters, sort_field="price", sort_asc=True, limit=10)
 
         mock_yf.screen.assert_called_once_with(
             mock_query, sortField="price", sortAsc=True, size=10

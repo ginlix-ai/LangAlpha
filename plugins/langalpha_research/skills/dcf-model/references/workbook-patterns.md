@@ -259,6 +259,8 @@ Write a formula for every cell in every grid, 75 in total. The grids must work t
 
 ## WACC sheet
 
+Write `year_10_rate` and `total_equity_risk_premium` directly into the assumption cells. Apply a percentage number format so 0.045 displays as 4.50%.
+
 ```csv
 COST OF EQUITY,,
 Risk-Free Rate (10Y Treasury),X.XX%,[macro MCP get_treasury_rates]

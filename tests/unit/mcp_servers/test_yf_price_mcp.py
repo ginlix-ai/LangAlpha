@@ -734,7 +734,7 @@ def test_single_oversized_series_keeps_newest_and_can_page(ticker, mock_history_
     assert reply["earliest_returned"] == suffix[0]["date"]
     assert suffix == whole["data"][-len(suffix):]
     ticker.return_value.history.return_value = mock_history_df.iloc[:-len(suffix)]
-    older = tools.get_multiple_stocks_history(["AAPL"], start="2024-01-01", end=reply["earliest_returned"])
+    older = tools.get_multiple_stocks_history(["AAPL"], start_date="2024-01-01", end_date=reply["earliest_returned"])
     assert older["data"]["AAPL"]["data"] + suffix == whole["data"]
     assert tools.get_multiple_stocks_history(["AAPL"], start="2024-01-01")["error"] == "invalid_argument"
 

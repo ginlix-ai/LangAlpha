@@ -257,7 +257,7 @@ class TestCnDailyBranch:
     @pytest.mark.parametrize(
         "start, end, detail",
         [
-            ("2025-01-31", "2025-01-01", "start is after end"),
+            ("2025-01-31", "2025-01-01", "start_date is after end_date"),
             ("01/01/2025", None, "start_date must be YYYY-MM-DD, not '01/01/2025'"),
         ],
     )

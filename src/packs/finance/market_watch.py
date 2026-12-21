@@ -143,42 +143,36 @@ def _trailing_tool_batch(messages: list[Any]) -> list[ToolMessage]:
     return batch
 
 
-def _tool_call_symbols(args: Any) -> set[str]:
-    """Uppercased tickers referenced by a quote tool_call's args (`symbols`/`symbol`)."""
-    out: set[str] = set()
-    if not isinstance(args, dict):
-        return out
-    listed = args.get("symbols")
-    if isinstance(listed, list):
-        out |= {s.upper() for s in listed if isinstance(s, str)}
-    single = args.get("symbol")
-    if isinstance(single, str):
-        out.add(single.upper())
-    return out
-
-
 def _batch_quotes_watched(
     messages: list[Any], batch: list[ToolMessage], symbols: list[str]
 ) -> bool:
-    """True if the AIMessage that made the batch quoted EVERY watched symbol.
-
-    Partial overlap must not suppress the stamp: a direct quote for one
-    watched symbol would otherwise hide fresh prices for the rest of the list
-    for that model call.
-    """
+    """Suppress a stamp only when completed calls returned every watched price."""
     idx = len(messages) - len(batch) - 1
     if idx < 0:
         return False
-    tool_calls = getattr(messages[idx], "tool_calls", None) or []
-    watched = {s.upper() for s in symbols}
+    calls = {
+        call["id"]: call["name"]
+        for call in getattr(messages[idx], "tool_calls", None) or []
+        if call.get("id") and call.get("name") in _QUOTE_TOOL_NAMES
+    }
     quoted: set[str] = set()
-    for tc in tool_calls:
-        name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
-        if name not in _QUOTE_TOOL_NAMES:
+    for result in batch:
+        name = calls.get(result.tool_call_id)
+        artifact = result.artifact
+        if not name or result.status == "error" or not isinstance(artifact, dict) or artifact.get("error"):
             continue
-        args = tc.get("args") if isinstance(tc, dict) else getattr(tc, "args", None)
-        quoted |= _tool_call_symbols(args)
-    return bool(watched) and watched <= quoted
+        if name == "get_quote":
+            rows = artifact.get("data", artifact.get("quotes"))
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("price") is not None and isinstance(row.get("symbol"), str):
+                        quoted.add(row["symbol"].upper())
+        else:
+            quote = artifact.get("quote")
+            symbol = artifact.get("symbol")
+            if isinstance(quote, dict) and quote.get("price") is not None and isinstance(symbol, str):
+                quoted.add(symbol.upper())
+    return bool(symbols) and all(symbol.upper() in quoted for symbol in symbols)
 
 
 class MarketWatchMiddleware(AgentMiddleware):

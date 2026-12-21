@@ -4,19 +4,23 @@ These functions generate dynamic content based on runtime data
 and are kept in Python rather than templates.
 """
 
+import re
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 
+from harness.core.mcp_examples import example_call
 from harness.core.mcp_sanitize import (
     is_untrusted_server,
     sanitize_tool_markdown,
     sanitize_tool_name,
     sanitize_tool_text,
     selected_tools,
+    wrapper_name,
 )
+from harness.core.mcp_schema import MCPToolInfo, base_annotation, prompt_parameters
 from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
@@ -34,10 +38,8 @@ TOOL_ITEM_TEMPLATE = "  - {tool_name}({parameters}) -> {return_type}: {descripti
 WORKSPACE_DESCRIPTION_MAX_LEN = 512
 WORKSPACE_INSTRUCTION_MAX_LEN = 1024
 
-# Detailed-mode bounds for untrusted servers. A workspace server requesting
-# `detailed` exposure is rendered detailed ONLY within these caps; over either
-# cap it falls back to summary with a suppression marker. Built-ins are NOT
-# capped (their detailed listing renders unchanged).
+# Both compact and detailed listings of untrusted servers fall back to
+# summary above either cap. Built-in servers are uncapped.
 WORKSPACE_DETAILED_MAX_TOOLS = 25
 WORKSPACE_DETAILED_MAX_CHARS = 8000
 
@@ -151,11 +153,11 @@ def _workspace_server_header(server_name: str, config: Any) -> list[str]:
     return lines
 
 
-def _detailed_over_cap(tools: list, detailed_lines: list[str]) -> bool:
-    """True when a workspace server's detailed render exceeds the prompt caps."""
+def _listing_over_cap(tools: list, listing: list[str]) -> bool:
+    """True when a workspace server's listing exceeds the prompt caps."""
     if len(tools) > WORKSPACE_DETAILED_MAX_TOOLS:
         return True
-    return len("\n".join(detailed_lines)) > WORKSPACE_DETAILED_MAX_CHARS
+    return len("\n".join(listing)) > WORKSPACE_DETAILED_MAX_CHARS
 
 
 def format_tool_summary(
@@ -167,15 +169,15 @@ def format_tool_summary(
 
     Args:
         tools_by_server: Dictionary mapping server names to lists of tool info dicts
-        mode: "summary" for brief server overview, "detailed" for full tool listings
+        mode: "summary" for counts, "compact" for signatures, "detailed" for full listings
         server_configs: Optional dict mapping server names to MCPServerConfig objects
 
     Returns:
         Formatted string for prompt
     """
     # If we have server configs, use per-server mode logic
-    if server_configs:
-        return _format_tool_summary_per_server(tools_by_server, server_configs, mode)
+    if server_configs or mode == "compact":
+        return _format_tool_summary_per_server(tools_by_server, server_configs or {}, mode)
 
     # Fallback to global mode when no server configs
     if mode == "summary":
@@ -204,41 +206,42 @@ def _format_tool_summary_per_server(
         Formatted string for prompt
     """
     lines = []
+    shared: dict[str, list[str]] = {}
 
     for server_name, tools in tools_by_server.items():
         config = server_configs.get(server_name)
+
+        # Share a result convention only among trusted servers declaring it throughout.
+        if tools and getattr(config, "source", None) == "builtin":
+            note = tools[0].get("compact_note")
+            if isinstance(note, str) and note and all(t.get("compact_note") == note for t in tools):
+                shared.setdefault(note, []).append(server_name)
 
         # Determine mode for this server (per-server override or global default)
         server_mode = default_mode
         if config and config.tool_exposure_mode:
             server_mode = config.tool_exposure_mode
 
-        if server_mode == "detailed":
-            # Untrusted (workspace) servers are bounded in detailed mode: over
-            # the per-server tool-count / rendered-text cap they fall back to
-            # summary with a suppression marker. Built-ins are never capped.
-            if _is_workspace_source(config):
-                detailed = _format_server_detailed(server_name, tools, config)
-                over_cap = _detailed_over_cap(tools, detailed)
-                if over_cap:
-                    summary = _format_server_brief(server_name, tools, config)
-                    summary.append(
-                        f"  ({len(tools)} tools; detailed listing suppressed "
-                        f"— over size cap)"
-                    )
-                    lines.extend(summary)
-                else:
-                    lines.extend(detailed)
-            else:
-                lines.extend(_format_server_detailed(server_name, tools, config))
-        else:
+        if server_mode not in ("compact", "detailed"):
             lines.extend(_format_server_brief(server_name, tools, config))
+            continue
+
+        if server_mode == "compact":
+            listing = _format_server_compact(server_name, tools, config)
+        else:
+            listing = _format_server_detailed(server_name, tools, config)
+        if _is_workspace_source(config) and _listing_over_cap(tools, listing):
+            listing = _format_server_brief(server_name, tools, config)
+            listing.append(
+                f"  ({len(tools)} tools; {server_mode} listing suppressed — over size cap)"
+            )
+        lines.extend(listing)
 
     if not lines:
         return "\nNo MCP servers configured."
 
-    # The read-the-doc-first rule is stated once by the component that renders
-    # this summary, so it is not repeated per server here.
+    for note, servers in shared.items():
+        lines.insert(0, f"{', '.join(servers)} — {note}")
     return "\n".join(lines)
 
 
@@ -283,6 +286,112 @@ def _format_server_brief(server_name: str, tools: list, config: Any) -> list:
     # per server.
     lines.append(f"  - Tools: {tool_count} {tools_word} available")
 
+    return lines
+
+
+_MAX_CHOICES = 10
+
+
+def _choice_text(values: Any) -> str:
+    """Only short, unambiguous scalar choices belong in the prompt."""
+    if not isinstance(values, list) or not 0 < len(values) <= _MAX_CHOICES:
+        return ""
+    tokens = []
+    for value in values:
+        if isinstance(value, str) and re.fullmatch(r"[\w./:+-]{1,48}", value):
+            # Preserve strings that would otherwise look like Python constants.
+            quoted = value in ("True", "False", "None") or re.fullmatch(r"[+-]?[0-9.]+", value)
+            tokens.append(repr(value) if quoted else value)
+        elif value is None or isinstance(value, (int, float)):
+            tokens.append(repr(value))
+        else:
+            return ""
+    text = "|".join(tokens)
+    return text if len(text) <= 160 else ""
+
+
+def _compact_choices(info: dict) -> str:
+    enum = info.get("enum")
+    if isinstance(enum, list) and enum:
+        if len(enum) <= _MAX_CHOICES:
+            return _choice_text(enum)
+        examples = enum[:3]
+    else:
+        examples = info.get("examples")
+        # A lone example usually exists to make a generated call runnable.
+        if not isinstance(examples, list) or len(examples) < 2:
+            return ""
+    text = _choice_text(examples[:5])
+    return f"e.g. {text}" if text else ""
+
+
+def _choice_restrictions(info: dict, params: dict) -> list[str]:
+    """Group identical subsets for one visible sibling selector."""
+    by = info.get("x-enum-by")
+    if not isinstance(by, dict) or len(by) != 1 or not _choice_text(info.get("enum")):
+        return []
+    selector, cases = next(iter(by.items()))
+    keys = params.get(selector, {}).get("enum")
+    if not _choice_text(keys) or not isinstance(cases, dict) or len(cases) > len(keys):
+        return []
+    groups: dict[str, list[str]] = {}
+    for key, values in cases.items():
+        text = _choice_text(values)
+        if (
+            not text
+            or not isinstance(key, str)
+            or key not in keys
+            or any(v not in info["enum"] for v in values)
+        ):
+            return []
+        groups.setdefault(text, []).append(key)
+    return [f"when {selector}={_choice_text(group)}: {text}" for text, group in groups.items()]
+
+
+def _format_server_compact(server_name: str, tools: list, config: Any) -> list[str]:
+    """Show the callable Python surface without copying tool descriptions."""
+    lines = _server_header_lines(server_name, config)
+    workspace = _is_workspace_source(config)
+    choices: dict[str, dict[str, list[str]]] = {}
+    restrictions = []
+    for tool in tools:
+        name = (
+            _safe_tool_name(tool["name"], workspace=workspace)
+            if "server_name" in tool
+            else sanitize_tool_name(tool["name"])
+        )
+        if not name:
+            continue
+        params = tool.get("parameters") or {}
+        if isinstance(params, list):
+            # Older callers supply just a list of names.
+            args = [_safe_param_name(p, workspace=workspace) for p in params]
+        else:
+            args = []
+            # Registry snapshots have already resolved collisions in wire order.
+            if "server_name" not in tool:
+                params = prompt_parameters(params)
+            for arg, info in params.items():
+                domains = choices.setdefault(arg, {})
+                domains.setdefault(_compact_choices(info), []).append(name)
+                for rule in _choice_restrictions(info, params):
+                    restrictions.append(f"{name}.{arg} {rule}")
+                hint = base_annotation(info, max_values=0)
+                if hint.startswith(("list", "dict")):
+                    arg += f": {hint}"
+                if not info.get("required"):
+                    arg += f"={info.get('default')!r}"
+                args.append(_safe_param_text(arg, workspace=workspace))
+        shape = tool.get("data_shape")
+        suffix = f" → {_safe_param_text(shape, workspace=workspace)}" if shape else ""
+        lines.append(f"- {name}({', '.join(args)}){suffix}")
+    # An unconstrained use of the same name also requires tool-specific labels.
+    for arg, variants in choices.items():
+        for text, names in variants.items():
+            if text:
+                label = arg if len(variants) == 1 else f"{arg} ({', '.join(names)})"
+                lines.append("  " + _safe_param_text(f"{label}: {text}", workspace=workspace))
+    lines.extend("  " + _safe_param_text(rule, workspace=workspace) for rule in restrictions)
     return lines
 
 
@@ -388,8 +497,6 @@ def _format_tool_summary_brief(
     if not lines:
         return "\nNo MCP servers configured."
 
-    # The read-the-doc-first rule is stated once by the component that renders
-    # this summary, so it is not repeated per server here.
     return "\n".join(lines)
 
 
@@ -474,6 +581,29 @@ def _format_tool_summary_detailed(
     return "\n".join(lines)
 
 
+def _compact_example(server: str, tools: list[MCPToolInfo]) -> str | None:
+    """Pick one short, copyable import and call from the available wrappers."""
+    if sanitize_tool_name(server) != server:
+        return None
+    for tool in tools:
+        call = example_call(tool, show_enum_default=True)
+        if not call or len(call) > 120:
+            continue
+        output = getattr(tool, "output_schema", None)
+        properties = output.get("properties") if isinstance(output, dict) else None
+        data = properties.get("data") if isinstance(properties, dict) else None
+        if isinstance(data, dict) and data.get("type") == "array":
+            example = (
+                f"r = {call}\n    "
+                "print({**r, 'data': r['data'][-3:]} "
+                "if isinstance(r, dict) and isinstance(r.get('data'), list) else r)"
+            )
+        else:
+            example = f"print(str({call})[:500])"
+        return f"from tools.{server} import {wrapper_name(tool.name)}\n    {example}"
+    return None
+
+
 @dataclass(frozen=True)
 class RegistryTools:
     """One read of an MCP registry: its tools per server and its server configs.
@@ -484,6 +614,7 @@ class RegistryTools:
 
     tools_by_server: dict[str, list[dict]]
     server_configs: dict[str, Any]
+    examples: dict[str, str] = field(default_factory=dict)
 
     def servers(self) -> dict[str, Any]:
         """Each server it holds, with tools or a config, by name, with its
@@ -508,6 +639,7 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
                 s.name: s for s in mcp_registry.config.mcp.servers if s.enabled
             }
         tools_dict = {}
+        examples = {}
         for name, tools in tools_by_server.items():
             config = server_configs.get(name)
             if name.casefold() == "__init__":
@@ -515,7 +647,13 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
             untrusted = config is None or is_untrusted_server(config)
             selected = selected_tools(tools, untrusted=untrusted)
             tools_dict[name] = [tool.to_dict() for tool in selected]
-        return RegistryTools(tools_dict, server_configs)
+            if (
+                getattr(config, "source", None) == "builtin"
+                and getattr(config, "tool_exposure_mode", None) in (None, "compact")
+                and (example := _compact_example(name, selected))
+            ):
+                examples[name] = example
+        return RegistryTools(tools_dict, server_configs, examples)
     except Exception:
         logger.warning("failed to build MCP tool summary", exc_info=True)
         return None
@@ -532,7 +670,7 @@ def format_registry_tools(
 
     Args:
         tools: The registry as ``read_registry_tools`` read it.
-        mode: Tool exposure mode ("summary", "detailed", or "full").
+        mode: Tool exposure mode ("summary", "compact", "detailed", or "full").
         servers: Only these servers are listed; None lists every one.
         preferred: Servers listed first, under a line saying to reach for
             them first. A name not listed otherwise is skipped.
@@ -553,6 +691,12 @@ def format_registry_tools(
         summary = format_tool_summary(
             tools_dict, mode=mode, server_configs=tools.server_configs
         )
+        # Subagents share the registry snapshot but have different visible servers.
+        for name in tools_dict:
+            config = tools.server_configs.get(name)
+            if name in tools.examples and (config.tool_exposure_mode or mode) == "compact":
+                summary = f"Example:\n    {tools.examples[name]}\n\n{summary}"
+                break
         if lead:
             summary = (
                 f"\nPrefer these servers: {', '.join(lead)}. Use another only when "
@@ -575,7 +719,7 @@ def build_tool_summary_from_registry(
 
     Args:
         mcp_registry: MCP registry instance (or None/falsy).
-        mode: Tool exposure mode ("summary", "detailed", or "full").
+        mode: Tool exposure mode ("summary", "compact", "detailed", or "full").
         servers: Only these servers are listed; None lists every one.
         tools: The registry already read (``read_registry_tools``), for a
             build that reads it once for its subagents' summaries too.

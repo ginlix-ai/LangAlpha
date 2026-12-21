@@ -13,9 +13,11 @@ mcp_servers/AGENT_CONTRACT.md).
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - add the repository root for script launch
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
+
+from mcp_servers._market import MarketDataServer
 
 import math
 from datetime import datetime, timezone
@@ -34,7 +36,7 @@ SOURCE = "yfinance"
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MCPServer("YFinanceAnalysisMCP")
+mcp = MarketDataServer("YFinanceAnalysisMCP")
 
 
 _OUT_GET_ANALYST_RECOMMENDATIONS = output_model(
@@ -43,12 +45,12 @@ _OUT_GET_ANALYST_RECOMMENDATIONS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_analyst_recommendations(ticker: Ticker) -> _OUT_GET_ANALYST_RECOMMENDATIONS:
+def get_analyst_recommendations(symbol: Ticker) -> _OUT_GET_ANALYST_RECOMMENDATIONS:
     """Aggregated analyst recommendation counts by period. Use to gauge the
     buy/hold/sell balance over recent periods.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -56,7 +58,7 @@ def get_analyst_recommendations(ticker: Ticker) -> _OUT_GET_ANALYST_RECOMMENDATI
         order (period "0m" current, "-1m", "-2m", "-3m"). Empty data means none
         published. On error: {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).recommendations)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -74,11 +76,11 @@ _OUT_GET_SUSTAINABILITY_DATA = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_sustainability_data(ticker: Ticker) -> _OUT_GET_SUSTAINABILITY_DATA:
+def get_sustainability_data(symbol: Ticker) -> _OUT_GET_SUSTAINABILITY_DATA:
     """ESG / sustainability scores for a company. Use for ESG risk context.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a single Yahoo-native ESG
@@ -87,7 +89,7 @@ def get_sustainability_data(ticker: Ticker) -> _OUT_GET_SUSTAINABILITY_DATA:
         data exists, else 0 (empty {} when Yahoo has no ESG coverage). On error:
         {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         sus = yf.Ticker(yf_symbol).sustainability
         if sus is None or sus.empty:
@@ -110,12 +112,12 @@ _OUT_GET_INSTITUTIONAL_HOLDERS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_institutional_holders(ticker: Ticker) -> _OUT_GET_INSTITUTIONAL_HOLDERS:
+def get_institutional_holders(symbol: Ticker) -> _OUT_GET_INSTITUTIONAL_HOLDERS:
     """Top institutional holders of a stock. Use to see which institutions hold
     the largest positions.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -124,7 +126,7 @@ def get_institutional_holders(ticker: Ticker) -> _OUT_GET_INSTITUTIONAL_HOLDERS:
         none reported. On error: {error, detail, symbol} with error
         upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).institutional_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -142,12 +144,12 @@ _OUT_GET_MUTUALFUND_HOLDERS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_mutualfund_holders(ticker: Ticker) -> _OUT_GET_MUTUALFUND_HOLDERS:
+def get_mutualfund_holders(symbol: Ticker) -> _OUT_GET_MUTUALFUND_HOLDERS:
     """Top mutual-fund holders of a stock. Use to see the largest fund
     positions.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -155,7 +157,7 @@ def get_mutualfund_holders(ticker: Ticker) -> _OUT_GET_MUTUALFUND_HOLDERS:
         (largest first); date_reported is "YYYY-MM-DD". Empty data means none
         reported. On error: {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).mutualfund_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -173,11 +175,11 @@ _OUT_GET_INSIDER_TRANSACTIONS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_insider_transactions(ticker: Ticker) -> _OUT_GET_INSIDER_TRANSACTIONS:
+def get_insider_transactions(symbol: Ticker) -> _OUT_GET_INSIDER_TRANSACTIONS:
     """Recent insider buy/sell transactions. Use to track insider activity.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -186,7 +188,7 @@ def get_insider_transactions(ticker: Ticker) -> _OUT_GET_INSIDER_TRANSACTIONS:
         "YYYY-MM-DD". Empty data means none reported. On error:
         {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).insider_transactions)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -204,12 +206,12 @@ _OUT_GET_INSIDER_ROSTER = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_insider_roster(ticker: Ticker) -> _OUT_GET_INSIDER_ROSTER:
+def get_insider_roster(symbol: Ticker) -> _OUT_GET_INSIDER_ROSTER:
     """Current insiders and their holdings. Use to see who the insiders are and
     their share positions.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -219,7 +221,7 @@ def get_insider_roster(ticker: Ticker) -> _OUT_GET_INSIDER_ROSTER:
         "YYYY-MM-DD". Empty data means none reported. On error:
         {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).insider_roster_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -289,13 +291,13 @@ _OUT_GET_NEWS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_news(ticker: Ticker, count: int = 10, tab: str = "news") -> _OUT_GET_NEWS:
+def get_news(symbol: Ticker, limit: int = 10, tab: str = "news") -> _OUT_GET_NEWS:
     """Latest news articles for a stock. Use to pull recent headlines and
     coverage.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
-        count: Number of articles (default 10).
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        limit: Number of articles (default 10).
         tab: One of "news", "all", or "press releases".
 
     Returns:
@@ -308,9 +310,9 @@ def get_news(ticker: Ticker, count: int = 10, tab: str = "news") -> _OUT_GET_NEW
         ticker. Empty data means no articles. On error: {error, detail, symbol}
         with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
-        articles = _fetch_news(yf_symbol, count, tab)
+        articles = _fetch_news(yf_symbol, limit, tab)
         data = [clean_value(item) for item in articles or []]
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
@@ -323,12 +325,12 @@ _OUT_GET_ANALYST_PRICE_TARGETS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_analyst_price_targets(ticker: Ticker) -> _OUT_GET_ANALYST_PRICE_TARGETS:
+def get_analyst_price_targets(symbol: Ticker) -> _OUT_GET_ANALYST_PRICE_TARGETS:
     """Analyst price-target summary for a stock. Use for consensus target vs.
     current price.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a single Yahoo-native
@@ -338,7 +340,7 @@ def get_analyst_price_targets(ticker: Ticker) -> _OUT_GET_ANALYST_PRICE_TARGETS:
         exists, else 0 (empty {} when unavailable). On error:
         {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         targets = yf.Ticker(yf_symbol).analyst_price_targets
         if not targets:
@@ -364,12 +366,12 @@ _OUT_GET_UPGRADES_DOWNGRADES = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_upgrades_downgrades(ticker: Ticker) -> _OUT_GET_UPGRADES_DOWNGRADES:
+def get_upgrades_downgrades(symbol: Ticker) -> _OUT_GET_UPGRADES_DOWNGRADES:
     """History of analyst rating changes (upgrades/downgrades). Use to track
     how the sell-side rating evolved.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, timezone, count, data, source}. data is a list of
@@ -378,7 +380,7 @@ def get_upgrades_downgrades(ticker: Ticker) -> _OUT_GET_UPGRADES_DOWNGRADES:
         in `timezone`. Empty data means none reported. On error:
         {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         grades = yf.Ticker(yf_symbol).upgrades_downgrades
         return make_response(
@@ -398,12 +400,12 @@ _OUT_GET_EARNINGS_HISTORY = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_earnings_history(ticker: Ticker) -> _OUT_GET_EARNINGS_HISTORY:
+def get_earnings_history(symbol: Ticker) -> _OUT_GET_EARNINGS_HISTORY:
     """Historical EPS estimate vs. actual with surprise. Use to review recent
     earnings beats/misses. Same data as get_earnings_data (fundamentals server).
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -414,7 +416,7 @@ def get_earnings_history(ticker: Ticker) -> _OUT_GET_EARNINGS_HISTORY:
         means none reported. On error: {error, detail, symbol} with error
         upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         data = serialize_records(yf.Ticker(yf_symbol).earnings_history)
         return make_response(data, source=SOURCE, symbol=symbol)
@@ -477,11 +479,11 @@ _OUT_GET_EARNINGS_ESTIMATES = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_earnings_estimates(ticker: Ticker) -> _OUT_GET_EARNINGS_ESTIMATES:
+def get_earnings_estimates(symbol: Ticker) -> _OUT_GET_EARNINGS_ESTIMATES:
     """Forward EPS estimates by period.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -495,7 +497,7 @@ def get_earnings_estimates(ticker: Ticker) -> _OUT_GET_EARNINGS_ESTIMATES:
         data means none published. On error: {error, detail, symbol} with error
         upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         data = _annotate_periods(
@@ -514,12 +516,12 @@ _OUT_GET_REVENUE_ESTIMATES = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_revenue_estimates(ticker: Ticker) -> _OUT_GET_REVENUE_ESTIMATES:
+def get_revenue_estimates(symbol: Ticker) -> _OUT_GET_REVENUE_ESTIMATES:
     """Forward revenue estimates by period. Use for consensus revenue for coming
     quarters and years.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -531,7 +533,7 @@ def get_revenue_estimates(ticker: Ticker) -> _OUT_GET_REVENUE_ESTIMATES:
         name the period just reported. Empty data means none published. On
         error: {error, detail, symbol} with error upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         data = _annotate_periods(
@@ -552,11 +554,11 @@ _OUT_GET_GROWTH_ESTIMATES = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_growth_estimates(ticker: Ticker) -> _OUT_GET_GROWTH_ESTIMATES:
+def get_growth_estimates(symbol: Ticker) -> _OUT_GET_GROWTH_ESTIMATES:
     """Growth estimates for the stock vs. the index.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -568,7 +570,7 @@ def get_growth_estimates(ticker: Ticker) -> _OUT_GET_GROWTH_ESTIMATES:
         published. On error: {error, detail, symbol} with error
         upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         data = _annotate_periods(
@@ -587,12 +589,12 @@ _OUT_GET_MAJOR_HOLDERS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_major_holders(ticker: Ticker) -> _OUT_GET_MAJOR_HOLDERS:
+def get_major_holders(symbol: Ticker) -> _OUT_GET_MAJOR_HOLDERS:
     """Ownership breakdown (insider %, institution %, etc.). Use for a
     high-level ownership summary.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -601,7 +603,7 @@ def get_major_holders(ticker: Ticker) -> _OUT_GET_MAJOR_HOLDERS:
         unavailable. On error: {error, detail, symbol} with error
         upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         holders = yf.Ticker(yf_symbol).major_holders
         if holders is not None:

@@ -20,6 +20,23 @@ except ImportError:
         )
 
 
+from functools import wraps as _wraps
+
+
+def _aliases(names):
+    def decorate(fn):
+        @_wraps(fn)
+        def call(*args, **kwargs):
+            for old, new in names.items():
+                if old in kwargs:
+                    if new in kwargs:
+                        raise TypeError(f"Pass only {new}, not both {old} and {new}.")
+                    kwargs[new] = kwargs.pop(old)
+            return fn(*args, **kwargs)
+        return call
+    return decorate
+
+
 def __getattr__(name: str) -> Any:
     import builtins
 
@@ -39,6 +56,7 @@ def __getattr__(name: str) -> Any:
     )
 
 
+@_aliases({'categories': 'tags'})
 def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi') -> dict:
     """Emission probe.
 
@@ -66,6 +84,8 @@ def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] |
         "note": note,
     }
     arguments.update({k: v for k, v in optional.items() if v is not None})
+    if isinstance(tags, str):
+        arguments['tags'] = [v.strip() for v in tags.split(',') if v.strip()]
 
     return _call_mcp_tool("probe", "probe_tool", arguments)
 

@@ -39,6 +39,11 @@ export function McpAdvancedFields({
   errorFor,
 }: McpAdvancedFieldsProps) {
   const { t } = useTranslation();
+  const exposureLabels = {
+    summary: t('mcp:modal.exposureSummary'),
+    compact: t('mcp:modal.exposureCompact'),
+    detailed: t('mcp:modal.exposureDetailed'),
+  };
   const [open, setOpen] = useState(false);
   const shown = open || !!(errorFor('description') || errorFor('instruction') || errorFor('tool_exposure_mode'));
   // SSE is never a choice: no check lets it through, so nothing can be made
@@ -117,7 +122,7 @@ export function McpAdvancedFields({
             label={t('mcp:modal.exposureLabel')}
             options={EXPOSURE_MODES.map((m) => ({
               value: m,
-              label: m === 'summary' ? t('mcp:modal.exposureSummary') : t('mcp:modal.exposureDetailed'),
+              label: exposureLabels[m],
             }))}
           />
         </Field>

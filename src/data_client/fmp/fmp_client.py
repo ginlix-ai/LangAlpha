@@ -2,16 +2,15 @@
 
 import asyncio
 import json
-import math
 import os
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 
 import httpx
 from market_protocol import display_spelling, vendor_spelling
 
+from ..retry import retry_after
 from . import walk
 from .walk import Walk
 
@@ -79,23 +78,6 @@ class FMPRequestError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
-
-
-def _retry_after(value: Optional[str]) -> Optional[float]:
-    """Seconds a ``Retry-After`` header asks for, in either of its forms."""
-    if not value:
-        return None
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            when = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=timezone.utc)
-        seconds = (when - datetime.now(timezone.utc)).total_seconds()
-    return max(seconds, 0.0) if math.isfinite(seconds) else None
 
 
 def _today_utc() -> date:
@@ -242,7 +224,7 @@ class FMPClient:
             raise FMPRequestError(
                 f"FMP API request failed ({e.response.status_code})",
                 status_code=e.response.status_code,
-                retry_after=_retry_after(e.response.headers.get("Retry-After")),
+                retry_after=retry_after(e.response.headers.get("Retry-After")),
             )
         except httpx.TimeoutException:
             raise FMPRequestError("FMP API request timed out")

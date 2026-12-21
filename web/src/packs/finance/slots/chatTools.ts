@@ -13,11 +13,11 @@ function prices(args: ToolCallArgs | undefined, tr: InProgressWords): string {
 
 /**
  * A chart call's pill reads `NVDA · 1D`, the chart instance it targets.
- * `timeframe` defaults to 1day server-side, so a missing one means 1D.
+ * `interval` defaults to 1day server-side, so a missing one means 1D.
  */
 function chartInstance(args: ToolCallArgs): string | null {
   if (!args.symbol) return null;
-  const tf = (args.timeframe as string) || '1day';
+  const tf = ((args.interval ?? args.timeframe) as string) || '1day';
   return `${String(args.symbol).toUpperCase()} · ${INTERVAL_LABEL[tf] ?? tf}`;
 }
 
@@ -63,9 +63,12 @@ const chatTools: ChatToolsPart = {
     },
     get_options_chain: {
       displayName: 'Options Chain', i18nKey: 'optionsChain', icon: Layers,
-      inProgress: (args, tr) => (args?.underlying
-        ? (tr?.('fetchingSymbolOptions', { symbol: args.underlying }) ?? `fetching ${args.underlying} options...`)
-        : (tr?.('fetchingOptions') ?? 'fetching options...')),
+      inProgress: (args, tr) => {
+        const symbol = args?.symbol ?? args?.underlying;
+        return symbol
+          ? (tr?.('fetchingSymbolOptions', { symbol }) ?? `fetching ${symbol} options...`)
+          : (tr?.('fetchingOptions') ?? 'fetching options...');
+      },
     },
     get_market_movers: {
       displayName: 'Market Movers', i18nKey: 'marketMovers', icon: ArrowUpDown,

@@ -51,7 +51,7 @@ Wrong here: **EV/EBITDA and EV/revenue** have no clean meaning, because enterpri
 
 ## Source hierarchy
 
-On top of the general tiers, for this sector specifically: the quarterly financial supplement is the primary working document, because the average-balance and yield tables are what make NIM, deposit beta and the earning-asset mix reconstructable, and the 10-Q text alone is not. The 10-K and 10-Q carry the loan portfolio, the reserve roll-forward, the concentration tables and the held-to-maturity disclosure. Regulatory capital disclosures and published stress-test results carry the capital position on a comparable basis. Deposit beta guidance and the forward NIM path come from the earnings deck and the call and are `company claim`. The rate path behind any NIM forecast comes from `get_treasury_rates`, stated with its as-of.
+On top of the general tiers, for this sector specifically: the quarterly financial supplement is the primary working document, because the average-balance and yield tables are what make NIM, deposit beta and the earning-asset mix reconstructable, and the 10-Q text alone is not. The 10-K and 10-Q carry the loan portfolio, the reserve roll-forward, the concentration tables and the held-to-maturity disclosure. Regulatory capital disclosures and published stress-test results carry the capital position on a comparable basis. Deposit beta guidance and the forward NIM path come from the earnings deck and the call and are `company claim`. For the rate path behind a NIM forecast, read `get_treasury_rates` by date. A 0.01 move in `year_10_rate` equals 100 basis points.
 
 ## Rules that hold in this sector
 

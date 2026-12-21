@@ -21,7 +21,7 @@ import structlog
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
-from .mcp_examples import example_inputs
+from .mcp_examples import example_call
 from .mcp_input_shape import SHAPE_LABEL, parameter_shapes
 from .mcp_sanitize import (
     DEFAULT_TOOL_TEXT_MAX_LEN,
@@ -32,7 +32,7 @@ from .mcp_sanitize import (
     sanitize_tool_set,
     sanitize_tool_text,
 )
-from .mcp_schema import MCPToolInfo, ToolDescription, parse_tool_description
+from .mcp_schema import base_annotation, MCPToolInfo, ToolDescription, parse_tool_description
 from .paths import DEFAULT_SANDBOX_ROOT, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
@@ -89,22 +89,29 @@ class _ParamBinding:
     info: dict[str, Any]
 
 
-_JSON_TO_PY = {
-    "string": "str",
-    "number": "float",
-    "integer": "int",
-    "boolean": "bool",
-    "array": "list",
-    "object": "dict",
-    "null": "None",
-}
-
-# Enums render as Literal[...] only while they stay readable as a signature;
-# a hostile or bloated enum falls back to the base type (values still appear,
-# capped, in the docstring).
-_MAX_LITERAL_VALUES = 8
-_MAX_LITERAL_CHARS = 200
 _MAX_DOC_ENUM_VALUES = 12
+
+
+# Only shipped schemas can opt into keyword migration. Keep the actual
+# signature explicit so Python still checks positional and required arguments.
+_ALIAS_HELPER = """from functools import wraps as _wraps
+
+
+def _aliases(names):
+    def decorate(fn):
+        @_wraps(fn)
+        def call(*args, **kwargs):
+            for old, new in names.items():
+                if old in kwargs:
+                    if new in kwargs:
+                        raise TypeError(f"Pass only {new}, not both {old} and {new}.")
+                    kwargs[new] = kwargs.pop(old)
+            return fn(*args, **kwargs)
+        return call
+    return decorate
+
+
+"""
 
 
 class ToolFunctionGenerator:
@@ -170,6 +177,12 @@ except ImportError:
                     skipped=sanitized.skipped,
                 )
             tools = sanitized.kept
+
+        if not untrusted and any(
+            isinstance(t.input_schema, dict) and t.input_schema.get("x-argument-aliases")
+            for t in tools
+        ):
+            code += _ALIAS_HELPER
 
         # Generate functions for each tool
         functions: list[str] = []
@@ -306,7 +319,22 @@ except ImportError:
                 f"    {local}.update({{k: v for k, v in optional.items() if v is not None}})\n"
             )
 
-        return f'''def {func_name}({param_str}) -> {docs.return_type}:
+        decorator = ""
+        if not untrusted and isinstance(tool.input_schema, dict):
+            aliases = tool.input_schema.get("x-argument-aliases")
+            if isinstance(aliases, dict) and aliases:
+                names = {b.wire: b.py for b in bindings}
+                mapping = {old: names[new] for old, new in aliases.items() if isinstance(new, str) and new in names}
+                if mapping:
+                    decorator = f"@_aliases({mapping!r})\n"
+            for b in bindings:
+                if b.wire == tool.input_schema.get("x-legacy-csv"):
+                    body += (
+                        f"    if isinstance({b.py}, str):\n"
+                        f"        {local}[{b.wire!r}] = [v.strip() for v in {b.py}.split(',') if v.strip()]\n"
+                    )
+
+        return f'''{decorator}def {func_name}({param_str}) -> {docs.return_type}:
     """{docstring}
     """
 {body}
@@ -380,22 +408,7 @@ except ImportError:
         return annotation
 
     def _base_annotation(self, info: dict[str, Any]) -> str:
-        enum = info.get("enum")
-        if (
-            enum
-            and len(enum) <= _MAX_LITERAL_VALUES
-            and all(isinstance(v, (str, int, bool)) for v in enum)
-        ):
-            literal = "Literal[{}]".format(", ".join(repr(v) for v in enum))
-            if len(literal) <= _MAX_LITERAL_CHARS:
-                return literal
-        json_type = info.get("type")
-        if json_type == "array":
-            item = _JSON_TO_PY.get(info.get("items_type") or "")
-            return f"list[{item}]" if item else "list"
-        if not isinstance(json_type, str):
-            return "Any"
-        return _JSON_TO_PY.get(json_type, "Any")
+        return base_annotation(info)
 
     @staticmethod
     def _doc_sections(
@@ -457,9 +470,9 @@ except ImportError:
         lines.append("Returns:")
         lines.append(indent(_escape(docs.returns or "Tool execution result"), "    "))
 
-        example_call = self._render_example_call(tool, bindings)
-        if example_call:
-            lines.extend(["", "Example:", f"    result = {_escape(example_call)}"])
+        call = example_call(tool)
+        if call:
+            lines.extend(["", "Example:", f"    result = {_escape(call)}"])
 
         return indent("\n".join(lines), "    ").lstrip()
 
@@ -483,23 +496,6 @@ except ImportError:
             elif not info["required"]:
                 parts.append("[default outside allowed values, pass an explicit value]")
         return (" " + " ".join(parts)) if parts else ""
-
-    def _render_example_call(
-        self, tool: MCPToolInfo, bindings: list[_ParamBinding]
-    ) -> str | None:
-        """Only show an executable example for an explicitly read-only tool."""
-        if getattr(tool, "read_only_hint", False) is not True:
-            return None
-        params = {b.wire: b.info for b in bindings if b.wire not in tool.filled_params}
-        for args in example_inputs(tool.input_schema, params):
-            values = [f"{b.py}={args[b.wire]!r}" for b in bindings if b.wire in args]
-            call = f"{wrapper_name(tool.name)}({', '.join(values)})"
-            # The example must fit both renderers without truncation or a fence breakout.
-            if len(call) + call.count("\\") > DEFAULT_TOOL_TEXT_MAX_LEN:
-                continue
-            if not any(fence in call for fence in ('"""', "'''", "```")):
-                return call
-        return None
 
     def generate_tool_documentation(
         self, tool: MCPToolInfo, *, untrusted: bool = False
@@ -578,14 +574,14 @@ except ImportError:
 
         doc += f"## Returns\n\n{returns}\n\n"
 
-        example_call = self._render_example_call(tool, bindings)
-        doc += "## Example\n\n" if example_call else "## Import\n\n"
+        call = example_call(tool)
+        doc += "## Example\n\n" if call else "## Import\n\n"
         doc += "```python\n"
         doc += f"from tools.{tool.server_name} import {func_name}\n"
-        if example_call:
+        if call:
             # The values are already Python literals. Docstring escaping
             # would change their values when copied from Markdown.
-            doc += f"\nresult = {example_call}\n"
+            doc += f"\nresult = {call}\n"
             doc += "print(result)  # noqa: T201\n"
         doc += "```\n"
 
@@ -787,6 +783,8 @@ _EMISSION_PROBE_TOOL = MCPToolInfo(
             },
         },
         "required": ["type", "class"],
+        "x-argument-aliases": {"categories": "tags"},
+        "x-legacy-csv": "tags",
     },
     server_name="probe",
 )

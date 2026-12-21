@@ -263,3 +263,51 @@ def test_is_error_result_predicate() -> None:
     assert is_err({}, {"error": None, "rows": []}) is False
     assert is_err({}, {"rows": [1, 2]}) is False
     assert is_err({}, "plain text result") is False
+
+
+def test_discarded_errors_are_visible_once_per_tool_and_code(capsys):
+    ns = _exec_module(_render(_builtin_config()))
+    err = {"error": "invalid_argument", "detail": "Both dates required.\nmore"}
+    for _ in range(50):
+        assert _finalize(ns, _text_envelope(err)).get("data", []) == []
+    assert capsys.readouterr().err.splitlines() == [
+        "MCP market_data.get_stock_data returned invalid_argument. Both dates required."
+    ]
+    for index in range(30):
+        _finalize(ns, _text_envelope({"error": "rate_limited"}), tool=f"test{index}")
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 5
+    assert "rate_limited" in lines[0] and "suppressed" in lines[-1]
+    assert _finalize(ns, _text_envelope({"data": [1], "error": None}))["data"] == [1]
+    assert capsys.readouterr().err == ""
+
+
+def test_error_notice_keeps_untrusted_content_and_provider_bodies_private(capsys):
+    for config in [_workspace_config(), _builtin_config()]:
+        ns = _exec_module(_render(config))
+        for err in [
+            {"error": "invalid_argument", "detail": "https://example.org/?secret=private"},
+            {"error": "upstream_error", "detail": "private"},
+            {"error": {"message": "private"}},
+        ]:
+            assert _finalize(ns, _text_envelope(err), server=config.name) == err
+        envelope = {"isError": True, **_text_envelope("private")}
+        assert _finalize(ns, envelope, server=config.name, tool="other") == "private"
+        notice = capsys.readouterr().err
+        assert "private" not in notice and "other returned error" in notice
+        if config.source == "workspace":
+            assert "invalid_argument" not in notice
+
+
+def test_cooldown_is_visible_after_a_plain_rate_limit_and_never_echoes_prose(capsys):
+    ns = _exec_module(_render(_builtin_config()))
+    error = {"error": "rate_limited"}
+    for extra in [{}, {"retry_after_seconds": 300}, {"retry_after_seconds": 300}]:
+        _finalize(ns, _text_envelope({**error, **extra}))
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2 and "retry_after_seconds=300" in lines[1]
+    _finalize(ns, _text_envelope({**error, "retry_after_seconds": "private"}), tool="other")
+    assert "private" not in capsys.readouterr().err
+    remote = _exec_module(_render(_workspace_config()))
+    _finalize(remote, _text_envelope({**error, "retry_after_seconds": 300}), server="user_server")
+    assert "300" not in capsys.readouterr().err

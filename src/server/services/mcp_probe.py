@@ -781,6 +781,7 @@ async def _probe(
             "name": t.name,
             "description": t.description or "",
             "input_schema": t.input_schema or {},
+            "output_schema": getattr(t, "output_schema", None),
             "read_only_hint": read_only_hint(t),
         }
         for t in result.tools

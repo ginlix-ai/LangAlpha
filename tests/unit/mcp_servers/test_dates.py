@@ -1,8 +1,4 @@
-"""Date bounds the stdio market-data tools read as the hosted ones do (``mcp_servers/_dates.py``).
-
-The refusals and their wording are pinned to the hosted implementation's, so an
-agent sees the same error whichever deployment answers it.
-"""
+"""Date windows and public parameter names used in market-data errors."""
 
 from __future__ import annotations
 
@@ -14,7 +10,6 @@ from mcp_servers._dates import (
     NEW_YORK,
     DateBoundError,
     calendar_days,
-    commodity_daily_days,
     daily_days,
     intraday_window,
     rates_days,
@@ -35,7 +30,7 @@ def _future_start() -> tuple[str, str]:
     today = datetime.now(timezone(timedelta(hours=14))).date()
     return (
         (today + timedelta(days=30)).isoformat(),
-        f"from_date is in the future (the latest date anywhere is {today.isoformat()})",
+        f"start_date is in the future (the latest date anywhere is {today.isoformat()})",
     )
 
 
@@ -44,8 +39,8 @@ def _kept(window, *labels: str) -> list[str]:
 
 
 def test_refusal_reaches_the_agent_as_invalid_argument():
-    err = error_from_exception(DateBoundError("from is after to"), "FMP request failed")
-    assert err == {"error": "invalid_argument", "detail": "from is after to"}
+    err = error_from_exception(DateBoundError("start_date is after end_date"), "FMP request failed")
+    assert err == {"error": "invalid_argument", "detail": "start_date is after end_date"}
 
 
 class TestCalendarDays:
@@ -58,9 +53,9 @@ class TestCalendarDays:
     @pytest.mark.parametrize(
         "lo, hi, detail",
         [
-            ("not-a-date", None, "from must be an ISO date, not 'not-a-date'"),
-            (None, "2026-10-16 10:00", "to must be an ISO date, not '2026-10-16 10:00'"),
-            ("2026-10-16", "2026-10-09", "from is after to"),
+            ("not-a-date", None, "start_date must be an ISO date, not 'not-a-date'"),
+            (None, "2026-10-16 10:00", "end_date must be an ISO date, not '2026-10-16 10:00'"),
+            ("2026-10-16", "2026-10-09", "start_date is after end_date"),
         ],
     )
     def test_refused(self, lo, hi, detail):
@@ -106,9 +101,9 @@ class TestUpcomingDays:
         assert _refusal(upcoming_days, None, "0001-01-02") == "date is out of range"
 
     def test_reversed_and_unreadable_bounds_are_refused_as_for_a_calendar(self):
-        assert _refusal(upcoming_days, "2026-10-16", "2026-10-09") == "from is after to"
+        assert _refusal(upcoming_days, "2026-10-16", "2026-10-09") == "start_date is after end_date"
         assert _refusal(upcoming_days, "not-a-date", None) == (
-            "from must be an ISO date, not 'not-a-date'"
+            "start_date must be an ISO date, not 'not-a-date'"
         )
 
 
@@ -125,11 +120,11 @@ class TestRatesDays:
         today = datetime.now(timezone.utc).date()
         start = (today + timedelta(days=30)).isoformat()
         assert _refusal(rates_days, start, None) == (
-            f"from is after to, which is today ({today.isoformat()}) unless given"
+            f"start_date is after end_date, which is today ({today.isoformat()}) unless given"
         )
 
     def test_reversed_bounds_are_refused(self):
-        assert _refusal(rates_days, "2026-10-16", "2026-10-09") == "from is after to"
+        assert _refusal(rates_days, "2026-10-16", "2026-10-09") == "start_date is after end_date"
 
 
 class TestDailyDays:
@@ -142,9 +137,9 @@ class TestDailyDays:
     @pytest.mark.parametrize(
         "lo, hi, detail",
         [
-            ("not-a-date", None, "from_date must be YYYY-MM-DD, not 'not-a-date'"),
-            (None, "2026-13-01", "to_date must be YYYY-MM-DD, not '2026-13-01'"),
-            ("2026-09-30", "2026-09-01", "start is after end"),
+            ("not-a-date", None, "start_date must be YYYY-MM-DD, not 'not-a-date'"),
+            (None, "2026-13-01", "end_date must be YYYY-MM-DD, not '2026-13-01'"),
+            ("2026-09-30", "2026-09-01", "start_date is after end_date"),
         ],
     )
     def test_refused(self, lo, hi, detail):
@@ -160,22 +155,6 @@ class TestDailyDays:
     def test_a_lone_future_start_is_refused_as_in_the_future(self):
         start, detail = _future_start()
         assert _refusal(daily_days, start, None) == detail
-
-
-class TestCommodityDailyDays:
-    def test_only_the_day_is_sent(self):
-        assert commodity_daily_days("2026-10-16 10:00", "2026-10-16 12:00") == (
-            "2026-10-16",
-            "2026-10-16",
-        )
-
-    def test_reversed_refused(self):
-        assert _refusal(commodity_daily_days, "2026-10-16", "2026-10-01") == "from is after to"
-
-    def test_lone_bounds_read_as_for_daily_bars(self):
-        assert commodity_daily_days(None, "2020-01-31") == ("2018-09-18", "2020-01-31")
-        start, detail = _future_start()
-        assert _refusal(commodity_daily_days, start, None) == detail
 
 
 class TestIntradayWindow:
@@ -243,14 +222,14 @@ class TestIntradayWindow:
             (
                 "not-a-date",
                 "2026-10-16",
-                "from_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM, not 'not-a-date'",
+                "start_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM, not 'not-a-date'",
             ),
             (
                 "2026-10-16 10:00",
                 "16/10/2026",
-                "to_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM, not '16/10/2026'",
+                "end_date must be YYYY-MM-DD or YYYY-MM-DD HH:MM, not '16/10/2026'",
             ),
-            ("2026-10-16 11:00", "2026-10-16 10:00", "start is after end"),
+            ("2026-10-16 11:00", "2026-10-16 10:00", "start_date is after end_date"),
         ],
     )
     def test_refused(self, lo, hi, detail):

@@ -27,7 +27,7 @@ export interface McpServerInput {
   headers?: Record<string, string>;
   description?: string;
   instruction?: string;
-  tool_exposure_mode?: 'summary' | 'detailed';
+  tool_exposure_mode?: 'summary' | 'compact' | 'detailed';
   discovery_uses_secrets?: boolean;
 }
 

@@ -12,7 +12,7 @@ from inspect import cleandoc
 from textwrap import dedent
 from typing import Any, NamedTuple
 
-from .mcp_sanitize import sanitize_tool_name, wrapper_name
+from .mcp_sanitize import compact_data_shape, sanitize_tool_name, wrapper_name
 
 
 def client_identity(client: object) -> dict[str, Any] | None:
@@ -71,7 +71,7 @@ def resolve_schema_type(prop: dict[str, Any]) -> ResolvedType:
         t = non_null[0] if len(non_null) == 1 else None
     if not isinstance(t, str):
         t = "any"
-    enum = node.get("enum")
+    enum = prop.get("enum", node.get("enum"))
     if not (isinstance(enum, list) and enum):
         enum = None
     items_type = None
@@ -321,6 +321,76 @@ def hide_host_arguments(
     return HostArgumentView(schema, filled, frozenset(shown))
 
 
+_JSON_TO_PY = {
+    "string": "str",
+    "number": "float",
+    "integer": "int",
+    "boolean": "bool",
+    "array": "list",
+    "object": "dict",
+    "null": "None",
+}
+
+# Enums render as Literal[...] only while they stay readable as a signature;
+# a hostile or bloated enum falls back to the base type (values still appear,
+# capped, in the docstring).
+_MAX_LITERAL_VALUES = 8
+_MAX_LITERAL_CHARS = 200
+
+
+def base_annotation(info: dict[str, Any], *, max_values: int = _MAX_LITERAL_VALUES) -> str:
+    """The Python type before adding optionality, shared by wrappers and prompts."""
+    enum = info.get("enum")
+    if (
+        enum
+        and len(enum) <= max_values
+        and all(isinstance(v, (str, int, bool)) for v in enum)
+    ):
+        literal = "Literal[{}]".format(", ".join(repr(v) for v in enum))
+        if len(literal) <= _MAX_LITERAL_CHARS:
+            return literal
+    json_type = info.get("type")
+    if json_type == "array":
+        item = _JSON_TO_PY.get(info.get("items_type") or "")
+        return f"list[{item}]" if item else "list"
+    if not isinstance(json_type, str):
+        return "Any"
+    return _JSON_TO_PY.get(json_type, "Any")
+
+
+def wrapper_parameters(parameters: dict[str, dict[str, Any]]) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
+    """Resolve name collisions in schema order, then emit Python signature order."""
+    optional = []
+    seen: set[str] = set()
+    for wire, info in parameters.items():
+        py = sanitize_tool_name(wire)
+        if py is not None:
+            while py in seen:
+                py += "_"
+            seen.add(py)
+        if info.get("required"):
+            yield wire, py, info
+        else:
+            optional.append((wire, py, info))
+    yield from optional
+
+
+def prompt_parameters(parameters: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Use the visible Python names for both parameters and their selectors."""
+    entries = list(wrapper_parameters(parameters))
+    names = {wire: py for wire, py, _ in entries if py is not None}
+    result = {}
+    for _, py, info in entries:
+        if py is None:
+            continue
+        by = info.get("x-enum-by")
+        if isinstance(by, dict):
+            by = {names[k]: v for k, v in by.items() if k in names}
+            info = {**info, "x-enum-by": by}
+        result[py] = info
+    return result
+
+
 class MCPToolInfo:
     """Snapshot of a single tool's schema as reported by its MCP server."""
 
@@ -333,10 +403,14 @@ class MCPToolInfo:
         filled_params: frozenset[str] = frozenset(),
         *,
         read_only_hint: bool = False,
+        output_schema: dict[str, Any] | None = None,
+        data_shape: str = "",
     ) -> None:
         self.name = name
         self.description = description
         self.input_schema = input_schema
+        self.output_schema = output_schema
+        self.data_shape = compact_data_shape(output_schema) if output_schema else data_shape
         self.server_name = server_name
         #: The parameters of the server's ``host_arguments`` the relay fills
         #: on this tool's calls (``hide_host_arguments``); any other it takes
@@ -381,30 +455,24 @@ class MCPToolInfo:
                 "enum": resolved.enum,
                 "items_type": resolved.items_type,
             }
+            for key in ("examples", "x-enum-by"):
+                if key in param_info:
+                    params[param_name][key] = param_info[key]
 
         return params
 
     def wrapper_parameters(self) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
-        """Resolve name collisions in schema order, then emit Python signature order."""
-        optional = []
-        seen: set[str] = set()
-        for wire, info in self.get_parameters().items():
-            py = sanitize_tool_name(wire)
-            if py is not None:
-                while py in seen:
-                    py += "_"
-                seen.add(py)
-            if info["required"]:
-                yield wire, py, info
-            else:
-                optional.append((wire, py, info))
-        yield from optional
+        yield from wrapper_parameters(self.get_parameters())
 
     def to_dict(self) -> dict[str, Any]:
+        schema = self.input_schema if isinstance(self.input_schema, dict) else {}
+        note = schema.get("x-compact-note")
         return {
+            **({"data_shape": self.data_shape} if self.data_shape else {}),
+            **({"compact_note": note} if isinstance(note, str) and note else {}),
             "name": wrapper_name(self.name),
             "description": self.description,
-            "parameters": {py: info for _, py, info in self.wrapper_parameters() if py is not None},
+            "parameters": prompt_parameters(self.get_parameters()),
             "server_name": self.server_name,
             "return_type": extract_return_type(self.description),
         }

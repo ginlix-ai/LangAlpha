@@ -233,12 +233,12 @@ _EXAMPLE_SERVERS = {
 }
 
 
-def _check_market_tool(tool):
+def _check_market_tool(tool, server):
     """Both arms of the published envelope must survive SDK serialization."""
     schema = tool.output_schema
     assert schema["type"] == "object" and schema["additionalProperties"] is True
     assert {frozenset(arm["required"]) for arm in schema["anyOf"]} == {
-        frozenset({"count", "data", "source"}),
+        frozenset({"count", "data", "source"} | (set() if server.startswith("yf_") else {"units"})),
         frozenset({"error", "detail"}),
     }
     Draft202012Validator.check_schema(schema)
@@ -253,7 +253,7 @@ def test_examples_match_the_calls_sent_by_the_wrapper(server):
     listed = asyncio.run(importlib.import_module(_EXAMPLE_SERVERS[server]).mcp.list_tools())
     if server in _SERVERS:
         for item in listed:
-            _check_market_tool(item)
+            _check_market_tool(item, server)
     tools = [connector._tool_info(t) for t in listed]
     generator = ToolFunctionGenerator()
     namespace = {}

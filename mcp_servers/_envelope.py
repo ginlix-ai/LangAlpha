@@ -7,11 +7,13 @@ which data clients it loads.
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Collection
 from typing import Any, Optional
 
 # Canonical interval vocabulary (AGENT_CONTRACT.md).
-CANONICAL_INTERVALS = (
+STOCK_INTERVALS = (
     "1min",
     "5min",
     "15min",
@@ -19,9 +21,8 @@ CANONICAL_INTERVALS = (
     "1hour",
     "4hour",
     "1day",
-    "1week",
-    "1month",
 )
+CANONICAL_INTERVALS = (*STOCK_INTERVALS, "1week", "1month")
 
 # Provider-native and legacy spellings accepted as input.
 _INTERVAL_ALIASES = {
@@ -30,6 +31,8 @@ _INTERVAL_ALIASES = {
     "15m": "15min",
     "30m": "30min",
     "60m": "1hour",
+    "60min": "1hour",
+    "hourly": "1hour",
     "1h": "1hour",
     "4h": "4hour",
     "1d": "1day",
@@ -125,8 +128,15 @@ def make_error(code: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"error": code, "detail": detail, **extra}
 
 
+def cooldown_fields(wait: Optional[float]) -> dict[str, int]:
+    """Keep a known wait on both complete refusals and partial results."""
+    if isinstance(wait, (int, float)) and math.isfinite(wait) and wait >= 0:
+        return {"retry_after_seconds": math.ceil(wait)}
+    return {}
+
+
 def error_from_upstream(
-    detail: str, *, status: Optional[int] = None, **context: Any
+    detail: str, *, status: Optional[int] = None, retry_after: Optional[float] = None, **context: Any
 ) -> dict[str, Any]:
     """Error envelope from an upstream failure; maps HTTP status → contract code.
 
@@ -144,6 +154,7 @@ def error_from_upstream(
         code = "auth_failed"
     elif status == 429:
         code = "rate_limited"
+        context.update(cooldown_fields(retry_after))
     elif status is not None and 400 <= status < 500:
         code = "invalid_argument"
     else:
@@ -163,7 +174,8 @@ def error_from_exception(
     """
     if hasattr(exc, "status_code"):
         return error_from_upstream(
-            str(exc), status=getattr(exc, "status_code", None), **context
+            str(exc), status=getattr(exc, "status_code", None),
+            retry_after=getattr(exc, "retry_after", None), **context
         )
     return make_error("upstream_error", fallback_detail, **context)
 
@@ -171,8 +183,8 @@ def error_from_exception(
 def page_error(limit: int, offset: int, most: int, **context: Any) -> Optional[dict[str, Any]]:
     """``invalid_argument`` for a paged read's ``limit`` outside 1 to *most* or a negative ``offset``, naming the
     argument and its range; None when both are in range. A limit over the cap is refused, never clamped."""
-    if not 1 <= limit <= most:
-        return make_error("invalid_argument", f"limit must be between 1 and {most}, not {limit}", **context)
+    if refused := limit_error(limit, most, **context):
+        return refused
     if offset < 0:
         return make_error("invalid_argument", f"offset must be 0 or more, not {offset}", **context)
     return None
@@ -184,3 +196,31 @@ def page(rows: list[Any], offset: int, limit: int) -> tuple[list[Any], Optional[
     part = rows[offset:offset + limit]
     end = offset + len(part)
     return part, end if end < len(rows) else None
+
+
+def chronological(rows: list, field: str = "date") -> list:
+    """Sort the retained window without mutating the provider's cached order."""
+    return sorted(rows, key=lambda row: str(row.get(field) or ""))
+
+
+def limit_error(limit: int, most: int | None = None, **context: Any) -> dict | None:
+    if limit >= 1 and (most is None or limit <= most):
+        return None
+    span = f"between 1 and {most}" if most else "at least 1"
+    return make_error("invalid_argument", f"limit must be {span}, not {limit}", **context)
+
+
+def resolve_interval(
+    interval: str, served: Collection[str], *, symbol: str
+) -> tuple[Optional[str], Optional[dict]]:
+    """Normalize aliases before applying each source's supported bar sizes."""
+    canonical = normalize_interval(interval)
+    if canonical not in served:
+        return None, make_error(
+            "unsupported_interval",
+            f"Interval {interval!r} is not supported by this tool.",
+            symbol=symbol,
+            interval=interval,
+            supported=sorted(served),
+        )
+    return canonical, None

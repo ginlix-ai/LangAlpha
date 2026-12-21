@@ -73,7 +73,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
             "LangAlpha Data request failed",
             "Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).",
             "Bars from LangAlpha Data's US tier, else FMP, in the shape of ``_fetch_stock_bars``.",
-            "LangAlpha Data refused the credential for %s: %s",
+            "LangAlpha Data refused %s (%s): %s",
             "LangAlpha Data CN daily",
         ),
         _DATA_SERVICE,

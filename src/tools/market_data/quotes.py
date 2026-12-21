@@ -152,12 +152,14 @@ async def fetch_options_chain(
             )
         lines.append("")
 
-        # Each contract carries its snapshot's session (close, change,
-        # volume), which the table below and the card both print.
-        contracts = [
-            {**c, "session": snapshot_map.get(c.get("ticker"), {}).get("session") or None}
-            for c in results
-        ]
+        contracts = []
+        for contract in results:
+            snap = snapshot_map.get(contract.get("ticker"), {})
+            contracts.append({
+                **contract,
+                "session": snap.get("session") or None,
+                **{k: snap[k] for k in ("implied_volatility", "greeks", "open_interest") if k in snap},
+            })
         if not contracts and not truncated:
             lines.append("No contracts found matching the given criteria.")
         elif contracts:
@@ -181,6 +183,7 @@ async def fetch_options_chain(
             "market_status": market_status,
             "truncated": truncated,
             "currency": cur.currency,
+            "timezone": "America/New_York",
             "as_of_ts": int(retrieved_at.timestamp() * 1000),
         }
         return content, artifact

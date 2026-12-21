@@ -186,7 +186,7 @@ class TestIndicatorSeries:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_economic_indicator("CPI")
 
-        assert result["missing_periods"] == ["2025-10-01", "2025-08-01"]
+        assert result["missing_periods"] == ["2025-08-01", "2025-10-01"]
 
     @pytest.mark.asyncio
     async def test_a_skipped_quarter_is_marked_and_a_whole_series_is_not(self):
@@ -251,7 +251,7 @@ class TestGetEconomicCalendar:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(from_date="2025-01-01", to_date="2025-01-31")
+            result = await get_economic_calendar(start_date="2025-01-01", end_date="2025-01-31")
 
         assert_ok_envelope(result, count=1, source="fmp")
         assert result["data_type"] == "economic_calendar"
@@ -272,8 +272,8 @@ class TestGetEconomicCalendar:
             result = await get_economic_calendar()
 
         client.get_economic_calendar.assert_awaited_once_with(from_date=yesterday, to_date=week)
-        assert result["from_date"] == yesterday
-        assert result["to_date"] == week
+        assert result["start_date"] == yesterday
+        assert result["end_date"] == week
 
     @pytest.mark.asyncio
     async def test_a_lone_future_start_reads_the_week_after_it(self):
@@ -281,12 +281,12 @@ class TestGetEconomicCalendar:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(from_date="2099-01-01")
+            result = await get_economic_calendar(start_date="2099-01-01")
 
         client.get_economic_calendar.assert_awaited_once_with(
             from_date="2099-01-01", to_date="2099-01-08"
         )
-        assert result["to_date"] == "2099-01-08"
+        assert result["end_date"] == "2099-01-08"
 
     @pytest.mark.asyncio
     async def test_a_lone_past_end_reads_the_week_before_it(self):
@@ -294,12 +294,12 @@ class TestGetEconomicCalendar:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(to_date="2020-01-31")
+            result = await get_economic_calendar(end_date="2020-01-31")
 
         client.get_economic_calendar.assert_awaited_once_with(
             from_date="2020-01-24", to_date="2020-01-31"
         )
-        assert result["from_date"] == "2020-01-24"
+        assert result["start_date"] == "2020-01-24"
 
     @pytest.mark.asyncio
     async def test_times_are_labeled_utc(self):
@@ -307,7 +307,7 @@ class TestGetEconomicCalendar:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(from_date="2025-01-01", to_date="2025-01-31")
+            result = await get_economic_calendar(start_date="2025-01-01", end_date="2025-01-31")
 
         assert result["timezone"] == "UTC"
 
@@ -317,15 +317,16 @@ class TestGetEconomicCalendar:
 
         client = _make_fmp_client()
         client.get_economic_calendar = AsyncMock(return_value=[
-            {"event": "ISM Services PMI", "actual": None, "change": None, "changePercentage": 0},
+            {"event": "ISM Services PMI", "actual": None, "change": 0, "changePercentage": 0},
             {"event": "Durable Goods", "actual": 2.3, "change": 2, "changePercentage": 666.667},
             {"event": "Holiday", "actual": None},
         ])
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(from_date="2025-01-01", to_date="2025-01-31")
+            result = await get_economic_calendar(start_date="2025-01-01", end_date="2025-01-31")
 
-        assert [e.get("changePercentage") for e in result["data"]] == [None, 666.667, None]
-        assert "changePercentage" not in result["data"][2]
+        assert [e.get("change_fraction") for e in result["data"]] == [None, 6.66667, None]
+        assert result["data"][0]["change"] is None
+        assert "change_fraction" not in result["data"][2]
 
 
 @pytest.mark.asyncio
@@ -340,8 +341,8 @@ class TestGetEconomicCalendar:
 @pytest.mark.parametrize(
     "lo, hi, detail",
     [
-        ("2026-10-16", "2026-10-09", "from is after to"),
-        ("not-a-date", "2026-10-16", "from must be an ISO date, not 'not-a-date'"),
+        ("2026-10-16", "2026-10-09", "start_date is after end_date"),
+        ("not-a-date", "2026-10-16", "start_date must be an ISO date, not 'not-a-date'"),
     ],
 )
 async def test_calendar_bounds_refused_before_fmp(tool, fetch, lo, hi, detail):
@@ -349,7 +350,7 @@ async def test_calendar_bounds_refused_before_fmp(tool, fetch, lo, hi, detail):
 
     client = _make_fmp_client()
     with patch(f"{_MOD}.get_fmp_client", return_value=client):
-        result = await getattr(mod, tool)(from_date=lo, to_date=hi)
+        result = await getattr(mod, tool)(start_date=lo, end_date=hi)
 
     assert_error(result, "invalid_argument")
     assert result["detail"] == detail
@@ -379,12 +380,12 @@ class TestGetTreasuryRates:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_treasury_rates(from_date="2025-01-01", to_date="2025-01-31")
+            result = await get_treasury_rates(start_date="2025-01-01", end_date="2025-01-31")
 
         client.get_treasury_rates.assert_awaited_once_with(
             from_date="2025-01-01", to_date="2025-01-31",
         )
-        assert result["from_date"] == "2025-01-01"
+        assert result["start_date"] == "2025-01-01"
 
     @pytest.mark.asyncio
     async def test_no_end_reads_to_today(self):
@@ -396,8 +397,8 @@ class TestGetTreasuryRates:
             result = await get_treasury_rates()
 
         client.get_treasury_rates.assert_awaited_once_with(from_date=None, to_date=today)
-        assert result["from_date"] is None
-        assert result["to_date"] == today
+        assert result["start_date"] is None
+        assert result["end_date"] == today
 
 
 # ---------------------------------------------------------------------------
@@ -451,12 +452,12 @@ class TestGetEarningsCalendar:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_earnings_calendar(from_date="2025-01-27", to_date="2025-01-31")
+            result = await get_earnings_calendar(start_date="2025-01-27", end_date="2025-01-31")
 
         assert_ok_envelope(result, count=2)
         assert result["data_type"] == "earnings_calendar"
-        assert result["from_date"] == "2025-01-27"
-        assert result["to_date"] == "2025-01-31"
+        assert result["start_date"] == "2025-01-27"
+        assert result["end_date"] == "2025-01-31"
         client.get_earnings_calendar_by_date.assert_awaited_once_with(
             from_date="2025-01-27", to_date="2025-01-31",
         )
@@ -466,7 +467,7 @@ class TestGetEarningsCalendar:
         from plugins.langalpha_market_data.macro_mcp_server import get_earnings_calendar
 
         with patch(f"{_MOD}.get_fmp_client", side_effect=RuntimeError("no key")):
-            result = await get_earnings_calendar(from_date="2025-01-01", to_date="2025-01-31")
+            result = await get_earnings_calendar(start_date="2025-01-01", end_date="2025-01-31")
 
         assert_error(result, "client_unavailable")
 
@@ -475,11 +476,11 @@ class TestGetEarningsCalendar:
 @pytest.mark.parametrize(
     "tool, fetch, args",
     [
-        ("get_economic_indicator", "get_economic_indicators", {"name": "CPI"}),
+        ("get_economic_indicator", "get_economic_indicators", {"indicator": "CPI"}),
         ("get_economic_calendar", "get_economic_calendar", {}),
         ("get_treasury_rates", "get_treasury_rates", {}),
         ("get_earnings_calendar", "get_earnings_calendar_by_date",
-         {"from_date": "2026-10-01", "to_date": "2026-10-16"}),
+         {"start_date": "2026-10-01", "end_date": "2026-10-16"}),
     ],
 )
 async def test_a_read_the_call_cap_cut_says_so(tool, fetch, args):
@@ -581,11 +582,13 @@ def test_indicator_wrapper_crosses_empty_years_and_resumes_at_window_cap(monkeyp
     tools = sandbox_tools(macro.mcp)
     args = {"name": "GDP", "from_date": "2000-01-01", "to_date": "2010-01-01"}
     result = tools.get_economic_indicator(**args)
-    assert result["data"] == [observation] and "truncated" not in result
+    expected = [{**observation, "value": 1_000_000_000}]
+    assert result["units"]["value"] == "currency"
+    assert result["data"] == expected and "truncated" not in result
     assert tools.get_economic_indicator(**args, limit=1)["limit_reached"]
     monkeypatch.setattr(walk, "INDICATOR_MAX_WINDOWS", 24)
     cut = tools.get_economic_indicator(**args)
     assert cut["truncated"] and not cut["data"]
     args["to_date"] = cut["next_to_date"]
-    assert tools.get_economic_indicator(**args)["data"] == [observation]
+    assert tools.get_economic_indicator(**args)["data"] == expected
     assert tools.get_economic_indicator(**args, limit=0)["error"] == "invalid_argument"

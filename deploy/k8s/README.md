@@ -812,6 +812,9 @@ replica the turns wait in the outbox until a pod is up.
 
 ## Upgrade
 
+When introducing Compact tool discovery, follow the
+[MCP transition](#compact-mcp-transition) before starting the backend rollout.
+
 **Crossing the release that adds the Finder sync switch?** Follow
 [the two-stage rollout](#finder-sync-transition) before changing tags.
 
@@ -823,6 +826,74 @@ logs <pod> -c migrate`). A web-only change rolls only the web pods; streams
 through them reconnect. A pack that writes accounts under a sign-in provider
 of its own writes them only once every backend runs it, since an old pod
 replaces those addresses at the next sign-in (see [Rollback](#rollback)).
+
+### Compact MCP transition
+
+Older workers skip an entire server if its exposure mode is `compact`.
+The account catalog can still show it. The backend image pairs the loader
+with its bundled manifests. If you mount files separately, upgrade and
+restore `src/`, `plugins/` and `mcp_servers/` from the same revision.
+An old loader with the new manifest drops all four market-data servers
+even with an empty account catalog.
+
+Before upgrading or rolling back, block new catalog writes at every entry
+point to the shared database, including MCP imports, plugin installs and
+updates, and both `POST /api/v1/mcp/oauth/start-pending` and its `/upload`
+variant. Drain requests already in flight. Keep the block until **every**
+backend runs the target version.
+
+If you cannot isolate the writers, drain and stop all backends before
+switching versions.
+
+On upgrade, deploy the compatible web readers first. Follow the
+[market-data release order](../../mcp_servers/AGENT_CONTRACT.md#coordinating-an-upgrade-or-rollback)
+if you use a separate data service.
+
+**Before the rollback reset**, let pending OAuth sign-ins finish on
+the current workers or expire. Wait for the following count to reach
+zero, then drain callbacks still executing. A callback removes its
+pending row before it finishes the save.
+
+```sql
+SELECT count(*) FROM mcp_oauth_pending WHERE expires_at > now();
+```
+
+The catalog reset below cannot change a pending sign-in. An older worker
+can reject a Compact add or edit after consuming its callback. Restart
+the sign-in with a supported mode in that case.
+
+On rollback, keep those web readers for saved results. Remove Compact
+overrides from the older backend's YAML. While writes are blocked and
+**before starting any older worker**, reset Compact to Summary in the
+application database. This includes disabled servers. Save the affected
+server IDs first if you plan to restore the preference later.
+
+```sql
+WITH changed AS (
+    UPDATE user_mcp_servers
+       SET tool_exposure_mode = 'summary', updated_at = now()
+     WHERE tool_exposure_mode = 'compact'
+    RETURNING user_id, enabled
+)
+UPDATE workspaces
+   SET mcp_config_version = mcp_config_version + 1
+ WHERE user_id IN (SELECT user_id FROM changed WHERE enabled);
+
+SELECT count(*) FROM user_mcp_servers WHERE tool_exposure_mode = 'compact';
+```
+
+The first statement invalidates cached configurations for accounts with
+changed live servers. The count must be zero. After either rollout, verify
+that an inheriting workspace can use its enabled servers before reopening
+catalog writes.
+
+**While running an older backend**, defer installs and updates of plugins
+that declare Compact and keep `POST /api/v1/plugins/{name}/sse-upgrades`
+blocked. The reset leaves plugin manifests intact. An older worker can
+finish a plugin OAuth callback or upgrade a pending SSE connector with
+Summary mode and omit the description and instruction. If this happened,
+compare the catalog entry with the manifest. Manually restoring missing
+fields detaches the entry from future plugin updates.
 
 ### Finder sync transition
 
@@ -878,12 +949,21 @@ Postgres.
 
 ## Rollback
 
-For an image that predates the Finder switch, follow the
-[Finder sync transition](#finder-sync-transition) instead.
+Check both transitions before changing image tags. Follow each that applies.
 
-Set the previous tags and apply, or `kubectl -n langalpha rollout undo
-deployment/backend` (and `deployment/web`). The older image's migrate step
-finds each chain ahead of its build, changes nothing, prints one line
+- If the target predates Compact, follow the [MCP transition](#compact-mcp-transition).
+  Roll back only `deployment/backend`. Keep `deployment/web` on its current
+  tag so saved price, options and market movers cards still show their rows.
+- If the target predates the Finder switch, follow the
+  [Finder sync transition](#finder-sync-transition) to preserve the overrides.
+
+Apply the overlay with the previous backend tag. If neither transition
+applies, you can also use `kubectl -n langalpha rollout undo deployment/backend`.
+Roll back the web deployment separately only if its target image can read
+both saved result formats.
+
+The older backend image's migrate step finds each chain ahead of its
+build, changes nothing, prints one line
 (`NOTHING MIGRATED for the 'base' chain: ...`) and exits 0, and its server
 makes the same judgement, warns and serves. Migrations are not reversed. A
 database another line of the product built is refused only by that line's

@@ -26,8 +26,8 @@ Done when the universe resolves to a named list of issuers, the horizon has date
 
 Pull live rather than recalling:
 
-- Macro MCP: `get_earnings_calendar(from_date, to_date)` for every reporter in the window, and `get_economic_calendar(from_date, to_date)` for releases and policy dates.
-- The `get_company_overview` tool for the issuer's reporting history and consensus context.
+- Macro MCP: `get_earnings_calendar(start_date, end_date)` for every reporter in the window, and `get_economic_calendar(start_date, end_date)` for releases and policy dates.
+- `get_company_overview` tool for the issuer's reporting history and consensus context.
 - `WebSearch` and `WebFetch` for the events no calendar feed carries: regulatory dockets, trial readouts, conference agendas, lockup schedules, contract expiries.
 
 Company, regulator and exchange sources override an aggregator. When two sources disagree on a date, keep both, mark the row's confidence at the lower level, and write the disagreement as a conflict-register row per `.agents/skills/research-conventions/references/evidence.md`.
