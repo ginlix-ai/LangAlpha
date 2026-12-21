@@ -131,7 +131,7 @@ it("isolates both distributions' defaults, tokens, per-server sign-ins, refresh 
     await other(["whoami"], foreign);
     expect(seen.at(-1)).toBe("/alt/api/v1/auth/principal anonymous");
     await other(login, { XDG_CONFIG_HOME: "relative", ...foreign }, "la_pat_home");
-    const homeStore = join(root, ".config/quillbox/credentials.json");
+    const homeStore = join(root, ".config/langalpha/cli/quillbox/credentials.json");
     expect(JSON.parse(readFileSync(homeStore, "utf8")).servers[shared].token).toBe("la_pat_home");
     await other(["whoami"], foreign);
     expect(seen.at(-1)).toBe("/alt/api/v1/auth/principal anonymous");
@@ -165,7 +165,7 @@ it("isolates both distributions' defaults, tokens, per-server sign-ins, refresh 
     expect(seen.at(-1)).toBe("/api/v1/auth/principal Bearer env");
     await other(["whoami", "--token", "flag", "--server", base], { ...env, QUILLBOX_CLI_TOKEN: "env" });
     expect(seen.at(-1)).toBe("/api/v1/auth/principal Bearer flag");
-    const profile = join(root, "profiles/quillbox/credentials.json");
+    const profile = join(root, "profiles/langalpha/cli/quillbox/credentials.json");
     writeFileSync(profile, JSON.stringify({ current: shared, servers: { [shared]: {
       kind: "oauth", access_token: "old", expires_at: 0, refresh_token: "refresh-other",
       client_id: "test", token_endpoint: base + "/refresh",

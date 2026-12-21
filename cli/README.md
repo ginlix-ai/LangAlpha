@@ -407,9 +407,12 @@ and environment variables before reserving names. An alias shares the main
 command's sign-ins. The example reads only `QUILLBOX_CLI_URL`, `QUILLBOX_CLI_TOKEN`,
 `QUILLBOX_CLI_TOKEN_FILE` and `QUILLBOX_CLI_ALLOW_HTTP` for connection settings.
 `QUILLBOX_CLI_NAME` selects a configured spelling for hints only.
-Profiles and refresh locks live under `$XDG_CONFIG_HOME/quillbox/` when
-the config home is absolute, otherwise under `~/.config/quillbox/`. Explicit `--server` and `--token` still win. As in the
-stock CLI, set the matching URL when supplying a token directly.
+Profiles and refresh locks have their own directory under the folder
+that every agent already protects. For this example the directory is
+`$XDG_CONFIG_HOME/langalpha/cli/quillbox/` when the config home is absolute,
+otherwise `~/.config/langalpha/cli/quillbox/`. Explicit `--server` and `--token`
+still win. As in the stock CLI, set the matching URL when supplying a token
+directly.
 
 `QUILLBOX_CLI_DEFAULT_SERVER` overrides the manifest at build time.
 Use the same environment for the build and package check. The check compares

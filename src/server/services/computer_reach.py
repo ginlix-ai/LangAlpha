@@ -54,7 +54,6 @@ from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.session import Session
-from src.config.cli import protected_config_dirs
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
@@ -532,7 +531,7 @@ class TurnComputers:
         try:
             home = (await sandbox.runtime.login_home()) or None
             denied = (
-                protected_config_dirs(langalpha_config_dir(home, (await sandbox.runtime.login_config_home()) or None))
+                (langalpha_config_dir(home, (await sandbox.runtime.login_config_home()) or None),)
                 if home
                 else ()
             )

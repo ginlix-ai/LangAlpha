@@ -40,7 +40,7 @@ writeFileSync(join(cli, "README.md"), `# ${next.displayName} CLI
 Install with \`npm install -g ${pkg.name}\`. Run \`${next.command} login\` to sign in
 and \`${next.command} --help\` for commands. Pass \`--server URL\` or set
 \`${prefix}_CLI_URL\` to choose a server. Sign-ins live in
-\`$XDG_CONFIG_HOME/${next.namespace}/credentials.json\` (default \`~/.config/${next.namespace}/credentials.json\`).
+\`$XDG_CONFIG_HOME/langalpha/cli/${next.namespace}/credentials.json\` (default \`~/.config/langalpha/cli/${next.namespace}/credentials.json\`).
 `);
 
 // Built-in instructions include literal shell examples in tool descriptions,

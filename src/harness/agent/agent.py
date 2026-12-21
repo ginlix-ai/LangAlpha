@@ -17,7 +17,7 @@ import structlog
 from langchain.agents import create_agent
 
 from harness.agent.backends import SandboxBackend
-from harness.core.paths import SandboxLayout, WorkspaceLayout, _protected_config_patterns
+from harness.core.paths import LANGALPHA_CONFIG_SPELLINGS, SandboxLayout, WorkspaceLayout
 from harness.core.project_context import ProjectContext
 from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
 from harness.agent.main_state import MainAgentState
@@ -183,7 +183,6 @@ from harness.agent.subagents.ceiling import (
     shell_reach,
     turn_reach,
 )
-from src.config.cli import CLI_NAMESPACE
 from src.config.features import knows_kb
 from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import ClaudeCodeTarget
@@ -210,7 +209,6 @@ except ImportError:
     Checkpointer = None  # type: ignore[misc,assignment]
 
 logger = structlog.get_logger(__name__)
-_PROTECTED_CONFIG_PATTERNS = _protected_config_patterns(CLI_NAMESPACE)
 
 
 DEFAULT_MAX_CONCURRENT_TASK_UNITS = 3
@@ -966,7 +964,7 @@ class AgentBuilder:
                 ComputerArgumentGuardMiddleware(),
                 ProtectedPathMiddleware(
                     denied_directories=self.config.filesystem.denied_directories,
-                    denied_patterns=_PROTECTED_CONFIG_PATTERNS,
+                    denied_patterns=(LANGALPHA_CONFIG_SPELLINGS,),
                 ),
                 CodeValidationMiddleware(),
                 ToolErrorHandlingMiddleware(),

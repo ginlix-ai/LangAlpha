@@ -2,7 +2,7 @@
 
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 _cli = Path(__file__).resolve().parents[2] / "cli"
 try:
@@ -52,9 +52,3 @@ def check_cli_bundle(bundle: Path) -> None:
         or built.get("namespace") != CLI_NAMESPACE
     ):
         raise ValueError("Missing or mismatched CLI identity. Rebuild the CLI with pnpm build.")
-
-
-def protected_config_dirs(app_dir: str) -> tuple[str, ...]:
-    """Keep the app's tokens and the CLI's sign-ins out of agent file calls."""
-    cli_dir = str(PurePosixPath(app_dir).with_name(CLI_NAMESPACE))
-    return (app_dir,) if cli_dir == app_dir else (app_dir, cli_dir)

@@ -56,12 +56,6 @@ CLAUDE_CODE_TOKEN_DIR: str = f"{LANGALPHA_CONFIG_DIR}/claude-code"
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
-
-def _config_dir_pattern(folder: str) -> str:
-    """Default and XDG config spellings, with a whole folder name."""
-    return rf"(?:(?<![\w.-])\.config|\$xdg_config_home|\$\{{xdg_config_home\}})/{re.escape(folder)}(?![\w.-])"
-
-
 #: How a command or a listing spells LangAlpha's config folder: the folder of
 #: the default config home or of one named by the variable, as a whole path
 #: component, and a Claude Code token file under any config home, a custom one
@@ -71,17 +65,10 @@ def _config_dir_pattern(folder: str) -> str:
 #: beside the exact path `langalpha_config_dir` gives the file tools; matched
 #: case-insensitively, as a Mac's disk matches names.
 LANGALPHA_CONFIG_SPELLINGS: re.Pattern[str] = re.compile(
-    _config_dir_pattern(LANGALPHA_CONFIG_DIR)
-    + rf"|{re.escape(CLAUDE_CODE_TOKEN_DIR)}/(?:\.staged\.)?{_UUID}",
+    rf"(?:(?<![\w.-])\.config|\$xdg_config_home|\$\{{xdg_config_home\}})/{re.escape(LANGALPHA_CONFIG_DIR)}(?![\w.-])"
+    rf"|{re.escape(CLAUDE_CODE_TOKEN_DIR)}/(?:\.staged\.)?{_UUID}",
     re.IGNORECASE,
 )
-
-
-def _protected_config_patterns(cli_namespace: str) -> tuple[re.Pattern[str], ...]:
-    """The app's config folder and, for a separate CLI, its sign-ins too."""
-    if cli_namespace == LANGALPHA_CONFIG_DIR:
-        return (LANGALPHA_CONFIG_SPELLINGS,)
-    return LANGALPHA_CONFIG_SPELLINGS, re.compile(_config_dir_pattern(cli_namespace), re.IGNORECASE)
 
 
 # Reused sandboxes retain root-level tools until migration; name-based filters

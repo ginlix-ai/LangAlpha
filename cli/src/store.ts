@@ -37,7 +37,10 @@ export function configDir(): string {
   // Match the agent's file guards. A relative config home would put
   // sign-ins inside whichever workspace the command ran in.
   const home = process.env.XDG_CONFIG_HOME;
-  return join(home && isAbsolute(home) ? home : join(homedir(), ".config"), namespace);
+  // Every agent already denies this tree, including agents installed
+  // before a second distribution existed. Keep profiles and locks separate.
+  const root = join(home && isAbsolute(home) ? home : join(homedir(), ".config"), "langalpha");
+  return namespace === "langalpha" ? root : join(root, "cli", namespace);
 }
 
 /** Owner-only, including a directory an earlier version or the user made. */
