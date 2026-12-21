@@ -179,9 +179,12 @@ manifest. Keep the original filenames under `~/.langalpha/downloads/`.
 Use a Chrome-family browser installed on Linux or a full Chromium build
 in the Playwright cache. A Windows browser outside WSL does not count.
 When Playwright needs a missing Chromium revision, LangAlpha's launcher
-tries installed browsers first. On Linux it then looks for the newest
-complete Chromium in the active runtime, followed by the user's
-`~/.cache/ms-playwright`. It skips unfinished builds and other launchers.
+tries installed browsers first. On Linux it prefers the newest complete
+Chromium in the active runtime, even if the user's `~/.cache/ms-playwright`
+has a newer revision. It skips unfinished builds and other launchers.
+When `timeout` is available, the launcher checks each cache's selected
+build with `chrome --version`. If the runtime has no candidate or its check
+fails, the launcher tries the user's cache.
 A different Chromium version can still lack features a script expects.
 If none is available, the Browser tab offers an optional download that
 requires access to its upstream host. On WSL, an unusable virtual display
@@ -293,8 +296,9 @@ available while computers have custom selections or pending upgrades.
    Rebuild when the backend recipe changes. A mismatched recipe fails closed.
    The cache fallback uses the same catalog. On the next Linux start the
    backend updates its original forwarding scripts in place under the
-   bootstrap lock. If another install holds the lock, the computer can start
-   and retry the refresh later. It keeps the Python environment and completed browsers.
+   bootstrap lock. If the lock is busy or cannot be opened, a healthy runtime
+   can start and retry the refresh later. It keeps the Python environment
+   and completed browsers.
    A rollback can use the same runtime and leaves refreshed scripts in place.
 
 ### Revert to a backend without package groups

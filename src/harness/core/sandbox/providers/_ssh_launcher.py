@@ -33,7 +33,13 @@ if [ -n "$folders" ]; then
         break
       done
     done
-    [ "$newest" = 0 ] || exec "$browser" "$@"
+    [ "$newest" != 0 ] || continue
+    # A complete download can lack host libraries. Check before handing
+    # over Playwright's pipes, while we can still try the next cache.
+    if command -v timeout >/dev/null 2>&1; then
+      timeout -k 1 3 "$browser" --version </dev/null >/dev/null 2>&1 3>&- 4>&- || continue
+    fi
+    exec "$browser" "$@"
   done
 fi"""
 

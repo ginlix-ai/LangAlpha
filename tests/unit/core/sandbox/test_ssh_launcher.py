@@ -63,6 +63,16 @@ def test_launcher_finds_a_complete_carried_browser(tmp_path, machine, folder):
     build(cache, 999)
     carried = build(cache, 1243)
     assert run().stdout.strip() == f"{carried}:two words:*"
+    # Prefer a working runtime build even when the user cache is newer.
+    # A loader failure before launch must still allow that second cache.
+    executable(tools / "timeout", 'shift 3; exec "$@"')
+    assert run().stdout.strip() == f"{carried}:two words:*"
+    executable(carried, "exit 127")
+    assert run().stdout.strip() == f"{fallback}:two words:*"
+    executable(fallback, "exit 127")
+    result = run()
+    assert result.returncode == 127 and launcher_scripts.NO_OWN_BROWSER in result.stderr
+    executable(fallback, "echo usable")
     executable(tools / "uname", "echo Darwin arm64")
     assert run().returncode == 127
     executable(tools / "chromium", "echo system")
@@ -226,7 +236,17 @@ def test_busy_lock_defers_only_the_refresh_and_never_a_repair(tmp_path):
             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, timeout=5,
         ).returncode
 
-    with (tmp_path / bootstrap.STATE_DIR / bootstrap.LOCK_FILE).open("w") as lock:
+    # A directory makes open fail even when the test runner is root.
+    path = tmp_path / bootstrap.STATE_DIR / bootstrap.LOCK_FILE
+    path.mkdir()
+    assert start() == 0
+    assert "launcher=" not in (runtime / ".bootstrap.layers").read_text()
+    repair = computer / bootstrap.REPAIR_REQUEST
+    repair.touch()
+    assert start() != 0
+    repair.unlink()
+    path.rmdir()
+    with path.open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert start() == 0
         # A sibling refreshed the shared runtime after our initial probe.

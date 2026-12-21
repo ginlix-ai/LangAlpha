@@ -31,7 +31,7 @@ forms and keeps any that a named runtime's
 ``.bootstrap.layers`` names as ``from=<path>``. A computer no start under this
 layout has reached has no record.
 
-A runtime's stamp (``.bootstrap``, the recipe hash) is written last. A start
+A runtime's stamp (``.bootstrap``, the recipe hash) marks it ready. A start
 can reuse a matching runtime without taking the lock. Linux also checks the
 launcher layer. Under the lock it can replace forwarding scripts atomically
 while the runtime stays usable. For recipe changes, remove the stamp before
@@ -659,8 +659,7 @@ now() {{ if [ -n "${{EPOCHREALTIME:-}}" ]; then echo "${{EPOCHREALTIME/,/.}}"; e
 phase() {{ echo "{PHASE_MARK}$1 $(now)"; }}
 mkdir -p "$L"
 chmod 700 "$L"
-{_mac_exclusions_sh("$L")}exec 9>"$L/{LOCK_FILE}"
-{LOCK_SH}{TRASH_SH}{GC_SH}{_LAYER_RECORDS}
+{_mac_exclusions_sh("$L")}{LOCK_SH}{TRASH_SH}{GC_SH}{_LAYER_RECORDS}
 {runtime_probe(minimal=bool(groups), options=(groups or set()) - MINIMAL_GROUPS, thorough=False) if plan else 'healthy() { [ -x "$1/venv/bin/python" ]; }'}
 reusable() {{ {f'[ ! -f "$D/{REPAIR_REQUEST}" ] && ' if plan else ''}healthy "$1"; }}
 stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ] && reusable "$1"; }}
@@ -668,12 +667,15 @@ read_active() {{
   r=; {{ read -r r < {active}; }} 2>/dev/null || :
   case "$r" in {NO_RUNTIME}) R= ;; *) R="$L/runtime/$r"; [ -d "$R" ] || R= ;; esac
 }}
-phase lock
-if ! lock 0; then
-  # A sibling may have finished the refresh since the unlocked probe.
-  # Either way a healthy stamped runtime can start without the lock.
+defer_refresh() {{
+  # Optional launcher maintenance can wait. Changes to the runtime cannot.
   read_active
   if [ -n "$R" ] && {f"current browsers {browser_layer}" if browser_layer else "false"} && stamped "$R"; then phase end; exit 0; fi
+}}
+phase lock
+exec 9>"$L/{LOCK_FILE}" || {{ defer_refresh; exit 1; }}
+if ! lock 0; then
+  defer_refresh
   lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
 fi
 # Under the lock, so a removal that held it may have taken them.
