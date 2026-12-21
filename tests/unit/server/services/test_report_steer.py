@@ -5,6 +5,7 @@ carrying them is checkpointed."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -89,7 +90,7 @@ async def test_holds_reports_it_hands_over_and_closes_unowed_jobs():
 
     # job-3 (left to its executor) is neither held nor closed; job-4 was lost
     # to its executor between the read and the hold.
-    hold.assert_awaited_once_with(["job-1", "job-4"], run_id="run-A")
+    hold.assert_awaited_once_with(["job-1", "job-4"], run_id="run-A", watch=None)
     close.assert_awaited_once_with(["job-2"])
     assert reports == [_report(1)]
     wake.assert_awaited_once_with("t-1")
@@ -147,7 +148,7 @@ async def test_a_job_whose_read_fails_is_left_to_its_executor():
         [_job(1), _job(2)], [RuntimeError("boom"), _report(2)], held=["job-2"]
     )
 
-    hold.assert_awaited_once_with(["job-2"], run_id="run-A")
+    hold.assert_awaited_once_with(["job-2"], run_id="run-A", watch=None)
     close.assert_awaited_once_with([])
     assert reports == [_report(2)]
 
@@ -442,7 +443,7 @@ async def test_analyst_offer_steers_an_owed_report():
     assert offer.job_id == "job-1"
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     )
     assert offer.shown["report_source"] == {
@@ -610,7 +611,7 @@ async def test_analyst_offer_carries_where_the_work_was_asked_for_inline():
 
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     ) + build_directive_reminder(
         [DirectiveContext(content="Asked in a Slack conversation.")]
@@ -651,6 +652,48 @@ async def test_a_full_page_counts_the_reports_past_it_as_new(listed, kept_all, p
         assert (since, since_id) == (jobs[-1]["created_at"], jobs[-1]["hook_outbox_id"])
     else:
         assert since > jobs[-1]["created_at"] and since_id is None
+
+
+@pytest.mark.asyncio
+async def test_a_full_page_of_messages_left_for_their_own_turn_counts_nothing_past_it():
+    """Watched messages to another thread than the one the run reports to
+    wait for a turn of their own: a page of only those is kept for later as
+    a page left to executors is, so no report past it ends a wait while the
+    next take lists the same page again."""
+    from src.server.services.report_back import agent_message as agent_message_rb
+
+    at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    jobs = [
+        {**_job(n, "agent_message"), "created_at": at + timedelta(seconds=n)}
+        for n in range(steer._REPORTS_PER_READ)
+    ]
+
+    @contextlib.asynccontextmanager
+    async def all_later(run_id, thread_id, listed):
+        yield agent_message_rb.HoldTakeIn(
+            later=frozenset(str(j["hook_outbox_id"]) for j in listed)
+        )
+
+    inbox = steer.SteeredReportInbox()
+    arrived = AsyncMock(return_value=True)
+    hold = AsyncMock(return_value=[])
+    with (
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=hold),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch.object(
+            steer, "_pipeline_offer",
+            new=AsyncMock(side_effect=lambda job, pipeline: _report(int(job["hook_outbox_id"][4:]))),
+        ),
+        patch.object(agent_message_rb, "watch_for_hold", new=all_later),
+        patch(f"{_STEERS}.run_inbox_arrived", new=arrived),
+    ):
+        assert await inbox.take("t-1", "run-A", kinds=("report",)) == []
+        await inbox.arrived("t-1", "run-A", kinds=("report",))
+    assert hold.await_args.args[0] == []
+    since = arrived.await_args.kwargs["reports_since"]
+    assert since > jobs[-1]["created_at"]
+    assert arrived.await_args.kwargs["reports_since_id"] is None
 
 
 @pytest.mark.asyncio

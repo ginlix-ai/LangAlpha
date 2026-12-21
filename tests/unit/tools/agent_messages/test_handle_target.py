@@ -18,7 +18,7 @@ _CONFIG = {"configurable": {"user_id": "u", "thread_id": "7c9e6679-7425-40de-944
 async def _call(to: str):
     tool = build_message_agent_tool("chief_of_staff")
     message = await tool.ainvoke(
-        {"name": tool.name, "args": {"to": to, "message": "hi"}, "id": "c1", "type": "tool_call"},
+        {"name": tool.name, "args": {"target": to, "text": "hi"}, "id": "c1", "type": "tool_call"},
         config=_CONFIG,
     )
     return message.content, message.artifact
@@ -56,13 +56,15 @@ async def test_an_id_reaches_its_thread_and_the_result_shows_its_handle():
 
 @pytest.mark.asyncio
 async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
-    send = AsyncMock()
+    """The send is still asked, with no target, in case the call is a retry
+    of one that went through; one that did not is refused."""
+    send = AsyncMock(return_value=agent_messages.SendResult(None, "bad_target"))
     with patch(
         "src.server.services.thread_handles.resolve", AsyncMock(return_value=None)
     ), patch.object(agent_messages, "send", send):
         content, artifact = await _call("ghost-thread-9999")
 
-    send.assert_not_awaited()
+    assert send.await_args.kwargs["target_thread_id"] is None
     assert content == (
         'Not sent: no thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
     )
@@ -98,7 +100,9 @@ async def test_a_handle_the_send_cannot_find_reads_as_an_unknown_handle():
         found = await _call("ada-9976")
     with patch(
         "src.server.services.thread_handles.resolve", AsyncMock(return_value=None)
-    ), patch.object(agent_messages, "send", AsyncMock()):
+    ), patch.object(
+        agent_messages, "send", AsyncMock(return_value=agent_messages.SendResult(None, "bad_target"))
+    ):
         unknown = await _call("ada-9976")
 
     assert found == unknown

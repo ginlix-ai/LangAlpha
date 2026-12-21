@@ -67,10 +67,9 @@ async def _in_shared_workspace(call: CliCall) -> bool:
         return True
 
 
-async def refuse_unless_senders_main(call: CliCall, name: str) -> None:
-    """Refuse ``name``, a command about the sender's own chats, from a turn
-    that has none of them: a subagent's, which never talks to the user, and
-    one in a shared workspace."""
+def refuse_unless_main(call: CliCall, name: str) -> None:
+    """Refuse ``name``, a command about what the main agent sends, from a
+    subagent's turn, which never talks to the user."""
     # The call is whichever one the command names (a sibling's too): a role kept, not a boundary.
     if call.agent != "main":
         raise forbidden(
@@ -78,6 +77,13 @@ async def refuse_unless_senders_main(call: CliCall, name: str) -> None:
             "return what you have, and the main agent acts on it",
             "subagent",
         )
+
+
+async def refuse_unless_senders_main(call: CliCall, name: str) -> None:
+    """Refuse ``name``, a command about the sender's own chats, from a turn
+    that has none of them: a subagent's, which never talks to the user, and
+    one in a shared workspace."""
+    refuse_unless_main(call, name)
     if await _in_shared_workspace(call):
         raise forbidden(f"{name} is not available in a shared workspace", "shared_workspace")
 

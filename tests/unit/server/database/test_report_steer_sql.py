@@ -43,12 +43,13 @@ async def test_the_hold_takes_effect_only_while_its_run_is_in_progress(
 
     sql = _sql(mock_cursor)
     assert (
-        "WITH owner AS ( SELECT 1 FROM conversation_responses "
+        "WITH owner AS ( SELECT metadata->>'origin_home_thread_id' AS home "
+        "FROM conversation_responses "
         "WHERE conversation_response_id = %s::uuid AND status = 'in_progress' "
         "FOR NO KEY UPDATE )"
     ) in sql
     assert "AND EXISTS (SELECT 1 FROM owner)" in sql
-    assert _params(mock_cursor) == (_RUN, _RUN, [_JOB], _RUN, _RUN)
+    assert _params(mock_cursor) == (_RUN, _RUN, [_JOB], [], None, None, _RUN, _RUN)
 
 
 @pytest.mark.asyncio

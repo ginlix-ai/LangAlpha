@@ -10,7 +10,7 @@ import {
 import {
   createBot, deleteBot, getBotOptions, listBotThreads, listBots, updateBot, uploadBotPhoto,
 } from '@/api/bots';
-import { applyBotPatch, conversationBotOf, revertBotPatch } from '@/lib/bots';
+import { applyBotPatch, revertBotPatch } from '@/lib/bots';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLiveRunStatus, useThreadRunStates } from '@/lib/threadLifecycle/store';
 import { isLastingRefusal, retryUnlessClientError } from '@/api/errors';
@@ -120,11 +120,13 @@ function putConversation(queryClient: QueryClient, bot: Bot) {
 /**
  * The bots, while the feature is on; `enabled` says whether it is. `fresh`
  * reads the list again when the view mounts, for a page showing what can
- * change elsewhere (a description the bot wrote). Only the fields callers
- * read are taken off the query, so a caller re-renders for those alone.
+ * change elsewhere (a description the bot wrote). `read` false asks the
+ * server for nothing, neither the flags nor the list, and gives what the
+ * cache holds: a share's reader has no bots. Only the fields callers read
+ * are taken off the query, so a caller re-renders for those alone.
  */
-export function useBots({ fresh = false }: { fresh?: boolean } = {}) {
-  const enabled = useFeatureEnabled(BOTS_FEATURE);
+export function useBots({ fresh = false, read = true }: { fresh?: boolean; read?: boolean } = {}) {
+  const enabled = useFeatureEnabled(BOTS_FEATURE, read) && read;
   const { data, isPending, isError, refetch } = useQuery({
     ...botsQuery, enabled, ...(fresh ? { refetchOnMount: 'always' as const } : {}),
   });
@@ -170,16 +172,6 @@ export function useBot(botId: string | null | undefined, options: { fresh?: bool
   const query = useBots(options);
   const bot = botId ? query.data?.find((b) => b.bot_id === botId) : undefined;
   return { ...query, bot };
-}
-
-/**
- * The bot whose conversation `threadId` is, from the bots list: what a hand-off
- * from that thread is named by. Undefined for any other thread, and for a bot
- * since deleted, whose work then names its starter as it did before.
- */
-export function useConversationBot(threadId: string | null | undefined): Bot | undefined {
-  const { data } = useBots();
-  return conversationBotOf(data, threadId);
 }
 
 /** A bot's conversation row, as every thread patch has left it. */

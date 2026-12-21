@@ -6,6 +6,8 @@ import { queryKeys } from '@/lib/queryKeys';
 import { getAgentMessageLiveness } from '../../utils/api';
 import { threadDetailQuery } from '../../utils/threadQueries';
 import type { RunGlyphKind } from '../messageList/runCard';
+import { useBots } from '@/hooks/useBots';
+import { messageBotOf, type MessageBot } from './messageBot';
 import { readMessageCall, type MessageCall, type MessageCallRecord, type MessageCallStatus } from './messageCall';
 
 /** What a sent message looks like by its standing, for the slip and the tab. */
@@ -70,8 +72,11 @@ function useSentMessage(messageId: string | null, settled: boolean) {
 
 export interface MessageView {
   call: MessageCall;
-  /** Who it went to: the title the server read when it sent, else the
-   *  thread's own record, else a conversation, which is all a share has. */
+  /** The bot whose conversation it went to; null for any other thread. */
+  bot: MessageBot | null;
+  /** Who it went to: a bot by its name, else the title the server read when
+   *  it sent, else the thread's own record, else a conversation, which is all
+   *  a share has. */
   title: string;
   /** The standing in words: Sending…, Sent, Sent as the report, Not sent: why. */
   words: string;
@@ -88,9 +93,11 @@ export function useMessageView(proc: MessageCallRecord, readOnly: boolean, settl
   const call = readMessageCall(proc);
   const { asReport, readTurn } = useSentMessage(readOnly ? null : call.messageId, settled);
   const openThread = useOpenLinkedThread();
-  const lookup = !readOnly && !call.title && call.opens;
+  const { data: bots } = useBots({ read: !readOnly });
+  const bot = messageBotOf(bots, call.threadId, call.bot);
+  const lookup = !readOnly && !bot && !call.title && call.opens;
   const { data: thread } = useQuery({ ...threadDetailQuery(call.threadId ?? ''), enabled: lookup && !!call.threadId });
-  const title = call.title ?? (lookup ? thread?.title : null) ?? t('chatView:chat.messageSlip.aConversation');
+  const title = bot?.name ?? call.title ?? (lookup ? thread?.title : null) ?? t('chatView:chat.messageSlip.aConversation');
   // Each open takes a ticket from the counter every thread link shares; one
   // whose read lands after a later open of any of them, or after its view
   // unmounted, is dropped, so the last click is the one that opens (and the
@@ -117,5 +124,5 @@ export function useMessageView(proc: MessageCallRecord, readOnly: boolean, settl
       : call.reason
         ? t('chatView:chat.messageSlip.notSentReason', { reason: t(`chatView:chat.messageSlip.reasons.${call.reason}`) })
         : t('chatView:chat.messageSlip.notSent');
-  return { call, title, words, look: STATUS_LOOK[call.status], onOpen };
+  return { call, bot, title, words, look: STATUS_LOOK[call.status], onOpen };
 }

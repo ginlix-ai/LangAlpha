@@ -258,7 +258,7 @@ describe('ComposerTray', () => {
 
 const MESSAGED: LinkedThread = {
   threadId: 'peer-1', workspaceId: 'ws-9', title: 'Q3 margin model', workspaceName: 'Earnings', home: false,
-  senderKind: null, senderName: null, sent: 2, received: 1,
+  senderKind: null, senderName: null, bot: null, sent: 2, received: 1,
 };
 const STARTED: LinkedItem = { kind: 'startedBy', threadId: 'home-1', title: null, chief: true, exchange: null };
 const MESSAGED_ITEM: LinkedItem = { kind: 'messaged', row: MESSAGED, title: MESSAGED.title };

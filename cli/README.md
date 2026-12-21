@@ -172,6 +172,7 @@ langalpha groups list
 langalpha groups read [chat] [--from WHO] [--grep TEXT] [-C N] [--since WHEN] [--until WHEN] [--after N] [--before N] [--around N] [--files] [--limit N]
 langalpha groups get <message> [--to DIR]
 langalpha message targets
+langalpha message agents [--workspace WS] [--limit N] [--offset N]
 langalpha models list
 ```
 
@@ -200,6 +201,12 @@ current folder, at the same path for the same file each time, or in `--to DIR` u
 own names, and prints where each one is. A file already there at the same size is kept, and
 a path that would leave the folder is refused; after a failure the others are still tried,
 and it exits 1.
+
+`message targets` lists where `send_message` reaches people, and `message agents` where
+`message_agent` reaches: the user's bots by `@handle`, then the conversations this one started,
+the one that started it, and the rest grouped by workspace, latest active first. Conversations
+come 20 to a page; the last line says how to get the next. Both answer for the turn that runs
+them.
 
 `drive` is the server-held file tree: paths like `research/nvda/thesis.md`, `put -`
 reads stdin, and `put` takes a folder too, sending every file under it with its

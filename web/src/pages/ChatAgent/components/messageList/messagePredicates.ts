@@ -77,12 +77,15 @@ export function reportOf(message: { provenance?: unknown }): ReportProvenance | 
 }
 
 /**
- * How a user message draws as a report-back: not at all (`null`), as one
- * `line`, or as a `box`. The turn's own message is written for the model, so
- * a report is drawn as its label alone, with no bubble, actions or minimap
- * entry; it still opens its turn like any user message. Another agent's
- * message that a run already going took in is a line; one that began its own
- * turn is boxed.
+ * How a user message sits as a report-back: not at all (`null`), as a `line`
+ * among the turn's work, or as a `box` that opens a turn of its own. The
+ * turn's own message is written for the model, so a report is drawn as its
+ * label alone, with no bubble, actions or minimap entry; it still opens its
+ * turn like any user message. Another agent's message draws as the same
+ * folded caption either way (`ReceivedMessageBox`): taken in by a run
+ * already going it is a line, which sits flush under the report lines before
+ * it and folds into a run of them (`steeredAgentMessage`); one that began its
+ * own turn is a box, which opens that turn's request plan.
  */
 export function reportShape(message: ReportMessage): 'line' | 'box' | null {
   if (message.role !== 'user') return null;

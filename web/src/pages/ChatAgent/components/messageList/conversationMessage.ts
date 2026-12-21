@@ -197,7 +197,9 @@ export interface ConversationVoice {
   silentTurns: ReadonlySet<number>;
   /** The turns that draw nothing: settled ones the server said so of
    *  (`postedNothing`), and a running one the server started that has
-   *  posted nothing so far. The chat leaves them out (`planBotRows`). One
+   *  posted nothing so far. The chat leaves them out (`planBotRows`), but
+   *  for the rows that stand in them (`standsInQuietTurn`): another agent's
+   *  message that began or reached one still shows. One
    *  that sent a message elsewhere is none of them in a bot's chat, which
    *  draws that message and the way to its work. */
   unposted: ReadonlySet<number>;

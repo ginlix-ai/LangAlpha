@@ -32,7 +32,7 @@ from src.server.database.runs.outbox import (
     build_finalize_jobs_from_run_row,
     enqueue_hooks,
 )
-from src.server.database.runs.report_holds import unhold_run_reports
+from src.server.database.runs.report_holds import drop_reported_messages, unhold_run_reports
 from src.server.database.runs.steers import (
     cancel_run_steers,
     count_held_user_steers,
@@ -978,6 +978,11 @@ async def finalize_run(
                 if is_restart_interrupted(run_row):
                     await unhold_run_reports(conn, thread_id, run_id)
                 elif final_status in ("completed", "error", "cancelled"):
+                    # A stopped or failed run's report covers the watched
+                    # messages it held unread, as it covers the hand-off
+                    # steers its ending drops: they are not delivered again.
+                    if final_status == "error" or stopper_of(run_row) is not None:
+                        await drop_reported_messages(conn, thread_id, run_id)
                     released = await release_deferred_notifications(
                         conn, thread_id
                     )

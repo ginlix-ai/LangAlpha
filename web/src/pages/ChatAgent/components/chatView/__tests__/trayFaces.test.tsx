@@ -3,13 +3,14 @@
  * chip shows, and the full meaning it keeps in its name and title.
  */
 import { describe, it, expect } from 'vitest';
-import { render, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import i18n from '@/i18n';
 import type { PlanStep } from '@/types/chat';
 import type { CommandRun } from '@/types/commands';
 import type { Wakeup } from '@/types/wakeups';
 import type { RosterTask } from '../delegatedWork';
 import type { RosterAnalyst } from '../useAnalystRoster';
+import type { LinkedItem, LinkedThread } from '../linkedThreads';
 import { chipFace, countListFace, openStatusFace, statusFace, type ChipFace, type FaceContext } from '../trayFaces';
 
 // Neutral placeholder tickers and made-up prices only.
@@ -181,5 +182,45 @@ describe('the delegated work faces', () => {
     expect(chipFace('analysts', [analyst('a', true)], 'full', ctx()).kind).toBe('button');
     expect(chipFace('analysts', [analyst('a', true), analyst('b', false)], 'full', ctx()).kind).toBe('list');
     expect(chipFace('commands', [COMMAND], 'full', ctx()).kind).toBe('list');
+  });
+});
+
+describe('the linked chip', () => {
+  const row: LinkedThread = {
+    threadId: 'otto-chat', workspaceId: null, title: 'Chat', workspaceName: null, home: true, senderKind: null,
+    senderName: null, bot: { botId: 'b-otto', name: 'Otto', handle: 'otto' }, sent: 1, received: 0,
+  };
+
+  it("shows a bot's conversation by the bot's name and face, in place of the arrows", async () => {
+    const item: LinkedItem = { kind: 'messaged', row, title: 'Chat', bot: { name: 'Otto', handle: 'otto' } };
+    const face = chipFace('linked', [item], 'full', ctx());
+    const el = drawn(face);
+    expect(el.textContent).toBe('Otto');
+    expect(await screen.findByTestId('bot-avatar')).toBeInTheDocument();
+    expect(el.querySelector('.lucide-arrow-left-right')).toBeNull();
+  });
+
+  it('shows the face of a bot that handed the work off, from its name', async () => {
+    const item: LinkedItem = {
+      kind: 'startedBy', threadId: 'otto-chat', title: null, chief: true, exchange: null, bot: { name: 'Otto', handle: 'otto' },
+    };
+    const el = drawn(chipFace('linked', [item], 'full', ctx()));
+    expect(el.textContent).toBe('From Otto');
+    expect(await screen.findByTestId('bot-avatar')).toBeInTheDocument();
+    expect(el.querySelector('.lucide-corner-up-left')).toBeNull();
+  });
+
+  it('keeps the return arrow for any other starter', () => {
+    const item: LinkedItem = { kind: 'startedBy', threadId: 'home-1', title: null, chief: true, exchange: null };
+    const el = drawn(chipFace('linked', [item], 'full', ctx()));
+    expect(el.querySelector('.lucide-corner-up-left')).not.toBeNull();
+  });
+
+  it('keeps the arrows for any other thread it messaged', () => {
+    const item: LinkedItem = { kind: 'messaged', row: { ...row, bot: null }, title: 'Q3 model' };
+    const el = drawn(chipFace('linked', [item], 'full', ctx()));
+    expect(el.textContent).toBe('Q3 model');
+    expect(el.querySelector('.lucide-arrow-left-right')).not.toBeNull();
+    expect(screen.queryByTestId('bot-avatar-pending')).toBeNull();
   });
 });

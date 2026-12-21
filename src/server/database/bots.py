@@ -274,6 +274,21 @@ async def get_turn_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
             return _bot(await cur.fetchone())
 
 
+async def conversation_by_handle(user_id: str, handle: str) -> Optional[str]:
+    """The thread id of the conversation of the person's bot with
+    ``handle`` (any case), or None for no such bot or one with none."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT t.conversation_thread_id FROM bots b"
+                f" JOIN conversation_threads t ON {_sql.conversation_of('b.bot_id')}"
+                " WHERE b.user_id = %s AND lower(b.handle) = lower(%s)",
+                (user_id, handle),
+            )
+            row = await cur.fetchone()
+    return str(row[0]) if row else None
+
+
 async def list_handles(user_id: str) -> set[str]:
     """The handles the person's bots hold, in lower case."""
     async with pool.get_db_connection() as conn:

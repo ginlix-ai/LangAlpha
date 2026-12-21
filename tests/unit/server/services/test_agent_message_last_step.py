@@ -42,7 +42,10 @@ async def test_the_newest_step_names_its_messages_wherever_they_sit():
         ToolMessage("ok", tool_call_id="c1"),
         AIMessage("done", id="m-c"),
     )
-    assert got == {message_id_for("m-b", None, "c2")}
+    assert got == {
+        message_id_for("m-b", None, "c2", sender="ptc-1"),
+        message_id_for("m-b", None, "c2"),
+    }
 
 
 @pytest.mark.asyncio
@@ -70,3 +73,11 @@ def test_a_call_run_again_under_a_new_run_keeps_its_message_id():
     assert message_id_for(made_by, None, "c1") == first
     # A provider that reuses call ids across turns gets a new id per turn.
     assert message_id_for("lc-msg-2", "run-1", "c1") != first
+
+
+@pytest.mark.asyncio
+async def test_a_step_saved_before_ids_were_scoped_also_names_its_unscoped_ids():
+    """A call made before message ids were scoped by their sender sent
+    under the unscoped id; the caller keeps only the ids its run delivered."""
+    got = await _last(_step("m-a", ("message_agent", "c0")))
+    assert message_id_for("m-a", None, "c0") in got

@@ -152,6 +152,16 @@ describe('reportRowProvenance', () => {
     });
   });
 
+  it("carries the bot whose conversation sent a message, and nothing for any other sender", () => {
+    const row = reportRowProvenance({
+      kind: 'agent_message', thread_id: 't-rio', sender_kind: 'home', message_id: 'm-3',
+      sender_bot: { bot_id: 'b-rio', name: 'Rio', handle: 'rio' },
+    });
+    expect(row).toMatchObject({ kind: 'agent_message', senderBot: { botId: 'b-rio', name: 'Rio', handle: 'rio' } });
+    const plain = reportRowProvenance({ kind: 'agent_message', thread_id: 't-home', sender_kind: 'home', message_id: 'm-4', sender_bot: null });
+    expect(plain).not.toHaveProperty('senderBot');
+  });
+
   it('names an automation that stopped by its id and name', () => {
     expect(reportRowProvenance({
       kind: 'automation_stopped', automation_id: 'a-1', name: 'TSLA watch', reason: 'max_failures', failures: 3,

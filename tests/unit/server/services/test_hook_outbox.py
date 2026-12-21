@@ -23,7 +23,7 @@ from src.server.services import hook_outbox
 from src.server.services.hook_outbox import HookOutboxDrainer
 
 EXECUTOR_MOD = "src.server.services.report_back.handoff.executor"
-RESERVE_MOD = "src.server.services.report_back.handoff.reserve"
+PHANTOMS_MOD = "src.server.services.report_back.handoff.phantoms"
 POINTER_MOD = "src.server.services.report_back.handoff.pointer"
 WAKE_MOD = "src.server.services.report_back.handoff.wake"
 
@@ -35,6 +35,16 @@ def _registered_executors():
     Registration is idempotent for the same function, so autouse is safe."""
     core.register_outbox_executors()
     task_report_back.register_outbox_executors()
+
+
+@pytest.fixture(autouse=True)
+def _clears_cover_their_own_generation():
+    """A clear's run took no newer watch in (``executor.covering_gen``)."""
+    with patch(
+        "src.server.database.runs.lifecycle.run_has_dispatch_gen",
+        AsyncMock(return_value=False),
+    ):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +513,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -547,7 +557,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -590,7 +600,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -623,7 +633,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             with pytest.raises(ConnectionError):
@@ -681,7 +691,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -718,7 +728,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(

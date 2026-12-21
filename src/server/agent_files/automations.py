@@ -61,7 +61,7 @@ where they go stale.
   workspace on another computer than this one waits for the user's OK in the
   app, so a save of it is refused. Use `la automations create`, `edit` or
   `resume`, which ask them. One `la` created was saved from no conversation:
-  for its runs to report, name a thread they can reach in `instruction`.
+  for its runs to report, name a thread in `instruction`.
 - **Rename:** `mv` a file to another name in this folder changes only the
   file name; the automation and its history stay.
 - Copying a file creates a second automation that runs too, so never copy one
@@ -83,9 +83,7 @@ A run's result stays in its own thread. For a run to tell a conversation, say in
 `instruction` what should make it send: "If the guidance is cut, message the
 conversation that saved this with the new figures and what changed; otherwise end
 without sending." A run's turn names the thread it was saved from. To report to
-another, put that thread's id in `instruction`; it must be one the run can reach:
-a Chief of Staff conversation, or, for an automation in a workspace, a
-conversation on that workspace's computer. The run sends with `message_agent`; a
+another, put that thread's id in `instruction`. The run sends with `message_agent`; a
 run that sends nothing interrupts no one.
 
 A run in a fresh thread has no record of earlier runs, so use

@@ -94,7 +94,7 @@ async def test_continuation_owner_match_reaches_dispatch():
         "aiohttp.ClientSession", return_value=_FakeSession(_FakeResp())
     ):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up please", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up please", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
 
@@ -131,7 +131,7 @@ async def test_the_dispatched_thread_names_the_agent_that_sent_it():
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=session):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID}),
             config={"configurable": {"user_id": USER_ID, "thread_id": "dispatcher-1"}},
         )
 
@@ -156,7 +156,7 @@ async def _bodies_and_result(
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=session):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": ANALYST_THREAD_ID, **args}),
+            _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID, **args}),
             config=_config(),
         )
     return session.bodies, _payload(result)
@@ -211,7 +211,7 @@ async def _continue_into(body: dict):
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ), patch("aiohttp.ClientSession", return_value=_FakeSession(_FakeResp(body=body))):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
     return result.update["messages"][0]
@@ -249,7 +249,7 @@ async def test_continuation_owner_mismatch_returns_thread_not_found():
         "aiohttp.ClientSession", dispatch
     ):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up please", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up please", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
 
@@ -281,7 +281,7 @@ async def test_continuation_refuses_a_missing_thread_and_a_bots_own(meta, error)
         AsyncMock(return_value=meta),
     ), patch("aiohttp.ClientSession", dispatch):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up please", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up please", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
 
@@ -303,7 +303,7 @@ async def test_continuation_normalizes_noncanonical_thread_id():
         "aiohttp.ClientSession", return_value=_FakeSession(_FakeResp())
     ):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up please", "thread_id": raw}),
+            _tool_call({"question": "follow up please", "target": raw}),
             config=_config(),
         )
 
@@ -352,7 +352,7 @@ def _dispatch_env(store: dict, *, resp: _FakeResp | None = None):
 
 async def _dispatch_from(dispatcher: str) -> dict:
     result = await delegate_to_analyst.ainvoke(
-        _tool_call({"question": "follow up", "thread_id": ANALYST_THREAD_ID}),
+        _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID}),
         config={"configurable": {
             "user_id": USER_ID,
             "thread_id": dispatcher,
@@ -440,7 +440,7 @@ async def test_continuation_non_uuid_thread_id_short_circuits():
         "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
     ):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up please", "thread_id": "results"}),
+            _tool_call({"question": "follow up please", "target": "results"}),
             config=_config(),
         )
 
@@ -493,7 +493,7 @@ async def test_a_handle_continues_its_thread_and_the_result_carries_it():
         "src.server.services.thread_handles.handle_now",
         AsyncMock(return_value="nvda-margins-4821"),
     ) as handle_now:
-        bodies, payload = await _bodies_and_result({"thread_id": "NVDA-Margins-4821"})
+        bodies, payload = await _bodies_and_result({"target": "NVDA-Margins-4821"})
 
     resolve.assert_awaited_once_with(USER_ID, "NVDA-Margins-4821")
     assert payload["thread_id"] == ANALYST_THREAD_ID
@@ -513,7 +513,7 @@ async def test_a_placeholder_handle_says_it_will_change():
     with patch(
         "src.server.services.thread_handles.handle_now", AsyncMock(return_value="thread-4821")
     ):
-        _, payload = await _bodies_and_result({"thread_id": ANALYST_THREAD_ID})
+        _, payload = await _bodies_and_result({"target": ANALYST_THREAD_ID})
 
     assert payload["handle"] == "thread-4821"
     assert payload["handle_note"] == PLACEHOLDER_NOTE
@@ -524,7 +524,7 @@ async def test_a_placeholder_handle_says_it_will_change():
 async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
     with patch("src.server.services.thread_handles.resolve", AsyncMock(return_value=None)):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": "ghost-thread-9999"}),
+            _tool_call({"question": "follow up", "target": "ghost-thread-9999"}),
             config=_config(),
         )
 
@@ -547,7 +547,7 @@ async def test_a_handle_to_a_thread_not_the_users_reads_as_one_that_names_nothin
         AsyncMock(return_value={"user_id": "someone-else", "workspace_id": WORKSPACE_ID}),
     ):
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": "ghost-thread-9999"}),
+            _tool_call({"question": "follow up", "target": "ghost-thread-9999"}),
             config=_config(),
         )
 

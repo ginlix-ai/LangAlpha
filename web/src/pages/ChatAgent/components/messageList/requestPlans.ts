@@ -16,7 +16,7 @@ export type PlanMessage = MessageLike & {
 };
 
 /** Whether a message asks for work of its own: one the user sent, or
- *  another agent's message that began a turn (drawn boxed). A report-back's
+ *  another agent's message that began a turn (a `box`). A report-back's
  *  row, or a message a running turn took in, carries the request on. */
 function startsRequest(message: PlanMessage): boolean {
   return opensTurn(message) && reportShape(message) !== 'line';

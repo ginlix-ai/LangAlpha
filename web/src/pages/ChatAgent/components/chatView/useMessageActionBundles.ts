@@ -28,7 +28,6 @@ export interface MessageActionSources {
   onRevealMessage: Action<'onRevealMessage'>;
   onOpenQuoted?: Action<'onOpenQuoted'>;
   onOpenSources?: Action<'onOpenSources'>;
-  onOpenAgentMessage?: Action<'onOpenAgentMessage'>;
   onToolCallDetailClick: Action<'onToolCallDetailClick'>;
   onOpenPackTab?: Action<'onOpenPackTab'>;
   /** One opener for every kind, a file's in the panel, a pack's kind's in its

@@ -22,7 +22,7 @@ import pytest
 from src.server.services.report_back.handoff import core
 from src.server.services.report_back import notify_turn
 from src.server.contracts import handoff_keys as keys
-from src.server.services.report_back.handoff import executor, leases, pointer, reserve, status, wake
+from src.server.services.report_back.handoff import executor, leases, phantoms, pointer, reserve, status, wake
 from tests.unit.server.handlers.chat.redis_fakes import (
     FakeCache as _FakeCache,
     analyst_payload,
@@ -1208,6 +1208,11 @@ def _stub_ledger():
             "src.server.database.runs.lifecycle.get_active_run",
             AsyncMock(return_value=None),
         ) as active,
+        # A clear's run took no newer watch in.
+        patch(
+            "src.server.database.runs.lifecycle.run_has_dispatch_gen",
+            AsyncMock(return_value=False),
+        ),
     ):
         yield SimpleNamespace(has_gen=has_gen, active=active)
 
@@ -1227,7 +1232,7 @@ async def test_resolve_phantom_resolves_pending_spares_origin_and_receipts():
     _seed_phantom(cache, ptr={"run_id": "rb-9", "request_key": "rk-9"})
     ptr_key = keys.rb_run_key("cos-1", "ptc-1")
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1244,7 +1249,7 @@ async def test_resolve_phantom_resolves_pending_spares_origin_and_receipts():
     assert cache.kv[keys.origin_key("ptc-1")] is not None
     receipt_key = keys.rb_resolved_key("ptc-1")
     assert "g-PHANTOM" in cache.client.sets[receipt_key]
-    assert cache.client.ttls[receipt_key] == reserve.RESOLVED_RECEIPT_TTL
+    assert cache.client.ttls[receipt_key] == phantoms.RESOLVED_RECEIPT_TTL
     from src.server.contracts.handoff_keys import rb_done_key
 
     assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
@@ -1258,10 +1263,10 @@ async def test_resolve_is_idempotent():
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
     from src.server.contracts.handoff_keys import rb_done_key
 
-    first = await reserve.resolve_orphaned_watch(
+    first = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
-    second = await reserve.resolve_orphaned_watch(
+    second = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1279,7 +1284,7 @@ async def test_resolve_suppressed_when_origin_moved():
     cache = _FakeCache()
     _seed_phantom(cache, gen="g-NEWER", ptr={"run_id": "rb-9"})
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1300,7 +1305,7 @@ async def test_resolve_suppressed_when_fencer_was_admitted(_stub_ledger):
     _seed_phantom(cache, gen="g-2")
     _stub_ledger.has_gen.return_value = True
 
-    resolved, _ = await reserve.resolve_orphaned_watch(
+    resolved, _ = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-2"
     )
 
@@ -1325,7 +1330,7 @@ async def test_resolve_suppressed_by_live_foreign_run(_stub_ledger):
         "status": "in_progress",
     }
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-2"
     )
 
@@ -1348,7 +1353,7 @@ async def test_resolve_suppressed_by_pre_start_intent_stamp():
     cache.kv[keys.origin_key("ptc-1")]["admitted_gen"] = "g-2"
     # No ledger row, no active run — mid-window between gate and START.
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-2"
     )
 
@@ -1368,7 +1373,7 @@ async def test_resolve_suppressed_when_ledger_probe_fails(_stub_ledger):
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
     _stub_ledger.has_gen.side_effect = RuntimeError("ledger unavailable")
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1388,7 +1393,7 @@ async def test_resolve_records_drained_run_inside_the_script():
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
 
     with patch.object(pointer, "record_drained_run", AsyncMock()) as rec:
-        resolved, drained = await reserve.resolve_orphaned_watch(
+        resolved, drained = await phantoms.resolve_orphaned_watch(
             cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
         )
 
@@ -1408,7 +1413,7 @@ async def test_resolve_consults_both_ledger_probes(_stub_ledger):
     cache = _FakeCache()
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1441,7 +1446,7 @@ async def test_resolve_leaves_memberships_inherited_from_intermediate_lineage():
         "dispatch_gen": "g-2",
     }
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-3", job_gen="g-1"
     )
 
@@ -1468,7 +1473,7 @@ async def test_resolve_surrogate_clears_the_displaced_lineages_state():
         "dispatch_gen": "g-1",
     }
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-2p", job_gen="g-1"
     )
 
@@ -1501,7 +1506,7 @@ async def test_resolve_surrogate_drains_even_a_third_generations_pointer():
         "dispatch_gen": "g-0",
     }
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-2p", job_gen="g-1"
     )
 
@@ -1535,7 +1540,7 @@ async def test_resolve_surrogate_matches_the_carried_owner_gen():
         owner_gen="g-1",
     )
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-3", job_gen="g-1"
     )
 
@@ -1637,7 +1642,7 @@ async def test_refresh_reservation_phantom_resolution_spares_predecessor_deliver
             )
             assert not outcome
             assert outcome.fencer_gen == g3
-            resolved, _ = await reserve.resolve_orphaned_watch(
+            resolved, _ = await phantoms.resolve_orphaned_watch(
                 cache, analyst, dispatcher, user, fencer_gen=g3, job_gen="g-1"
             )
             assert resolved
@@ -1712,7 +1717,7 @@ async def test_resolve_suppressed_when_origin_gone():
     """Pair already cleared: nothing to resolve, nothing receipted."""
     cache = _FakeCache()
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1823,7 +1828,7 @@ async def test_resolve_spares_a_foreign_generations_pointer():
     _seed_phantom(cache, ptr={"run_id": "rb-NEW", "dispatch_gen": "g-3"})
     ptr_key = keys.rb_run_key("cos-1", "ptc-1")
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1845,7 +1850,7 @@ async def test_resolve_without_dispatcher_thread():
         keys.user_pending_key("u-1"), set()
     ).add("ptc-1")
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", None, "u-1", fencer_gen="g-PHANTOM"
     )
 
@@ -1876,7 +1881,7 @@ async def test_failing_stampers_retract_spares_same_gen_siblings_intent(
     assert "admitted_gen" not in origin  # A's stamp CAS-released
     assert origin["pending_runs"] == {"run-B": True}  # B's protection survives
 
-    resolved, _ = await reserve.resolve_orphaned_watch(
+    resolved, _ = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-1"
     )
     assert resolved is False
@@ -1884,7 +1889,7 @@ async def test_failing_stampers_retract_spares_same_gen_siblings_intent(
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         await reserve.retract_dispatch_gen("ptc-1", "g-1", "run-B")
-    resolved, _ = await reserve.resolve_orphaned_watch(
+    resolved, _ = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-1"
     )
     assert resolved is True
@@ -1904,7 +1909,7 @@ async def test_resolve_restores_memberships_when_same_gen_start_raced(
     _seed_phantom(cache, gen="g-1")
     _stub_ledger.has_gen.side_effect = [False, True]  # pre-probe, revalidation
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-1"
     )
 
@@ -1935,7 +1940,7 @@ async def test_resolve_restores_memberships_when_foreign_start_raced(
         {"conversation_response_id": "run-LIVE"},
     ]
 
-    resolved, drained = await reserve.resolve_orphaned_watch(
+    resolved, drained = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-1"
     )
 
@@ -2240,7 +2245,7 @@ async def _told(owed) -> str:
 
 _H = (
     "<system>\n"
-    'The analysis you dispatched (thread ptc-1 in the "Semis" workspace) has '
+    'The work you sent to thread ptc-1 in the "Semis" workspace has '
     "completed. It last messaged you before more work, so its result may not be "
     "in that message; read it with `la threads output ptc-1`.\n"
     "</system>"
@@ -2267,7 +2272,7 @@ async def test_a_message_before_more_work_points_the_report_at_the_result():
 async def test_other_reports_keep_their_outcome(owed):
     told = await _told(owed)
     assert "messaged you" not in told
-    assert told.startswith("<system>\nThe analysis you dispatched (thread ptc-1")
+    assert told.startswith("<system>\nThe work you sent to thread ptc-1")
 
 
 @pytest.mark.asyncio

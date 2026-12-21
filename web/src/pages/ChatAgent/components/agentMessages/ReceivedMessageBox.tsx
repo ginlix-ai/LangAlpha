@@ -1,116 +1,89 @@
-import React, { useRef, useState, useLayoutEffect } from 'react';
+import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Bot, Clock } from 'lucide-react';
+import { useBots } from '@/hooks/useBots';
 import { cn } from '@/lib/utils';
 import { useOpenLinkedThread } from '../../hooks/useOpenLinkedThread';
 import Markdown from '../Markdown';
-import { OPEN_ACTION } from '../analystHandoff/HandoffParts';
-import { useMessageActions } from '../messageList/MessageActionsContext';
+import { BotAvatar } from '../bots/BotAvatar';
 import { CAPTION, LINKED } from '../messageList/MessageProvenance';
 import type { AgentMessage } from '../messageList/messagePredicates';
-import { countWords } from './messageText';
-import { agentMessageSender } from './sender';
-
-/** A message taller than this many `em` of its own text is clipped under a fade. */
-const CLIP_EM = 8.5;
-
-/**
- * Whether `el`'s content is taller than `CLIP_EM`, read off the rendered box
- * (its scroll height, which a clip does not shorten) and kept current as the
- * text reflows, since a table or a heading can make a short message tall.
- */
-function useTallerThanClip(ref: React.RefObject<HTMLDivElement | null>, text: string | null): boolean {
-  // The text found tall, so a new text is measured afresh.
-  const [tallText, setTallText] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const em = parseFloat(getComputedStyle(el).fontSize) || 16;
-      // Latched: the clipped preview sets headings at body size, which can
-      // bring it under the limit, and unclipping would grow it back.
-      if (el.scrollHeight > em * CLIP_EM + 1) setTallText(text);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    // Clipped, the box itself stops growing; its content still does.
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, [ref, text]);
-  return text !== null && tallText === text;
-}
+import { RunFoldChevron } from '../messageList/runCard';
+import { OpenThreadLink } from './AgentMessageFold';
+import { messageSenderOf } from './messageBot';
 
 /**
  * Another thread's agent's message, on the agent's side as everything
- * another agent sends is, under a caption naming who sent it, which leads to
- * their thread. The box is outlined and unfilled, so it never reads as this
- * thread's own reply. A share drops the text and keeps the caption. A long one is
- * clipped under a fade, with its length and a way to the whole of it in the
- * panel, or open in place where there is no panel (a share).
+ * another agent sends is, folded to a caption naming who sent it: a bot by
+ * its name, with its face. The caption opens it in place, as a quiet filled
+ * quote with no outline, so it never reads as this thread's own reply, and
+ * under it the way to the sender's thread, where someone who has read it
+ * would go next. A share drops the text and keeps the caption, with nothing
+ * to open.
  */
-export function ReceivedMessageBox({ provenance, readOnly }: { provenance: AgentMessage; readOnly?: boolean }): React.ReactElement {
+export function ReceivedMessageBox({ provenance, readOnly, steered }: {
+  provenance: AgentMessage;
+  readOnly?: boolean;
+  /** A turn already running took it in, which the caption's title says. */
+  steered?: boolean;
+}): React.ReactElement {
   const { t } = useTranslation();
   const openThread = useOpenLinkedThread();
-  const { onOpenAgentMessage } = useMessageActions();
-  const { threadId, workspaceId, text, messageId } = provenance;
-  const clipRef = useRef<HTMLDivElement>(null);
-  const tall = useTallerThanClip(clipRef, text);
-  const [expanded, setExpanded] = useState(false);
-  const clipped = tall && !expanded;
-  const caption = t('chatView:chat.provenance.sentMessage', { sender: agentMessageSender(provenance, t) });
+  const { threadId, workspaceId, text } = provenance;
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const { data: bots } = useBots({ read: !readOnly });
+  const { bot, name } = messageSenderOf(bots, provenance, t);
+  const caption = t('chatView:chat.provenance.sentMessage', { sender: name });
+  const title = steered ? `${caption} · ${t('chatView:chat.provenance.steeredHint')}` : caption;
   const Icon = provenance.senderKind === 'automation' ? Clock : Bot;
   const content = (
     <>
-      <Icon aria-hidden className="h-3 w-3 shrink-0" />
+      {bot ? <BotAvatar name={bot.name} look={bot.look} size={14} /> : <Icon aria-hidden className="h-3 w-3 shrink-0" />}
       <span className="min-w-0 truncate">{caption}</span>
     </>
   );
   return (
-    <div className="flex min-w-0 max-w-[80%] flex-col items-start">
-      <div className="flex min-w-0 max-w-full items-center gap-3 pb-1.5">
-        {threadId && !readOnly ? (
-          <button type="button" className={cn(LINKED, 'tap-target [--tap-target-h:28px]')} title={caption} onClick={() => openThread(threadId, workspaceId)}>
+    <div className="flex w-full min-w-0 flex-col items-start">
+      <div className={cn('flex min-w-0 max-w-full items-center', open && 'pb-1.5')}>
+        {text ? (
+          <button
+            type="button"
+            className={cn(LINKED, 'group/run tap-target [--tap-target-h:28px]')}
+            title={title}
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {content}
+            <RunFoldChevron open={open} />
+          </button>
+        ) : threadId && !readOnly ? (
+          // A message saved without its text still leads to the sender's chat.
+          <button type="button" className={cn(LINKED, 'tap-target [--tap-target-h:28px]')} title={title} onClick={() => openThread(threadId, workspaceId)}>
             {content}
             <ArrowUpRight aria-hidden className="h-3 w-3 shrink-0" />
           </button>
-        ) : <span className={CAPTION} title={caption}>{content}</span>}
+        ) : <span className={CAPTION} title={title}>{content}</span>}
       </div>
-      {text && (
+      {text && open && (
+        // Markdown inks each block in the primary color, so the quote sets
+        // that color to the secondary one for everything inside it.
         <div
+          id={bodyId}
           data-testid="agent-message-text"
-          className="max-w-full overflow-hidden rounded-[var(--cs-radius-box,0.75rem)] border border-(--color-border-default) px-4 py-3 text-(--color-text-primary) wrap-break-word"
+          className="max-w-[80%] rounded-[var(--cs-radius-box,0.75rem)] bg-(--color-bg-surface) px-4 py-3 text-(--color-text-secondary) [--color-text-primary:var(--color-text-secondary)] wrap-break-word"
         >
-          <div
-            ref={clipRef}
-            className={cn('text-base', clipped && 'relative overflow-hidden [&_:is(h1,h2,h3,h4)]:my-1 [&_:is(h1,h2,h3,h4)]:text-[1em]! [&_:is(h1,h2,h3,h4)]:leading-snug!')}
-            style={clipped ? { maxHeight: `${CLIP_EM}em` } : undefined}
-          >
-            <Markdown variant="chat" content={text} className="text-base" />
-            {clipped && (
-              <div
-                aria-hidden
-                data-testid="agent-message-fade"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[3em] bg-linear-to-t from-(--color-bg-page) to-transparent"
-              />
-            )}
-          </div>
+          <Markdown variant="chat" content={text} className="text-base" />
         </div>
       )}
-      {text && clipped && (
-        <div className="flex items-center gap-1.5 pt-1.5 text-xs leading-4 text-(--color-text-tertiary)">
-          <button
-            type="button"
-            className={cn(OPEN_ACTION, 'tap-target [--tap-target-h:28px]')}
-            onClick={() => (onOpenAgentMessage ? onOpenAgentMessage(messageId) : setExpanded(true))}
-          >
-            {t('chatView:chat.provenance.showAll')}
-          </button>
-          <span aria-hidden>·</span>
-          <span>{t('chatView:chat.provenance.messageWords', { count: countWords(text) })}</span>
-        </div>
+      {text && open && threadId && !readOnly && (
+        <OpenThreadLink
+          onOpen={() => openThread(threadId, workspaceId)}
+          label={bot ? t('chatView:chat.provenance.openBotChat', { name: bot.name }) : t('chatView:chat.provenance.openSenderChat')}
+          className="mt-1.5"
+        />
       )}
     </div>
   );
 }
-

@@ -216,6 +216,34 @@ describe('planBotRows: rows that draw nothing', () => {
     expect([...counted]).toEqual(['u0', 'a0', 'm1']);
   });
 
+  it('keeps another agent\'s message on a turn that drew nothing, begun with or taken in', () => {
+    const start = day('2026-12-13T10:00:00').getTime();
+    const at = (minutes: number) => new Date(start + minutes * 60_000);
+    const agent = {
+      kind: 'agent_message', threadId: 't-otto', workspaceId: null, workspaceName: null, senderKind: 'home', senderName: null,
+      messageId: 'msg-1', text: 'Got it.',
+    };
+    const report = { kind: 'task_report', taskId: 'k1', displayId: 'k1', description: null, failed: false };
+    const messages = [
+      row({ id: 'u0', role: 'user', timestamp: at(0) }, 0),
+      row({ id: 'a0', role: 'assistant', timestamp: at(0) }, 0),
+      row({ id: 'm1', role: 'user', provenance: agent, timestamp: at(30) }, 1),
+      row({ id: 'a1', role: 'assistant', timestamp: at(30) }, 1),
+      row({ id: 'm2', role: 'user', provenance: agent, steeringDelivered: true, timestamp: at(40) }, 2),
+      row({ id: 'r2', role: 'user', provenance: report, steeringDelivered: true, timestamp: at(41) }, 2),
+      row({ id: 'a2', role: 'assistant', timestamp: at(41) }, 2),
+    ];
+    const all = messages.map((_, index) => ({ kind: 'entry' as const, index }));
+    const { rows, counted } = planBotRows(all.map((_, item) => ({ item })), all, messages, {
+      unposted: new Set([1, 2]), leftOut: new Set([1, 2]), tails: [false, true, false, true, false, false, true],
+      turnEnds: new Map([[0, at(1).getTime()]]), retains: () => false, draws: () => true,
+    });
+    // The messages stand, timed and counted; the replies and a report go.
+    expect(rows.map(({ entry }) => entry.item)).toEqual([0, 1, 2, 4]);
+    expect(rows.map(({ dividerAt }) => dividerAt)).toEqual([start, null, at(30).getTime(), at(40).getTime()]);
+    expect([...counted]).toEqual(['u0', 'a0', 'm1', 'm2']);
+  });
+
   it('opens the day itself once its turn is open and it draws', () => {
     const { rows, counted } = plan(() => true);
     expect(rows.map(({ dividerAt }) => dividerAt !== null)).toEqual([true, true, false, false]);

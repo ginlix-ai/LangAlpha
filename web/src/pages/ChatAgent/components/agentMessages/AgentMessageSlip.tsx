@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { Mail } from 'lucide-react';
+import { BotAvatar } from '../bots/BotAvatar';
 import { RunPart, RunStatus } from '../messageList/runCard';
 import type { ToolCallProcessRecord } from '../messageList/types';
 import { AgentMessageHead } from './AgentMessageFold';
+import { hasMessagePlace } from './messageBot';
 import { MessagePlace } from './MessagePlace';
 import { useMessageView } from './useMessageView';
 
@@ -12,6 +14,7 @@ import { useMessageView } from './useMessageView';
  * into that thread. Agents write long messages, so the text is not here: the
  * row opens it in the side panel (`onOpenDetail`, as every tool row does), and
  * Open goes to the thread it went to. A share draws the row without Open.
+ * A message to a bot leads with the bot's face and names it by its handle.
  *
  * A sent message that closed the report-back of the work this thread was
  * handed says so, once the server has settled it after the turn.
@@ -25,20 +28,20 @@ export function AgentMessageSlip({ proc, readOnly = false, isStreaming = false, 
   onOpenDetail?: () => void;
 }) {
   const { t } = useTranslation();
-  const { call, title, words, look, onOpen } = useMessageView(proc, readOnly, !isStreaming);
-  const hasPlace = call.home || !!call.workspaceName;
+  const { call, bot, title, words, look, onOpen } = useMessageView(proc, readOnly, !isStreaming);
+  const hasPlace = hasMessagePlace(call, bot);
   return (
     <AgentMessageHead
       testId="agent-message-slip"
       state={call.status}
-      lead={<Mail className="h-[14px] w-[14px]" />}
+      lead={bot ? <BotAvatar name={bot.name} look={bot.look} size={20} /> : <Mail className="h-[14px] w-[14px]" />}
       label={t('chatView:chat.messageSlip.to', { title })}
       title={title}
       press={onOpenDetail}
       meta={(
         <>
           <span className="flex shrink-0 items-center"><RunStatus glyph={look.glyph} danger={look.danger} words={words} /></span>
-          {hasPlace && <span className="flex min-w-0 items-center gap-1.5"><RunPart><MessagePlace call={call} /></RunPart></span>}
+          {hasPlace && <span className="flex min-w-0 items-center gap-1.5"><RunPart><MessagePlace call={call} bot={bot} /></RunPart></span>}
         </>
       )}
       onOpenThread={onOpen}

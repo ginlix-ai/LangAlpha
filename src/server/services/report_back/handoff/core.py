@@ -3,14 +3,14 @@
 ``watch_wakes`` binds the status read-model to the wake wire-protocol; the
 outbox executors (registered at startup, so the outbox service never imports
 this package) validate applicability and delegate into ``executor``/
-``reserve``/``pointer``.
+``phantoms``/``pointer``.
 """
 
 from __future__ import annotations
 
 import logging
 
-from src.server.services.report_back.handoff import executor, pointer, reserve, status, wake
+from src.server.services.report_back.handoff import executor, phantoms, pointer, status, wake
 from src.server.contracts.handoff_keys import (
     ORIGIN_THREAD_FIELD,
     analyst_thread_of,
@@ -124,6 +124,12 @@ async def _exec_watch_clear(job: dict) -> None:
     # generation CAS inside the clear itself: a stale owner (or a clear
     # enqueued by an OLD incarnation's terminal) must not destroy state a
     # re-dispatched pair has since re-established.
+    # One choice of generation with the report's own executor: a report on a
+    # run that took several of this thread's watches clears under the
+    # newest, whichever turn read it, and a dead report's compensation too.
+    expected_gen = await executor.covering_gen(
+        job.get("run_id"), payload.get("dispatch_gen"), origin.get("dispatch_gen")
+    )
     async with outbox_db.fenced_job_guard(
         str(job["hook_outbox_id"]), job["attempts"]
     ) as owned:
@@ -134,7 +140,7 @@ async def _exec_watch_clear(job: dict) -> None:
             analyst_thread_id,
             dispatcher_tid,
             user_id=payload.get("user_id") or origin.get("user_id"),
-            expected_gen=payload.get("dispatch_gen"),
+            expected_gen=expected_gen,
             # Dead-report_back compensations set this: their source may have
             # died mid-admission with the pointer claimed, and the dead row
             # no longer holds the chain lease that serializes ordinary
@@ -153,13 +159,13 @@ async def _exec_watch_clear(job: dict) -> None:
             # otherwise it resolves the pending state durably BEFORE the wake
             # (origin spared) and receipts the phantom so its late admission
             # is refused. A dropped nudge then degrades to a status poll.
-            settled, _ = await reserve.resolve_orphaned_watch(
+            settled, _ = await phantoms.resolve_orphaned_watch(
                 cache,
                 analyst_thread_id,
                 dispatcher_tid,
                 payload.get("user_id") or origin.get("user_id"),
                 fencer_gen=result.fencer_gen,
-                job_gen=payload.get("dispatch_gen"),
+                job_gen=expected_gen,
             )
         if not settled:
             # Still owned, or nothing sound to resolve against: no wake.

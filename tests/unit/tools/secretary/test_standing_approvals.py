@@ -206,7 +206,7 @@ async def test_a_card_is_recorded_once_the_rest_of_its_batch_has_results(other_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"thread_id": "t-1"}])
+@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"target": "t-1"}])
 async def test_a_handoff_to_a_named_workspace_or_thread_needs_only_its_own_setting(
     other_preference, ids
 ):
@@ -357,7 +357,7 @@ async def _handoff_that_fails(
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-service-token")
     cache = cache or FakeCache()
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    target = {"thread_id": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
+    target = {"target": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
     asks = (
         _NEVER_ASK if approved_in_advance else MagicMock(return_value=(True, {}))
     )

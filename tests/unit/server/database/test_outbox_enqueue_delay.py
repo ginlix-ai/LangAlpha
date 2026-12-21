@@ -132,6 +132,6 @@ async def test_a_turns_hold_drops_the_due_time(mock_db_connection, mock_cursor):
     await report_holds.hold_steered_report_jobs([_JOB], run_id=_JOB)
 
     assert (
-        "payload = (COALESCE(payload, '{}'::jsonb) - 'due_at')"
+        "payload = (COALESCE(payload, '{}'::jsonb) - 'due_at' - 'watched_gen')"
         " || jsonb_build_object('steered_run_id', %s::text)"
     ) in _statements(mock_cursor)[-1]

@@ -586,6 +586,16 @@ export interface CreditPauseState {
 
 // --- Chat Messages ---
 
+/** A bot as an agent message names it (`AgentMessageBotWire`, as read by
+ *  `readMessageBot`): the one it went to, or the one whose conversation sent
+ *  it, as it was when the message went. */
+export interface AgentMessageBot {
+  botId: string;
+  name: string;
+  /** Without the `@`; empty when the server did not say. */
+  handle: string;
+}
+
 /**
  * Where a message came from when nobody typed it in this view, named by the
  * label above it. The user's own messages carry none. Unrelated to a reply's
@@ -633,6 +643,8 @@ export type MessageProvenance =
   | {
       kind: 'agent_message'; threadId: string; workspaceId: string | null; workspaceName: string | null;
       senderKind: AgentMessageSenderKind; senderName: string | null; messageId: string; text: string | null;
+      /** The bot whose conversation sent it; absent for any other sender and on older messages. */
+      senderBot?: AgentMessageBot;
     }
   /** A member's call to this bot in a shared workspace's thread, drawn
    *  with what they wrote under where it came from. */

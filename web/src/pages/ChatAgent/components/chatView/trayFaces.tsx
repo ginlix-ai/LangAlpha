@@ -20,13 +20,14 @@ import type { PlanStep } from '@/types/chat';
 import type { CommandRun } from '@/types/commands';
 import type { WakeupList } from '@/types/wakeups';
 import { subagentLabel } from '../../session/subagents/subagentStatus';
+import { BotAvatar } from '../bots/BotAvatar';
 import { DispatchStatusGlyph } from '../dispatchStatusUi';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
 import { RunGlyph } from '../messageList/runCard';
 import { planHeading, planProgress, stepTitle } from '../messageList/requestPlans';
 import { chipLabel, chipShortLabel, nearestChipNote } from '../wakeupLabels';
 import { CHIP, CHIP_BUTTON } from './chipStyle';
-import { linkedThreadFallback, starterName, type LinkedItem } from './linkedThreads';
+import { linkedThreadFallback, linkedTitle, starterName, type LinkedItem } from './linkedThreads';
 import { useThreadReadings, type ThreadReadings } from './threadReadings';
 import { PlanTicks, TaskGlyph } from './trayGlyphs';
 import type { TrayDensity } from './trayDensity';
@@ -368,13 +369,22 @@ const GLYPH = 'h-3 w-3 shrink-0';
 function linkedLabel(item: LinkedItem, t: TFunction): { glyph: ReactNode; label: string } {
   switch (item.kind) {
     case 'startedBy': {
-      const glyph = <CornerUpLeft aria-hidden="true" className={GLYPH} />;
+      // A bot that handed the work off shows its face, as its messages do.
+      const glyph = item.bot
+        ? <BotAvatar name={item.bot.name} look={item.bot.look} size={14} />
+        : <CornerUpLeft aria-hidden="true" className={GLYPH} />;
       const starter = starterName(item, t);
       if (starter) return { glyph, label: t('chatView:chat.tray.linkedFrom', { name: starter }) };
       return { glyph, label: item.title ?? linkedThreadFallback(item, t) };
     }
     case 'messaged':
-      return { glyph: <ArrowLeftRight aria-hidden="true" className={GLYPH} />, label: item.title ?? linkedThreadFallback(item, t) };
+      // A bot's conversation shows the bot's face, as its messages do.
+      return {
+        glyph: item.bot
+          ? <BotAvatar name={item.bot.name} look={item.bot.look} size={14} />
+          : <ArrowLeftRight aria-hidden="true" className={GLYPH} />,
+        label: linkedTitle(item) ?? linkedThreadFallback(item, t),
+      };
     case 'startedByAutomation':
       return { glyph: <Timer aria-hidden="true" className={GLYPH} />, label: item.name ?? t('chatView:chat.provenance.automation') };
     case 'reports':

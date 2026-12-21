@@ -23,7 +23,6 @@ const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automat
 // they load when looked at rather than with the panel.
 const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation', 'mcp']));
 const SourcesPanel = React.lazy(() => import('../SourcesPanel'));
-const ReceivedMessageDetail = React.lazy(() => import('../agentMessages/ReceivedMessageDetail').then((m) => ({ default: m.ReceivedMessageDetail })));
 // A group chat's message and its files: drawn only where a group chat hosts the panel.
 const PostTabBody = React.lazy(withCopy(() => import('../groupChats/PostTabBody'), ['bots', 'models']));
 const PostFileTabBody = React.lazy(withCopy(() => import('../groupChats/PostFileTabBody'), ['bots']));
@@ -114,8 +113,6 @@ export function ActiveTabBody({
           onOpenFile={onOpenFile}
         />
       );
-    case 'message':
-      return <MessageTabBody transcript={transcript} messageId={activeTab.messageId} />;
     case 'sources':
       return <SourcesTabBody transcript={transcript} messageId={activeTab.messageId} onOpenFile={onOpenFile} />;
     case 'post':
@@ -244,29 +241,6 @@ function ToolTabBody({ transcript, tab, onOpenFile, onOpenSubagentTask }: {
         onOpenFile={onOpenFile ?? undefined}
         onOpenSubagentTask={onOpenSubagentTask ?? undefined}
       />
-    </Suspense>
-  );
-}
-
-/** A received agent message, following its row in the transcript. */
-function MessageTabBody({ transcript, messageId }: {
-  transcript: TranscriptReader | null;
-  messageId: string;
-}): React.ReactNode {
-  const { t } = useTranslation();
-  const message = useTranscriptRead(transcript, (reader) => reader.agentMessage(messageId));
-  // The tab holds only the id, so a row the chat no longer has (a regenerated
-  // turn) leaves it nothing to draw.
-  if (!message) {
-    return (
-      <p className="px-6 py-10 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('chatView:chat.messageSlip.gone')}
-      </p>
-    );
-  }
-  return (
-    <Suspense fallback={null}>
-      <ReceivedMessageDetail key={messageId} message={message} />
     </Suspense>
   );
 }

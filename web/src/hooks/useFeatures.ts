@@ -19,8 +19,10 @@ export const featuresQuery = queryOptions({
 
 const selectFeatures = (envelope: FeaturesResponse) => envelope.features;
 
-export function useFeatures() {
-  return useQuery({ ...featuresQuery, select: selectFeatures });
+/** The flags; `read` false asks the server for none and gives what the
+ *  cache already holds, for a share's reader, who has no flags of their own. */
+export function useFeatures(read = true) {
+  return useQuery({ ...featuresQuery, select: selectFeatures, enabled: read });
 }
 
 /** Whether a flag is on in a read of the flags; no read yet means off. */
@@ -40,8 +42,8 @@ export function isFeatureOffered(features: FeatureState[] | undefined, key: stri
  * returns false while the query is loading or errored, so a gated surface never
  * flashes on before the real value lands.
  */
-export function useFeatureEnabled(key: string): boolean {
-  return isFeatureEnabled(useFeatures().data, key);
+export function useFeatureEnabled(key: string, read = true): boolean {
+  return isFeatureEnabled(useFeatures(read).data, key);
 }
 
 /** Mutation for a user override; setQueryData propagates the returned list

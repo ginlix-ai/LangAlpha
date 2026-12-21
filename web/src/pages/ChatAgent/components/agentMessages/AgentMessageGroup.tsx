@@ -1,10 +1,12 @@
 import { useTranslation } from 'react-i18next';
 import { Mail } from 'lucide-react';
+import { BotAvatar } from '../bots/BotAvatar';
 import { RunPart, RunStatus } from '../messageList/runCard';
 import type { ToolCallProcessRecord } from '../messageList/types';
 import { AgentMessageFold, OpenThreadLink } from './AgentMessageFold';
 import { AgentMessageLine } from './AgentMessageLine';
 import { readMessageCall } from './messageCall';
+import { hasMessagePlace } from './messageBot';
 import { MessagePlace } from './MessagePlace';
 import { plainPreview } from './messageText';
 import { useMessageView } from './useMessageView';
@@ -24,7 +26,6 @@ function SentMessageLine({ proc, readOnly, settled, onOpenDetail }: {
     <AgentMessageLine
       entry={{
         id: callId ?? '',
-        icon: 'sent',
         preview: plainPreview(call.text) || t('chatView:chat.messageSlip.aMessage'),
         status: { glyph: look.glyph, danger: look.danger, words },
         onOpen: onOpenDetail && callId ? () => onOpenDetail(callId) : undefined,
@@ -43,12 +44,12 @@ function RecipientHeading({ procs, readOnly, settled }: {
 }) {
   const { t } = useTranslation();
   const lead = Math.max(0, procs.map(readMessageCall).findIndex((c) => c.opens));
-  const { call, title, onOpen } = useMessageView(procs[lead], readOnly, settled);
-  const hasPlace = call.home || !!call.workspaceName;
+  const { call, bot, title, onOpen } = useMessageView(procs[lead], readOnly, settled);
+  const hasPlace = hasMessagePlace(call, bot);
   return (
     <div className="flex min-h-[26px] min-w-0 items-center gap-1.5 px-1 pt-1 text-[0.78125rem] text-(--color-text-secondary)">
       <span className="min-w-[4rem] shrink truncate font-medium text-(--color-text-primary)" title={title}>{title}</span>
-      {hasPlace && <span className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden"><RunPart><MessagePlace call={call} /></RunPart></span>}
+      {hasPlace && <span className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden"><RunPart><MessagePlace call={call} bot={bot} /></RunPart></span>}
       <span className="shrink-0 whitespace-nowrap">{'· '}{t('chatView:chat.messageSlip.messageCount', { count: procs.length })}</span>
       {onOpen && <OpenThreadLink onOpen={onOpen} className="ml-auto" />}
     </div>
@@ -88,7 +89,9 @@ export function AgentMessageGroup({ procs, readOnly = false, isStreaming = false
   const view = useMessageView(procs[lead], readOnly, !isStreaming);
   const unsent = calls.filter((c) => c.status === 'not_sent').length;
   const sending = calls.some((c) => c.status === 'sending');
-  const hasPlace = oneThread && (view.call.home || !!view.call.workspaceName);
+  const hasPlace = oneThread && hasMessagePlace(view.call, view.bot);
+  // Sends all to one bot lead with its face, as a lone one's slip does.
+  const bot = oneThread ? view.bot : null;
   const settled = !isStreaming;
   // The label counts what went, and the agents it went to; a group none of
   // whose sends went says that alone.
@@ -103,14 +106,14 @@ export function AgentMessageGroup({ procs, readOnly = false, isStreaming = false
   return (
     <AgentMessageFold
       testId="agent-message-group"
-      lead={<Mail className="h-[14px] w-[14px]" />}
+      lead={bot ? <BotAvatar name={bot.name} look={bot.look} size={20} /> : <Mail className="h-[14px] w-[14px]" />}
       label={label}
       unsent={unsent > 0 && went.length > 0 ? t('chatView:chat.messageSlip.groupNotSent', { count: unsent }) : undefined}
       meta={sending || oneThread ? (
         <>
           {sending && <span className="flex shrink-0 items-center"><RunStatus glyph="live" words={t('chatView:chat.messageSlip.sending')} /></span>}
           {oneThread && <RunPart><span className="min-w-[3rem] shrink truncate" title={view.title}>{view.title}</span></RunPart>}
-          {hasPlace && <span className="flex min-w-0 items-center gap-1.5"><RunPart><MessagePlace call={view.call} /></RunPart></span>}
+          {hasPlace && <span className="flex min-w-0 items-center gap-1.5"><RunPart><MessagePlace call={view.call} bot={view.bot} /></RunPart></span>}
         </>
       ) : undefined}
       onOpenThread={oneThread ? view.onOpen : undefined}

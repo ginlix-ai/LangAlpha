@@ -1,6 +1,7 @@
 /**
- * An agent message a running turn took in is one line; back-to-back ones fold
- * into one row; one that started its own turn is still boxed.
+ * An agent message a running turn took in folds to its caption as any
+ * received one does; back-to-back ones fold into one row that opens to each
+ * message's caption.
  */
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
@@ -56,61 +57,48 @@ describe('a steered agent message', () => {
     expect(screen.getByRole('button', { name: /Credit research sent 3 messages/ })).toBeInTheDocument();
   });
 
-  it('is one line with a plain preview, and opens the panel on click', () => {
-    const onOpenAgentMessage = vi.fn();
-    renderList([sent('m-1', '## Findings\n\nThe **spread** widened.')], { onOpenAgentMessage });
-    expect(screen.getByTestId('agent-message-preview')).toHaveTextContent('Findings The spread widened.');
+  it('is folded to its caption, as a message that started its own turn is', () => {
+    renderList([sent('m-1', '## Findings\n\nThe **spread** widened.')]);
+    const caption = screen.getByRole('button', { name: 'Credit research sent a message' });
+    expect(caption).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('agent-message-text')).toBeNull();
-    // Named by what it shows, not by a label standing in for it.
-    fireEvent.click(screen.getByRole('button', { name: 'Findings The spread widened.' }));
-    expect(onOpenAgentMessage).toHaveBeenCalledWith('msg-m-1');
+    fireEvent.click(caption);
+    expect(caption).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('agent-message-text')).toHaveTextContent('Findings');
   });
 
-  it('has no label over its visible words, and no button inside another', () => {
-    renderList([sent('m-1', 'hello there')], { onOpenAgentMessage: vi.fn() });
-    const preview = screen.getByRole('button', { name: 'hello there' });
-    expect(preview).not.toHaveAttribute('aria-label');
-    expect(preview.querySelector('button')).toBeNull();
-    expect(preview.closest('button')).toBe(preview);
-  });
-
-  it('opens the sender\'s thread, not the panel, from the sender name', () => {
-    const onOpenAgentMessage = vi.fn();
-    renderList([sent('m-1', 'hello')], { onOpenAgentMessage });
-    fireEvent.click(screen.getByRole('button', { name: 'Credit research' }));
+  it('opens the sender\'s thread from under the opened message', () => {
+    openThread.mockClear();
+    renderList([sent('m-1', 'hello')]);
+    fireEvent.click(screen.getByRole('button', { name: 'Credit research sent a message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open the conversation' }));
     expect(openThread).toHaveBeenCalledWith('t-m-1', 'ws-1');
-    expect(onOpenAgentMessage).not.toHaveBeenCalled();
-  });
-
-  it('expands in place where there is no panel', () => {
-    renderList([sent('m-1', 'The full text.')]);
-    expect(screen.queryByTestId('agent-message-text')).toBeNull();
-    const open = screen.getByRole('button', { name: 'The full text.' });
-    expect(open).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(open);
-    expect(open).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('agent-message-text')).toHaveTextContent('The full text.');
   });
 
   it('carries the steered hint as a title', () => {
     const { container } = renderList([sent('m-1', 'hi')]);
-    expect(container.querySelector('[title="Credit research · Taken in by a run already going"]')).not.toBeNull();
+    expect(container.querySelector('[title="Credit research sent a message · Taken in by a run already going"]')).not.toBeNull();
   });
 
-  it('folds three in a row from one sender into one row that opens to three lines', () => {
+  it('folds three in a row from one sender into one row that opens to three folded messages', () => {
     const { container } = renderList([sent('m-1', 'one'), sent('m-2', 'two'), sent('m-3', 'three')]);
     const group = screen.getByRole('button', { name: /Credit research sent 3 messages/ });
     expect(group).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryAllByTestId('agent-message-preview')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Credit research sent a message' })).toHaveLength(0);
     // The row is the first message's, for focus and the minimap.
     expect(container.querySelectorAll('[data-report]')).toHaveLength(1);
     expect(container.querySelector('[data-report]')).toHaveAttribute('data-message-id', 'm-1');
     // Every member's id finds the row, for a jump to a message folded away.
     expect(container.querySelector('[data-report]')).toHaveAttribute('data-message-ids', 'm-1 m-2 m-3');
     fireEvent.click(group);
-    expect(screen.getAllByTestId('agent-message-preview').map((el) => el.textContent)).toEqual(['one', 'two', 'three']);
+    const captions = screen.getAllByRole('button', { name: 'Credit research sent a message' });
+    expect(captions).toHaveLength(3);
+    expect(screen.queryByTestId('agent-message-text')).toBeNull();
+    // Each folds on its own.
     const second = container.querySelector<HTMLElement>('[data-message-id="m-2"]')!;
-    expect(within(second).getByTestId('agent-message-preview')).toHaveTextContent('two');
+    fireEvent.click(within(second).getByRole('button', { name: 'Credit research sent a message' }));
+    expect(screen.getAllByTestId('agent-message-text')).toHaveLength(1);
+    expect(within(second).getByTestId('agent-message-text')).toHaveTextContent('two');
     expect(container.querySelector('[data-message-id="m-3"]')).not.toBeNull();
   });
 
@@ -122,23 +110,22 @@ describe('a steered agent message', () => {
   it('does not fold across turns', () => {
     renderList([sent('m-1', 'one'), sent('m-2', 'two', { turnIndex: 2 })]);
     expect(screen.queryByRole('button', { name: /sent 2 messages/ })).toBeNull();
-    expect(screen.getAllByTestId('agent-message-preview')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Credit research sent a message' })).toHaveLength(2);
   });
 
   it('draws the plan it asked for under it when it started its own turn', () => {
     const plan: ShownPlan = { steps: [{ title: 'Read the filing', status: 'completed' }], state: 'ended' };
-    const { container, unmount } = renderList([sent('m-1', 'A boxed note', { steeringDelivered: false })], undefined, new Map([['m-1', plan]]));
+    const { container, unmount } = renderList([sent('m-1', 'A note', { steeringDelivered: false })], undefined, new Map([['m-1', plan]]));
     expect(container.querySelector('[data-agent-plan]')).toHaveTextContent('Read the filing');
     unmount();
-    // A line carries its turn's request on, so it has no plan of its own.
-    const steered = renderList([sent('m-1', 'A line')], undefined, new Map([['m-1', plan]]));
+    // A steered one carries its turn's request on, so it has no plan of its own.
+    const steered = renderList([sent('m-1', 'A steered note')], undefined, new Map([['m-1', plan]]));
     expect(steered.container.querySelector('[data-agent-plan]')).toBeNull();
   });
 
-  it('is still boxed when it started its own turn', () => {
-    renderList([sent('m-1', 'A boxed note', { steeringDelivered: false })]);
-    expect(screen.getByTestId('agent-message-text')).toHaveTextContent('A boxed note');
-    expect(screen.getByText('Credit research sent a message')).toBeInTheDocument();
-    expect(screen.queryByTestId('agent-message-preview')).toBeNull();
+  it('says nothing of a run when it started its own turn', () => {
+    const { container } = renderList([sent('m-1', 'A note', { steeringDelivered: false })]);
+    expect(screen.getByRole('button', { name: 'Credit research sent a message' })).toHaveAttribute('title', 'Credit research sent a message');
+    expect(container.querySelector('[title*="Taken in by a run already going"]')).toBeNull();
   });
 });

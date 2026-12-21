@@ -10,11 +10,18 @@ an idle thread gets a hidden turn.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional
 
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.conversation._sql import (
+    CURRENT_HANDLE_JOIN,
+    bot_conversation,
+    conversation_of,
+    not_side_chat,
+)
 from src.server.database.conversation.thread_reach import personal_workspace_sql
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
@@ -38,20 +45,46 @@ _DUE_BY_PAYLOAD_SQL = (
     "'infinity'::timestamptz, %(payload)s::jsonb || jsonb_build_object('due_at', NOW())"
 )
 
-#: How far back a thread that messaged this one stays reachable for the
-#: answer: the outbox keeps a closed job this long (``RETENTION_SECONDS``).
+#: How far back :func:`has_messaged` looks: the outbox keeps a closed job
+#: this long (``RETENTION_SECONDS``).
 _SENDERS_KEPT = "interval '7 days'"
 
 # A thread the user may be sent to: theirs, in a personal workspace, not
-# archived, its workspace not deleted. ``%(user)s`` names the user.
+# archived, its workspace not deleted, and not a side chat its parent's
+# deletion closed, which takes no turn. ``%(user)s`` names the user. The same
+# rule as ``services.agent_messages.place_refusal``, which weighs one row.
 _RECEIVER_SQL = f"""t.archived_at IS NULL AND w.status <> 'deleted'
+    AND (t.metadata->'fork'->>'closed') IS DISTINCT FROM 'true'
     AND w.user_id = %(user)s AND {personal_workspace_sql('w.workspace_id')}"""
+
+
+# The thread whose agent started this one (``la threads new`` or a hand-off
+# stamps it on the thread it creates), null for one a person started.
+_STARTED_BY = """CASE WHEN t.metadata->'origin'->>'type' = 'agent'
+    THEN t.metadata->'origin'->>'id' END"""
+
+
+# A thread as a send weighs it (``services.agent_messages.place_refusal``),
+# for every read that hands rows to that check, with the bot whose
+# conversation it is (null for any other thread). Read FROM ``_THREAD_FROM``.
+_THREAD_COLUMNS = f"""t.conversation_thread_id::text AS thread_id, t.title,
+    t.archived_at, w.workspace_id::text AS workspace_id,
+    w.user_id, w.name AS workspace_name, w.status AS workspace_status,
+    (t.metadata->'fork'->>'closed') IS NOT DISTINCT FROM 'true' AS side_chat_closed,
+    {personal_workspace_sql('w.workspace_id')} AS personal,
+    tb.bot_id::text AS bot_id, tb.name AS bot_name, tb.handle AS bot_handle,
+    {_STARTED_BY} AS started_by"""
+#: The joins ``_THREAD_COLUMNS`` reads, after ``conversation_threads t``.
+_THREAD_JOINS = f"""JOIN workspaces w ON w.workspace_id = t.workspace_id
+    LEFT JOIN bots tb ON {conversation_of('tb.bot_id')}"""
 
 
 async def read_thread(thread_id: str) -> Optional[dict[str, Any]]:
     """A thread as a send weighs it: its owner, title, workspace (name,
-    status, computer), whether it is archived, and whether its workspace is
-    personal. None for no such thread."""
+    status), whether it is archived or a closed side chat, whether its
+    workspace is personal, the thread whose agent started it, and the bot whose conversation it is (``bot_id``,
+    ``bot_name``, ``bot_handle``; null for any other thread). None for no
+    such thread."""
     thread_id = normalize_uuid(thread_id)
     if thread_id is None:
         return None
@@ -59,13 +92,9 @@ async def read_thread(thread_id: str) -> Optional[dict[str, Any]]:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                SELECT t.conversation_thread_id::text AS thread_id, t.title,
-                       t.archived_at, w.workspace_id::text AS workspace_id,
-                       w.user_id, w.name AS workspace_name, w.status AS workspace_status,
-                       w.computer_id::text AS computer_id,
-                       {personal_workspace_sql('w.workspace_id')} AS personal
+                SELECT {_THREAD_COLUMNS}
                 FROM conversation_threads t
-                JOIN workspaces w ON w.workspace_id = t.workspace_id
+                {_THREAD_JOINS}
                 WHERE t.conversation_thread_id = %s
                 """,
                 (thread_id,),
@@ -74,9 +103,101 @@ async def read_thread(thread_id: str) -> Optional[dict[str, Any]]:
             return dict(row) if row else None
 
 
+async def read_reached_bots(
+    user_id: str, *, sender_thread_id: str, workspace_id: Optional[str]
+) -> list[dict[str, Any]]:
+    """The user's bots whose conversation a send reaches, oldest first, never
+    the one whose conversation is ``sender_thread_id``, only
+    ``workspace_id``'s when it is given: each one's ``handle``, ``name`` and
+    ``description``, with that conversation as :func:`read_thread` reads
+    it."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT b.handle, b.name, b.description, {_THREAD_COLUMNS}
+                FROM bots b
+                JOIN conversation_threads t ON {conversation_of('b.bot_id')}
+                {_THREAD_JOINS}
+                WHERE b.user_id = %(user)s AND {_RECEIVER_SQL}
+                  AND t.conversation_thread_id <> %(sender)s::uuid
+                  AND (%(workspace)s::uuid IS NULL
+                       OR t.workspace_id = %(workspace)s::uuid)
+                ORDER BY b.created_at, b.bot_id
+                """,
+                {"user": user_id, "sender": sender_thread_id, "workspace": workspace_id},
+            )
+            return [dict(row) for row in await cur.fetchall()]
+
+
+#: Where :func:`read_reached_page` puts a thread: started by the asker, the
+#: one that started the asker, then the rest.
+STARTED_HERE, STARTED_ASKER, OTHER = 0, 1, 2
+
+
+async def read_reached_page(
+    user_id: str,
+    *,
+    sender_thread_id: str,
+    started_by: Optional[str],
+    workspace_id: Optional[str],
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """One page of the user's threads a send reaches, never
+    ``sender_thread_id`` nor a bot's conversation, and how many there are in
+    all (0 for a page past the end). Each row is as :func:`read_thread` reads
+    it, with its current ``handle``, ``updated_at`` and ``place``: first
+    (``STARTED_HERE``) the threads ``sender_thread_id`` started, then
+    (``STARTED_ASKER``) ``started_by``, the thread that started it, then
+    (``OTHER``) the rest by workspace, the workspace with the latest active
+    thread first; latest active first within each part and workspace.
+    ``workspace_id`` keeps one workspace's. A side chat still in its
+    parent's panel is left out, as thread lists leave it out."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT r.*, count(*) OVER () AS total FROM (
+                    SELECT {_THREAD_COLUMNS}, t.updated_at, h.handle,
+                        CASE WHEN {_STARTED_BY} = %(sender_text)s THEN {STARTED_HERE}
+                             WHEN t.conversation_thread_id::text = %(started_by)s
+                                 THEN {STARTED_ASKER}
+                             ELSE {OTHER} END AS place
+                    FROM conversation_threads t
+                    {_THREAD_JOINS}
+                    {CURRENT_HANDLE_JOIN}
+                    WHERE {_RECEIVER_SQL}
+                      AND t.conversation_thread_id <> %(sender)s::uuid
+                      AND ({bot_conversation('t')}) IS NOT TRUE
+                      AND {not_side_chat('t')}
+                      AND (%(workspace)s::uuid IS NULL
+                           OR t.workspace_id = %(workspace)s::uuid)
+                ) r
+                ORDER BY r.place,
+                    CASE WHEN r.place = {OTHER} THEN max(r.updated_at)
+                        OVER (PARTITION BY r.place, r.workspace_id) END DESC,
+                    CASE WHEN r.place = {OTHER} THEN r.workspace_id END,
+                    r.updated_at DESC, r.thread_id DESC
+                LIMIT %(limit)s OFFSET %(offset)s
+                """,
+                {
+                    "user": user_id,
+                    "sender": sender_thread_id,
+                    "sender_text": sender_thread_id,
+                    "started_by": started_by,
+                    "workspace": workspace_id,
+                    "limit": limit,
+                    "offset": offset,
+                },
+            )
+            rows = [dict(row) for row in await cur.fetchall()]
+    return rows, (rows[0]["total"] if rows else 0)
+
+
 async def has_messaged(sender_thread_id: str, receiver_thread_id: str) -> bool:
     """Whether ``sender_thread_id`` sent ``receiver_thread_id`` a message
-    lately, which the receiver may then answer whatever its reach."""
+    lately."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -159,17 +280,36 @@ def _message_key(message_id: str) -> str:
     return f"{AGENT_MESSAGE_HOOK}:{message_id}"
 
 
-async def message_written(message_id: str) -> bool:
-    """Whether the message ``message_id`` names is already written: a retry
-    of a send that went through."""
+@dataclass(frozen=True)
+class Written:
+    """A message as its first write left it: the thread it went to, the
+    report-back it was sent with (``report_back`` in its payload, as
+    ``services.agent_messages`` words it; None for a send that asked for
+    none), the mark of the send attempt that wrote it, the account it was
+    sent for, and the thread that sent it."""
+
+    thread_id: str
+    report_back: Optional[str] = None
+    attempt: Optional[str] = None
+    user_id: Optional[str] = None
+    sender_thread_id: Optional[str] = None
+
+
+async def written(message_id: str) -> Optional[Written]:
+    """The message ``message_id`` as its first write left it, or None while
+    it is not written. A retry is answered from this, whatever its own
+    attempt resolved."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                "SELECT EXISTS (SELECT 1 FROM hook_outbox WHERE idempotency_key = %s)",
+                "SELECT conversation_thread_id::text, payload->>'report_back',"
+                " payload->>'attempt', payload->>'user_id',"
+                " payload->>'sender_thread_id' FROM hook_outbox"
+                " WHERE idempotency_key = %s LIMIT 1",
                 (_message_key(message_id),),
             )
             row = await cur.fetchone()
-            return bool(row and row[0])
+            return Written(*row) if row else None
 
 
 async def mark_as_report(message_ids: list[str], *, cur=None) -> None:

@@ -79,7 +79,6 @@ export type TabBody =
   | ({ kind: 'chat'; session: ChatSession } & ChatTabSpec)
   | ({ kind: 'tool'; preview: boolean } & ToolTabSpec)
   | { kind: 'sources'; preview: boolean; messageId: string }
-  | { kind: 'message'; preview: boolean; messageId: string }
   | ({ kind: 'post' } & PostTabSpec)
   | ({ kind: 'postFile'; preview: boolean } & PostFileTabSpec);
 
@@ -121,7 +120,7 @@ export function isListingTab(tab: FileTab): boolean {
 
 /** A tab that the next open of its kind may take over. */
 export function isOnLoan(tab: FileTab): tab is Extract<FileTab, { preview: boolean }> {
-  return (tab.kind === 'file' || tab.kind === 'drive' || tab.kind === 'tool' || tab.kind === 'sources' || tab.kind === 'message' || tab.kind === 'postFile') && tab.preview;
+  return (tab.kind === 'file' || tab.kind === 'drive' || tab.kind === 'tool' || tab.kind === 'sources' || tab.kind === 'postFile') && tab.preview;
 }
 
 /** `tab` kept: a tab on loan taken off it, any other as it is. */
@@ -196,7 +195,6 @@ function sameView(a: TabBody, b: TabBody): boolean {
     case 'chat': return b.kind === 'chat' && sameChat(a, b);
     case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId && b.agentId === a.agentId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
-    case 'message': return b.kind === 'message' && b.messageId === a.messageId;
     case 'post': return b.kind === 'post' && b.threadId === a.threadId && b.postId === a.postId;
     case 'postFile': return b.kind === 'postFile' && b.threadId === a.threadId && b.postId === a.postId && b.file.file_id === a.file.file_id;
     default: return b.kind === a.kind;
@@ -716,15 +714,6 @@ export function useFileTabs(
     }), { loan: true }));
   }, []);
 
-  /** One tab per received message; a first open lands on the loaned message tab. */
-  const openMessage = useCallback((messageId: string) => {
-    setState((prev) => place(prev, (t) => t.kind === 'message' && t.messageId === messageId, (existing) => ({
-      kind: 'message',
-      messageId,
-      preview: existing?.kind === 'message' ? existing.preview : true,
-    }), { loan: true }));
-  }, []);
-
   /**
    * The one message tab, on this message: in front if it shows it already,
    * else turned into it with the message it showed kept as a step back, else
@@ -812,7 +801,6 @@ export function useFileTabs(
     openTool,
     openChat,
     openSources,
-    openMessage,
     openPost,
     openPostFile,
     openDrive,
@@ -826,7 +814,7 @@ export function useFileTabs(
   }), [
     state.tabs, activeTab, openPaths,
     activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openMemory, openStatus, openBrowser,
-    openPreview, openTab, updateTab, retargetTab, openTool, openChat, openSources, openMessage, openPost, openPostFile, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths, forgetChat,
+    openPreview, openTab, updateTab, retargetTab, openTool, openChat, openSources, openPost, openPostFile, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths, forgetChat,
   ]);
 }
 

@@ -459,10 +459,10 @@
       "taskFailed": "已失败",
       "commandStoppedEarly": "已提前停止",
       "sentMessage": "{{sender}} 发来消息",
+      "openBotChat": "打开 {{name}} 的对话",
+      "openSenderChat": "打开对话",
       "sentMessages_other": "{{sender}} 发来 {{count}} 条消息",
       "messagesFromAgents_other": "{{agents}} 个 Agent 发来 {{count}} 条消息",
-      "showAll": "展开全文",
-      "messageWords_other": "{{count}} 字",
       "stoppedRunning": "已停止运行"
     },
     "messageSlip": {
@@ -474,7 +474,6 @@
       "messageCount_other": "{{count}} 条消息",
       "aConversation": "一个对话",
       "aMessage": "消息",
-      "gone": "此消息已不在对话中。请关闭标签页。",
       "sending": "发送中…",
       "sent": "已发送",
       "sentAsReport": "已作为汇报发送",
@@ -488,6 +487,8 @@
         "other_computer": "在另一台电脑上",
         "analyst_thread": "是分析师的对话",
         "loop_limit": "来回消息过多",
+        "report_back_cap_thread": "此处待回报的任务过多",
+        "report_back_cap_user": "待回报的任务过多",
         "failed": "保存失败"
       },
       "open": "打开",

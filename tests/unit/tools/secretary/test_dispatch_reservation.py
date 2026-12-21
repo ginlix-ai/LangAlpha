@@ -556,7 +556,7 @@ async def _continuation_dispatch(
         for p in _continuation_patches(post_exc, resp):
             stack.enter_context(p)
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": ANALYST_THREAD_ID}),
+            _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
     return _payload(result)
@@ -609,7 +609,7 @@ async def test_unwired_continuation_never_reads_a_marker_as_ours(cache, ledger):
             _tool_call(
                 {
                     "question": "follow up",
-                    "thread_id": ANALYST_THREAD_ID,
+                    "target": ANALYST_THREAD_ID,
                     "report_back": False,
                 }
             ),

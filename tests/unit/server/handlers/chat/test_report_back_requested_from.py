@@ -125,6 +125,16 @@ class TestTheRecordKeepsTheRequestsStillWaiting:
         )
         assert kept == [{"asked": "b"}, {"asked": "a"}]
 
+    def test_several_requests_taken_in_at_once_are_each_recorded_once(self):
+        previous = _record({"asked": "a"}, {"asked": "b"})
+        kept = RF.recorded(
+            [{"asked": "b"}, {"asked": "c"}, {"asked": "c"}],
+            previous,
+            dispatcher_thread_id=DISPATCHER,
+            reported=False,
+        )
+        assert kept == [{"asked": "a"}, {"asked": "b"}, {"asked": "c"}]
+
     def test_the_oldest_go_first_past_the_cap(self):
         previous = _record(*({"asked": str(i)} for i in range(RF.MAX_ENTRIES)))
         kept = RF.recorded(

@@ -17,7 +17,7 @@ import { planAgentMessageRuns } from './messageList/agentMessageRuns';
 import { AgentPlan } from './messageList/AgentPlan';
 import type { ShownPlan } from './messageList/requestPlans';
 import { FoldPanel } from './messageList/FoldPanel';
-import { BotTurnCache, foldsReport, planBotRows, planTurns, planUnder, type TurnFoldInfo } from './messageList/botTurnWork';
+import { BotTurnCache, foldsReport, planBotRows, planTurns, planUnder, standsInQuietTurn, type TurnFoldInfo } from './messageList/botTurnWork';
 import { isTurnModel } from '../utils/runModel';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { BotTimeDivider } from './bots/BotTimeDivider';
@@ -540,7 +540,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // pill counts as new: the rows as drawn once settled, so a running turn that
   // posts nothing counts nothing for its live bubble either. Elsewhere every
   // message counts, and only a turn the server stamped is left out, every row
-  // of it; a quiet check's divider still counts it, as it shows none of it.
+  // of it but those that stand in it (`standsInQuietTurn`: a user row that
+  // is no report-back, another agent's message or a mention); a quiet
+  // check's divider still counts it, as it shows none of it.
   const retains = React.useCallback((at: number) => project(visible[at].message).hasRetained, [project, visible]);
   // A row its folded turn empties still draws its work once that is open.
   const draws = React.useCallback((at: number) => !foldedAway(at) || (
@@ -551,8 +553,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     : {
       rows: entries.flatMap((entry) => {
         const item = items[entry.item];
-        const turn = item.kind === 'entry' ? visible[item.index].turnIndex : null;
-        return turn !== null && turnPlan.leftOut.has(turn) ? [] : [{ entry, dividerAt: null }];
+        if (item.kind !== 'entry') return [{ entry, dividerAt: null }];
+        const { message, turnIndex: turn } = visible[item.index];
+        return turn !== null && turnPlan.leftOut.has(turn) && !standsInQuietTurn(message) ? [] : [{ entry, dividerAt: null }];
       }),
       counted: null,
     }), [bot, entries, items, visible, voice, turnPlan, turnTails, turnEnds, retains, draws]);

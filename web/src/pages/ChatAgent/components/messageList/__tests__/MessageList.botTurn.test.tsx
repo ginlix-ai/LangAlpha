@@ -277,6 +277,55 @@ describe('a turn the server stamped, in a view with no bot context', () => {
   });
 });
 
+// Another agent's message reaches the reader however the bot answered it:
+// a turn the server stamped as having posted nothing keeps the message's row,
+// while its own prose stays work, as on any quiet turn.
+describe('another agent\'s message on a turn that posted nothing', () => {
+  const otto = (id: string, turnIndex: number, extra: Record<string, unknown> = {}) => person(id, turnIndex, {
+    content: '',
+    provenance: {
+      kind: 'agent_message', threadId: 'th-otto', workspaceId: null, workspaceName: null, senderKind: 'home', senderName: null,
+      messageId: `msg-${id}`, text: 'Got it, hi back to Zexi from Otto.', senderBot: { botId: 'b-otto', name: 'Otto', handle: 'otto' },
+    },
+    ...extra,
+  });
+  const quietProse = 'Nothing to tell Zexi here.';
+  const caption = 'Otto sent a message';
+
+  it('draws the received message\'s caption and none of the turn\'s prose', () => {
+    const turn = [otto('m1', 1), settledReply('a1', 1, quietProse, [], { postedNothing: true })];
+    const { container, getByRole } = renderWithProviders(list([...opened, ...turn]));
+    expect(getByRole('button', { name: caption })).toBeInTheDocument();
+    expect(shownText(container)).not.toContain(quietProse);
+    expect(container.querySelector('[data-message-id="a1"]')).toBeNull();
+    // No foot, so no way into its work, as for any quiet turn.
+    expect(drawn.feet).not.toContain(1);
+  });
+
+  it('draws one taken in by a quiet wake turn, which draws nothing else', () => {
+    const turn = [wake(1), settledReply('a1', 1, '', [], { postedNothing: true }), otto('m1', 1, { steeringDelivered: true }),
+      settledReply('a1b', 1, quietProse, [], { isSteering: true, postedNothing: true })];
+    const { container, getByRole } = renderWithProviders(list([...opened, ...turn]));
+    expect(getByRole('button', { name: caption })).toBeInTheDocument();
+    expect(shownText(container)).not.toContain(quietProse);
+  });
+
+  it('leaves a quiet wake turn with no message out entirely', () => {
+    const turn = [wake(1), settledReply('a1', 1, quietProse, [], { postedNothing: true })];
+    const { container } = renderWithProviders(list([...opened, ...turn]));
+    const without = renderWithProviders(list(opened));
+    expect(shownText(container)).toBe(shownText(without.container));
+  });
+
+  it('draws the caption in a view with no bot context too', () => {
+    const before = [person('u0', 0), posting('a0', 0, ['Watching NVDA for you.'], { postedNothing: false })];
+    const turn = [otto('m1', 1), settledReply('a1', 1, quietProse, [], { postedNothing: true })];
+    const { container, getByRole } = renderWithProviders(list([...before, ...turn], {}, false));
+    expect(getByRole('button', { name: caption })).toBeInTheDocument();
+    expect(shownText(container)).not.toContain(quietProse);
+  });
+});
+
 describe('a bot\'s turn held before it starts working', () => {
   it('shows the turn as live', () => {
     const held = { ...writing('a1', 1, ''), contentSegments: [] } as MessageRecord;
