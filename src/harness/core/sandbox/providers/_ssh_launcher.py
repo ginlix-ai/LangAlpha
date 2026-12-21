@@ -109,11 +109,17 @@ def refresh_steps(previous: str, recorded: str) -> str:
     return f"""current browsers {previous} || return 0
   [ "$(uname -s)" = Linux ] || return 0
   (
-    [ ! -L "$R/ms-playwright" ] || exit 1
-    for mark in "$R"/ms-playwright/chromium*/.langalpha-launcher; do
-      [ -f "$mark" ] || continue
-      build=${{mark%/*}}
-      [ ! -e "$build/INSTALLATION_COMPLETE" ] && [ ! -L "$build" ] || continue
+    # A glob silently skips inaccessible directories. Only acknowledge
+    # the refresh if we could look for markers and list marked builds.
+    cache="$R/ms-playwright"
+    [ ! -L "$cache" ] || exit 1
+    [ -e "$cache" ] || exit 0
+    [ -d "$cache" ] && [ -r "$cache" ] && [ -x "$cache" ] || exit 1
+    for build in "$cache"/chromium*; do
+      [ -d "$build" ] && [ ! -L "$build" ] || continue
+      [ -x "$build" ] || exit 1
+      [ -f "$build/.langalpha-launcher" ] && [ ! -e "$build/INSTALLATION_COMPLETE" ] || continue
+      [ -r "$build" ] || exit 1
       for dir in "$build"/*/; do
         [ -d "$dir" ] && [ ! -L "${{dir%/}}" ] || continue
         (

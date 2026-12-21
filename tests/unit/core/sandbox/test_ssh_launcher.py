@@ -151,6 +151,19 @@ def test_refresh_only_managed_scripts_and_retry_failed_writes(tmp_path, joining)
                 run(install)
             assert busy.value.returncode == 75
             (runtime / ".bootstrap").write_text(bootstrap.recipe_hash())
+        # A denied glob looks empty. A healthy start must still leave
+        # the old layer eligible for refresh once access returns.
+        for directory in (runtime / "ms-playwright", old.parents[1]):
+            for mode, access in ((0o300, os.R_OK), (0o600, os.X_OK)):
+                directory.chmod(mode)
+                try:
+                    if os.access(directory, access):  # privileged test runner
+                        continue
+                    run(install)
+                finally:
+                    directory.chmod(0o700)
+                assert old.read_text() == launcher_scripts.SYSTEM_LAUNCHER
+                assert run(check) == "join"
     failure = tools / "mktemp"
     failure.write_text("#!/bin/sh\nexit 1\n")
     failure.chmod(0o755)
