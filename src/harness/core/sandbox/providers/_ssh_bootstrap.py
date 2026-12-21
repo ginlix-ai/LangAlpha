@@ -9,8 +9,9 @@ No system package is installed.
 No browser is downloaded: Chromium is about 600 MB on disk, and most machines
 have a browser of their own. Where Playwright looks for its Chromium, the
 install leaves a launcher that runs the machine's Chrome, Chromium, Edge or
-Brave, found when it starts, so a browser installed later is used too and any
-Playwright code works unchanged. A machine with none says so at launch.
+Brave. On Linux a completed Chromium in the runtime or user cache is
+also usable across Playwright revision changes. A machine with none says
+so at launch.
 
 One login may hold computers of several deployments at different versions, so
 a runtime is a folder of its own, ``~/.langalpha/runtime/<id>/``, and each
@@ -30,11 +31,11 @@ forms and keeps any that a named runtime's
 ``.bootstrap.layers`` names as ``from=<path>``. A computer no start under this
 layout has reached has no record.
 
-A runtime's stamp (``.bootstrap``, the recipe hash) is written last and taken
-away before anything the recipe installed in it changes, so a start whose
-computer names a runtime stamped with its recipe goes on with two reads,
-without the lock. Anything else happens under the lock, and the first of these
-that applies is taken:
+A runtime's stamp (``.bootstrap``, the recipe hash) marks it ready. A start
+can reuse a matching runtime without taking the lock. Linux also checks the
+launcher layer. Under the lock it can replace forwarding scripts atomically
+while the runtime stays usable. For recipe changes, remove the stamp before
+modifying the runtime and take the first applicable path under the lock:
 
 1. A complete runtime of the recipe exists: the computer joins it, so computers
    on one runtime stay on one across upgrades.
@@ -94,6 +95,7 @@ Naming no groups installs everything but Chromium, and hashes as it always has.
 
 from __future__ import annotations
 
+from . import _ssh_launcher as launcher
 from ._ssh_packages import GROUP_DISTRIBUTIONS as _GROUP_DISTRIBUTIONS, OPTIONS, runtime_probe
 from ._ssh_carry import BROWSER_CARRY, carry_script, prior_source_script
 
@@ -167,48 +169,6 @@ INSTALL_GROUPS: dict[str, dict[str, bool | int]] = {
     "chromium": {"required": False, "default": False, "download_mb": 300, "disk_mb": 570},
 }
 _CHROMIUM_INSTALL = "playwright install chromium"
-
-# The scrape server rewords a launch that fails with this (_NO_BROWSER there).
-NO_OWN_BROWSER = (
-    "No Chrome, Chromium, Edge or Brave is installed on this machine, so "
-    "Playwright has no browser to run. This is the user's own computer, and "
-    "installing a browser downloads about 500 MB onto it, so ask the user "
-    "before installing one."
-)
-# Stands where Playwright expects its Chromium and runs the machine's own
-# browser with Playwright's arguments. Playwright reaches the browser over the
-# pipes it opened, which exec keeps, and the browser still gets a profile of
-# Playwright's own.
-_LAUNCHER = f"""#!/bin/sh
-# Written by langalpha in place of Playwright's Chromium.
-for b in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
-  "/Applications/Chromium.app/Contents/MacOS/Chromium" \\
-  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \\
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"; do
-  for d in "" "$HOME"; do [ -x "$d$b" ] && exec "$d$b" "$@"; done
-done
-for n in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do
-  b=$(command -v "$n") && exec "$b" "$@"
-done
-echo "{NO_OWN_BROWSER}" >&2
-exit 127
-"""
-# Prints the executables Playwright finds missing, by launching each Chromium
-# it can choose: the headless shell by default, the full build by channel.
-# Asking Playwright keeps the paths right across its versions.
-_MISSING_BROWSERS = r"""import re
-from playwright.sync_api import sync_playwright
-with sync_playwright() as p:
-    for options in ({}, {"channel": "chromium"}):
-        try:
-            p.chromium.launch(**options).close()
-        except Exception as e:
-            missing = re.search(r"Executable doesn't exist at ([^\r\n]+)", str(e))
-            if missing is None:
-                raise
-            print(missing.group(1).strip())
-"""
-
 
 # What every script that changes the runtime holds while it does: an install,
 # and an uninstall deleting it (``_ssh_shell.uninstall_script``). Each opens the
@@ -344,13 +304,13 @@ RECIPE_REVISION = 2
 
 
 def recipe_hash(groups: frozenset[str] | None = None, *, bundle: str = "") -> str:
-    """Changes exactly when what the bootstrap installs changes."""
+    """The archive and runtime contract. Forwarding scripts can refresh in place."""
     recipe = {
         "uv": [UV_VERSION, _UV_SHA256],
         "python": PYTHON_VERSION,
         "packages": package_requirements(groups),
         "ripgrep": [RIPGREP_VERSION, _RIPGREP_SHA256],
-        "browsers": layer_hashes(groups)["browsers"],
+        "browsers": _browser_hash(groups),
         "revision": RECIPE_REVISION,
     }
     if bundle:
@@ -369,13 +329,27 @@ def package_layer(groups: frozenset[str] | None, bundle: str) -> str:
 def layer_hashes(groups: frozenset[str] | None = None) -> dict[str, str]:
     """What each stamped layer was installed from; a layer reinstalls when its
     hash changes. ``browsers`` is empty where there is no Playwright to set up."""
+    return {
+        "packages": _hash(package_requirements(groups)),
+        "browsers": _browser_hash(groups),
+    }
+
+
+def _launcher_browser_layer(groups: frozenset[str] | None) -> str:
+    """Only profiles with forwarding scripts need in-place launcher updates."""
+    if groups is not None and ("browsing" not in groups or "chromium" in groups):
+        return ""
+    return _browser_hash(groups)
+
+
+def _browser_hash(groups: frozenset[str] | None) -> str:
+    # Both versions of a rolling deployment must be able to finish the same
+    # helper candidate. Track in-place launcher edits outside that contract.
     if groups is not None and "browsing" not in groups:
-        browsers = ""
-    elif groups is not None and "chromium" in groups:
-        browsers = _hash(SANDBOX_PLAYWRIGHT_VERSION, _CHROMIUM_INSTALL)
-    else:
-        browsers = _hash(SANDBOX_PLAYWRIGHT_VERSION, _LAUNCHER, _MISSING_BROWSERS)
-    return {"packages": _hash(package_requirements(groups)), "browsers": browsers}
+        return ""
+    if groups is not None and "chromium" in groups:
+        return _hash(SANDBOX_PLAYWRIGHT_VERSION, _CHROMIUM_INSTALL)
+    return _hash(SANDBOX_PLAYWRIGHT_VERSION, launcher.SYSTEM_LAUNCHER, launcher.MISSING_BROWSERS)
 
 
 def phase_seconds(output: str) -> dict[str, float]:
@@ -462,26 +436,6 @@ def _mac_exclusions_sh(base: str) -> str:
     )
 
 
-def _launcher_steps(p: RuntimePaths, recorded: str) -> str:
-    """Leaves the launcher where Playwright looks for its browser."""
-    return f"""  # Left unstamped when it fails, so the next start tries it again, and
-  # never failing the install: browsing alone goes without. set -e does not
-  # reach into an if's condition, so each write's failure is checked. The
-  # mark goes first, so a launcher left half written is cleared as one.
-  if missing=$(PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -I -c {shlex.quote(_MISSING_BROWSERS)}) &&
-    printf '%s\\n' "$missing" | while IFS= read -r f; do
-      case "$f" in "$B"/*) ;; *) continue ;; esac
-      rel="${{f#"$B"/}}"
-      {{ mkdir -p "$(dirname "$f")" && : > "$B/${{rel%%/*}}/.langalpha-launcher" &&
-        printf '%s' {shlex.quote(_LAUNCHER)} > "$f" && chmod 755 "$f"; }} || exit 1
-    done; then
-    record browsers {recorded}
-  else
-    echo "Playwright's browser launcher was not set up." >&2
-  fi
-"""
-
-
 def _chromium_steps(p: RuntimePaths, recorded: str) -> str:
     """Downloads Playwright's own Chromium, unstamped and not failing the
     install when the download does, as the launcher's steps are.
@@ -509,7 +463,12 @@ def _chromium_steps(p: RuntimePaths, recorded: str) -> str:
 
 _LAYER_RECORDS = f"""current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
 record() {{
-  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
+  {{
+    if [ -f "$R/{STAMP_FILE}.layers" ]; then
+      grep -v "^$1=" "$R/{STAMP_FILE}.layers" || [ "$?" = 1 ] || return 1
+    fi
+    [ -z "$2" ] || echo "$1=$2"
+  }} > "$R/{STAMP_FILE}.layers.new" || return 1
   mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
 }}
 """
@@ -523,7 +482,7 @@ def _browsers_layer(
     steps = (
         _chromium_steps(p, recorded)
         if groups is not None and "chromium" in groups
-        else _launcher_steps(p, recorded)
+        else launcher.launcher_steps(p.venv_bin, recorded, _hash(launcher.LAUNCHER))
     )
     # An interrupted helper finalization can have recorded a launcher layer
     # without publishing the final stamp. Recreate its launchers on replay.
@@ -538,12 +497,12 @@ def _browsers_layer(
     if [ -f "$d.langalpha-launcher" ] && [ ! -f "${{d}}INSTALLATION_COMPLETE" ]; then rm -rf "$d"; fi
   done
 {steps}"""
-    if staged:
-        return setup
-    return f"""if ! current browsers {recorded}; then
+    if not staged:
+        setup = f"""if ! current browsers {recorded}; then
   rm -f "$R/{STAMP_FILE}"
 {setup}fi
 """
+    return "installed_launcher=\n" + setup
 
 
 def _stamp(want: str, browsers: str) -> str:
@@ -555,7 +514,14 @@ def _stamp(want: str, browsers: str) -> str:
         return write
     # A browsers layer that did not install leaves the stamp unwritten, so the
     # next start runs the script again and retries it.
-    return f"if current browsers {browsers}; then\n  {write}\nfi"
+    # Until the stamp lands, an older backend may replay setup and replace
+    # our scripts. Only certify launchers installed by this invocation.
+    return f"""if current browsers {browsers}; then
+  {write}
+  if [ -n "$installed_launcher" ]; then
+    record launcher "$installed_launcher" || echo "Could not record the launcher update. Will retry on the next start." >&2
+  fi
+fi"""
 
 
 def preparation_stamp(plan: RuntimeBundle) -> str:
@@ -658,6 +624,8 @@ def bootstrap_script(
     interpreter = "/usr/bin/python3.12" if system else f"{PYTHON_VERSION} --python-preference only-managed"
     want = recipe_hash(groups, bundle=bundle)
     layers = layer_hashes(groups)
+    browser_layer = _launcher_browser_layer(groups)
+    refresh = launcher.refresh_steps(browser_layer, _hash(launcher.LAUNCHER)) if browser_layer else ":"
     uv_sha = " ".join(f"{a}={s}" for a, s in _UV_SHA256.items())
     rg_sha = " ".join(f"{a}={s}" for a, s in _RIPGREP_SHA256.items())
     if bundle:
@@ -691,9 +659,26 @@ now() {{ if [ -n "${{EPOCHREALTIME:-}}" ]; then echo "${{EPOCHREALTIME/,/.}}"; e
 phase() {{ echo "{PHASE_MARK}$1 $(now)"; }}
 mkdir -p "$L"
 chmod 700 "$L"
-{_mac_exclusions_sh("$L")}exec 9>"$L/{LOCK_FILE}"
-{LOCK_SH}{TRASH_SH}{GC_SH}phase lock
-lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
+{_mac_exclusions_sh("$L")}{LOCK_SH}{TRASH_SH}{GC_SH}{_LAYER_RECORDS}
+{runtime_probe(minimal=bool(groups), options=(groups or set()) - MINIMAL_GROUPS, thorough=False) if plan else 'healthy() { [ -x "$1/venv/bin/python" ]; }'}
+reusable() {{ {f'[ ! -f "$D/{REPAIR_REQUEST}" ] && ' if plan else ''}healthy "$1"; }}
+stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ] && reusable "$1"; }}
+read_active() {{
+  r=; {{ read -r r < {active}; }} 2>/dev/null || :
+  case "$r" in {NO_RUNTIME}) R= ;; *) R="$L/runtime/$r"; [ -d "$R" ] || R= ;; esac
+}}
+defer_refresh() {{
+  # Optional launcher maintenance can wait. Changes to the runtime cannot.
+  read_active
+  if [ -n "$R" ] && {f"current browsers {browser_layer}" if browser_layer else "false"} && stamped "$R"; then phase end; exit 0; fi
+}}
+phase lock
+# Open on the group. POSIX mode makes a failed open on exec fatal.
+{{ exec 9>&8; }} 8>"$L/{LOCK_FILE}" || {{ defer_refresh; exit 1; }}
+if ! lock 0; then
+  defer_refresh
+  lock {int(lock_wait_s)} || {{ echo "Another install of the runtime is still running." >&2; exit 75; }}
+fi
 # Under the lock, so a removal that held it may have taken them.
 mkdir -p "{p.cache}" "$L/runtime"
 # What an install or a carry left under a runtime is a dead one's: each runs
@@ -713,18 +698,17 @@ uvo() {{
     {{ echo "The computer's folder is gone." >&2; exit 1; }}
   {f'rm -f {active}.full' if clear_candidate else ':'}
 }}
-{_LAYER_RECORDS}{BROWSER_CARRY if plan else ""}
+{BROWSER_CARRY if plan else ""}
+refresh_launchers() {{
+  {refresh}
+}}
 setup_browsers() {{
   {_browsers_layer(p, groups, layers["browsers"]) or ":"}
 }}
 phase check
-{runtime_probe(minimal=bool(groups), options=(groups or set()) - MINIMAL_GROUPS, thorough=False) if plan else 'healthy() { [ -x "$1/venv/bin/python" ]; }'}
-reusable() {{ {f'[ ! -f "$D/{REPAIR_REQUEST}" ] && ' if plan else ''}healthy "$1"; }}
-stamped() {{ _s=; {{ read -r _s < "$1/{STAMP_FILE}"; }} 2>/dev/null || :; [ "$_s" = {want} ] && reusable "$1"; }}
 {'[ ! -f "$D/' + REPAIR_REQUEST + '" ] || exit 1' if prepare_only else ''}
-r=; {{ read -r r < {active}; }} 2>/dev/null || :
-case "$r" in {NO_RUNTIME}) R= ;; *) R="$L/runtime/$r"; [ -d "$R" ] || R= ;; esac
-if [ -n "$R" ] && stamped "$R"; then la_gc "$L" || :; phase end; exit 0; fi
+read_active
+if [ -n "$R" ] && stamped "$R"; then refresh_launchers; la_gc "$L" || :; phase end; exit 0; fi
 # A verified split runtime can run without the optional browser. Retry
 # only that layer, without rebuilding the venv or dropping user additions.
 if [ -n "$R" ] && current pending_browser {want} && reusable "$R"; then
@@ -776,6 +760,7 @@ if [ -n "$n" ]; then
     {f'if browser_target_live "$n"; then rm -f "$n/{CARRY_PENDING}"; fi' if plan else ':'}
     {'copy_browsers "$n" "$o" "$prior" || exit 1' if plan else ':'}
   fi
+  if [ -f "$n/{STAMP_FILE}" ]; then R="$n" refresh_launchers; fi
   name "$n"
   {'rm -f "$n/' + CARRY_PENDING + '"' if plan else ':'}
   la_gc "$L" || :; phase end; exit 0
@@ -961,6 +946,14 @@ else:
   *) s= ;;
 esac
 """
+    # A launcher update needs the lock, but no archive transfer.
+    refresh = ""
+    if browser_layer := _launcher_browser_layer(groups):
+        refresh = (
+            f'if ! grep -qxF launcher={_hash(launcher.LAUNCHER)} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null '
+            f'&& grep -qxF browsers={browser_layer} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null '
+            '&& [ "$(uname -s)" = Linux ]; then echo join; exit 0; fi; '
+        )
     shared = ""
     probe = 'healthy() { [ -x "$1/venv/bin/python" ]; }\n'
     if check_shared:
@@ -990,7 +983,7 @@ done
         + f"h=; s=; {{ read -r h < {record}; }} 2>/dev/null || :; "
         + f'case "$h" in {NO_RUNTIME}) h= ;; *) '
         + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac; '
-        + f'if [ "$s" = {want} ] && healthy "$HOME/{RUNTIMES}/$h"; then echo current; exit 0; fi\n'
+        + f'if [ "$s" = {want} ] && healthy "$HOME/{RUNTIMES}/$h"; then {refresh}echo current; exit 0; fi\n'
         + ready
         + shared
         + f"echo stale{identity}\n"

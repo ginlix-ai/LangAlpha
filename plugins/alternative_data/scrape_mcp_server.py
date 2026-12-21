@@ -73,7 +73,7 @@ _MAX_CONTENT_CHARS = 400_000
 _BULK_CONTENT_BYTES = 5 * 1024 * 1024
 _MAX_DETAIL_CHARS = 300
 # How the launcher a user's own machine has in place of Playwright's Chromium
-# (``_ssh_bootstrap.NO_OWN_BROWSER``) reports that the machine has no browser
+# (``_ssh_launcher.NO_OWN_BROWSER``) reports that the machine has no browser
 # of its own. Only that machine runs the launcher, so only its words are
 # reworded: Playwright's own "Executable doesn't exist" also comes from a
 # hosted sandbox, where the user's computer is not involved, and reaches the

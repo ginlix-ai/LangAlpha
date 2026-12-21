@@ -642,16 +642,22 @@ def test_only_finish_a_still_pinned_browser_build(plans, tmp_path):
         file.write_text("changed\n")
         assert finish() == 75
         file.write_text(original)
-    assert stamp.read_text().strip() != plan.fingerprint
-    assert finish() == 0
+    # Block publication after setup. An older backend can replay this
+    # stage with its own launchers, so it must not inherit our receipt.
+    blocked = candidate / (b.STAMP_FILE + ".new")
+    blocked.mkdir()
+    assert finish() == 1
     launcher = candidate / "ms-playwright/chromium-42/bin/chrome"
     assert os.access(launcher, os.X_OK)
-    assert stamp.read_text().strip() == plan.fingerprint
-    # A crash after recording the layer but before publishing the stamp.
-    stamp.write_text(b.preparation_stamp(plan) + "\n")
+    assert stamp.read_text().strip() == b.preparation_stamp(plan)
+    assert "browsers=" in layers.read_text()
+    assert "launcher=" not in layers.read_text()
+    blocked.rmdir()
     launcher.unlink()
     assert finish() == 0
     assert os.access(launcher, os.X_OK)
+    assert stamp.read_text().strip() == plan.fingerprint
+    assert f"launcher={b._hash(b.launcher.LAUNCHER)}" in layers.read_text()
     assert finish() == 0
     # A sibling started using the finished stage after the helper selected
     # it. Neither the active nor a prior source may displace its launcher.
