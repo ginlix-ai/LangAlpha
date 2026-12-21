@@ -21,9 +21,11 @@ Tools:
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - add the repository root for script launch
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
+
+from mcp_servers._market import MarketDataServer
 
 import json
 
@@ -109,7 +111,7 @@ def _same_currency(a: str | None, b: str | None) -> bool:
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MCPServer("YFinanceFundamentalsMCP")
+mcp = MarketDataServer("YFinanceFundamentalsMCP")
 
 
 # ---------------------------------------------------------------------------
@@ -129,13 +131,13 @@ _OUT_GET_INCOME_STATEMENT = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_income_statement(
-    ticker: Ticker, quarterly: bool = True
+    symbol: Ticker, quarterly: bool = True
 ) -> _OUT_GET_INCOME_STATEMENT:
     """Income statement (revenue, expenses, margins, net income). Use for
     profitability and top-line trends.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
         quarterly: Quarterly if True, else annual.
 
     Returns:
@@ -146,7 +148,7 @@ def get_income_statement(
         the trading one), null where missing. count is the number of metrics.
         On error: {error, detail, symbol} with error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         df = income_statement(stock, quarterly)
@@ -180,12 +182,12 @@ _OUT_GET_BALANCE_SHEET = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_balance_sheet(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_BALANCE_SHEET:
+def get_balance_sheet(symbol: Ticker, quarterly: bool = True) -> _OUT_GET_BALANCE_SHEET:
     """Balance sheet (assets, liabilities, equity). Use for leverage, liquidity,
     and capital-structure analysis.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
         quarterly: Quarterly if True, else annual.
 
     Returns:
@@ -196,7 +198,7 @@ def get_balance_sheet(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_BALANC
         the trading one), null where missing. count is the number of metrics.
         On error: {error, detail, symbol} with error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         df = stock.quarterly_balance_sheet if quarterly else stock.balance_sheet
@@ -230,12 +232,12 @@ _OUT_GET_CASH_FLOW = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_cash_flow(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_CASH_FLOW:
+def get_cash_flow(symbol: Ticker, quarterly: bool = True) -> _OUT_GET_CASH_FLOW:
     """Cash flow statement (operating, investing, financing). Use for cash
     generation and capex analysis.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
         quarterly: Quarterly if True, else annual.
 
     Returns:
@@ -247,7 +249,7 @@ def get_cash_flow(ticker: Ticker, quarterly: bool = True) -> _OUT_GET_CASH_FLOW:
         is the number of metrics. On error: {error, detail, symbol} with
         error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         df = stock.quarterly_cashflow if quarterly else stock.cashflow
@@ -276,12 +278,12 @@ _OUT_GET_COMPANY_INFO = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_company_info(ticker: Ticker) -> _OUT_GET_COMPANY_INFO:
+def get_company_info(symbol: Ticker) -> _OUT_GET_COMPANY_INFO:
     """Company profile and key statistics. Use for sector/industry, market cap,
     valuation ratios, and business summary.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, currency?, count, data, source}. data is one Yahoo-native
@@ -293,7 +295,7 @@ def get_company_info(ticker: Ticker) -> _OUT_GET_COMPANY_INFO:
         omitted when Yahoo declares none; count is 1. On error:
         {error, detail, symbol} with error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         info = yf.Ticker(yf_symbol).info
         if not info:
@@ -331,12 +333,12 @@ _OUT_GET_EARNINGS_DATES = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_earnings_dates(ticker: Ticker) -> _OUT_GET_EARNINGS_DATES:
+def get_earnings_dates(symbol: Ticker) -> _OUT_GET_EARNINGS_DATES:
     """Earnings announcement dates with EPS estimate vs. actual. Use for the
     earnings schedule and recent surprises.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, timezone, count, data, source}. data is a list of
@@ -346,7 +348,7 @@ def get_earnings_dates(ticker: Ticker) -> _OUT_GET_EARNINGS_DATES:
         `timezone`; surprise_pct is in percent (6.7 = 6.7%). On error:
         {error, detail, symbol} with error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         dates = yf.Ticker(yf_symbol).earnings_dates
         if dates is None or dates.empty:
@@ -371,12 +373,12 @@ _OUT_GET_EARNINGS_DATA = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_earnings_data(ticker: Ticker) -> _OUT_GET_EARNINGS_DATA:
+def get_earnings_data(symbol: Ticker) -> _OUT_GET_EARNINGS_DATA:
     """Historical EPS estimate vs. actual per quarter. Use to review earnings
     beats/misses. Same data as get_earnings_history (analysis server).
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, count, data, source}. data is a list of Yahoo-native
@@ -387,7 +389,7 @@ def get_earnings_data(ticker: Ticker) -> _OUT_GET_EARNINGS_DATA:
         every EPS figure; do not compare across bases. On error:
         {error, detail, symbol} with error not_found|upstream_error.
     """
-    symbol, yf_symbol, _ = boundary(ticker)
+    symbol, yf_symbol, _ = boundary(symbol)
     try:
         earnings = yf.Ticker(yf_symbol).earnings_history
         if earnings is None or earnings.empty:
@@ -427,14 +429,14 @@ _OUT_COMPARE_FINANCIALS = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 def compare_financials(
-    tickers: Tickers,
+    symbols: Tickers,
     statement_type: str = "income",
     quarterly: bool = True,
 ) -> _OUT_COMPARE_FINANCIALS:
     """Financial statements for several companies for side-by-side comparison.
 
     Args:
-        tickers: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
+        symbols: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
         statement_type: "income", "balance", or "cashflow".
         quarterly: Quarterly if True, else annual.
 
@@ -460,7 +462,7 @@ def compare_financials(
     errors: list[dict] = []
     total = 0
 
-    for ticker in tickers:
+    for ticker in symbols:
         symbol, yf_symbol, _ = boundary(ticker)
         try:
             stock = yf.Ticker(yf_symbol)
@@ -520,11 +522,11 @@ _OUT_COMPARE_VALUATIONS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def compare_valuations(tickers: Tickers) -> _OUT_COMPARE_VALUATIONS:
+def compare_valuations(symbols: Tickers) -> _OUT_COMPARE_VALUATIONS:
     """Valuation multiples across several stocks for side-by-side comparison.
 
     Args:
-        tickers: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
+        symbols: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
 
     Returns:
         dict: {count, data, source, successful_tickers, errors?}. data is keyed
@@ -549,7 +551,7 @@ def compare_valuations(tickers: Tickers) -> _OUT_COMPARE_VALUATIONS:
     data: dict[str, dict] = {}
     errors: list[dict] = []
 
-    for ticker in tickers:
+    for ticker in symbols:
         symbol, yf_symbol, _ = boundary(ticker)
         try:
             info = yf.Ticker(yf_symbol).info
@@ -610,12 +612,12 @@ _OUT_GET_MULTIPLE_STOCKS_EARNINGS = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_multiple_stocks_earnings(
-    tickers: Tickers,
+    symbols: Tickers,
 ) -> _OUT_GET_MULTIPLE_STOCKS_EARNINGS:
     """Historical earnings (EPS estimate vs. actual) for several stocks at once.
 
     Args:
-        tickers: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
+        symbols: Symbols, e.g. ["AAPL", "MSFT", "GOOGL"].
 
     Returns:
         dict: {count, data, source, successful_tickers, errors?}. data is keyed
@@ -632,7 +634,7 @@ def get_multiple_stocks_earnings(
     errors: list[dict] = []
     total = 0
 
-    for ticker in tickers:
+    for ticker in symbols:
         symbol, yf_symbol, _ = boundary(ticker)
         try:
             earnings = yf.Ticker(yf_symbol).earnings_history

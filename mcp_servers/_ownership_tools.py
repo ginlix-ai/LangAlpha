@@ -39,7 +39,7 @@ from mcp_servers._schemas import (
     RECORDS,
     STR,
     described,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
 
@@ -71,7 +71,8 @@ def _unknown(symbol: str, disp: str) -> dict[str, Any]:
 
 
 _PAGE_ECHO = {
-    "period": described(NULLABLE_STR, 'Quarter end the rows report, "YYYY-MM-DD".'),
+    "quarter_end": described(NULLABLE_STR, 'Quarter end the rows report, "YYYY-MM-DD".'),
+    "period": described(NULLABLE_STR, "Legacy echo of quarter_end."),
     "build": described(
         NULLABLE_STR,
         "Build of the period this page was read from; pass it back as build with next_offset. "
@@ -83,7 +84,7 @@ _PAGE_ECHO = {
 
 _OUT_GET_INSTITUTIONAL_HOLDERS = output_model(
     "GetInstitutionalHoldersOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={**_PAGE_ECHO, "holders_total": described(INT, "Holders in the whole ranked list.")},
@@ -93,7 +94,7 @@ _OUT_GET_INSTITUTIONAL_HOLDERS = output_model(
 
 async def get_institutional_holders(
     symbol: Ticker,
-    period: str | None = None,
+    quarter_end: str | None = None,
     limit: int = 100,
     offset: int = 0,
     build: str | None = None,
@@ -104,20 +105,19 @@ async def get_institutional_holders(
 
     Args:
         symbol: Ticker, e.g. "AAPL".
-        period: Quarter end "YYYY-MM-DD"; default the latest quarter at least
+        quarter_end: Quarter end "YYYY-MM-DD"; default the latest quarter at least
             3 days past its 45-day filing deadline; a quarter before its
             deadline is partial.
         limit: Holders to return (default 100, at most 500).
-        offset: Holders to skip. Next page: offset=next_offset with the
-            answer's period and build. A build replaced since fails with error
-            rebuilt; start again at offset 0.
+        offset: Next page uses next_offset and the same quarter_end.
+        build: Pass the previous page's build. On rebuilt, restart at offset 0.
 
     Returns:
-        dict: {symbol, period, build, holders_total, offset, next_offset, count,
-        data, source}. data is a list of {holder, filer_cik, shares, value, pctheld,
-        pctchange, value_status, filing_date, accession, url}, most shares first;
-        next_offset is null on the last page. value is US dollars; pctheld (of
-        shares outstanding, null for multi-class issuers and ADRs) and pctchange
+        dict: {symbol, quarter_end, build, holders_total, offset, next_offset, count,
+        data, units, source}. data is a list of {holder, filer_cik, shares, value, pct_held,
+        pct_change, value_status, filing_date, accession, url}, most shares first;
+        next_offset is null on the last page. value is US dollars; pct_held (of
+        shares outstanding, null for multi-class issuers and ADRs) and pct_change
         (null for a new holder, or when either quarter's reports are not all
         held and readable) are fractions. value_status: as_filed, rescaled
         (filed in thousands or with a unit error, now dollars), excluded
@@ -129,12 +129,12 @@ async def get_institutional_holders(
     disp, key = _issuer(symbol)
     if key is None:
         return _unknown(symbol, disp)
-    return await holders_from_route(await _reader(), key, disp, period=period, limit=limit, offset=offset, build=build)
+    return await holders_from_route(await _reader(), key, disp, period=quarter_end, limit=limit, offset=offset, build=build)
 
 
 _OUT_GET_MANAGER_HOLDINGS = output_model(
     "GetManagerHoldingsOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         echo={
             "manager": described(NULLABLE_STR, "The manager's name as filed."),
@@ -152,7 +152,7 @@ _OUT_GET_MANAGER_HOLDINGS = output_model(
 
 async def get_manager_holdings(
     manager: Annotated[str, Field(examples=["0001067983"])],
-    period: str | None = None,
+    quarter_end: str | None = None,
     limit: int = 500,
     offset: int = 0,
     build: str | None = None,
@@ -165,17 +165,16 @@ async def get_manager_holdings(
         manager: SEC CIK, e.g. "1067983" or "0001067983", or the name as filed.
             A name matching several managers returns invalid_argument with
             candidates.
-        period: Quarter end "YYYY-MM-DD"; default the latest quarter at least
+        quarter_end: Quarter end "YYYY-MM-DD"; default the latest quarter at least
             3 days past its 45-day filing deadline. A later quarter answers once
             the manager has filed it.
         limit: Positions to return (default 500, at most 5000).
-        offset: Positions to skip. Next page: offset=next_offset with the
-            answer's period and build. A build replaced since fails with error
-            rebuilt; start again at offset 0.
+        offset: Next page uses next_offset and the same quarter_end.
+        build: Pass the previous page's build. On rebuilt, restart at offset 0.
 
     Returns:
-        dict: {manager, filer_cik, period, build, filing_date, url, prior_url,
-        positions_total, offset, next_offset, count, data, source}. url is the
+        dict: {manager, filer_cik, quarter_end, build, filing_date, url, prior_url,
+        positions_total, offset, next_offset, count, data, units, source}. url is the
         13F report's filing; prior_url the quarter before's, null when not
         held. data is a list of {ticker, issuer, cusip, title_class, sh_prn,
         put_call, shares, value, value_status, weight, change, shares_prior,
@@ -189,13 +188,13 @@ async def get_manager_holdings(
         error: {error: <code>, detail, manager, candidates?}.
     """
     return await manager_from_route(
-        await _reader(build, offset), manager, period=period, limit=limit, offset=offset, build=build
+        await _reader(build, offset), manager, period=quarter_end, limit=limit, offset=offset, build=build
     )
 
 
 _OUT_GET_MUTUAL_FUND_HOLDERS = output_model(
     "GetMutualFundHoldersOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={
@@ -224,18 +223,17 @@ async def get_mutual_fund_holders(
     Args:
         symbol: Ticker, e.g. "AAPL".
         limit: Holders to return (default 100, at most 500).
-        offset: Holders to skip. Next page: offset=next_offset with the
-            answer's build. A build replaced since fails with error rebuilt;
-            start again at offset 0.
+        offset: Pass next_offset for the next page.
+        build: Pass the previous page's build. On rebuilt, restart at offset 0.
 
     Returns:
-        dict: {symbol, build, holders_total, offset, next_offset, count, data,
+        dict: {symbol, build, holders_total, offset, next_offset, count, data, units,
         source}.
-        data is a list of {fund, series_id, registrant, shares, value, pctheld,
-        pct_of_fund, pctchange, date_reported, filing_date, accession, url}, most
+        data is a list of {fund, series_id, registrant, shares, value, pct_held,
+        pct_of_fund, pct_change, date_reported, filing_date, accession, url}, most
         shares first; next_offset is null on the last page. value is US dollars
-        on date_reported; pctheld (of shares outstanding, null for multi-class
-        issuers and ADRs), pct_of_fund (of the fund's net assets) and pctchange
+        on date_reported; pct_held (of shares outstanding, null for multi-class
+        issuers and ADRs), pct_of_fund (of the fund's net assets) and pct_change
         (null for a new holder) are fractions; url is the fund's N-PORT filing.
         Dates "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
     """
@@ -247,7 +245,7 @@ async def get_mutual_fund_holders(
 
 _OUT_GET_INSIDER_ROSTER = output_model(
     "GetInsiderRosterOut",
-    envelope_schema(RECORDS, frame=("symbol",)),
+    market_envelope_schema(RECORDS, frame=("symbol",)),
 )
 
 
@@ -263,7 +261,7 @@ async def get_insider_roster(
         symbol: Ticker, e.g. "AAPL".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of {name, owner_cik,
+        dict: {symbol, count, data, units, source}. data is a list of {name, owner_cik,
         relationship, officer_title, shares_direct, as_of_direct,
         shares_indirect, as_of_indirect, indirect_detail, latest_transaction,
         latest_transaction_date, latest_filing_date, url}, most shares (direct
@@ -281,11 +279,12 @@ async def get_insider_roster(
 
 _OUT_GET_OWNERSHIP_BREAKDOWN = output_model(
     "GetOwnershipBreakdownOut",
-    envelope_schema(
+    market_envelope_schema(
         OBJECT,
         frame=("symbol",),
         echo={
-            "period": described(
+            "period": described(NULLABLE_STR, "Legacy echo of quarter_end."),
+            "quarter_end": described(
                 NULLABLE_STR,
                 '13F quarter end the institution figures report, "YYYY-MM-DD"; insider shares are the latest reported.',
             ),
@@ -296,7 +295,7 @@ _OUT_GET_OWNERSHIP_BREAKDOWN = output_model(
 
 async def get_ownership_breakdown(
     symbol: Ticker,
-    period: str | None = None,
+    quarter_end: str | None = None,
 ) -> _OUT_GET_OWNERSHIP_BREAKDOWN:
     """The shares of a US company held by insiders (officers and directors, by their
     last Forms 3, 4 and 5) and by 13F institutions, as fractions of shares
@@ -306,12 +305,12 @@ async def get_ownership_breakdown(
 
     Args:
         symbol: Ticker, e.g. "AAPL".
-        period: 13F quarter end "YYYY-MM-DD"; default the latest quarter at
+        quarter_end: 13F quarter end "YYYY-MM-DD"; default the latest quarter at
             least 3 days past its 45-day filing deadline. Insider shares are the
             latest reported, whatever the period.
 
     Returns:
-        dict: {symbol, period, count, data, source}. data is {insiders_pct,
+        dict: {symbol, quarter_end, count, data, units, source}. data is {insiders_pct,
         institutions_pct, institutions_float_pct, institutions_count,
         insider_shares, institution_shares, shares_outstanding,
         shares_outstanding_date}. *_pct are fractions (0.66 = 66%), capped at 1
@@ -322,12 +321,12 @@ async def get_ownership_breakdown(
     disp, key = _issuer(symbol)
     if key is None:
         return _unknown(symbol, disp)
-    return await breakdown_from_route(await _reader(), key, disp, period=period)
+    return await breakdown_from_route(await _reader(), key, disp, period=quarter_end)
 
 
 _OUT_GET_PROPOSED_INSIDER_SALES = output_model(
     "GetProposedInsiderSalesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={
@@ -363,13 +362,12 @@ async def get_proposed_insider_sales(
     Args:
         symbol: Ticker, e.g. "AAPL".
         limit: Notices to return (default 50, at most 100).
-        offset: Notices to skip. Next page: offset=next_offset with the
-            answer's build. A build replaced since fails with error rebuilt;
-            start again at offset 0.
+        offset: Pass next_offset for the next page.
+        build: Pass the previous page's build. On rebuilt, restart at offset 0.
 
     Returns:
         dict: {symbol, build, notices_total, offset, next_offset, covered_from?,
-        count, data, source}. covered_from, present while older notices still
+        count, data, units, source}. covered_from, present while older notices still
         load, is the earliest filing date held.
         data is a list of {filing_date, seller, seller_cik, relationship,
         security_class, shares_to_sell, market_value, approx_sale_date,

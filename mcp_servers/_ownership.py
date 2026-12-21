@@ -102,9 +102,9 @@ def quarter_end(value: Optional[str]) -> Optional[str]:
     try:
         day = date.fromisoformat(value)
     except ValueError:
-        raise ValueError(f"period must be a quarter-end date \"YYYY-MM-DD\", not {value!r}") from None
+        raise ValueError(f"quarter_end must be a quarter-end date \"YYYY-MM-DD\", not {value!r}") from None
     if day.month not in (3, 6, 9, 12) or day.day != calendar.monthrange(day.year, day.month)[1]:
-        raise ValueError(f'period must be a quarter end such as "2026-06-30", not {value!r}')
+        raise ValueError(f'quarter_end must be a quarter end such as "2026-06-30", not {value!r}')
     return day.isoformat()
 
 
@@ -125,7 +125,7 @@ def holders_answer(
     offset: int, next_offset: Optional[int], source: str,
 ) -> dict[str, Any]:
     return make_response(
-        [_record(r, HOLDER_FIELDS) for r in rows], source=source, symbol=symbol, period=period,
+        [_record(r, HOLDER_FIELDS) for r in rows], source=source, symbol=symbol, period=period, quarter_end=period,
         build=build, holders_total=total, offset=offset, next_offset=next_offset,
     )
 
@@ -137,7 +137,7 @@ def manager_answer(
 ) -> dict[str, Any]:
     return make_response(
         [_record(r, POSITION_FIELDS) for r in rows], source=source, manager=manager, filer_cik=filer_cik,
-        period=period, build=build, filing_date=filing_date, url=url, prior_url=prior_url, positions_total=total,
+        period=period, quarter_end=period, build=build, filing_date=filing_date, url=url, prior_url=prior_url, positions_total=total,
         offset=offset, next_offset=next_offset,
     )
 
@@ -158,7 +158,7 @@ def no_report(manager: str, period: Optional[str]) -> dict[str, Any]:
     return make_error(
         "not_found",
         f"manager {manager!r} reported no 13F holdings {when}: it filed no report, or one listing no positions; "
-        "pass another quarter end as period, or check that the manager files Form 13F",
+        "pass another quarter_end, or check that the manager files Form 13F",
         manager=manager,
     )
 
@@ -195,7 +195,7 @@ def route_error(exc: Exception, *, periodic: bool = True, **context: Any) -> dic
         return make_error("upstream_error", _FAILED, **context)
     status = exc.response.status_code
     if status == 409:
-        return make_error("rebuilt", _REBUILT + ("the same period and no build" if periodic else "no build"), **context)
+        return make_error("rebuilt", _REBUILT + ("the same quarter_end and no build" if periodic else "no build"), **context)
     try:
         body = exc.response.json()
     except Exception:  # noqa: BLE001 - a body that is not the route's JSON
@@ -297,7 +297,7 @@ async def manager_from_route(
 def _unstored(symbol: str, period: Optional[str] = None, what: str = "SEC ownership data is") -> dict[str, Any]:
     """``not_found`` for a route's 404 (a period it refuses, or a symbol it does not know): no *what* stored."""
     detail = (
-        f"no {what} stored for {symbol} for {period}; pass another quarter end as period, or check that {symbol} is "
+        f"no {what} stored for {symbol} for {period}; pass another quarter_end, or check that {symbol} is "
         f"a US-listed ticker" if period
         else f"no {what} stored for {symbol}; check that it is a US-listed ticker"
     )
@@ -381,6 +381,6 @@ async def breakdown_from_route(
         return _unstored(symbol, period)
     return make_response(
         _record(body["data"], BREAKDOWN_FIELDS), source=body.get("publisher") or "sec", symbol=symbol,
-        period=body.get("period", period),
+        period=body.get("period", period), quarter_end=body.get("period", period),
     )
 

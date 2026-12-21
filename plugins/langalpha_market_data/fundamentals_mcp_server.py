@@ -2,8 +2,8 @@
 """Fundamentals MCP Server.
 
 Fundamental data for programmatic analysis via MCP. A CN listing is served
-first from LangAlpha Data (vendor Tushare), whose rows come in FMP's camelCase
-shape; every other listing, and any CN miss, comes from FMP. A CN read that
+first from LangAlpha Data (vendor Tushare). FMP serves the other listings
+and any CN miss. Both sources return the same snake_case fields. A CN read that
 failed, rather than came back empty, still falls back to FMP, but the answer
 then says so (`fallback_from`), and an FMP miss after it is an error.
 Insider trades and technical indicators come from FMP alone. The ownership tools read LangAlpha Data's SEC store when it is configured;
@@ -14,9 +14,9 @@ are unavailable. `source` names the vendor that answered, and the envelope
 around `data` is the standard market-data contract (AGENT_CONTRACT.md).
 
 Tools:
-- get_financial_statements: Raw income/balance/cash flow (multi-year)
-- get_financial_ratios: Raw ratios and key metrics (multi-year)
-- get_growth_metrics: Raw growth rates (multi-year)
+- get_financial_statements: Income/balance/cash flow (multi-year)
+- get_financial_ratios: Ratios and key metrics (multi-year)
+- get_growth_metrics: Growth rates (multi-year)
 - get_analyst_ratings: Consensus target, rating counts, rating changes, price targets
 - get_analyst_estimates: Consensus estimates by fiscal period
 - get_earnings_surprises: Reported EPS and revenue against consensus
@@ -30,7 +30,7 @@ Tools:
 - get_dividends_and_splits: Dividend history and stock split history
 - get_shares_float: Shares float, outstanding shares, and float percentage
 - get_key_executives: Key executives with title and compensation
-- get_technical_indicator: Technical indicators (RSI, EMA, MACD, etc.)
+- get_technical_indicator: Technical indicators (RSI, EMA, SMA, etc.)
 """
 
 # NOTE: Tool docstrings in this file are hand-tuned agent prompt surface (parsed
@@ -41,9 +41,9 @@ Tools:
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - put the repository root on sys.path
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
 
 import asyncio
 import logging
@@ -67,15 +67,23 @@ from data_client.normalize import (
     listing_currency,
     minor_unit_places,
     populated,
+    scale_price,
     series_labels,
 )
 from data_client.langalpha_data import close_langalpha_data_mcp_client, get_langalpha_data_mcp_client
 from data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
-from mcp_servers._envelope import error_from_exception, make_error, make_response
+from mcp_servers._envelope import (
+    chronological,
+    error_from_exception,
+    limit_error,
+    make_error,
+    make_response,
+    resolve_interval,
+)
 from mcp_servers._ownership_tools import register as register_ownership_tools
 from mcp_servers._inputs import READ_ONLY, Ticker
+from mcp_servers._market import NormalizedMarketServer
 from mcp_servers._schemas import (
-    ANY,
     BAR_LABELS,
     FALLBACK_FROM,
     INT,
@@ -83,7 +91,7 @@ from mcp_servers._schemas import (
     RECORDS_BY_KEY,
     STR,
     described,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
 from market_protocol import InstrumentRef
@@ -101,7 +109,7 @@ logger = logging.getLogger(__name__)
 _lifespan = closing_lifespan(close_langalpha_data_mcp_client, close_fmp_client)
 
 
-mcp = MCPServer("FundamentalsMCP", lifespan=_lifespan)
+mcp = NormalizedMarketServer("FundamentalsMCP", lifespan=_lifespan)
 
 _SOURCE = "fmp"
 _SOURCE_TUSHARE = "tushare"
@@ -109,10 +117,8 @@ _CLIENT_UNAVAILABLE = "FMP client is unavailable"
 _UPSTREAM_FAILED = "FMP request failed"
 _CN_FAILED = "tushare failed"
 
-# The bar sizes the hosted technicals read accepts, in the order its refusal
-# lists them. FMP answers any other as a bare 400, so the refusal is made here,
-# in the hosted words, before FMP is asked.
-_BAR_SIZES = ("1min", "5min", "15min", "30min", "1hour", "4hour", "1day")
+_BAR_SIZES = {"1min", "5min", "15min", "30min", "1hour", "4hour", "1day"}
+_INDICATORS = ("rsi", "ema", "sma", "wma", "adx", "williams", "dema", "tema", "standardDeviation")
 
 _tushare_financial = None
 
@@ -196,21 +202,23 @@ async def _labels(read, what: str, disp: str) -> list:
         return []
 
 
+def _ordered(payload, data_type: str):
+    """Apply the same order to both sources after selecting the latest periods."""
+    if data_type == "key_executives":
+        return payload
+    if isinstance(payload, dict):
+        return {section: chronological(rows) for section, rows in payload.items()}
+    return chronological(payload)
+
+
 async def _from_fmp(disp: str, read, *, data_type: str, **extra) -> dict:
     """Answer a tool from FMP: *read* takes the client and returns the payload."""
     payload, error = await _fmp_read(disp, read)
     if error:
         return error
     return make_response(
-        payload or [], source=_SOURCE, symbol=disp, data_type=data_type, **extra
+        _ordered(payload or [], data_type), source=_SOURCE, symbol=disp, data_type=data_type, **extra
     )
-
-
-def _limit_error(disp: str, limit: int, most: int | None = None) -> dict | None:
-    if limit >= 1 and (most is None or limit <= most):
-        return None
-    span = f"between 1 and {most}" if most else "at least 1"
-    return make_error("invalid_argument", f"limit must be {span}, not {limit}", symbol=disp)
 
 
 async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) -> dict:
@@ -244,7 +252,7 @@ async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) ->
     else:
         if populated(data):
             return make_response(
-                data, source=_SOURCE_TUSHARE, symbol=disp, data_type=data_type, **extra
+                _ordered(data, data_type), source=_SOURCE_TUSHARE, symbol=disp, data_type=data_type, **extra
             )
         return await fmp()
     answer = await fmp()
@@ -261,8 +269,8 @@ async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) ->
 
 _OUT_GET_FINANCIAL_STATEMENTS = output_model(
     "GetFinancialStatementsOut",
-    envelope_schema(
-        ANY,
+    market_envelope_schema(
+        {"anyOf": [RECORDS, RECORDS_BY_KEY]},
         frame=("symbol",),
         echo={"data_type": STR, "statement_type": STR, "period": STR, **_FALLBACK},
     ),
@@ -286,15 +294,17 @@ async def get_financial_statements(
         limit: Number of periods (default 10).
 
     Returns:
-        dict: {symbol, count, data, source, data_type, statement_type, period,
+        dict: {symbol, currency?, count, data, units, source, data_type, statement_type, period,
         fallback_from?}. One statement_type → a list of period records; "all" →
         {income_statement, balance_sheet, cash_flow} lists with count the total.
-        Common camelCase fields: date, revenue, netIncome, eps, totalAssets,
-        operatingCashFlow. date is "YYYY-MM-DD"; records are newest-first.
+        Fields include date, revenue, net_income, eps, total_assets,
+        operating_cash_flow. date is "YYYY-MM-DD"; records are oldest first.
         fallback_from: source that failed before FMP answered. On error:
         {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
+    if refused := limit_error(limit, symbol=disp):
+        return refused
     api = _fmp_symbol(symbol)
 
     async def _cn_statements(ts: LangAlphaDataCnFinancialSource):
@@ -339,7 +349,7 @@ async def get_financial_statements(
 
 _OUT_GET_FINANCIAL_RATIOS = output_model(
     "GetFinancialRatiosOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={"data_type": STR, "period": STR, **_FALLBACK},
@@ -361,17 +371,19 @@ async def get_financial_ratios(
         limit: Number of periods (default 10).
 
     Returns:
-        dict: {symbol, count, data, source, data_type, period, fallback_from?}.
-        data is {key_metrics, ratios}: period records, newest first.
-        key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,
-        freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,
-        currentRatio, debtToEquityRatio, priceToEarningsRatio. source "tushare"
+        dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.
+        data is {key_metrics, ratios}: period records, oldest first.
+        key_metrics fields: market_cap, enterprise_value, ev_to_ebitda, ev_to_sales,
+        free_cash_flow_yield. ratios fields: net_profit_margin, return_on_equity,
+        current_ratio, debt_to_equity_ratio, price_to_earnings_ratio. source "tushare"
         rows lack both lists' price-based fields. date is "YYYY-MM-DD". A
         quarter row's flow-based fields cover that quarter alone; its P/E
         fields annualize the quarter's EPS (x4). fallback_from: source that
         failed before FMP answered. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
+    if refused := limit_error(limit, symbol=disp):
+        return refused
     api = _fmp_symbol(symbol)
 
     async def _cn_ratios(ts: LangAlphaDataCnFinancialSource):
@@ -396,7 +408,7 @@ async def get_financial_ratios(
 
 _OUT_GET_GROWTH_METRICS = output_model(
     "GetGrowthMetricsOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={"data_type": STR, "period": STR, **_FALLBACK},
@@ -418,17 +430,16 @@ async def get_growth_metrics(
         limit: Number of periods (default 10).
 
     Returns:
-        dict: {symbol, count, data, source, data_type, period, fallback_from?}.
-        data is {financial_growth, income_statement_growth}, each a list, newest
-        first; count is the total. financial_growth fields: date, revenueGrowth,
-        netIncomeGrowth, epsgrowth; income_statement_growth fields: date,
-        growthRevenue, growthNetIncome, growthEPS. Growth values are decimal
-        fractions (0.1 = 10%); a quarter row grows on the prior quarter, not the
-        year-ago one. Field names are FMP-native camelCase; date is
-        "YYYY-MM-DD". fallback_from: source that failed before FMP answered.
+        dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.
+        data is {financial_growth, income_statement_growth}, each a list, oldest
+        first. Both include date ("YYYY-MM-DD"), revenue_growth, net_income_growth
+        and eps_growth as fractions (0.1 = 10%). Quarterly growth compares consecutive
+        quarters. count sums both lists. fallback_from identifies a failed source.
         On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
+    if refused := limit_error(limit, symbol=disp):
+        return refused
     api = _fmp_symbol(symbol)
 
     async def _fmp_growth(client):
@@ -451,7 +462,7 @@ async def get_growth_metrics(
 _MAX_RATING_ROWS = 100
 _OUT_GET_ANALYST_RATINGS = output_model(
     "GetAnalystRatingsOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={
@@ -480,18 +491,18 @@ async def get_analyst_ratings(
         limit: Rows per list, 1 to 100.
 
     Returns:
-        dict: {symbol, currency?, count, data, source, data_type}. data is
+        dict: {symbol, currency?, count, data, units, source, data_type}. data is
         {target_consensus, rating_counts, rating_actions, price_targets}, lists
-        newest first; count sums them. target_consensus: at most one row
-        {high, low, median, mean}. rating_counts, monthly: date, strongBuy,
-        buy, hold, sell, strongSell. rating_actions: date, gradingCompany,
-        previousGrade, newGrade, action. price_targets: date, analystCompany,
-        priceTarget, priceWhenPosted, newsTitle, newsURL.
+        oldest first; count sums them. target_consensus: at most one row
+        {high, low, median, mean}. rating_counts, monthly: date, strong_buy,
+        buy, hold, sell, strong_sell. rating_actions: date, grading_company,
+        previous_grade, new_grade, action. price_targets: date, analyst_company,
+        price_target, price_when_posted, news_title, news_url.
         Prices in currency, dates "YYYY-MM-DD". On error: {error: <code>,
         detail, symbol}.
     """
     disp = _canonical(symbol)
-    if refused := _limit_error(disp, limit, _MAX_RATING_ROWS):
+    if refused := limit_error(limit, _MAX_RATING_ROWS, symbol=disp):
         return refused
     api = _fmp_symbol(symbol)
     places = minor_unit_places(symbol)
@@ -525,7 +536,7 @@ async def get_analyst_ratings(
 
 _OUT_GET_ANALYST_ESTIMATES = output_model(
     "GetAnalystEstimatesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={
@@ -557,16 +568,16 @@ async def get_analyst_estimates(
             (default 10).
 
     Returns:
-        dict: {symbol, currency?, count, data, source, data_type, period}. data:
-        list, latest period end first, of date (period end, "YYYY-MM-DD"),
-        revenueAvg, revenueLow, revenueHigh, the same for ebitda, ebit,
-        netIncome, sgaExpense and eps, numAnalystsRevenue, numAnalystsEps.
+        dict: {symbol, currency?, count, data, units, source, data_type, period}. data:
+        list, earliest period end first, of date (period end, "YYYY-MM-DD"),
+        revenue_avg, revenue_low, revenue_high, the same for ebitda, ebit,
+        net_income, sga_expense and eps, num_analysts_revenue, num_analysts_eps.
         Figures are in currency (the filings') and EPS on the statements'
         per-share basis; null means no estimate. On error: {error: <code>,
         detail, symbol}.
     """
     disp = _canonical(symbol)
-    if refused := _limit_error(disp, limit):
+    if refused := limit_error(limit, symbol=disp):
         return refused
     api = _fmp_symbol(symbol)
     answer, error = await _fmp_read(disp, lambda client: asyncio.gather(
@@ -577,7 +588,7 @@ async def get_analyst_estimates(
         return error
     rows, statements = answer
     return make_response(
-        estimate_rows(rows or []),
+        chronological(estimate_rows(rows or [])),
         source=_SOURCE,
         symbol=disp,
         currency=(statements or [{}])[0].get("reportedCurrency"),
@@ -588,7 +599,7 @@ async def get_analyst_estimates(
 
 _OUT_GET_EARNINGS_SURPRISES = output_model(
     "GetEarningsSurprisesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={
@@ -616,17 +627,17 @@ async def get_earnings_surprises(
         limit: Reports, the next scheduled one included (default 12).
 
     Returns:
-        dict: {symbol, currency?, count, data, source, data_type}. data: list,
-        newest first, of date (announcement day), fiscalDateEnding (end of
+        dict: {symbol, currency?, count, data, units, source, data_type}. data: list,
+        oldest first, of date (announcement day), fiscal_date_ending (end of
         the quarter or half-year reported; null if still to come or
-        unmatched), epsActual, epsEstimated, revenueActual, revenueEstimated;
+        unmatched), eps_actual, eps_estimated, revenue_actual, revenue_estimated;
         actuals are null for a report to come. EPS is the consensus basis,
-        which often leaves out one-time items, unlike statement epsDiluted.
+        which often leaves out one-time items, unlike statement eps_diluted.
         currency is present only for a US listing that files in US dollars.
         Dates are "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
-    if refused := _limit_error(disp, limit):
+    if refused := limit_error(limit, symbol=disp):
         return refused
     api = _fmp_symbol(symbol)
     answer, error = await _fmp_read(disp, lambda client: asyncio.gather(
@@ -641,7 +652,7 @@ async def get_earnings_surprises(
     # them: a foreign issuer's rows mix dollar estimates with home-currency actuals.
     files_in_usd = bool(statements) and statements[0].get("reportedCurrency") == "USD"
     return make_response(
-        surprise_rows(reports or [], statements),
+        chronological(surprise_rows(reports or [], statements)),
         source=_SOURCE,
         symbol=disp,
         currency="USD" if symbol_market(disp) == "us" and files_in_usd else None,
@@ -651,7 +662,7 @@ async def get_earnings_surprises(
 
 _OUT_GET_INSIDER_TRADES = output_model(
     "GetInsiderTradesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={"data_type": STR},
@@ -672,18 +683,20 @@ async def get_insider_trades(
         limit: Number of recent transactions (default 50).
 
     Returns:
-        dict: {symbol, count, data, source, data_type}. data is {trades, stats},
-        each a list; count is the total across both. trades fields, newest
-        first: filingDate, transactionDate, reportingName, transactionType,
-        securitiesTransacted, price (null when the filing states none). Only
+        dict: {symbol, count, data, units, source, data_type}. data is {trades, stats},
+        oldest first by filing date and quarter. count sums both lists.
+        trades: filing_date, transaction_date, reporting_name, transaction_type,
+        securities_transacted, price (null when the filing states none). Only
         "P-Purchase" and "S-Sale" are open-market trades; others are awards,
         exercises or tax withholding.
-        stats, one row per calendar quarter: year, quarter, totalPurchases,
-        totalSales (counts of P and S trades), totalAcquired, totalDisposed
-        (shares, all transaction types). Field names are FMP-native camelCase;
+        stats, one row per calendar quarter: year, quarter, total_purchases,
+        total_sales (counts of P and S trades), total_acquired, total_disposed
+        (shares, all transaction types).
         dates are "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
+    if refused := limit_error(limit, symbol=disp):
+        return refused
     api = _fmp_symbol(symbol)
     try:
         client = await get_fmp_client()
@@ -695,7 +708,10 @@ async def get_insider_trades(
         stats = await client.get_insider_trade_stats(api)
 
         return make_response(
-            {"trades": trades or [], "stats": stats or []},
+            {
+                "trades": chronological(trades or [], "filingDate"),
+                "stats": sorted(stats or [], key=lambda r: (str(r.get("year")), str(r.get("quarter")))),
+            },
             source=_SOURCE,
             symbol=disp,
             data_type="insider_trades",
@@ -710,7 +726,7 @@ register_ownership_tools(mcp)
 
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
     "GetDividendsAndSplitsOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={"data_type": STR, **_FALLBACK},
@@ -728,12 +744,12 @@ async def get_dividends_and_splits(
         symbol: Ticker — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source, data_type, fallback_from?}. data is
-        {dividends, splits}, each a list, newest first; count is the total
-        across both. dividends fields: date, recordDate, paymentDate,
-        declarationDate, adjDividend (split-adjusted), dividend (as paid), yield
-        (percent, 0.34 = 0.34%), frequency. splits fields: date, numerator,
-        denominator. Field names are FMP-native camelCase; date is "YYYY-MM-DD".
+        dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is
+        {dividends, splits}, each a list, oldest first; count is the total
+        across both. dividends fields: date, record_date, payment_date,
+        declaration_date, adj_dividend (split-adjusted), dividend (as paid), dividend_yield
+        (0.0034 = 0.34%), frequency. splits fields: date, numerator,
+        denominator.  date is "YYYY-MM-DD".
         fallback_from: source that failed before FMP answered. On error:
         {error: <code>, detail, symbol}.
     """
@@ -755,7 +771,7 @@ async def get_dividends_and_splits(
 
 _OUT_GET_SHARES_FLOAT = output_model(
     "GetSharesFloatOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={"data_type": STR, **_FALLBACK},
@@ -773,13 +789,13 @@ async def get_shares_float(
         symbol: Ticker — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source, data_type, fallback_from?}. data is
-        a list of records; count is the record total. Fields: symbol, date, freeFloat
-        (percent, 99.8 = 99.8%), floatShares, outstandingShares; an ADR counts
+        dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is
+        a list, oldest first. Fields: symbol, date, free_float_fraction
+        (0.998 = 99.8%), float_shares, outstanding_shares; an ADR counts
         ADS units, not ordinary shares. date is "YYYY-MM-DD": the day FMP
         refreshed the record, not the as-of date of the counts, which can be
         months older; an A-share row's date is the trading day of its counts.
-        Field names are FMP-native camelCase. fallback_from: source that failed
+        fallback_from: source that failed
         before FMP answered. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
@@ -802,7 +818,7 @@ async def get_shares_float(
 
 _OUT_GET_KEY_EXECUTIVES = output_model(
     "GetKeyExecutivesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol",),
         echo={"data_type": STR, **_FALLBACK},
@@ -821,10 +837,9 @@ async def get_key_executives(
         symbol: Ticker — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source, data_type, fallback_from?}. data is
+        dict: {symbol, count, data, units, source, data_type, fallback_from?}. data is
         a list of executive records; count is the record total. Fields: name,
-        title, pay, currencyPay, gender, yearBorn, titleSince. Field names are
-        FMP-native camelCase; pay is an integer in currencyPay units; not
+        title, pay, currency_pay, gender, year_born, title_since. pay is an integer in currency_pay units; not
         time-ordered. fallback_from: source that failed before FMP answered.
         On error: {error: <code>, detail, symbol}.
     """
@@ -841,14 +856,16 @@ async def get_key_executives(
 
 _OUT_GET_TECHNICAL_INDICATOR = output_model(
     "GetTechnicalIndicatorOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
-        frame=("symbol",),
+        frame=("symbol", "interval", "currency", "timezone"),
         echo={
             "data_type": STR,
+            "asset_class": STR,
             "indicator": STR,
-            "period": described(INT, "Indicator lookback length."),
-            "timeframe": described(STR, "FMP-native bar size."),
+            "lookback": described(INT, "Indicator lookback in bars."),
+            "period": described(INT, "Legacy echo of lookback."),
+            "timeframe": described(STR, "Legacy echo of interval."),
             **BAR_LABELS,
         },
     ),
@@ -858,34 +875,41 @@ _OUT_GET_TECHNICAL_INDICATOR = output_model(
 @mcp.tool(annotations=READ_ONLY)
 async def get_technical_indicator(
     symbol: Ticker,
-    indicator: Annotated[str, Field(examples=["rsi"])],
-    period: int = 14,
-    timeframe: str = "1day",
+    indicator: Annotated[str, Field(examples=["rsi"], json_schema_extra={"enum": list(_INDICATORS)})],
+    lookback: int = 14,
+    interval: str = "1day",
 ) -> _OUT_GET_TECHNICAL_INDICATOR:
-    """Fetch a technical indicator time series over OHLCV bars.
+    """Fetch a technical indicator over OHLCV bars.
 
     Args:
         symbol: Ticker, e.g. "AAPL", "0700.HK", "600519.SH".
-        indicator: FMP name — "rsi", "ema", "sma", "wma", "adx", "williams".
-        period: Lookback length (default 14).
-        timeframe: FMP-native bar — "1min"…"4hour", "1day" (default "1day").
+        indicator: rsi, ema, sma, wma, adx, williams, dema, tema, standardDeviation.
+        lookback: Number of bars per calculation.
+        interval: 1min|5min|15min|30min|1hour|4hour|1day.
 
     Returns:
-        dict: {symbol, count, data, source, data_type, indicator, period,
-        timeframe, price_treatment, in_progress?}. data: list of {date, open,
-        high, low, close, volume, <indicator>} newest first, field names
-        FMP-native camelCase. date is "YYYY-MM-DD" (1day) or
-        "YYYY-MM-DD HH:MM:SS" (intraday). price_treatment:
-        raw|split_adjusted|dividend_adjusted. in_progress: date of the newest
-        bar while it forms. On error: {error: <code>, detail, symbol}.
+        dict: {symbol, interval, currency?, timezone?, count, data, units, source,
+        data_type, indicator, lookback, price_treatment, in_progress?}. data:
+        {date, open, high, low, close, volume, <indicator>} rows, oldest first.
+        Index prices in points, others in major currency units.
+        Exchange-local date "YYYY-MM-DD[THH:MM:SS]".
+        price_treatment:
+        raw|split_adjusted|dividend_adjusted. in_progress: date of a forming
+        bar. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
-    if timeframe not in _BAR_SIZES:
+    canonical, err = resolve_interval(interval, _BAR_SIZES, symbol=disp)
+    if err is not None:
+        return err
+    key = indicator.strip().lower()
+    indicator = "standardDeviation" if key in {"standarddeviation", "standard_deviation"} else key
+    if indicator not in _INDICATORS:
         return make_error(
-            "invalid_argument",
-            f"timeframe must be one of {', '.join(_BAR_SIZES)}, not {timeframe!r}",
-            symbol=disp,
+            "invalid_argument", f"indicator must be one of {', '.join(_INDICATORS)}.",
+            symbol=disp, supported=list(_INDICATORS),
         )
+    if lookback < 1:
+        return make_error("invalid_argument", "lookback must be at least 1.", symbol=disp)
     api = _fmp_symbol(symbol)
     try:
         client = await get_fmp_client()
@@ -895,17 +919,27 @@ async def get_technical_indicator(
     ref = _equity_ref(symbol)
     try:
         data = await client.get_technical_indicator(
-            api, indicator=indicator, period=period, timeframe=timeframe
+            api, indicator=indicator, period=lookback, timeframe=canonical
         )
         rows = data or []
-        if timeframe == "1day":
+        if canonical == "1day":
             # FMP stamps a daily row with a midnight time; the contract is a bare date.
             rows = [
                 {**row, "date": str(row["date"])[:10]}
                 if isinstance(row, dict) and row.get("date") else row
                 for row in rows
             ]
-        newest = rows[0].get("date") if rows and isinstance(rows[0], dict) else None
+        places = minor_unit_places(symbol)
+        if places:
+            fields = ["open", "high", "low", "close"]
+            if indicator not in {"rsi", "williams", "adx"}:
+                fields.append(indicator)
+            rows = [
+                {**row, **{k: scale_price(row[k], places) for k in fields if k in row}}
+                for row in rows
+            ]
+        rows = chronological(rows)
+        newest = rows[-1].get("date") if rows else None
 
         return make_response(
             rows,
@@ -913,9 +947,14 @@ async def get_technical_indicator(
             symbol=disp,
             data_type="technical_indicator",
             indicator=indicator,
-            period=period,
-            timeframe=timeframe,
-            **series_labels(_SOURCE, ref, timeframe, newest),
+            interval=canonical,
+            lookback=lookback,
+            currency=listing_currency(ref),
+            timezone=ref.tz if ref else None,
+            period=lookback,
+            timeframe=canonical,
+            **({"asset_class": "index"} if ref and ref.asset_class == AssetClass.INDEX else {}),
+            **series_labels(_SOURCE, ref, canonical, newest),
         )
 
     except Exception as e:  # noqa: BLE001

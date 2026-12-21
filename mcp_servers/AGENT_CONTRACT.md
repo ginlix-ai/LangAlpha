@@ -1,9 +1,12 @@
 # Agent-Facing Market-Data Contract
 
-The agent learns how to call these tools from their docstrings and input
-schemas. Agent-authored code consumes the return values at runtime. Both
-are therefore contracts. This document is the single
-authority for the market-data MCP servers (`price_data`, `options`, `fundamentals`,
+The prompt and generated Python wrappers share each tool's input schema.
+The four LangAlpha market-data servers use `compact` exposure. Their signatures
+show defaults, short enums and collection types. The generated docs carry
+the full docstring, including output fields, units and provider rules.
+Agent-authored code consumes the return values at runtime. The schema,
+docstring and results are all contracts. This document covers the
+market-data MCP servers (`price_data`, `options`, `fundamentals`,
 `macro`, `yf_*`).
 
 **Direct LangChain tools follow a different `Returns:` rule.** `src/tools/` and
@@ -15,6 +18,128 @@ applies to them, and conforming them to the envelope standard is a mistake: thei
 shared by both surfaces are in **`src/tools/AGENTS.md`**, which is the general
 contract; this file is the market-data MCP specialisation of it.
 
+## Shared market-data arguments
+
+Native finance tools and the `price_data`, `options`, `fundamentals` and
+`macro` servers share these keywords. The contract tests compare the public
+schemas, including the entire options-chain parameter list and its defaults.
+The two paths have different readers. Native tools return a report and an
+artifact, while the MCP wrappers return the envelope below.
+
+| Meaning | Public argument | Prior spelling supported where applicable |
+| --- | --- | --- |
+| One instrument | `symbol` | `underlying`, `underlying_ticker`, `options_ticker`, `ticker` |
+| Batch | `symbols` (list of strings) | `tickers`, `options_tickers` (including CSV) |
+| Observation window | `start_date`, `end_date` | `from_date`, `to_date` |
+| Asset class | `asset_class` | `asset_type` |
+| Economic or technical series | `indicator` | `name` on economic series |
+| Bar size | `interval` (default `1day`) | `timeframe` on technical series and chart layers |
+| Technical calculation length in bars | `lookback` | `period` on technical series |
+| Ownership reporting date | `quarter_end` | `period` on ownership reads |
+| Statement or estimate frequency | `period` (`annual` or `quarter`) | unchanged |
+| Row or period cap | `limit` (positive) | unchanged |
+| Inclusive strike filters | `strike_min`, `strike_max` | `strike_price_gte`, `strike_price_lte` |
+
+An option chain takes the underlying's `symbol`. The MCP envelope echoes it.
+Each row's `symbol` identifies a contract and feeds option prices or snapshots.
+Existing readers can still use the row's `ticker`. Both chain tools default to
+20 contracts and accept up to 1000. The bundled MCP previously defaulted to 50.
+Expiration filters remain `expiration_date_gte` and `expiration_date_lte`.
+
+The quote tool takes `stock` or `index` and accepts the previous `stocks` and
+`indices` spellings. Asset history supports `stock`, `commodity`, `crypto` and
+`forex`. The chart layer tool accepts `interval` and retains `timeframe` on
+stored chart identities and artifacts.
+
+Yahoo follows the shared names for instruments, row limits, intervals and
+calendar dates where applicable. Yahoo history takes an inclusive `start_date`
+and exclusive `end_date`, and still accepts `start` and `end`. Its history `period` is a duration, statements
+accept `quarterly`, and sector and industry keys are Yahoo slugs. These provider
+conventions are outside the cross-server parity test.
+
+The bundled servers and generated Python wrappers translate old keywords before
+calling a tool. Unknown keywords and duplicate spellings fail before a fetch.
+Clients validating against `inputSchema` should send the public names. The
+generator uses the required fields’ `examples` to build a runnable call. The wrapper generator also reads
+`x-argument-aliases` and `x-legacy-csv` on trusted servers. An HTTP implementation
+must handle the new arguments and result order before publishing the updated
+`contract/market_data.tools.json`.
+
+**Order change for existing scripts.** Fundamentals, macro and short-data
+histories now run oldest first within the selected window. Check for an empty
+list and use `rows[-1]` for the latest date in each series. Estimates and
+calendars can include future dates. Rankings and paged filings retain their
+documented order.
+
+## Result units
+
+The seven native market-data tools and the four LangAlpha MCP servers share
+one contract. Every successful response has `data` and `units`. Native tools
+put these in their artifact. Their Markdown and cards display percentages.
+The price card reads `data.ohlcv` and `data.stats`. The options, movers and
+screener cards read `data` directly. The market overview uses `data.indices`
+and `data.sectors` lists. An index row has a `symbol`, `ohlcv` and `stats`.
+Its units have stable paths such as `indices.stats.volatility`. Saved cards can still read their earlier
+`ohlcv`, `stats` or `results` fields. Use `data` for arithmetic. Yahoo and brokers use their own contracts.
+
+Read `units` relative to `data`, joining nested fields with dots and skipping
+array indexes. For example, `units["session.change_fraction"]` describes
+`data[0]["session"]["change_fraction"]`. Empty data can have an empty map.
+Envelope fields like `count` and pagination offsets are outside that map.
+The screener compares London price thresholds in pence and returns prices in
+pounds. The four servers publish the shared unit rule in `x-compact-note`
+so their compact listing shows it once.
+
+### Migrating saved scripts
+
+Update field access and calculations together, including scheduled jobs and
+external HTTP servers. Remove manual division by 100 on converted rates.
+Remove multipliers for billions, millions and thousands on economic series.
+Economic series keep the key `value` and calendars keep `actual`, `estimate`,
+`previous` and `change`. Old formulas can silently produce wrong results.
+Check the series or row unit before using these fields in an automation.
+Both growth sections use `revenue_growth`, `net_income_growth` and `eps_growth`.
+In company performance, `return_1d` and `return_ytd` are fractions.
+Read the latest observation with `rows[-1]` after checking for an empty result.
+
+| Quantity | Previous field and value | Current field and value | Unit |
+|---|---|---|---|
+| Ten-year Treasury yield | `year10=4.5` | `year_10_rate=0.045` | `fraction` |
+| Equity risk premium | `totalEquityRiskPremium=5.5` | `total_equity_risk_premium=0.055` | `fraction` |
+| Institutional stake | `pctheld=0.057` | `pct_held=0.057` | `fraction` |
+| Option volatility | `implied_volatility=0.25` | `implied_volatility=0.25` | `fraction` |
+| Option return | `session.change_percent=4` | `session.change_fraction=0.04` | `fraction` |
+| Short volume share | `short_volume_ratio=43.3` | `short_volume_fraction=0.433` | `fraction` |
+| Free float share | `freeFloat=99.8` | `free_float_fraction=0.998` | `fraction` |
+| Dividend yield | `yield=0.34` | `dividend_yield=0.0034` | `fraction` |
+| GDP in USD | `value=32.5` billion | `value=32500000000` | `currency` |
+| Nonfarm payrolls | `value=134.5` thousand | `value=134500` | `persons` |
+| CPI | `value=309.1` | `value=309.1` | `index` |
+
+`data` uses snake_case for field names. It preserves symbols and segment
+labels used as dictionary keys. Rates, growth and margins use fractions. Multiply
+by 100 once for display as a percentage. A P/E of 20 remains 20. Stock volume
+counts shares and option volume counts contracts. For a recognized crypto
+or FX pair, volume has provider-specific units. Explicit pairs such as
+`BTC-USD` use the pair endpoint even through `get_stock_data`. Prices use major currency
+units. Prefer a row's `reported_currency` for financial statements and the
+listing currency for quotes. Missing currency is unknown. No FX conversion
+takes place. Exchange-local times use an ISO date and time separated by `T`
+with the envelope timezone where known. Converted epoch timestamps include
+their UTC offset.
+
+A conflicting pair of provider fields or a failed unit conversion leaves the
+affected value null. Check `unit_warnings` for the affected paths. Matching
+aliases coalesce and a missing alias does not erase a known value.
+
+A `per_row` path varies within the result. Use the calendar row's `unit`, or
+`sh_prn` for shares versus principal on a manager filing. Calendar abbreviations
+K, M, B and T become absolute numbers without assuming the event measures money.
+Treat `unknown` and `provider` as unverified scales. Check the source before
+using them in arithmetic. The shared conversion table lives in
+`src/data_client/market_units.py`. Extend it with a provider example and a
+test at the tool boundary. Never infer a scale from the size of a number.
+
 ## Success envelope
 
 ```python
@@ -24,6 +149,7 @@ contract; this file is the market-data MCP specialisation of it.
     "currency": "HKD",             # ISO 4217 of the price fields, when known
     "timezone": "Asia/Hong_Kong",  # IANA tz of timestamp strings, when known
     "count": 3,                    # plain int — total records in `data`
+    "units": {"close": "currency", "volume": "shares"},  # sample paths
     "data": [...],                 # THE record payload — always this key
     "source": "langalpha-data",    # provider that served the request
     # tool-specific echo keys (period, data_type, ...) may follow
@@ -34,13 +160,14 @@ Rules:
 
 - **`data` is the one payload key** — never `rows`, `results`, or per-tool names.
   A list of records, or a dict of lists for multi-section payloads (e.g. all three
-  financial statements); `count` is then the total across sections.
+  financial statements). `count` is the total across sections. A single
+  summary such as the ownership breakdown is an object with a count of one.
 - **Time-ordered lists are ascending (oldest → newest)**, stated in the docstring.
   A list that is not a time series states its own order instead: a ranked list
   (13F holders by shares, a portfolio by value) names its ranking, and a list of
   filings read a page at a time (Form 144 notices) runs newest filed first, so
   its first page holds the latest.
-- **Timestamps** are exchange-local strings `"YYYY-MM-DD"` or `"YYYY-MM-DD HH:MM:SS"`,
+- **Timestamps** are exchange-local strings `"YYYY-MM-DD"` or `"YYYY-MM-DDTHH:MM:SS"`,
   self-described by the envelope `timezone`.
 - **Prices are major units** of `currency` (pence/GBX converted to pounds, etc.).
 - **Symbols** go through `market_protocol.symbology` at the boundary; the echoed
@@ -52,9 +179,8 @@ Rules:
   Provider-native spellings (`1m`, `1wk`, `daily`, ...) are accepted as input aliases
   and normalized; native-only granularities a provider supports may pass through but
   must be documented in that tool's docstring.
-- Vendor-native record payloads (FMP fundamentals/macro) may stay raw inside `data`,
-  but the envelope around them is standard and the docstring names the key leaf
-  fields and says the field names are vendor-native.
+- The four LangAlpha servers return snake_case rows. Document the fields
+  that reach the caller after normalization. Yahoo can retain vendor fields.
 - **A read a page or row cap cut short says so**: `truncated: true` beside `data`
   (`make_response(truncated=...)`), absent on a complete read. A cut read keeps
   the end its reader wants and the docstring names the end lost: price and rate
@@ -115,10 +241,12 @@ Construction rules (both SDK eras derive these identically):
   `anyOf` of the arms' required-key sets (`["count","data","source"]` vs
   `["error","detail"]`). Never a root `anyOf` (breaks pre-2026 `tools/list`
   parsers) and never a Python union annotation (the SDK nests unions under a
-  `result` wrapper).
+  `result` wrapper). The four LangAlpha servers also require
+  `units` on success.
 - Envelope tools build schemas with `envelope_schema(data_shape, frame=, echo=)`;
   `data` is described at container level only (`RECORDS`, `RECORDS_BY_KEY`,
-  `OBJECT`, `OBJECTS_BY_KEY`, `ANY`) — never per-record field typing.
+  `OBJECT`, `OBJECTS_BY_KEY`, `ANY`). Financial statements use a nested
+  `anyOf` for `RECORDS` and `RECORDS_BY_KEY` depending on `statement_type`.
 - An arm's required set must hold for **every** reply on that arm: the v2 SDK
   client auto-validates results, so a reply matching neither arm fails the call.
 
@@ -129,7 +257,7 @@ schema edits up on their own — server files resync by content hash and
 
 ## Docstring standard
 
-Three sections, in order, moderate length (target ≤800 characters total):
+Use the sections below in order. Omit `Args` for a tool with no parameters. Target ≤800 characters total.
 
 ```
 <1-2 lines: what it does + when to use it.>
@@ -140,9 +268,9 @@ Args:
     interval: One of 1min|5min|15min|30min|1hour|4hour|1day.
 
 Returns:
-    dict: {symbol, interval, currency, timezone, count, data, source}.
+    dict: {symbol, interval, currency, timezone, count, data, units, source}.
     data: list of {date, open, high, low, close, volume}, ascending (oldest
-    first); date is exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in
+    first); date is exchange-local "YYYY-MM-DD[THH:MM:SS]"; prices in
     `currency` major units. On error: {error: <code>, detail}.
 ```
 

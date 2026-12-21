@@ -18,9 +18,11 @@ Tools:
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - add the repository root for script launch
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
+
+from mcp_servers._market import MarketDataServer
 
 import json
 import math
@@ -241,7 +243,7 @@ def _serialize_history(df: pd.DataFrame, price_divisor: float = 1.0) -> list[dic
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MCPServer("YFinancePriceMCP")
+mcp = MarketDataServer("YFinancePriceMCP")
 
 
 def _read_history(ticker: str, yf_interval: str, interval: str, window: dict) -> tuple[str, dict]:
@@ -276,14 +278,14 @@ _OUT_GET_STOCK_HISTORY = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_stock_history(
-    ticker: Ticker,
+    symbol: Ticker,
     period: str = "1y",
-    interval: str = "1d",
+    interval: str = "1day",
 ) -> _OUT_GET_STOCK_HISTORY:
     """Historical OHLCV price bars for one stock.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
         period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.
         interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native
             2m|90m|5d|3mo accepted; 4hour unsupported).
@@ -299,8 +301,8 @@ def get_stock_history(
     """
     yf_interval, echo_interval, err = _resolve_interval(interval)
     if err is not None:
-        return {**err, "symbol": boundary(ticker)[0]}
-    symbol, entry = _read_history(ticker, yf_interval, echo_interval, {"period": period})
+        return {**err, "symbol": boundary(symbol)[0]}
+    symbol, entry = _read_history(symbol, yf_interval, echo_interval, {"period": period})
     if "error" in entry:
         return entry
     if not entry["count"]:
@@ -354,7 +356,7 @@ def _history_batch(tickers: list[str], yf_interval: str, interval: str, window: 
                     "partial_symbol": symbol,
                     "earliest_returned": partial["data"][0]["date"],
                     "hint": (
-                        f"Fetch older {ticker} bars in shorter start/end ranges. "
+                        f"Fetch older {ticker} bars in shorter start_date/end_date ranges. "
                         "Retry remaining_tickers separately with the original arguments."
                     ),
                 }
@@ -398,20 +400,20 @@ _OUT_GET_MULTIPLE_STOCKS_HISTORY = output_model(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_multiple_stocks_history(
-    tickers: Tickers,
+    symbols: Tickers,
     period: str = "1y",
-    interval: str = "1d",
-    start: Optional[str] = None,
-    end: Optional[str] = None,
+    interval: str = "1day",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_MULTIPLE_STOCKS_HISTORY:
     """OHLCV history for several stocks.
 
     Args:
-        tickers: Symbols, e.g. ["AAPL", "0700.HK"].
+        symbols: Symbols, e.g. ["AAPL", "MSFT", "0700.HK"].
         period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.
         interval: 1min|5min|15min|30min|1hour|1day|1week|1month or 2m|90m|5d|3mo.
-        start: Inclusive YYYY-MM-DD. Set both dates to override period.
-        end: Exclusive YYYY-MM-DD.
+        start_date: Inclusive YYYY-MM-DD. Set both dates to override period.
+        end_date: Exclusive YYYY-MM-DD.
 
     Returns:
         dict: {interval, count (total bars), data, source, period or start/end}.
@@ -426,6 +428,7 @@ def get_multiple_stocks_history(
     if err is not None:
         return err
 
+    start, end = start_date, end_date
     if start is None and end is None:
         window = {"period": period}
     else:
@@ -433,13 +436,13 @@ def get_multiple_stocks_history(
             if not start or not end or date.fromisoformat(start) >= date.fromisoformat(end):
                 raise ValueError
         except ValueError:
-            return make_error("invalid_argument", "Supply YYYY-MM-DD dates with start before end.")
+            return make_error("invalid_argument", "Supply YYYY-MM-DD dates with start_date before end_date.")
         window = {"start": start, "end": end}
 
     # Even a retry list must fit if the first series fills the budget.
-    if len(json.dumps([tickers, window])) > 256 * 1024:
-        return make_error("invalid_argument", "Split tickers into smaller batches.")
-    return _history_batch(tickers, yf_interval, echo_interval, window)
+    if len(json.dumps([symbols, window])) > 256 * 1024:
+        return make_error("invalid_argument", "Split symbols into smaller batches.")
+    return _history_batch(symbols, yf_interval, echo_interval, window)
 
 
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
@@ -453,11 +456,11 @@ _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_dividends_and_splits(ticker: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
+def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
     """Full dividend and stock-split history for one ticker.
 
     Args:
-        ticker: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
         dict: {symbol, currency, timezone, count, data, source,
@@ -469,7 +472,7 @@ def get_dividends_and_splits(ticker: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
         factor (4.0 = 4-for-1); count is dividends + splits. On error:
         {error, detail, symbol} — not_found | upstream_error.
     """
-    symbol, yf_symbol, currency = boundary(ticker)
+    symbol, yf_symbol, currency = boundary(symbol)
     try:
         stock = yf.Ticker(yf_symbol)
         dividends_series = stock.dividends
@@ -511,12 +514,12 @@ _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS = output_model(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_multiple_stocks_dividends(tickers: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
+def get_multiple_stocks_dividends(symbols: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_DIVIDENDS:
     """Dividend history for several stocks in one call. Use to compare payout
     histories across tickers.
 
     Args:
-        tickers: Symbols, e.g. ["AAPL", "MSFT", "JNJ"].
+        symbols: Symbols, e.g. ["AAPL", "MSFT", "JNJ"].
 
     Returns:
         dict: {count, data, source, errors?}. data is keyed by canonical symbol
@@ -532,7 +535,7 @@ def get_multiple_stocks_dividends(tickers: Tickers) -> _OUT_GET_MULTIPLE_STOCKS_
     errors: list[dict] = []
     total = 0
 
-    for t in tickers:
+    for t in symbols:
         symbol, yf_symbol, currency = boundary(t)
         try:
             stock = yf.Ticker(yf_symbol)

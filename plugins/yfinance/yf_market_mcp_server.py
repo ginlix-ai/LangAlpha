@@ -13,9 +13,11 @@ sector/industry data — wrapped in the standard market-data envelope
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - add the repository root for script launch
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
+
+from mcp_servers._market import MarketDataServer
 
 from datetime import date, datetime, timedelta
 from typing import Annotated
@@ -53,7 +55,7 @@ _STALE_AFTER_SECONDS = 18 * 3600
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MCPServer("YFinanceMarketMCP")
+mcp = MarketDataServer("YFinanceMarketMCP")
 
 
 def _build_equity_query(filter_dict: dict) -> yf.EquityQuery:
@@ -74,14 +76,14 @@ _OUT_SEARCH_TICKERS = output_model("SearchTickersOut", envelope_schema(OBJECT))
 
 @mcp.tool(annotations=READ_ONLY)
 def search_tickers(
-    query: Annotated[str, Field(examples=["Apple"])], max_results: int = 8, news_count: int = 5
+    query: Annotated[str, Field(examples=["Apple"])], limit: int = 8, news_count: int = 5
 ) -> _OUT_SEARCH_TICKERS:
     """Look up tickers and related news by free-text keyword. Use to resolve a
     company name to symbols or scan headlines.
 
     Args:
         query: Keyword — company name or symbol, e.g. "apple", "AAPL".
-        max_results: Max ticker quotes to return (default 8).
+        limit: Max ticker quotes to return (default 8).
         news_count: Max news articles to return (default 5).
 
     Returns:
@@ -92,7 +94,7 @@ def search_tickers(
         upstream_error.
     """
     try:
-        s = yf.Search(query, max_results=max_results, news_count=news_count)
+        s = yf.Search(query, max_results=limit, news_count=news_count)
         return make_response(
             {
                 "quotes": [clean_value(q) for q in s.quotes],
@@ -159,7 +161,7 @@ def screen_stocks(
     filters: Annotated[list[dict], Field(examples=[[{"operator": "gt", "operands": ["percentchange", 3]}]])],
     sort_field: str = "percentchange",
     sort_asc: bool = False,
-    count: int = 25,
+    limit: int = 25,
 ) -> _OUT_SCREEN_STOCKS:
     """Screen equities with Yahoo filters on numeric/categorical criteria.
     Each filter is {operator, operands}; operators: gt, lt, gte, lte, eq, btwn,
@@ -170,7 +172,7 @@ def screen_stocks(
         filters: List of filter dicts (see above).
         sort_field: Field to sort by (default "percentchange").
         sort_asc: Ascending if True (default False).
-        count: Max rows (default 25, max 250).
+        limit: Max rows (default 25, max 250).
 
     Returns:
         dict: {count, data, source}. data is the Yahoo-native screen result
@@ -185,7 +187,7 @@ def screen_stocks(
         else:
             query = _build_equity_query({"operator": "AND", "operands": filters})
         result = clean_value(
-            yf.screen(query, sortField=sort_field, sortAsc=sort_asc, size=count)
+            yf.screen(query, sortField=sort_field, sortAsc=sort_asc, size=limit)
         )
         quotes = result.get("quotes", []) if isinstance(result, dict) else []
         traded = [
@@ -256,26 +258,26 @@ def get_predefined_screen(
 _OUT_GET_EARNINGS_CALENDAR = output_model(
     "GetEarningsCalendarOut",
     envelope_schema(
-        RECORDS, frame=("timezone",), echo={"start": STR, "end": STR, "truncated": BOOL}
+        RECORDS, frame=("timezone",), echo={"start_date": STR, "end_date": STR, "start": STR, "end": STR, "truncated": BOOL}
     ),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_earnings_calendar(
-    start: Annotated[str, Field(examples=["2025-10-27"])],
-    end: Annotated[str, Field(examples=["2025-10-31"])],
+    start_date: Annotated[str, Field(examples=["2025-10-27"])],
+    end_date: Annotated[str, Field(examples=["2025-10-31"])],
 ) -> _OUT_GET_EARNINGS_CALENDAR:
     """Earnings announcements scheduled within a date range. Use to find which
     companies report in a window.
     US listings only; at most 100 rows.
 
     Args:
-        start: Start date "YYYY-MM-DD".
-        end: End date "YYYY-MM-DD", inclusive.
+        start_date: Start date "YYYY-MM-DD".
+        end_date: End date "YYYY-MM-DD", inclusive.
 
     Returns:
-        dict: {start, end, timezone, count, data, source, truncated?}. data is
+        dict: {start_date, end_date, timezone, count, data, source, truncated?}. data is
         a list of records {symbol, company (may be null), marketcap,
         event_start_date, timing, eps_estimate, reported_eps, surprise_pct},
         largest marketcap first; event_start_date is "YYYY-MM-DD HH:MM:SS" in
@@ -283,15 +285,15 @@ def get_earnings_calendar(
         cap cut the smallest-cap rows. On error: {error, detail} —
         invalid_argument | upstream_error.
     """
+    bounds = dict(start_date=start_date, end_date=end_date, start=start_date, end=end_date)
     try:
-        first = date.fromisoformat(start)
-        after = date.fromisoformat(end) + timedelta(days=1)
+        first = date.fromisoformat(start_date)
+        after = date.fromisoformat(end_date) + timedelta(days=1)
     except ValueError:
         return make_error(
             "invalid_argument",
-            "start and end must be YYYY-MM-DD dates.",
-            start=start,
-            end=end,
+            "start_date and end_date must be YYYY-MM-DD dates.",
+            **bounds,
         )
     try:
         # Yahoo reads end as midnight, so the last day needs the day after;
@@ -303,7 +305,7 @@ def get_earnings_calendar(
         cut = {"truncated": True} if len(rows) >= _CALENDAR_ROWS else {}
         if rows.empty:
             return make_response(
-                [], source=SOURCE, timezone=_CALENDAR_ZONE, start=start, end=end
+                [], source=SOURCE, timezone=_CALENDAR_ZONE, **bounds
             )
         rows = rows[rows["Event Start Date"] < pd.Timestamp(after, tz="UTC")]
         rows = rows.assign(
@@ -313,16 +315,14 @@ def get_earnings_calendar(
             serialize_records(rows),
             source=SOURCE,
             timezone=_CALENDAR_ZONE,
-            start=start,
-            end=end,
+            **bounds,
             **cut,
         )
     except Exception as e:  # noqa: BLE001
         return make_error(
             "upstream_error",
             safe_detail("Earnings calendar", e),
-            start=start,
-            end=end,
+            **bounds,
         )
 
 

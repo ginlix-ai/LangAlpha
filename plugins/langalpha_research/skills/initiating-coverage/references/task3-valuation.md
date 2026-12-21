@@ -106,7 +106,7 @@ This workflow document focuses on execution steps. Reference the methodology fil
 
 **1. Determine Risk-Free Rate**
    - Use 10-year Treasury yield (check current rate)
-   - Call `get_treasury_rates` for the 10-year yield and print its as-of date beside it.
+   - Use `year_10_rate` from `get_treasury_rates` and print the row’s date beside the yield.
 
 **2. Determine Cost of Equity (CAPM)**
    ```
@@ -119,7 +119,7 @@ This workflow document focuses on execution steps. Reference the methodology fil
 
    Example:
    Cost of Equity = rf + beta x ERP
-   rf comes from get_treasury_rates with its as-of date; ERP comes from get_market_risk_premium, cited by its `method` and marked undated.
+   Use year_10_rate and total_equity_risk_premium as fractions directly in this formula.
    ```
 
 **3. Determine Cost of Debt**

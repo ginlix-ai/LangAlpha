@@ -144,11 +144,11 @@ def _trailing_tool_batch(messages: list[Any]) -> list[ToolMessage]:
 
 
 def _tool_call_symbols(args: Any) -> set[str]:
-    """Uppercased tickers referenced by a quote tool_call's args (`symbols`/`symbol`)."""
+    """Uppercased tickers referenced by a quote tool call, including the legacy batch spelling."""
     out: set[str] = set()
     if not isinstance(args, dict):
         return out
-    listed = args.get("symbols")
+    listed = args.get("symbols", args.get("tickers"))
     if isinstance(listed, list):
         out |= {s.upper() for s in listed if isinstance(s, str)}
     single = args.get("symbol")

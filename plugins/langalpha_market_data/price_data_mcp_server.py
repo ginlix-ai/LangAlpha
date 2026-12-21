@@ -27,9 +27,9 @@ identity, currency, timezone); prices are returned in major currency units
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - put the repository root on sys.path
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
 
 import asyncio
 import logging
@@ -84,7 +84,9 @@ try:
         error_from_upstream,
         make_error,
         make_response,
-        normalize_interval,
+        chronological,
+        limit_error,
+        resolve_interval,
     )
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers._envelope import (
@@ -92,20 +94,24 @@ except ModuleNotFoundError:  # imported as a package module (tests)
         error_from_upstream,
         make_error,
         make_response,
-        normalize_interval,
+        chronological,
+        limit_error,
+        resolve_interval,
     )
 
 from mcp_servers._dates import (
-    FROM_TO,
     NEW_YORK,
     Bounds,
+    DATE_BOUNDS,
     DateBoundError,
-    commodity_daily_days,
+    calendar_days,
     daily_days,
     intraday_window,
     whole_daily_days,
 )
 from mcp_servers._inputs import READ_ONLY, Ticker
+from data_client.market_units import bar_output
+from mcp_servers._market import NormalizedMarketServer
 from mcp_servers._schemas import (
     BAR_LABELS,
     FALLBACK_FROM,
@@ -116,7 +122,7 @@ from mcp_servers._schemas import (
     STR,
     TRUNCATED,
     described,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
 
@@ -135,6 +141,7 @@ _langalpha_data = get_langalpha_data_mcp_client()
 _STOCK_INTRADAY = {"1min", "5min", "15min", "30min", "1hour", "4hour"}
 _STOCK_INTERVALS = _STOCK_INTRADAY | {"1day"}
 # FMP commodity/crypto/forex intraday coverage is narrower.
+_ASSET_TYPES = ["stock", "commodity", "crypto", "forex"]
 _ASSET_INTRADAY = {"1min", "5min", "1hour"}
 _ASSET_INTERVALS = _ASSET_INTRADAY | {"1day"}
 
@@ -175,26 +182,6 @@ def _resolve(symbol: str, asset_class: Optional[AssetClass] = None) -> _Resolved
         return to_request_spelling(ref), to_legacy_api(ref), listing_currency(ref), ref.tz, ref
     except Exception:  # noqa: BLE001
         return symbol, symbol, None, None, None
-
-
-def _resolve_interval(
-    interval: str, served: set[str], *, symbol: str
-) -> tuple[Optional[str], Optional[dict]]:
-    """Normalize *interval* to canonical vocab, constrained to *served*.
-
-    Returns ``(canonical, None)`` on success or ``(None, error_envelope)`` for
-    unknown spellings and vocab this tool does not serve.
-    """
-    canonical = normalize_interval(interval)
-    if canonical is None or canonical not in served:
-        return None, make_error(
-            "unsupported_interval",
-            f"Interval {interval!r} is not supported by this tool.",
-            symbol=symbol,
-            interval=interval,
-            supported=sorted(served),
-        )
-    return canonical, None
 
 
 def _display_rows(
@@ -345,7 +332,6 @@ async def _fetch_stock_series(
     interval: str,
     start_date: Optional[str],
     end_date: Optional[str],
-    names: Bounds = ("start_date", "end_date"),
 ) -> tuple[Optional[dict], Optional[dict]]:
     """Fetch stock OHLCV: LangAlpha Data (CN daily, then US) → FMP fallback (global).
 
@@ -353,18 +339,26 @@ async def _fetch_stock_series(
     The success kwargs carry canonical ``symbol``/``interval``, ``currency``,
     ``timezone``, ``data`` (ascending), the resolved ``source``, and for
     CN and HK listings the local-language ``name``, whichever source served
-    the bars. *names* are the caller's names for the two bounds, which a
-    refusal quotes.
+    the bars.
     """
     # A bare ticker is the listing (COMP the stock, not the Nasdaq Composite);
     # only an index spelling (^GSPC, I:SPX, SPX.INDEX) asks for index bars.
     resolved = _resolve(symbol, asset_class=AssetClass.EQUITY)
+    ref = resolved[4]
+    if ref and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX):
+        # Explicit pair spellings resolve even with an equity hint. The stock
+        # endpoint silently returns no bars for these.
+        asset = "crypto" if ref.asset_class == AssetClass.CRYPTO else "forex"
+        return await _fetch_asset_series(symbol, asset, interval, start_date, end_date)
     (name, _), (ok, err) = await asyncio.gather(
         _names.display_names(resolved[1]),
-        _fetch_stock_bars(resolved, interval, start_date, end_date, names),
+        _fetch_stock_bars(resolved, interval, start_date, end_date),
     )
-    if ok is not None and name:
-        ok["name"] = name
+    if ok is not None:
+        if ref and ref.asset_class == AssetClass.INDEX:
+            ok["asset_class"] = "index"
+        if name:
+            ok["name"] = name
     return ok, err
 
 
@@ -373,10 +367,9 @@ async def _fetch_stock_bars(
     interval: str,
     start_date: Optional[str],
     end_date: Optional[str],
-    names: Bounds,
 ) -> tuple[Optional[dict], Optional[dict]]:
     display, legacy, currency, timezone, ref = resolved
-    canonical, err = _resolve_interval(interval, _STOCK_INTERVALS, symbol=display)
+    canonical, err = resolve_interval(interval, _STOCK_INTERVALS, symbol=display)
     if err is not None:
         return None, err
 
@@ -384,12 +377,13 @@ async def _fetch_stock_bars(
     if intraday and (not start_date or not end_date):
         return None, make_error(
             "invalid_argument",
-            f"{names[0]} and {names[1]} are required for intraday intervals "
+            "start_date and end_date are required for intraday intervals "
             "(YYYY-MM-DD or YYYY-MM-DD HH:MM).",
             symbol=display,
             interval=canonical,
         )
 
+    names = DATE_BOUNDS
     leg = next((leg for leg in _LEGS if leg.takes(resolved, intraday)), None)
     if leg is None:
         return await _fetch_chain_bars(resolved, canonical, start_date, end_date, names)
@@ -593,19 +587,19 @@ async def _fetch_chain_bars(
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MCPServer("PriceDataMCP", lifespan=_lifespan)
+mcp = NormalizedMarketServer("PriceDataMCP", lifespan=_lifespan)
 
 
 _NAME_ECHO = described(STR, "Local-language company name; CN and HK listings only, omitted elsewhere.")
 
 _OUT_GET_STOCK_DATA = output_model(
     "GetStockDataOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol", "interval", "currency", "timezone"),
         echo={
             **BAR_LABELS, "name": _NAME_ECHO, "truncated": TRUNCATED, "incomplete": INCOMPLETE,
-            "fallback_from": FALLBACK_FROM,
+            "fallback_from": FALLBACK_FROM, "asset_class": STR,
         },
     ),
 )
@@ -630,10 +624,10 @@ async def get_stock_data(
         end_date: Same format.
 
     Returns:
-        dict: {symbol, interval, currency?, timezone, count, data, source,
+        dict: {symbol, interval, currency?, timezone, count, data, units, source,
         price_treatment, name?, in_progress?, truncated?, incomplete?}. data:
         list of {date, open, high, low, close, volume} ascending (oldest first);
-        date exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in `currency` major
+        date exchange-local "YYYY-MM-DD[THH:MM:SS]"; prices in `currency` major
         units. price_treatment: raw|split_adjusted|dividend_adjusted.
         in_progress: date of a forming last bar; some daily feeds omit it.
         truncated: true if a size cap cut the oldest bars. incomplete: true if
@@ -642,16 +636,16 @@ async def get_stock_data(
     env, err = await _fetch_stock_series(symbol, interval, start_date, end_date)
     if err is not None:
         return err
-    return make_response(**env)
+    return bar_output("get_stock_data", make_response(**env))
 
 
 _OUT_GET_ASSET_DATA = output_model(
     "GetAssetDataOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("symbol", "interval", "currency", "timezone"),
         echo={
-            "asset_type": STR, **BAR_LABELS, "name": _NAME_ECHO,
+            "asset_class": STR, "asset_type": STR, **BAR_LABELS, "name": _NAME_ECHO,
             "truncated": TRUNCATED, "incomplete": INCOMPLETE, "fallback_from": FALLBACK_FROM,
         },
     ),
@@ -661,10 +655,10 @@ _OUT_GET_ASSET_DATA = output_model(
 @mcp.tool(annotations=READ_ONLY)
 async def get_asset_data(
     symbol: Annotated[str, Field(examples=["BTCUSD"])],
-    asset_type: Annotated[str, Field(examples=["crypto"])],
+    asset_class: Annotated[str, Field(examples=["crypto"], json_schema_extra={"enum": _ASSET_TYPES})],
     interval: str = "1day",
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_ASSET_DATA:
     """Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.
 
@@ -672,36 +666,42 @@ async def get_asset_data(
 
     Args:
         symbol: Commodity "GCUSD", crypto "BTCUSD", forex "EURUSD".
-        asset_type: stock|commodity|crypto|forex.
+        asset_class: stock|commodity|crypto|forex.
         interval: See above.
-        from_date: "YYYY-MM-DD[ HH:MM]".
-        to_date: Same format.
+        start_date: "YYYY-MM-DD[ HH:MM]".
+        end_date: Same format.
 
     Returns:
-        dict: {symbol, asset_type, interval, currency?, timezone, count, data,
+        dict: {symbol, asset_class, interval, currency?, timezone, count, data, units,
         source, price_treatment, name?, in_progress?, truncated?, incomplete?}.
         data: list of {date, open, high, low, close, volume} ascending; date
-        exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in `currency` major
+        exchange-local "YYYY-MM-DD[THH:MM:SS]"; prices in `currency` major
         units. price_treatment: raw|split_adjusted|dividend_adjusted.
         in_progress: date of a forming last bar. truncated: true if a size cap
         cut the oldest bars. incomplete: true if bars in the window are missing.
         On error: {error: <code>, detail}.
     """
-    at = asset_type.lower().strip()
-    if at not in {"stock", "commodity", "crypto", "forex"}:
+    at = asset_class.lower().strip()
+    if at not in _ASSET_TYPES:
         return make_error(
             "invalid_argument",
-            f"Invalid asset_type {asset_type!r}.",
-            supported=["stock", "commodity", "crypto", "forex"],
+            f"Invalid asset_class {asset_class!r}.",
+            supported=_ASSET_TYPES,
         )
 
     if at == "stock":
-        env, err = await _fetch_stock_series(symbol, interval, from_date, to_date, FROM_TO)
-        if err is not None:
-            return err
-        env["asset_type"] = at
-        return make_response(**env)
+        env, err = await _fetch_stock_series(symbol, interval, start_date, end_date)
+    else:
+        env, err = await _fetch_asset_series(symbol, at, interval, start_date, end_date)
+    if err is not None:
+        return err
+    env["asset_type"] = env.setdefault("asset_class", at)
+    return bar_output("get_asset_data", make_response(**env))
 
+
+async def _fetch_asset_series(
+    symbol: str, at: str, interval: str, start_date: str | None, end_date: str | None,
+) -> tuple[dict | None, dict | None]:
     # commodity / crypto / forex — FMP direct (the provider chain and LangAlpha Data
     # cover equities/indexes only). Currency + timezone from canonical identity.
     hint = {"crypto": AssetClass.CRYPTO, "forex": AssetClass.FX}.get(at)
@@ -715,15 +715,15 @@ async def get_asset_data(
         # and adjusts for nothing. FMP labels it in New York time, the zone the
         # ref keeps.
         ref = ref.model_copy(update={"mic": FUTURES_MIC, "calendar_id": FUTURES_MIC})
-    canonical, err = _resolve_interval(interval, _ASSET_INTERVALS, symbol=display)
+    canonical, err = resolve_interval(interval, _ASSET_INTERVALS, symbol=display)
     if err is not None:
-        return err
+        return None, err
 
     intraday = canonical not in DAILY_INTERVALS
-    if intraday and (not from_date or not to_date):
-        return make_error(
+    if intraday and (not start_date or not end_date):
+        return None, make_error(
             "invalid_argument",
-            "from_date and to_date are required for intraday intervals "
+            "start_date and end_date are required for intraday intervals "
             "(YYYY-MM-DD or YYYY-MM-DD HH:MM).",
             symbol=display,
             interval=canonical,
@@ -732,7 +732,7 @@ async def get_asset_data(
     try:
         client = await get_fmp_client()
     except Exception:  # noqa: BLE001
-        return make_error(
+        return None, make_error(
             "client_unavailable",
             "FMP client unavailable (FMP_API_KEY not configured).",
             symbol=display,
@@ -740,28 +740,25 @@ async def get_asset_data(
 
     window = None
     try:
-        # Bounds are read as the hosted tools read them (mcp_servers/_dates.py).
         if canonical in DAILY_INTERVALS:
+            lo, hi = daily_days(start_date, end_date)
             if at == "commodity":
-                lo, hi = commodity_daily_days(from_date, to_date)
                 rows = await client.get_commodity_price(symbol, from_date=lo, to_date=hi)
+            elif at == "crypto":
+                rows = await client.get_crypto_price(fmp_symbol, from_date=lo, to_date=hi)
             else:
-                lo, hi = daily_days(from_date, to_date)
-                if at == "crypto":
-                    rows = await client.get_crypto_price(fmp_symbol, from_date=lo, to_date=hi)
-                else:
-                    rows = await client.get_forex_price(fmp_symbol, from_date=lo, to_date=hi)
+                rows = await client.get_forex_price(fmp_symbol, from_date=lo, to_date=hi)
         elif at == "commodity":
             # FMP labels a commodity in New York time, the zone its envelope
             # states, so its labels stand.
-            window = intraday_window(from_date, to_date, NEW_YORK)
+            window = intraday_window(start_date, end_date, NEW_YORK)
             rows = await client.get_commodity_intraday_chart(
                 symbol, canonical, from_date=window.from_day, to_date=window.to_day
             )
         else:
             # FMP labels a pair in New York time too, but its envelope states
             # UTC: the window is read there and the labels rewritten into it.
-            window = intraday_window(from_date, to_date, timezone, labels=NEW_YORK)
+            window = intraday_window(start_date, end_date, timezone, labels=NEW_YORK)
             if at == "crypto":
                 rows = await client.get_crypto_intraday_chart(
                     fmp_symbol, canonical, from_date=window.from_day, to_date=window.to_day
@@ -771,11 +768,13 @@ async def get_asset_data(
                     fmp_symbol, canonical, from_date=window.from_day, to_date=window.to_day
                 )
     except Exception as e:  # noqa: BLE001
-        return error_from_exception(
+        return None, error_from_exception(
             e, "FMP fetch failed.", symbol=display, interval=canonical
         )
     truncated = getattr(rows, "truncated", False)
-    if window is not None and isinstance(rows, list):
+    if not isinstance(rows or [], list):
+        return None, make_error("upstream_error", "FMP fetch failed.", symbol=display, interval=canonical)
+    if window is not None:
         rows = window.rows(rows)
 
     env = {
@@ -786,14 +785,14 @@ async def get_asset_data(
         "currency": currency,
         "timezone": timezone,
         "truncated": truncated,
-        "asset_type": at,
+        "asset_class": at,
     }
-    return make_response(**_labelled(env, ref))
+    return _labelled(env, ref), None
 
 
 _OUT_GET_SHORT_DATA = output_model(
     "GetShortDataOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol", "timezone"),
         echo={
@@ -810,8 +809,8 @@ _OUT_GET_SHORT_DATA = output_model(
 async def get_short_data(
     symbol: Ticker,
     data_type: Literal["short_interest", "short_volume", "both"] = "both",
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     limit: int = 20,
 ) -> _OUT_GET_SHORT_DATA:
     """Fetch short interest and/or short volume for a US stock.
@@ -822,18 +821,26 @@ async def get_short_data(
     Args:
         symbol: Stock ticker, e.g. "AAPL".
         data_type: "short_interest", "short_volume", or "both" (default).
-        from_date: "YYYY-MM-DD" start filter (optional).
-        to_date: "YYYY-MM-DD" end filter (optional).
+        start_date: "YYYY-MM-DD" start filter (optional).
+        end_date: "YYYY-MM-DD" end filter (optional).
         limit: Max records per section (default 20, max 50000).
 
     Returns:
-        dict: {symbol, timezone, count, data, source, data_type}. data is a dict
-        of {short_interest, short_volume} lists (requested sections only), newest
-        first. Record fields are vendor-native (e.g. settlement_date);
-        short_volume_ratio is a percent (43.3 = 43.3%). Partial failures appear
+        dict: {symbol, timezone, count, data, units, source, data_type}. data is a dict
+        of {short_interest, short_volume} lists (requested sections only), oldest
+        first. Interest uses settlement_date. Volume uses date and
+        short_volume_fraction (0.433 = 43.3%). Partial failures appear
         in an `errors` map. On error: {error: <code>, detail}.
     """
     display, legacy, _currency, timezone, ref = _resolve(symbol, asset_class=AssetClass.EQUITY)
+
+    if refused := limit_error(limit, 50_000, symbol=display):
+        return refused
+
+    try:
+        start_date, end_date = calendar_days(start_date, end_date)
+    except DateBoundError as exc:
+        return error_from_exception(exc, "Invalid short data dates.", symbol=display)
 
     # FINRA's figures cover US listings only, so another market's listing would
     # read as one with no short activity. A venue the protocol does not know stays.
@@ -853,14 +860,15 @@ async def get_short_data(
         )
 
     raw = await _langalpha_data.fetch_short_data(
-        legacy, data_type=data_type, from_date=from_date, to_date=to_date, limit=limit,
+        legacy, data_type=data_type, from_date=start_date, to_date=end_date, limit=limit,
     )
 
     data: dict[str, list] = {}
     errors: dict[str, str] = {}
     for section in ("short_interest", "short_volume"):
         if section in raw:
-            data[section] = raw[section]
+            field = "settlement_date" if section == "short_interest" else "date"
+            data[section] = chronological(raw[section], field)
         if f"{section}_error" in raw:
             errors[section] = raw[f"{section}_error"]
 
