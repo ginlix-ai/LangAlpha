@@ -1408,7 +1408,7 @@ def _claude_code_config(base_config):
     from src.llms.llm import create_llm
 
     config = base_config.model_copy(deep=True)
-    config.llm_client = create_llm("claude-sonnet-5-5-code")
+    config.llm_client = create_llm("claude-sonnet-5-6-code")
     return config
 
 
@@ -1449,7 +1449,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("held_model", ["claude-sonnet-5-5-code", None])
+@pytest.mark.parametrize("held_model", ["claude-sonnet-5-6-code", None])
 async def test_a_claude_code_thread_is_compacted_by_claude_code(base_config, held_model):
     """The CLI compacts its own session, which the write installs beside the
     thread's messages, and the marker shows the compact in replay. A thread
@@ -1487,7 +1487,7 @@ async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_reco
         return _claude_code_compaction()
 
     with patch("src.server.database.api_keys.is_byok_active", new=AsyncMock(return_value=False)):
-        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=compacted)
+        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=compacted)
     assert outcome["summary_text"] == "the summary"
     (row,) = usage_rows
     assert (row["status"], row["is_byok"], row["token_usage"]["between_turns"]) == ("completed", True, "compact")
@@ -1499,7 +1499,7 @@ async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_reco
 async def test_a_claude_code_session_with_nothing_to_summarize_is_left_as_it_is(base_config):
     from harness.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
 
-    stub, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code")
+    stub, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code")
     assert outcome.status_code == 400 and outcome.detail == NOTHING_TO_COMPACT
     stub.graph.aupdate_state.assert_not_awaited()
 
@@ -1509,7 +1509,7 @@ async def test_a_claude_code_thread_whose_model_does_not_resolve_is_not_compacte
     """Only Claude Code compacts a Claude Code session: a failed resolve does
     not fall back to the base config, whose model would rewrite the record."""
     resolve = AsyncMock(side_effect=RuntimeError("db blip"))
-    stub, ask, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", resolve=resolve)
+    stub, ask, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", resolve=resolve)
     assert outcome.status_code == 500
     ask.assert_not_awaited()
     stub.graph.turn.return_value.compact_between_turns.assert_not_awaited()
@@ -1522,7 +1522,7 @@ async def test_a_claude_code_model_that_fails_to_resolve_is_answered_without_the
     leaked = "connection to postgresql://app:hunter2@db.example.internal:5432/app refused"
     resolve = AsyncMock(side_effect=RuntimeError(leaked))
     with caplog.at_level("WARNING"):
-        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", resolve=resolve)
+        _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", resolve=resolve)
     assert (outcome.status_code, outcome.detail) == (500, "Failed to trigger compaction")
     assert leaked in caplog.text
 
@@ -1535,7 +1535,7 @@ async def test_a_compaction_the_cli_fails_answers_with_the_status_its_failure_ca
     from src.llms.claude_code import ClaudeTurnFailed
 
     failure = ClaudeTurnFailed(kind, "API Error: 429 rate limited")
-    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=failure)
+    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=failure)
     assert isinstance(outcome, HTTPException)
     assert outcome.status_code == status and outcome.detail == f"Failed to trigger compaction: {failure}"
 
@@ -1545,7 +1545,7 @@ async def test_a_compaction_failure_is_answered_without_the_credentials_its_text
     from src.llms.claude_code import ClaudeTurnFailed
 
     failure = ClaudeTurnFailed("api_error", "the provider said Authorization: Bearer abcdefgh12345 for sk-abcdefgh12345")
-    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", compaction=failure)
+    _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", compaction=failure)
     assert outcome.status_code == 502 and outcome.detail.startswith("Failed to trigger compaction: api_error: the provider said")
     assert "abcdefgh12345" not in outcome.detail and "[REDACTED]" in outcome.detail
 
@@ -1555,7 +1555,7 @@ async def test_a_compaction_whose_login_anthropic_refused_is_refused_as_admissio
     from src.llms.claude_code import ClaudeTurnFailed
 
     _, _, _, outcome = await _compact_claude_code_thread(
-        base_config, "claude-sonnet-5-5-code", compaction=ClaudeTurnFailed("auth_failed", "401 invalid token")
+        base_config, "claude-sonnet-5-6-code", compaction=ClaudeTurnFailed("auth_failed", "401 invalid token")
     )
     assert outcome.status_code == 400
     assert {k: outcome.detail[k] for k in ("type", "reason")} == {"type": "claude_code_off", "reason": "signed_out"}
@@ -1875,7 +1875,7 @@ async def test_a_claude_code_thread_waiting_on_the_user_is_refused_before_the_cl
     """The compaction's CLI would load the session with the call pending and
     nothing to run it, and run until the compaction budget."""
     stub, ask, _, outcome = await _compact_claude_code_thread(
-        base_config, "claude-sonnet-5-5-code", compaction=_claude_code_compaction(), waiting=True
+        base_config, "claude-sonnet-5-6-code", compaction=_claude_code_compaction(), waiting=True
     )
     assert outcome.status_code == 409
     assert {k: outcome.detail[k] for k in ("code", "verb")} == {"code": "awaiting_input", "verb": "compact"}

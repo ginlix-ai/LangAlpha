@@ -63,7 +63,7 @@ COLD = 7_000
 CFG = {"configurable": {"thread_id": "t-turn-start", "user_id": "u-1"}}
 NO_TAIL = summary_prompt("native", False, notes=False)
 KEEPS_TAIL = summary_prompt("native", True, notes=False)
-CLAUDE = SimpleNamespace(model_name="claude-opus-5-5")
+CLAUDE = SimpleNamespace(model_name="claude-opus-5-6")
 
 
 # -- where a turn starts -----------------------------------------------------
@@ -118,7 +118,7 @@ def test_between_turns_the_whole_view_is_summarized_only_when_its_last_step_is_c
 # -- whether the cache has expired -------------------------------------------
 
 
-def _answer(model_name: str = "claude-opus-5-5", **written: int) -> AIMessage:
+def _answer(model_name: str = "claude-opus-5-6", **written: int) -> AIMessage:
     details = {"cache_read": 0, "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0, **written}
     return AIMessage(
         [{"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "text", "text": "ok"}],
@@ -140,7 +140,7 @@ def test_the_ttl_is_what_the_newest_claude_answer_that_wrote_cache_reports():
 
 
 def test_with_nothing_recorded_the_route_decides_the_ttl():
-    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-5", api_key="sk-ant-oat-placeholder")
+    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-6", api_key="sk-ant-oat-placeholder")
 
     assert cache_ttl([HumanMessage("Hi.")], oauth) == 3600
     assert cache_ttl([HumanMessage("Hi.")], CLAUDE) == 300
@@ -154,7 +154,7 @@ def _due_request(*, source: str = "an earlier deploy", last_answer_at: float = 1
         model=CLAUDE,
         system_message=SimpleNamespace(content="Prompt B."),
         state={
-            STATE_SYSTEM_PIN: {"model": "claude-opus-5-5", "content": "Prompt A.", "source_digest": source, **pin},
+            STATE_SYSTEM_PIN: {"model": "claude-opus-5-6", "content": "Prompt A.", "source_digest": source, **pin},
             "_last_model_response_at": last_answer_at,
         },
     )
@@ -300,7 +300,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
         id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 
@@ -645,7 +645,7 @@ def test_a_skip_never_skips_the_threshold_or_a_deploy():
 
 
 def _reading(
-    model_name: str = "claude-opus-5-5",
+    model_name: str = "claude-opus-5-6",
     threshold: int = THRESHOLD,
     previous=None,
     model=CLAUDE,
@@ -663,7 +663,7 @@ def _between_turns(tokens: int, reading: dict | None = None, **pin) -> dict:
         "_cached_output_tokens": 100,
         "_last_model_response_at": 1_000.0,
         LAST_ANSWER_KEY: _reading() if reading is None else reading,
-        STATE_SYSTEM_PIN: {"model": "claude-opus-5-5", "content": "Prompt A.", "source_digest": release.source_digest(), **pin},
+        STATE_SYSTEM_PIN: {"model": "claude-opus-5-6", "content": "Prompt A.", "source_digest": release.source_digest(), **pin},
     }
 
 
@@ -680,11 +680,11 @@ def test_the_cache_expires_by_the_ttl_the_turn_start_reads():
     """The newest Claude answer that wrote cache decides, as ``cache_ttl``
     reads it from the view; with none recorded, the route."""
     hour = _reading(ephemeral_1h_input_tokens=900)
-    kept = _reading("claude-opus-5-5", previous=hour, cache_read_input_tokens=900)
+    kept = _reading("claude-opus-5-6", previous=hour, cache_read_input_tokens=900)
 
     assert _next(_between_turns(COLD, hour))["at"] == 4_600.0
     assert _next(_between_turns(COLD, kept))["at"] == 4_600.0
-    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-5", api_key="sk-ant-oat-placeholder")
+    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-6", api_key="sk-ant-oat-placeholder")
     assert _next(_between_turns(COLD, _reading(model=oauth, cache_read_input_tokens=900)))["at"] == 4_600.0
 
 

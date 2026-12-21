@@ -286,7 +286,7 @@ def reply(
     *,
     tool: tuple[str, dict[str, Any]] | None = None,
     text: str = "",
-    model_name: str = "claude-opus-5-5",
+    model_name: str = "claude-opus-5-6",
 ) -> AIMessage:
     """A scripted Anthropic answer: a signed thinking block, then text or one tool call."""
     content: list[dict[str, Any]] = [{"type": "thinking", "thinking": "", "signature": f"sig-{n}"}]
@@ -615,7 +615,7 @@ class Wire:
         return self
 
 
-def anthropic_model(model_name: str = "claude-opus-5-5") -> Any:
+def anthropic_model(model_name: str = "claude-opus-5-6") -> Any:
     """The client the agent gets for this catalog model, with a placeholder key."""
     from src.llms.llm import create_llm
 

@@ -49,7 +49,7 @@ The stack phase binds a Read tool, as the main agent does, so a request
 setting that only a bound tool brings on goes out on the compaction request
 too. Each answer's cache reads and writes are printed beside its list.
 
-Live runs use Sonnet 5.5 and Haiku 5.5; Opus only where the behavior under
+Live runs use Sonnet 5.6 and Haiku 5.5; Opus only where the behavior under
 test differs on it. The deploy and rollout phases open with a reasoning turn at
 the highest effort and fail as "not armed" when it still produces no thinking,
 since a skipped precondition must never read as a pass.

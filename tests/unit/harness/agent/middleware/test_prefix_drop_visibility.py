@@ -28,7 +28,7 @@ def _agent(saver: InMemorySaver, system: str):
     return create_agent(
         model=model,
         system_prompt=system,
-        middleware=[ModelResilienceMiddleware(primary_name="claude-opus-5-5", primary_client=model)],
+        middleware=[ModelResilienceMiddleware(primary_name="claude-opus-5-6", primary_client=model)],
         checkpointer=saver,
     )
 

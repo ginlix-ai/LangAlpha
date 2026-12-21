@@ -15,7 +15,7 @@ class TestGetMaxPdfPages:
 
     @pytest.mark.parametrize(
         "model",
-        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-5-oauth"],
+        ["claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-6-oauth"],
     )
     def test_a_1m_context_anthropic_route_gets_the_higher_ceiling(self, model):
         assert get_max_pdf_pages(model) == 600

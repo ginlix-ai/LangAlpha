@@ -114,7 +114,9 @@ def _user_blocks(body: dict[str, Any]) -> list[list[dict[str, Any]]]:
 
 
 def _texts(blocks: list[dict[str, Any]]) -> list[str]:
-    return [b.get("text", "") for b in blocks if b.get("type") == "text" and not b.get("text", "").startswith("<system-reminder>")]
+    # The CLI's note that a reply showed nothing is a prompt in a reminder's tags.
+    return [b.get("text", "") for b in blocks if b.get("type") == "text"
+            and (NO_OUTPUT in b.get("text", "") or not b.get("text", "").startswith("<system-reminder>"))]
 
 
 def plan(body: dict[str, Any]) -> list[dict[str, Any]]:

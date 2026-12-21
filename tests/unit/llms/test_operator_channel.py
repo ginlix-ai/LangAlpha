@@ -245,6 +245,8 @@ def test_unproven_anthropic_hosts_stay_off(base_url):
     [
         "claude-opus-4-8",
         "claude-sonnet-5-5-20261001",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-4-10",
         "claude-haiku-9",
     ],
@@ -669,7 +671,7 @@ def test_a_tool_change_the_wire_cannot_place_is_not_sent():
     assert [m["role"] for m in payload["messages"]] == ["user", "user"]
 
 
-def _official(model: str = "claude-opus-5-5", **kwargs):
+def _official(model: str = "claude-opus-5-6", **kwargs):
     return _anthropic("anthropic-test", model=model, **kwargs)
 
 
@@ -681,6 +683,14 @@ def test_tool_changes_ride_the_official_host_on_a_model_that_serves_them():
     with provider_entry("anthropic-test", {"sdk": "anthropic"}):
         assert carries_tool_changes(_official()) is False
     assert carries_tool_changes(_openai()) is False
+
+
+def test_a_model_its_client_has_no_profile_for_still_takes_tool_changes():
+    """langchain-anthropic learns a model some time after it launches. Until
+    then a no here had every reworded tool resend ``tools``, which the API
+    reads as another conversation and drops the thread's thinking for."""
+    with provider_entry("anthropic-test", {"sdk": "anthropic", "operator_channel": "system"}):
+        assert carries_tool_changes(_official("claude-opus-5-6", profile={})) is True
 
 
 def test_tool_change_betas_add_inline_tools_once():

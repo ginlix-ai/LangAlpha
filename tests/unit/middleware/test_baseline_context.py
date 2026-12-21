@@ -1924,7 +1924,7 @@ class TestTheModelBlock:
     """The model a thread runs on is frozen like any block, and a switch
     between turns arrives as a row that states the new model whole."""
 
-    OPUS = "Claude Opus 5.5, reasoning effort high"
+    OPUS = "Claude Opus 5.6, reasoning effort high"
 
     def _middleware(self, label: dict):
         return _middleware(
@@ -1981,10 +1981,10 @@ class TestTheModelBlock:
         state = await mw.abefore_agent({}, None)
 
         rows, _ = await self._switch(
-            mw, state, label, "Claude Opus 5.5, reasoning effort low"
+            mw, state, label, "Claude Opus 5.6, reasoning effort low"
         )
 
-        assert self._states(rows, "Claude Opus 5.5, reasoning effort low")
+        assert self._states(rows, "Claude Opus 5.6, reasoning effort low")
 
     @pytest.mark.asyncio
     async def test_switching_back_states_the_frozen_model_rather_than_a_match(self):

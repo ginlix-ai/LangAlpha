@@ -272,7 +272,7 @@ def bash(command: str) -> str:
 
 
 def test_options_give_claude_code_none_of_its_own_prompt_settings_or_tools():
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={}, effort="high")
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={}, effort="high")
     options = options_for(spec, pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(), session_id=None, prepared=Prepared("/c", "/w"),
                           before_tool=BeforeTool(ToolResults(), spec.waits), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     assert options.tools == [] and options.setting_sources == [] and options.strict_mcp_config is True
@@ -299,7 +299,7 @@ def _run(client, spec, launcher=None, results=None, store=None) -> _Run:
 
 
 def test_a_turns_launch_hooks_each_call_before_it_runs_and_a_compactions_does_not():
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     common = dict(pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(),
                   session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     before = BeforeTool(ToolResults(), spec.waits)
@@ -309,7 +309,7 @@ def test_a_turns_launch_hooks_each_call_before_it_runs_and_a_compactions_does_no
 
 @pytest.mark.parametrize(("threshold", "window"), [(500_000, "533000"), (20_000, "100000"), (990_000, "1000000")])
 def test_the_cli_is_launched_to_compact_at_the_threads_threshold(threshold, window):
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     options = options_for(spec, pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(), session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED), compact_at=threshold)
     assert options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == window
 
@@ -320,7 +320,7 @@ async def test_a_thread_with_compaction_off_launches_a_cli_that_makes_none_on_it
     fails there as an API thread's does."""
     from harness.agent.claude_code import runtime
 
-    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-5", tools=[bash], billing={})
+    spec = RuntimeSpec(system_prompt="sys", model="claude-sonnet-5-6", tools=[bash], billing={})
     common = dict(pin={"system_prompt": "sys", "tools": tool_specs([bash])}, server=object(), store=CheckpointSessionStore(),
                   session_id=None, prepared=Prepared("/c", "/w"), after_tool=AfterTool(ToolResults(), send=_unsent, plan=UNWATCHED))
     assert "DISABLE_AUTO_COMPACT" not in options_for(spec, **common, compact_at=120_000).env
@@ -343,7 +343,7 @@ async def test_a_thread_with_compaction_off_launches_a_cli_that_makes_none_on_it
 
 @pytest.mark.parametrize(("model", "haiku"), [
     ("claude-haiku-5-5", True), ("claude-haiku-4-5-20251001", True),
-    ("claude-sonnet-5-5", False), ("claude-opus-5-5", False), ("claude-fable-5-1", False),
+    ("claude-sonnet-5-6", False), ("claude-opus-5-6", False), ("claude-fable-5-1", False),
 ])
 def test_only_a_claude_haiku_is_haiku(model, haiku):
     assert is_haiku(model) is haiku
@@ -351,7 +351,7 @@ def test_only_a_claude_haiku_is_haiku(model, haiku):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("compaction", [False, True])
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
 async def test_only_a_haiku_launch_asks_the_clis_summary_for_the_whole_conversation(model, compaction):
     """Every other model's summary request is the CLI's own."""
     spec = RuntimeSpec(system_prompt="sys", model=model, tools=[bash], billing={})
@@ -1240,7 +1240,7 @@ async def test_a_cli_that_exits_after_its_init_fails_a_compaction_as_its_request
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
 async def test_only_a_haiku_compaction_is_handed_its_session_ending_on_one_more_answer(monkeypatch, model):
     """So the part the CLI summarizes ends on the session's last answer; the
     thread's records never hold the one it is handed."""

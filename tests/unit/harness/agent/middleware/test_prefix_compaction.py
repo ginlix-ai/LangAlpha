@@ -119,7 +119,7 @@ def _compaction(n: int):
         return AIMessage(
             content=[{"type": "compaction", "content": f"Summary {n}.", "signature": f"cmp-{n}"}],
             id=f"msg_cmp{n}",
-            response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+            response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
             usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
         )
 

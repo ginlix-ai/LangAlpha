@@ -7,8 +7,8 @@
 
 llm:
   # Model name from src/llms/manifest/models.json
-  name: "claude-opus-5-5"
-  background: "claude-sonnet-5-5"
+  name: "claude-opus-5-6"
+  background: "claude-sonnet-5-6"
   compaction: "" # blank → the model the turn runs
   fetch: ""         # blank → the background model
   fallback:

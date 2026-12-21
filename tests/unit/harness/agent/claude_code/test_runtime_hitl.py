@@ -19,7 +19,7 @@ from langgraph.types import Command, interrupt
 
 from harness.agent.claude_code.compaction import CompactionRules
 from harness.agent.claude_code.launcher import LocalLauncher
-from harness.agent.claude_code.mid_turn import NOT_RUN
+from harness.agent.claude_code.mid_turn import not_run
 from harness.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, build_claude_code_graph
 from harness.agent.claude_code.session import RULES_KEY
 from harness.agent.middleware.credit_gate import CreditGateMiddleware, CreditGateState, CreditLease, current_credit_gate
@@ -91,6 +91,12 @@ async def step(api, graph, thread, given, spec=SPEC, **turn_kw):
     return await graph.aget_state(config), len(api.model_requests) - before
 
 
+def _read(request):
+    """What a request has Claude read, less the cache marks, which move."""
+    return [[m["role"], [{k: v for k, v in b.items() if k != "cache_control"} for b in m["content"]]
+             if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]] for m in request["messages"]]
+
+
 def _shape(messages):
     return [(type(m).__name__, m.text if isinstance(m, AIMessage) else m.content, [c["name"] for c in getattr(m, "tool_calls", [])])
             for m in messages]
@@ -123,7 +129,7 @@ async def test_a_call_that_may_wait_but_does_not_pause_costs_a_new_cli_and_nothi
     assert done.values["messages"][-1].text == "The tool said: ran: echo spike-$((6*7))"
 
 
-async def test_a_second_call_of_a_batch_that_would_wait_is_answered_as_not_run():
+async def test_a_call_behind_a_question_is_answered_as_not_run():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
         paused, _ = await step(api, graph, "t-two", {"messages": [HumanMessage("CALLS AskUserQuestion:a? AskUserQuestion:b?")]})
@@ -131,7 +137,7 @@ async def test_a_second_call_of_a_batch_that_would_wait_is_answered_as_not_run()
     first, second = paused.values["messages"][1].tool_calls
     [refused] = [m for m in paused.values["messages"] if isinstance(m, ToolMessage)]
     assert [i.value for i in paused.interrupts] == [{"question": "a?"}]
-    assert refused.tool_call_id == second["id"] and refused.status == "error" and refused.content.endswith(NOT_RUN)
+    assert refused.tool_call_id == second["id"] and not_run(refused)
     assert [(m.tool_call_id, m.content) for m in resumed.values["messages"] if isinstance(m, ToolMessage)][-1] == (
         first["id"], "User answered: apple")
 
@@ -163,15 +169,20 @@ async def test_the_calls_a_message_cut_off_are_handed_to_abandon_with_the_messag
 
 
 async def test_a_result_that_ends_the_turn_stops_the_cli_before_it_asks_claude_again():
+    """What stopped the CLI is ours, not Claude's to read: the turns after
+    send the next prompt behind the result, with no note of the stop."""
     graph = new_graph()
     async with FakeMessagesAPI() as api:
         ended, requests = await step(api, graph, "t-quiet", {"messages": [HumanMessage("CALLS schedule_wakeup:checked")]})
-        after, _ = await step(api, graph, "t-quiet", {"messages": [HumanMessage("hello")]})
+        for said in ("hello", "again"):
+            await step(api, graph, "t-quiet", {"messages": [HumanMessage(said)]})
+        hello, again = (r["messages"] for r in api.model_requests[-2:])
     assert _shape(ended.values["messages"][1:]) == [
         ("AIMessage", "", ["schedule_wakeup"]), ("ToolMessage", "Ended without a reply.", []),
     ]
     assert requests == 1 and not ended.next
-    assert after.values["messages"][-1].text == "ECHO hello"
+    assert hello[-1]["role"] == "user" and hello[-1]["content"][-1]["text"] == "hello"
+    assert "stopped continuation" not in json.dumps([hello, again])
 
 
 async def test_a_final_message_ends_the_turn_once_the_calls_of_its_step_ran():
@@ -215,22 +226,34 @@ async def test_a_final_message_beside_a_held_call_ends_the_turn_unless_the_call_
     assert isinstance(done.values["messages"][-1], AIMessage if replied else ToolMessage)
 
 
-async def test_a_final_message_beside_a_held_call_the_cli_answered_as_not_run_goes_on_to_make_it():
-    """The CLI defers one call that may wait and answers the rest as not
-    run; Claude is asked again to make them, as a native turn runs them all."""
+@pytest.mark.parametrize("held", ["Bash", "AskUserQuestion"])
+async def test_a_final_message_beside_a_held_call_the_cli_answered_as_not_run_goes_on_to_make_it(held):
+    """The CLI defers one call that may wait. Another that would wait is
+    answered as not run, and behind a question every call is; Claude is asked
+    again to make it, as a native turn runs them all, rather than the turn
+    ending without it."""
     ran.clear()
-    tools = [final_send, counted]
+
+    @tool("AskUserQuestion")
+    def answered_ahead(command: str) -> str:
+        """Ask the user."""
+        ran.append(command)
+        return "ran"
+
+    tools = [final_send, counted, answered_ahead]
     graph = new_graph(tools)
-    held = dataclasses.replace(SPEC, tools=tools, waits=lambda name, args: name == "Bash", ends_round=ending_round)
+    waiting = dataclasses.replace(SPEC, tools=tools, waits=lambda name, args: name == held, ends_round=ending_round)
     async with FakeMessagesAPI() as api:
         done, requests = await step(
-            api, graph, "t-final-two-held", {"messages": [HumanMessage("CALLS send_message:done Bash:a Bash:b")]}, held)
-    not_run = [m for m in done.values["messages"] if isinstance(m, ToolMessage) and m.content.endswith(NOT_RUN)]
-    assert ran == ["a"] and len(not_run) == 1 and requests == 2
+            api, graph, "t-final-two-held", {"messages": [HumanMessage(f"CALLS send_message:done {held}:a Bash:b")]}, waiting)
+    skipped = [m for m in done.values["messages"] if isinstance(m, ToolMessage) and not_run(m)]
+    assert ran == ["a"] and len(skipped) == 1 and requests == 2
     assert isinstance(done.values["messages"][-1], AIMessage)
 
 
 async def test_a_call_past_the_credit_boundary_runs_and_the_turn_stops_at_the_gate_before_claude_is_asked_again():
+    """Let on, the turn goes on from the result, and what Claude reads there
+    is what the next turn sends too: its thinking is bound to it."""
     ran.clear()
     tools = [counted]
     graph = new_graph(tools, pause=[("credit", credit)])
@@ -245,9 +268,12 @@ async def test_a_call_past_the_credit_boundary_runs_and_the_turn_stops_at_the_ga
             current_credit_gate.reset(token)
         stopped = list(ran)
         resumed, _ = await step(api, graph, "t-credit", Command(resume={"decisions": [{"type": "approve"}]}), gated)
+        await step(api, graph, "t-credit", {"messages": [HumanMessage("next")]}, gated)
+        went_on, following = map(_read, api.model_requests[-2:])
     assert [r["type"] for i in paused.interrupts for r in i.value["action_requests"]] == ["credit_pause"] and requests == 1
     assert stopped == ["echo spike-$((6*7))"] and ran == stopped
     assert resumed.values["messages"][-1].text == "The tool said: ran: echo spike-$((6*7))"
+    assert following[:len(went_on)] == went_on
 
 
 async def test_a_quiet_end_the_tool_refuses_past_the_credit_boundary_stops_at_the_gate_before_claude_is_asked_again():

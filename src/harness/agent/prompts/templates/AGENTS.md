@@ -210,7 +210,7 @@ on why it inverts. The speed bump is deliberate.
 uv run python scripts/utils/render_prompt.py --diff
 
 # Resolve the level from a real model, as runtime would
-uv run python scripts/utils/render_prompt.py --model claude-opus-5-5
+uv run python scripts/utils/render_prompt.py --model claude-opus-5-6
 ```
 
 `test_lean_subset_invariant.py` enforces the subset property across the main agent and

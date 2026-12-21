@@ -11,7 +11,7 @@ class TestGetInputModalities:
         return ModelConfig()
 
     def test_anthropic_model_supports_text_image_pdf(self, model_config):
-        result = model_config.get_input_modalities("claude-sonnet-5-5")
+        result = model_config.get_input_modalities("claude-sonnet-5-6")
         assert "text" in result
         assert "image" in result
         assert "pdf" in result
@@ -49,7 +49,7 @@ class TestGetInputModalities:
 
     def test_oauth_variant_inherits_modalities(self, model_config):
         """OAuth models should have explicit modalities, not fall back to default."""
-        result = model_config.get_input_modalities("claude-opus-5-5-oauth")
+        result = model_config.get_input_modalities("claude-opus-5-6-oauth")
         assert "image" in result
         assert "pdf" in result
 
@@ -72,7 +72,7 @@ class TestGetInputModalities:
 
     def test_module_level_convenience_function(self):
         """Module-level get_input_modalities() should work the same."""
-        result = get_input_modalities("claude-sonnet-5-5")
+        result = get_input_modalities("claude-sonnet-5-6")
         assert "image" in result
         assert "pdf" in result
 
@@ -87,6 +87,6 @@ class TestGetInputModalities:
 
     def test_custom_modalities_none_falls_through(self):
         """When custom_modalities is None, falls back to models.json lookup."""
-        result = get_input_modalities("claude-sonnet-5-5", custom_modalities=None)
+        result = get_input_modalities("claude-sonnet-5-6", custom_modalities=None)
         assert "image" in result
         assert "pdf" in result

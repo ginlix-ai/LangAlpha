@@ -31,7 +31,7 @@ from langchain_core.tools import BaseTool
 from harness.agent.claude_code.launcher import Launcher, Prepared, session_thread_key
 from harness.agent.claude_code.mid_turn import AfterTool, BeforeTool, Waits
 from harness.agent.claude_code.plan import PlanWatch
-from harness.agent.claude_code.session import CheckpointSessionStore, SessionPin, SessionRecords
+from harness.agent.claude_code.session import CheckpointSessionStore, SessionPin, SessionRecords, unstopped
 from harness.agent.claude_code.tools_bridge import SERVER, ToolResults, allow_rule, build_tool_server
 from harness.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from harness.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
@@ -441,13 +441,14 @@ async def launch(
 
     With no query the CLI is resumed as an interrupted turn: it carries on
     from the tool results that end its session without a new query. Its
-    compaction summaries end on ``transcript_note`` (``with_transcript``).
+    compaction summaries end on ``transcript_note`` (``with_transcript``),
+    and it is not handed where a hook stopped it (``unstopped``).
     Nothing is sent, nor resumed, where ``plan``'s gate says the Claude
     plan is used up, asked as the CLI starts (``_Gated``); the hook stops
     the CLI at a batch end where it says so.
     """
     session_id = (records or {}).get("session_id")
-    entries = with_transcript((records or {}).get("entries") or [], transcript_note)
+    entries = unstopped(with_transcript((records or {}).get("entries") or [], transcript_note))
     # A resumed session runs where it began, under a fork's source's key too.
     cwd_key = session_thread_key(entries, thread_key) if session_id else thread_key
     prepared = await launcher.prepare(

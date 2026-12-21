@@ -32,7 +32,7 @@ from tests.unit.harness.agent.prefix_stability import (
     thinking_count,
 )
 
-_MODELS = ["claude-opus-5-5", "claude-opus-5-5-oauth"]
+_MODELS = ["claude-opus-5-6", "claude-opus-5-6-oauth"]
 _CFG = {"configurable": {"thread_id": "t-prefix-tools", "user_id": "u-1"}}
 
 
@@ -227,7 +227,7 @@ async def test_a_tool_not_offered_is_refused_when_called(monkeypatch):
         return "chart"
 
     Wire([reply(1, tool=("draw_chart", {"symbol": "NVDA"})), reply(2, text="Sorry.")]).install(monkeypatch)
-    out = await _agent("claude-opus-5-5", InMemorySaver(), [read_file, get_data, spy_chart], skills=True).ainvoke(
+    out = await _agent("claude-opus-5-6", InMemorySaver(), [read_file, get_data, spy_chart], skills=True).ainvoke(
         {"messages": [HumanMessage("Chart NVDA")]}, _CFG
     )
 
@@ -247,8 +247,8 @@ async def test_other_targets_get_the_tools_the_stack_chose(monkeypatch):
             reply(2, text="Charted."),
         ]
     ).install(monkeypatch)
-    model = anthropic_model("claude-opus-5-5")
-    monkeypatch.setattr(model, "profile", {**model.profile, "mid_conversation_tools": False})
+    model = anthropic_model("claude-opus-5-6")
+    monkeypatch.setattr(model, "model", "claude-sonnet-5")
     agent = create_agent(
         model=model,
         tools=[read_file, get_data, draw_chart],

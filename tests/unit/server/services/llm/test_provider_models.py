@@ -86,7 +86,7 @@ class TestNormalize:
 
     def test_openrouter_shape_prices_per_million_and_drops_duplicate_skus(self):
         model = {
-            "id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5",
+            "id": "anthropic/claude-sonnet-5.6", "name": "Anthropic: Claude Sonnet 5.6",
             "context_length": 1000000,
             "architecture": {"input_modalities": ["text", "image"]},
             "pricing": {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000001",
@@ -95,11 +95,11 @@ class TestNormalize:
         }
         payload = {"data": [
             model,
-            {**model, "id": "anthropic/claude-sonnet-5.5:batch"},
+            {**model, "id": "anthropic/claude-sonnet-5.6:batch"},
             {"id": "liquid/lfm-2.5-2.6b:free", "name": "LFM"},
         ]}
         assert pm.normalize(pm.OPENROUTER, payload) == [
-            {"id": "anthropic/claude-sonnet-5.5", "display_name": "Anthropic: Claude Sonnet 5.5",
+            {"id": "anthropic/claude-sonnet-5.6", "display_name": "Anthropic: Claude Sonnet 5.6",
              "context_window": 1000000, "input_modalities": ["text", "image"],
              "pricing": {"input": 2.0, "output": 10.0, "cache_read": 0.1},
              "supported_parameters": ["tools", "reasoning"]},
@@ -165,7 +165,7 @@ class TestChatFilter:
 
 class TestOpenRouterMatching:
     @pytest.mark.parametrize("listed,manifest_id", [
-        ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
+        ("anthropic/claude-sonnet-5.6", "claude-sonnet-5-6"),
         ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
         ("openai/gpt-6.2-sol:batch", "gpt-6.2-sol"),
         ("minimax/minimax-m3", "MiniMax-M3"),
@@ -176,29 +176,29 @@ class TestOpenRouterMatching:
 
     def test_known_names_the_vendors_own_entry(self, mc):
         index = pm.manifest_slug_index(mc)
-        assert index[pm.gateway_slug("anthropic/claude-sonnet-5.5")] == "claude-sonnet-5-5"
+        assert index[pm.gateway_slug("anthropic/claude-sonnet-5.6")] == "claude-sonnet-5-6"
         # Not the subscription copy, nor the regional variant.
         assert index[pm.gateway_slug("openai/gpt-6.2-sol")] == "gpt-6.2-sol"
         assert index[pm.gateway_slug("z-ai/glm-5.3")] == "glm-5.3"
 
     def test_results_carry_known_and_the_manifest_key(self, mc):
         models = [
-            {"id": "anthropic/claude-sonnet-5.5", "display_name": "Claude Sonnet 5.5"},
+            {"id": "anthropic/claude-sonnet-5.6", "display_name": "Claude Sonnet 5.6"},
             {"id": "anthropic/claude-sonnet-4.6", "display_name": "Claude Sonnet 4.6"},
         ]
         result = pm.build_result("openrouter", pm.OPENROUTER, models, mc)
         assert result["status"] == "ok"
         assert result["others"] == [
-            {**models[0], "known": True, "manifest_key": "claude-sonnet-5-5"},
+            {**models[0], "known": True, "manifest_key": "claude-sonnet-5-6"},
             {**models[1], "known": False},
         ]
 
     def test_a_known_model_keeps_only_the_levels_it_is_tuned_for(self, mc):
-        tuned = mc.get_model_config("claude-sonnet-5-5")["reasoning"]
+        tuned = mc.get_model_config("claude-sonnet-5-6")["reasoning"]
         offered = ["none", "low", "medium", "high", "xhigh", "max"]
         ladder = {"efforts": offered, "default": "low", "write": "parameters.reasoning.effort"}
         models = [
-            {"id": "anthropic/claude-sonnet-5.5", "reasoning": ladder},
+            {"id": "anthropic/claude-sonnet-5.6", "reasoning": ladder},
             {"id": "acme/house", "reasoning": ladder},
         ]
         known, unknown = pm.build_result("openrouter", pm.OPENROUTER, models, mc)["others"]
@@ -266,11 +266,11 @@ class TestFallbackRule:
 
     def test_q_narrows_others_by_every_word(self):
         result = {"others": [
-            {"id": "anthropic/claude-sonnet-5.5", "display_name": "Anthropic: Claude Sonnet 5.5"},
+            {"id": "anthropic/claude-sonnet-5.6", "display_name": "Anthropic: Claude Sonnet 5.6"},
             {"id": "openai/gpt-6-sol", "display_name": "OpenAI: GPT-6 Sol"},
         ]}
         assert [m["id"] for m in pm.filter_others(result, "Claude sonnet")["others"]] == [
-            "anthropic/claude-sonnet-5.5"
+            "anthropic/claude-sonnet-5.6"
         ]
 
 
@@ -309,20 +309,20 @@ class TestListUrl:
 class TestEndpointModels:
     def test_tuned_models_keep_the_manifest_name_and_the_endpoint_id(self, mc):
         models = [
-            {"id": "anthropic/claude-sonnet-5.5", "display_name": "Claude Sonnet 5.5"},
-            {"id": "anthropic/claude-sonnet-5.5:beta", "display_name": "Claude Sonnet 5.5 (beta)"},
+            {"id": "anthropic/claude-sonnet-5.6", "display_name": "Claude Sonnet 5.6"},
+            {"id": "anthropic/claude-sonnet-5.6:beta", "display_name": "Claude Sonnet 5.6 (beta)"},
             {"id": "acme/house-model-7b", "display_name": "House 7B", "context_window": 32768},
         ]
         result = pm.match_endpoint_models(models, mc, route_api="openai-chat")
         assert [(m["name"], m["model_id"]) for m in result["recognized"]] == [
-            ("claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"),
+            ("claude-sonnet-5-6", "anthropic/claude-sonnet-5.6"),
         ]
         assert result["others"] == [models[2]]
 
     def test_a_window_is_set_only_where_the_endpoint_serves_less(self, mc):
-        declared = mc.get_model_config("claude-sonnet-5-5")["context"]
-        smaller = pm.match_endpoint_models([{"id": "claude-sonnet-5-5", "context_window": 200_000}], mc, route_api="anthropic")
-        larger = pm.match_endpoint_models([{"id": "claude-sonnet-5-5", "context_window": declared * 2}], mc, route_api="anthropic")
+        declared = mc.get_model_config("claude-sonnet-5-6")["context"]
+        smaller = pm.match_endpoint_models([{"id": "claude-sonnet-5-6", "context_window": 200_000}], mc, route_api="anthropic")
+        larger = pm.match_endpoint_models([{"id": "claude-sonnet-5-6", "context_window": declared * 2}], mc, route_api="anthropic")
         assert smaller["recognized"][0]["context"] == 200_000
         assert "context" not in larger["recognized"][0]
 
@@ -337,9 +337,9 @@ class TestEndpointModels:
         (None, None),
     ])
     def test_inputs_are_set_only_where_the_endpoint_takes_fewer(self, mc, listed, expected):
-        if mc.get_model_config("claude-sonnet-5-5").get("input_modalities") != ["text", "image", "pdf"]:
+        if mc.get_model_config("claude-sonnet-5-6").get("input_modalities") != ["text", "image", "pdf"]:
             pytest.skip("the manifest declares other inputs for this model now")
-        model = {"id": "claude-sonnet-5-5", **({"input_modalities": listed} if listed else {})}
+        model = {"id": "claude-sonnet-5-6", **({"input_modalities": listed} if listed else {})}
         result = pm.match_endpoint_models([model], mc, route_api="anthropic")
         assert result["recognized"][0].get("input_modalities") == expected
 
@@ -350,7 +350,7 @@ class TestEndpointModels:
         ("openai-responses", {"efforts": []}),
     ])
     def test_a_model_on_another_api_declares_no_levels(self, mc, route_api, ladder):
-        result = pm.match_endpoint_models([{"id": "claude-sonnet-5-5"}], mc, route_api=route_api)
+        result = pm.match_endpoint_models([{"id": "claude-sonnet-5-6"}], mc, route_api=route_api)
         assert result["recognized"][0].get("reasoning") == ladder
 
     def test_a_control_written_into_the_body_travels_to_any_api(self, mc):

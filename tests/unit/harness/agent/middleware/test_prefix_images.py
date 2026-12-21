@@ -67,7 +67,7 @@ def _agent(model_name: str, checkpointer: InMemorySaver):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model_name", ["claude-opus-5-5", "claude-opus-5-5-oauth"])
+@pytest.mark.parametrize("model_name", ["claude-opus-5-6", "claude-opus-5-6-oauth"])
 async def test_the_21st_image_keeps_every_earlier_thinking_prefix(monkeypatch, model_name):
     wire = Wire(
         [

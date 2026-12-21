@@ -86,7 +86,7 @@ _log = logging.getLogger(__name__)
 #: The sha256 of ``SubprocessCLITransport.connect``'s source that
 #: ``ScopedEnvTransport.connect`` and ``cli_env`` were copied from; a test fails
 #: when it moves.
-SDK_CONNECT_SHA256 = "77a86450f9f8c68d2b3346211c5933e617bf1c7eec0207a87a870ba35b3ad0c3"
+SDK_CONNECT_SHA256 = "4e5be391dd050efb8e9bf62ece4137a6d6c23c9e4e64b28a82d5c8c45aa4670c"
 
 
 def cli_env(options: ClaudeAgentOptions, base: Mapping[str, str]) -> dict[str, str]:
@@ -331,10 +331,9 @@ class ScopedEnvTransport(SubprocessCLITransport):
     async def connect(self) -> None:
         """The SDK's ``connect`` (``SDK_CONNECT_SHA256``), changed in five places only.
 
-        The environment is ``cli_env`` on ``base_env``, not ``os.environ``. The version
-        probe is skipped: it would run the CLI with the worker's whole
-        environment, and the CLI is the pinned SDK's own version
-        (``cli_install.worker_cli``). The child
+        The environment is ``cli_env`` on ``base_env``, not ``os.environ``. No
+        client app is named: the SDK derives one from the package the worker
+        runs as, and sends it with a subscription's requests. The child
         starts in its own session, so a terminal's Ctrl-C or a job-control
         signal to the worker's process group never stops a CLI mid-turn; the
         run's close ends it. The credential reaches it through an inherited
