@@ -193,6 +193,43 @@ Reject stale work after a move, deletion or revocation. Start with typed
 operations such as inventory and runtime repair. A generic remote root
 shell would bypass these controls.
 
+### Direct job delivery experiment
+
+On 21 December 2026 an isolated Ubuntu ARM64 container ran a prototype
+client against a loopback HTTP service backed by PostgreSQL 16. No SSH
+session was used. The client ran the released 0.5.0 inventory command
+and a locally provisioned, offline Browsing recipe. A job could select
+only a known operation. It supplied no commands, paths or credentials.
+
+- Inventory survived a client exit and an HTTP listener restart. An
+  unrelated machine could not fetch the job.
+- With ripgrep removed from a disposable runtime, a repair prepared a
+  verified replacement. The client exited after pinning it and before
+  saving its receipt. Retrying reused the same candidate. The package
+  installation ran once. After a lost HTTP response, duplicate receipts
+  succeeded and a conflicting receipt was refused.
+- The queue refused a second repair while the first was queued and again
+  while its candidate awaited activation. A separate controller verified
+  and activated the candidate. Ripgrep, Python imports and Playwright
+  worked afterwards. After the binding changed, neither the
+  revoked credential nor the new binding could complete the old job.
+
+The first run rejected a stale result but left the job pending, blocking
+the next request. In the second run the binding change retired outstanding
+inventory requests in the same transaction. The new identity could then
+complete its own inventory. A later check found that marking preparation
+as done freed the slot before activation. Keeping the repair in a prepared
+state until the controller claimed it closed that gap. When a write might
+already have started, reconcile its recorded outcome before authorizing
+another writer.
+
+Helper 0.5 does not poll an HTTP endpoint. The experiment used temporary
+credentials and a test queue. It left tools and workspace asset repair
+outside the experiment. Start with read-only inventory, verify device
+authentication and revocation, then let the existing upgrade worker
+request preparation and retain activation authority. Never hold a
+database transaction across a machine operation.
+
 ## 4. Move skills and MCP management incrementally
 
 Keep discovery, entitlement, routing and workspace selections on the
