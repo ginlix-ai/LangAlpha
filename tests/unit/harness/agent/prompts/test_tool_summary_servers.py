@@ -77,6 +77,8 @@ def test_one_compact_example_follows_visibility_preference_and_wrapper_names():
             ("brief", "builtin", "summary"),
             ("local", "builtin", "compact"),
             ("backup", "builtin", "compact"),
+            ("inherited", "builtin", None),
+            ("verbose", "builtin", "detailed"),
         ]
     ]
     tools = {s.name: [read(s.name)] for s in servers}
@@ -93,7 +95,18 @@ def test_one_compact_example_follows_visibility_preference_and_wrapper_names():
     assert text.count("from tools.") == 1
     assert "from tools.local import read_items" in text
     assert "r = read_items(class_='a', sort_by='id')" in text
-    assert "print({**r, 'data': r['data'][-3:]} if 'data' in r else r)" in text
+    line = next(line.strip() for line in text.splitlines() if line.strip().startswith("print("))
+    for reply in ("Error loading data", {"error": "missing"}, {"data": None}, {"data": {"x": 1}}):
+        printed = []
+        exec(line, {"r": reply, "print": printed.append})
+        assert printed == [reply]
+    printed = []
+    exec(line, {"r": {"data": [1, 2, 3, 4], "units": {}}, "print": printed.append})
+    assert printed == [{"data": [2, 3, 4], "units": {}}]
+    assert "Example:" not in format_registry_tools(snapshot, servers={"inherited"})
+    inherited = format_registry_tools(snapshot, mode="compact", servers={"inherited", "brief", "verbose"})
+    assert "from tools.inherited import read_items" in inherited
+    assert "Example:" not in format_registry_tools(snapshot, mode="compact", servers={"brief", "verbose"})
     preferred = format_registry_tools(snapshot, preferred=["backup"])
     assert preferred.count("from tools.") == 1
     assert "from tools.backup import read_items" in preferred

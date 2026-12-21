@@ -595,7 +595,8 @@ def _compact_example(server: str, tools: list[MCPToolInfo]) -> str | None:
         if isinstance(data, dict) and data.get("type") == "array":
             example = (
                 f"r = {call}\n    "
-                "print({**r, 'data': r['data'][-3:]} if 'data' in r else r)"
+                "print({**r, 'data': r['data'][-3:]} "
+                "if isinstance(r, dict) and isinstance(r.get('data'), list) else r)"
             )
         else:
             example = f"print(str({call})[:500])"
@@ -648,7 +649,7 @@ def read_registry_tools(mcp_registry: Any) -> RegistryTools | None:
             tools_dict[name] = [tool.to_dict() for tool in selected]
             if (
                 getattr(config, "source", None) == "builtin"
-                and getattr(config, "tool_exposure_mode", None) == "compact"
+                and getattr(config, "tool_exposure_mode", None) in (None, "compact")
                 and (example := _compact_example(name, selected))
             ):
                 examples[name] = example
@@ -692,7 +693,8 @@ def format_registry_tools(
         )
         # Subagents share the registry snapshot but have different visible servers.
         for name in tools_dict:
-            if name in tools.examples:
+            config = tools.server_configs.get(name)
+            if name in tools.examples and (config.tool_exposure_mode or mode) == "compact":
                 summary = f"Example:\n    {tools.examples[name]}\n\n{summary}"
                 break
         if lead:
