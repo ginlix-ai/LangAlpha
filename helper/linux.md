@@ -179,12 +179,11 @@ manifest. Keep the original filenames under `~/.langalpha/downloads/`.
 Use a Chrome-family browser installed on Linux or a full Chromium build
 in the Playwright cache. A Windows browser outside WSL does not count.
 When Playwright needs a missing Chromium revision, LangAlpha's launcher
-tries installed browsers first. On Linux it prefers the newest complete
-Chromium in the active runtime, even if the user's `~/.cache/ms-playwright`
-has a newer revision. It skips unfinished builds and other launchers.
-When `timeout` is available, the launcher checks each cache's selected
-build with `chrome --version`. If the runtime has no candidate or its check
-fails, the launcher tries the user's cache.
+tries installed browsers first. On Linux it checks complete Chromium
+builds in the active runtime before trying `~/.cache/ms-playwright`. Within
+each cache it tries the newest revision first and skips other launchers.
+The runtime's Python gives each `chrome --version` check three seconds.
+This catches missing libraries before Playwright hands over its pipes.
 A different Chromium version can still lack features a script expects.
 If none is available, the Browser tab offers an optional download that
 requires access to its upstream host. On WSL, an unusable virtual display

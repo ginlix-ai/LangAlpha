@@ -35,6 +35,9 @@ def test_launcher_finds_a_complete_carried_browser(tmp_path, machine, folder):
         return executable(path / folder / "chrome", 'echo "$0:$1:$2"')
 
     executable(tools / "uname", f"echo Linux {machine}")
+    python = cache.parent / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
     launcher = cache / "chromium-1248" / folder / "chrome"
     launcher.parent.mkdir(parents=True)
     # Isolating PATH alone still leaves the Mac's installed apps visible.
@@ -60,14 +63,14 @@ def test_launcher_finds_a_complete_carried_browser(tmp_path, machine, folder):
 
     fallback = build(user, 1300)
     assert run().stdout.strip() == f"{fallback}:two words:*"
-    build(cache, 999)
+    older = build(cache, 999)
     carried = build(cache, 1243)
     assert run().stdout.strip() == f"{carried}:two words:*"
-    # Prefer a working runtime build even when the user cache is newer.
-    # A loader failure before launch must still allow that second cache.
-    executable(tools / "timeout", 'shift 3; exec "$@"')
-    assert run().stdout.strip() == f"{carried}:two words:*"
+    # No timeout binary on PATH. Try older runtime builds in numeric order
+    # before falling back to the user cache, even when it has a newer one.
     executable(carried, "exit 127")
+    assert run().stdout.strip() == f"{older}:two words:*"
+    executable(older, "exit 127")
     assert run().stdout.strip() == f"{fallback}:two words:*"
     executable(fallback, "exit 127")
     result = run()

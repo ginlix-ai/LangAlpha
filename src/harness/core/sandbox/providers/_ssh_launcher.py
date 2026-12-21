@@ -11,36 +11,45 @@ NO_OWN_BROWSER = (
 )
 # Playwright can ask for a different revision from the one carried at
 # cutover. Look at launch time: the cache arrives after launcher setup.
-_CACHED_CHROMIUM = r"""case "$(uname -sm)" in
+# Probe from the runtime's Python so even minimal hosts have a timeout.
+# Only the final exec inherits Playwright's pipes.
+_CACHE_SEARCH = f"""import os, subprocess, sys
+from pathlib import Path
+
+launcher, folders, *args = sys.argv[1:]
+for cache in (os.environ.get("PLAYWRIGHT_BROWSERS_PATH", ""), Path.home() / ".cache/ms-playwright"):
+    root = Path(cache)
+    if not root.is_absolute():
+        continue
+    builds = []
+    for build in root.glob("chromium-*"):
+        revision = build.name[len("chromium-"):]
+        if revision.isascii() and revision.isdecimal():
+            builds.append((int(revision), build))
+    for _, build in sorted(builds, reverse=True):
+        if not os.path.isfile(build / "INSTALLATION_COMPLETE") or os.path.lexists(build / ".langalpha-launcher"):
+            continue
+        for folder in folders.split():
+            browser = build / folder / "chrome"
+            try:
+                if not browser.is_file() or browser.samefile(launcher):
+                    continue
+                subprocess.run([browser, "--version"], check=True, timeout=3, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                os.execv(browser, [browser, *args])
+            except (OSError, subprocess.SubprocessError):
+                continue
+print({NO_OWN_BROWSER!r}, file=sys.stderr)
+sys.exit(127)
+"""
+
+_CACHED_CHROMIUM = f"""case "$(uname -sm)" in
   "Linux aarch64"|"Linux arm64") folders="chrome-linux-arm64 chrome-linux" ;;
   "Linux x86_64"|"Linux amd64") folders="chrome-linux64 chrome-linux" ;;
   *) folders= ;;
 esac
 if [ -n "$folders" ]; then
-  for cache in "$PLAYWRIGHT_BROWSERS_PATH" "$HOME/.cache/ms-playwright"; do
-    case "$cache" in /*) ;; *) continue ;; esac
-    newest=0
-    for d in "$cache"/chromium-*; do
-      rev=${d##*/chromium-}
-      case "$rev" in ""|*[!0-9]*) continue ;; esac
-      [ "$rev" -gt "$newest" ] 2>/dev/null || continue
-      [ -f "$d/INSTALLATION_COMPLETE" ] && [ ! -e "$d/.langalpha-launcher" ] || continue
-      for folder in $folders; do
-        b=$d/$folder/chrome
-        [ -f "$b" ] && [ -x "$b" ] && [ ! "$b" -ef "$0" ] || continue
-        newest=$rev
-        browser=$b
-        break
-      done
-    done
-    [ "$newest" != 0 ] || continue
-    # A complete download can lack host libraries. Check before handing
-    # over Playwright's pipes, while we can still try the next cache.
-    if command -v timeout >/dev/null 2>&1; then
-      timeout -k 1 3 "$browser" --version </dev/null >/dev/null 2>&1 3>&- 4>&- || continue
-    fi
-    exec "$browser" "$@"
-  done
+  exec "${{0%/ms-playwright/*}}/venv/bin/python" -ISB -c {shlex.quote(_CACHE_SEARCH)} "$0" "$folders" "$@"
 fi"""
 
 # Stands where Playwright expects its Chromium and runs the machine's own
