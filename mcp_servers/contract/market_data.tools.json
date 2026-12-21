@@ -46,7 +46,7 @@
           "title": "get_financial_statementsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -197,7 +197,7 @@
           "title": "get_financial_ratiosArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -329,7 +329,7 @@
           "title": "get_growth_metricsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -452,7 +452,7 @@
           "title": "get_analyst_ratingsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -593,7 +593,7 @@
           "title": "get_analyst_estimatesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -699,7 +699,7 @@
           "title": "get_earnings_surprisesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -802,7 +802,7 @@
           "title": "get_insider_tradesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -947,7 +947,7 @@
           "title": "get_institutional_holdersArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "period": "quarter_end"
@@ -1109,7 +1109,7 @@
           "title": "get_manager_holdingsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "period": "quarter_end"
           }
@@ -1286,7 +1286,7 @@
           "title": "get_mutual_fund_holdersArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1399,7 +1399,7 @@
           "title": "get_insider_rosterArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1502,7 +1502,7 @@
           "title": "get_ownership_breakdownArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "period": "quarter_end"
@@ -1627,7 +1627,7 @@
           "title": "get_proposed_insider_salesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1744,7 +1744,7 @@
           "title": "get_dividends_and_splitsArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1859,7 +1859,7 @@
           "title": "get_shares_floatArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -1957,7 +1957,7 @@
           "title": "get_key_executivesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol"
           }
@@ -2093,7 +2093,7 @@
           "title": "get_technical_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "timeframe": "interval",
@@ -2276,7 +2276,7 @@
           "title": "get_economic_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date",
@@ -2409,7 +2409,7 @@
           "title": "get_economic_calendarArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date"
@@ -2546,7 +2546,7 @@
           "title": "get_treasury_ratesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date"
@@ -2662,7 +2662,7 @@
           "title": "get_market_risk_premiumArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages."
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items."
         },
         "outputSchema": {
           "additionalProperties": true,
@@ -2768,7 +2768,7 @@
           "title": "get_earnings_calendarArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "from_date": "start_date",
             "to_date": "end_date",
@@ -2953,7 +2953,7 @@
           "title": "get_options_chainArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "underlying_ticker": "symbol",
@@ -3099,7 +3099,7 @@
           "title": "get_options_pricesArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3217,7 +3217,7 @@
           "title": "get_options_snapshotArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "tickers": "symbols",
             "options_tickers": "symbols"
@@ -3357,7 +3357,7 @@
           "title": "get_stock_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3574,7 +3574,7 @@
           "title": "get_asset_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",
@@ -3760,7 +3760,7 @@
           "title": "get_short_dataArguments",
           "type": "object",
           "additionalProperties": false,
-          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages.",
+          "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
           "x-argument-aliases": {
             "ticker": "symbol",
             "from_date": "start_date",

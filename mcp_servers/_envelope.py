@@ -7,6 +7,7 @@ which data clients it loads.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Collection
 from typing import Any, Optional
@@ -128,7 +129,7 @@ def make_error(code: str, detail: str, **extra: Any) -> dict[str, Any]:
 
 
 def error_from_upstream(
-    detail: str, *, status: Optional[int] = None, **context: Any
+    detail: str, *, status: Optional[int] = None, retry_after: Optional[float] = None, **context: Any
 ) -> dict[str, Any]:
     """Error envelope from an upstream failure; maps HTTP status → contract code.
 
@@ -146,6 +147,8 @@ def error_from_upstream(
         code = "auth_failed"
     elif status == 429:
         code = "rate_limited"
+        if isinstance(retry_after, (int, float)) and math.isfinite(retry_after) and retry_after >= 0:
+            context["retry_after_seconds"] = math.ceil(retry_after)
     elif status is not None and 400 <= status < 500:
         code = "invalid_argument"
     else:
@@ -165,7 +168,8 @@ def error_from_exception(
     """
     if hasattr(exc, "status_code"):
         return error_from_upstream(
-            str(exc), status=getattr(exc, "status_code", None), **context
+            str(exc), status=getattr(exc, "status_code", None),
+            retry_after=getattr(exc, "retry_after", None), **context
         )
     return make_error("upstream_error", fallback_detail, **context)
 

@@ -328,6 +328,19 @@ class TestTransientFailures:
 
 
 class TestRateLimit:
+    def test_long_cooldown_survives_row_selection(
+        self, monkeypatch, token_file, clock, capsys
+    ):
+        client = _Client([_Resp(429, headers={"retry-after": "300"}), 200])
+        _install(monkeypatch, "d", DATA_ENTRY, client)
+        monkeypatch.setattr(m, "_reported_errors", set())
+        reply = m._http_exchange("d", "quote", {})
+        value = m._settle_reply(reply, "d", "quote", {})
+        assert value.get("data", []) == []
+        assert value["retry_after_seconds"] == 300
+        assert len(client.sent) == 1 and not clock.slept
+        assert "retry_after_seconds=300" in capsys.readouterr().err
+
     @pytest.mark.parametrize("edge", [min, max])
     def test_a_pause_is_stretched_never_shortened(
         self, monkeypatch, token_file, clock, edge

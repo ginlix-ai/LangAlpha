@@ -20,6 +20,7 @@ import httpx
 from ..base import FetchResult
 from ..market_data_provider import is_us_symbol
 from ..normalize import normalize_bars, symbol_timezone, symbol_trade_date
+from ..retry import retry_after
 from .pagination import follow_cursor, unique_by_time
 from .symbols import stock_ticker
 from .v2_routes import LangAlphaDataV2Routes, path_segment
@@ -256,7 +257,12 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
             except Exception:  # noqa: BLE001
                 detail = e.response.text
             detail = str(detail)[:300]  # length-cap: never relay a full upstream body
-            return {"error": f"LangAlpha Data error ({e.response.status_code}): {detail}"}
+            error = {"error": f"LangAlpha Data error ({e.response.status_code}): {detail}"}
+            if e.response.status_code == 429:
+                wait = retry_after(e.response.headers.get("Retry-After"))
+                if wait is not None:
+                    return {**error, "retry_after": wait}
+            return error
         return {"error": f"{action} failed ({type(e).__name__})"}
 
     async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
@@ -389,7 +395,7 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
         except httpx.HTTPStatusError as e:
             error = self._error_dict("Stock data fetch", e)
             status = e.response.status_code
-            if 400 <= status < 500 and status != 429:
+            if 400 <= status < 500 and (status != 429 or "retry_after" in error):
                 # The status rides along so the caller routes on it, not on
                 # whatever the detail text happens to say.
                 return {**error, "status": status}
@@ -534,6 +540,14 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
 
         result: dict[str, Any] = {"symbol": symbol, "source": "langalpha-data"}
 
+        def failed(section: str, action: str, exc: Exception) -> None:
+            failure = self._error_dict(action, exc)
+            result[f"{section}_error"] = failure["error"]
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                result["rate_limited"] = True
+                if "retry_after" in failure:
+                    result["retry_after"] = max(result.get("retry_after", 0), failure["retry_after"])
+
         if data_type in ("short_interest", "both"):
             params: dict[str, Any] = {
                 "ticker": stock_ticker(symbol),
@@ -551,7 +565,7 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
                 resp.raise_for_status()
                 result["short_interest"] = resp.json().get("results", [])
             except Exception as e:  # noqa: BLE001
-                result["short_interest_error"] = self._error_dict("Short interest fetch", e)["error"]
+                failed("short_interest", "Short interest fetch", e)
 
         if data_type in ("short_volume", "both"):
             params = {
@@ -570,6 +584,6 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
                 resp.raise_for_status()
                 result["short_volume"] = resp.json().get("results", [])
             except Exception as e:  # noqa: BLE001
-                result["short_volume_error"] = self._error_dict("Short volume fetch", e)["error"]
+                failed("short_volume", "Short volume fetch", e)
 
         return result

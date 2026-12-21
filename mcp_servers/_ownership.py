@@ -22,6 +22,7 @@ from typing import Any, Optional, Protocol
 import httpx
 
 from mcp_servers._envelope import error_from_upstream, make_error, make_response, page_error
+from src.data_client.retry import retry_after
 
 HOLDERS_MOST = 500
 POSITIONS_MOST = 5000
@@ -87,9 +88,10 @@ class OwnershipReader(Protocol):
 class SourceError(Exception):
     """A reader's own failure, already worded for the agent: route_error answers its code and detail."""
 
-    def __init__(self, code: str, detail: str) -> None:
+    def __init__(self, code: str, detail: str, *, retry_after_seconds: int | None = None) -> None:
         super().__init__(detail)
         self.code, self.detail = code, detail
+        self.retry_after_seconds = retry_after_seconds
 
 
 # -- periods -----------------------------------------------------------------
@@ -190,6 +192,8 @@ def route_error(exc: Exception, *, periodic: bool = True, **context: Any) -> dic
     detail word for word, which a 503 keeps only when the route marks it ``not_ready`` (its ``NotReady`` hint,
     written for the agent); any other failure is ``upstream_error``."""
     if isinstance(exc, SourceError):
+        if exc.retry_after_seconds is not None:
+            context["retry_after_seconds"] = exc.retry_after_seconds
         return make_error(exc.code, exc.detail, **context)
     if not isinstance(exc, httpx.HTTPStatusError):
         return make_error("upstream_error", _FAILED, **context)
@@ -204,7 +208,8 @@ def route_error(exc: Exception, *, periodic: bool = True, **context: Any) -> dic
     detail = body.get("detail")
     if not isinstance(detail, str) or (status == 503 and body.get("reason") != "not_ready"):
         detail = f"ownership data request failed ({status})" + ("; a retry may succeed" if status >= 500 else "")
-    return error_from_upstream(detail, status=status, **context)
+    wait = retry_after(exc.response.headers.get("Retry-After")) if status == 429 else None
+    return error_from_upstream(detail, status=status, retry_after=wait, **context)
 
 
 # -- LangAlpha Data's routes -------------------------------------------------

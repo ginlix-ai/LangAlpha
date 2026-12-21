@@ -289,6 +289,8 @@ async def test_without_langalpha_data_holders_come_from_fmp_ranked_and_paged():
         holders.side_effect = _FMPError("FMP rate limit (429)")
         assert (await get_institutional_holders("AAPL")) == {
             "error": "rate_limited", "detail": "FMP rate limit (429)", "symbol": "AAPL"}
+        holders.side_effect.retry_after = 12.5
+        assert (await get_institutional_holders("AAPL"))["retry_after_seconds"] == 13
     with _no_langalpha_data(), patch(f"{_DIRECT}.get_fmp_client", AsyncMock(side_effect=ValueError("no key"))):
         assert (await get_institutional_holders("AAPL")) == {
             "error": "client_unavailable", "detail": "FMP client is unavailable", "symbol": "AAPL"}
@@ -632,11 +634,14 @@ async def test_the_roster_and_the_breakdown_map_the_route():
 class _Routes(LangAlphaDataV2Routes):
     """The real route calls over a canned answer, so a test sees what _v2_json makes of a status."""
 
-    def __init__(self, status: int, detail: str, **body):
+    def __init__(self, status: int, detail: str, *, headers=None, **body):
+        self.headers = headers
         self.status, self.body = status, {"detail": detail, **body}
 
     async def _v2_get(self, path, params=None, *, user_id=None):
-        return httpx.Response(self.status, json=self.body, request=httpx.Request("GET", f"http://gd{path}"))
+        return httpx.Response(
+            self.status, json=self.body, headers=self.headers, request=httpx.Request("GET", f"http://gd{path}")
+        )
 
 
 async def _every_route(reader) -> list[dict]:
@@ -659,3 +664,9 @@ async def test_a_not_ready_503s_detail_reaches_the_agent_word_for_word():
     other = await _every_route(_Routes(503, "Every provider failed for fund_holders: sec: UpstreamError"))
     assert [(a["error"], a["detail"]) for a in other] == [
         ("upstream_error", "ownership data request failed (503); a retry may succeed")] * 6
+
+
+@pytest.mark.asyncio
+async def test_all_ownership_routes_keep_the_cooldown():
+    answers = await _every_route(_Routes(429, "quota", headers={"Retry-After": "60"}))
+    assert [(a["error"], a["retry_after_seconds"]) for a in answers] == [("rate_limited", 60)] * 6

@@ -297,3 +297,17 @@ def test_error_notice_keeps_untrusted_content_and_provider_bodies_private(capsys
         assert "private" not in notice and "other returned error" in notice
         if config.source == "workspace":
             assert "invalid_argument" not in notice
+
+
+def test_cooldown_is_visible_after_a_plain_rate_limit_and_never_echoes_prose(capsys):
+    ns = _exec_module(_render(_builtin_config()))
+    error = {"error": "rate_limited"}
+    for extra in [{}, {"retry_after_seconds": 300}, {"retry_after_seconds": 300}]:
+        _finalize(ns, _text_envelope({**error, **extra}))
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2 and "retry_after_seconds=300" in lines[1]
+    _finalize(ns, _text_envelope({**error, "retry_after_seconds": "private"}), tool="other")
+    assert "private" not in capsys.readouterr().err
+    remote = _exec_module(_render(_workspace_config()))
+    _finalize(remote, _text_envelope({**error, "retry_after_seconds": 300}), server="user_server")
+    assert "300" not in capsys.readouterr().err

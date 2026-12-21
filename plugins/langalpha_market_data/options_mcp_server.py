@@ -142,7 +142,7 @@ def _contract_row(row: dict) -> dict:
 def _langalpha_data_error(result: dict, **context: Any) -> dict:
     """Contract error envelope from a LangAlpha Data client error dict."""
     return error_from_upstream(
-        result.get("error", "LangAlpha Data request failed"), **context
+        result.get("error", "LangAlpha Data request failed"), retry_after=result.get("retry_after"), **context
     )
 
 

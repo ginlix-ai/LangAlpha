@@ -795,7 +795,7 @@ def _unwrap_mcp_content(envelope: Any) -> Any:
 
 # Per Python execution, never in the shared supervisor. A batch may fan out
 # across threads or repeat one failure for hundreds of symbols.
-_reported_errors: set[tuple[str, str, str]] = set()
+_reported_errors: set[tuple[str, str, str, bool]] = set()
 _error_lock = threading.Lock()
 _MAX_ERROR_NOTICES = 5
 
@@ -805,17 +805,27 @@ def _report_mcp_error(server: str, tool: str, value: Any) -> None:
     cfg = _SERVER_CONFIGS.get(server)
     code = "error"
     detail = ""
+    cooldown = False
     if cfg and not cfg.untrusted and isinstance(value, dict):
         raw = value.get("error")
         if isinstance(raw, str) and _re.fullmatch(r"[a-z][a-z0-9_]{0,47}", raw):
             code = raw
-        # Only local validation messages are actionable and safe to repeat.
+        # A script may have selected only the rows. Keep the cooldown visible
+        # even if an earlier, undated refusal already produced a notice.
+        if code == "rate_limited" and "retry_after_seconds" in value:
+            cooldown = True
+            wait = value["retry_after_seconds"]
+            if type(wait) in (int, float) and 0 <= wait <= 2**31 - 1:
+                detail = f"retry_after_seconds={wait}. Skip this item for now."
+            else:
+                detail = "Check retry_after_seconds before retrying."
+        # Only local validation messages are safe to repeat verbatim.
         reason = value.get("detail")
         if code in ("invalid_argument", "unsupported_interval") and isinstance(reason, str):
             line = reason[:180].split("\n", 1)[0]
             if not _re.search(r"(?i)://|token|secret|password|api.?key|bearer|authorization", line):
                 detail = "".join(ch for ch in line if ch.isprintable())
-    key = (server, tool, code)
+    key = (server, tool, code, cooldown)
     with _error_lock:
         if key in _reported_errors or len(_reported_errors) > _MAX_ERROR_NOTICES:
             return

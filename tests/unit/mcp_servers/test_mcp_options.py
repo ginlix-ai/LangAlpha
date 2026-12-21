@@ -325,3 +325,17 @@ class TestTruncatedOptionsChain:
             result = await mod.get_options_chain("AAPL", limit=1)
 
         assert result.get("truncated", False) is more
+
+
+@pytest.mark.asyncio
+async def test_option_cooldown_survives_the_data_client():
+    import httpx
+    from plugins.langalpha_market_data import options_mcp_server as mod
+
+    response = httpx.Response(
+        429, request=httpx.Request("GET", "https://example.org"), headers={"Retry-After": "60.2"},
+    )
+    with _ensure(mod, True), patch.object(mod._langalpha_data, "request", AsyncMock(return_value=response)):
+        answer = await mod.get_options_chain("AAPL")
+    assert answer["error"] == "rate_limited"
+    assert answer["retry_after_seconds"] == 61

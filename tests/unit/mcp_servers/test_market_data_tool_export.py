@@ -91,6 +91,8 @@ def test_compact_market_signatures_cover_the_export():
         roster = format_tool_summary(
             {name: [t.to_dict() for t in tools]}, server_configs={name: config}
         )
+        assert roster.count("retry_after_seconds") == 1
+        assert "retry only that item once" in roster
         signatures = [line[2:] for line in roster.splitlines() if line.startswith("- ")]
         for tool, signature in zip(tools, signatures, strict=True):
             signature, _, hint = signature.partition(" → ")

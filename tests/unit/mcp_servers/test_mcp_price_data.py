@@ -69,6 +69,30 @@ def _force_fmp_path(mod):
 
 class TestGetStockData:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("rows", [_RAW_ROWS, []])
+    async def test_stock_cooldown_keeps_fmp_fallback(self, rows):
+        import httpx
+        from plugins.langalpha_market_data import price_data_mcp_server as mod
+
+        client = _fmp_client(stock_price=rows)
+        response = httpx.Response(
+            429, request=httpx.Request("GET", "https://example.org"), headers={"Retry-After": "60"},
+        )
+        with (
+            patch.object(mod._langalpha_data, "ensure", AsyncMock(return_value=True)),
+            patch.object(mod._langalpha_data, "request", AsyncMock(return_value=response)),
+            patch(f"{_MOD}.get_fmp_client", return_value=client),
+        ):
+            result = await mod.get_stock_data("AAPL", start_date="2025-01-02", end_date="2025-01-03")
+
+        client.get_stock_price.assert_awaited_once()
+        if rows:
+            assert (result["source"], result["count"]) == ("fmp", len(rows))
+            assert "retry_after_seconds" not in result
+        else:
+            assert (result["error"], result["retry_after_seconds"]) == ("rate_limited", 60)
+
+    @pytest.mark.asyncio
     async def test_daily_fmp_envelope(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 

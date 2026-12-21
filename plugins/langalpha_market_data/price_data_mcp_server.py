@@ -511,14 +511,15 @@ async def _fetch_chain_bars(
         err = error_from_upstream(
             langalpha_data_result.get("error", "LangAlpha Data request failed"),
             status=status,
+            retry_after=langalpha_data_result.get("retry_after"),
             symbol=display,
             interval=canonical,
         )
-        if status not in (401, 403):
+        if status not in (401, 403, 429):
             return None, err
-        # A refused credential says nothing about the request, so FMP may still
-        # answer it. The refusal stays the error unless FMP returns rows.
-        logger.warning("LangAlpha Data refused the credential for %s: %s", display, err["detail"])
+        # FMP has its own credentials and quota. Keep the original refusal
+        # and any cooldown unless FMP can answer with rows.
+        logger.warning("LangAlpha Data refused %s (%s): %s", display, status, err["detail"])
         miss = None, err
     elif langalpha_data_result is not None:
         # Already-normalized display rows, descending → flip to ascending.
@@ -877,6 +878,11 @@ async def get_short_data(
         if f"{section}_error" in raw:
             errors[section] = raw[f"{section}_error"]
 
+    if not data and raw.get("rate_limited"):
+        return error_from_upstream(
+            "; ".join(errors.values()), status=429, retry_after=raw.get("retry_after"),
+            symbol=display, data_type=data_type,
+        )
     if not data:
         return make_error(
             "upstream_error",

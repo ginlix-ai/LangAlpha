@@ -117,3 +117,12 @@ class TestMakeResponseTruncated:
         assert make_response([1], source="x", truncated=True)["truncated"] is True
         assert "truncated" not in make_response([1], source="x")
         assert "truncated" not in make_response([1], source="x", truncated=False)
+
+
+@pytest.mark.parametrize("wait,expected", [(12.2, 13), (300, 300), (None, None), (float("nan"), None)])
+def test_rate_limits_preserve_only_valid_cooldowns(wait, expected):
+    error = FMPRequestError("Too many requests", status_code=429, retry_after=wait)
+    answer = error_from_exception(error, "failed")
+    assert answer["error"] == "rate_limited"
+    assert answer.get("retry_after_seconds") == expected
+    assert "retry_after_seconds" not in error_from_upstream("bad", status=400, retry_after=300)

@@ -14,9 +14,19 @@ and provider rules.
 
 A returned MCP error stays available to Python. The sandbox prints a short
 notice on stderr once per server, tool and error code in each Python process,
-up to five distinct notices and one suppression message. Check each return
-value in a batch. A missing `data` key can mean a failed call. An empty list
-on a successful call means there were no matching rows.
+up to five distinct notices and one suppression message. A rate limit with
+a cooldown gets a separate notice so an earlier refusal without a delay
+cannot hide it. Check each return value in a batch. A missing `data` key can
+mean a failed call. An empty list on a successful call means there were no
+matching rows.
+
+For batch reads from the four LangAlpha market servers, retain successful
+rows. When a tool returns `rate_limited` with `retry_after_seconds`, skip the
+affected item for this batch. Otherwise retry that rate-limited read once.
+Report missing items and compute only from available values. This guidance
+applies to Python calls after the transport's internal recovery. The client
+does not automatically replay a batch.
+
 Agent-authored code consumes the return values at runtime. The schema,
 docstring and results are all contracts. This document covers the
 market-data MCP servers (`price_data`, `options`, `fundamentals`,

@@ -99,7 +99,9 @@ class NormalizedMarketServer(MarketDataServer):
         "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. "
         "Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). "
         "Amounts and counts are absolute. Check `units` for exceptions. "
-        "Native reports already show percentages."
+        "Native reports already show percentages. "
+        "For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds "
+        "is set. Otherwise retry only that item once without sleeping. Report missing items."
     )
 
     def tool(self, *args, **kwargs):
