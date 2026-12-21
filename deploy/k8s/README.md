@@ -870,7 +870,15 @@ SELECT count(*) FROM user_mcp_servers WHERE tool_exposure_mode = 'compact';
 The first statement invalidates cached configurations for accounts with
 changed live servers. The count must be zero. After either rollout, verify
 that an inheriting workspace can use its enabled servers before reopening
-writes.
+catalog writes.
+
+**Exception during rollback.** The reset leaves stored plugin manifests
+intact. Keep `POST /api/v1/plugins/{name}/sse-upgrades` blocked until all
+backends support Compact again. Older backends can install a pending SSE
+connector as streamable HTTP without its description or instruction and
+default to Summary. For upgrades already completed, compare the catalog
+entry with the manifest. Manually restoring missing fields detaches the
+entry from future plugin updates.
 
 ### Finder sync transition
 
