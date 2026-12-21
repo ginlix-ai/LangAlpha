@@ -125,12 +125,11 @@ $_o" in *"
 prior_source() {{
   [ -n "$1" ] && sed -n 's/^from=//p' "$1/{stamp}.layers" 2>/dev/null || :
 }}
-carry_all() {{
+carry_packages() {{
   if [ -n "$3" ] && [ "$3" != "$1" ] && [ "$3" != "$2" ]; then
     carry "$3" "$2" || return 1
   fi
-  carry "$1" "$2" || return 1
-  {'copy_browsers "$2" "$1" "$3"' if plan else ":"}
+  carry "$1" "$2"
 }}
 """
 
@@ -139,7 +138,13 @@ carry_all() {{
 # at join selection and cutover. Only package installs use the older source first.
 BROWSER_CARRY = r"""
 copy_browsers() {
-  browsers copy "$@" && return 0
+  # Playwright can finish another build while a large copy is in flight.
+  # Catch up once, then leave the source selected if it is still changing.
+  local attempt
+  for attempt in 1 2; do
+    browsers copy "$@" || break
+    browsers verify "$@" && return 0
+  done
   echo "Could not preserve the installed browser. Check disk space and permissions before retrying." >&2
   return 1
 }
@@ -157,7 +162,7 @@ browser_target_live() {
 browsers() {
   local mode=$1 target=$2 source src dst stage live=0 link replace
   shift 2
-  browser_target_live "$target" && live=1
+  [ "$mode" != verify ] && browser_target_live "$target" && live=1
   for source in "$@"; do
     [ -n "$source" ] && [ "$source" != "$target" ] && [ -d "$source/ms-playwright" ] || continue
     # An unreadable glob looks empty. No other candidate can fix the source.
@@ -177,6 +182,7 @@ browsers() {
       dst="$target/ms-playwright/${src##*/}"
       [ ! -L "$src" ] && [ ! -L "$dst" ] || return 1
       [ ! -f "$dst/INSTALLATION_COMPLETE" ] || continue
+      [ "$mode" != verify ] || return 1
       # Adding a missing directory is atomic. Never move an existing
       # launcher on a live sibling or replace an unknown entry.
       replace=0
@@ -186,7 +192,7 @@ browsers() {
       fi
       [ "$mode" = copy ] || continue
       # Stage only complete installs, never stale launchers, locks or .links.
-      # The caller tests carry_all, so Bash disables errexit throughout.
+      # The caller tests browsers, so Bash disables errexit throughout.
       mkdir -p "$target/ms-playwright" || return 1
       stage=$(mktemp -d "$target/.install.browser.XXXXXX") || return 1
       # Completed Playwright builds are immutable. When this switch

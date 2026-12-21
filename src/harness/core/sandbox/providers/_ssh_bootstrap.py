@@ -617,7 +617,11 @@ def bootstrap_script(
     if prepare_only:
         publish = 'name "$R" || exit 1'
     elif plan:
-        publish = f"""name "$R" || exit 1
+        publish = f"""# Setup and verification can take long enough for another download.
+if [ -n "$from" ]; then
+  browsers verify "$R" "$from" "$prior" || copy_browsers "$R" "$from" "$prior" || exit 1
+fi
+name "$R" || exit 1
 if [ -f "$D/{REPAIR_REQUEST}" ]; then mv -f "$D/{REPAIR_REQUEST}" "$D/{REPAIR_ASSETS}"; fi"""
     return f"""set -euo pipefail
 L="$HOME/{STATE_DIR}"; D="$HOME/{COMPUTERS}/"{me}
@@ -705,10 +709,15 @@ if [ -n "$n" ]; then
     # connection. Until publication, exclude this target from future joins.
     # Existing users can still use it through their own runtime records.
     {'touch "$n/' + CARRY_PENDING + '"' if plan else ':'}
-    if ! carry_all "$o" "$n" "$prior"; then
+    if ! carry_packages "$o" "$n" "$prior"; then
       echo "The computer stays on its former runtime until its packages and browsers can go along." >&2
       exit 1
     fi
+    # On a live runtime browser copies only add complete directories
+    # atomically. A failed copy cannot invalidate the sibling's packages.
+    # Keep private targets fenced while moving their launchers aside.
+    {f'if browser_target_live "$n"; then rm -f "$n/{CARRY_PENDING}"; fi' if plan else ':'}
+    {'copy_browsers "$n" "$o" "$prior" || exit 1' if plan else ':'}
   fi
   name "$n"
   {'rm -f "$n/' + CARRY_PENDING + '"' if plan else ':'}
@@ -826,7 +835,8 @@ fi
 {"unset UV_NO_INDEX UV_FIND_LINKS UV_OFFLINE" if bundle else ""}
 if [ -n "$from" ]; then
   phase carry
-  {"carry_all" if plan else "carry"} "$from" "$R" "$prior" || exit 1
+  {"carry_packages" if plan else "carry"} "$from" "$R" "$prior" || exit 1
+  {'copy_browsers "$R" "$from" "$prior" || exit 1' if plan else ':'}
   record from ""
 fi
 

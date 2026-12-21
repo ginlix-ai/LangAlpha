@@ -477,7 +477,8 @@ def test_replacing_a_pin_preserves_every_other_reader(
 
 @pytest.mark.parametrize("other", [
     "launcher", "complete", "unknown", "live", "copy_error", "interrupted",
-    "symlink", "uncached", "prior", "prior_live", "live_add", "race_complete", "race_partial", "shared_source", "unreadable",
+    "symlink", "uncached", "prior", "prior_live", "live_add", "race_complete", "race_partial",
+    "source_finishes", "shared_source", "unreadable",
 ])
 def test_browser_join_protects_local_chromium(plans, tmp_path, other):
     import shutil
@@ -515,7 +516,7 @@ def test_browser_join_protects_local_chromium(plans, tmp_path, other):
     (video / "INSTALLATION_COMPLETE").touch()
     (video / "ffmpeg-linux").write_text("video")
     (new / "chrome").write_text("existing")
-    if other in {"uncached", "live_add", "race_complete", "race_partial"}:
+    if other in {"uncached", "live_add", "race_complete", "race_partial", "source_finishes"}:
         shutil.rmtree(new.parent)
         (old.parent / ".links").mkdir()
         (old.parent / "abandoned").mkdir()
@@ -541,7 +542,14 @@ def test_browser_join_protects_local_chromium(plans, tmp_path, other):
             pytest.skip("requires GNU coreutils")
         if other == "copy_error" and command == "cp":
             path = "/usr/bin/false"
-        if other.startswith("race_") and command == "cp":
+        if other == "source_finishes" and command == "cp":
+            # Chromium was incomplete at the start of the FFmpeg copy.
+            marker = old / "INSTALLATION_COMPLETE"
+            marker.unlink()
+            wrapper = tools / command
+            wrapper.write_text(f'#!/bin/sh\ntouch "{marker}"\nexec "{path}" "$@"\n')
+            wrapper.chmod(0o755)
+        elif other.startswith("race_") and command == "cp":
             # Playwright's download lock is independent of the bootstrap lock.
             wrapper = tools / command
             complete = 'touch "$dst/INSTALLATION_COMPLETE"' if other == "race_complete" else ""
@@ -584,6 +592,11 @@ def test_browser_join_protects_local_chromium(plans, tmp_path, other):
             assert code == 1
             assert record.read_text().strip() == ACTIVE
             assert (old / "chrome").read_text() == "cached"
+            assert not (candidate / b.CARRY_PENDING).exists()
+            # Once the sibling finishes, this runtime can be joined again.
+            (new / "INSTALLATION_COMPLETE").touch()
+            assert subprocess.run(["bash", "-c", join], env=env).returncode == 0
+            assert record.read_text().strip() == candidate.name
         return
     skip = other in {"live", "prior_live", "symlink", "unknown"}
     if skip or other in {"copy_error", "interrupted"}:
