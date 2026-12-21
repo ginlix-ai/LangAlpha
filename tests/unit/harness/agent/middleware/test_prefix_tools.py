@@ -248,7 +248,7 @@ async def test_other_targets_get_the_tools_the_stack_chose(monkeypatch):
         ]
     ).install(monkeypatch)
     model = anthropic_model("claude-opus-5-5")
-    monkeypatch.setattr(model, "profile", {**model.profile, "mid_conversation_tools": False})
+    monkeypatch.setattr(model, "model", "claude-sonnet-5")
     agent = create_agent(
         model=model,
         tools=[read_file, get_data, draw_chart],
