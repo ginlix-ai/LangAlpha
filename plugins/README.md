@@ -49,7 +49,7 @@ instead of bending `mcp.json`:
       "<mcp.json key>": {
         "description": "one line, shown in the UI and the prompt",
         "instruction": "when and how the agent should reach for it",
-        "tool_exposure_mode": "summary | detailed",
+        "tool_exposure_mode": "summary | compact | detailed",
         "vault_blueprints": [{ "name": "...", "label": "...", "regex": "..." }],
         "icon": "brand.example.com",
         "tool_word": "web"
@@ -71,8 +71,16 @@ instead of bending `mcp.json`:
 
 - **`servers`** is keyed by the `mcp.json` entry key. `description` and
   `instruction` reach the agent's prompt, so they are worth writing carefully;
-  `tool_exposure_mode` decides whether the agent sees full tool signatures
-  (`detailed`) or a summary. A server's `icon` is for one whose brand is not
+  `tool_exposure_mode` sets how much the agent sees up front. `summary` shows
+  the tool count. `compact` lists Python signatures with defaults, small enums
+  and collection types, derived from the same schemas as the wrappers.
+  A shared `x-compact-note` on all of a bundled server's input schemas
+  adds one line for the servers that share it. The four bundled market
+  servers use it for [result units](../mcp_servers/AGENT_CONTRACT.md#result-units).
+  `detailed` includes parameter types, return types and tool descriptions.
+  Full docs stay available in every mode. User and organization servers fall
+  back to counts above 25 tools or 8,000 characters per listing.
+  A server's `icon` is for one whose brand is not
   the package's, and takes the same values as the package's below. An
   uploaded plugin may declare `description`, `instruction`,
   `tool_exposure_mode` and `icon` too; `vault_blueprints` is read here only,

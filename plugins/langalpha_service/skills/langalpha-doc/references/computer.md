@@ -33,6 +33,7 @@ Python with pandas, numpy, scipy, scikit-learn, statsmodels, matplotlib, seaborn
 - A folder or module named `tools` next to your script hides the wrappers.
 - Only servers enabled for this workspace have wrappers and docs under `.agents/tools/`; importing any other raises `ModuleNotFoundError`. `../.agents/tools/docs/` covers every server any workspace on the computer enabled, so a doc there does not mean you can call it here.
 - A built-in data server reports a failure as a value, `{"error": ..., "detail": ...}`, not an exception, so check for it; other servers return their own error text. A protocol or connection failure raises `RuntimeError`.
+- For `price_data`, `fundamentals`, `macro` and `options`, read snake_case fields in `data`. Rates and returns are fractions (0.05 = 5%). Look up nested fields by path, e.g. `r["units"]["session.volume"]` for `r["data"][0]["session"]["volume"]`. For `per_row`, check each row. Verify `unknown` or `provider` units before calculating.
 - Calls to a local (stdio) server run one at a time across the whole computer; remote servers take calls in parallel. A local server idle for 15 minutes restarts on its next call, which can take half a minute.
 - Never edit the wrappers under `.agents/tools/`: they are regenerated, and sibling workspaces share them.
 

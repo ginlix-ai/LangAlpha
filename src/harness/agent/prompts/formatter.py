@@ -17,6 +17,7 @@ from harness.core.mcp_sanitize import (
     sanitize_tool_text,
     selected_tools,
 )
+from harness.core.mcp_schema import base_annotation, wrapper_parameters
 from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
 
 logger = structlog.get_logger(__name__)
@@ -34,10 +35,8 @@ TOOL_ITEM_TEMPLATE = "  - {tool_name}({parameters}) -> {return_type}: {descripti
 WORKSPACE_DESCRIPTION_MAX_LEN = 512
 WORKSPACE_INSTRUCTION_MAX_LEN = 1024
 
-# Detailed-mode bounds for untrusted servers. A workspace server requesting
-# `detailed` exposure is rendered detailed ONLY within these caps; over either
-# cap it falls back to summary with a suppression marker. Built-ins are NOT
-# capped (their detailed listing renders unchanged).
+# Both compact and detailed listings of untrusted servers fall back to
+# summary above either cap. Built-in servers are uncapped.
 WORKSPACE_DETAILED_MAX_TOOLS = 25
 WORKSPACE_DETAILED_MAX_CHARS = 8000
 
@@ -151,11 +150,11 @@ def _workspace_server_header(server_name: str, config: Any) -> list[str]:
     return lines
 
 
-def _detailed_over_cap(tools: list, detailed_lines: list[str]) -> bool:
-    """True when a workspace server's detailed render exceeds the prompt caps."""
+def _listing_over_cap(tools: list, listing: list[str]) -> bool:
+    """True when a workspace server's listing exceeds the prompt caps."""
     if len(tools) > WORKSPACE_DETAILED_MAX_TOOLS:
         return True
-    return len("\n".join(detailed_lines)) > WORKSPACE_DETAILED_MAX_CHARS
+    return len("\n".join(listing)) > WORKSPACE_DETAILED_MAX_CHARS
 
 
 def format_tool_summary(
@@ -167,15 +166,15 @@ def format_tool_summary(
 
     Args:
         tools_by_server: Dictionary mapping server names to lists of tool info dicts
-        mode: "summary" for brief server overview, "detailed" for full tool listings
+        mode: "summary" for counts, "compact" for signatures, "detailed" for full listings
         server_configs: Optional dict mapping server names to MCPServerConfig objects
 
     Returns:
         Formatted string for prompt
     """
     # If we have server configs, use per-server mode logic
-    if server_configs:
-        return _format_tool_summary_per_server(tools_by_server, server_configs, mode)
+    if server_configs or mode == "compact":
+        return _format_tool_summary_per_server(tools_by_server, server_configs or {}, mode)
 
     # Fallback to global mode when no server configs
     if mode == "summary":
@@ -204,6 +203,7 @@ def _format_tool_summary_per_server(
         Formatted string for prompt
     """
     lines = []
+    shared: dict[str, list[str]] = {}
 
     for server_name, tools in tools_by_server.items():
         config = server_configs.get(server_name)
@@ -213,32 +213,26 @@ def _format_tool_summary_per_server(
         if config and config.tool_exposure_mode:
             server_mode = config.tool_exposure_mode
 
-        if server_mode == "detailed":
-            # Untrusted (workspace) servers are bounded in detailed mode: over
-            # the per-server tool-count / rendered-text cap they fall back to
-            # summary with a suppression marker. Built-ins are never capped.
-            if _is_workspace_source(config):
-                detailed = _format_server_detailed(server_name, tools, config)
-                over_cap = _detailed_over_cap(tools, detailed)
-                if over_cap:
-                    summary = _format_server_brief(server_name, tools, config)
-                    summary.append(
-                        f"  ({len(tools)} tools; detailed listing suppressed "
-                        f"— over size cap)"
-                    )
-                    lines.extend(summary)
-                else:
-                    lines.extend(detailed)
-            else:
-                lines.extend(_format_server_detailed(server_name, tools, config))
-        else:
+        if server_mode not in ("compact", "detailed"):
             lines.extend(_format_server_brief(server_name, tools, config))
+            continue
+
+        if server_mode == "compact":
+            listing = _format_server_compact(server_name, tools, config, shared)
+        else:
+            listing = _format_server_detailed(server_name, tools, config)
+        if _is_workspace_source(config) and _listing_over_cap(tools, listing):
+            listing = _format_server_brief(server_name, tools, config)
+            listing.append(
+                f"  ({len(tools)} tools; {server_mode} listing suppressed — over size cap)"
+            )
+        lines.extend(listing)
 
     if not lines:
         return "\nNo MCP servers configured."
 
-    # The read-the-doc-first rule is stated once by the component that renders
-    # this summary, so it is not repeated per server here.
+    for note, servers in shared.items():
+        lines.insert(0, f"{', '.join(servers)} — {note}")
     return "\n".join(lines)
 
 
@@ -283,6 +277,49 @@ def _format_server_brief(server_name: str, tools: list, config: Any) -> list:
     # per server.
     lines.append(f"  - Tools: {tool_count} {tools_word} available")
 
+    return lines
+
+
+def _format_server_compact(
+    server_name: str, tools: list, config: Any, shared: dict[str, list[str]]
+) -> list[str]:
+    """Show the callable Python surface without copying tool descriptions."""
+    lines = _server_header_lines(server_name, config)
+    workspace = _is_workspace_source(config)
+    # Share a convention once, scoped to the trusted servers that declare it.
+    if tools and getattr(config, "source", None) == "builtin" and (note := tools[0].get("compact_note")):
+        if all(t.get("compact_note") == note for t in tools):
+            shared.setdefault(note, []).append(server_name)
+    shown = set()
+    for tool in tools:
+        name = (
+            _safe_tool_name(tool["name"], workspace=workspace)
+            if "server_name" in tool
+            else sanitize_tool_name(tool["name"])
+        )
+        if not name:
+            continue
+        params = tool.get("parameters") or {}
+        if isinstance(params, list):
+            # Older callers supply just a list of names.
+            args = [_safe_param_name(p, workspace=workspace) for p in params]
+        else:
+            args = []
+            # Registry snapshots have already resolved collisions in wire order.
+            entries = params.items() if "server_name" in tool else (
+                (py, info) for _, py, info in wrapper_parameters(params) if py is not None
+            )
+            for arg, info in entries:
+                # The compact list can fit the nine technical indicators.
+                # Wrappers keep their shorter annotation and list choices in docs.
+                hint = base_annotation(info, max_values=10)
+                if hint.startswith(("Literal[", "list", "dict")) and (arg, hint) not in shown:
+                    shown.add((arg, hint))
+                    arg += f": {hint}"
+                if not info.get("required"):
+                    arg += f"={info.get('default')!r}"
+                args.append(_safe_param_text(arg, workspace=workspace))
+        lines.append(f"- {name}({', '.join(args)})")
     return lines
 
 
@@ -388,8 +425,6 @@ def _format_tool_summary_brief(
     if not lines:
         return "\nNo MCP servers configured."
 
-    # The read-the-doc-first rule is stated once by the component that renders
-    # this summary, so it is not repeated per server here.
     return "\n".join(lines)
 
 
@@ -532,7 +567,7 @@ def format_registry_tools(
 
     Args:
         tools: The registry as ``read_registry_tools`` read it.
-        mode: Tool exposure mode ("summary", "detailed", or "full").
+        mode: Tool exposure mode ("summary", "compact", "detailed", or "full").
         servers: Only these servers are listed; None lists every one.
         preferred: Servers listed first, under a line saying to reach for
             them first. A name not listed otherwise is skipped.
@@ -575,7 +610,7 @@ def build_tool_summary_from_registry(
 
     Args:
         mcp_registry: MCP registry instance (or None/falsy).
-        mode: Tool exposure mode ("summary", "detailed", or "full").
+        mode: Tool exposure mode ("summary", "compact", "detailed", or "full").
         servers: Only these servers are listed; None lists every one.
         tools: The registry already read (``read_registry_tools``), for a
             build that reads it once for its subagents' summaries too.

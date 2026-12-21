@@ -44,6 +44,7 @@ _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
     "_envelope.py",
     "_extract.py",
     "_inputs.py",
+    "_market.py",
     "_ownership.py",
     "_ownership_direct.py",
     "_ownership_tools.py",

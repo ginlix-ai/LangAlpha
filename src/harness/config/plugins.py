@@ -38,6 +38,7 @@ from harness.config.core import (
     MCPAudience,
     MCPServerConfig,
     RelayTimeout,
+    ToolExposureMode,
     VaultBlueprint,
     host_arguments_refusal,
     identity_headers_refusal,
@@ -66,7 +67,7 @@ class ServerMeta(BaseModel):
 
     description: str = ""
     instruction: str = ""
-    tool_exposure_mode: Literal["summary", "detailed"] | None = None
+    tool_exposure_mode: ToolExposureMode | None = None
     # Read from a bundle only. An uploaded plugin declares the credentials it
     # expects through the namespace's ``secrets[]``, which also says where
     # each one binds; the request model refuses this key on a user server.

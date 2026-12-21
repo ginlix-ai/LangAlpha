@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from harness.config.core import ToolExposureMode
 from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.utils.hosts import canonical_host, idna_editions_differ
 from src.server.contracts.tool_binding_words import (
@@ -303,7 +304,7 @@ class McpServerInput(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     description: str = Field("", max_length=DESCRIPTION_MAX)
     instruction: str = Field("", max_length=INSTRUCTION_MAX)
-    tool_exposure_mode: Literal["summary", "detailed"] = "summary"
+    tool_exposure_mode: ToolExposureMode = "summary"
     # Off (default) = tool discovery runs secret-less. On = resolve real vault
     # secrets during discovery (for servers that need auth even to list tools).
     discovery_uses_secrets: bool = False

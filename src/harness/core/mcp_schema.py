@@ -321,6 +321,59 @@ def hide_host_arguments(
     return HostArgumentView(schema, filled, frozenset(shown))
 
 
+_JSON_TO_PY = {
+    "string": "str",
+    "number": "float",
+    "integer": "int",
+    "boolean": "bool",
+    "array": "list",
+    "object": "dict",
+    "null": "None",
+}
+
+# Enums render as Literal[...] only while they stay readable as a signature;
+# a hostile or bloated enum falls back to the base type (values still appear,
+# capped, in the docstring).
+_MAX_LITERAL_VALUES = 8
+_MAX_LITERAL_CHARS = 200
+
+
+def base_annotation(info: dict[str, Any], *, max_values: int = _MAX_LITERAL_VALUES) -> str:
+    """The Python type before adding optionality, shared by wrappers and prompts."""
+    enum = info.get("enum")
+    if (
+        enum
+        and len(enum) <= max_values
+        and all(isinstance(v, (str, int, bool)) for v in enum)
+    ):
+        literal = "Literal[{}]".format(", ".join(repr(v) for v in enum))
+        if len(literal) <= _MAX_LITERAL_CHARS:
+            return literal
+    json_type = info.get("type")
+    if json_type == "array":
+        item = _JSON_TO_PY.get(info.get("items_type") or "")
+        return f"list[{item}]" if item else "list"
+    if not isinstance(json_type, str):
+        return "Any"
+    return _JSON_TO_PY.get(json_type, "Any")
+
+
+def wrapper_parameters(parameters: dict[str, dict[str, Any]]) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
+    """Resolve name collisions in schema order, then emit Python signature order."""
+    optional = []
+    seen: set[str] = set()
+    for wire, info in parameters.items():
+        py = sanitize_tool_name(wire)
+        if py is not None:
+            while py in seen:
+                py += "_"
+            seen.add(py)
+        if info.get("required"):
+            yield wire, py, info
+        else:
+            optional.append((wire, py, info))
+    yield from optional
+
 class MCPToolInfo:
     """Snapshot of a single tool's schema as reported by its MCP server."""
 
@@ -385,23 +438,13 @@ class MCPToolInfo:
         return params
 
     def wrapper_parameters(self) -> Iterator[tuple[str, str | None, dict[str, Any]]]:
-        """Resolve name collisions in schema order, then emit Python signature order."""
-        optional = []
-        seen: set[str] = set()
-        for wire, info in self.get_parameters().items():
-            py = sanitize_tool_name(wire)
-            if py is not None:
-                while py in seen:
-                    py += "_"
-                seen.add(py)
-            if info["required"]:
-                yield wire, py, info
-            else:
-                optional.append((wire, py, info))
-        yield from optional
+        yield from wrapper_parameters(self.get_parameters())
 
     def to_dict(self) -> dict[str, Any]:
+        schema = self.input_schema if isinstance(self.input_schema, dict) else {}
+        note = schema.get("x-compact-note")
         return {
+            **({"compact_note": note} if isinstance(note, str) and note else {}),
             "name": wrapper_name(self.name),
             "description": self.description,
             "parameters": {py: info for _, py, info in self.wrapper_parameters() if py is not None},
