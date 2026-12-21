@@ -836,16 +836,31 @@ restore `src/`, `plugins/` and `mcp_servers/` from the same revision.
 An old loader with the new manifest drops all four market-data servers
 even with an empty account catalog.
 
-Before upgrading or rolling back, block catalog writes at every entry
-point to the shared database, including MCP imports and plugin installs
-and updates. Drain in-flight writes. Hiding the setting leaves API writes
-open. If you cannot isolate the writers, drain and stop all backends
-before switching versions. Keep writes blocked until **every** backend
-runs the target version.
+Before upgrading or rolling back, block new catalog writes at every entry
+point to the shared database, including MCP imports, plugin installs and
+updates, and both `POST /api/v1/mcp/oauth/start-pending` and its `/upload`
+variant. Drain requests already in flight. Keep the block until **every**
+backend runs the target version.
+
+If you cannot isolate the writers, drain and stop all backends before
+switching versions.
 
 On upgrade, deploy the compatible web readers first. Follow the
 [market-data release order](../../mcp_servers/AGENT_CONTRACT.md#coordinating-an-upgrade-or-rollback)
 if you use a separate data service.
+
+**Before the rollback reset**, let pending OAuth sign-ins finish on
+the current workers or expire. Wait for the following count to reach
+zero, then drain callbacks still executing. A callback removes its
+pending row before it finishes the save.
+
+```sql
+SELECT count(*) FROM mcp_oauth_pending WHERE expires_at > now();
+```
+
+The catalog reset below cannot change a pending sign-in. An older worker
+can reject a Compact add or edit after consuming its callback. Restart
+the sign-in with a supported mode in that case.
 
 On rollback, keep those web readers for saved results. Remove Compact
 overrides from the older backend's YAML. While writes are blocked and
@@ -872,13 +887,13 @@ changed live servers. The count must be zero. After either rollout, verify
 that an inheriting workspace can use its enabled servers before reopening
 catalog writes.
 
-**Exception during rollback.** The reset leaves stored plugin manifests
-intact. Keep `POST /api/v1/plugins/{name}/sse-upgrades` blocked until all
-backends support Compact again. Older backends can install a pending SSE
-connector as streamable HTTP without its description or instruction and
-default to Summary. For upgrades already completed, compare the catalog
-entry with the manifest. Manually restoring missing fields detaches the
-entry from future plugin updates.
+**While running an older backend**, defer installs and updates of plugins
+that declare Compact and keep `POST /api/v1/plugins/{name}/sse-upgrades`
+blocked. The reset leaves plugin manifests intact. An older worker can
+finish a plugin OAuth callback or upgrade a pending SSE connector with
+Summary mode and omit the description and instruction. If this happened,
+compare the catalog entry with the manifest. Manually restoring missing
+fields detaches the entry from future plugin updates.
 
 ### Finder sync transition
 
