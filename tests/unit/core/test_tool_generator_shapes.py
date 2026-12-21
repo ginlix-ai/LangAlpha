@@ -263,6 +263,58 @@ def test_shared_fields_apply_only_to_objects_and_keep_nested_requirements():
         assert "{page: {number: integer}} | null" in text
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("object", "{id?: string}"),
+        (["object", "null"], "{id?: string} | null"),
+    ],
+)
+def test_alternatives_respect_the_enclosing_type(kind, expected):
+    request = {
+        "type": kind,
+        "anyOf": [{"properties": {"id": {"type": "string"}}}, {"type": "null"}],
+    }
+    wrapper, markdown = _generate({"properties": {"request": request}})
+    for text in (wrapper.__doc__, markdown):
+        line = next(line for line in text.splitlines() if "Shape (" in line)
+        assert line.split("): ", 1)[1].strip("`") == expected
+
+
+def test_excluded_branches_still_cost_visits():
+    request = {
+        "type": "object",
+        "anyOf": [{"properties": {"id": {"type": "string"}}}]
+        + [{"type": "null"}] * 1000
+        + [{"properties": {"unvisited": {"type": "string"}}}],
+    }
+    wrapper, markdown = _generate({"properties": {"request": request}})
+    for text in (wrapper.__doc__, markdown):
+        assert "{id?: string} | ..." in text
+        assert "... | ..." not in text and "unvisited" not in text
+
+
+def test_enclosing_types_follow_refs_but_do_not_constrain_child_values():
+    item = {
+        "type": ["object", "null"],
+        "properties": {
+            "id": {"type": ["string", "null"]},
+            "mode": {"type": "string", "anyOf": [{"enum": [None, "quick"]}]},
+            "size": {
+                "type": "integer",
+                "oneOf": [{"type": "number"}, {"type": "null"}],
+            },
+        },
+    }
+    request = {"type": "object", "oneOf": [{"$ref": "#/$defs/Item"}, {"type": "null"}]}
+    wrapper, markdown = _generate(
+        {"$defs": {"Item": item}, "properties": {"request": request}}
+    )
+    for text in (wrapper.__doc__, markdown):
+        assert "{id?: string | null, mode?: 'quick', size?: integer}" in text
+        assert "} | null" not in text
+
+
 def test_local_ref_siblings_and_discriminator_map_survive_optional_wrappers():
     leaf = {"properties": {"type": {"type": "string"}, "id": {"type": "integer"}}}
     variants = {"file": "#/$defs/Item~1File", "folder": "#/$defs/Folder"}

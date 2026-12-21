@@ -86,19 +86,31 @@ def _scalar_type(value: str | bool | int | float | None) -> str:
     return "number"
 
 
+def _narrow_types(kind: Any, allowed: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Return None for malformed types and an empty tuple for a disjoint branch."""
+    kinds = kind if isinstance(kind, list) else [kind]
+    if not kinds or len(kinds) > len(_TYPES) or any(k not in _TYPES for k in kinds):
+        return None
+    result = []
+    for name in kinds:
+        if name in allowed:
+            result.append(name)
+        elif (name == "number" and "integer" in allowed) or (
+            name == "integer" and "number" in allowed
+        ):
+            result.append("integer")
+    return tuple(dict.fromkeys(result))
+
+
 def _shared_choices(rules: list[dict]) -> dict | None:
     """Intersect bounded scalar choices and types in schema order."""
-    types = set(_TYPES)
+    types = _TYPES
     common = None
     for rule in rules:
         if "type" in rule:
-            kind = rule["type"]
-            kinds = kind if isinstance(kind, list) else [kind]
-            if len(kinds) > len(_TYPES) or any(k not in _TYPES for k in kinds):
+            types = _narrow_types(rule["type"], types)
+            if not types:
                 return None
-            types.intersection_update(
-                [*kinds, "integer"] if "number" in kinds else kinds
-            )
         for keyword in ("const", "enum"):
             if keyword not in rule:
                 continue
@@ -113,18 +125,21 @@ def _shared_choices(rules: list[dict]) -> dict | None:
                 common = choices
             else:
                 common = {k: v for k, v in common.items() if k in choices}
+    if "number" in types:
+        types = (*types, "integer")
     kept = [v for (kind, _), v in (common or {}).items() if kind in types]
     return {"enum": kept} if kept else None
 
 
 class _Fields(NamedTuple):
-    """Object constraints carried through a union or local reference."""
+    """Constraints on the same value across a union or local reference."""
 
     # Keep the maps separate. Walking just the displayed keys avoids copying
     # unbounded property dictionaries or losing constraints in a shallow merge.
     layers: tuple[dict, ...]
     required: list[str]
     selector: dict
+    kinds: tuple[str, ...] = ()
 
     def keys(self) -> Iterable[str]:
         def priority(key: str) -> int:
@@ -235,9 +250,14 @@ class _Shape:
             return "..."
         self.visits += 1
         if node is True:
-            return "any"
+            node = {}
         if not isinstance(node, dict):
             return "..."
+        kinds = shared.kinds if shared else ()
+        if kinds and ("const" in node or "enum" in node):
+            node = _shared_choices([{"type": list(kinds)}, node])
+            if node is None:
+                return "..."
         if "const" in node:
             return _literal(node["const"])
         enum = node.get("enum")
@@ -253,29 +273,37 @@ class _Shape:
         choices = [k for k in _ALTERNATIVES if k in node]
         if len(choices) > 1:
             return "..."
+        if "type" in node:
+            kinds = _narrow_types(node["type"], kinds or _TYPES)
+            if kinds is None:
+                return "..."
+            if not kinds:
+                return ""  # Impossible branch. It still consumed a visit.
         if choices:
-            return self._alternatives(node, choices[0], fields, room, depth)
+            return self._alternatives(
+                node, choices[0], fields._replace(kinds=kinds), room, depth
+            )
 
-        def typed(kind: Any) -> str:
+        def typed(kind: str) -> str:
             if kind == "object" and (fields.layers or fields.required):
                 self.has_fields = True
                 entries = self._entries(fields, room, depth)
                 return "{" + _join(entries, ", ", room - 2) + "}"
             if kind == "array" and isinstance(node.get("items"), dict):
-                return "[" + self.render(node["items"], room - 2, depth + 1) + "]"
-            return kind if kind in _TYPES else "..."
+                item = self.render(node["items"], room - 2, depth + 1)
+                return f"[{item or '...'}]"
+            return kind
 
-        kind = node.get("type")
-        if isinstance(kind, list) and kind:
-            return _join((typed(k) for k in kind), " | ", room)
-        if kind is None:
-            if fields.layers or fields.required:
-                kind = "object"
-            elif "items" in node:
-                kind = "array"
-            else:
+        if "type" not in node:
+            if (fields.layers or fields.required) and (not kinds or "object" in kinds):
+                return typed("object")
+            if "items" in node and (not kinds or "array" in kinds):
+                return typed("array")
+            if not kinds:
                 return "any" if not node else "..."
-        return typed(kind)
+        if len(kinds) == 1:
+            return typed(kinds[0])
+        return _join(map(typed, kinds), " | ", room)
 
     def _alternatives(
         self, node: dict, key: str, fields: _Fields, room: int, depth: int
@@ -304,7 +332,16 @@ class _Shape:
 
         if len(variants) == 1:
             return branch(variants[0])
-        return _join(map(branch, variants), " | ", room)
+
+        def branches() -> Iterable[str]:
+            for variant in variants:
+                if self.visits >= self.limit:
+                    yield "..."
+                    return
+                if detail := branch(variant):
+                    yield detail
+
+        return _join(branches(), " | ", room) or "..."
 
     def _entries(self, fields: _Fields, room: int, depth: int) -> Iterable[str]:
         for key in fields.keys():
@@ -317,7 +354,7 @@ class _Shape:
             detail = self.render(
                 child, room - len(prefix) - len("{, ...}"), depth + 1, inherited
             )
-            yield prefix + detail
+            yield prefix + (detail or "...")
 
 
 def parameter_shapes(schema: dict, names: Iterable[str]) -> dict[str, str]:
