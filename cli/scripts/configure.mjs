@@ -57,8 +57,8 @@ function examples(dir) {
       examples(path);
     } else if (entry.isFile() && /\.(?:py|md\.j2|md)$/.test(entry.name) && entry.name !== "AGENTS.md") {
       const original = readFileSync(path, "utf8");
-      const inline = original.replace(/(?<=`)la(?= |`|: )/g, next.command);
-      const rendered = entry.name.endsWith(".py") ? inline : inline.replace(/^([ \t]*(?:\$ )?)la(?= )/gm, `$1${next.command}`);
+      const inline = original.replace(/(?<=`)la(?=\s|`|:\s)/g, next.command);
+      const rendered = entry.name.endsWith(".py") ? inline : inline.replace(/^([ \t]*(?:\$ )?)la(?=[ \t]|$)/gm, `$1${next.command}`);
       if (rendered !== original) writeFileSync(path, rendered);
     }
   }

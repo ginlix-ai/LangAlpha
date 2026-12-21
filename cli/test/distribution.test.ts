@@ -30,16 +30,18 @@ function build(root: string, server: string, alternate?: { aliases?: string[] })
     const utils = join(cwd, "../web/src/pages/ChatAgent/utils");
     mkdirSync(utils, { recursive: true });
     const example = join(cwd, "../plugins/SKILL.md");
-    writeFileSync(example, "Run `la threads list`. Keep `la.source`, `la-grid` and `langalpha-helper`.\nla drive ls\n  $ la --help");
+    const skill = "Run `CLI threads list`. Keep `la.source`, `la-grid` and `langalpha-helper`.\nCLI\tdrive ls\n  $ CLI --help\nCLI\n";
+    writeFileSync(example, skill.replaceAll("CLI", "la"));
     const python = join(cwd, "../src/example.py");
-    writeFileSync(python, '"""Run `la threads list`.\nla drive ls\n"""\nla = 1\n');
+    const docstring = '"""Run `CLI threads list`, ``CLI\n    drive`` or `CLI\t--help`.\nla drive ls\n"""\nla = 1\n';
+    writeFileSync(python, docstring.replaceAll("CLI", "la"));
     writeFileSync(join(cwd, "other.json"), JSON.stringify({ ...fixture, ...alternate, defaultServer: server }));
     execFileSync(process.execPath, ["scripts/configure.mjs", "other.json", "--with-agent"], { cwd, env });
     const grammar = readFileSync(join(utils, "laGrammar.generated.ts"), "utf8");
     expect(grammar).toContain('LA_AGENT_COMMAND = "quillbox"');
     expect(grammar).toContain(`LA_PROGRAMS: readonly string[] = ${JSON.stringify(["quillbox", ...(alternate.aliases ?? [])])}`);
-    expect(readFileSync(example, "utf8")).toBe("Run `quillbox threads list`. Keep `la.source`, `la-grid` and `langalpha-helper`.\nquillbox drive ls\n  $ quillbox --help");
-    expect(readFileSync(python, "utf8")).toBe('"""Run `quillbox threads list`.\nla drive ls\n"""\nla = 1\n');
+    expect(readFileSync(example, "utf8")).toBe(skill.replaceAll("CLI", "quillbox"));
+    expect(readFileSync(python, "utf8")).toBe(docstring.replaceAll("CLI", "quillbox"));
   }
   execFileSync(process.execPath, ["build.mjs"], { cwd, env });
   const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
