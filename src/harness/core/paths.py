@@ -77,7 +77,7 @@ LANGALPHA_CONFIG_SPELLINGS: re.Pattern[str] = re.compile(
 )
 
 
-def protected_config_patterns(cli_namespace: str) -> tuple[re.Pattern[str], ...]:
+def _protected_config_patterns(cli_namespace: str) -> tuple[re.Pattern[str], ...]:
     """The app's config folder and, for a separate CLI, its sign-ins too."""
     if cli_namespace == LANGALPHA_CONFIG_DIR:
         return (LANGALPHA_CONFIG_SPELLINGS,)

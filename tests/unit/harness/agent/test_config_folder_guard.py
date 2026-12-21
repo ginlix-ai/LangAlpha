@@ -159,14 +159,14 @@ async def test_a_command_whose_config_home_cannot_be_read_never_runs():
 
 @pytest.mark.asyncio
 async def test_a_separate_cli_store_is_guarded_alongside_the_app(monkeypatch):
-    from harness.core.paths import protected_config_patterns
+    from harness.core.paths import _protected_config_patterns
     from src.config import cli
 
     monkeypatch.setattr(cli, "CLI_NAMESPACE", "quillbox")
     assert cli.protected_config_dirs("/srv/config/langalpha") == (
         "/srv/config/langalpha", "/srv/config/quillbox",
     )
-    patterns = protected_config_patterns(cli.CLI_NAMESPACE)
+    patterns = _protected_config_patterns(cli.CLI_NAMESPACE)
     for directory in ("langalpha", "quillbox"):
         for prefix in ("~/.config", "$XDG_CONFIG_HOME", "${XDG_CONFIG_HOME}"):
             assert any(p.search(f"cat {prefix}/{directory}/credentials.json") for p in patterns)

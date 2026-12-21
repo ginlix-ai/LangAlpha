@@ -17,7 +17,7 @@ import structlog
 from langchain.agents import create_agent
 
 from harness.agent.backends import SandboxBackend
-from harness.core.paths import SandboxLayout, WorkspaceLayout, protected_config_patterns
+from harness.core.paths import SandboxLayout, WorkspaceLayout, _protected_config_patterns
 from harness.core.project_context import ProjectContext
 from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
 from harness.agent.main_state import MainAgentState
@@ -210,7 +210,7 @@ except ImportError:
     Checkpointer = None  # type: ignore[misc,assignment]
 
 logger = structlog.get_logger(__name__)
-_PROTECTED_CONFIG_PATTERNS = protected_config_patterns(CLI_NAMESPACE)
+_PROTECTED_CONFIG_PATTERNS = _protected_config_patterns(CLI_NAMESPACE)
 
 
 DEFAULT_MAX_CONCURRENT_TASK_UNITS = 3
