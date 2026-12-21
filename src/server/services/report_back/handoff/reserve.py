@@ -207,6 +207,22 @@ return removed
 # ---------------------------------------------------------------------------
 
 
+# A reservation's requests (``RF.KEY``) rewritten while its generation is
+# still the pair's; a newer reservation or a teardown makes it a no-op.
+# KEYS: 1=origin  ARGV: 1=dispatch_gen 2=requests_json ('' = none)
+SET_REQUESTS_LUA = """
+local cur = redis.call('get', KEYS[1])
+if not cur then return 0 end
+local ok, t = pcall(cjson.decode, cur)
+if not (ok and type(t) == 'table' and t['dispatch_gen'] == ARGV[1]) then
+  return 0
+end
+if ARGV[2] == '' then t[REQUESTS_FIELD] = nil else t[REQUESTS_FIELD] = cjson.decode(ARGV[2]) end
+redis.call('set', KEYS[1], cjson.encode(t), 'KEEPTTL')
+return 1
+""".replace("REQUESTS_FIELD", f"'{RF.KEY}'")
+
+
 def _cap_error_thread() -> str:
     return (
         f"too many concurrent analyses on this thread "
@@ -413,12 +429,15 @@ async def _reap_orphan_members(
 # incarnation's origin AFTER that incarnation itself already failed —
 # resurrecting a reservation no run backs (the gen CAS protects against a
 # rollback harming a LIVE rival, but cannot know whether the stashed
-# predecessor later rolled back). Same-pair overlap is a degenerate case
-# (duplicate dispatch tool call), so serializing whole lifecycles is cheap;
-# cross-process overlap remains the documented accepted residual
-# (last-writer-wins) — reviewed and left standing when 2.4 distributed the
-# rest: the gen CAS bounds the damage to the degenerate duplicate-dispatch
-# shape, and a resurrected unbacked reservation decays at the origin TTL.
+# predecessor later rolled back). Same-pair overlap is rare (a duplicate
+# dispatch tool call, or a live analyst turn taking in a watched message,
+# ``agent_message.watch_for_hold``, while its sender dispatches to that
+# analyst), so serializing whole lifecycles is cheap. Cross-process overlap
+# remains the documented accepted residual (last-writer-wins), reviewed and
+# left standing when 2.4 distributed the rest: the gen CAS keeps a rollback
+# from harming a live rival, and a resurrected unbacked reservation (a hold
+# that won no message, restored by the dispatch's own rollback after it
+# displaced the hold) holds its watch and cap slot until the origin TTL.
 _pair_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
 
@@ -464,10 +483,37 @@ class _DispatchSlot:
         self._dispatcher_thread_id: str | None = None
         self._analyst_thread_id: str | None = None
         self._user_id: str | None = None
+        #: The requests found waiting on the pair's report, which this
+        #: reservation's own followed; None when it recorded none.
+        self._requests_waiting: list[dict] | None = None
 
     def commit(self) -> None:
         """Mark the dispatch as durably started so the reservation is kept."""
         self._committed = True
+
+    async def record_requests(self, requests: list[dict]) -> None:
+        """Record ``requests`` as this reservation's own, in place of those
+        it was made with, while its generation is the pair's: for a live
+        turn's hold that won fewer messages than it reserved for, whose
+        report recalls only those it took in. A failure keeps what was
+        recorded."""
+        if not (self._reserved and self.dispatch_gen and self._requests_waiting is not None):
+            return
+        kept = RF.joined(self._requests_waiting, requests)
+        try:
+            await self._cache.client.eval(
+                SET_REQUESTS_LUA,
+                1,
+                origin_key(self._analyst_thread_id),
+                self.dispatch_gen,
+                json.dumps(kept) if kept else "",
+            )
+        except Exception:
+            logger.warning(
+                f"[HANDOFF_REPORT_BACK] Recording the requests of {self.dispatch_gen} on "
+                f"{self._analyst_thread_id} failed; it keeps those it was reserved with",
+                exc_info=True,
+            )
 
     async def _undo_lost_reply(self, dispatch_gen: str) -> None:
         """Roll back a reservation whose script reply was lost (an error or
@@ -548,21 +594,23 @@ class _DispatchSlot:
             pass
 
 
-async def _requests_to_report(
-    cache, dispatcher_thread_id: str, analyst_thread_id: str, entry: dict
+async def _requests_waiting(
+    cache, dispatcher_thread_id: str, analyst_thread_id: str
 ) -> list[dict]:
-    """This dispatch's request, after the ones still waiting on the pair's report.
+    """The requests still waiting on the pair's report, which this dispatch's
+    own follow.
 
     A continuation dispatched before the last result was reported folds that
     report into its own: the older job finds a newer run on the thread and
     stands down. Its requests are kept unless a report for the origin's
     generation already claimed the run pointer. Read here, outside the
-    script, because two reservations for one pair never overlap: both come
-    from the same Chief of Staff thread, which runs one turn at a time across
-    workers, and that turn's dispatches take ``_pair_lock`` one after
-    another. Were two to overlap anyway, the analyst's thread admits only one
-    of them and the other rolls back. A failed read keeps only this
-    dispatch's request.
+    script: a Chief of Staff thread runs one turn at a time across workers,
+    and that turn's dispatches take ``_pair_lock`` one after another. A live
+    analyst turn taking in that thread's watched message reserves the same
+    pair from the analyst's own worker (``agent_message.watch_for_hold``),
+    so it can overlap a dispatch there; the later script's list then wins,
+    and the pair keeps the residual ``_pair_locks`` describes. A failed read
+    keeps none, so only this dispatch's request is recorded.
     """
     previous = None
     reported = False
@@ -583,8 +631,7 @@ async def _requests_to_report(
             exc_info=True,
         )
         previous = None
-    return RF.recorded(
-        entry,
+    return RF.waiting(
         previous if isinstance(previous, dict) else None,
         dispatcher_thread_id=dispatcher_thread_id,
         reported=reported,
@@ -656,7 +703,7 @@ async def reserve(
     dispatcher_workspace_id: str,
     user_id: str,
     *,
-    requested_from: dict | None = None,
+    requested_from: dict | list[dict] | None = None,
 ):
     """Reserve a report-back dispatch slot + record the analyst's origin, as a CM.
 
@@ -680,7 +727,8 @@ async def reserve(
     rollbacks (see ``_pair_lock``).
 
     ``requested_from`` is where the dispatching turn came from
-    (``requested_from.of_turn``). The origin keeps it with the requests still
+    (``requested_from.of_turn``), or a list of those for a live turn taking
+    in several messages at once. The origin keeps it with the requests still
     waiting on this pair's report, so the report-back turn can say where its
     work was asked for.
     """
@@ -729,9 +777,10 @@ async def reserve(
                 "reserved_at": time.time(),
             }
             if requested_from is not None:
-                origin_payload[RF.KEY] = await _requests_to_report(
-                    cache, dispatcher_thread_id, analyst_thread_id, requested_from
+                slot._requests_waiting = await _requests_waiting(
+                    cache, dispatcher_thread_id, analyst_thread_id
                 )
+                origin_payload[RF.KEY] = RF.joined(slot._requests_waiting, requested_from)
             status = None
             for attempt in range(2):
                 try:

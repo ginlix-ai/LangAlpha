@@ -6,7 +6,9 @@ chats of the shared workspaces a bot sits on, and the chat apps connected
 to the user's account, which the channel gateway lists. The agent reads it
 when it needs to, so it costs no context until then. Every address is one
 ``send_message`` checks again when it is used, so nothing here grants
-reach. Only people's places are listed.
+reach. Only people's places are listed: where ``message_agent`` reaches is
+``la message agents`` (``services.agent_targets``), which the first lines
+name.
 
 Which sections a turn gets follows what its ``send_message`` was built
 with (``agent_runtime.part``): a bot that answers in messages posts in its
@@ -47,8 +49,11 @@ from src.tools.messaging import tools as messaging
 
 logger = logging.getLogger(__name__)
 
-INTRO = "Where send_message can reach people. Pass an address as target."
-NOT_SET_UP = "Messaging is not set up on this server, so there is nowhere to send."
+#: Where the agent's messages to other agents are listed, which the first
+#: line names so an agent that opened this one for those finds them.
+SEE_AGENTS = "For other agents and the user's bots, which message_agent reaches, run `la message agents`."
+INTRO = f"Where send_message can reach people. Pass an address as target.\n{SEE_AGENTS}"
+NOT_SET_UP = f"Messaging is not set up on this server, so there is nowhere to send.\n{SEE_AGENTS}"
 NOT_IN_A_CONVERSATION = (
     "This turn is not in a messaging conversation, so every send needs a target."
 )
@@ -97,8 +102,9 @@ def _now() -> float:
     return time.time()
 
 
-def _age(epoch: Any) -> Optional[str]:
-    """How long ago an epoch-seconds time was, or None when it is not one."""
+def age(epoch: Any) -> Optional[str]:
+    """How long ago an epoch-seconds time was, or None when it is not one.
+    ``la message agents`` words its ages with it too."""
     if isinstance(epoch, bool) or not isinstance(epoch, int):
         return None
     seconds = max(0, int(_now()) - epoch)
@@ -306,8 +312,8 @@ def _target_said(target: dict[str, Any], named_dm: bool) -> str:
     if target.get("preferred") is True:
         said = f"{said}, preferred" if said else "preferred"
     thread = target.get("thread")
-    if age := _age(thread.get("last_used_at") if isinstance(thread, dict) else None):
-        said += f"; this conversation's thread is here, last used {age}"
+    if ago := age(thread.get("last_used_at") if isinstance(thread, dict) else None):
+        said += f"; this conversation's thread is here, last used {ago}"
     return said
 
 

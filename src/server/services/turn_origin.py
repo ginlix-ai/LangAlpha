@@ -2,7 +2,7 @@
 
 Computed once where the turn's context is built, from its request, and read
 from there by the run line and by ``message_agent`` (``agent_messages.send``),
-which names the threads an origin makes reachable and who the message is from.
+which says who the message is from.
 """
 
 from __future__ import annotations

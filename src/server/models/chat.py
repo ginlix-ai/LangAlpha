@@ -412,14 +412,25 @@ class CommandReport(BaseModel):
     chart_layers: Optional[List[PublishedLayer]] = None
 
 
+class MessageBot(BaseModel):
+    """One of the user's bots, as a message names it: the bot whose
+    conversation sent it, or received it."""
+
+    bot_id: str
+    name: str
+    handle: str
+
+
 class AgentMessageReport(BaseModel):
     """Another agent's message to this thread (``message_agent``).
 
     ``thread_id`` is the sending thread, and ``workspace_id`` and
     ``workspace_name`` its workspace (None for Home). ``sender_kind`` says
     who sent it: an automation's run (``sender_name`` its name), a
-    workspace's analyst, or the Chief of Staff in Home. ``text`` is the
-    message as sent, which the row shows; a share drops it with the rest.
+    workspace's analyst, or the Chief of Staff in Home. ``sender_bot`` is
+    the bot whose conversation sent it, None for any other thread.
+    ``text`` is the message as sent, which the row shows; a share drops it
+    with the rest.
     """
 
     kind: Literal["agent_message"]
@@ -428,6 +439,7 @@ class AgentMessageReport(BaseModel):
     workspace_name: Optional[str] = None
     sender_kind: Literal["automation", "workspace", "home"]
     sender_name: Optional[str] = None
+    sender_bot: Optional[MessageBot] = None
     message_id: str
     text: str
 

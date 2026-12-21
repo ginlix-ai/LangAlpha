@@ -1,4 +1,4 @@
-"""``message_agent``'s ``to``: what names a thread, and what names none."""
+"""``message_agent``'s ``target``: what names a thread, and what names none."""
 
 import pytest
 
@@ -38,3 +38,25 @@ DASHLESS = ID.replace("-", "")
 )
 def test_the_thread_a_target_names(text, expected):
     assert thread_ref(text) == expected
+
+
+def test_a_message_id_is_scoped_to_its_sending_thread():
+    """Provider message and call ids are not unique across accounts, so two
+    sending threads never share a message id for the same pair."""
+    from src.tools.agent_messages.tool import message_id_for
+
+    a = message_id_for("msg-1", None, "call-1", sender="thread-a")
+    b = message_id_for("msg-1", None, "call-1", sender="thread-b")
+    assert a and b and a != b
+    assert a == message_id_for("msg-1", "another-run", "call-1", sender="thread-a")
+
+
+@pytest.mark.parametrize("spelling", [str.upper, lambda t: t.replace("-", "")], ids=["upper", "bare"])
+def test_a_sending_thread_spelled_another_way_gives_the_same_message_id(spelling):
+    """The send counts its sender under one spelling, and the report-back
+    reads the checkpoint's ids back under the canonical one."""
+    from src.tools.agent_messages.tool import message_id_for
+
+    assert message_id_for("msg-1", None, "call-1", sender=spelling(ID)) == message_id_for(
+        "msg-1", None, "call-1", sender=ID
+    )

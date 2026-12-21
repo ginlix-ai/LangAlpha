@@ -193,7 +193,7 @@ async def test_a_turn_from_a_chat_app_sends_there_with_no_target(world):
     got = await mt.listing(_asker(platform="slack"))
 
     assert _sections(got)[:2] == [
-        [mt.INTRO],
+        mt.INTRO.split("\n"),
         [
             "== This conversation ==",
             "slack:T1/C1/1.2   this conversation on Slack. Omit target to send here.",
@@ -280,7 +280,7 @@ async def test_a_bot_that_does_not_post_here_lists_as_an_ordinary_sender(world, 
 
     got = await mt.listing(_asker())
 
-    assert _sections(got) == [[mt.INTRO], ["== This conversation ==", NOT_HERE], NO_APPS]
+    assert _sections(got) == [mt.INTRO.split("\n"), ["== This conversation ==", NOT_HERE], NO_APPS]
     world.seats.assert_not_awaited()
     world.chats.assert_not_awaited()
 
@@ -298,7 +298,7 @@ async def test_a_turn_in_no_conversation_says_every_send_needs_a_target(world):
 async def test_a_command_outside_any_turn_lists_the_apps_alone(world):
     got = await mt.listing(mt.Asker(USER))
 
-    assert _sections(got) == [[mt.INTRO], ["== This conversation ==", NOT_HERE], NO_APPS]
+    assert _sections(got) == [mt.INTRO.split("\n"), ["== This conversation ==", NOT_HERE], NO_APPS]
     assert dict(world.requests[0].url.params) == {}
     world.meta.assert_not_awaited()
 
@@ -508,7 +508,7 @@ async def test_a_bot_with_no_seat_that_counts_has_no_group_section(world):
 
     got = await mt.listing(_asker())
 
-    assert _sections(got) == [[mt.INTRO], DM, NO_APPS]
+    assert _sections(got) == [mt.INTRO.split("\n"), DM, NO_APPS]
     world.chats.assert_not_awaited()
 
 
@@ -522,7 +522,7 @@ async def test_with_no_gateway_a_bot_still_lists_its_dm_and_group_chats(world, m
     got = await mt.listing(_asker())
 
     assert _sections(got) == [
-        [mt.INTRO],
+        mt.INTRO.split("\n"),
         DM,
         GROUP_HEAD,
         ['"Semis coverage"', "  group:memory-desk-2291"],
@@ -656,7 +656,7 @@ async def test_a_listing_that_failed_leaves_the_conversation_and_apps_unknown(
 
     got = await mt.listing(_asker())
 
-    assert _sections(got) == [[mt.INTRO], here, ["== Messaging apps ==", mt.APPS_UNKNOWN]]
+    assert _sections(got) == [mt.INTRO.split("\n"), here, ["== Messaging apps ==", mt.APPS_UNKNOWN]]
 
 
 @pytest.mark.asyncio

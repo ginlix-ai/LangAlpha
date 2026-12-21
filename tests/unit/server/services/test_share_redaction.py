@@ -414,7 +414,7 @@ def test_sends_a_chief_of_staff_hand_off_as_its_name_and_id_alone():
 
 def test_a_message_slip_names_nothing_of_the_conversation_it_went_to():
     """The slip keeps whether and when it went, not which of the owner's
-    conversations took it."""
+    conversations, or bots, took it."""
     slip = {
         "thread_id": "33333333-3333-3333-3333-333333333333",
         "status": "sent",
@@ -423,10 +423,11 @@ def test_a_message_slip_names_nothing_of_the_conversation_it_went_to():
         "title": "NVDA earnings",
         "workspace_name": "Chips",
         "home": False,
+        "bot": {"bot_id": "b-1", "name": "Otto", "handle": "otto"},
     }
     shown = _shown(
         [
-            _call("message_agent", {"to": slip["thread_id"], "message": "hi"}, "msg-1", "call_m"),
+            _call("message_agent", {"target": "@otto", "text": "hi"}, "msg-1", "call_m"),
             _answer(f"Sent to {slip['thread_id']}.", slip, call_id="call_m"),
         ]
     )

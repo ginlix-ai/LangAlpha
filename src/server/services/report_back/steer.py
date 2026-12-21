@@ -232,16 +232,8 @@ class SteeredReportInbox:
         told = self._turn
         live = told[1] if told is not None and told[0] == run_id else None
         decisions = await asyncio.gather(*(_decide(job, thread_id, live) for job in jobs))
-        # Only a read that listed them saw them: one that failed leaves the
-        # run's waits watching for every report it has not seen. A full page
-        # saw only through its last, so those past it still count, unless it
-        # kept every one for later: the next read lists the same page, and a
-        # report it never reaches would end every wait for nothing.
-        mark: tuple[datetime, str | None] = (began, None)
-        if len(jobs) >= _REPORTS_PER_READ and any(d is not None for d in decisions):
-            mark = (jobs[-1]["created_at"], str(jobs[-1]["hook_outbox_id"]))
-        self._note_report_read(run_id, mark)
         if not jobs:
+            self._note_report_read(run_id, (began, None))
             return []
 
         offers = [d for d in decisions if isinstance(d, SteeredReport)]
@@ -254,17 +246,41 @@ class SteeredReportInbox:
         # Separate failure domains: a failed close must not drop reports this
         # turn already holds, or they would sit parked until the turn ends.
         held: set[str] = set()
+        later: frozenset = frozenset()
         try:
-            held = set(
-                await report_holds_db.hold_steered_report_jobs(
-                    [r.job_id for r in offers], run_id=run_id
+            # A watched message reserves its report-back as the run takes it
+            # in, and only a run that holds it keeps the reservation.
+            offered = {r.job_id for r in offers}
+            async with agent_message_rb.watch_for_hold(
+                run_id, thread_id, [j for j in jobs if str(j["hook_outbox_id"]) in offered]
+            ) as taking:
+                later = taking.later
+                offers = taking.offers(offers)
+                held = set(
+                    await report_holds_db.hold_steered_report_jobs(
+                        [r.job_id for r in offers], run_id=run_id, watch=taking.watch
+                    )
                 )
-            )
+                await taking.held(held)
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Holding steered reports for {thread_id} failed",
                 exc_info=True,
             )
+        # Only a read that listed them saw them: one that failed leaves the
+        # run's waits watching for every report it has not seen. A full page
+        # saw only through its last, so those past it still count, unless it
+        # kept every one for later (left to its executor, or a watched
+        # message left for a turn of its own): the next read lists the same
+        # page, and a report it never reaches would end every wait for
+        # nothing.
+        mark: tuple[datetime, str | None] = (began, None)
+        if len(jobs) >= _REPORTS_PER_READ and any(
+            d is not None and str(job["hook_outbox_id"]) not in later
+            for job, d in zip(jobs, decisions)
+        ):
+            mark = (jobs[-1]["created_at"], str(jobs[-1]["hook_outbox_id"]))
+        self._note_report_read(run_id, mark)
         held -= await _overtaken_since_read(
             [job for job in jobs if str(job["hook_outbox_id"]) in held], run_id
         )
