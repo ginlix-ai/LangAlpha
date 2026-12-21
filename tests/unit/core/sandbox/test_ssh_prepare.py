@@ -473,3 +473,159 @@ def test_replacing_a_pin_preserves_every_other_reader(
         prepare.shutil.rmtree.assert_called_once_with(old)
     elif old.exists():
         assert (old / ".bootstrap").exists()
+
+
+@pytest.mark.parametrize("other", [
+    "launcher", "complete", "unknown", "live", "copy_error", "interrupted",
+    "symlink", "uncached", "prior", "prior_live", "live_add", "race_complete", "race_partial",
+    "source_finishes", "shared_source", "unreadable",
+])
+def test_browser_join_protects_local_chromium(plans, tmp_path, other):
+    import shutil
+
+    b = _ssh_bootstrap
+    _, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    record = tmp_path / b.COMPUTERS / COMPUTER / b.RUNTIME_RECORD
+    record.parent.mkdir(parents=True)
+    record.write_text(ACTIVE + "\n")
+    source = tmp_path / b.RUNTIMES / ACTIVE
+    candidate = source.parent / "prep-12345678"
+    record.with_suffix(".full").write_text(candidate.name + "\n")
+    for root in (source, candidate):
+        (root / "venv/bin").mkdir(parents=True)
+        (root / "venv/bin/python").symlink_to("/usr/bin/true")
+        (root / "bin").mkdir()
+        for binary in ("uv", "uvx", "rg"):
+            (root / "bin" / binary).symlink_to("/usr/bin/true")
+    (candidate / b.STAMP_FILE).write_text(plan.fingerprint + "\n")
+    browser = "ms-playwright/chromium-42"
+    origin = source
+    if other in {"prior", "prior_live"}:
+        origin = source.parent / "Previous"
+        (source / ".bootstrap.layers").write_text(f"from={origin}\n")
+    old = origin / browser
+    new = candidate / browser
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    (old / "INSTALLATION_COMPLETE").touch()
+    (old / "chrome").write_text("cached")
+    video = origin / "ms-playwright/ffmpeg-1013"
+    video.mkdir()
+    (video / "INSTALLATION_COMPLETE").touch()
+    (video / "ffmpeg-linux").write_text("video")
+    (new / "chrome").write_text("existing")
+    if other in {"uncached", "live_add", "race_complete", "race_partial", "source_finishes"}:
+        shutil.rmtree(new.parent)
+        (old.parent / ".links").mkdir()
+        (old.parent / "abandoned").mkdir()
+    elif other == "symlink":
+        new.rename(tmp_path / "outside")
+        new.symlink_to(tmp_path / "outside")
+    elif other == "complete":
+        (new / "INSTALLATION_COMPLETE").touch()
+    elif other != "unknown":
+        (new / ".langalpha-launcher").touch()
+    if other in {"live", "prior_live", "live_add", "race_complete", "race_partial", "shared_source"}:
+        sibling = record.parent.parent / "sibling" / b.RUNTIME_RECORD
+        sibling.parent.mkdir()
+        sibling.write_text((ACTIVE if other == "shared_source" else candidate.name) + "\n")
+    original_inode = (old / "chrome").stat().st_ino
+
+    # The split Linux installer relies on GNU cp and mv.
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for command in ("cp", "mv"):
+        path = shutil.which(command if sys.platform == "linux" else "g" + command)
+        if not path:
+            pytest.skip("requires GNU coreutils")
+        if other == "copy_error" and command == "cp":
+            path = "/usr/bin/false"
+        if other == "source_finishes" and command == "cp":
+            # Chromium was incomplete at the start of the FFmpeg copy.
+            marker = old / "INSTALLATION_COMPLETE"
+            marker.unlink()
+            wrapper = tools / command
+            wrapper.write_text(f'#!/bin/sh\ntouch "{marker}"\nexec "{path}" "$@"\n')
+            wrapper.chmod(0o755)
+        elif other.startswith("race_") and command == "cp":
+            # Playwright's download lock is independent of the bootstrap lock.
+            wrapper = tools / command
+            complete = 'touch "$dst/INSTALLATION_COMPLETE"' if other == "race_complete" else ""
+            wrapper.write_text(
+                f'#!/bin/sh\ndst="{new}"\n'
+                'if mkdir "$dst" 2>/dev/null; then\n'
+                f'  echo sibling > "$dst/chrome"\n  {complete}\nfi\n'
+                f'exec "{path}" "$@"\n'
+            )
+            wrapper.chmod(0o755)
+        elif other == "interrupted" and command == "mv":
+            # Stop after the launcher has moved aside, before publishing Chromium.
+            wrapper = tools / command
+            wrapper.write_text(f'#!/bin/sh\ncase "$2" in */browser) exit 1;; esac\nexec "{path}" "$@"\n')
+            wrapper.chmod(0o755)
+        else:
+            (tools / command).symlink_to(path)
+    env = dict(os.environ, HOME=str(tmp_path), PATH=f"{tools}:{os.environ['PATH']}")
+    join = b.bootstrap_script(lock_wait_s=2, computer=COMPUTER, plan=plan, join_only=True)
+    if other == "unreadable":
+        old.parent.chmod(0)
+        try:
+            if os.access(old.parent, os.R_OK):
+                pytest.skip("this user can read mode 000")
+            result = subprocess.run(["bash", "-c", join], env=env, capture_output=True)
+            assert result.returncode == 1
+            assert b"Check permissions" in result.stderr
+            assert record.read_text().strip() == ACTIVE
+        finally:
+            old.parent.chmod(0o700)
+        assert (old / "chrome").read_text() == "cached"
+        return
+    code = subprocess.run(["bash", "-c", join], env=env).returncode
+    if other.startswith("race_"):
+        assert (new / "chrome").read_text().strip() == "sibling"
+        if other == "race_complete":
+            assert code == 0
+            assert record.read_text().strip() == candidate.name
+        else:
+            assert code == 1
+            assert record.read_text().strip() == ACTIVE
+            assert (old / "chrome").read_text() == "cached"
+            assert not (candidate / b.CARRY_PENDING).exists()
+            # Once the sibling finishes, this runtime can be joined again.
+            (new / "INSTALLATION_COMPLETE").touch()
+            assert subprocess.run(["bash", "-c", join], env=env).returncode == 0
+            assert record.read_text().strip() == candidate.name
+        return
+    skip = other in {"live", "prior_live", "symlink", "unknown"}
+    if skip or other in {"copy_error", "interrupted"}:
+        assert code == (b.JOIN_MISSED if skip else 1)
+        assert record.read_text().strip() == ACTIVE
+        assert (old / "chrome").read_text() == "cached"
+        if other == "interrupted":
+            assert not new.exists()
+            assert (candidate / b.CARRY_PENDING).exists()
+            assert subprocess.run(["bash", "-c", join], env=env).returncode == b.JOIN_MISSED
+            # The next full attempt can collect the unusable pin before
+            # allocating another venv. No archives exist in this fixture.
+            retry = b.bootstrap_script(lock_wait_s=2, computer=COMPUTER, plan=plan)
+            assert subprocess.run(["bash", "-c", retry], env=env).returncode != 0
+            assert not record.with_suffix(".full").exists()
+            assert not candidate.exists()
+            assert record.read_text().strip() == ACTIVE
+        else:
+            assert (new / "chrome").read_text() == "existing"
+    else:
+        assert code == 0
+        assert record.read_text().strip() == candidate.name
+        assert (new / "INSTALLATION_COMPLETE").exists()
+        if other == "shared_source":
+            assert (new / "chrome").stat().st_ino != original_inode
+            assert (old / "chrome").read_text() == "cached"
+        if other == "launcher":
+            assert (new / "chrome").stat().st_ino == original_inode
+        assert not (new.parent / ".links").exists()
+        assert not (new.parent / "abandoned").exists()
+        assert (candidate / "ms-playwright/ffmpeg-1013/ffmpeg-linux").read_text() == "video"
+        assert (new / "chrome").read_text() == ("existing" if other == "complete" else "cached")

@@ -72,6 +72,7 @@ def test_a_failed_chromium_download_leaves_no_stamp(tmp_path):
     scripts = {
         shim / "uname": '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n',
         bin_dir / "uv": f'#!/bin/sh\n[ "$1" = --version ] && echo "uv {bootstrap.UV_VERSION}"\nexit 0\n',
+        bin_dir / "uvx": f'#!/bin/sh\n[ "$1" = --version ] && echo "uvx {bootstrap.UV_VERSION}"\nexit 0\n',
         bin_dir / "rg": f"#!/bin/sh\necho ripgrep {bootstrap.RIPGREP_VERSION}\n",
         # The version check passes; the download passes only once allowed.
         venv_bin / "python": f'#!/bin/sh\n[ "$1" = -m ] && [ ! -e {tmp_path}/online ] && exit 1\nexit 0\n',
