@@ -130,13 +130,13 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
             nobody would review it. */}
         {reports === true && humanReview && (
           <div
-            className="rounded-lg pl-2.5 pr-3 py-2.5"
+            className="rounded-lg pl-2.5 pr-3 py-2.5 pointer-coarse:pt-0"
             style={{
               backgroundColor: 'var(--color-bg-surface)',
               border: `1px solid ${consentHumanReview ? 'var(--color-border-elevated)' : 'var(--color-border-muted)'}`,
             }}
           >
-            <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm font-medium text-(--color-text-primary)">
+            <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm font-medium text-(--color-text-primary) pointer-coarse:min-h-[44px]">
               <input
                 type="checkbox"
                 checked={consentHumanReview}
@@ -146,7 +146,8 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
               />
               {t('chatView:report.thumbs.reviewTitle')}
             </label>
-            <span id={reviewBodyId} className="text-xs mt-1.5 flex items-start gap-1 text-(--color-text-tertiary)">
+            {/* Touch browsers can redirect a tap near the explanation to the label. */}
+            <span id={reviewBodyId} className="text-xs mt-1.5 flex items-start gap-1 text-(--color-text-tertiary) pointer-coarse:mt-[12px]">
               <Info aria-hidden className="h-3 w-3 shrink-0 mt-0.5" />
               {t('chatView:report.thumbs.reviewBody')}
             </span>
