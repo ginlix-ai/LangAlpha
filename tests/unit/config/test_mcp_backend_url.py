@@ -342,12 +342,15 @@ class TestDialling:
         )
 
     @pytest.mark.asyncio
-    async def test_a_redirect_is_not_followed_and_names_the_backend_url(self, monkeypatch):
+    @pytest.mark.parametrize("location", ["http://elsewhere.example.com/mcp", "/elsewhere"])
+    async def test_a_redirect_is_not_followed_and_names_the_backend_url(
+        self, monkeypatch, location
+    ):
         monkeypatch.setenv("RESEARCH_KEY", SECRET)
         wire = _Wire()
         wire._answer = lambda request: (
             wire.requests.append(request)
-            or httpx2.Response(307, headers={"location": "http://elsewhere.example.com/mcp"})
+            or httpx2.Response(307, headers={"location": location})
         )
         _wire(monkeypatch, wire._answer)
         connector = MCPServerConnector(_server(backend_url=PRIVATE), quiet=True)
@@ -356,11 +359,11 @@ class TestDialling:
             await connector.connect(timeout=5)
 
         assert wire.requests
-        assert {r.url.host for r in wire.requests} == {"127.0.0.1"}
+        assert {str(r.url) for r in wire.requests} == {PRIVATE}
         assert "redirect (HTTP 307)" in connector.failure_reason
         assert connector.failure_reason.endswith(SUFFIX)
 
-    def test_its_client_takes_no_proxy_and_follows_no_redirect(self, monkeypatch):
+    def test_its_client_takes_no_proxy(self, monkeypatch):
         # The real client and transport, with a proxy in the environment that
         # does not exempt the address.
         monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.com:3128")
@@ -373,11 +376,11 @@ class TestDialling:
             return getattr(getattr(transport, "_pool", None), "_proxy_url", None)
 
         own = MCPServerConnector(_server(backend_url=PRIVATE))._http_client(headers={"A": "b"})
-        assert (own.trust_env, own.follow_redirects) == (False, False)
+        assert own.trust_env is False
         assert proxy_of(own) is None
         # A server without one keeps the SDK's client, environment and all.
         sdk = MCPServerConnector(_server())._http_client(headers={"A": "b"})
-        assert (sdk.trust_env, sdk.follow_redirects) == (True, True)
+        assert sdk.trust_env is True
         assert proxy_of(sdk) is not None
 
     @pytest.mark.asyncio

@@ -204,16 +204,53 @@ def test_an_acquire_kicks_only_connectors_without_tools():
         version=1,
         org_connectors=(CRM, WIKI),
     )
-    scheduled = MagicMock()
-    with patch(f"{OD}.schedule_org_discovery", scheduled):
-        McpSecretsMixin._kick_org_discovery(
-            "u", resolved, SimpleNamespace(mcp_settled_servers=frozenset())
+    def kicked(settled=frozenset(), relist=frozenset()):
+        scheduled = MagicMock()
+        view = SimpleNamespace(mcp_settled_servers=settled, mcp_relist_on_host=relist)
+        with patch(f"{OD}.schedule_org_discovery", scheduled):
+            McpSecretsMixin._kick_host_discovery("u", resolved, view)
+        first, again = scheduled.call_args_list
+        assert (first.kwargs, again.kwargs) == ({}, {"relist": True})
+        return first.args[1], again.args[1]
+
+    every = frozenset({"crm", "wiki"})
+    assert kicked() == ([CRM], [])
+    assert kicked(settled=every) == ([], [])
+    assert kicked(settled=every, relist=every) == ([], [CRM])
+
+
+@pytest.mark.asyncio
+async def test_a_failed_relist_keeps_what_is_stored():
+    from src.server.services.mcp_oauth.org_discovery import discover_org_connector
+
+    upsert, store = _store()
+    with ExitStack() as stack:
+        for p in (*store, *_AuthService().patches()):
+            stack.enter_context(p)
+        stack.enter_context(
+            _probe_answers(ProbeOutcome(ok=False, auth="unknown", error="HTTP 503"))
         )
-        McpSecretsMixin._kick_org_discovery(
-            "u", resolved, SimpleNamespace(mcp_settled_servers=frozenset({"crm"}))
-        )
-    assert scheduled.call_args_list[0].args == ("u", [CRM])
-    assert scheduled.call_args_list[1].args == ("u", [])
+        stack.enter_context(patch(f"{OD}.list_to_replace", AsyncMock(return_value="then")))
+        assert await discover_org_connector("u", CRM, relist=True) is None
+    upsert.assert_not_awaited()
+
+
+@pytest.mark.parametrize("redis,first,relist", [(True, True, True), (None, True, False)])
+@pytest.mark.asyncio
+async def test_a_relist_holds_its_own_day_long_key(redis, first, relist):
+    """Sharing the first probe's key would leave a connector that lost its
+    tools without any for the rest of the day; with no Redis to agree on a
+    window, the member who has tools waits."""
+    from src.server.services.mcp_oauth import org_discovery
+
+    lock = AsyncMock(return_value=redis)
+    cache = SimpleNamespace(acquire_lock=lock)
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
+        assert await org_discovery.claim_probe("u", CRM) is first
+        assert await org_discovery.claim_probe("u", CRM, relist=True) is relist
+    (key, _, _), (relist_key, _, ttl_ms) = (c.args for c in lock.await_args_list)
+    assert relist_key != key
+    assert ttl_ms == org_discovery.RELIST_AFTER_S * 1000
 
 
 # --- on demand, from a workspace -------------------------------------------

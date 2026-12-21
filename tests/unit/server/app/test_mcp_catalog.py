@@ -981,7 +981,7 @@ async def test_update_rediscovers_when_fingerprint_moves_and_consent_stays(clien
         )
         await _drain_rediscovery_tasks()
     assert resp.status_code == 200
-    refresh.assert_awaited_once_with("test-user-123", "remote_server", claimed_at=ANY)
+    refresh.assert_awaited_once_with("test-user-123", "remote_server", claimed_at=ANY, relist=False)
     resync.assert_awaited_once_with("test-user-123")
 
 
