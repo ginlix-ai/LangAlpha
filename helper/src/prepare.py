@@ -155,6 +155,11 @@ def install(plan, target):
             UV_LINK_MODE="copy",
         )
 
+        if plan.get("private_links"):
+            # With --no-cache, uv unpacks into a temporary cache. Keep it
+            # private on this filesystem so the venv can reuse those inodes.
+            env.update(TMPDIR=work, UV_LINK_MODE="hardlink")
+
         def uv(*args):
             return subprocess.check_output(
                 [tools / "uv", *args], env=env, stdin=subprocess.DEVNULL
@@ -270,8 +275,24 @@ def reusable(preferred, plan, *, pinned_only=False):
         try:
             if candidate.is_symlink() or (candidate / ".carry-pending").exists():
                 continue
-            if (candidate / ".bootstrap").read_text().strip() != plan["target"]:
+            stamp = (candidate / ".bootstrap").read_text().strip()
+            # Another computer can finish launchers between the backend's
+            # join probe and this lock. Never write a final stamp ourselves.
+            finished = plan.get("private_links") and stamp == plan["ready"]
+            # A missed bootstrap join already ruled out ready environments
+            # for this computer. Still allow a shared Python-only build.
+            if finished and not plan.get("reuse_finished", True):
                 continue
+            if stamp != plan["target"] and not finished:
+                continue
+            if plan.get("private_links"):
+                # A Python stage without the expected layer can never pass
+                # finalization. Do not keep returning it on every retry.
+                layers = (candidate / ".bootstrap.layers").read_text().splitlines()
+                if f"packages={plan['layer']}" not in layers:
+                    continue
+                if finished and f"browsers={plan['browsers']}" not in layers:
+                    continue
             verify(plan, candidate)
             return candidate
         except (OSError, UnicodeError, subprocess.CalledProcessError):
@@ -286,7 +307,10 @@ def validate(computer, previous, plan):
         and re.fullmatch("(prep-)?[a-zA-Z0-9]{8}", previous)
     )
     check(re.fullmatch("[a-f0-9]{32}", plan["operation"]))
-    for field in ("source", "target", "layer"):
+    fields = ["source", "target", "layer"]
+    if plan.get("private_links"):
+        fields.extend(["ready", "browsers"])
+    for field in fields:
         check(re.fullmatch("[a-f0-9]{16}", plan[field]))
     check(plan["source"] != plan["target"] and previous == plan["active"])
     version = r"(?:==|!=|~=|>=?|<=?)[\w.+-]+"
@@ -342,7 +366,12 @@ def prepare(computer, previous, plan):
                 return preferred
             publish(candidate)
         else:
-            # Try reuse first. A lost receipt may have left a verified candidate.
+            # As in bootstrap, release our unusable pin before allocating
+            # a replacement. A sibling may still hold the old directory.
+            if re.fullmatch("prep-[a-zA-Z0-9]{8}", preferred) and (
+                RUNTIMES / preferred / ".carry-pending"
+            ).exists():
+                record.unlink()
             collect()
             # Use the same ID grammar as the SSH collector. venv scripts contain absolute paths.
             name = subprocess.check_output(

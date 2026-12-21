@@ -30,10 +30,20 @@ choice = RuntimeChoice("minimal", False, ("documents",))
 target = release.plan(choice, system_python=False)
 report = transfer_report(release, choice, target, {}, {}, 0)
 computer = "a" * 32
-payload = request(computer, "b" * 32, source.fingerprint, "ACTIVEID", release, target, report, pin="-")
-(work / "plan").write_bytes(payload.split(b"\n", 1)[1])
+req = request(computer, "b" * 32, source.fingerprint, "ACTIVEID", release, target, report, pin="-")
+(work / "plan").write_bytes(req.payload.split(b"\n", 1)[1])
 (work / "prepare.py").write_bytes(Path("helper/src/prepare.py").read_bytes())
 (work / "switch").write_text(b.bootstrap_script(lock_wait_s=20, computer=computer, plan=target))
+
+# A separate pin lets the browser upgrade start from the same Minimal runtime.
+choice = RuntimeChoice("minimal", False, ("browsing",))
+target = release.plan(choice, system_python=False)
+report = transfer_report(release, choice, target, {}, {}, 0)
+req = request(computer, "d" * 32, source.fingerprint, "ACTIVEID", release, target, report, pin="-")
+(work / "browser.plan").write_bytes(req.payload.split(b"\n", 1)[1])
+(work / "finish").write_text(b.finish_launchers(computer, source.fingerprint, "ACTIVEID", "prep-NEWBUILD", target, 20))
+(work / "browser").write_text(b.bootstrap_script(lock_wait_s=20, computer=computer, plan=target, join_only=True))
+(work / "browser.stamp").write_text(target.fingerprint + "\n")
 PY
 docker run --rm --network none --cap-drop ALL --user nobody \
   -v "$PWD/dist/linux:/pkg:ro" -v "$work:/test:ro" ubuntu:22.04 bash -ec '
@@ -134,4 +144,33 @@ docker run --rm --network none --cap-drop ALL --user nobody \
     bash /test/switch
     test "$prepared" = "$(cat "$dir/runtime")"
     ".langalpha/runtime/$prepared/venv/bin/python" -I -c "import docx, pptx, mcp"
+
+    # A disconnected v2 prepare leaves a reusable Python stage. Neither
+    # an ordinary join nor a failed launcher setup can activate it.
+    echo "$first" > "$dir/runtime"
+    sed "s/ACTIVEID/$first/g" /test/browser.plan > browser.plan
+    prepare "$computer" browser.plan > browser.reply
+    candidate=$(cat "$dir/runtime.full")
+    stage=.langalpha/runtime/$candidate
+    test ! -d "$stage/ms-playwright"
+    sed "s/ACTIVEID/$first/g;s/prep-NEWBUILD/$candidate/g" /test/finish > finish
+    if bash /test/browser; then exit 1; else test "$?" = 76; fi
+    if PLAYWRIGHT_NODEJS_PATH=/missing/node bash finish; then exit 1; fi
+    test "$first" = "$(cat "$dir/runtime")"
+    prepare "$computer" browser.plan > replay.reply
+    cmp browser.reply replay.reply
+    mkdir playwright
+    echo "raise RuntimeError()" > playwright/__init__.py
+    bash finish
+    cmp /test/browser.stamp "$stage/.bootstrap"
+    test "$first" = "$(cat "$dir/runtime")"
+    test "$(find "$stage/ms-playwright" -name .langalpha-launcher | wc -l)" = 2
+    # A sibling probed before this stage finished and reaches the lock now.
+    rm "$other/runtime.full"
+    sed "s/dddddddddddddddddddddddddddddddd/$sibling/" browser.plan > sibling.plan
+    prepare "$sibling" sibling.plan > sibling.reply
+    test "$candidate" = "$(cat "$other/runtime.full")"
+    test "$first" = "$(cat "$other/runtime")"
+    bash /test/browser
+    test "$candidate" = "$(cat "$dir/runtime")"
   '

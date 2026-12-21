@@ -1,5 +1,6 @@
 """The backend can delegate a prepare, never the decision to switch."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -12,7 +13,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from harness.core.sandbox.providers import _ssh_bootstrap, _ssh_prepare
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import _ssh_bootstrap, _ssh_prepare, ssh
 from harness.core.sandbox.providers._script_run import ScriptResult
 from harness.core.sandbox.providers._ssh_installer import RuntimeInstaller
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
@@ -50,6 +52,7 @@ def plans(tmp_path):
     runtime = SimpleNamespace(
         id=COMPUTER,
         _choice=before,
+        _helper_prepare_browsing=False,
         _run=AsyncMock(),
         _framed=AsyncMock(),
         _run_transfer=AsyncMock(return_value=f"stale {source} {ACTIVE} -\n"),
@@ -72,6 +75,7 @@ async def test_only_selected_wheels_cross_the_authenticated_channel(plans):
     header, body = rpc.await_args.args[0].split(b"\n", 1)
     assert header.decode() == COMPUTER
     request = json.loads(body)
+    assert "private_links" not in request and not rpc.await_args.kwargs["private_links"]
     assert request["active"] == ACTIVE
     assert request["pin"] == "-"
     assert request["timeout"] == installer.timeout
@@ -121,12 +125,13 @@ async def test_request_limit_excludes_computer_header(plans, extra):
     installer, _, _, plan = plans
     header = COMPUTER.encode() + b"\n"
     body = b"{}" + b" " * (256 * 1024 - 2 + extra)
-    await _ssh_prepare.send(installer.link, header + body, 60, OP, plan.fingerprint)
+    request = _ssh_prepare.Request(header + body, OP, plan.fingerprint, 60, False)
+    await _ssh_prepare.send(installer.link, request)
     assert installer.link.helper_prepare.await_count == (1 if extra == 0 else 0)
 
 
 @pytest.mark.parametrize(
-    "case", ["refused", "changed", "openssh", "browser", "ordinary", "revision"]
+    "case", ["refused", "changed", "openssh", "browser", "disabled", "ordinary", "revision"]
 )
 @pytest.mark.asyncio
 async def test_compatibility_installer(plans, case, monkeypatch):
@@ -139,12 +144,13 @@ async def test_compatibility_installer(plans, case, monkeypatch):
         )
     elif case == "openssh":
         installer.link.conn.get_extra_info = lambda _: "SSH-2.0-OpenSSH"
-    elif case == "browser":
+    elif case in {"browser", "disabled"}:
+        installer.runtime._helper_prepare_browsing = case == "browser"
         choice = RuntimeChoice("minimal", False, ("browsing",))
     await installer.install(
         release, choice, prepare_for=None if case == "ordinary" else OP
     )
-    assert installer.link.helper_prepare.await_count == int(case == "refused")
+    assert installer.link.helper_prepare.await_count == int(case in {"refused", "browser"})
     installer.runtime._framed.assert_awaited_once()
 
 
@@ -192,7 +198,7 @@ def test_recheck_before_publication(plans, tmp_path, monkeypatch, change):
     (folder / "runtime").write_text(ACTIVE)
     (folder / "runtime.full").write_text("previous")
     (active / ".bootstrap").write_text(source)
-    data = _ssh_prepare.request(
+    req = _ssh_prepare.request(
         COMPUTER,
         OP,
         source,
@@ -215,7 +221,7 @@ def test_recheck_before_publication(plans, tmp_path, monkeypatch, change):
 
     monkeypatch.setattr(prepare, "install", interrupt)
     with pytest.raises(ValueError, match="stale"):
-        prepare.prepare(COMPUTER, ACTIVE, json.loads(data.splitlines()[1]))
+        prepare.prepare(COMPUTER, ACTIVE, json.loads(req.payload.splitlines()[1]))
     assert (folder / "runtime.full").read_text() == "previous"
     assert list(runtimes.iterdir()) == [active]
 
@@ -235,10 +241,10 @@ def test_delayed_request_cannot_displace_a_newer_pin(plans, tmp_path, monkeypatc
     monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
     monkeypatch.setattr(prepare, "install", lambda *_: pytest.fail("unexpected build"))
     monkeypatch.setattr(prepare, "verify", lambda *_: None)
-    payload = _ssh_prepare.request(
+    req = _ssh_prepare.request(
         COMPUTER, OP, source, ACTIVE, release, plan, {}, pin="-"
     )
-    request = json.loads(payload.splitlines()[1])
+    request = json.loads(req.payload.splitlines()[1])
 
     # A different job published while this request was waiting for the lock.
     winner = runtimes / "prep-NewEnv01"
@@ -278,11 +284,11 @@ def test_broken_tools_archive_never_provides_executables(tmp_path, monkeypatch):
 def test_helper_accepts_catalog_requirements_and_rejects_install_flags(plans):
     installer, release, _, plan = plans
     source = release.plan(installer.runtime._choice, system_python=False).fingerprint
-    data = _ssh_prepare.request(
+    req = _ssh_prepare.request(
         COMPUTER, OP, source, ACTIVE, release, plan, {}, pin="-"
     )
-    request = json.loads(data.splitlines()[1])
-    options = set(_ssh_bootstrap.LINUX_OPTIONS) - {"browsing"}
+    request = json.loads(req.payload.splitlines()[1])
+    options = set(_ssh_bootstrap.LINUX_OPTIONS)
     for size in range(1, len(options) + 1):
         for selected in combinations(options, size):
             request["requirements"] = _ssh_bootstrap.package_requirements(
@@ -362,6 +368,32 @@ def test_reuse_excludes_failed_carry_and_other_recipes(tmp_path, monkeypatch):
     assert verify == [candidate]
 
 
+def test_reuse_skips_python_stages_that_cannot_finish(tmp_path, monkeypatch):
+    monkeypatch.setattr(prepare, "RUNTIMES", tmp_path)
+    monkeypatch.setattr(prepare, "verify", lambda *_: None)
+    plan = {
+        "target": "a" * 16, "private_links": True, "layer": "b" * 16,
+        "ready": "c" * 16, "browsers": "d" * 16,
+    }
+    candidate = tmp_path / "prep-Active01"
+    candidate.mkdir()
+    (candidate / ".bootstrap").write_text(plan["target"])
+    layers = candidate / ".bootstrap.layers"
+    assert prepare.reusable(candidate.name, plan) is None
+    layers.write_text("packages=broken\n")
+    assert prepare.reusable(candidate.name, plan) is None
+    layers.write_text(f"packages={plan['layer']}\n")
+    assert prepare.reusable(candidate.name, plan) == candidate
+    (candidate / ".bootstrap").write_text(plan["ready"])
+    assert prepare.reusable("", plan) is None
+    layers.write_text(f"packages={plan['layer']}\nbrowsers={plan['browsers']}\n")
+    assert prepare.reusable("", plan) == candidate
+    plan["reuse_finished"] = False
+    assert prepare.reusable(candidate.name, plan) is None
+    (candidate / ".bootstrap").write_text(plan["target"])
+    assert prepare.reusable("", plan) == candidate
+
+
 def test_collection_reclaims_interrupted_and_unpinned_builds(tmp_path, monkeypatch):
     runtimes = tmp_path / "runtime"
     monkeypatch.setattr(prepare, "ROOT", tmp_path)
@@ -408,7 +440,7 @@ def test_collection_reclaims_interrupted_and_unpinned_builds(tmp_path, monkeypat
 
 @pytest.mark.parametrize(
     "holder",
-    [None, "runtime", "runtime.full", "expired", "carry", "symlink", "blocked"],
+    [None, "runtime", "runtime.full", "expired", "carry", "symlink", "blocked", "interrupted"],
 )
 def test_replacing_a_pin_preserves_every_other_reader(
     plans, tmp_path, monkeypatch, holder
@@ -431,7 +463,7 @@ def test_replacing_a_pin_preserves_every_other_reader(
         old.mkdir()
         (old / ".bootstrap").write_text("old")
     (folder / "runtime.full").write_text(old.name + "\n")
-    payload = _ssh_prepare.request(
+    req = _ssh_prepare.request(
         COMPUTER,
         OP,
         source,
@@ -455,6 +487,20 @@ def test_replacing_a_pin_preserves_every_other_reader(
         monkeypatch.setattr(prepare.shutil, "rmtree", Mock(side_effect=PermissionError))
     elif holder == "carry":
         (active / ".bootstrap.layers").write_text(f"from={old}\n")
+    if holder == "interrupted":
+        (old / ".carry-pending").touch()
+        monkeypatch.setattr(prepare, "ROOT", tmp_path)
+        monkeypatch.setattr(prepare, "RUNTIMES", runtimes)
+
+        def install(plan, target):
+            assert not old.exists()
+            assert (folder / "runtime").read_text() == ACTIVE
+
+        monkeypatch.setattr(prepare, "install", install)
+        name = prepare.prepare(COMPUTER, ACTIVE, json.loads(req.payload.splitlines()[1]))
+        assert name != old.name
+        assert (folder / "runtime.full").read_text().strip() == name
+        return
     replacement = runtimes / "prep-NewEnv01"
     replacement.mkdir()
     (replacement / ".bootstrap").write_text(plan.fingerprint)
@@ -463,7 +509,7 @@ def test_replacing_a_pin_preserves_every_other_reader(
     monkeypatch.setattr(prepare, "verify", lambda *_: None)
 
     assert (
-        prepare.prepare(COMPUTER, ACTIVE, json.loads(payload.splitlines()[1]))
+        prepare.prepare(COMPUTER, ACTIVE, json.loads(req.payload.splitlines()[1]))
         == replacement.name
     )
     assert (folder / "runtime.full").read_text().strip() == replacement.name
@@ -473,6 +519,160 @@ def test_replacing_a_pin_preserves_every_other_reader(
         prepare.shutil.rmtree.assert_called_once_with(old)
     elif old.exists():
         assert (old / ".bootstrap").exists()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_browsing_rollout_is_a_deployment_setting(monkeypatch, enabled):
+    section = {"helper_prepare_browsing": True} if enabled else {}
+    config = SSHConfig.from_section(section).model_copy(
+        update=dict(host="test", username="lab", host_key="ssh-ed25519 test", key_owner="owner")
+    )
+    monkeypatch.setattr(ssh, "_client_key_loader", AsyncMock())
+    runtime = ssh.SSHProvider(config)._runtime(COMPUTER)
+    assert runtime._helper_prepare_browsing is enabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", [0, 1, 75, None])
+async def test_browser_receipt_only_certifies_python(plans, finish):
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    installer.runtime._helper_prepare_browsing = True
+    stage = _ssh_bootstrap.preparation_stamp(plan)
+    assert stage != plan.fingerprint
+    installer.link.helper_prepare.return_value = ScriptResult(
+        0, f"{OP} {stage} prep-12345678\n".encode(), b""
+    )
+    framed = installer.runtime._framed
+    framed.return_value = SimpleNamespace(exit_code=finish, timed_out=False)
+    attempt = installer.install(release, choice, prepare_for=OP)
+    if finish in (75, None):
+        with pytest.raises(SandboxTransientError):
+            await attempt
+    else:
+        assert await attempt is framed.return_value
+    sent = installer.link.helper_prepare.await_args.args[0]
+    assert json.loads(sent.splitlines()[1])["target"] == stage
+    assert json.loads(sent.splitlines()[1])["private_links"]
+    assert installer.link.helper_prepare.await_args.kwargs["private_links"]
+    framed.assert_awaited_once()
+    assert 0 < framed.await_args.kwargs["timeout"] <= installer.timeout
+    assert "prep-12345678" in framed.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_browser_join_miss_skips_finished_helper_candidates(plans):
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    installer.runtime._helper_prepare_browsing = True
+    probe = installer.runtime._run_transfer
+    probe.return_value = probe.return_value.replace("stale ", "join ")
+    installer.runtime._framed.side_effect = [
+        SimpleNamespace(exit_code=_ssh_bootstrap.JOIN_MISSED),
+        SimpleNamespace(exit_code=0, timed_out=False),
+    ]
+    stage = _ssh_bootstrap.preparation_stamp(plan)
+    installer.link.helper_prepare.return_value = ScriptResult(
+        0, f"{OP} {stage} prep-12345678\n".encode(), b""
+    )
+    result = await installer.install(release, choice, prepare_for=OP)
+    assert result.exit_code == 0
+    payload = installer.link.helper_prepare.await_args.args[0]
+    assert not json.loads(payload.splitlines()[1])["reuse_finished"]
+
+
+@pytest.mark.asyncio
+async def test_launcher_slot_and_command_share_the_deadline(plans):
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    source = release.plan(installer.runtime._choice, system_python=False).fingerprint
+
+    async def slow_command(*args, **kwargs):
+        await asyncio.sleep(0.2)
+        return SimpleNamespace(exit_code=0, timed_out=False)
+
+    installer.runtime._framed.side_effect = slow_command
+    deadline = asyncio.get_running_loop().time() + 0.05
+    with pytest.raises(SandboxTransientError, match="timed out"):
+        await installer._finish_browsing(source, ACTIVE, "prep-12345678", plan, deadline)
+    installer.runtime._framed.assert_awaited_once()
+
+
+def test_only_finish_a_still_pinned_browser_build(plans, tmp_path):
+    b = _ssh_bootstrap
+    installer, release, _, _ = plans
+    choice = RuntimeChoice("minimal", False, ("browsing",))
+    plan = release.plan(choice, system_python=False)
+    source = release.plan(installer.runtime._choice, system_python=False).fingerprint
+    active = tmp_path / b.RUNTIMES / ACTIVE
+    active.mkdir(parents=True)
+    (active / b.STAMP_FILE).write_text(source + "\n")
+    candidate = active.parent / "prep-12345678"
+    python = candidate / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text('#!/bin/sh\necho "$PLAYWRIGHT_BROWSERS_PATH/chromium-42/bin/chrome"\n')
+    python.chmod(0o755)
+    stamp = candidate / b.STAMP_FILE
+    stamp.write_text(b.preparation_stamp(plan) + "\n")
+    layers = candidate / (b.STAMP_FILE + ".layers")
+    layers.write_text(f"packages={b.package_layer(plan.groups, plan.digest)}\n")
+    record = tmp_path / b.COMPUTERS / COMPUTER / b.RUNTIME_RECORD
+    record.parent.mkdir(parents=True)
+    record.write_text(ACTIVE + "\n")
+    pin = record.with_suffix(".full")
+    script = b.finish_launchers(COMPUTER, source, ACTIVE, candidate.name, plan, 3)
+
+    def finish():
+        return subprocess.run(
+            ["bash", "-c", script], env={**os.environ, "HOME": str(tmp_path)}
+        ).returncode
+
+    pin.write_text("prep-00000000\n")
+    assert finish() == 75
+    pin.write_text(candidate.name + "\n")
+    for marker in (candidate / b.CARRY_PENDING, record.parent / b.REPAIR_REQUEST):
+        marker.touch()
+        assert finish() == 75
+        marker.unlink()
+    for file in (layers, record, active / b.STAMP_FILE):
+        original = file.read_text()
+        file.write_text("changed\n")
+        assert finish() == 75
+        file.write_text(original)
+    assert stamp.read_text().strip() != plan.fingerprint
+    assert finish() == 0
+    launcher = candidate / "ms-playwright/chromium-42/bin/chrome"
+    assert os.access(launcher, os.X_OK)
+    assert stamp.read_text().strip() == plan.fingerprint
+    # A crash after recording the layer but before publishing the stamp.
+    stamp.write_text(b.preparation_stamp(plan) + "\n")
+    launcher.unlink()
+    assert finish() == 0
+    assert os.access(launcher, os.X_OK)
+    assert finish() == 0
+    # A sibling started using the finished stage after the helper selected
+    # it. Neither the active nor a prior source may displace its launcher.
+    sibling = record.parent.parent / "sibling" / b.RUNTIME_RECORD
+    sibling.parent.mkdir()
+    sibling.write_text(candidate.name + "\n")
+    prior = active.parent / "Previous"
+    for origin in (active, prior):
+        if origin == prior:
+            (active / ".bootstrap.layers").write_text(f"from={prior}\n")
+        build = origin / "ms-playwright/chromium-42"
+        build.mkdir(parents=True)
+        marker = build / "INSTALLATION_COMPLETE"
+        marker.touch()
+        assert finish() == 75
+        assert launcher.exists()
+        marker.unlink()
+        assert finish() == 0
+    layers.write_text("packages=changed\n")
+    assert finish() == 75
+    assert record.read_text().strip() == ACTIVE
 
 
 @pytest.mark.parametrize("other", [

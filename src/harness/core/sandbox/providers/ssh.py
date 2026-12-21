@@ -928,6 +928,7 @@ class SSHProvider(SandboxProvider):
             working_dir=self._working_dir,
             load_key=load_key,
             bootstrap_timeout=self._config.bootstrap_timeout,
+            helper_prepare_browsing=self._config.helper_prepare_browsing,
             login_from=tuple(self._config.login_from),
             choice=RuntimeChoice(self._config.runtime_profile, self._config.reuse_dependencies, self._config.runtime_options),
         )

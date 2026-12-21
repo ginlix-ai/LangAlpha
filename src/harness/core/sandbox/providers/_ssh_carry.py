@@ -33,6 +33,14 @@ for p in json.loads((d / "was.json").read_text()):
 """
 
 
+def prior_source_script(stamp: str) -> str:
+    return f"""# Read once under the lock. A cut-short runtime can itself owe a carry.
+prior_source() {{
+  [ -n "$1" ] && sed -n 's/^from=//p' "$1/{stamp}.layers" 2>/dev/null || :
+}}
+"""
+
+
 def carry_script(plan: RuntimeBundle | None, stamp: str) -> str:
     return f"""# carry FROM TO: what FROM's venv holds beyond TO's goes into TO's, at FROM's
 # versions where they go with TO's packages, else at any, never moving or
@@ -121,11 +129,7 @@ $_o" in *"
     {"return 1" if plan else ":"}
   fi
 }}
-# Read once under the lock. A cut-short runtime can itself owe a carry.
-prior_source() {{
-  [ -n "$1" ] && sed -n 's/^from=//p' "$1/{stamp}.layers" 2>/dev/null || :
-}}
-carry_packages() {{
+{prior_source_script(stamp)}carry_packages() {{
   if [ -n "$3" ] && [ "$3" != "$1" ] && [ "$3" != "$2" ]; then
     carry "$3" "$2" || return 1
   fi

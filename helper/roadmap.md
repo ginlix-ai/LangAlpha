@@ -138,15 +138,30 @@ Test old and new helpers against old and new gateways and backends. Add
 examples to the control contract before enabling each operation. Keep
 direct SSH available for machines without a helper.
 
-### Package preparation in the 0.4.0 candidate
+### Package preparation on Linux
 
 The [first write operation](contract/README.md#linux-package-preparation)
 builds a separate Python environment for analysis, documents, images or
 markets on a running Linux helper. The backend sends the plan over the
 authenticated SSH session. A matching release and active environment are
-required. Full environments, selections with browser setup, ordinary SSH
-hosts and older helpers keep the bootstrap path. APT changes still require
-a person to run the reviewed command.
+required. Full environments and ordinary SSH hosts keep the bootstrap
+path. APT changes still require a person to run the reviewed command.
+
+Helper 0.5 can also prepare Python dependencies for Browsing. The
+backend finishes the Playwright launchers before marking the candidate
+ready. No browser download occurs during preparation.
+
+Deploy the browser preservation fix to every worker that can start a
+computer before enabling v2. Drain older workers first. An old worker
+can activate a finished candidate without carrying the installed browser.
+
+Keep `sandbox.ssh.helper_prepare_browsing` off until the signed helper
+passes an upgrade and rollback on a test machine. Enable it on a canary
+deployment first. Older helpers refuse v2 and keep the original installer.
+To roll back, turn the setting off and restart the backend workers.
+An unfinished Python stage is ineligible for activation. Completed runtimes
+remain compatible with the previous backend. Keep the cache preservation
+fix when reverting the rollout.
 
 The steps below describe the longer-term design for direct delivery.
 The current backend still stages artifacts and drives retries. Outbound
