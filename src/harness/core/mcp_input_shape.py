@@ -143,12 +143,20 @@ def _shared_choices(rules: list[dict], types: tuple[str, ...] = _TYPES) -> dict 
     return {"enum": kept} if kept else None
 
 
+class _Layer(NamedTuple):
+    properties: dict
+    additional: Any
+
+    def rule(self, key: str) -> Any:
+        return self.properties.get(key, self.additional)
+
+
 class _Fields(NamedTuple):
     """Constraints on the same value across a union or local reference."""
 
     # Keep the maps separate. Walking just the displayed keys avoids copying
     # unbounded property dictionaries or losing constraints in a shallow merge.
-    layers: tuple[dict, ...]
+    layers: tuple[_Layer, ...]
     required: list[str]
     selector: dict
     kinds: tuple[str, ...] = ()
@@ -156,25 +164,33 @@ class _Fields(NamedTuple):
 
     def keys(self) -> Iterable[str]:
         def priority(key: str) -> int:
-            specs = (p[key] for p in self.layers if isinstance(p.get(key), dict))
             if key in self.selector:
                 return 0
             rank = 2
-            for spec in specs:
+            for layer in self.layers:
+                spec = layer.rule(key)
+                if not isinstance(spec, dict):
+                    continue
                 if "const" in spec:
                     return 0
                 if "enum" in spec:
                     rank = 1
             return rank
 
+        # A closed layer admits only its own keys, even across a reference.
+        closed = [p.properties for p in self.layers if p.additional is False]
+        maps = [min(closed, key=len)] if closed else [p.properties for p in self.layers]
         seen = set()
-        for key in chain(sorted(self.required, key=priority), *self.layers):
+        for key in chain(sorted(self.required, key=priority), *maps):
             if key not in seen:
                 seen.add(key)
                 yield key
 
+    def forbids(self, key: str) -> bool:
+        return any(layer.rule(key) is False for layer in self.layers)
+
     def child(self, key: str) -> tuple[Any, _Fields | None]:
-        rules = [layer[key] for layer in self.layers if key in layer]
+        rules = [r for layer in self.layers if (r := layer.rule(key)) is not True]
         rule, inherited = self.intersect(rules)
         if (
             key in self.selector
@@ -232,7 +248,8 @@ def _fields(node: dict, common: _Fields | None) -> _Fields | None:
         isinstance(k, str) and len(k) <= _MAX_ATOM for k in required
     ):
         return None
-    layers = (props,) if props else ()
+    additional = node.get("additionalProperties", True)
+    layers = (_Layer(props, additional),) if props or additional is not True else ()
     items = (node["items"],) if "items" in node else ()
     if common is None:
         return _Fields(layers, required, {}, items=items)
@@ -265,10 +282,24 @@ class _NullMatches:
 
     count: int = 0
     explicit: bool = False
+    unknown: bool = False
 
     def add(self, *, explicit: bool) -> None:
         self.count += 1
         self.explicit |= explicit
+
+    def accepted(self, exclusive: bool) -> bool | None:
+        if exclusive and self.count > 1:
+            return False
+        if self.unknown and (exclusive or not self.count):
+            return None
+        return self.count > 0
+
+
+def _opaque(nulls: _NullMatches | None) -> str:
+    if nulls is not None:
+        nulls.unknown = True
+    return "..."
 
 
 class _Shape:
@@ -289,17 +320,29 @@ class _Shape:
         nulls: _NullMatches | None = None,
     ) -> str:
         if depth > _MAX_DEPTH or self.visits >= self.limit or room < 8:
-            return "..."
+            return _opaque(nulls)
         self.visits += 1
         if node is True:
             node = {}
-        if not isinstance(node, dict) or any(k in node for k in _OPAQUE):
-            return "..."
+        if node is False:
+            return ""
+        if not isinstance(node, dict):
+            return _opaque(nulls)
         kinds = shared.kinds if shared else ()
+        if "type" in node:
+            kinds = _narrow_types(node["type"], kinds or _TYPES)
+            if kinds is None:
+                return _opaque(nulls)
+            if not kinds:
+                return ""  # Impossible branch. It still consumed a visit.
+        if kinds and "null" not in kinds:
+            nulls = None
+        if any(k in node for k in _OPAQUE):
+            return _opaque(nulls)
         choices = [k for k in _ALTERNATIVES if k in node]
         if "const" in node or "enum" in node:
             if choices:
-                return "..."
+                return _opaque(nulls)
             if nulls is None and not kinds and node.keys() <= _ANNOTATIONS | {"enum"}:
                 # A plain enum can be shown incrementally, even if very wide.
                 values = node["enum"]
@@ -308,7 +351,7 @@ class _Shape:
                 return "..."
             narrowed = _shared_choices([node], kinds or _TYPES)
             if narrowed is None:
-                return "..."
+                return _opaque(nulls)
             values = narrowed["enum"]
             if nulls is not None and any(value is None for value in values):
                 nulls.add(explicit=True)
@@ -317,20 +360,18 @@ class _Shape:
 
         fields = _fields(node, shared)
         if fields is None or len(choices) > 1:
-            return "..."
-        if "type" in node:
-            kinds = _narrow_types(node["type"], kinds or _TYPES)
-            if kinds is None:
-                return "..."
-            if not kinds:
-                return ""  # Impossible branch. It still consumed a visit.
+            return _opaque(nulls)
         if choices:
             return self._alternatives(
                 node, choices[0], fields._replace(kinds=kinds), room, depth, nulls
             )
 
+        has_keys = bool(fields.required) or any(p.properties for p in fields.layers)
+
         def typed(kind: str) -> str:
-            if kind == "object" and (fields.layers or fields.required):
+            if kind == "object" and has_keys:
+                if any(fields.forbids(k) for k in fields.required):
+                    return "..."
                 self.has_fields = True
                 entries = self._entries(fields, room, depth)
                 return "{" + _join(entries, ", ", room - 2) + "}"
@@ -344,7 +385,7 @@ class _Shape:
             # properties, required and items alone don't reject null.
             if nulls is not None:
                 nulls.add(explicit=False)
-            if fields.layers or fields.required:
+            if has_keys:
                 return typed("object")
             if fields.items:
                 return typed("array")
@@ -372,43 +413,49 @@ class _Shape:
 
         variants = node[key]
         if not isinstance(variants, list) or not variants:
-            return "..."
+            return _opaque(nulls)
         if key == "allOf" and len(variants) > 1:
-            return "..."
+            return _opaque(nulls)
 
         # Reserve space for later selectors before expanding optional details.
         share = room if len(variants) == 1 else max(80, room // len(variants) - 6)
 
-        # Count within this union. A nested union contributes at most one match.
+        # Finish the bounded count before _join can truncate the display.
+        # A nested union contributes at most one match to its parent.
         matches = _NullMatches()
-
-        def branch(variant: Any) -> str:
+        parts = []
+        for variant in variants:
+            if self.visits >= self.limit:
+                parts.append(_opaque(matches))
+                break
             context = fields
             if isinstance(variant, dict) and isinstance(variant.get("$ref"), str):
                 selector = _mapped_selector(node.get("discriminator"), variant["$ref"])
                 if selector:
                     context = fields._replace(selector=selector)
-            return self.render(variant, share, depth, context, matches)
+            if detail := self.render(variant, share, depth, context, matches):
+                parts.append(detail)
 
-        def branches() -> Iterable[str]:
-            for variant in variants:
-                if self.visits >= self.limit:
-                    yield "..."
-                    return
-                if detail := branch(variant):
-                    yield detail
-            if matches.count and (key != "oneOf" or matches.count == 1):
-                if nulls is not None:
-                    nulls.add(explicit=matches.explicit)
-                elif matches.explicit:
-                    yield "null"
-
-        return _join(branches(), " | ", room)
+        accepted = matches.accepted(key == "oneOf")
+        if accepted is None and nulls is not None:
+            nulls.unknown = True
+        elif accepted:
+            if nulls is not None:
+                nulls.add(explicit=matches.explicit)
+            elif matches.explicit:
+                parts.append("null")
+        return _join(parts, " | ", room)
 
     def _entries(self, fields: _Fields, room: int, depth: int) -> Iterable[str]:
-        for key in fields.keys():
+        for i, key in enumerate(fields.keys()):
+            # Limit candidates, including keys another layer excludes.
+            if i >= _MAX_FIELDS:
+                yield "..."
+                return
             if not isinstance(key, str) or len(key) > _MAX_ATOM:
                 yield "..."
+                continue
+            if fields.forbids(key):
                 continue
             label = key if key.isidentifier() else _literal(key)
             prefix = label + (": " if key in fields.required else "?: ")

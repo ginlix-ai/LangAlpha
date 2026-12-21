@@ -325,6 +325,43 @@ def test_null_matches_are_counted_per_union_without_an_enclosing_type():
         )
 
 
+@pytest.mark.parametrize(
+    ("keyword", "other", "suffix"),
+    [
+        ("oneOf", {"not": {"type": "object"}}, ""),
+        ("oneOf", {"type": "string", "not": {"const": "x"}}, " | null"),
+        ("oneOf", {"anyOf": [{"$ref": "#/$defs/Missing"}]}, ""),
+        ("anyOf", {"not": {"type": "object"}}, " | null"),
+    ],
+)
+def test_unknown_null_acceptance_only_hides_uncertain_choices(keyword, other, suffix):
+    nullable = {"type": ["object", "null"], "properties": {"id": {"type": "string"}}}
+    request = {keyword: [nullable, other]}
+    wrapper, markdown = _generate(
+        {"properties": {"request": request}, "required": ["request"]}
+    )
+    for text in (wrapper.__doc__, markdown):
+        line = next(line for line in text.splitlines() if "Shape (" in line)
+        assert line.split("): ", 1)[1].strip("`") == "{id?: string} | ..." + suffix
+
+
+@pytest.mark.parametrize(
+    ("width", "last", "show_null"),
+    [(13, "null", False), (13, "integer", True), (1000, "null", False)],
+)
+def test_nested_null_matches_survive_display_truncation(width, last, show_null):
+    variants = [{"type": "boolean"}] * width + [{"$ref": "#/$defs/Last"}]
+    field = {"oneOf": [{"type": ["string", "null"]}, {"anyOf": variants}]}
+    request = {"properties": {"value": field}, "required": ["value"]}
+    wrapper, markdown = _generate(
+        {"$defs": {"Last": {"type": last}}, "properties": {"request": request}}
+    )
+    for text in (wrapper.__doc__, markdown):
+        line = next(line for line in text.splitlines() if "Shape (" in line)
+        assert "{value: string | boolean" in line and "..." in line
+        assert (" | null" in line) is show_null
+
+
 def test_excluded_branches_still_cost_visits():
     request = {
         "type": "object",
@@ -377,6 +414,27 @@ def test_array_alternatives_keep_enclosing_item_requirements(keyword):
     )
     for text in (wrapper.__doc__, markdown):
         assert "[{id: string, label?: string}]" in text
+
+
+def test_closed_object_layers_restrict_shared_fields_in_both_directions():
+    string = {"type": "string"}
+    base = {"properties": {"a": string, "b": string}}
+    closed = {"properties": {"a": string}, "additionalProperties": False}
+    props = {
+        "child": {**base, "allOf": [closed]},
+        "parent": {**closed, "anyOf": [base]},
+        "ref": {**base, "$ref": "#/$defs/Closed"},
+        "conflict": {**base, "required": ["b"], "allOf": [closed]},
+        "typed": {**base, "allOf": [{"additionalProperties": {"const": "x"}}]},
+    }
+    wrapper, markdown = _generate(
+        {"$defs": {"Closed": closed}, "properties": {"request": {"properties": props}}}
+    )
+    for text in (wrapper.__doc__, markdown):
+        assert (
+            "{child?: {a?: string}, parent?: {a?: string}, ref?: {a?: string}, "
+            "conflict?: ..., typed?: {a?: 'x', b?: 'x'}}" in text
+        )
 
 
 def test_item_rules_apply_only_to_arrays_and_unsupported_intersections_are_opaque():
