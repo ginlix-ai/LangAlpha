@@ -92,10 +92,26 @@ def test_one_compact_example_follows_visibility_preference_and_wrapper_names():
     text = format_registry_tools(snapshot)
     assert text.count("from tools.") == 1
     assert "from tools.local import read_items" in text
-    assert "print(read_items(class_='a', sort_by='id')['data'][-3:])" in text
+    assert "r = read_items(class_='a', sort_by='id')" in text
+    assert "print({**r, 'data': r['data'][-3:]} if 'data' in r else r)" in text
     preferred = format_registry_tools(snapshot, preferred=["backup"])
     assert preferred.count("from tools.") == 1
     assert "from tools.backup import read_items" in preferred
     assert "['data']" not in preferred
     assert "from tools.backup" in format_registry_tools(snapshot, servers={"backup"})
     assert "Example:" not in format_registry_tools(snapshot, servers={"remote", "other", "brief"})
+
+
+def test_compact_data_shapes_ignore_rows_and_unbounded_or_unsafe_keys():
+    from harness.core.mcp_sanitize import compact_data_shape
+
+    def shape(data):
+        return compact_data_shape({"properties": {"data": data}})
+
+    rows = {"type": "array", "items": {"type": "object"}}
+    sections = {"type": "object", "properties": {"summary": rows, "history": rows}}
+    assert shape(rows) == ""
+    assert shape({"anyOf": [rows, sections]}) == "list | {summary, history}"
+    for keys in [["line\nbreak"], ["a" * 41], [f"key{i}" for i in range(9)]]:
+        assert shape({"type": "object", "properties": dict.fromkeys(keys, rows)}) == ""
+    assert shape({"anyOf": [None, rows]}) == ""

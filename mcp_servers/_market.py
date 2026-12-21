@@ -96,9 +96,10 @@ class NormalizedMarketServer(MarketDataServer):
     """Apply a single data contract to LangAlpha's four market-data servers."""
 
     compact_note = (
-        "snake_case fields. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). "
-        "Multiply by 100 only for display. Amounts and counts are absolute. "
-        "Check `units` for exceptions. Native reports already show percentages."
+        "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. "
+        "Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). "
+        "Amounts and counts are absolute. Check `units` for exceptions. "
+        "Native reports already show percentages."
     )
 
     def tool(self, *args, **kwargs):

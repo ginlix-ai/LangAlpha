@@ -60,6 +60,7 @@ class SchemaOnlyRegistry:
                     input_schema=schema.get("input_schema") or {},
                     server_name=server.name,
                     read_only_hint=schema.get("read_only_hint") is True,
+                    data_shape=schema.get("data_shape", ""),
                 )
                 for schema in schemas
             ]

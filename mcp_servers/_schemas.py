@@ -31,6 +31,12 @@ RECORDS_BY_KEY: dict[str, Any] = {
     "additionalProperties": {"type": "array", "items": {"type": "object"}},
 }
 
+
+def record_sections(*names: str) -> dict[str, Any]:
+    """Named row lists. A partial reply may omit an unavailable section."""
+    return {**RECORDS_BY_KEY, "properties": dict.fromkeys(names, RECORDS)}
+
+
 #: Single record object.
 OBJECT: dict[str, Any] = {"type": "object"}
 

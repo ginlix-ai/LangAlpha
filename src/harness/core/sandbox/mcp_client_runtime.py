@@ -793,6 +793,42 @@ def _unwrap_mcp_content(envelope: Any) -> Any:
     return envelope
 
 
+# Per Python execution, never in the shared supervisor. A batch may fan out
+# across threads or repeat one failure for hundreds of symbols.
+_reported_errors: set[tuple[str, str, str]] = set()
+_error_lock = threading.Lock()
+_MAX_ERROR_NOTICES = 5
+
+
+def _report_mcp_error(server: str, tool: str, value: Any) -> None:
+    """Make a discarded error visible without logging arguments or provider bodies."""
+    cfg = _SERVER_CONFIGS.get(server)
+    code = "error"
+    detail = ""
+    if cfg and not cfg.untrusted and isinstance(value, dict):
+        raw = value.get("error")
+        if isinstance(raw, str) and _re.fullmatch(r"[a-z][a-z0-9_]{0,47}", raw):
+            code = raw
+        # Only local validation messages are actionable and safe to repeat.
+        reason = value.get("detail")
+        if code in ("invalid_argument", "unsupported_interval") and isinstance(reason, str):
+            line = reason[:180].split("\n", 1)[0]
+            if not _re.search(r"(?i)://|token|secret|password|api.?key|bearer|authorization", line):
+                detail = "".join(ch for ch in line if ch.isprintable())
+    key = (server, tool, code)
+    with _error_lock:
+        if key in _reported_errors or len(_reported_errors) > _MAX_ERROR_NOTICES:
+            return
+        _reported_errors.add(key)
+        if len(_reported_errors) > _MAX_ERROR_NOTICES:
+            message = "Further MCP errors suppressed. Check each return value."
+        else:
+            label = _re.sub(r"[^a-zA-Z0-9_.-]", "_", f"{server}.{tool}"[:96])
+            message = f"MCP {label} returned {code}. {detail or 'Check the return value.'}"
+    with contextlib.suppress(OSError, ValueError):
+        print(message, file=sys.stderr)  # noqa: T201
+
+
 def _finalize_mcp_result(
     server_name: str, tool_name: str, arguments: dict[str, Any], envelope: Any
 ) -> Any:
@@ -813,7 +849,9 @@ def _finalize_mcp_result(
             )
             raise RuntimeError(msg)
     value = _unwrap_mcp_content(envelope)
-    if not _is_error_result(envelope, value):
+    if _is_error_result(envelope, value):
+        _report_mcp_error(server_name, tool_name, value)
+    else:
         # Traced before ``saved_to`` is added: provenance records the reply.
         _trace_mcp_call(server_name, tool_name, arguments, value)
         cfg = _SERVER_CONFIGS.get(server_name)
@@ -3047,11 +3085,37 @@ def cleanup_mcp_servers():
     _PROTO.clear()
 
 
+def _shape_schema(schema):
+    """Send only the type and first-level field names used by compact_data_shape."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    data = props.get("data") if isinstance(props, dict) else None
+    if not isinstance(data, dict):
+        return None
+    variants = data.get("anyOf", [data])
+    if not isinstance(variants, list) or not 1 <= len(variants) <= 2:
+        return None
+    projected = []
+    for variant in variants:
+        if not isinstance(variant, dict):
+            return None
+        kind = variant.get("type")
+        if kind == "array":
+            projected.append({"type": kind})
+        elif kind == "object":
+            fields = variant.get("properties", {})
+            if not isinstance(fields, dict) or len(fields) > 8 or any(len(k) > 40 for k in fields):
+                return None
+            projected.append({"type": kind, "properties": dict.fromkeys(fields)})
+        else:
+            return None
+    return {"properties": {"data": {"anyOf": projected}}}
+
+
 def discover(server_name: str) -> dict:
     """List a server's tools without requiring the vault (file-IPC caller writes JSON).
 
     Returns {"server", "status", "error", "tools": [{name, description,
-    input_schema, read_only_hint?}], "server_info"}. Failures are captured in
+    input_schema, output_schema?, read_only_hint?}], "server_info"}. Failures are captured in
     ``status``/``error``.
     """
     cfg = _SERVER_CONFIGS.get(server_name)
@@ -3083,6 +3147,9 @@ def discover(server_name: str) -> dict:
             "description": t.get("description", "") or "",
             "input_schema": t.get("inputSchema") or t.get("input_schema") or {},
         }
+        output = t.get("outputSchema") or t.get("output_schema")
+        if projection := _shape_schema(output):
+            entry["output_schema"] = projection
         hints = t.get("annotations")
         if (
             isinstance(hints, dict)

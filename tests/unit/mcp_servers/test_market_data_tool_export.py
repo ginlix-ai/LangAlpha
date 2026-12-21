@@ -71,11 +71,21 @@ def test_compact_market_signatures_cover_the_export():
         (root / "plugins/langalpha_market_data/plugin.json").read_text()
     )
     servers = manifest["extensions"]["ai.langalpha"]["servers"]
+    shapes = {
+        "get_short_data": "{short_interest, short_volume}",
+        "get_financial_statements": "list | {income_statement, balance_sheet, cash_flow}",
+        "get_financial_ratios": "{key_metrics, ratios}",
+        "get_growth_metrics": "{financial_growth, income_statement_growth}",
+        "get_analyst_ratings": "{target_consensus, rating_counts, rating_actions, price_targets}",
+        "get_insider_trades": "{trades, stats}",
+        "get_dividends_and_splits": "{dividends, splits}",
+        "get_ownership_breakdown": "record",
+    }
     for name, server in json.loads(EXPORT_PATH.read_text()).items():
         config = MCPServerConfig(name=name, **servers[name])
         assert config.tool_exposure_mode == "compact"
         tools = [
-            MCPToolInfo(t["name"], t["description"], t["inputSchema"], name)
+            MCPToolInfo(t["name"], t["description"], t["inputSchema"], name, output_schema=t["outputSchema"])
             for t in server["tools"]
         ]
         roster = format_tool_summary(
@@ -83,6 +93,8 @@ def test_compact_market_signatures_cover_the_export():
         )
         signatures = [line[2:] for line in roster.splitlines() if line.startswith("- ")]
         for tool, signature in zip(tools, signatures, strict=True):
+            signature, _, hint = signature.partition(" → ")
+            assert hint == shapes.get(tool.name, "")
             fn = ast.parse(f"def {signature}: pass").body[0]
             assert fn.name == tool.name
             params = tool.get_parameters()

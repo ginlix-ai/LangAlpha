@@ -89,10 +89,10 @@ from mcp_servers._schemas import (
     FALLBACK_FROM,
     INT,
     RECORDS,
-    RECORDS_BY_KEY,
     STR,
     described,
     market_envelope_schema,
+    record_sections,
     output_model,
 )
 from market_protocol import InstrumentRef
@@ -270,7 +270,7 @@ async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) ->
 _OUT_GET_FINANCIAL_STATEMENTS = output_model(
     "GetFinancialStatementsOut",
     market_envelope_schema(
-        {"anyOf": [RECORDS, RECORDS_BY_KEY]},
+        {"anyOf": [RECORDS, record_sections("income_statement", "balance_sheet", "cash_flow")]},
         frame=("symbol",),
         echo={"data_type": STR, "statement_type": STR, "period": STR, **_FALLBACK},
     ),
@@ -350,7 +350,7 @@ async def get_financial_statements(
 _OUT_GET_FINANCIAL_RATIOS = output_model(
     "GetFinancialRatiosOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("key_metrics", "ratios"),
         frame=("symbol",),
         echo={"data_type": STR, "period": STR, **_FALLBACK},
     ),
@@ -409,7 +409,7 @@ async def get_financial_ratios(
 _OUT_GET_GROWTH_METRICS = output_model(
     "GetGrowthMetricsOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("financial_growth", "income_statement_growth"),
         frame=("symbol",),
         echo={"data_type": STR, "period": STR, **_FALLBACK},
     ),
@@ -463,7 +463,7 @@ _MAX_RATING_ROWS = 100
 _OUT_GET_ANALYST_RATINGS = output_model(
     "GetAnalystRatingsOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("target_consensus", "rating_counts", "rating_actions", "price_targets"),
         frame=("symbol",),
         echo={
             "currency": described(
@@ -663,7 +663,7 @@ async def get_earnings_surprises(
 _OUT_GET_INSIDER_TRADES = output_model(
     "GetInsiderTradesOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("trades", "stats"),
         frame=("symbol",),
         echo={"data_type": STR},
     ),
@@ -727,7 +727,7 @@ register_ownership_tools(mcp)
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
     "GetDividendsAndSplitsOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("dividends", "splits"),
         frame=("symbol",),
         echo={"data_type": STR, **_FALLBACK},
     ),

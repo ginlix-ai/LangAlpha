@@ -6,8 +6,17 @@ Their signatures show defaults and collection types. Declare canonical choices
 with `enum` from the same constants used for validation. For `get_asset_data`,
 `interval` uses `x-enum-by` to narrow the stock intervals for other asset
 classes. Open series names use `examples` so additional series remain valid.
-The generated docs carry
-the full docstring, including output fields, units and provider rules.
+Use `record_sections(...)` for named lists in `data`, `OBJECT` for a single
+record and `RECORDS` for a list. The compact listing derives shape hints
+from `outputSchema`. Keep section names in sync with the actual returned keys.
+The generated docs carry the full docstring, including output fields, units
+and provider rules.
+
+A returned MCP error stays available to Python. The sandbox prints a short
+notice on stderr once per server, tool and error code in each Python process,
+up to five distinct notices and one suppression message. Check each return
+value in a batch. A missing `data` key can mean a failed call. An empty list
+on a successful call means there were no matching rows.
 Agent-authored code consumes the return values at runtime. The schema,
 docstring and results are all contracts. This document covers the
 market-data MCP servers (`price_data`, `options`, `fundamentals`,

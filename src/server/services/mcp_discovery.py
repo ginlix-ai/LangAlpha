@@ -16,6 +16,7 @@ from typing import Any
 
 from harness.config.core import MCPServerConfig
 from harness.core.mcp_sanitize import (
+    compact_data_shape,
     discovery_affecting_payload,
     sanitize_tool_name,
     sanitize_tool_markdown,
@@ -171,6 +172,7 @@ def sanitize_discovered_tools(
     skipped: list[tuple[str, str]] = []
     seen: set[str] = set()
     total_chars = 0
+    shapes = []
     for tool in tools:
         name = str(tool.get("name") or "")
         sanitized = sanitize_tool_name(name)
@@ -213,6 +215,15 @@ def sanitize_discovered_tools(
         seen.add(sanitized)
         total_chars += entry_chars
         kept.append(entry)
+        if shape := compact_data_shape(tool.get("output_schema")):
+            shapes.append((entry, shape))
+    # Spend only spare capacity on optional hints. Losing a hint must never
+    # displace a callable tool from a previously full catalog.
+    for entry, shape in shapes:
+        cost = len(json.dumps({"data_shape": shape}, ensure_ascii=False))
+        if total_chars + cost <= MAX_SCHEMA_CHARS_PER_SERVER:
+            entry["data_shape"] = shape
+            total_chars += cost
     return kept, skipped
 
 

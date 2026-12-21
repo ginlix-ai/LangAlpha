@@ -382,7 +382,9 @@ def _format_server_compact(server_name: str, tools: list, config: Any) -> list[s
                 if not info.get("required"):
                     arg += f"={info.get('default')!r}"
                 args.append(_safe_param_text(arg, workspace=workspace))
-        lines.append(f"- {name}({', '.join(args)})")
+        shape = tool.get("data_shape")
+        suffix = f" → {_safe_param_text(shape, workspace=workspace)}" if shape else ""
+        lines.append(f"- {name}({', '.join(args)}){suffix}")
     # An unconstrained use of the same name also requires tool-specific labels.
     for arg, variants in choices.items():
         for text, names in variants.items():
@@ -591,10 +593,13 @@ def _compact_example(server: str, tools: list[MCPToolInfo]) -> str | None:
         properties = output.get("properties") if isinstance(output, dict) else None
         data = properties.get("data") if isinstance(properties, dict) else None
         if isinstance(data, dict) and data.get("type") == "array":
-            call += "['data'][-3:]"
+            example = (
+                f"r = {call}\n    "
+                "print({**r, 'data': r['data'][-3:]} if 'data' in r else r)"
+            )
         else:
-            call = f"str({call})[:500]"
-        return f"from tools.{server} import {wrapper_name(tool.name)}\n    print({call})"
+            example = f"print(str({call})[:500])"
+        return f"from tools.{server} import {wrapper_name(tool.name)}\n    {example}"
     return None
 
 

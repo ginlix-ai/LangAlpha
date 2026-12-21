@@ -120,11 +120,11 @@ from mcp_servers._schemas import (
     INCOMPLETE,
     OBJECT,
     RECORDS,
-    RECORDS_BY_KEY,
     STR,
     TRUNCATED,
     described,
     market_envelope_schema,
+    record_sections,
     output_model,
 )
 
@@ -798,7 +798,7 @@ async def _fetch_asset_series(
 _OUT_GET_SHORT_DATA = output_model(
     "GetShortDataOut",
     market_envelope_schema(
-        RECORDS_BY_KEY,
+        record_sections("short_interest", "short_volume"),
         frame=("symbol", "timezone"),
         echo={
             "data_type": STR,

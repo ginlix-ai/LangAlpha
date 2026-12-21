@@ -3,7 +3,7 @@
 ## Financial Tools (Direct)
 {% if code_enabled | default(true) %}
 
-These are called as tools and are not importable from `tools.*`, unless an MCP server you have lists the same name; use that version only when you need the raw result inside Python.
+Call these tools directly. A Python function with the same name can return different data. Direct `get_options_chain` includes snapshot pricing.
 {% endif %}
 {% if guidance | default("detailed") == "detailed" %}
 

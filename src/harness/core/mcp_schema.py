@@ -12,7 +12,7 @@ from inspect import cleandoc
 from textwrap import dedent
 from typing import Any, NamedTuple
 
-from .mcp_sanitize import sanitize_tool_name, wrapper_name
+from .mcp_sanitize import compact_data_shape, sanitize_tool_name, wrapper_name
 
 
 def client_identity(client: object) -> dict[str, Any] | None:
@@ -404,11 +404,13 @@ class MCPToolInfo:
         *,
         read_only_hint: bool = False,
         output_schema: dict[str, Any] | None = None,
+        data_shape: str = "",
     ) -> None:
         self.name = name
         self.description = description
         self.input_schema = input_schema
         self.output_schema = output_schema
+        self.data_shape = compact_data_shape(output_schema) if output_schema else data_shape
         self.server_name = server_name
         #: The parameters of the server's ``host_arguments`` the relay fills
         #: on this tool's calls (``hide_host_arguments``); any other it takes
@@ -466,6 +468,7 @@ class MCPToolInfo:
         schema = self.input_schema if isinstance(self.input_schema, dict) else {}
         note = schema.get("x-compact-note")
         return {
+            **({"data_shape": self.data_shape} if self.data_shape else {}),
             **({"compact_note": note} if isinstance(note, str) and note else {}),
             "name": wrapper_name(self.name),
             "description": self.description,

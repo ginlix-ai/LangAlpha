@@ -24,13 +24,13 @@
         "price_data": {
           "tool_word": "market_data",
           "description": "Historical OHLCV and short sales.",
-          "instruction": "Intraday bars require start_date and end_date.",
+          "instruction": "Intraday bars require start_date and end_date. in_progress gives the date of the unfinished last bar.",
           "tool_exposure_mode": "compact"
         },
         "fundamentals": {
           "tool_word": "market_data",
           "description": "Financials, ownership, estimates and technical indicators.",
-          "instruction": "Reuse build across ownership pages.",
+          "instruction": "Only statement_type='all' groups statements. Quarterly growth is QoQ. For ownership pages, pass offset=next_offset and reuse build.",
           "tool_exposure_mode": "compact"
         },
         "macro": {
@@ -42,7 +42,7 @@
         "options": {
           "tool_word": "market_data",
           "description": "US options, delayed snapshots.",
-          "instruction": "Underlying for chains, contracts like O:AAPL260618C00220000 otherwise.",
+          "instruction": "get_options_chain(symbol) takes the underlying and returns contract terms only. Pass contract symbols (O:AAPL260618C00220000) to get_options_snapshot(symbols) for prices, IV and Greeks.",
           "tool_exposure_mode": "compact"
         }
       }
