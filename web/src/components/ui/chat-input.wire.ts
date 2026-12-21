@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { describeLocatorSize } from '@/pages/ChatAgent/utils/a1';
 import { mapOutsideCode } from '@/pages/ChatAgent/utils/markdownSegments';
 import { LA_AGENT_COMMAND } from '@/pages/ChatAgent/utils/laGrammar.generated';
-import type { ChipContext, QuoteContext, QuoteOrigin } from './chat-input.types';
+import type { ChipContext, MentionedFile, QuoteContext, QuoteOrigin } from './chat-input.types';
 
 /*
  * The text a message carries its context in, written on send and read back
@@ -316,5 +316,17 @@ export function parseSentMessage(content: string): SentPart[] {
   return parts;
 }
 
-export const sideChatReferencePrefix = (sideId: string) =>
-  `Read these side chat turns for context with ${LA_AGENT_COMMAND} threads output ${sideId} `;
+const SIDE_CHAT_INTRO = 'Read these side chat turns for context with ';
+export const sideChatReferencePrefix = (sideId: string, program: string = LA_AGENT_COMMAND) =>
+  `${SIDE_CHAT_INTRO}${program} threads output ${sideId} `;
+
+/** Saved and returned drafts can predate a CLI rename. Only rewrite the
+ *  generated reference to this chat, leaving quoted exchanges intact. */
+export function restoreSideReference(m: MentionedFile): MentionedFile {
+  if (m.kind !== 'chip' || m.source !== 'side-chat' || !m.snippet.startsWith(SIDE_CHAT_INTRO)) return m;
+  const program = m.snippet.slice(SIDE_CHAT_INTRO.length).split(' ', 1)[0];
+  if (program === LA_AGENT_COMMAND || !/^[a-z][a-z0-9-]*$/.test(program)) return m;
+  const prefix = sideChatReferencePrefix(m.sideId, program);
+  if (!m.snippet.startsWith(prefix + '--from-turn ')) return m;
+  return { ...m, snippet: sideChatReferencePrefix(m.sideId) + m.snippet.slice(prefix.length) };
+}
