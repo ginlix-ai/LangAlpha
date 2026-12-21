@@ -58,6 +58,10 @@ install cut short leaves a named runtime that the next start resumes in place,
 and the collector keeps that source until the carry is done. Last, what no
 computer names is collected (``GC_SH``).
 
+A split Linux install builds privately before switching the active record.
+It carries completed Playwright downloads even into a runtime with launchers,
+skipping a live sibling if its launcher would need to move.
+
 A deployment can pin a Linux archive. Its digest enters the recipe and the
 packages layer. The script verifies it again under the lock and installs the
 baseline from local wheels offline. User additions may still need a registry.
@@ -91,7 +95,7 @@ Naming no groups installs everything but Chromium, and hashes as it always has.
 from __future__ import annotations
 
 from ._ssh_packages import GROUP_DISTRIBUTIONS as _GROUP_DISTRIBUTIONS, OPTIONS, runtime_probe
-from ._ssh_carry import carry_script
+from ._ssh_carry import BROWSER_CARRY, carry_script
 
 import hashlib
 import json
@@ -251,8 +255,8 @@ gone() {
 """
 # Run under the lock, with ``TRASH_SH``. ``la_ours PATH`` says whether PATH's
 # name is a runtime id (see the module docstring); ``la_shared STATE ID ME``
-# whether a computer but ME names runtime ID; ``la_held STATE ID`` whether any
-# computer names it or a named runtime's carry is still to take from it;
+# whether a computer but ME names runtime ID; ``la_held STATE ID [ME]`` whether
+# any other computer names it or any pin or carry still needs it;
 # ``la_gc STATE`` removes every runtime of ours none holds. One a computer
 # names stays with nothing of it running, since the computer may start on it
 # at any time without the lock. The runtime at the top of STATE is never
@@ -275,7 +279,7 @@ la_shared() {{
   return 1
 }}
 la_held() {{
-  la_shared "$1" "$2" "" && return 0
+  la_shared "$1" "$2" "${{3:-}}" && return 0
   for _l in "$1"/runtime/*/{STAMP_FILE}.layers; do
     grep -qxF "from=$1/runtime/$2" "$_l" 2>/dev/null || continue
     _l=${{_l%/*}}; la_shared "$1" "${{_l##*/}}" "" && return 0
@@ -648,17 +652,7 @@ record() {{
   {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
   mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
 }}
-# A downloaded ARM Chromium lives under the runtime, even when the
-# Playwright group is absent. Copy privately before making it visible.
-carry_browser() {{
-  if {"true" if plan else "false"} && [ -d "$1/ms-playwright" ] && [ ! -e "$2/ms-playwright" ]; then
-    _stage=$(mktemp -d "$2/.install.browser.XXXXXX") || return 0
-    cp -a --reflink=auto "$1/ms-playwright" "$_stage/browser" &&
-      mv -T "$_stage/browser" "$2/ms-playwright" ||
-      echo "Browser files could not be carried over." >&2
-    rm -rf "$_stage" || :
-  fi
-}}
+{BROWSER_CARRY if plan else ""}
 setup_browsers() {{
   {_browsers_layer(p, groups, layers["browsers"]) or ":"}
 }}
@@ -684,6 +678,7 @@ fi
 o=$R
 [ -n "$o$r" ] || [ ! -e "$D/env.sh" ] || o=$L
 # The live source may still gain, lose or upgrade packages until cutover.
+prior=$(prior_source "$o")
 {"o=" if prepare_only else ""}
 # 1. A complete runtime of this recipe. The carry goes first, so a join cut
 # short leaves the computer on its former runtime, which then stays.
@@ -699,6 +694,7 @@ for x in "$L/runtime/$candidate" "$L"/runtime/*/; do
   {f'case "${{x##*/}}" in {_PREPARED_ID}) ;; *) continue ;; esac' if prepare_only else ""}
   if stamped "$x" || {{ [ "$x" = "$L/runtime/$candidate" ] &&
     grep -qxF pending_browser={want} "$x/{STAMP_FILE}.layers" 2>/dev/null && reusable "$x"; }}; then
+    {'browsers check "$x" "${R:-$o}" "$prior" || continue' if plan else ":"}
     n=$x; break
   fi
 done
@@ -709,11 +705,10 @@ if [ -n "$n" ]; then
     # connection. Until publication, exclude this target from future joins.
     # Existing users can still use it through their own runtime records.
     {'touch "$n/' + CARRY_PENDING + '"' if plan else ':'}
-    if ! carry_all "$o" "$n"; then
-      echo "The computer stays on its former runtime until its packages can go along." >&2
+    if ! carry_all "$o" "$n" "$prior"; then
+      echo "The computer stays on its former runtime until its packages and browsers can go along." >&2
       exit 1
     fi
-    carry_browser "$o" "$n"
   fi
   name "$n"
   {'rm -f "$n/' + CARRY_PENDING + '"' if plan else ':'}
@@ -724,6 +719,11 @@ fi
 # computer holds, or 4. a new one, either named before the install, so one cut
 # short is resumed, with the carry's source, which the collector then keeps.
 if {"true" if plan else "false"}; then
+  # A failed carry disqualifies this candidate. Release only our pin before
+  # allocating a replacement. Active records and other pins still protect it.
+  if [ -n "$candidate" ] && [ -e "$L/runtime/$candidate/{CARRY_PENDING}" ]; then
+    rm -f {active}.full
+  fi
   # A killed installer cannot run its EXIT trap. Collect abandoned venvs
   # before allocating another, keeping every named runtime and carry source.
   la_gc "$L" || :
@@ -826,10 +826,9 @@ fi
 {"unset UV_NO_INDEX UV_FIND_LINKS UV_OFFLINE" if bundle else ""}
 if [ -n "$from" ]; then
   phase carry
-  {"carry_all" if plan else "carry"} "$from" "$R" || exit 1
+  {"carry_all" if plan else "carry"} "$from" "$R" "$prior" || exit 1
   record from ""
 fi
-if [ -n "$from" ]; then carry_browser "$from" "$R"; fi
 
 setup_browsers
 if [ "$(uname -s)" = Darwin ]; then

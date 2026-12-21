@@ -1,4 +1,4 @@
-"""Carry user packages before publishing a replacement venv."""
+"""Carry user packages and downloaded browsers before publishing a replacement venv."""
 
 import json
 import shlex
@@ -121,13 +121,97 @@ $_o" in *"
     {"return 1" if plan else ":"}
   fi
 }}
-# A cut-short install may itself owe packages from an earlier runtime.
-# Take them before the immediate source, while its record protects both.
-carry_all() {{
-  _pending=$(sed -n 's/^from=//p' "$1/{stamp}.layers" 2>/dev/null) || _pending=
-  if [ -n "$_pending" ] && [ "$_pending" != "$1" ] && [ "$_pending" != "$2" ]; then
-    carry "$_pending" "$2" || return 1
-  fi
-  carry "$1" "$2"
+# Read once under the lock. A cut-short runtime can itself owe a carry.
+prior_source() {{
+  [ -n "$1" ] && sed -n 's/^from=//p' "$1/{stamp}.layers" 2>/dev/null || :
 }}
+carry_all() {{
+  if [ -n "$3" ] && [ "$3" != "$1" ] && [ "$3" != "$2" ]; then
+    carry "$3" "$2" || return 1
+  fi
+  carry "$1" "$2" || return 1
+  {'copy_browsers "$2" "$1" "$3"' if plan else ":"}
+}}
+"""
+
+
+# The source order and definition of a completed installation are the same
+# at join selection and cutover. Only package installs use the older source first.
+BROWSER_CARRY = r"""
+copy_browsers() {
+  browsers copy "$@" && return 0
+  echo "Could not preserve the installed browser. Check disk space and permissions before retrying." >&2
+  return 1
+}
+
+browser_target_live() {
+  local record owner
+  for record in "$L"/computers/*/runtime; do
+    [ -e "$record" ] || continue
+    owner=; read -r owner < "$record" || [ -n "$owner" ] || return 0
+    [ "$owner" != "${1##*/}" ] || return 0
+  done
+  return 1
+}
+
+browsers() {
+  local mode=$1 target=$2 source src dst stage live=0 link replace
+  shift 2
+  browser_target_live "$target" && live=1
+  for source in "$@"; do
+    [ -n "$source" ] && [ "$source" != "$target" ] && [ -d "$source/ms-playwright" ] || continue
+    # An unreadable glob looks empty. No other candidate can fix the source.
+    if [ ! -r "$source/ms-playwright" ] || [ ! -x "$source/ms-playwright" ]; then
+      echo "Cannot read $source/ms-playwright. Check permissions before retrying." >&2
+      exit 1
+    fi
+    [ ! -L "$target/ms-playwright" ] || return 1
+    link=
+    for src in "$source"/ms-playwright/*/; do
+      if [ -d "$src" ] && [ ! -x "$src" ]; then
+        echo "Cannot inspect $src. Check permissions before retrying." >&2
+        exit 1
+      fi
+      [ -f "${src}INSTALLATION_COMPLETE" ] || continue
+      src=${src%/}
+      dst="$target/ms-playwright/${src##*/}"
+      [ ! -L "$src" ] && [ ! -L "$dst" ] || return 1
+      [ ! -f "$dst/INSTALLATION_COMPLETE" ] || continue
+      # Adding a missing directory is atomic. Never move an existing
+      # launcher on a live sibling or replace an unknown entry.
+      replace=0
+      if [ -e "$dst" ]; then
+        [ -f "$dst/.langalpha-launcher" ] && [ "$live" = 0 ] || return 1
+        replace=1
+      fi
+      [ "$mode" = copy ] || continue
+      # Stage only complete installs, never stale launchers, locks or .links.
+      # The caller tests carry_all, so Bash disables errexit throughout.
+      mkdir -p "$target/ms-playwright" || return 1
+      stage=$(mktemp -d "$target/.install.browser.XXXXXX") || return 1
+      # Completed Playwright builds are immutable. When this switch
+      # retires their sole owner, reuse the bytes even on a full disk.
+      if [ -z "$link" ]; then
+        link=0
+        if [ "$live" = 0 ] && [ "$source" = "$o" ] && la_ours "$source" &&
+           ! la_held "$L" "${source##*/}" "${D##*/}"; then link=1; fi
+      fi
+      if [ "$link" = 0 ] || ! cp -al "$src" "$stage/browser" 2>/dev/null; then
+        rm -rf "$stage/browser" && cp -a "$src" "$stage/browser" || return 1
+      fi
+      # A sibling can download into a missing path while cp runs. Never
+      # move its files aside. Versions of mv -n disagree on exit status.
+      if [ "$replace" = 1 ] && [ ! -L "$dst" ] &&
+         [ -f "$dst/.langalpha-launcher" ] && [ ! -f "$dst/INSTALLATION_COMPLETE" ]; then
+        mv -T "$dst" "$stage/launcher" || return 1
+      fi
+      if [ ! -e "$dst" ]; then
+        mv -Tn "$stage/browser" "$dst" || [ -e "$dst" ] || return 1
+      fi
+      [ ! -L "$dst" ] && [ -f "$dst/INSTALLATION_COMPLETE" ] || return 1
+      rm -rf "$stage" || return 1
+    done
+  done
+  return 0
+}
 """

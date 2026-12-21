@@ -87,6 +87,12 @@ copy under `~/.langalpha/runtime/<id>.unreadable.<suffix>` before switching.
 If the copy fails, setup leaves the old environment in place. Check available
 space and file permissions before retrying. Cached downloads stay on disk.
 
+Setup also preserves completed Playwright downloads. It can reuse files
+from a retiring runtime through hard links. Shared runtimes or a filesystem
+without hard links may require enough space for a separate copy. If setup
+cannot preserve an installed browser, the old runtime stays selected.
+Free space or correct the cache permissions before retrying.
+
 ### What setup checks
 
 During pairing, a supported Linux machine has up to two seconds to report
