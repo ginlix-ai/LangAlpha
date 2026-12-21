@@ -7,6 +7,8 @@ import { Select } from '@/components/ui/select';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { ownContextPatch, readOwnContext } from '@/lib/ownContext';
+import { othersCallBotsDeniedBy, othersCallBotsPatch, readOthersCallBots } from '@/lib/othersCallBots';
+import { useAccount } from '@/hooks/useAccount';
 import { readSubagentsDefault, subagentsDefaultPatch } from '@/lib/subagentsDefault';
 import { searchDepthPatch } from '@/lib/searchPreferences';
 import { OUTPUT_FORMATS, readOutputFormats } from '@/lib/outputFormat';
@@ -71,6 +73,13 @@ export function AgentPanel() {
   const subagentsDefault = readSubagentsDefault(prefsData);
   const memberContextOn = useFeatureEnabled('shared_workspaces_member_context');
   const ownContext = readOwnContext(prefsData);
+  const botsInShared = useFeatureEnabled('bots_in_shared_workspaces');
+  const { policy } = useAccount();
+  // The organization's rule is a ceiling: while it stands the switch reads
+  // off, as calls by others are refused whatever the user saved.
+  const othersCallDeniedBy = othersCallBotsDeniedBy(policy);
+  const othersCall = !othersCallDeniedBy && readOthersCallBots(prefsData);
+  const othersCallCopy = copy(SETTINGS.othersCallBots);
   const search = useSearchPreference();
   const { tierAllows } = search;
   const providerCopy = copy(SETTINGS.searchProvider);
@@ -137,6 +146,17 @@ export function AgentPanel() {
             {...copy(SETTINGS.ownContext)}
             checked={ownContext}
             onChange={() => { void write(ownContextPatch(!ownContext)); }}
+          />
+        )}
+        {botsInShared && (
+          <ToggleRow
+            {...othersCallCopy}
+            description={othersCallDeniedBy
+              ? <>{othersCallCopy.description} <span>{t(`settings:othersCallBotsDenied.${othersCallDeniedBy}`)}</span></>
+              : othersCallCopy.description}
+            checked={othersCall}
+            disabled={!!othersCallDeniedBy}
+            onChange={() => { void write(othersCallBotsPatch(!othersCall)); }}
           />
         )}
       </SettingsGroup>

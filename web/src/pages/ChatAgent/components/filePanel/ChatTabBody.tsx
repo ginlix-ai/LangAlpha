@@ -51,7 +51,7 @@ function ChatReader({ chat, session }: { chat: Conversation; session: ChatSessio
           model={agent.model}
           initialDraft={session.readDraft()}
           onDraftChange={session.saveDraft}
-          onSendInstruction={threadId ? (text) => sendInstruction(text, agent.id) : undefined}
+          onSendInstruction={threadId && sendInstruction ? (text) => sendInstruction(text, agent.id) : undefined}
         />
       </div>
     </div>

@@ -6,14 +6,19 @@
  * with its owner's picture and its name followed by whose it is. The words
  * "your bot" reach a screen reader only.
  *
- * A member's call to their bot draws as that member's message does (their
- * side, their picture, their name over it), the bot's `@handle` at its head,
- * which opens the bot's card. Where another person's bot in the chat shares
- * that name or handle, a quiet owner's name follows the handle of a bot that
- * is not the viewer's. Until the bot's first post after it, a quiet line under
- * it says where it went, or, once the bot's turn is over, that it did not
- * answer. While that turn runs the list shows the bot itself at work
- * (`BotAtWork`) and the post says nothing.
+ * A member's call to their bots draws as that member's message does (their
+ * side, their picture, their name over it), each bot's `@handle` at its head,
+ * in the order called, which opens that bot's card. Where another person's
+ * bot in the chat shares that name or handle, a quiet owner's name follows
+ * the handle of a bot that is not the viewer's. Until a called bot's first
+ * post after it, a quiet line under it says where it went, or, once the bot's
+ * turn is over, that it did not answer, naming every bot that has not, each
+ * with its own owner where another bot here shares its name or handle. While
+ * a bot's turn runs the list shows that bot itself at work (`BotAtWork`) and
+ * the line leaves it out. A call whose turn was refused (a workspace bot the
+ * caller could not run) is over: its caller alone
+ * reads a quiet line under the message naming the bot and the server's
+ * reason, and the line of where it went leaves it out.
  *
  * A bot's answer draws as another member's message does: its avatar and name
  * (and whose it is) on one line over its bubble; each opens its card. A message that `continues` its sender's run keeps
@@ -33,10 +38,10 @@ import { useTranslation } from 'react-i18next';
 import { PersonAvatar } from '@/components/organization/PersonAvatar';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { chatTime } from '@/lib/format';
+import { chatTime, formatList } from '@/lib/format';
 import { listedFiles } from '@/lib/threadPosts';
 import { cn } from '@/lib/utils';
-import type { ThreadPost, ThreadPostSpot } from '@/types/bots';
+import type { ThreadPost, ThreadPostCall, ThreadPostSpot } from '@/types/bots';
 import type { BubbleSender } from '../../session/sharedThread';
 import Markdown from '../Markdown';
 import { BotReplyBubble } from '../bots/BotReplyBubble';
@@ -51,16 +56,23 @@ import { BotCard } from './BotCard';
 import { BotCommentFace, BotCommentName, BotRow, TRIGGER } from './BotRow';
 import { PostFiles } from './PostFiles';
 import {
-  authorRef, calledRef, ChatBotsContext, clashingOwners, ownerClash, shortOwnerName, type BotRef,
+  authorRef, calledRefs, ChatBotsContext, clashingOwners, ownerClash, shortOwnerName, type BotRef,
 } from './chatBots';
 
-/** What a post says of the bot it called and has no answer from: where it
- *  went, that no answer came, or nothing while the bot is shown at work. */
-export type Awaiting = 'sent' | 'unanswered' | null;
+/** What a post says of the bots it called and has no answer from, `bots` by
+ *  id: where it went, or that no answer came. A bot shown at work is not
+ *  among them, and with none of them left the post says nothing. `refused`
+ *  are the viewer's calls on it whose turns were refused, each said apart
+ *  with its reason. */
+export type Awaiting = {
+  state: 'sent' | 'unanswered';
+  bots: readonly string[];
+  refused?: readonly ThreadPostCall[];
+} | null;
 
 interface PostRowProps {
   post: ThreadPost;
-  /** A member's post the bot it called has not answered: where it stands. */
+  /** A member's post some bot it called has not answered: where it stands. */
   awaiting?: Awaiting;
   /** Sent from here, not yet taken by the server. */
   pending?: boolean;
@@ -130,33 +142,53 @@ function CalledBot({ bot, token, mine, owner }: { bot: BotRef; token: string; mi
   );
 }
 
-/** A member's call to a bot, as its words draw it: the `@handle` that opens
- *  the bot's card at their head, and the line saying where it went. */
-function useCalledBot(post: ThreadPost, awaiting: Awaiting): { content: string; renderToken: DraftTokenRenderer | null; standing: string | null } {
+/** A member's call to bots, as its words draw it: each bot's `@handle`,
+ *  which opens its card, at their head, and the line saying where it went. */
+function useCalledBot(post: ThreadPost, awaiting: Awaiting): {
+  content: string;
+  renderToken: DraftTokenRenderer | null;
+  standing: string | null;
+  /** A line for each refused call: the bot, and why. */
+  refusals: readonly { botId: string; line: string }[];
+} {
   const { t } = useTranslation();
+  const locale = useLocale();
   const view = useContext(SharedThreadContext);
   const dir = useContext(ChatBotsContext);
-  const called = calledRef(post);
-  const bot = post.to_bot;
+  const called = calledRefs(post);
+  const handles = called.map((ref) => `@${ref.handle}`);
   // Words sent by a client that kept the handle in them carry it already.
-  const content = bot && !post.text.startsWith(`@${bot.handle}`) ? `@${bot.handle} ${post.text}` : post.text;
+  const content = handles.length && !post.text.startsWith(handles[0]) ? `${handles.join(' ')} ${post.text}` : post.text;
+  const yours = (ref: BotRef) => !!view && view.me.userId === ref.owner.userId;
   // Named with its owner only where another person's bot here could be taken for it.
-  const clash = !!called && ownerClash(dir, called);
-  const calledYours = !!called && !!view && view.me.userId === called.owner.userId;
-  const ownerFull = called ? called.owner.name ?? view?.names[called.owner.userId] ?? null : null;
-  const ownerShort = called && clash && !calledYours
-    ? t('bots:threadPost.chipOwner', { owner: shortOwnerName(ownerFull, clashingOwners(dir, called)) || t('sharedWorkspace.someone') })
+  const clashes = (ref: BotRef) => ownerClash(dir, ref) && !yours(ref);
+  const ownerOf = (ref: BotRef) => ref.owner.name ?? view?.names[ref.owner.userId] ?? null;
+  const chipOwner = (ref: BotRef) => (clashes(ref)
+    ? t('bots:threadPost.chipOwner', { owner: shortOwnerName(ownerOf(ref), clashingOwners(dir, ref)) || t('sharedWorkspace.someone') })
+    : null);
+  const byToken = new Map(called.map((ref, at) => [handles[at], ref]));
+  const renderToken: DraftTokenRenderer | null = byToken.size
+    ? (text) => {
+      const ref = byToken.get(text);
+      return ref ? <CalledBot bot={ref} token={text} mine={yours(ref)} owner={chipOwner(ref)} /> : null;
+    }
     : null;
-  const token = bot ? `@${bot.handle}` : '';
-  const renderToken: DraftTokenRenderer | null = called
-    ? (text) => (text === token ? <CalledBot bot={called} token={token} mine={calledYours} owner={ownerShort} /> : null)
-    : null;
-  const owned = { name: bot?.name, owner: ownerFull || t('sharedWorkspace.someone') };
-  const standing = !bot || !called || !awaiting ? null
-    : awaiting === 'sent'
-      ? clash && !calledYours ? t('bots:threadPost.sentToOwned', owned) : t('bots:threadPost.sentTo', owned)
-      : clash && !calledYours ? t('bots:threadPost.noAnswerOwned', owned) : t('bots:threadPost.noAnswer', owned);
-  return { content, renderToken, standing };
+  // A post may call bots of several owners (a teammate's, the
+  // organization's), so each is named with its own owner where it could be
+  // taken for another's.
+  const waiting = awaiting ? called.filter((ref) => ref.botId && awaiting.bots.includes(ref.botId)) : [];
+  const names = waiting.map((ref) => (clashes(ref)
+    ? t('bots:threadPost.ownedBot', { owner: ownerOf(ref) || t('sharedWorkspace.someone'), name: ref.name })
+    : ref.name));
+  const name = names.length ? formatList(names, locale) : null;
+  const standing = !awaiting || !name ? null
+    : t(awaiting.state === 'sent' ? 'bots:threadPost.sentTo' : 'bots:threadPost.noAnswer', { name });
+  const refusals = (awaiting?.refused ?? []).map((call) => {
+    const name = called.find((ref) => ref.botId === call.bot.bot_id)?.name || call.bot.name || t('bots:threadPost.aBot');
+    const message = call.refusal?.message?.trim();
+    return { botId: call.bot.bot_id, line: message ? t('bots:threadPost.refused', { name, message }) : t('bots:threadPost.noAnswer', { name }) };
+  });
+  return { content, renderToken, standing, refusals };
 }
 
 function MemberPost({ post, awaiting, pending, continues, onOpenQuote, onOpenSpot, footer, localFiles }: Required<Pick<PostRowProps, 'awaiting' | 'pending' | 'continues'>> & PostRowProps) {
@@ -169,7 +201,7 @@ function MemberPost({ post, awaiting, pending, continues, onOpenQuote, onOpenSpo
     avatarUrl: view?.avatars[userId] ?? null,
     mine,
   };
-  const { content, renderToken, standing } = useCalledBot(post, awaiting);
+  const { content, renderToken, standing, refusals } = useCalledBot(post, awaiting);
   const files = filesOf(post, pending, localFiles, mine);
   // Files alone: no bubble, and the name over them as over a bubble.
   const listed = listedFiles(post);
@@ -204,6 +236,7 @@ function MemberPost({ post, awaiting, pending, continues, onOpenQuote, onOpenSpo
         </UserBubble>
         {bubbled && listed?.length ? <div className={cn('max-w-full', pending && 'opacity-70')}>{files}</div> : null}
         {standing && <span className={CAPTION} data-testid="post-sent-to">{standing}</span>}
+        <Refusals refusals={refusals} className={mine ? 'text-end' : undefined} />
         {footer}
       </div>
     </div>
@@ -279,7 +312,7 @@ export function CommentRow({ post, impliedBotId = null, awaiting = null, pending
         {post.quote && <div className="flex min-w-0 pt-1"><SentQuote quote={post.quote} onOpen={onOpenQuote} /></div>}
         {isBot
           ? post.text.trim() && <Markdown variant="chat" content={post.text} className="text-base" />
-          : <MemberCommentWords post={post} implied={!!impliedBotId && post.to_bot?.bot_id === impliedBotId} awaiting={awaiting} />}
+          : <MemberCommentWords post={post} implied={!!impliedBotId && post.to_bots.length === 1 && post.to_bots[0].bot_id === impliedBotId} awaiting={awaiting} />}
         {post.files?.length ? <div className="pt-1.5">{filesOf(post, pending, localFiles)}</div> : null}
       </div>
     </div>
@@ -348,7 +381,7 @@ function SpotLine({ spot, onOpen }: { spot: ThreadPostSpot; onOpen?: (spot: Thre
 }
 
 function MemberCommentWords({ post, implied, awaiting }: { post: ThreadPost; implied: boolean; awaiting: Awaiting }) {
-  const { content, renderToken, standing } = useCalledBot(post, awaiting);
+  const { content, renderToken, standing, refusals } = useCalledBot(post, awaiting);
   const words = implied ? post.text : content;
   return (
     <>
@@ -360,6 +393,15 @@ function MemberCommentWords({ post, implied, awaiting }: { post: ThreadPost; imp
         </div>
       )}
       {standing && <span className={cn(CAPTION, 'pt-1')} data-testid="post-sent-to">{standing}</span>}
+      <Refusals refusals={refusals} className="pt-1" />
     </>
   );
+}
+
+/** Under a message, its writer's calls whose turns were refused, a quiet
+ *  line each with the server's reason (out of credits, say). */
+function Refusals({ refusals, className }: { refusals: ReturnType<typeof useCalledBot>['refusals']; className?: string }) {
+  return refusals.map(({ botId, line }) => (
+    <span key={botId} className={cn(CAPTION, className)} data-testid="post-call-refused">{line}</span>
+  ));
 }

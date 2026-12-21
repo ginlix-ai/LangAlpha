@@ -76,10 +76,10 @@ export interface SendingAsk {
   onTo: (to: CommentTarget | null) => void;
 }
 
-/** What a store's own box submits: the words to post and the bot they call, null for none. */
+/** What a store's own box submits: the words to post and the bots they call, empty for none. */
 export interface CommentCall {
   text: string;
-  bot: MentionBot | null;
+  bots: readonly MentionBot[];
 }
 
 /** Props a store's own box takes: the layer's (`CommentComposer`), and the comment a reply is under. */

@@ -119,18 +119,20 @@ export function ToggleRow({
   description,
   checked,
   onChange,
+  disabled,
 }: {
   id?: string;
   label: string;
   description?: ReactNode;
   checked: boolean;
   onChange: () => void;
+  disabled?: boolean;
 }) {
   // The name toggles it as well as the pill: a switch row is one target.
   const switchId = useId();
   return (
     <SettingRow id={id} label={label} description={description} htmlFor={switchId} inline>
-      <ToggleSwitch id={switchId} checked={checked} onChange={onChange} ariaLabel={label} />
+      <ToggleSwitch id={switchId} checked={checked} onChange={onChange} ariaLabel={label} disabled={disabled} />
     </SettingRow>
   );
 }

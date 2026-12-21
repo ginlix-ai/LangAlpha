@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listPostComments, listThreadPosts, type PostsPage } from '@/api/threadPosts';
 import { retryUnlessClientError } from '@/api/errors';
 import { comparePosts, mergePosts, postsAwaitingBot, postsKey, standInId, withNewestPage, type PostsWindow } from '@/lib/threadPosts';
+import { callKey } from '@/lib/threadPostCalls';
 import type { ThreadPost, UnseenComments } from '@/types/bots';
 import type { JumpMiss } from '../chatView/useTurnJump';
 import { useOpenCalls, type PlaceCalls } from './useOpenCalls';
@@ -176,7 +177,8 @@ export function useGroupChatPosts({ threadId, parentId = null, sender }: {
   return {
     posts: shown,
     /** The bots at work on an answer here; `open` also holds a call just
-     *  closed while the place is read again for its answer. */
+     *  closed while the place is read again for its answer, and `refused`
+     *  the viewer's calls whose turns were refused. */
     calls,
     /** For comments: the message they sit under. */
     parent: query.data?.parent ?? null,
@@ -202,7 +204,9 @@ export function useGroupChatPosts({ threadId, parentId = null, sender }: {
  * place is read again, the call held open meanwhile, before the pane may say
  * the bot did not answer. Only a read that succeeds ends the hold; one that
  * fails leaves it until a later read of the place does. A hold lasts no longer
- * than the place is open and its post still waits in it.
+ * than the place is open and its post still waits in it. A call is one bot
+ * on one message (`callKey`), so each bot a message called is held apart. A
+ * call that closes refused is not held: it says why itself.
  */
 function useCallsReadAgain(
   calls: PlaceCalls,
@@ -222,13 +226,14 @@ function useCallsReadAgain(
     const was = watch.open;
     const now = calls.open;
     const awaiting = was && now && posts ? postsAwaitingBot(posts) : null;
-    const closed = awaiting ? [...was!].filter((id) => !now!.has(id) && awaiting.has(id)) : [];
+    // A refused call ended with its reason, not with an answer the feed may have lost.
+    const closed = awaiting ? [...was!].filter((key) => !now!.has(key) && awaiting.has(key) && !calls.refused.has(key)) : [];
     next = { ...next, open: now, held: closed.length ? new Set([...next.held, ...closed]) : next.held };
   }
-  // A post the window no longer holds (read anew without it) lets its hold go.
+  // A post the window no longer holds (read anew without it) lets its holds go.
   if (next.held.size && posts) {
-    const inWindow = new Set(posts.map((p) => p.post_id));
-    const kept = [...next.held].filter((id) => inWindow.has(id));
+    const inWindow = new Set(posts.flatMap((p) => p.to_bots.map((bot) => callKey(p.post_id, bot.bot_id))));
+    const kept = [...next.held].filter((key) => inWindow.has(key));
     if (kept.length !== next.held.size) next = { ...next, held: kept.length ? new Set(kept) : NO_IDS };
   }
   if (next !== watch) setWatch(next);
@@ -239,7 +244,7 @@ function useCallsReadAgain(
   return useMemo(() => {
     if (!held.size || !calls.open) return calls;
     const awaiting = postsAwaitingBot(posts ?? []);
-    const still = [...held].filter((id) => awaiting.has(id));
+    const still = [...held].filter((key) => awaiting.has(key));
     return still.length ? { ...calls, open: new Set([...calls.open, ...still]) } : calls;
   }, [calls, held, posts]);
 }

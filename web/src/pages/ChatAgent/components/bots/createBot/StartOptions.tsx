@@ -23,8 +23,11 @@ import type { BotSetup } from './draft';
 import { FIELD_LABEL, QUIET_CONTROL } from './layout';
 import { SubPage } from './SubPage';
 
-export function StartOptions({ setup, options, onCustomize, focusCustomize, disabled }: {
+export function StartOptions({ setup, options, onCustomize, focusCustomize, disabled, apart = false }: {
   setup: BotSetup;
+  /** It lives in a shared workspace (a workspace bot), so hands work to no
+   *  workspace of the person's. */
+  apart?: boolean;
   /** What the server lets a bot be set to; its profiles add a Profile line. */
   options: BotOptions | undefined;
   onCustomize: () => void;
@@ -56,15 +59,17 @@ export function StartOptions({ setup, options, onCustomize, focusCustomize, disa
           <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </div>
-      <StartsSummary setup={setup} options={options} />
+      <StartsSummary setup={setup} options={options} apart={apart} />
     </div>
   );
 }
 
 /** Customize's page: the summary's lines as a short form, Done keeping
  *  what it shows. */
-export function CustomizePage({ setup, options, onChange, onCancel, onDone }: {
+export function CustomizePage({ setup, options, onChange, onCancel, onDone, apart = false }: {
   setup: BotSetup;
+  /** As `StartOptions` takes it. */
+  apart?: boolean;
   options: BotOptions | undefined;
   onChange: (patch: Partial<BotSetup>) => void;
   onCancel: () => void;
@@ -73,20 +78,21 @@ export function CustomizePage({ setup, options, onChange, onCancel, onDone }: {
   const { t } = useTranslation();
   return (
     <SubPage title={t('bots:create.customize')} intro={t('bots:create.optionsIntro')} onCancel={onCancel} onDone={onDone}>
-      <StartsForm look={setup} options={options} onChange={onChange} />
+      <StartsForm look={setup} options={options} onChange={onChange} apart={apart} />
     </SubPage>
   );
 }
 
 /** How the bot works, in a line each, reflecting whatever was customized. */
-function StartsSummary({ setup, options }: { setup: BotSetup; options: BotOptions | undefined }) {
+function StartsSummary({ setup, options, apart }: { setup: BotSetup; options: BotOptions | undefined; apart: boolean }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { livesIn, handsTo, workStyle, replyStyle } = setup;
-  const { data: handsToWorkspace } = useWorkspace(livesIn ? null : handsTo);
+  const across = !livesIn && !apart;
+  const { data: handsToWorkspace } = useWorkspace(across ? handsTo : null);
   const handsToName = handsTo ? handsToWorkspace?.name : undefined;
   const lines: string[] = [];
-  if (!livesIn) {
+  if (across) {
     if (workStyle === 'in_chat') {
       lines.push(handsToName ? t('bots:create.startsInChatTo', { workspace: handsToName }) : t('bots:create.startsInChat'));
     }
@@ -130,10 +136,11 @@ function briefLines(setup: BotSetup, options: BotOptions | undefined, t: TFuncti
 }
 
 /** Customize: the summary's lines as a short form. */
-function StartsForm({ look, options, onChange }: {
+function StartsForm({ look, options, onChange, apart }: {
   look: BotSetup;
   options: BotOptions | undefined;
   onChange: (patch: Partial<BotSetup>) => void;
+  apart: boolean;
 }) {
   const { t } = useTranslation();
   const ids = {
@@ -142,7 +149,7 @@ function StartsForm({ look, options, onChange }: {
   };
   const profile = effectiveProfile(options, look.profile);
   const profiles = options?.profiles ?? [];
-  const across = !look.livesIn;
+  const across = !look.livesIn && !apart;
   const workDesc = BOT_WORK_STYLES.find((c) => c.value === look.workStyle)?.desc;
   const replyDesc = BOT_REPLY_STYLES.find((c) => c.value === look.replyStyle)?.desc;
   return (

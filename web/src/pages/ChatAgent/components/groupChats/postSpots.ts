@@ -59,12 +59,13 @@ export function spotChains(posts: readonly ThreadPost[]): SpotChain[] {
   return chains.sort((a, b) => comparePosts(a.root, b.root));
 }
 
-/** A post's words as its chain shows them: one that called a bot by name says so. */
+/** A post's words as its chain shows them: one that called bots by name says so. */
 function shownText(post: ThreadPost, implied: boolean): string {
-  const to = post.to_bot;
+  const to = post.to_bots;
   // Words sent by a client that kept the handle in them carry it already.
-  if (!to || implied || post.author.kind !== 'member' || post.text.startsWith(`@${to.handle}`)) return post.text;
-  return post.text ? `@${to.handle} ${post.text}` : `@${to.handle}`;
+  if (!to.length || implied || post.author.kind !== 'member' || post.text.startsWith(`@${to[0].handle}`)) return post.text;
+  const handles = to.map((bot) => `@${bot.handle}`).join(' ');
+  return post.text ? `${handles} ${post.text}` : handles;
 }
 
 /** The posts sent from here, whose rows keep their stand-ins' keys. */

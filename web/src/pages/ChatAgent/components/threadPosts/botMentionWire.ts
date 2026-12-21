@@ -36,10 +36,20 @@ export function readPostFiles(raw: unknown): ThreadPostFile[] {
   });
 }
 
+/** Who called the bot when not its owner, or null where the source names
+ *  nobody by id (the owner's own call). */
+function readCaller(raw: unknown): MentionProvenance['caller'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const { user_id: id, name } = raw as Record<string, unknown>;
+  const userId = str(id);
+  return userId ? { userId, name: str(name) } : null;
+}
+
 /** A mention row's provenance, or null where the source names no thread. */
 export function readMentionSource(source: MentionSource): MentionProvenance | null {
   const threadId = str(source.thread_id);
   if (!threadId) return null;
+  const caller = readCaller(source.caller);
   return {
     kind: 'mention',
     threadId,
@@ -51,6 +61,7 @@ export function readMentionSource(source: MentionSource): MentionProvenance | nu
     senderName: str(source.sender_name),
     text: typeof source.text === 'string' ? source.text : null,
     files: readPostFiles(source.files),
+    ...(caller ? { caller } : {}),
   };
 }
 

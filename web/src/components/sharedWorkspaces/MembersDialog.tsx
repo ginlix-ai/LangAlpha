@@ -5,7 +5,7 @@ import { MoreHorizontal, X } from 'lucide-react';
 import { apiErrorObject } from '@/api/errors';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { Dialog } from '@/components/ui/dialog';
-import { useWorkspaceEdits } from './useWorkspaceEdits';
+import { maySetBots, useWorkspaceEdits } from './useWorkspaceEdits';
 import { WorkspaceDetailsFields } from './WorkspaceDetailsFields';
 import { WorkspaceDrawer } from './WorkspaceDrawer';
 import {
@@ -30,6 +30,9 @@ import { SwitchRow } from './SwitchRow';
 import { ShareOutSetting } from './ShareOutSetting';
 import { SectionLabel, TeamSection } from './TeamSection';
 import { MemberBotsSetting } from './MemberBotsSetting';
+import { BotMakersSetting } from './BotMakersSetting';
+import { BotOutsideCallsSetting } from './BotOutsideCallsSetting';
+import { useWorkspaceBotsOn } from '@/hooks/useWorkspaceBots';
 import { useBotsInSharedAccess } from '@/hooks/useBotSeats';
 import { personLabel } from '@/lib/sharedThreads';
 
@@ -45,8 +48,10 @@ interface Props {
  * Who is in a shared workspace and what each may do. Everyone sees the list,
  * and anyone added to it may leave; a manager adds people by email, opens it
  * to the whole organization or names teams, chooses who may
- * share its work outside it, whether members may bring their bots, changes
- * roles and removes people, and deletes the workspace. A workspace that names teams shows them before the
+ * share its work outside it, whether members may bring their bots, who may
+ * make bots in it and whether those answer other workspaces' calls, changes
+ * roles and removes people, and deletes the workspace. An organization admin
+ * who is not a manager may change only the two bot settings. A workspace that names teams shows them before the
  * people added individually: someone reaches it through either, so a person
  * in both is marked, and taking them off the list keeps them in.
  * Refusals stay visible beside the actions while the member list scrolls.
@@ -110,6 +115,9 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
     .map((team) => team.name ?? t('sharedWorkspace.team.unnamed')).join(', ');
   const listed = !!view && view.you.listed !== false;
   const botsShared = useBotsInSharedAccess().read;
+  const workspaceBotsOn = useWorkspaceBotsOn();
+  const canSetBots = !!view && maySetBots(view.you);
+  const canSave = canManage || (canSetBots && workspaceBotsOn);
 
   /** The workspace is no longer the caller's to open: leave it. */
   const goneFromHere = () => {
@@ -136,9 +144,11 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
     else onClose();
   };
   const save = async (body: WorkspaceEdits) => {
-    setRefusal(null);
+    clearFeedback();
+    const { bot_makers, bot_outside_calls } = body;
     try {
-      const result = await change.mutateAsync({ edits: body });
+      // An organization admin who does not manage it may send only the bot settings.
+      const result = await change.mutateAsync(canManage ? { edits: body } : { bots: { bot_makers, bot_outside_calls } });
       if (result === undefined) setSavedRevision(body.access_revision);
       else draft.reset();
       if (result === null) goneFromHere();
@@ -150,7 +160,7 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
     }
   };
   const submit = () => {
-    if (!submission || locked || !canManage || !dirty || invalid) return;
+    if (!submission || locked || !canSave || !dirty || invalid) return;
     void save(submission);
   };
 
@@ -171,16 +181,20 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
     </>
   );
 
-  const footer = (refusal || listed || canManage) && (
+  const footer = (refusal || listed || canSave) && (
     <>
       {awaitingRead && !members.isFetching && (
         <LookupFailure message={t('sharedWorkspace.update.reloadFailed')} busy={busy} retry={() => { void members.refetch(); }} />
       )}
       {stale && !busy ? <p role="alert" className="text-sm">{t('sharedWorkspace.update.stale')}</p>
         : refusal && <SharedRefusalRow refusal={refusal} />}
-      {canManage ? (
+      {canSave ? (
         <div className="flex items-center gap-2">
-          <DropdownMenu modal={false}>
+          {!canManage ? listed && (
+            <Button variant="ghost" size="sm" onClick={() => setRemoval('leave')} disabled={locked || dirty}>
+              {t('sharedWorkspace.members.leaveWorkspace')}
+            </Button>
+          ) : <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="w-9 px-0" disabled={locked || dirty}
                 aria-label={t('sharedWorkspace.update.actions')} title={t('sharedWorkspace.update.actions')}>
@@ -197,7 +211,7 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
                 {t('sharedWorkspace.members.deleteWorkspace')}
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
           <span role="status" className="mr-auto min-w-0 truncate text-xs text-(--color-text-secondary)">
             {saved && t('sharedWorkspace.update.saved')}
           </span>
@@ -397,6 +411,22 @@ function WorkspacePeople({ workspaceId, workspaceName, focusPeople, open, onClos
                 canManage={canManage}
                 disabled={locked}
                 onChange={(on) => stage({ member_bots: on === view.member_bots ? undefined : on })}
+              />
+            )}
+            {view && workspaceBotsOn && (
+              <BotMakersSetting
+                value={edits?.bot_makers ?? view.bot_makers ?? 'members'}
+                canManage={canSetBots}
+                disabled={locked}
+                onChange={(value) => stage({ bot_makers: value === (view.bot_makers ?? 'members') ? undefined : value })}
+              />
+            )}
+            {view && workspaceBotsOn && (
+              <BotOutsideCallsSetting
+                on={edits?.bot_outside_calls ?? view.bot_outside_calls ?? false}
+                canManage={canSetBots}
+                disabled={locked}
+                onChange={(on) => stage({ bot_outside_calls: on === (view.bot_outside_calls ?? false) ? undefined : on })}
               />
             )}
           </div>

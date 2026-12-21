@@ -8,7 +8,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { noteCall } from '@/lib/threadPostCalls';
+import { callKey, noteCall } from '@/lib/threadPostCalls';
 import { isGroupChatsKey } from '@/lib/threadRowActions';
 import { storageUser } from '@/lib/userStorage';
 import type { ThreadPost, ThreadPostAuthor, ThreadPostComments, UnseenComments } from '@/types/bots';
@@ -32,6 +32,18 @@ export interface PostsWindow {
   /** How many reads of the newest page came back. Only a read sets it, never
    *  the feed or a send, so a change says the server was asked and answered. */
   reads?: number;
+}
+
+/**
+ * A post as the app reads it, whatever server sent it: one from before
+ * `to_bots` names its one called bot as `to_bot` alone. Every read of posts
+ * passes through here, the page reads and the feed alike, so nothing past
+ * them looks at `to_bot`.
+ */
+export function withCalledBots(post: ThreadPost): ThreadPost {
+  if (Array.isArray(post.to_bots)) return post;
+  const legacy = post as ThreadPost & { to_bots?: ThreadPost['to_bots'] | null };
+  return { ...legacy, to_bots: legacy.to_bot ? [legacy.to_bot] : [] };
 }
 
 /** The id a send's stand-in is drawn under until the server has the post. */
@@ -237,9 +249,10 @@ export function dropUnseenComments(qc: QueryClient, threadId: string, parentId: 
  *  workspace's group chat lists are read again for the row's last message,
  *  its place and its unread mark. */
 export function applyThreadPostEvent(qc: QueryClient, raw: Record<string, unknown>): void {
-  const sent = raw.post as ThreadPost | undefined;
-  const threadId = typeof raw.thread_id === 'string' ? raw.thread_id : sent?.thread_id;
-  if (!threadId || !sent || typeof sent.post_id !== 'string') return;
+  const given = raw.post as ThreadPost | undefined;
+  const threadId = typeof raw.thread_id === 'string' ? raw.thread_id : given?.thread_id;
+  if (!threadId || !given || typeof given.post_id !== 'string') return;
+  const sent = withCalledBots(given);
   const post = typeof raw.request_key === 'string' ? { ...sent, request_key: raw.request_key } : sent;
   const parent = raw.parent as { post_id?: unknown; comments?: ThreadPostComments | null } | undefined;
   const parentId = post.parent_id ?? (typeof parent?.post_id === 'string' ? parent.post_id : null);
@@ -279,23 +292,27 @@ export function setFilePlace(qc: QueryClient, fileId: string, path: string): voi
 const isGroupChatsQuery = ({ queryKey }: { queryKey: readonly unknown[] }) => isGroupChatsKey(queryKey);
 
 /**
- * The member posts still waiting on the bot they called: no post by that bot
- * after them yet, nor among the latest comments on them. A bot that ends
- * its turn without one leaves its post here for good. A message about a place
- * in a file is answered in its comments, so it waits on those alone.
+ * The calls of member posts still waiting on their bot, as `callKey`s: no
+ * post by that bot after them yet, nor among the latest comments on them.
+ * Each bot a post calls answers on its own, so one may wait while another
+ * has answered. A bot that ends its turn without one leaves its call here for
+ * good. A message about a place in a file is answered in its comments, so it
+ * waits on those alone.
  */
 export function postsAwaitingBot(posts: readonly ThreadPost[]): ReadonlySet<string> {
   const waiting = new Map<string, string[]>();
   const inComments: string[] = [];
   for (const post of posts) {
-    const commented = post.to_bot && post.comments?.people.some((p) => p.kind === 'bot' && p.bot_id === post.to_bot?.bot_id);
     if (post.author.kind === 'bot') {
       const botId = post.author.bot_id;
       if (botId) waiting.delete(botId);
-    } else if (post.to_bot && post.spot && !post.parent_id) {
-      if (!commented) inComments.push(post.post_id);
-    } else if (post.to_bot && !commented) {
-      waiting.set(post.to_bot.bot_id, [...(waiting.get(post.to_bot.bot_id) ?? []), post.post_id]);
+      continue;
+    }
+    for (const bot of post.to_bots) {
+      if (post.comments?.people.some((p) => p.kind === 'bot' && p.bot_id === bot.bot_id)) continue;
+      const key = callKey(post.post_id, bot.bot_id);
+      if (post.spot && !post.parent_id) inComments.push(key);
+      else waiting.set(bot.bot_id, [...(waiting.get(bot.bot_id) ?? []), key]);
     }
   }
   return new Set([...waiting.values(), inComments].flat());

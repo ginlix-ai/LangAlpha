@@ -76,6 +76,8 @@ const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
 const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
+const SharedBotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/SharedBotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
+const BotCalls = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotCalls'), ['bots', 'chatView', 'computers', 'filePanel', 'models', 'org', 'workspaces']));
 const Settings = lazyWithMotion(routeChunks.settings);
 const SharedInApp = lazyWithMotion(routeChunks.shared);
 
@@ -122,12 +124,13 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
- * competes with what the page in view is still loading. A bot's settings come
- * last, where there are bots: they open inside the chat's section, so cold
+ * competes with what the page in view is still loading. A bot's settings and
+ * calls come last, where there are bots: they open inside the chat's section, so cold
  * they would put the pane's loader over a chat already on screen. */
 function useWarmSections(): void {
   const order = warmOrderFor(useServerPacks());
   const bots = useFeatureEnabled('bots');
+  const workspaceBots = useFeatureEnabled('workspace_bots');
   useEffect(() => {
     let cancelled = false;
     let cancelWait = () => {};
@@ -136,6 +139,7 @@ function useWarmSections(): void {
     };
     const preloads = order.map((section) => routePreloads[section]);
     if (bots) preloads.push(BotSettings.preload);
+    if (bots && workspaceBots) preloads.push(SharedBotSettings.preload, BotCalls.preload);
     const warm = (i: number) => {
       if (cancelled || i >= preloads.length) return;
       void preloads[i]().then(() => idle(() => warm(i + 1)));
@@ -145,7 +149,7 @@ function useWarmSections(): void {
       cancelled = true;
       cancelWait();
     };
-  }, [order, bots]);
+  }, [order, bots, workspaceBots]);
 }
 
 /** Permanent alias for the pre-rename Connectors page. Keeps search + hash:
@@ -177,6 +181,8 @@ function Main() {
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
           <Route path="/chat/bots/:botId" element={<FeatureRoute features={['bots']}><BotSettings /></FeatureRoute>} />
+          <Route path="/chat/bots/:botId/calls" element={<FeatureRoute features={['bots', 'workspace_bots']}><BotCalls /></FeatureRoute>} />
+          <Route path="/chat/workspace-bots/:botId" element={<FeatureRoute features={['bots', 'workspace_bots']}><SharedBotSettings /></FeatureRoute>} />
           <Route path="/automations" element={<Automations />} />
           {/* The knowledge bases are kept in the Drive: neither is reachable without both. */}
           <Route path="/knowledge" element={<FeatureRoute features={KNOWLEDGE_FEATURES}><KnowledgeRedirect /></FeatureRoute>} />

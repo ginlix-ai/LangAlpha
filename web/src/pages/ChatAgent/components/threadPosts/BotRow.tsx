@@ -110,7 +110,11 @@ export function BotRow({ bot, continues, children, ...rest }: {
 }
 
 const refOf = ({ bot }: ThreadPostCall): BotRef => ({
-  botId: bot.bot_id, name: bot.name, handle: bot.handle, owner: { userId: bot.owner?.user_id ?? '', name: bot.owner?.name ?? null }, avatar: bot.avatar,
+  botId: bot.bot_id,
+  name: bot.name,
+  handle: bot.handle,
+  owner: { userId: bot.owner?.user_id ?? '', name: bot.owner?.name ?? null, ...(bot.owner?.kind ? { kind: bot.owner.kind } : {}) },
+  avatar: bot.avatar,
 });
 
 /** What a bot still at work says: that it works, or whom it waits for. */
@@ -182,7 +186,7 @@ export function CommentAtWork({ call, onOpen }: { call: ThreadPostCall; onOpen: 
       aria-label={`${label}, ${work}`}
       data-testid="comment-at-work"
     >
-      <span aria-hidden className="flex shrink-0"><OwnedBotAvatar name={avatarName} owner={face} mine={yours} size={20} look={look} state={call.state} /></span>
+      <span aria-hidden className="flex shrink-0"><OwnedBotAvatar name={avatarName} owner={face} mine={yours} size={20} look={look} state={call.state === 'refused' ? undefined : call.state} /></span>
       <span aria-hidden className="min-w-0 truncate text-sm text-(--color-text-tertiary)">{work}</span>
       {call.state === 'working' && <Loader size={12} className="shrink-0" style={{ color: 'var(--color-accent-primary)' }} />}
     </button>

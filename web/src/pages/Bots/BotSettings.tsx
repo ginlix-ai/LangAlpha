@@ -3,31 +3,25 @@
  * the sidebar. Each row saves on its own, at once, and puts the old value
  * back if the server refuses it.
  */
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { ToggleSwitch } from '@/components/ui/switch';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 import { botRefusal } from '@/api/botRefusal';
 import { useBot, useBotConversation, useBotOptions, useDeleteBot, useUpdateBot } from '@/hooks/useBots';
+import { useOpenWorkspaceBotChat } from '@/hooks/useWorkspaceBots';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import {
-  BOT_DESCRIPTION_MAX, BOT_NAME_MAX, isValidBotHandle, keepsDescription,
-} from '@/lib/bots';
 import { patchThreadTuning } from '@/lib/threadListCache';
 import type { Thread } from '@/types/api';
 import type { Bot, BotPatch } from '@/types/bots';
 import { SettingRow, SettingsCardBody, SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
-import { HandleInput, HandleNote } from '@/pages/ChatAgent/components/bots/botFields';
 import {
   BOT_REPLY_STYLES, BOT_WORK_STYLES, botReplyStyle, botWorkStyle, type BotStyleChoice,
 } from '@/pages/ChatAgent/components/bots/botStyles';
@@ -35,12 +29,13 @@ import { BotModelMenu } from '@/pages/ChatAgent/components/bots/BotPickers';
 import { useThreadFieldSave } from '@/pages/ChatAgent/hooks/useThreadFieldSave';
 import { threadDetailQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { BotWorkspaceSelect } from '@/pages/ChatAgent/components/bots/BotWorkspaceSelect';
-import { botChatPath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { botChatPath, botSettingsPathOf } from '@/pages/ChatAgent/utils/chatRoutes';
 import '@/pages/Settings/Settings.css';
 import { BotSeatsRow } from './BotSeatsRow';
 import { ChoiceRow, RowError, refusalLine, type Choice } from './rowParts';
 import { BriefGroup, ToolsGroup } from './BotBriefGroups';
 import { LookGroup } from './BotLookGroup';
+import { DescriptionRow, HandleRow, NameRow } from './aboutRows';
 
 export default function BotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
@@ -51,8 +46,18 @@ export default function BotSettings() {
   // The tab is named for the bot, as a chat's is for its thread.
   usePageTabTitle(bot?.name);
 
+  // A workspace's bot has a settings page of its own, for
+  // those who may change it; anyone else is sent to their chat with it,
+  // made on the way where they have none yet.
+  const sharedPath = bot?.shared ? botSettingsPathOf(bot) : null;
+  if (sharedPath) return <Navigate to={sharedPath} replace />;
+  if (bot?.shared && bot.thread_id) {
+    return <Navigate to={botChatPath(bot)} replace state={{ workspaceId: bot.thread_workspace_id }} />;
+  }
+
   let body: ReactNode;
-  if (bot) body = <BotSettingsBody key={bot.bot_id} bot={bot} />;
+  if (bot && !bot.shared) body = <BotSettingsBody key={bot.bot_id} bot={bot} />;
+  else if (bot?.shared) body = <SharedBotChatOnTheWay botId={bot.bot_id} />;
   else if (isPending) body = <PageLoading variant="pane" />;
   else {
     body = (
@@ -69,6 +74,29 @@ export default function BotSettings() {
       <div className="settings-body">
         <div className="settings-scroll">{body}</div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A workspace bot's page for someone who may only talk to it, with no chat yet:
+ * asks for their chat once, and the bots list taking it sends them there.
+ */
+function SharedBotChatOnTheWay({ botId }: { botId: string }) {
+  const { t } = useTranslation();
+  const { mutate, isError } = useOpenWorkspaceBotChat();
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (asked.current === botId) return;
+    asked.current = botId;
+    mutate(botId);
+  }, [botId, mutate]);
+  if (!isError) return <PageLoading variant="pane" />;
+  return (
+    <div className="settings-column">
+      <header className="settings-head">
+        <h1 className="page-head-title">{t('bots:settings.loadFailed')}</h1>
+      </header>
     </div>
   );
 }
@@ -204,180 +232,6 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
         }}
       />
     </div>
-  );
-}
-
-/**
- * A draft of `saved`, which follows it when it changes. As a one-line field
- * (`fieldProps`) it commits when it loses focus or on Enter, and puts the
- * saved value back on Escape: `commit` returns false when it saved nothing,
- * which puts the saved value back too.
- */
-function useCommitField(saved: string, { commit, onEscape }: {
-  commit?: (draft: string) => boolean;
-  onEscape?: () => void;
-} = {}) {
-  const [draft, setDraft] = useState(saved);
-  const [prevSaved, setPrevSaved] = useState(saved);
-  if (saved !== prevSaved) {
-    setPrevSaved(saved);
-    setDraft(saved);
-  }
-  const commitDraft = () => {
-    if (commit && !commit(draft)) setDraft(saved);
-  };
-  const fieldProps = {
-    value: draft,
-    onBlur: commitDraft,
-    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === 'Enter') { e.preventDefault(); commitDraft(); }
-      if (e.key === 'Escape') { setDraft(saved); onEscape?.(); }
-    },
-  };
-  return { draft, setDraft, dirty: draft !== saved, fieldProps };
-}
-
-function NameRow({ bot, error, onSave }: { bot: Bot; error: string | null; onSave: (name: string) => void }) {
-  const { t } = useTranslation();
-  const id = useId();
-  const { setDraft, fieldProps } = useCommitField(bot.name, {
-    commit: (draft) => {
-      const next = draft.trim();
-      if (!next || next === bot.name) return false;
-      onSave(next);
-      return true;
-    },
-  });
-  return (
-    <SettingRow label={t('bots:fields.name')} htmlFor={id} wide>
-      <Input
-        id={id}
-        {...fieldProps}
-        maxLength={BOT_NAME_MAX}
-        autoComplete="off"
-        onChange={(e) => setDraft(e.target.value)}
-      />
-      {error && <RowError message={error} />}
-    </SettingRow>
-  );
-}
-
-function HandleRow({ bot, error, onSave }: {
-  bot: Bot;
-  error: string | null;
-  onSave: (handle: string, onTaken: () => void) => void;
-}) {
-  const { t } = useTranslation();
-  const id = useId();
-  const noteId = useId();
-  const [taken, setTaken] = useState<string | null>(null);
-  const { draft, setDraft, fieldProps } = useCommitField(bot.handle, {
-    commit: (handle) => {
-      if (!isValidBotHandle(handle) || handle === bot.handle) return false;
-      setTaken(null);
-      onSave(handle, () => setTaken(handle));
-      return true;
-    },
-    onEscape: () => setTaken(null),
-  });
-  const takenText = taken ? t('bots:create.handleTaken', { handle: taken }) : null;
-  return (
-    <SettingRow label={t('bots:fields.handle')} description={t('bots:settings.handleDesc')} htmlFor={id} wide>
-      {/* One child: the row's control is a flex row, so the note beside the
-          field would take half its width. */}
-      <div>
-        <HandleInput
-          id={id}
-          {...fieldProps}
-          error={takenText}
-          describedBy={noteId}
-          onChange={(handle) => { setDraft(handle); setTaken(null); }}
-        />
-        <div className="mt-3 has-[>[hidden]]:mt-0"><HandleNote id={noteId} handle={draft} error={takenText} /></div>
-        {error && <RowError message={error} />}
-      </div>
-    </SettingRow>
-  );
-}
-
-function DescriptionRow({ bot, error, onSave, onKeep }: {
-  bot: Bot;
-  error: string | null;
-  /** Resolves whether it was saved. */
-  onSave: (description: string) => Promise<boolean>;
-  onKeep: (keeps: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const id = useId();
-  const keepsId = useId();
-  const keepsNoteId = useId();
-  // The person's words, held until their save lands or they cancel, so a
-  // refused save leaves them to try again; null follows the saved value
-  // (a bot that keeps its own writes it).
-  const [held, setHeld] = useState<string | null>(null);
-  const draft = held ?? bot.description;
-  const dirty = draft !== bot.description;
-  const trimmed = draft.trim();
-  const submit = () => {
-    // Held as sent, so the row reads as saved while the save is out.
-    setHeld(trimmed);
-    void onSave(trimmed).then((saved) => {
-      if (saved) setHeld((h) => (h === trimmed ? null : h));
-    });
-  };
-  const keeps = keepsDescription(bot);
-  const empty = !bot.description.trim();
-  return (
-    <>
-      <SettingRow
-        label={t('bots:fields.description')}
-        description={keeps ? t('bots:settings.descriptionKept', { name: bot.name }) : t('bots:settings.descriptionDesc')}
-        htmlFor={id}
-      />
-      <SettingsCardBody className="flex flex-col gap-2 pb-3">
-        <Textarea
-          id={id}
-          rows={4}
-          value={draft}
-          maxLength={BOT_DESCRIPTION_MAX}
-          placeholder={keeps && empty ? t('bots:settings.descriptionEmpty', { name: bot.name }) : undefined}
-          onChange={(e) => setHeld(e.target.value)}
-          className="resize-y text-sm leading-relaxed"
-        />
-        {dirty && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {keeps && (
-              <p className="mr-auto text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('bots:settings.descriptionTakeOver', { name: bot.name })}
-              </p>
-            )}
-            <Button type="button" variant="ghost" size="sm" onClick={() => setHeld(null)}>{t('common.cancel')}</Button>
-            <Button type="button" size="sm" disabled={!trimmed} onClick={submit}>{t('common.save')}</Button>
-          </div>
-        )}
-        <div className="flex items-start gap-3 pt-1">
-          <div className="min-w-0 flex-1">
-            <label htmlFor={keepsId} className="block cursor-pointer text-[0.8125rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-              {t('bots:settings.keepsLabel', { name: bot.name })}
-            </label>
-            <p id={keepsNoteId} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('bots:settings.keepsDesc')}
-            </p>
-          </div>
-          <ToggleSwitch
-            id={keepsId}
-            className="mt-0.5"
-            checked={keeps}
-            // With nothing written yet, the bot is the only one who will
-            // write it: there is nothing for the person to keep instead.
-            disabled={keeps && empty}
-            ariaDescribedBy={keepsNoteId}
-            onChange={() => onKeep(!keeps)}
-          />
-        </div>
-        {error && <RowError message={error} />}
-      </SettingsCardBody>
-    </>
   );
 }
 

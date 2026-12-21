@@ -44,22 +44,26 @@ export function answeringBot(
   return id ? bots.find((b) => b.bot_id === id && b.mine && !b.joins) ?? null : null;
 }
 
-/** Where a comment goes now: the bot its words call, else `answersTo` unless
+const NOBODY: readonly MentionBot[] = [];
+
+/** Where a comment goes now: the bots its words call, else `answersTo` unless
  *  the writer turned it off (`quiet`) for a comment meant for people, which
  *  lasts while the box is up. */
-export function useGoesTo(called: MentionBot | null, answersTo: MentionBot | null) {
+export function useGoesTo(called: readonly MentionBot[], answersTo: MentionBot | null) {
   const [quiet, setQuiet] = useState(false);
-  return { toBot: called ?? (quiet ? null : answersTo), toggle: () => setQuiet((was) => !was) };
+  const toBots = called.length ? called : quiet || !answersTo ? NOBODY : [answersTo];
+  return { toBots, toggle: () => setQuiet((was) => !was) };
 }
 
 /**
  * The comments that went to a bot the rules above gave them, by id, with that
  * bot: they read as written, with no `@handle` before them, as they were typed.
+ * The rules give one bot, so a comment that called several named them.
  */
-export function impliedBots(message: Authored | null, comments: readonly (Authored & Pick<ThreadPost, 'post_id' | 'to_bot'>)[]): Map<string, string> {
+export function impliedBots(message: Authored | null, comments: readonly (Authored & Pick<ThreadPost, 'post_id' | 'to_bots'>)[]): Map<string, string> {
   const implied = new Map<string, string>();
   comments.forEach((post, at) => {
-    const to = post.to_bot?.bot_id;
+    const to = post.to_bots.length === 1 ? post.to_bots[0].bot_id : null;
     if (!to || post.author.kind !== 'member') return;
     if (chainBotId(message, comments.slice(0, at), post.author.user_id) === to) implied.set(post.post_id, to);
   });

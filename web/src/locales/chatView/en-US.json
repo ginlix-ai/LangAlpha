@@ -226,14 +226,15 @@
     "mention": {
       "noMatching": "No matching files",
       "noFiles": "No files available",
-      "onlyOwner": "Only {{owner}} can call {{name}}",
-      "onePerMessage": "One bot per message",
+      "ownerNotLetting": "Its owner hasn't let others call it",
+      "callsFull": "Up to {{max}} bots per message",
       "inThisChat": "In this group chat",
       "otherBots": "Your other bots",
       "joinsOnSend": "Joins when you send",
       "keepTyping_one": "Keep typing to find one of your {{count}} bots",
       "keepTyping_other": "Keep typing to find one of your {{count}} bots",
-      "joinsNote": "{{name}} joins this group chat when you send.",
+      "joinsNote_one": "{{name}} joins this group chat when you send.",
+      "joinsNote_other": "{{name}} join this group chat when you send.",
       "noBots": "No bot of yours by that name"
     },
     "widgetContext": {
@@ -517,7 +518,8 @@
         "loop_limit": "too many messages back and forth",
         "report_back_cap_thread": "too many report-backs due here",
         "report_back_cap_user": "too many report-backs due",
-        "failed": "couldn't be saved"
+        "failed": "couldn't be saved",
+        "teammate_call": "asked by a teammate"
       },
       "open": "Open",
       "openConversation": "Open conversation"

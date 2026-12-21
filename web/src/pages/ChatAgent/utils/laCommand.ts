@@ -16,7 +16,8 @@ export type LaStepKind =
   | 'listThreads' | 'showThread' | 'readThread' | 'startThread' | 'sendToThread'
   | 'followThread' | 'retryThread' | 'cancelThread' | 'archiveThread' | 'deleteThread'
   | 'listComputers' | 'listModels' | 'listAutomations'
-  | 'listGroupChats' | 'readGroupChat' | 'getGroupChatFiles' | 'listMessageTargets';
+  | 'listGroupChats' | 'readGroupChat' | 'listGroupChatMembers' | 'getGroupChatFiles'
+  | 'listMessageTargets';
 
 /** What the step acted on, as far as the command itself says. */
 export type LaTarget =
@@ -60,6 +61,7 @@ export const LA_STEP_LABELS: Readonly<Record<string, LaStepLabel>> = {
   'automations list': { kind: 'listAutomations' },
   'groups list': { kind: 'listGroupChats' },
   'groups read': { kind: 'readGroupChat', target: { type: 'groupChat', from: 'chat' } },
+  'groups members': { kind: 'listGroupChatMembers', target: { type: 'groupChat', from: 'chat' } },
   'groups get': { kind: 'getGroupChatFiles', target: { type: 'groupChat', from: 'message' } },
   'message targets': { kind: 'listMessageTargets' },
 };

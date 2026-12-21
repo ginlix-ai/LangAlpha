@@ -116,16 +116,35 @@ export interface Bot {
   /** Its latest run has settled and its words are not in `last_message` yet;
    *  they are written just after. Absent from a server that does not say. */
   last_message_pending?: boolean;
+  /** A bot of a shared workspace the person reaches, listed with their own.
+   *  `thread_id`, `conversation` and `last_message` are then the person's
+   *  private chat with it, which only they read and which runs on their
+   *  credits; all absent while they have none yet
+   *  (`POST /workspace-bots/{id}/chat` makes it). It has no seats or
+   *  handed-off threads of the person's. Null, or absent from an older
+   *  server, for the person's own bot. */
+  shared?: BotShared | null;
   created_at: string;
   updated_at: string;
 }
 
+/** The shared workspace a workspace bot in the person's list lives in, and
+ *  whether they may change it. */
+export interface BotShared {
+  workspace_id: string;
+  /** Null when the server has no name for it. */
+  workspace_name: string | null;
+  /** A manager of its workspace, or the person who made it. */
+  may_edit: boolean;
+}
+
 /** The last words of a bot's chat: its reply in the latest turn that has
- *  words, else what its person sent in it, as one line of plain text. */
+ *  words, else what its person sent in it, or its latest answer in a group
+ *  chat when that is newer, as one line of plain text. */
 export interface BotLastMessage {
   author: 'bot' | 'user';
   text: string;
-  /** When that turn was sent. */
+  /** When that turn was sent, or that answer posted. */
   at: string;
 }
 
@@ -150,15 +169,49 @@ export interface BotSeat {
   chats: BotSeatChat[];
 }
 
+/** Whose a bot is: a person's, or a shared workspace's
+ *  (`types/workspaceBots.ts`), which everyone the workspace reaches may call. */
+export type BotOwnerKind = 'person' | 'workspace';
+
+/** A workspace's bot: its owner is a workspace, not a person, and every call
+ *  runs on its caller's account. */
+export const isWorkspaceBotKind = (kind: BotOwnerKind | null | undefined): kind is 'workspace' =>
+  kind === 'workspace';
+
+/** Why a workspace bot cannot be called in this chat: its workspace keeps its
+ *  work inside or takes no calls from outside, this chat's workspace keeps
+ *  members' bots out, or the caller does not reach the bot's workspace. */
+export type BotUnavailable = 'kept_inside' | 'outside_calls_off' | 'members_bots_off' | 'not_for_you';
+
+/** The shared workspace a workspace bot lives in, as seats and posts name it. */
+export interface HomeWorkspace {
+  workspace_id: string;
+  name: string;
+}
+
 /** A bot in a shared workspace, as its members see it
  *  (`GET /shared-workspaces/{id}/bots`). */
 export interface SeatedBot {
   bot_id: string;
   name: string;
   handle: string;
+  /** For a workspace's bot, `user_id` is the account that holds the
+   *  workspace, no member's, and `name` the workspace's. */
   owner: { user_id: string; name: string | null };
+  /** Absent from an older server, which seats only people's bots. A
+   *  workspace's bot sits nowhere: it is callable in every chat of its own
+   *  workspace, and in another's where `unavailable` is null. */
+  kind?: BotOwnerKind;
+  /** For a workspace's bot, the workspace it lives in. */
+  home_workspace?: HomeWorkspace | null;
   /** The caller owns it, so the caller may call it. */
   mine: boolean;
+  /** The caller may call it: theirs, one whose owner lets others call it, or
+   *  a workspace's bot this chat may reach. Absent from an older server,
+   *  where only the owner may. */
+  callable?: boolean;
+  /** For a workspace's bot that is not callable here, why. */
+  unavailable?: BotUnavailable | null;
   added_at: string;
   place: SeatPlace;
   /** The chats it is in for `chats`; 0 for `workspace`. */
@@ -188,28 +241,45 @@ export interface ThreadPostAuthor {
   /** For a bot's post, the bot's look now; null draws one from its name
    *  (as for a deleted bot). */
   bot_avatar?: StoredBotLook;
+  /** For a bot's post, its owner's name: a person's, or the workspace's. */
   owner_name?: string | null;
+  /** For a bot's post, whose bot it is; null for a member's post and once
+   *  the bot is deleted. */
+  owner_kind?: BotOwnerKind | null;
+  /** For a workspace's bot's post, the workspace it lives in. */
+  home_workspace?: HomeWorkspace | null;
+}
+
+/** A bot a member's post calls, named as it is now. `owner` is absent from an
+ *  older server. */
+export interface ThreadPostBot {
+  bot_id: string;
+  name: string;
+  handle: string;
+  /** For a workspace's bot (`kind`), `name` is the workspace's and
+   *  `user_id` the account that holds it. */
+  owner?: { user_id: string; name: string | null; kind?: BotOwnerKind; home_workspace?: HomeWorkspace | null } | null;
+  /** Its look as its owner set it; null draws one from the name. */
+  avatar?: StoredBotLook;
 }
 
 /**
- * A message in a group chat: a member's, which may call one of their bots,
- * or a bot's answer. None starts a turn; only a called bot answers.
+ * A message in a group chat: a member's, which may call some of their bots,
+ * or a bot's answer. None starts a turn; only a called bot answers, each on
+ * its own.
  */
 export interface ThreadPost {
   post_id: string;
   thread_id: string;
   author: ThreadPostAuthor;
   text: string;
-  /** The bot a member's post calls, named as it is now; null once deleted.
-   *  `owner` is absent from an older server. */
-  to_bot: {
-    bot_id: string;
-    name: string;
-    handle: string;
-    owner?: { user_id: string; name: string | null } | null;
-    /** Its look as its owner set it; null draws one from the name. */
-    avatar?: StoredBotLook;
-  } | null;
+  /** The bots a member's post calls, in the order it names them; a deleted
+   *  one is left out. Empty for a post that calls none. An older server sends
+   *  `to_bot` alone, which the reads turn into this (`withCalledBots`). */
+  to_bots: ThreadPostBot[];
+  /** The first bot called, beside `to_bots` for one release; never read
+   *  past the API's edge. */
+  to_bot?: ThreadPostBot | null;
   created_at: string;
   /** Rises with every message; a reader's cursor is in the same order. */
   seq?: number;
@@ -230,15 +300,28 @@ export interface ThreadPost {
   request_key?: string;
 }
 
-/** A call in a group chat its bot has yet to finish with. */
+/** Why a call's turn did not run, as its admission said it (out of
+ *  credits, say): `message` is the server's, for the caller. */
+export interface ThreadPostCallRefusal {
+  type: string;
+  message: string;
+}
+
+/** A call in a group chat its bot has yet to finish with. A post that calls
+ *  several bots has one call for each. */
 export interface ThreadPostCall {
   post_id: string;
   /** The message whose comments it is answered in; null for the chat itself. */
   answered_in: string | null;
-  bot: NonNullable<ThreadPost['to_bot']>;
-  /** `waiting`: the bot waits on its owner, in its own chat. */
-  state: 'working' | 'waiting';
+  bot: ThreadPostBot;
+  /** `waiting`: the bot waits on its owner, in its own chat. `refused`: a
+   *  call to a workspace's bot that the caller's own account
+   *  could not run, over, and listed to that caller alone, after the open
+   *  ones; no event says so, the next read of the list does. */
+  state: 'working' | 'waiting' | 'refused';
   since: string;
+  /** With `refused`: why. */
+  refusal?: ThreadPostCallRefusal | null;
 }
 
 /** The post a file is on, as much of it as opening the file takes. */
@@ -329,9 +412,11 @@ export interface ThreadCommentsResponse {
 
 export interface ThreadPostCreate {
   text: string;
-  /** The bot it calls, one of the writer's own; none for a message to everyone. */
-  bot_id?: string | null;
-  /** With `bot_id`: puts that bot in this chat with the post, where no seat of it covers the chat. */
+  /** The bot it calls when it calls one, which every server takes. */
+  bot_id?: string;
+  /** The bots it calls when it calls two or more, at most `CALLS_MAX`. */
+  bot_ids?: string[];
+  /** With `bot_id` or `bot_ids`: puts each of them in this chat with the post, where no seat of it covers the chat. */
   join_bot?: boolean;
   request_key?: string;
   /** A comment, under this message. */

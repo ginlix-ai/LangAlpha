@@ -2145,6 +2145,7 @@ export function useChatMessages(
     if (failure.reread === 'rules') rereadRules(queryClient);
     else if (failure.reread === 'preferences') void queryClient.invalidateQueries({ queryKey: queryKeys.user.preferences() });
     else if (failure.reread === 'claude_code') refreshClaudeCode();
+    else if (failure.reread === 'thread' && threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId) });
     if (failure.holdsDraft) requestThreadReload();
     return failure;
   };

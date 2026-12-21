@@ -65,9 +65,19 @@ export function conversationBotId(
   return thread?.bot_role === 'conversation' && thread.bot_id ? thread.bot_id : undefined;
 }
 
-/** The bot whose conversation `threadId` is, in a bots list. */
+/** The bot whose chat with the viewer `threadId` is, in a bots list. */
 export function conversationBotOf(bots: readonly Bot[] | undefined, threadId: string | null | undefined): Bot | undefined {
   return threadId ? bots?.find((bot) => bot.thread_id === threadId) : undefined;
+}
+
+/**
+ * Whether the reader may share a thread by link, where it may be a bot's
+ * conversation (`chat`, null for any other thread): their own bot's, once the
+ * bots list says it is theirs. A workspace bot's private chat lives on its
+ * workspace's account.
+ */
+export function mayShareBotChat(chat: { bot: Bot | undefined } | null): boolean {
+  return !chat || (!!chat.bot && !chat.bot.shared);
 }
 
 /** Who answers in a thread: its bot, else the Chief of Staff in Home and the

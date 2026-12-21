@@ -18,11 +18,11 @@ export const MESSAGE_AGENT_TOOL = 'message_agent';
 /** Why a message was not sent, as the artifact names it. */
 export type NotSentReason =
   | 'bad_target' | 'self' | 'not_found' | 'archived' | 'other_computer' | 'analyst_thread' | 'loop_limit'
-  | 'report_back_cap_thread' | 'report_back_cap_user' | 'failed';
+  | 'report_back_cap_thread' | 'report_back_cap_user' | 'failed' | 'teammate_call';
 
 const REASONS: ReadonlySet<string> = new Set<NotSentReason>([
   'bad_target', 'self', 'not_found', 'archived', 'other_computer', 'analyst_thread', 'loop_limit',
-  'report_back_cap_thread', 'report_back_cap_user', 'failed',
+  'report_back_cap_thread', 'report_back_cap_user', 'failed', 'teammate_call',
 ]);
 
 /** Reasons that name no conversation the reader could open. */

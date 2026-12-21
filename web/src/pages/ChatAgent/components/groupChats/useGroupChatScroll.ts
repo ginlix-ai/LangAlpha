@@ -46,6 +46,23 @@ export function useGroupChatScroll({ scrollRef, contentRef, firstKey, lastKey, l
     setNewCount(0);
   }, [scrollRef]);
 
+  /** Scrolls a message to the middle of what the composer leaves in view.
+   *  Whether the list then keeps to its bottom is settled here, by where the
+   *  scroll will end: older pages read to find the message grow the list,
+   *  which would pull a reader still counted at the bottom back to it, and a
+   *  message already in place moves nothing, so no scroll says where it is. */
+  const toRow = useCallback((row: HTMLElement) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const shown = el.clientHeight - (parseFloat(getComputedStyle(el).scrollPaddingBottom) || 0);
+    const end = el.scrollHeight - el.clientHeight;
+    const { top, height } = row.getBoundingClientRect();
+    const centred = el.scrollTop + top - el.getBoundingClientRect().top - (shown - height) / 2;
+    const to = Math.max(0, Math.min(centred, end));
+    atBottomRef.current = end - to <= AT_BOTTOM_PX;
+    el.scrollTo({ top: to, behavior: 'smooth' });
+  }, [scrollRef]);
+
   const readOlder = useCallback(() => {
     const el = scrollRef.current;
     if (!el || !hasMore || loadingOlder) return;
@@ -110,5 +127,5 @@ export function useGroupChatScroll({ scrollRef, contentRef, firstKey, lastKey, l
     if (el.scrollHeight <= el.clientHeight + NEAR_TOP_PX) readOlder();
   }, [active, count, hasMore, loadingOlder, readOlder, scrollRef]);
 
-  return { onScroll, toBottom, pill: { visible: away, newCount } };
+  return { onScroll, toBottom, toRow, pill: { visible: away, newCount } };
 }
