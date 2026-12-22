@@ -42,6 +42,16 @@ impl std::fmt::Display for ProxyReached {
     }
 }
 
+/// A failed handshake can name both the relay and the certificate's other hosts.
+/// Keep that chain in the local log and doctor, outside the shared link state.
+pub fn health_error(error: &anyhow::Error) -> String {
+    if error.is::<ProxyReached>() {
+        format!("{ProxyReached} ({})", failure(error))
+    } else {
+        format!("{error:#}")
+    }
+}
+
 pub fn failed_check(error: &anyhow::Error) -> (&'static str, Failure) {
     if error.downcast_ref::<Failure>() == Some(&Failure::Dns) {
         let kind = if error.is::<tokio::time::error::Elapsed>() {
@@ -289,18 +299,22 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::protocol::Role;
 
-    #[tokio::test]
-    async fn split_host_fallback_uses_the_edge_for_tls_and_http() -> Result<()> {
+    async fn split_host_fixture(
+        name: &str,
+    ) -> Result<(
+        Target,
+        TcpListener,
+        tokio_rustls::TlsAcceptor,
+        rustls::ClientConfig,
+    )> {
         use russh::keys::{Algorithm, PrivateKey};
         use rustls::pki_types::PrivatePkcs8KeyDer;
-        use tokio::net::TcpListener;
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let port = listener.local_addr()?.port();
         let direct = TcpListener::bind("127.0.0.1:0").await?;
         let target = Target {
             host: "127.0.0.1".into(),
@@ -312,7 +326,7 @@ mod tests {
         };
         drop(direct);
 
-        let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let identity = rcgen::generate_simple_self_signed(vec![name.to_owned()])?;
         let cert = identity.cert.der().clone();
         let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
         let mut roots = rustls::RootCertStore::empty();
@@ -321,21 +335,51 @@ mod tests {
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(vec![cert], key.into())?;
-        let client = || {
-            Ok(
-                rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-                    .with_safe_default_protocol_versions()?
-                    .with_root_certificates(roots)
-                    .with_no_client_auth(),
-            )
-        };
+        let client = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok((
+            target,
+            listener,
+            tokio_rustls::TlsAcceptor::from(Arc::new(server)),
+            client,
+        ))
+    }
 
+    #[tokio::test]
+    async fn certificate_names_stay_out_of_tunnel_health() -> Result<()> {
+        let (target, listener, server, client) = split_host_fixture("wrong.invalid").await?;
+        let port = listener.local_addr()?.port();
+        let edge = async {
+            let (socket, _) = listener.accept().await?;
+            server.accept(socket).await
+        };
+        let (route, _) = timeout(Duration::from_secs(10), async {
+            tokio::join!(connect_with(&target, port, || Ok(client)), edge)
+        })
+        .await?;
+        let error = route
+            .err()
+            .context("accepted a certificate for another host")?;
+        assert_eq!(failed_check(&error), ("wss_gateway", Failure::Tls));
+        assert_eq!(
+            health_error(&error),
+            "WebSocket handshake on port 443 failed (tls)"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn split_host_fallback_uses_the_edge_for_tls_and_http() -> Result<()> {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (target, listener, server, client) = split_host_fixture("localhost").await?;
+        let port = listener.local_addr()?.port();
         const BANNER: &[u8] = b"SSH-2.0-test\r\n";
         let edge = async {
             let (socket, _) = listener.accept().await?;
-            let tls = tokio_rustls::TlsAcceptor::from(Arc::new(server))
-                .accept(socket)
-                .await?;
+            let tls = server.accept(socket).await?;
             assert_eq!(tls.get_ref().1.server_name(), Some("localhost"));
             #[expect(
                 clippy::result_large_err,
@@ -351,7 +395,8 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         };
         timeout(Duration::from_secs(10), async {
-            let (mut route, ()) = tokio::try_join!(connect_with(&target, port, client), edge)?;
+            let (mut route, ()) =
+                tokio::try_join!(connect_with(&target, port, || Ok(client)), edge)?;
             assert!(route.websocket);
             let mut received = [0; BANNER.len()];
             route.stream.read_exact(&mut received).await?;
@@ -372,11 +417,9 @@ mod tests {
             .context(ProxyReached)
             .context("upgrade");
         assert_eq!(failed_check(&reset), ("wss_gateway", Failure::Reset));
-        let direct = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
-        assert_eq!(
-            failed_check(&direct.into()),
-            ("tcp_gateway", Failure::Reset)
-        );
+        let direct = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert_eq!(failed_check(&direct), ("tcp_gateway", Failure::Reset));
+        assert_eq!(health_error(&direct), direct.to_string());
         let error = anyhow::anyhow!("certificate")
             .context(Failure::Tls)
             .context("gateway");
