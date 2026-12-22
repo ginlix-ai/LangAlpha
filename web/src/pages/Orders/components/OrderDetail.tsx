@@ -21,7 +21,7 @@ import { DetailOverlay } from '@/pages/Plugins/components/DetailOverlay';
 import { accountLabel } from '../utils/account';
 import { amendmentText, formatOrderTime, orderStopPrice, orderTerms, orderTitle, plainQuantity } from '../utils/format';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
-import { orderThreadState } from '../utils/orderThread';
+import { orderThreadState } from '@/packs/finance/orderThread';
 import { tradeOf } from '../utils/trade';
 
 /** Label and value pairs, each left out where the record has nothing for it. */

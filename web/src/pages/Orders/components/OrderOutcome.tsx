@@ -9,7 +9,7 @@ import { buttonSlot } from '@/components/ui/button-class';
 import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import { plainQuantity } from '../utils/format';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
-import { orderThreadState } from '../utils/orderThread';
+import { orderThreadState } from '@/packs/finance/orderThread';
 import { tradeOf } from '../utils/trade';
 
 const TONE: Record<OrderStatusTone, string | undefined> = {
