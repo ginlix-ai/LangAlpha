@@ -25,8 +25,13 @@ const _: () = assert!(ACK_WAIT.as_millis() < SLEEP_WAIT.as_millis());
 // lost, or a write the gateway stopped reading would hold up the sleeps,
 // wakes and stops this conversation watches for.
 const SEND_WAIT: Duration = Duration::from_secs(5);
-// Only one transport so far: SSH to the gateway's own port.
-const TRANSPORT: &str = "2022";
+
+/// The target advertises available routes. Only the current login knows
+/// which one carried SSH.
+pub struct Route<'a> {
+    pub target: &'a Target,
+    pub websocket: bool,
+}
 
 type Stream = ChannelStream<client::Msg>;
 
@@ -121,7 +126,7 @@ pub async fn converse<L: Standing>(
     opening: impl Future<Output = Result<Channel<client::Msg>>>,
     context: &Context,
     power: &PowerHub,
-    target: &Target,
+    route: Route<'_>,
     woke: u64,
     mut link: watch::Receiver<L>,
     _machine: &std::sync::Arc<crate::server::Machine>,
@@ -144,7 +149,7 @@ pub async fn converse<L: Standing>(
     let state = |link: &L| FromHelper::State {
         attempts: link.attempts(),
         last_error: link.last_error().map(String::from),
-        transport: TRANSPORT.into(),
+        transport: if route.websocket { "443" } else { "2022" }.into(),
     };
     loop {
         tokio::select! {
@@ -211,7 +216,7 @@ pub async fn converse<L: Standing>(
                     }
                     Ok(FromGateway::Collect { id, logs }) => {
                         info!(logs, "The gateway asked for diagnostics");
-                        diagnostics.ask(id, logs, target, context.api());
+                        diagnostics.ask(id, logs, route.target, context.api());
                     }
                     Ok(FromGateway::InventoryV1 { id }) => {
                         // A new ID supersedes an expired probe. Drop its tasks so the

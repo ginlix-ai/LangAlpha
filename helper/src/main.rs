@@ -38,6 +38,7 @@ mod supervision;
 #[cfg(test)]
 mod tests;
 mod tls;
+mod transport;
 mod tunnel;
 mod update;
 mod watchdog;

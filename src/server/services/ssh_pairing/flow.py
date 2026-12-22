@@ -12,6 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
 from src.config.product import get_product
+from src.config.settings import ssh_gateway_wss_enabled
 from src.server.database.computer import get_computer
 from src.server.database.ssh_tunnels import (
     MAX_TUNNELS_PER_USER,
@@ -516,6 +517,7 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
             f"tunnel_id={row['tunnel_id']}",
             f"gateway_host={gateway.host}",
             f"gateway_port={gateway.port}",
+            *(["gateway_wss=1"] if ssh_gateway_wss_enabled() else []),
             f"known_hosts={gateway.display} {' '.join(host_key.split()[:2])}",
         ]
     )

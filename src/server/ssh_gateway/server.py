@@ -14,13 +14,15 @@ from typing import NoReturn
 
 import asyncssh
 from psycopg import AsyncConnection
+from websockets.asyncio.server import Server as WebSocketServer
 
 from src.config.logging_config import configure_logging
+from src.config.settings import ssh_gateway_wss_listen_enabled
 from src.server.database import ssh_tunnels as tunnels_db
 from src.config.encryption import check_key_at_boot, encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.contracts import tunnel_health
-from src.server.ssh_gateway import admission, algorithms
+from src.server.ssh_gateway import admission, algorithms, websocket
 from src.server.ssh_gateway.admission import Admission
 from src.server.ssh_gateway.control import Controls, ControlSession
 from src.server.ssh_gateway.endings import Ending, tunnel_event
@@ -454,7 +456,7 @@ class Gateway:
 
     async def listen(
         self, host_key: asyncssh.SSHKey, kex_algs: list[str]
-    ) -> asyncssh.SSHAcceptor:
+    ) -> list[asyncssh.SSHAcceptor | WebSocketServer]:
         """Bind the gateway's addresses, offering ``kex_algs``
         (``algorithms.kex_algs``); logins are taken from here on.
 
@@ -467,40 +469,27 @@ class Gateway:
             OSError: An address could not be bound.
         """
         dial_address = gateway_dial_listen()
-        acceptors = [
-            await self._listen(
-                host_key, gateway_listen(), kex_algs, dialer=dial_address is None
-            )
+        machine = gateway_listen()
+        acceptors: list[asyncssh.SSHAcceptor | WebSocketServer] = [
+            await self._listen(host_key, machine, kex_algs, dialer=dial_address is None)
         ]
-        if dial_address is not None:
-            try:
+        try:
+            if dial_address is not None:
                 acceptors.append(
-                    await self._listen(
-                        host_key, dial_address, kex_algs, machines=False
-                    )
+                    await self._listen(host_key, dial_address, kex_algs, machines=False)
                 )
-            except BaseException:
-                acceptors[0].close()
-                raise
+            if ssh_gateway_wss_listen_enabled():
+                options = self._ssh_options(host_key, kex_algs)
+                acceptors.append(await websocket.listener(8023, self, options))
+        except BaseException:
+            for acceptor in acceptors:
+                acceptor.close()
+            raise
         return acceptors
 
-    async def _listen(
-        self,
-        host_key: asyncssh.SSHKey,
-        address: GatewayAddress,
-        kex_algs: list[str],
-        *,
-        dialer: bool = True,
-        machines: bool = True,
-    ) -> asyncssh.SSHAcceptor:
-        if machines:
-            admission.require_hooks()
-        host = "" if address.host in _ANY_ADDRESS else address.host
-        acceptor = await asyncssh.listen(
-            host,
-            address.port,
-            backlog=_LISTEN_BACKLOG,
-            server_factory=lambda: Login(self, dialer=dialer, machines=machines),
+    @staticmethod
+    def _ssh_options(host_key: asyncssh.SSHKey, kex_algs: list[str]):
+        return asyncssh.SSHServerConnectionOptions(
             server_host_keys=[host_key],
             config=None,
             login_timeout=LOGIN_TIMEOUT_S,
@@ -525,6 +514,26 @@ class Gateway:
             sftp_factory=None,
             allow_scp=False,
         )
+
+    async def _listen(
+        self,
+        host_key: asyncssh.SSHKey,
+        address: GatewayAddress,
+        kex_algs: list[str],
+        *,
+        dialer: bool = True,
+        machines: bool = True,
+    ) -> asyncssh.SSHAcceptor:
+        if machines:
+            admission.require_hooks()
+        host = "" if address.host in _ANY_ADDRESS else address.host
+        acceptor = await asyncssh.listen(
+            host,
+            address.port,
+            backlog=_LISTEN_BACKLOG,
+            server_factory=lambda: Login(self, dialer=dialer, machines=machines),
+            options=self._ssh_options(host_key, kex_algs),
+        )
         bound = ", ".join(_bound(a) for a in acceptor.get_addresses())
         takes = {(True, True): "machines and the workers", (False, True): "machines"}
         takes = takes.get((dialer, machines), "the workers")
@@ -533,7 +542,7 @@ class Gateway:
 
     async def serve(
         self,
-        acceptors: list[asyncssh.SSHAcceptor],
+        acceptors: list[asyncssh.SSHAcceptor | WebSocketServer],
         stop: asyncio.Event,
         lock_conn: AsyncConnection,
     ) -> bool:

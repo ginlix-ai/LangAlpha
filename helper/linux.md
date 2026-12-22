@@ -167,6 +167,58 @@ machine file. New managed shells read these as data and set UV_DEFAULT_INDEX,
 PIP_INDEX_URL and npm_config_registry. Delete the files to revert. No global
 package manager settings change.
 
+### Optional secure WebSocket fallback
+
+Helper 0.6 tries direct SSH first. When the pairing advertises fallback,
+the helper also tries a secure WebSocket to the same gateway host on 443
+if direct TCP fails or takes longer than four seconds. The direct attempt
+continues until the relay forwards SSH data, so a busy relay can close
+after the HTTP upgrade without interrupting direct access. The helper
+checks the pinned SSH host key and authenticates on the selected route.
+An SSH rejection or host key mismatch never switches routes. Networks
+that accept TCP and then drop SSH packets need a separate policy.
+Explicit HTTP proxies are unsupported.
+
+1. Enable `SSH_GATEWAY_WSS_LISTEN=1` on the gateway. It binds a machine-only
+   WebSocket listener on 127.0.0.1:8023. Run the TLS proxy in the same
+   trusted network namespace. Keep untrusted processes out of it.
+   Check that no other service owns port 8023. The gateway starts only
+   when all configured listeners bind. If the port is occupied, unset
+   `SSH_GATEWAY_WSS_LISTEN` and restart to restore direct SSH and worker access.
+2. Terminate TLS for the public gateway hostname on port 443. Forward only
+   `/langalpha/ssh` with HTTP/1.1 Upgrade to that loopback listener. Replace
+   `X-Real-IP` with the actual client address. Never pass a client-supplied
+   value through. The gateway uses it for the same per-source limits as SSH.
+   Permit long connections and limit both total and per-client connections
+   at the proxy, including upgrades in progress. Each active relay uses
+   three gateway file descriptors. The gateway allows up to 256 relays,
+   or one per 16 open files allowed by its soft limit, whichever is lower.
+   A full relay refuses new connections before SSH can apply per-source
+   limits. Set the proxy’s per-client limit below the relay capacity so
+   one client cannot fill it. Allow for clients sharing a public IP and
+   leave room for direct SSH and workers. Keep the worker dial port private.
+3. Before advertising the route, check the address received by the gateway
+   on a staging connection. Have the test client send an `X-Real-IP` value
+   different from its address. The proxy must discard that value and send
+   exactly one address taken from the client connection. If the gateway
+   sees the supplied value, leave fallback disabled and fix the proxy.
+4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings remain
+   direct until re-paired. Older clients ignore the new line.
+5. Check the route and SSH pin as the pairing user. Replace
+   `tunnel-01234567` with the deployment name under `~/.langalpha/helpers/`.
+   For an APT install, run `langalpha-helper doctor tunnel-01234567`.
+   For a standalone install, use the same bundled SFTP setting as the service.
+
+   ```sh
+   root="$HOME/.langalpha/helpers/tunnel-01234567"
+   LANGALPHA_BUNDLED_SFTP=1 "$root/current/langalpha-helper" doctor --dir "$root/state"
+   ```
+
+To roll back, unset the API flag for new pairings. Keep the relay for clients
+that still depend on it until direct access is restored. A helper older
+than 0.6 can drop the fallback setting when it saves pairing changes.
+After returning to 0.6, re-pair with fallback advertised to restore it.
+
 ### Built-in browser
 
 On a release with browser artifacts, LangAlpha can supply the pinned

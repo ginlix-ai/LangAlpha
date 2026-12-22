@@ -119,7 +119,10 @@ class Login(asyncssh.SSHServer):
     asyncssh's defaults have them.
     """
 
-    def __init__(self, gateway: Gateway, *, dialer: bool, machines: bool) -> None:
+    def __init__(
+        self, gateway: Gateway, *, dialer: bool, machines: bool, source: str | None = None
+    ) -> None:
+        self._source = source
         self._gateway = gateway
         # Which logins this connection's address takes (see ``Gateway.listen``).
         self._takes_dialer = dialer
@@ -187,6 +190,10 @@ class Login(asyncssh.SSHServer):
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
         self._conn = conn
+        if self._source is not None:
+            # A WebSocket uses a local socket pair. Attribute admission to the
+            # address supplied by the trusted TLS terminator, never loopback.
+            conn.set_extra_info(peername=(self._source, 0))
         self._peer = conn.get_extra_info("peername")
         if not self._gateway.connection_made(conn, checked=not self._takes_machines):
             # Before asyncssh sends its banner, which it then skips.

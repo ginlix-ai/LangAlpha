@@ -655,7 +655,8 @@ async def test_a_report_naming_another_accounts_tunnel_is_refused_not_taken_over
 
 
 @pytest.mark.asyncio
-async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch):
+@pytest.mark.parametrize("advertise", [False, True])
+async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch, advertise):
     """Else a token someone else saw mints a tunnel per key they make up."""
     monkeypatch.setattr(flow, "tunnels_enabled", lambda: True)
     monkeypatch.setattr(
@@ -675,7 +676,9 @@ async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch
         form = ComputerSSHTunnelRequest(public_key=f"{key} tunnel", hostname="box")
         return flow.issue_tunnel("abc", form)
 
+    monkeypatch.setenv("SSH_GATEWAY_WSS", "1" if advertise else "0")
     first = await ask(_KEY)
+    assert ("gateway_wss=1" in first[1].splitlines()) == advertise
 
     assert first[0] == 200 and f"tunnel_id={_TUNNEL}" in first[1]
     # Asked again, as by a retried request: the same tunnel.

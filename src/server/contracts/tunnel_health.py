@@ -55,8 +55,6 @@ STOPPED_GRACE = timedelta(seconds=15)
 # What the machine said before it went, which stands as its reason while the
 # tunnel is down.
 SAID_GOING = GONE_AT_ONCE | {TunnelAwayReason.STOPPED}
-# The checks whose failure means the machine cannot reach the gateway at all.
-_GATEWAY_CHECKS = frozenset({"tcp_gateway", "dns_gateway"})
 
 # How long a tunnel stays down with no word before it reads as silent.
 SILENT_AFTER = timedelta(minutes=15)
@@ -218,14 +216,23 @@ def spoken(
     return new
 
 
+def _gateway_unreachable(check: Mapping[str, Any]) -> bool:
+    if check.get("ok"):
+        return False
+    if check.get("name") == "dns_gateway":
+        return True
+    if check.get("name") != "tcp_gateway":
+        return False
+    # A WebSocket handshake can fail after the helper reached the proxy.
+    failure = check.get("failure") or ""
+    return failure != "tls" and not failure.startswith("http_")
+
+
 def from_report(stored: Stored, report: Mapping[str, Any], now: datetime) -> Stored:
     """*stored* after a signed failure report, *report* its validated body
     as JSON (``HelperReport``): blocked when its checks show the gateway
     unreachable, else failing. The report is the detail."""
-    blocked = any(
-        check.get("name") in _GATEWAY_CHECKS and not check.get("ok")
-        for check in report.get("checks") or ()
-    )
+    blocked = any(_gateway_unreachable(check) for check in report.get("checks") or ())
     return _set(
         stored,
         TunnelAwayReason.BLOCKED if blocked else TunnelAwayReason.FAILING,

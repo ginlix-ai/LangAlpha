@@ -232,6 +232,28 @@ class TestWhatIsStored:
         assert stored.detail["checks"] == checks
         assert stored.helper_version == "0.2.0"
 
+    @pytest.mark.parametrize(
+        "name,failure,reason",
+        [
+            ("tcp_gateway", "http_403", "failing"),
+            ("tcp_gateway", "http_502", "failing"),
+            ("tcp_gateway", "tls", "failing"),
+            ("tcp_gateway", "timed_out", "blocked"),
+            ("tcp_gateway", "refused", "blocked"),
+            ("tcp_gateway", "reset", "blocked"),
+            ("wss_gateway", "reset", "failing"),
+            ("wss_gateway", "timed_out", "failing"),
+        ],
+    )
+    def test_gateway_handshake_failures_are_not_network_blocks(
+        self, name, failure, reason
+    ):
+        checks = [{"name": name, "ok": False, "failure": failure}]
+        stored = health.from_report(NOTHING, _report(checks=checks), NOW)
+
+        assert stored.health == reason
+        assert stored.detail["checks"] == checks
+
 
 class TestHowItReads:
     def test_connected_only_while_the_tunnel_is_live(self):

@@ -25,6 +25,8 @@ them, so neither side can drift alone.
   forward. A gateway that refuses it leaves the tunnel as it was: the helper
   goes on without control.
 - `hello` comes first on every connect, then `state` whenever it changes.
+  `state.transport` identifies the route selected for this login. It is
+  `2022` for direct SSH even on a custom port, or `443` for secure WebSocket.
   `last_run` is `clean`, `unclean` (the previous run left its marker and
   didn't stop cleanly), `lost` (it left its marker in an earlier boot: the
   machine went down with it running) or `first`; `last_run_detail` carries a

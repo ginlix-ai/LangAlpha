@@ -22,6 +22,7 @@ pub struct Paired {
     pub gateway_port: u16,
     /// The gateway's `known_hosts` line, as the deployment gave it.
     pub gateway_pin: String,
+    pub websocket: bool,
     /// The deployment's `authorized_keys` line, as it gave it.
     pub authorized_key: String,
     /// The deployment's API the pairing ran against, as `https://host/api/v1`,
@@ -46,6 +47,7 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub pin: PublicKey,
+    pub websocket: bool,
 }
 
 impl Paired {
@@ -58,6 +60,7 @@ impl Paired {
             gateway_port: required(answer, "gateway_port")?
                 .parse()
                 .context("gateway_port")?,
+            websocket: field(answer, "gateway_wss") == Some("1"),
             gateway_pin: required(answer, "known_hosts")?.into(),
             authorized_key,
             api: None,
@@ -117,6 +120,11 @@ impl Paired {
     }
 
     fn render(&self) -> String {
+        let wss = if self.websocket {
+            "gateway_wss=1\n"
+        } else {
+            ""
+        };
         let api = self
             .api
             .as_ref()
@@ -128,7 +136,7 @@ impl Paired {
             .removed
             .map_or(String::new(), |at| format!("removed={}\n", clock::iso(at)));
         format!(
-            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{api}{keep_awake}{removed}",
+            "tunnel_id={}\ngateway_host={}\ngateway_port={}\nknown_hosts={}\nauthorized_key={}\n{wss}{api}{keep_awake}{removed}",
             self.tunnel_id,
             self.gateway_host,
             self.gateway_port,
@@ -142,6 +150,7 @@ impl Paired {
             host: self.gateway_host.clone(),
             port: self.gateway_port,
             pin: self.gateway_key()?,
+            websocket: self.websocket,
         })
     }
 
@@ -224,6 +233,7 @@ mod tests {
     fn keeps_what_the_gateway_told_of_the_computer() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let record = Paired {
+            websocket: true,
             keep_awake: Some(false),
             ..paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?
         };

@@ -58,6 +58,16 @@ def background_dispatch_requires_token() -> bool:
     return HOST_MODE != "oss" and not os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
 
 
+def ssh_gateway_wss_listen_enabled() -> bool:
+    """Bind the loopback WebSocket listener behind the deployment's TLS proxy."""
+    return os.getenv("SSH_GATEWAY_WSS_LISTEN") == "1"
+
+
+def ssh_gateway_wss_enabled() -> bool:
+    """Advertise fallback to new pairings once the proxy is ready."""
+    return os.getenv("SSH_GATEWAY_WSS") == "1"
+
+
 def channel_gateway_configured() -> bool:
     """Whether a channel gateway is configured to deliver through: its URL and
     the service token it is called with.
