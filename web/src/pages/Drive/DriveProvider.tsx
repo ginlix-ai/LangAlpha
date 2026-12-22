@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { PublishToKnowledge } from '@/components/knowledge/LazyPublishToKnowledge';
 import type { DriveEntry } from '@/types/drive';
 import { NameDialog, PlaceDialog, type NameAsk, type PlaceAsk } from './components/DriveDialogs';
+import { DriveShareDialog } from './components/LazyDriveShareDialog';
 import { MemoMarkDialog, type MemoAsk } from './components/MemoMarkDialog';
 import { DriveContext, type DriveContextValue } from './driveContext';
 
@@ -11,6 +12,8 @@ type Asked = { key: number; space: string | null } & (
   | { placing: PlaceAsk }
   | { memo: MemoAsk }
   | { publish: DriveEntry }
+  /** `open` is null while the dialog's code loads, and outlives the close, so its exit plays. */
+  | { share: DriveEntry; open: boolean | null }
 );
 
 /**
@@ -26,9 +29,10 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
   // With another space in view (Back, a link, a space lost) the question is
   // dropped: answered there, it would rename or move that space's file.
   if (asked && asked.space !== space) setAsked(null);
-  const ask = (next: { name: NameAsk } | { placing: PlaceAsk } | { memo: MemoAsk } | { publish: DriveEntry }) => {
+  const ask = (next: { name: NameAsk } | { placing: PlaceAsk } | { memo: MemoAsk } | { publish: DriveEntry } | { share: DriveEntry; open: null }) => {
     setAskKey(askKey + 1);
     setAsked({ key: askKey + 1, space, ...next });
+    return askKey + 1;
   };
   // A dialog closes the question it was opened for: one still sending when
   // its question was dropped must not close the next one as it lands.
@@ -37,6 +41,7 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
   const placing = asked && 'placing' in asked ? asked.placing : null;
   const memoAsk = asked && 'memo' in asked ? asked.memo : null;
   const publishing = asked && 'publish' in asked ? asked.publish : null;
+  const sharing = asked && 'share' in asked && asked.open !== null ? { ...asked, open: asked.open } : null;
   const { actions } = value;
   const ctx: DriveContextValue = {
     ...value,
@@ -47,6 +52,13 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
       newFolder: (dir) => ask({ name: { kind: 'folder', dir } }),
       memo: (entry, kind) => ask({ memo: { kind, entry } }),
       publish: (entry) => ask({ publish: entry }),
+      share: (entry) => {
+        // Code that will not load opens nothing; the stale-build notice says why, and the next press asks again.
+        const key = ask({ share: entry, open: null });
+        void DriveShareDialog.preload().then((loaded) =>
+          // Not over a question asked while it loaded.
+          setAsked((now) => (now?.key !== key || !('share' in now) ? now : loaded ? { ...now, open: true } : null)));
+      },
     },
   };
   return (
@@ -73,6 +85,16 @@ export function DriveProvider({ children, ...value }: Omit<DriveContextValue, 'a
           target={{ kind: 'drive', space, path: publishing.path, entryId: publishing.id, name: publishing.name, entryKind: publishing.kind }}
           onClose={close}
         />
+      )}
+      {sharing && space && (
+        <Suspense fallback={null}>
+          <DriveShareDialog
+            key={`share-${sharing.key}`}
+            open={sharing.open}
+            target={{ space, entryId: sharing.share.id, name: sharing.share.name, shared: value.here.shared }}
+            onClose={() => setAsked((now) => (now?.key === sharing.key ? { ...sharing, open: false } : now))}
+          />
+        </Suspense>
       )}
       <PlaceDialog
         key={`place-${askKey}`}

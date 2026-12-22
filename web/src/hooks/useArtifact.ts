@@ -24,6 +24,7 @@ import {
   bindArtifact,
   createArtifactGrant,
   ensureArtifact,
+  ensureDriveLink,
   findArtifact,
   getArtifact,
   getArtifactDestinations,
@@ -54,7 +55,8 @@ import type {
   DestinationThread,
   PublishArtifactRequest,
   QueuedArtifactComment,
-  ShareAudience,
+  AudienceChoice,
+  LinkShown,
 } from '@/types/api';
 
 /** A grant lasts 12h; keep the entry that long so a re-opened version does not mint again. */
@@ -68,6 +70,13 @@ const GRANT_GC_MS = 12 * 60 * 60_000;
 export function sharedSeq(artifact: Pick<Artifact, 'shared' | 'latest_seq' | 'shared_seq'> | null | undefined): number {
   if (!artifact?.shared) return 0;
   return artifact.shared_seq ?? artifact.latest_seq;
+}
+
+/** The link as `artifact` shows it, for a write that opens files by it; nothing from a server that has no revision to compare. */
+export function linkShown({ revision, audience = 'public', team_id: teamId }: Artifact): LinkShown | undefined {
+  if (revision === undefined) return undefined;
+  if (audience !== 'team') return { revision, audience };
+  return teamId ? { revision, audience, team_id: teamId } : undefined;
 }
 
 /** The key a path is read under: the spelling the file routes answer for, so two spellings share one entry. */
@@ -94,6 +103,8 @@ function patchRead(read: PathRead | undefined, artifactId: string, patch: (a: Ar
 
 export function putArtifact(qc: QueryClient, artifact: Artifact): void {
   qc.setQueryData(queryKeys.artifacts.detail(artifact.artifact_id), artifact);
+  if (artifact.drive) qc.setQueryData(queryKeys.artifacts.driveLink(artifact.drive.entry_id), artifact);
+  if (artifact.workspace_id === null) return;
   qc.setQueryData(queryKeys.artifacts.byTarget(artifact.workspace_id, artifact), artifact);
   qc.setQueriesData<PathRead>(
     { queryKey: queryKeys.artifacts.pathsIn(artifact.workspace_id) },
@@ -400,6 +411,22 @@ export function useArtifactBinding() {
 // --- Publish and versions ---
 
 /**
+ * The link of a Drive file the reader is about to share, made private if it
+ * has none. Read again on every open: in a shared space another member may
+ * have published, changed or stopped it since.
+ */
+export function useDriveLink(space: string, entryId: string): OwnedArtifact {
+  const link = useQuery<Artifact, Error>({
+    queryKey: queryKeys.artifacts.driveLink(entryId),
+    queryFn: () => ensureDriveLink(space, entryId),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: retryUnlessClientError,
+  });
+  return { record: link.data, error: link.data ? null : link.error, fetching: link.isFetching, retry: () => void link.refetch() };
+}
+
+/**
  * The live file against the latest version, and what a publish now would
  * carry. It reads the computer, so a view asks only while it shows it: the
  * crumb of a published file, and the Publish dialog (`always` re-reads on
@@ -500,7 +527,7 @@ export function useArtifactPublishing() {
   const qc = useQueryClient();
   const settle = (artifact: Artifact) => {
     putArtifact(qc, artifact);
-    refreshArtifactRecord(qc, { artifactId: artifact.artifact_id, workspaceId: artifact.workspace_id });
+    refreshArtifactRecord(qc, { artifactId: artifact.artifact_id, workspaceId: artifact.workspace_id, kind: artifact.kind });
   };
   const publish = useMutation({
     mutationFn: ({ artifactId, body }: { artifactId: string; body: PublishArtifactRequest }) =>
@@ -516,12 +543,13 @@ export function useArtifactPublishing() {
     onSuccess: settle,
   });
   const keepUpdated = useMutation({
-    mutationFn: ({ artifactId, on }: { artifactId: string; on: boolean }) => setArtifactKeepUpdated(artifactId, on),
+    mutationFn: ({ artifact, on }: { artifact: Artifact; on: boolean }) =>
+      setArtifactKeepUpdated(artifact.artifact_id, on, linkShown(artifact)),
     onSuccess: settle,
   });
   const audience = useMutation({
-    mutationFn: ({ artifactId, audience: to }: { artifactId: string; audience: ShareAudience }) =>
-      setArtifactAudience(artifactId, to),
+    mutationFn: ({ artifact, to }: { artifact: Artifact; to: AudienceChoice }) =>
+      setArtifactAudience(artifact.artifact_id, to, linkShown(artifact)),
     onSuccess: settle,
   });
   return { publish, unshare, keepUpdated, audience };

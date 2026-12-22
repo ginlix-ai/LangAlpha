@@ -94,6 +94,34 @@ async def live_file(space_id: str, entry_id: str, conn=None) -> Entry:
     return a_file(found)
 
 
+async def live_files_at(space_id: str, keys: list[str]) -> list[Entry]:
+    """The live files whose paths' keys (``path_key``) are among ``keys``."""
+    if not keys:
+        return []
+    rows = await fetch(
+        f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
+        " WHERE e.space_id = %(space)s AND e.deleted_at IS NULL"
+        " AND e.kind = 'file' AND e.path_key = ANY(%(keys)s::text[])",
+        {"space": space_id, "keys": keys},
+    )
+    return [entry_from_row(r) for r in rows]
+
+
+async def writers_of(entry_ids: list[str]) -> set[str]:
+    """Everyone who saved the files: their versions' savers, and those of the
+    versions they dropped or of the file they were copied from. ``not_found``
+    when one was purged, since who saved it went with it."""
+    rows = await fetch(
+        "SELECT e.entry_id::text AS id, e.past_savers || ARRAY("
+        "SELECT v.actor_user_id::text FROM drive_versions v WHERE v.entry_id = e.entry_id"
+        ") AS savers FROM drive_entries e WHERE e.entry_id = ANY(%(ids)s::uuid[])",
+        {"ids": entry_ids},
+    )
+    if {r["id"] for r in rows} != set(entry_ids):
+        raise DriveError("not_found", "A file was deleted for good")
+    return {saver for r in rows for saver in r["savers"]}
+
+
 async def children(space_id: str, parent: str, *, conn=None) -> list[Entry]:
     rows = await fetch(
         f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"

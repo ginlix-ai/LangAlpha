@@ -33,7 +33,7 @@ export function knowledgeHere(ref = 'kb', manager = false): SpaceInView {
 
 /** The page's questions, each a mock. */
 export function askStub(): DriveContextValue['ask'] {
-  return { rename: vi.fn(), move: vi.fn(), copy: vi.fn(), newFolder: vi.fn(), memo: vi.fn(), publish: vi.fn() };
+  return { rename: vi.fn(), move: vi.fn(), copy: vi.fn(), newFolder: vi.fn(), memo: vi.fn(), share: vi.fn(), publish: vi.fn() };
 }
 
 /** A view for `useDriveActions` that does nothing, with no unsaved edit. */

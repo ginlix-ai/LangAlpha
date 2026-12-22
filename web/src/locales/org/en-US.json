@@ -48,7 +48,11 @@
       "membersCanViewUnnamed": "Members of your organization who sign in can view the conversation with this link.",
       "fileMembersHint": "Members of {{organization}} who sign in can open this file.",
       "fileMembersHintUnnamed": "Members of your organization who sign in can open this file.",
-      "publishMembersInstead": "Publishing to anyone isn't available: {{whoMid}} doesn't allow links that open without signing in. Choose members of your organization to publish this file."
+      "publishMembersInstead": "Publishing to anyone isn't available: {{whoMid}} doesn't allow links that open without signing in. Choose members of your organization to publish this file.",
+      "audienceTeam": "Members of {{team}}",
+      "audienceOtherTeam": "A team you're not in",
+      "fileTeamHint": "Members of {{team}} who sign in can open this file.",
+      "fileOtherTeamHint": "Only a team you're not in can open this file."
     },
     "features": {
       "on": "On",

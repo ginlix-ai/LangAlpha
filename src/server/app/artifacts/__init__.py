@@ -20,10 +20,11 @@ Endpoints, owner-only (contract: the artifacts API build note):
 - POST /api/v1/artifacts/{artifact_id}/comments/{comment_id}/read
 - POST /api/v1/artifacts/{artifact_id}/comments/read
 - GET  /api/v1/artifacts/threads/{thread_id}/queued-comments
+- GET|POST /api/v1/drive/{space}/links                    - a space's shared files; a file's link
 
 ``records`` holds the record, destination and version routes, ``comments``
-the comment routes, ``models`` their shapes. A comment reaches the agent only
-with a chat send (``artifact_comment_ids``, ``services/artifacts/comments``).
+the comment routes, ``drive_links`` a Drive file's link, ``models`` their
+shapes. A comment reaches the agent only with a chat send (``artifact_comment_ids``, ``services/artifacts/comments``).
 Every change publishes a user event, so the owner's other tabs read the
 artifact again.
 """
@@ -31,10 +32,11 @@ artifact again.
 from fastapi import APIRouter
 
 from src.server.app.artifacts import comments, records
+from src.server.app.artifacts.drive_links import router as drive_links_router
 from src.server.app.artifacts.records import workspace_router
 
 router = APIRouter(prefix="/api/v1/artifacts", tags=["Artifacts"])
 router.include_router(records.router)
 router.include_router(comments.router)
 
-__all__ = ["router", "workspace_router"]
+__all__ = ["drive_links_router", "router", "workspace_router"]

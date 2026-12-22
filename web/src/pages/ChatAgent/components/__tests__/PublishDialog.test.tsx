@@ -55,6 +55,7 @@ vi.mock('@/pages/ChatAgent/utils/api/artifacts', async (importOriginal) => {
     listArtifactVersions: vi.fn(async () => []),
     publishArtifact: vi.fn(),
     unshareArtifact: vi.fn(),
+    setArtifactAudience: vi.fn(),
     setArtifactKeepUpdated: vi.fn(),
     setArtifactFileLeftOut: vi.fn(),
   };
@@ -62,6 +63,8 @@ vi.mock('@/pages/ChatAgent/utils/api/artifacts', async (importOriginal) => {
 
 import { toast } from '@/components/ui/use-toast';
 import {
+  setArtifactAudience,
+  setArtifactKeepUpdated,
   ensureArtifact,
   findArtifact,
   getArtifactStatus,
@@ -184,7 +187,7 @@ describe('PublishDialog', () => {
       mockStatus.mockResolvedValue(status([ENTRY_ROW, STYLE_ROW]));
     });
 
-    it('locks the boxes while a publish carries the list', async () => {
+    it('locks the boxes and the close while a publish carries the list', async () => {
       const LINKED: ShareFileEntry = { path: 'results/other.html', size: 100, reason: 'link', optional: true };
       mockStatus.mockResolvedValue(status([ENTRY_ROW, LINKED]));
       mockPublish.mockReturnValue(new Promise(() => {}));
@@ -195,6 +198,8 @@ describe('PublishDialog', () => {
       expect(box).toBeEnabled();
       await userEvent.click(publishButton());
       await waitFor(() => expect(box).toBeDisabled());
+      // On a phone this is also what keeps a swipe from dragging the sheet away.
+      expect(screen.getAllByRole('button', { name: 'Close' }).at(-1)).toBeDisabled();
     });
 
     it('offers a box on what the page does not need now, and none on what it loads', async () => {
@@ -554,6 +559,48 @@ describe('PublishDialog', () => {
     expect(mockEnsure).toHaveBeenCalledTimes(1);
     expect(mockEnsure).toHaveBeenCalledWith(WS, { kind: 'file', path: ENTRY });
     expect(screen.getByText(HREF)).toBeInTheDocument();
+  });
+
+  it('sends the link as it was shown, and says so when someone changed it', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, audience: 'team', team_id: 't-1', team_name: 'Research', audiences: ['public', 'organization'] }));
+    mockPublish.mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+    serve(artifact({ revision: 5, audience: 'organization', team_id: null, audiences: ['public', 'organization'] }));
+    await user.click(publishButton());
+
+    expect(mockPublish).toHaveBeenCalledWith(ID, expect.objectContaining({ shown: { revision: 3, audience: 'team', team_id: 't-1' } }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    await waitFor(() => expect(screen.getAllByRole('radio').find((r) => (r as HTMLInputElement).checked)).toHaveAttribute('value', 'organization'));
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps nothing updated for people the link was not shown to open to', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, shared: true, latest_seq: 1, audience: 'public', audiences: ['public', 'organization'] }));
+    vi.mocked(setArtifactKeepUpdated).mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole('switch'));
+
+    expect(setArtifactKeepUpdated).toHaveBeenCalledWith(ID, true, { revision: 3, audience: 'public' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('opens to nobody new on a link someone else changed', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, audience: 'team', team_id: 't-1', team_name: 'Research', audiences: ['public', 'organization'] }));
+    vi.mocked(setArtifactAudience).mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click((await screen.findAllByRole('radio')).find((r) => (r as HTMLInputElement).value === 'organization')!);
+
+    expect(setArtifactAudience).toHaveBeenCalledWith(ID, { audience: 'organization' }, { revision: 3, audience: 'team', team_id: 't-1' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('a 409 files_changed shows the new list and waits for a second confirm', async () => {

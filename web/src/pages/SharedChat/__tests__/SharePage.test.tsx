@@ -71,6 +71,7 @@ function renderAt(route = `/s/${CODE}`) {
       <Route path="/s/:shareToken" element={<SharePage />} />
       <Route path="/a/:shareToken" element={<SharePage />} />
       <Route path="/app" element={<EntryProbe />} />
+      <Route path="/drive" element={<EntryProbe />} />
     </Routes>,
     { route },
   );
@@ -102,6 +103,13 @@ describe('SharePage', () => {
     renderAt();
     expect(await screen.findByTestId('chat-view')).toHaveTextContent(CODE);
     expect(mockMetadata).toHaveBeenCalledWith(CODE, { asVisitor: false, path: null });
+  });
+
+  it('a Drive file not shared with a viewer who reaches it is opened in their Drive', async () => {
+    mockMetadata.mockResolvedValue({ kind: 'drive', name: 'a.md', drive: { space: 'team-research', path: 'Coverage/a b.md' } });
+    renderAt(`/a/${CODE}`);
+    const at = new URL((await screen.findByTestId('entry')).textContent!, 'http://x');
+    expect([at.pathname, at.searchParams.get('space'), at.searchParams.get('file')]).toEqual(['/drive', 'team-research', 'Coverage/a b.md']);
   });
 
   it("a visitor to a file link gets the version view, not the owner's file view", async () => {

@@ -12,6 +12,11 @@ so none of them starts a stopped computer.
 Text is redacted of the owner's secrets before it is hashed, the bytes the
 file routes serve, so a live hash and a version's agree when nothing changed
 and a version never holds a secret the owner's view would not show.
+
+A shared Drive file (``drive_links``) is read from its space instead, which
+needs no computer.
+
+``following`` cuts the versions nobody asks for, after a turn or a change.
 """
 
 from __future__ import annotations
@@ -20,9 +25,11 @@ import asyncio
 import hashlib
 import html
 import logging
+import posixpath
 import re
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from src.server.services.artifacts.manifest import (
@@ -37,7 +44,7 @@ from src.server.services.artifacts.manifest import (
     ManifestTooLarge,
     walk_manifest,
 )
-from src.server.services.artifacts import dashboards
+from src.server.services.artifacts import drive_files
 from src.server.services.artifacts.references import REASON_LINK
 from src.server.services.artifacts.reader import (
     NoLiveSession,
@@ -48,7 +55,8 @@ from src.server.services.artifacts.reader import (
 )
 from src.server.database import artifacts as artifacts_db
 from src.server.database.blob_keys import BlobError
-from src.server.database.artifacts import Artifact, VersionFile, clip_title
+from src.server.database.artifacts import Artifact, HeldFile, Shown, VersionFile, clip_title
+from src.server.database.drive.keys import path_at, path_from
 from src.server.database.artifacts.versions import (
     LeftOutChanged,
     ReadBasis,
@@ -132,6 +140,9 @@ class Snapshot:
     root_refs: list[str] = field(default_factory=list)
     #: What the files name that is not there (``Manifest.absent``).
     absent: frozenset[str] = frozenset()
+    #: The people whose secrets a Drive version keeps out, for the link to
+    #: remember.
+    secrets_of: frozenset[str] = frozenset()
 
     @property
     def total(self) -> int:
@@ -222,6 +233,19 @@ async def _workspace(artifact: Artifact) -> dict[str, Any]:
     return workspace
 
 
+@asynccontextmanager
+async def _reading(
+    artifact: Artifact, user_id: str, mode: ReadMode
+) -> AsyncIterator[Reader]:
+    """The files ``artifact`` is among: its workspace's, from where ``mode``
+    allows, or its Drive space's."""
+    if artifact.space_id is not None:
+        yield drive_files.drive_reader(artifact.space_id)
+        return
+    async with snapshot_reader(await _workspace(artifact), user_id, mode) as reader:
+        yield reader
+
+
 @dataclass(frozen=True)
 class _Caps:
     files: int
@@ -249,7 +273,7 @@ _LEGACY_CAPS = _Caps(MAX_FILES, 256 * 1024 * 1024, 256 * 1024 * 1024)
 
 
 @dataclass(frozen=True)
-class _Walked:
+class Walked:
     """The manifest's walk from the entry. With ``expected``, its list must
     equal that before any bytes are read, so a publish never carries a file
     the owner has not reviewed. ``loaded`` is what the live page reported
@@ -281,10 +305,16 @@ class _Walked:
 
 
 @dataclass(frozen=True)
-class _Listed:
-    """Exactly ``paths``: one that is gone is left out, the entry never."""
+class Listed:
+    """Exactly ``paths``: one that is gone is left out, the entry never. With
+    ``whole`` none may be gone (``file_missing``), said before any bytes are
+    read."""
 
     paths: tuple[str, ...]
+    whole: bool = False
+    #: The Drive files reviewed at those paths: another put in one's place is
+    #: not it, so that one is gone.
+    entry_ids: frozenset[str] | None = None
     caps: _Caps = _VERSION_CAPS
 
     async def manifest(self, reader: Reader, artifact: Artifact) -> Manifest:
@@ -299,8 +329,9 @@ class _Listed:
             p: hit
             for p, hit in (await reader.files.stat(wanted)).items()
             if may_be_artifact(hit[0])
+            and (self.entry_ids is None or reader.entries[p].entry_id in self.entry_ids)
         }
-        if artifact.path not in found:
+        if artifact.path not in found or (self.whole and set(self.paths) - found.keys()):
             raise ManifestEntryMissing(artifact.path)
         dropped = await _spellings_left_out(reader, artifact, found)
         entries = [
@@ -318,7 +349,7 @@ class _Listed:
         return Manifest(entries, left_out, sum(sizes.values()))
 
 
-def _frozen_list(artifact: Artifact) -> tuple[str, ...]:
+def frozen_list(artifact: Artifact) -> tuple[str, ...]:
     """The list a cut that does not walk reads: the record's, less what the
     owner has left out since. A file only a left-out page used stays until the
     owner's next publish walks the page again."""
@@ -362,20 +393,20 @@ async def _spellings_left_out(
     return [p for p in aliases if p not in needed]
 
 
-async def _capture(
+async def capture(
     artifact: Artifact,
     *,
     user_id: str,
     mode: ReadMode,
-    source: _Walked | _Listed,
+    source: Walked | Listed,
     actor: str | None = None,
 ) -> Snapshot:
     """Read the artifact's files as ``source`` names them, from where
-    ``mode`` allows. ``user_id`` owns the rows (a shared workspace's holder);
-    ``actor``, the person whose request starts a stopped computer."""
-    workspace = await _workspace(artifact)
+    ``mode`` allows. ``user_id`` owns the rows (a shared workspace's holder,
+    or a Drive space); ``actor``, the person whose request starts a stopped
+    computer, and in the Drive one whose secrets are kept out."""
     try:
-        async with snapshot_reader(workspace, actor or user_id, mode) as reader:
+        async with _reading(artifact, actor or user_id, mode) as reader:
             manifest = await source.manifest(reader, artifact)
             entries = manifest.entries
             source.caps.check(
@@ -385,6 +416,13 @@ async def _capture(
                 manifest,
             )
             contents = await _read_all(reader, entries, manifest.contents)
+            sources = [reader.entries.get(e.path) for e in entries]
+            # After the bytes, so whoever saved them is among these.
+            people = (
+                {user_id}
+                if artifact.space_id is None
+                else await drive_files.secrets_of(artifact, [e for e in sources if e], actor)
+            )
     except ManifestEntryMissing:
         raise SnapshotRefused("file_missing") from None
     except ManifestTooLarge as e:
@@ -409,14 +447,17 @@ async def _capture(
         )
         raise SnapshotUnavailable(str(e)) from e
 
-    vault_secrets = await get_vault_secrets_for_redaction(user_id)
     files, blobs = await asyncio.to_thread(
         _seal,
         [(e.path, data) for e, data in zip(entries, contents)],
         get_redactor(),
-        vault_secrets,
+        await _secrets(people),
         not is_storage_enabled(),
     )
+    files = [
+        replace(f, entry_id=e.entry_id, entry_seq=e.changed_seq) if e else f
+        for f, e in zip(files, sources)
+    ]
     # Two paths to one file seal to the same bytes, which count once.
     source.caps.check(
         len(files),
@@ -436,7 +477,19 @@ async def _capture(
         title=title,
         root_refs=manifest.root_refs,
         absent=manifest.absent,
+        secrets_of=frozenset(people) if artifact.space_id else frozenset(),
     )
+
+
+async def _secrets(people: Iterable[str]) -> dict[str, str]:
+    secrets: dict[str, str] = {}
+    for person in sorted(people):
+        for name, value in (await get_vault_secrets_for_redaction(person)).items():
+            # Two people's secrets may share a name, and both are kept out.
+            while secrets.get(name, value) != value:
+                name += "'"
+            secrets[name] = value
+    return secrets
 
 
 async def _read_all(
@@ -517,7 +570,7 @@ def _html_title(data: bytes) -> str | None:
     return clip_title(html.unescape(text))
 
 
-async def _store_blobs(user_id: str, snapshot: Snapshot) -> None:
+async def store_blobs(user_id: str, snapshot: Snapshot) -> None:
     """Claim and register the blobs before the rows that name them, as
     transcripts store theirs, so the sweep's grace covers the gap."""
     try:
@@ -526,7 +579,7 @@ async def _store_blobs(user_id: str, snapshot: Snapshot) -> None:
         raise SnapshotUnavailable(str(e)) from e
 
 
-async def _announce(
+async def announce(
     user_id: str, snapshot: Snapshot, result: artifacts_db.PublishResult
 ) -> None:
     if not result.changed:
@@ -542,8 +595,23 @@ async def _announce(
     await publish_artifact_change(user_id, result.artifact)
 
 
-def _drift(snapshot: Snapshot, before: dict[str, str]) -> Drift:
-    now = {f.path: f.sha256 for f in snapshot.files}
+async def _held_now(artifact: Artifact, seq: int) -> dict[str, HeldFile]:
+    """Version ``seq``'s files by the paths the live ones have. A Drive file
+    renamed since keeps its old name here, so the rename shows as a change:
+    the link shows the name."""
+    held = await artifacts_db.get_held_files(artifact.artifact_id, seq)
+    if artifact.space_id is None:
+        return held
+    version = await artifacts_db.get_version(artifact.artifact_id, seq)
+    if version is None:
+        return {}
+    then = version.entry_path
+    now = posixpath.join(posixpath.dirname(artifact.path), posixpath.basename(then))
+    return {path_at(now, path_from(then, path)): file for path, file in held.items()}
+
+
+def _drift(snapshot: Snapshot, before: dict[str, HeldFile]) -> Drift:
+    now = {f.path: HeldFile(f.sha256, f.entry_id) for f in snapshot.files}
     return Drift(
         added=sorted(now.keys() - before.keys()),
         removed=sorted(before.keys() - now.keys()),
@@ -566,11 +634,11 @@ async def status(
     owner may leave out is what puts it over as often as not, and its box is
     the way back under. Raises ``SnapshotRefused`` or ``SnapshotUnavailable``."""
     try:
-        snapshot = await _capture(
+        snapshot = await capture(
             artifact,
             user_id=user_id,
             mode=ReadMode.OWNER,
-            source=_Walked(loaded=loaded, earlier=earlier),
+            source=Walked(loaded=loaded, earlier=earlier),
             actor=actor,
         )
     except SnapshotRefused as e:
@@ -581,7 +649,7 @@ async def status(
     against = artifact.shared_seq if artifact.shared else artifact.latest_seq
     if not against:
         return Status(snapshot, artifact.latest_seq, None, None)
-    before = await artifacts_db.get_version_hashes(artifact.artifact_id, against)
+    before = await _held_now(artifact, against)
     drift = _drift(snapshot, before)
     return Status(snapshot, artifact.latest_seq, bool(drift), drift or None)
 
@@ -607,21 +675,22 @@ async def publish(
     What the owner left out is kept only while the page still names it, or a
     path no page names any more fills the cap with a box the review never
     shows to clear."""
-    snapshot = await _capture(
+    snapshot = await capture(
         artifact,
         user_id=user_id,
         mode=ReadMode.OWNER,
-        source=_Walked(reviewed, loaded, earlier),
+        source=Walked(reviewed, loaded, earlier),
         actor=actor,
     )
     if reviewed_page is not None and snapshot.page_sha256 != reviewed_page:
         raise SnapshotRefused("files_changed", files=snapshot.entries)
-    await _store_blobs(user_id, snapshot)
+    await store_blobs(user_id, snapshot)
     try:
         result = await artifacts_db.publish_version(
             user_id=user_id,
             artifact_id=artifact.artifact_id,
             read=ReadBasis.of(artifact),
+            shown=Shown.of(artifact),
             files=snapshot.files,
             title=snapshot.title,
             label=label,
@@ -630,18 +699,19 @@ async def publish(
                 e.path for e in snapshot.entries if e.reason == REASON_LOADED
             ],
             left_out_files=[e.path for e in snapshot.left_out],
+            secrets_of=snapshot.secrets_of,
         )
     except LeftOutChanged:
         # The list a walk with the new choice finds is unknown without reading
         # again, which the owner's review does once it hears of the change.
         raise SnapshotRefused("files_changed", files=snapshot.entries) from None
-    await _announce(user_id, snapshot, result)
+    await announce(user_id, snapshot, result)
     activity.record(
         actor or user_id, Action.FILE_PUBLISHED, resource=("artifact", artifact.artifact_id),
         workspace_id=artifact.workspace_id,
         detail={
             "path": artifact.path, "version": result.seq, "shared_now": result.shared_now,
-            **({"audience": artifact.audience} if artifact.audience else {}),
+            **audience_detail(artifact),
         },
     )
     return result
@@ -652,8 +722,23 @@ def record_unshared(user_id: str, artifact: Artifact) -> None:
     stops one."""
     activity.record(
         user_id, Action.FILE_UNSHARED, resource=("artifact", artifact.artifact_id),
-        workspace_id=artifact.workspace_id, detail={"path": artifact.path},
+        workspace_id=artifact.workspace_id,
+        detail={"path": artifact.path, **_drive_detail(artifact)},
     )
+
+
+def _drive_detail(artifact: Artifact) -> dict[str, Any]:
+    return {"drive_space": artifact.space_id} if artifact.space_id else {}
+
+
+def audience_detail(artifact: Artifact) -> dict[str, Any]:
+    """Who a file's link opens to and which Drive it is in, as the activity
+    log says it."""
+    return {
+        **({"audience": artifact.audience} if artifact.audience else {}),
+        **({"team_id": artifact.audience_team_id} if artifact.audience_team_id else {}),
+        **_drive_detail(artifact),
+    }
 
 
 async def keep(
@@ -671,14 +756,14 @@ async def keep(
     leaves it as it was. A shared record's visitors stay on their version.
     Raises ``SnapshotRefused``, ``SnapshotUnavailable`` or, for a share or a
     version landing during the read, ``SharingChanged`` or ``VersionMoved``."""
-    snapshot = await _capture(
+    snapshot = await capture(
         artifact,
         user_id=user_id,
         mode=ReadMode.OWNER,
-        source=_Walked(loaded=loaded, earlier=earlier),
+        source=Walked(loaded=loaded, earlier=earlier),
         actor=actor,
     )
-    await _store_blobs(user_id, snapshot)
+    await store_blobs(user_id, snapshot)
     try:
         result = await artifacts_db.keep_version(
             user_id=user_id,
@@ -693,7 +778,7 @@ async def keep(
     except LeftOutChanged:
         # As for a publish: the list with the new choice is unknown unread.
         raise SnapshotRefused("files_changed", files=snapshot.entries) from None
-    await _announce(user_id, snapshot, result)
+    await announce(user_id, snapshot, result)
     return result.artifact
 
 
@@ -745,13 +830,13 @@ async def _read_legacy(artifact: Artifact) -> Artifact:
         raise SnapshotUnavailable("workspace gone")
     user_id = workspace["user_id"]
     try:
-        snapshot = await _capture(
+        snapshot = await capture(
             artifact,
             user_id=user_id,
             mode=ReadMode.WARM_OR_STORED,
-            source=_Listed(_frozen_list(artifact), caps=_LEGACY_CAPS),
+            source=Listed(frozen_list(artifact), caps=_LEGACY_CAPS),
         )
-        await _store_blobs(user_id, snapshot)
+        await store_blobs(user_id, snapshot)
         result = await artifacts_db.legacy_version(
             user_id=user_id,
             artifact_id=artifact.artifact_id,
@@ -778,224 +863,5 @@ async def _read_legacy(artifact: Artifact) -> Artifact:
             )
             await publish_artifact_change(user_id, refused)
         raise LegacyRefused(e.code) from None
-    await _announce(user_id, snapshot, result)
+    await announce(user_id, snapshot, result)
     return result.artifact
-
-
-async def keep_updated_after_turn(*, workspace_id: str, user_id: str) -> None:
-    """Cut a version of each artifact in the workspace that follows turns
-    (``Artifact.follows_turns``) whose files changed. Never raises.
-
-    Reads only a session this worker holds: a stored copy can lag the
-    computer, and a version cut from it could undo the one before. No warm
-    session means no check this turn; the next turn's end looks again.
-
-    ``user_id`` is whoever's turn or change it follows. The records, their
-    blobs and versions are the workspace owner's, which in a shared workspace
-    is its holder, not the member who acted, so the pass works as the owner.
-    """
-    try:
-        kept = await artifacts_db.list_kept_updated(workspace_id)
-        if not kept:
-            return
-        workspace = await db_get_workspace(workspace_id)
-        if not workspace or not workspace.get("user_id"):
-            return
-        owner_id = str(workspace["user_id"])
-        kept = await _release_unlisted(kept, workspace_id=workspace_id, user_id=owner_id)
-        if not kept or workspace.get("status") != "running":
-            return
-        for artifact in kept:
-            await _keep_one(artifact, owner_id)
-    except Exception:
-        logger.warning(
-            "Keeping artifacts updated in workspace %s failed",
-            workspace_id,
-            exc_info=True,
-        )
-
-
-#: How long a keep, and the owner's last write to their preferences, is left
-#: alone before a record kept off the Dashboard list is let go: far past the
-#: moment between a pin's keep and its listing, and the removal's undo window.
-KEPT_RELEASE_GRACE = timedelta(minutes=10)
-
-
-async def _release_unlisted(
-    kept: list[Artifact], *, workspace_id: str, user_id: str
-) -> list[Artifact]:
-    """Let go of the records kept for a Dashboard the owner no longer lists,
-    here, where keeping them costs a read and a version: the web's release
-    after a removal is lost with a tab closed inside its undo window or a
-    request that failed. A list that cannot be read lets go of nothing.
-    Returns the records that still follow turns."""
-    cutoff = datetime.now(UTC) - KEPT_RELEASE_GRACE
-    if not any(a.kept_at is not None and a.kept_at < cutoff for a in kept):
-        return kept
-    listed = await dashboards.listed_pages(user_id)
-    if listed is None:
-        return kept
-    if all(a.artifact_id in listed for a in kept if a.kept):
-        return kept
-    released = await artifacts_db.release_unlisted(
-        user_id=user_id,
-        workspace_id=workspace_id,
-        listed=listed,
-        grace=KEPT_RELEASE_GRACE,
-    )
-    if not released:
-        return kept
-    now = {a.artifact_id: a for a in released}
-    for artifact in released:
-        logger.info(
-            "Artifact %s no longer kept: not on its owner's Dashboard list",
-            artifact.artifact_id,
-        )
-        await publish_artifact_change(user_id, artifact)
-    after = (now.get(a.artifact_id, a) for a in kept)
-    return [a for a in after if a.follows_turns]
-
-
-#: A burst of saves (an editor autosaving) waits this long and is read once.
-_CHANGE_SETTLE_S = 5.0
-
-
-def _change_pass_key(workspace_id: str) -> str:
-    return f"artifacts:keep-pass:{workspace_id}"
-
-
-def keep_updated_after_change(*, workspace_id: str, user_id: str) -> None:
-    """Run the turn's-end pass after the owner changed the workspace's files
-    outside a turn (the file panel's write, upload, delete), in the background,
-    so a Dashboard follows an edit now rather than at the next turn's end."""
-    from src.server.services.runs.coordinator import spawn_protected
-
-    spawn_protected(
-        _after_change(workspace_id, user_id),
-        f"artifacts-keep-updated-change-{workspace_id}",
-    )
-
-
-async def _after_change(workspace_id: str, user_id: str) -> None:
-    try:
-        if not await artifacts_db.list_kept_updated(workspace_id):
-            return
-        if not await _claim_change_pass(workspace_id):
-            return
-    except Exception:
-        logger.warning(
-            "Scheduling a keep-updated pass in workspace %s failed",
-            workspace_id,
-            exc_info=True,
-        )
-        return
-    # Past the claim's expiry, so a save landing once this pass may already be
-    # reading claims a pass of its own.
-    await asyncio.sleep(_CHANGE_SETTLE_S + 0.1)
-    await keep_updated_after_turn(workspace_id=workspace_id, user_id=user_id)
-
-
-async def _claim_change_pass(workspace_id: str) -> bool:
-    """Whether this change starts a pass: the first in the workspace's window,
-    on any worker, claims it, and the others' changes are read by that pass,
-    which reads after the window ends. The pass runs on the worker that took
-    the first change, which holds the warm session the read needs. Without
-    Redis every change runs its own pass, which costs reads, never a wrong
-    version: each cut is checked under the record's row lock."""
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    if not (cache.enabled and cache.client):
-        return True
-    try:
-        return bool(
-            await cache.client.set(
-                _change_pass_key(workspace_id),
-                1,
-                nx=True,
-                px=int(_CHANGE_SETTLE_S * 1000),
-            )
-        )
-    except Exception:
-        logger.debug("Claiming a keep-updated pass failed", exc_info=True)
-        return True
-
-
-async def _keep_one(artifact: Artifact, user_id: str) -> None:
-    try:
-        await _cut_after_turn(artifact, user_id)
-        return
-    except VersionMoved:
-        # The version that landed during the read may hold files read before
-        # these (another turn's end that began earlier and finished first), so
-        # it is looked at once more, on the record as it now stands.
-        fresh = await artifacts_db.get_artifact(artifact.artifact_id, user_id=user_id)
-    if not fresh or not fresh.follows_turns:
-        return
-    try:
-        await _cut_after_turn(fresh, user_id)
-    except VersionMoved:
-        logger.info("Not refreshing artifact %s: VersionMoved", artifact.artifact_id)
-
-
-async def _cut_after_turn(artifact: Artifact, user_id: str) -> None:
-    """One read and cut. ``VersionMoved`` is the caller's to act on."""
-    listed = _frozen_list(artifact)
-    # A kept record is walked again, since the owner's Dashboard follows the
-    # newest copy: a data file the page starts reading joins the next version
-    # without a review, and visitors follow only a version of the list they
-    # were given (``visitors_follow_turn``). A shared one not kept keeps to
-    # its list.
-    walk = artifact.kept
-    try:
-        snapshot = await _capture(
-            artifact,
-            user_id=user_id,
-            mode=ReadMode.WARM_ONLY,
-            source=_Walked() if walk else _Listed(listed),
-        )
-    except (SnapshotRefused, SnapshotUnavailable) as e:
-        logger.info("Not refreshing artifact %s: %s", artifact.artifact_id, e)
-        return
-    carried = {f.path for f in snapshot.files}
-    left_out = [e.path for e in snapshot.left_out]
-    # A listed file gone, maybe only while a rebuild runs: a version without it
-    # would stay without it, since the list never widens on its own. The link
-    # keeps its last version until the file is back or the owner's Update.
-    if not walk and set(listed) - carried - set(left_out):
-        logger.info(
-            "Not refreshing artifact %s: a listed file is gone", artifact.artifact_id
-        )
-        return
-    # A file the last version held that the page still names and is not there,
-    # maybe only while a rebuild runs or a failed turn left it half written:
-    # the walk drops it without a word, and the Dashboard would show the page
-    # without it. A file the page stopped naming may go.
-    if walk and snapshot.absent & set(
-        await artifacts_db.get_version_hashes(artifact.artifact_id, artifact.latest_seq)
-    ):
-        logger.info(
-            "Not refreshing artifact %s: a file its last version held is gone",
-            artifact.artifact_id,
-        )
-        return
-    # A share or unshare, or a file left out during the read, changes what
-    # these bytes may give visitors; the next turn's end looks again.
-    try:
-        await _store_blobs(user_id, snapshot)
-        result = await artifacts_db.turn_version(
-            user_id=user_id,
-            artifact_id=artifact.artifact_id,
-            read=ReadBasis.of(artifact),
-            files=snapshot.files,
-            title=snapshot.title,
-            left_out=left_out,
-        )
-    except (SnapshotUnavailable, LeftOutChanged, SharingChanged) as e:
-        logger.info(
-            "Not refreshing artifact %s: %s",
-            artifact.artifact_id,
-            type(e).__name__,
-        )
-        return
-    await _announce(user_id, snapshot, result)

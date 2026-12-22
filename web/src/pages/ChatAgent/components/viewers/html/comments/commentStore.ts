@@ -1,7 +1,7 @@
 import { createContext, use, type ComponentType, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { TFunction } from 'i18next';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
-import type { Artifact, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentMessage, ArtifactKind, ArtifactTarget } from '@/types/api';
+import type { Artifact, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentMessage, TargetKind, ArtifactTarget } from '@/types/api';
 import { targetFor } from '@/lib/artifactTarget';
 import type { OtherTimeframes } from '../../../artifactComments/useOtherTimeframes';
 import type { ComposerMode } from './CommentComposer';
@@ -14,7 +14,7 @@ import type { CommentTarget } from '../../../../utils/api/artifacts';
  * (`ArtifactTarget`); `post` is a file on a group chat's message, named by
  * the store that keeps its comments, which nothing else reads.
  */
-export type CommentPlaceKind = ArtifactKind | 'post';
+export type CommentPlaceKind = TargetKind | 'post';
 
 export interface CommentPlace {
   kind: CommentPlaceKind;
@@ -108,7 +108,7 @@ export interface CommentCalls {
  */
 export type StoreSending = { moves: OwnerMoves; calls?: never } | { calls: CommentCalls; moves?: never };
 
-export type OwnerMoves = LayerSending & { kind: ArtifactKind };
+export type OwnerMoves = LayerSending & { kind: TargetKind };
 
 /** How a card names who wrote a message, where a store's writers are not only the owner and the agent. */
 export interface CommentWriter {

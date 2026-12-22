@@ -117,11 +117,13 @@ _CONTENTS_SQL = """
 
 _ENTRIES_SQL = """
     INSERT INTO drive_entries (entry_id, space_id, path, path_key, parent, name, kind,
-                               head_seq, changed_seq, created_at, modified_at)
+                               head_seq, changed_seq, created_at, modified_at, past_savers)
     SELECT u.made, %(space)s, u.path, u.key, u.parent, u.name, e.kind,
            CASE WHEN e.kind = 'file' THEN 1 END, %(seq)s,
            CASE WHEN %(moved)s THEN e.created_at ELSE now() END,
-           CASE WHEN %(moved)s THEN e.modified_at ELSE now() END
+           CASE WHEN %(moved)s THEN e.modified_at ELSE now() END,
+           ARRAY(SELECT unnest(e.past_savers) UNION
+                 SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = e.entry_id)
       FROM unnest(%(ids)s::uuid[], %(made)s::uuid[], %(paths)s::text[], %(keys)s::text[],
                   %(parents)s::text[], %(names)s::text[])
            AS u(id, made, path, key, parent, name)

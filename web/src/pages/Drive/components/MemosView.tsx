@@ -18,6 +18,7 @@ import { whoLabel } from '../who';
 import { DriveViews } from './DriveViews';
 import { EntryGlyph } from './EntryGlyph';
 import { CommentMarker } from './CommentMarker';
+import { SharedMarker } from './SharedMarker';
 import { EntryName } from './EntryName';
 import { RowOpener } from './RowOpener';
 import { RowsSkeleton } from './RowsSkeleton';
@@ -57,6 +58,7 @@ function MemoRow({ memo, compact, active, onTicker }: {
           <span className="drive-row-text">
             <span className="drive-row-title">
               <EntryName name={entry.name} className="drive-row-name" />
+              <SharedMarker entry={entry} />
               <CommentMarker entry={entry} />
             </span>
             <span className="drive-row-sub">

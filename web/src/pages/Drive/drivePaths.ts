@@ -72,6 +72,17 @@ export function driveLinkPath(dir: string, ref: string, rooted?: boolean): strin
   return joinDrivePath((rooted ?? parsed.absolute) ? '' : dir, parsed.path);
 }
 
+/**
+ * Where a published version holds what its document in `dir` names. A
+ * version's paths start at the folder its files share, `dropped` folders below
+ * the space's top. A reference is read from where the document was, since one
+ * from the top (`/A/logo.png`) or climbing past that folder (`../../A/logo.png`)
+ * spells the folders the version leaves out.
+ */
+export function versionPath(dir: string, ref: string, dropped: number): string {
+  return driveLinkPath(`${'-/'.repeat(dropped)}${dir}`, ref).split('/').slice(dropped).join('/');
+}
+
 /** A file a Drive file in `dir` of `space` links to: a Drive path in the space it names, else as `driveLinkPath` reads it. */
 export function linkedFile(space: string, dir: string, ref: string): { space: string; path: string } {
   const info = classifyAgentPath(ref);

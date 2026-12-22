@@ -28,6 +28,11 @@ describe('linkStanding for a thread', () => {
     });
   });
 
+  it("counts a file's link to one team as a members' link", () => {
+    const team = linkStanding({ ...base, surface: 'file', publicLinks: false, linkOn: true, audience: 'team', audiences: ['organization'] });
+    expect(team).toMatchObject({ state: 'open', membersOnly: true, picker: { value: 'team' }, note: null });
+  });
+
   it('turns the members link on under a rule against public links, and says so', () => {
     const s = thread({ publicLinks: false, audiences: ['public', 'organization'] });
     expect(s).toMatchObject({ state: 'open', turnsOnToMembers: true, picker: null });

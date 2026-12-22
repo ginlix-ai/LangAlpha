@@ -677,9 +677,13 @@ async def _changing_both(
 async def _handed_on(space: Space, tx: writes.Tx) -> None:
     """What follows a commit: a ``changes`` call waiting on the space wakes
     when the change shows there, and each file given a new head is handed
-    on."""
+    on. A link kept updated follows the files it carries."""
+    from src.server.services.artifacts.drive_links import follow_change
+
     if tx.changed:
         await feed.announce(space.space_id)
+        if space.purpose == "files":
+            follow_change(space)
     for entry in tx.heads:
         extract.after_write(space, entry)
 

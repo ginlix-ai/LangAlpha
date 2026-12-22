@@ -871,7 +871,7 @@ class RunCoordinator:
         if not workspace_id or not user_id:
             return
         try:
-            from src.server.services.artifacts.snapshot import keep_updated_after_turn
+            from src.server.services.artifacts.following import keep_updated_after_turn
 
             spawn_protected(
                 keep_updated_after_turn(

@@ -1,8 +1,9 @@
 import React, { Suspense, useEffect } from 'react';
-import { useParams, useSearchParams } from 'react-router';
+import { Navigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Loader } from '@/components/ui/loader';
 import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
+import { driveHref } from '@/lib/driveLinks';
 import { queryKeys } from '@/lib/queryKeys';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiErrorObject, apiErrorStatus, retryUnlessClientError } from '@/api/errors';
@@ -58,6 +59,8 @@ function titleOf(data: ShareMetadata): string {
       return data.access === 'public' ? data.title || data.name : data.name;
     case 'app':
       return data.title;
+    case 'drive':
+      return data.name;
     default:
       data satisfies never;
       return '';
@@ -155,6 +158,8 @@ export default function SharePage(): React.ReactElement {
       );
     case 'app':
       return <SharedAppView key={shareToken} code={shareToken} metadata={data} />;
+    case 'drive':
+      return <Navigate to={driveHref({ space: data.drive.space, file: data.drive.path })} replace />;
     default:
       // A kind from a newer server than this tab: say so rather than crash.
       data satisfies never;

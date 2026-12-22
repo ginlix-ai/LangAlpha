@@ -5,6 +5,10 @@ first two and nothing else: every other route takes its record through
 is its owner's alone, in their Home, which is never shared, and answers as
 not found while the ``drive`` feature is off for them.
 
+A shared Drive file has a link of its own (``drive_link``), which the routes
+that share, publish and version take too (``reached_link``), for anyone who
+may change the file (``services/artifacts/drive_links``).
+
 A shared workspace's members use them as its owner does: the record is the
 holder's, read and written as the holder's rows (``Access.owner_id``), while
 who acted is the member, and who a link may open to is judged by the
@@ -29,6 +33,7 @@ from src.server.app.artifacts.models import (
     ArtifactThreadResponse,
     AudienceRequest,
     ArtifactVersionResponse,
+    AudienceTeam,
     BindRequest,
     CHART_ID_CHARS,
     ChartRecordsResponse,
@@ -36,6 +41,7 @@ from src.server.app.artifacts.models import (
     DestinationsResponse,
     DestinationThreadsResponse,
     DriftResponse,
+    DrivePlace,
     KeepUpdatedRequest,
     KeptRequest,
     LeftOutRequest,
@@ -49,14 +55,16 @@ from src.server.app.artifacts.models import (
 )
 from src.server.services.workspace_files import owner_work_dir
 from src.server.database import artifacts as artifacts_db
-from src.server.database.artifacts import Artifact, RecordKind
+from src.server.database.artifacts import Artifact, RecordKind, Shown
 from src.server.database.conversation import thread_reach
+from src.server.app.drive_http import http_error
 from src.server.database.drive.reads import live_file
+from src.server.database.drive.records import Space
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.share_codes import share_path
 from src.server.models.chart_layer import normalize_chart_id, normalize_chart_symbol
 from src.server.services.drive import service as drive
-from src.server.services.artifacts import snapshot
+from src.server.services.artifacts import drive_links, snapshot
 from src.server.services.artifacts.events import publish_artifact_change
 from src.server.services.artifacts.grants import (
     grant_prefix,
@@ -69,10 +77,14 @@ from src.server.services.activity import Action
 from src.server.services.share_audience import (
     ORGANIZATION,
     PUBLIC,
+    TEAM,
     link_audience,
     offered,
     refuse_public_link_of,
     require_members_audience,
+    require_team_audience,
+    shown_audience,
+    teams_offered,
 )
 from src.server.services.preview_base import artifact_base
 from src.server.services.served_paths import may_be_artifact
@@ -157,13 +169,25 @@ def _snapshot_errors() -> Iterator[None]:
         ) from None
 
 
-async def owned(artifact_id: str, user_id: str) -> Artifact:
-    return (await reached_file(artifact_id, user_id))[0]
+async def reached_link(
+    artifact_id: str, caller: str
+) -> tuple[Artifact, Access, Space | None]:
+    """``reached_file`` for a route that shares, publishes or versions, which
+    a Drive file's link takes too: with it the space the file is in, whose
+    rows the link is (``Space.bytes_owner``)."""
+    try:
+        found = await drive_links.reached(path_id(artifact_id), caller)
+    except drive.DriveError as e:
+        raise http_error(e) from None
+    if found is None:
+        return *await reached_file(artifact_id, caller), None
+    artifact, space = found
+    return artifact, Access(space.bytes_owner), space
 
 
 async def reached_file(artifact_id: str, caller: str) -> tuple[Artifact, Access]:
-    """``reached`` for a route only a file takes (sharing, publishing,
-    keeping, versions): a chart's id is not found there."""
+    """``reached`` for a route only a workspace file takes (keeping, a grant
+    to its versions): a chart's id is not found there."""
     artifact, access = await reached(artifact_id, caller)
     if artifact.kind != "file":
         raise not_found()
@@ -203,11 +227,23 @@ async def reached(artifact_id: str, caller: str) -> tuple[Artifact, Access]:
     return artifact, access
 
 
-async def _response(artifact: Artifact, user_id: str, viewer: str) -> ArtifactResponse:
+async def link_response(artifact: Artifact, space: Space, viewer: str) -> ArtifactResponse:
+    return await _response(artifact, space.bytes_owner, viewer, space)
+
+
+async def _response(
+    artifact: Artifact, user_id: str, viewer: str, space: Space | None = None
+) -> ArtifactResponse:
     """``user_id`` is the record's owner: the holder's for a shared
-    workspace, whose comments and links they are. A thread it is bound to
-    that ``viewer`` does not reach is left out, as is everything of it."""
-    counts = await artifacts_db.comment_counts(artifact.artifact_id, user_id=user_id)
+    workspace, whose comments and links they are, and ``space``'s for a Drive
+    link, which has no comments. A thread it is bound to that ``viewer`` does
+    not reach is left out, as is everything of it."""
+    counts = (
+        await artifacts_db.comment_counts(artifact.artifact_id, user_id=user_id)
+        if space is None
+        else artifacts_db.CommentCounts(0, 0)
+    )
+    teams = await teams_offered(user_id, viewer) if artifact.kind in ("file", "drive_link") else []
     bound = artifact.bound_thread_id
     if bound and viewer != user_id and await thread_reach.hidden([bound], viewer):
         bound = None
@@ -221,6 +257,7 @@ async def _response(artifact: Artifact, user_id: str, viewer: str) -> ArtifactRe
         name=artifact.name,
         shared=artifact.shared,
         shared_at=artifact.shared_at,
+        revision=artifact.revision,
         keep_updated=artifact.keep_updated,
         kept=artifact.kept,
         latest_seq=artifact.latest_seq,
@@ -230,14 +267,24 @@ async def _response(artifact: Artifact, user_id: str, viewer: str) -> ArtifactRe
         unread=counts.unread,
         created_at=artifact.created_at,
         legacy_refused=artifact.legacy_refused,
-        audience=link_audience(artifact.audience),
+        audience=shown_audience(artifact.audience, artifact.audience_team_id),
+        team_id=artifact.audience_team_id,
+        team_name=next((t.name for t in teams if t.id == artifact.audience_team_id), None),
         audiences=await offered(user_id, link_audience(artifact.audience)),
+        teams=[AudienceTeam(id=t.id, name=t.name) for t in teams],
+        drive=DrivePlace(
+            space_id=space.space_id, space=space.folder, entry_id=artifact.entry_id or ""
+        )
+        if space
+        else None,
     )
 
 
-async def _changed(user_id: str, artifact: Artifact, viewer: str) -> ArtifactResponse:
+async def _changed(
+    user_id: str, artifact: Artifact, viewer: str, space: Space | None = None
+) -> ArtifactResponse:
     await publish_artifact_change(user_id, artifact)
-    return await _response(artifact, user_id, viewer)
+    return await _response(artifact, user_id, viewer, space)
 
 
 def artifact_path(workspace: dict[str, Any], path: str) -> tuple[str, str]:
@@ -408,7 +455,7 @@ async def get_artifact(artifact_id: str, x_user_id: CurrentUserId) -> ArtifactRe
 async def update_artifact(
     artifact_id: str, body: KeepUpdatedRequest, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
-    current, access = await reached_file(artifact_id, x_user_id)
+    current, access, space = await reached_link(artifact_id, x_user_id)
     if current.shared:
         # Each later version a kept-updated link cuts reaches its visitors.
         await refuse_link_change(access)
@@ -417,8 +464,13 @@ async def update_artifact(
             user_id=access.owner_id,
             artifact_id=path_id(artifact_id),
             keep_updated=body.keep_updated,
+            shown=body.shown.as_record() if body.shown and body.keep_updated else None,
         )
-    return await _changed(access.owner_id, artifact, x_user_id)
+    if space is not None and body.keep_updated:
+        # What changed while it was off goes out now, as a workspace file's
+        # does at its next turn's end, which a Drive file may never have.
+        drive_links.follow_change(space)
+    return await _changed(access.owner_id, artifact, x_user_id, space)
 
 
 @router.put("/{artifact_id}/kept", response_model=ArtifactResponse)
@@ -458,18 +510,18 @@ async def set_file_left_out(
     """Take a file the page does not need to draw off what a publish carries, or
     put it back. A file the page loads goes along regardless, so naming one here
     changes nothing."""
-    artifact, access = await reached_file(artifact_id, x_user_id)
+    artifact, access, space = await reached_link(artifact_id, x_user_id)
     with db_errors():
         artifact = await artifacts_db.set_left_out(
+            artifact,
             user_id=access.owner_id,
-            artifact_id=artifact.artifact_id,
             path=body.path,
             left_out=body.left_out,
             cap=_MAX_LEFT_OUT,
         )
     if body.left_out and body.path not in artifact.left_out_files:
         raise HTTPException(status_code=422, detail="too_many_left_out")
-    return await _changed(access.owner_id, artifact, x_user_id)
+    return await _changed(access.owner_id, artifact, x_user_id, space)
 
 
 # --- where comments go -------------------------------------------------------
@@ -609,7 +661,7 @@ async def get_status_unreported(
 async def _status(
     artifact_id: str, user_id: str, loaded: tuple[str, ...], earlier: tuple[str, ...]
 ) -> StatusResponse:
-    artifact, access = await reached_file(artifact_id, user_id)
+    artifact, access, space = await reached_link(artifact_id, user_id)
     with _snapshot_errors():
         found = await snapshot.status(
             artifact,
@@ -625,7 +677,7 @@ async def _status(
     # Only a path warning or a cap offers a repair. Ordinary status reads
     # need no lookup of other links in the workspace.
     overlap = False
-    if over or root_refs:
+    if (over or root_refs) and space is None:
         overlap = await artifacts_db.shared_on_other_auto_link(
             artifact, [entry.path for entry in entries]
         )
@@ -656,11 +708,16 @@ async def publish_artifact(
     and is shared at that version. A version cut during the read is a 409
     ``version_moved``: publishing again reads the file anew. A stopped
     computer's page that loads from a library folder is a 409
-    ``needs_computer``, as for status.
+    ``needs_computer``, as for status. A link that no longer stands as it was
+    ``shown`` (another member of a shared Drive or workspace opened it to
+    others, or stopped it) is a 409 ``sharing_changed``.
     """
-    artifact, access = await reached_file(artifact_id, x_user_id)
+    artifact, access, space = await reached_link(artifact_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
+    if body.shown is not None:
+        with db_errors():
+            body.shown.as_record().check(artifact)
     if link_audience(artifact.audience) == ORGANIZATION:
         await require_members_audience(owner_id)
     elif access.is_shared:
@@ -672,6 +729,7 @@ async def publish_artifact(
                 user_id=owner_id,
                 artifact_id=artifact.artifact_id,
                 audience=ORGANIZATION,
+                shown=Shown.of(artifact),
             )
     else:
         await refuse_public_link_of(owner_id)
@@ -687,11 +745,14 @@ async def publish_artifact(
             earlier=tuple(body.earlier),
             reviewed_page=body.page_sha256,
         )
+    if space is not None and result.artifact.keep_updated:
+        # A save during the read may have run its pass before this was shared.
+        drive_links.follow_change(space)
     version = await artifacts_db.get_version(artifact.artifact_id, result.seq)
     if version is None:
         raise not_found()
     return PublishResponse(
-        artifact=await _response(result.artifact, owner_id, x_user_id),
+        artifact=await _response(result.artifact, owner_id, x_user_id, space),
         version=ArtifactVersionResponse.model_validate(version),
         cut=result.cut,
     )
@@ -702,25 +763,36 @@ async def set_audience(
     artifact_id: str, body: AudienceRequest, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
     """Who the link opens to. Members of the owner's organization only, which
-    the owner must be an active member of to choose, or anyone, which on a
-    shared link is turning on a public link (``public_links``). Holds on every
-    visitor's next request; a member's grant opens nothing once the link opens
-    to anyone, and an anonymous one nothing once it opens to members."""
-    artifact, access = await reached_file(artifact_id, x_user_id)
+    the owner must be an active member of to choose, members of one team of it
+    the caller is in, or anyone, which on a shared link is turning on a public
+    link (``public_links``). Holds on every visitor's next request; a member's
+    grant opens nothing once the link opens to anyone, and an anonymous one
+    nothing once it opens to members. A link that no longer stands as it was
+    ``shown`` is a 409 ``sharing_changed``, as for a publish."""
+    artifact, access, space = await reached_link(artifact_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
-    before = link_audience(artifact.audience)
-    if body.audience == ORGANIZATION:
+    shown = body.shown.as_record() if body.shown else None
+    if body.stored == (artifact.audience, artifact.audience_team_id) and shown in (
+        None,
+        Shown.of(artifact),
+    ):
+        return await _response(artifact, owner_id, x_user_id, space)
+    if body.audience == PUBLIC:
+        # A shared space's never opens to anyone, shared yet or not.
+        if artifact.shared or space is not None:
+            await refuse_public_link_of(owner_id)
+    else:
         await require_members_audience(owner_id)
-    elif artifact.shared and before != PUBLIC:
-        await refuse_public_link_of(owner_id)
-    if body.audience == before:
-        return await _response(artifact, owner_id, x_user_id)
+        if body.audience == TEAM:
+            await require_team_audience(owner_id, x_user_id, body.team_id or "")
     with db_errors():
         artifact = await artifacts_db.set_audience(
             user_id=owner_id,
             artifact_id=artifact.artifact_id,
-            audience=ORGANIZATION if body.audience == ORGANIZATION else None,
+            audience=body.stored[0],
+            team_id=body.team_id,
+            shown=shown,
         )
     activity.record(
         x_user_id,
@@ -731,9 +803,11 @@ async def set_audience(
             "path": artifact.path,
             "audience": body.audience,
             "shared": artifact.shared,
+            **({"team_id": body.team_id} if body.team_id else {}),
+            **({"drive_space": space.space_id} if space else {}),
         },
     )
-    return await _changed(owner_id, artifact, x_user_id)
+    return await _changed(owner_id, artifact, x_user_id, space)
 
 
 @router.post("/{artifact_id}/unshare", response_model=ArtifactResponse)
@@ -742,21 +816,21 @@ async def unshare_artifact(
 ) -> ArtifactResponse:
     """Stop sharing; the versions stay, and publishing again resumes at the
     same link."""
-    _, access = await reached_file(artifact_id, x_user_id)
+    _, access, space = await reached_link(artifact_id, x_user_id)
     await refuse_link_change(access)
     with db_errors():
         artifact = await artifacts_db.unshare(
             user_id=access.owner_id, artifact_id=path_id(artifact_id)
         )
     snapshot.record_unshared(x_user_id, artifact)
-    return await _changed(access.owner_id, artifact, x_user_id)
+    return await _changed(access.owner_id, artifact, x_user_id, space)
 
 
 @router.get("/{artifact_id}/versions")
 async def list_versions(
     artifact_id: str, x_user_id: CurrentUserId
 ) -> dict[str, list[ArtifactVersionResponse]]:
-    artifact = await owned(artifact_id, x_user_id)
+    artifact, _, _ = await reached_link(artifact_id, x_user_id)
     versions = await artifacts_db.list_versions(artifact.artifact_id)
     return {"versions": [ArtifactVersionResponse.model_validate(v) for v in versions]}
 

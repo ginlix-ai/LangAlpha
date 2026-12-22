@@ -53,7 +53,9 @@
     "restore": "恢复",
     "markMemo": "标为备忘录",
     "unmarkMemo": "取消备忘录标记",
-    "record": "记录"
+    "record": "记录",
+    "share": "通过链接分享",
+    "shareShort": "分享"
   },
   "file": {
     "version": "v{{seq}}",
@@ -301,7 +303,9 @@
     "personal": "在那里只有你能打开它。",
     "toTrash": "原文件会连同之前的版本一起移到 {{from}} 的回收站。",
     "open": "打开",
-    "within": "{{space}} 的 {{folder}}"
+    "within": "{{space}} 的 {{folder}}",
+    "anyLinkStops": "指向它的分享链接将失效。",
+    "linkStops_other": "其中 {{count}} 个分享链接将失效。"
   },
   "saveCopy": {
     "title": "将 {{name}} 保存到 Drive",
@@ -387,5 +391,10 @@
     "onVersion": "v{{seq}} 上",
     "onVersionTitle": "在版本 {{seq}} 上留下的评论，仅供查看",
     "seeOnVersion": "在 v{{seq}} 上查看"
+  },
+  "link": {
+    "sharedPublic": "已通过链接分享给所有人",
+    "sharedOrganization": "已通过链接分享给组织",
+    "sharedTeam": "已通过链接分享给一个团队"
   }
 }

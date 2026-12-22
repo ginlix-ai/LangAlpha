@@ -191,16 +191,42 @@ async def _drop(tx: Tx, ids: list[str], roles: tuple[str, ...], before: int | No
     if clearing:
         await tx.cur.execute("SELECT set_config('drive.clearing', 'on', true)")
     rows = await tx.all(
-        f"WITH {HISTORY_SQL}"
+        f"WITH {HISTORY_SQL}, gone AS ("
         " DELETE FROM drive_versions v USING history h"
         " WHERE v.entry_id = h.entry_id AND v.seq = h.seq AND h.role = ANY(%(roles)s)"
         " AND (%(before)s::int IS NULL OR v.seq < %(before)s::int)"
-        " RETURNING v.sha256",
+        " RETURNING v.entry_id, v.sha256, v.actor_user_id),"
+        # Whose secrets a link to the file keeps out (``reads.writers_of``).
+        " kept AS (UPDATE drive_entries e SET past_savers = ARRAY("
+        "SELECT unnest(e.past_savers) UNION SELECT unnest(g.savers))"
+        " FROM (SELECT entry_id, array_agg(DISTINCT actor_user_id::text) AS savers"
+        " FROM gone GROUP BY entry_id) g"
+        " WHERE e.entry_id = g.entry_id AND NOT g.savers <@ e.past_savers)"
+        " SELECT sha256 FROM gone",
         {"ids": ids, "max": tx.limits.history.max_bytes, "roles": list(roles), "before": before},
     )
     if clearing:
         await tx.cur.execute("SELECT set_config('drive.clearing', 'off', true)")
     return [r["sha256"] for r in rows]
+
+
+async def carry_savers(tx: Tx, ids: list[str], srcs: list[str]) -> None:
+    """Remember for each file of ``ids`` everyone who saved the file at its
+    place in ``srcs``, whose bytes it was just given (``reads.writers_of``).
+    One it did not know is a change of the file, even where the bytes were its
+    own already: a link kept updated has their secrets to keep out too."""
+    await tx.cur.execute(
+        "UPDATE drive_entries t SET changed_seq = %s, past_savers = ARRAY("
+        "SELECT unnest(t.past_savers || n.savers))"
+        " FROM (SELECT u.id, ARRAY(SELECT unnest(s.past_savers) UNION"
+        " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = s.entry_id"
+        " EXCEPT SELECT unnest(d.past_savers) EXCEPT"
+        " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = d.entry_id) AS savers"
+        " FROM unnest(%s::uuid[], %s::uuid[]) AS u(id, src)"
+        " JOIN drive_entries s ON s.entry_id = u.src JOIN drive_entries d ON d.entry_id = u.id) n"
+        " WHERE t.entry_id = n.id AND n.savers <> '{}'",
+        (await tx.seq(), ids, srcs),
+    )
 
 
 async def keep(tx: Tx, ids: list[str], *, saved: bool) -> tuple[int, int]:

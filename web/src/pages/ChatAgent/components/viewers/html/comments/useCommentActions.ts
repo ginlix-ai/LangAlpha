@@ -12,7 +12,7 @@ import {
   updateArtifactComment,
   type CommentTarget,
 } from '@/pages/ChatAgent/utils/api/artifacts';
-import type { ArtifactComment, ArtifactCommentAnchor, ArtifactKind, ArtifactTarget, CommentPicture } from '@/types/api';
+import type { ArtifactComment, ArtifactCommentAnchor, TargetKind, ArtifactTarget, CommentPicture } from '@/types/api';
 import { sendLook, type CommentSendStore } from '../../../artifactComments/commentSendStore';
 import type { ArtifactCommentSender } from '../../../artifactComments/sendContext';
 import type { SendLook } from '../../../artifactComments/commentSendStore';
@@ -86,7 +86,7 @@ export function useCommentActions({ workspaceId, sender, sends, entryId = null }
   const queryClient = useQueryClient();
   const ensure = useEnsureArtifact();
 
-  const settle = useCallback((id: string, kind: ArtifactKind, comment: ArtifactComment | null, removedId?: string) => {
+  const settle = useCallback((id: string, kind: TargetKind, comment: ArtifactComment | null, removedId?: string) => {
     queryClient.setQueryData<ArtifactComment[]>(queryKeys.artifacts.comments(id), (prev) => {
       if (removedId) return prev?.filter((c) => c.comment_id !== removedId);
       if (!comment) return prev;

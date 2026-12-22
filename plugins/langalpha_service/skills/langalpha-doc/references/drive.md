@@ -67,6 +67,10 @@ Where the user belongs to an organization, `.agents/drive/` also holds `org/`, w
 - The shared spaces of one organization may draw on one allowance; `la drive usage --space <folder>` shows what the space holds and, where they share one, what all of them use.
 - `la drive history` and `la drive record` name the colleague who made a change.
 
+## Sharing a file by link
+
+To give people a link to a Drive file, the user opens it on the Drive page and presses Share, then chooses who can open it: anyone, their organization or one of their teams. Files in a team or organization Drive never open to anyone outside the organization. You cannot share one yourself.
+
 ## Knowledge bases
 
 Where the organization has the knowledge base, `.agents/drive/` also holds `kb-org/`, the organization's, and one `kb-team-<name>/` for each of the user's teams: what the organization or team settled and shares, such as its standards, procedures, templates, house views and company documents. Work stays in the Drive while it is drafted, a working memo included, and a member publishes it to a knowledge base once it is settled. To read, publish or change one, read `.agents/skills/knowledge-base/SKILL.md`; what follows is for answering the user.

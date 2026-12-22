@@ -11,6 +11,7 @@ import {
   type DriveCommentCounts,
   type DriveEntry,
   type DriveErrorType,
+  type DriveLinks,
   type DriveMemoPage,
   type DriveMemoQuery,
   type DriveMemoStatus,
@@ -146,6 +147,12 @@ export async function readPage(space: string, entryId: string, inject: DrivePage
     cache: 'no-store',
   });
   return res.data;
+}
+
+/** The space's files shared by link now. */
+export async function getDriveLinks(space: string): Promise<DriveLinks> {
+  const { data } = await api.get<{ links: DriveLinks }>(at(space, 'links'));
+  return data.links;
 }
 
 /** Open comments and unread answers per file, only for files with one of the two. */

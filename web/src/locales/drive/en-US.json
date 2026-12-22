@@ -54,7 +54,9 @@
     "restore": "Restore",
     "markMemo": "Mark as memo",
     "unmarkMemo": "Remove memo mark",
-    "record": "Record"
+    "record": "Record",
+    "share": "Share by link",
+    "shareShort": "Share"
   },
   "file": {
     "version": "v{{seq}}",
@@ -319,7 +321,10 @@
     "personal": "Only you can open it there.",
     "toTrash": "The original goes to the trash of {{from}}, with its earlier versions.",
     "open": "Open",
-    "within": "{{folder}} in {{space}}"
+    "within": "{{folder}} in {{space}}",
+    "linkStops_one": "Its shared link stops working.",
+    "anyLinkStops": "Any shared link to it stops working.",
+    "linkStops_other": "{{count}} shared links to files in it stop working."
   },
   "saveCopy": {
     "title": "Save {{name}} to Drive",
@@ -414,5 +419,10 @@
     "onVersion": "On v{{seq}}",
     "onVersionTitle": "Comments made on version {{seq}}, shown read only",
     "seeOnVersion": "See it on v{{seq}}"
+  },
+  "link": {
+    "sharedPublic": "Shared by link with anyone",
+    "sharedOrganization": "Shared by link with the organization",
+    "sharedTeam": "Shared by link with a team"
   }
 }

@@ -488,9 +488,10 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
 
     artifact = SimpleNamespace(
         artifact_id="a", code="c", workspace_id=W, path="x.md", name="x.md", shared=False,
+        space_id=None, audience_team_id=None,
         shared_at=None, keep_updated=False, kept=False, latest_seq=0, shared_seq=0,
         bound_thread_id=T, created_at="2026-11-16T00:00:00Z", legacy_refused=None, audience=None,
-        kind="file",
+        kind="file", revision=0,
     )
     counts = SimpleNamespace(open=0, unread=0)
     with patch.object(records.artifacts_db, "comment_counts", AsyncMock(return_value=counts)), \

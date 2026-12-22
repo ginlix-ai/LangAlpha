@@ -1,7 +1,9 @@
 import React, { Suspense, useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, HardDrive } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { toast } from '@/components/ui/use-toast';
+import { driveHref } from '@/lib/driveLinks';
 import { bodyMode } from '../ChatAgent/components/filePanel/fileBody';
 import { BridgedFrame, type FrameSource } from '../ChatAgent/components/viewers/html/BridgedFrame';
 import { ISOLATED_PAGE_SANDBOX, SERVED_HTML_SANDBOX } from '../ChatAgent/components/viewers/html/sandbox';
@@ -64,7 +66,9 @@ function VersionFrame({ metadata, title, onStale }: {
  */
 export default function SharedPageView({ code, metadata, onStale }: SharedPageViewProps): React.ReactElement {
   const { t } = useTranslation();
-  const { name, path, seq, frame_base: base } = metadata;
+  const navigate = useNavigate();
+  // For a viewer who reaches the file itself, in the Drive it was published from.
+  const { name, path, seq, frame_base: base, drive } = metadata;
   const label = metadata.title || name;
   const isHtml = bodyMode(path) === 'html';
   const prefix = versionPrefix(base, seq);
@@ -86,9 +90,18 @@ export default function SharedPageView({ code, metadata, onStale }: SharedPageVi
     <div className="share-page">
       <ShareTopBar
         name={label}
-        actions={isHtml
-          ? undefined
-          : <ShareTopBarAction icon={Download} label={t('filePanel:download')} onClick={download} disabled={busy} />}
+        actions={(drive || !isHtml) && (
+          <>
+            {drive && (
+              <ShareTopBarAction
+                icon={HardDrive}
+                label={t('filePanel:linkMenu.openInDrive')}
+                onClick={() => void navigate(driveHref({ space: drive.space, file: drive.path }))}
+              />
+            )}
+            {!isHtml && <ShareTopBarAction icon={Download} label={t('filePanel:download')} onClick={download} disabled={busy} />}
+          </>
+        )}
       />
       <div className="share-content">
         {isHtml
@@ -96,7 +109,7 @@ export default function SharedPageView({ code, metadata, onStale }: SharedPageVi
           : (
             <Suspense fallback={null}>
               {/* Scoped by the version too: an Update keeps the path and changes the bytes. */}
-              <FileBody scope={`share:${code}:v${seq}`} path={path} frameBase={prefix} onDownload={download} downloading={busy} onGone={onStale} />
+              <FileBody scope={`share:${code}:v${seq}`} path={path} frameBase={prefix} foldersDropped={metadata.folders_dropped} onDownload={download} downloading={busy} onGone={onStale} />
             </Suspense>
           )}
       </div>
