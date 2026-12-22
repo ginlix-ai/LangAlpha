@@ -161,7 +161,7 @@ RUN uv pip install --system --compile-bytecode \
     mcp==2.0.0 fastapi \
     pandas requests aiohttp "httpx[http2]" \
     numpy scipy scikit-learn statsmodels \
-    yfinance==1.8.0 exchange-calendars==4.13.2 edgartools==5.62.1 \
+    yfinance==1.9.0 exchange-calendars==4.13.2 edgartools==5.62.1 \
     matplotlib seaborn plotly \
     pillow opencv-python-headless scikit-image \
     openpyxl xlrd python-docx pypdf \

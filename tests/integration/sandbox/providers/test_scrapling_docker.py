@@ -141,7 +141,7 @@ class TestSandboxPackages:
         assert "OK" in r.stdout
 
     def test_curl_cffi_version(self, docker_image):
-        """yfinance 1.8.0 requires curl_cffi >= 0.17."""
+        """The sandbox yfinance pin requires curl_cffi >= 0.17."""
         r = _run_in_container(
             "python -c 'import curl_cffi; print(curl_cffi.__version__)'"
         )
@@ -162,8 +162,7 @@ class TestSandboxPackages:
             "python -c '"
             "import yfinance as yf; "
             "t = yf.Ticker(\"AAPL\"); "
-            "info = t.fast_info; "
-            "print(f\"price={info.last_price}\")'"
+            "print(\"price=\", t.info[\"regularMarketPrice\"])'"
         )
         assert r.returncode == 0, f"yfinance with curl_cffi failed: {r.stderr}"
         assert "price=" in r.stdout
