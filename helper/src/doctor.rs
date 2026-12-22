@@ -501,6 +501,8 @@ mod tests {
         assert_eq!(dns.name(), "dns_gateway");
         assert_eq!(dns.failure(), Some(Failure::Dns));
         assert!(dns.note.contains("edge"));
+        // The transport error also goes into last_error in remote health reports.
+        assert!(!dns.note.contains(&target.host));
         assert!(tcp.is_none() && key.is_none());
         Ok(())
     }

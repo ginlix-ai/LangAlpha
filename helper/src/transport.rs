@@ -200,8 +200,7 @@ async fn connect_with(
         .await
         .map_err(|(direct, wss): (_, anyhow::Error)| {
             wss.context(format!(
-                "direct SSH to {}:{} failed ({direct:#}), secure WebSocket unavailable",
-                target.host, target.port
+                "direct SSH failed ({direct}), secure WebSocket unavailable"
             ))
         })
 }
