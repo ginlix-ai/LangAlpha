@@ -257,6 +257,9 @@ export const reconnectToStream = async (
     for (const info of stripList) info.assistantMessageId = assistantMessageId;
   }
 
+  // Capture the stream's identity for both turn links and the idle gate.
+  // A replay stub at this position may belong to a run replaced by an edit.
+  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   // The bubble a dropped stream left: the same run continues on the new one,
   // and so does the model call the drop cut off, finish included.
   const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
@@ -264,6 +267,7 @@ export const reconnectToStream = async (
   // above all, finds the bubble that holds the turn (continuedBubbles.ts).
   const reconnectBubble = (turnIndex: number | undefined) => ({
     ...createAssistantMessage(assistantMessageId, turnIndex),
+    ...(attachedRunId && { replayRunId: attachedRunId }),
     ...(continuedId ? { continues: continuedId } : {}),
   });
   {
@@ -372,9 +376,6 @@ export const reconnectToStream = async (
     });
   };
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  // The run this reconnect attached to, captured stably so the gate can tell
-  // "still our run, just slow" from "superseded" via /status.report_back_run_id.
-  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   let idleRearms = 0;
   // Mark a clean idle-close and abort: the finally then finalizes the bubble
   // and runs teardown (release isStreamingRef, poke the watch) instead of bailing.

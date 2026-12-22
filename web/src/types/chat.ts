@@ -704,6 +704,8 @@ export type UserMessage = {
    *  projectTurns). A paged transcript starts mid-thread, so position alone
    *  cannot name the turn. */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   attachments?: Attachment[];
   /**
    * Widget context snapshots attached to this message. Rendered as inline
@@ -781,6 +783,8 @@ export type AssistantMessage = {
   isHistory?: boolean;
   /** The backend turn this bubble belongs to (see UserMessage.turnIndex). */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   /** The bubble a reconnect's bubble continues: where the same run's stream
    *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
   continues?: string;

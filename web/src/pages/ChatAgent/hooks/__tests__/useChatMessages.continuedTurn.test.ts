@@ -157,6 +157,7 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('summary of the task'));
 
     expect(turnOfAnswer(result.current.messages, 'summary of the task')).toBe(4);
+    expect(result.current.messages.find((m) => m.content === 'summary of the task')).toMatchObject({ replayRunId: 'rb-run-1' });
   });
 
   it('a steering message another tab delivered to a report-back sits in the turn it steered', async () => {
