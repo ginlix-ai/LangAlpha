@@ -73,7 +73,7 @@ def ssh_gateway_wss_offer() -> str | None:
         return "gateway_wss=1"
     if (
         len(host) > 253
-        or not re.search("[a-zA-Z]", host)
+        or not re.search("[a-zA-Z]", host.rpartition(".")[2])
         or not all(
             re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
             for label in host.split(".")

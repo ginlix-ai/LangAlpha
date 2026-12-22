@@ -220,9 +220,11 @@ Explicit HTTP proxies are unsupported.
    ```
 
 To roll back, unset the API flag for new pairings. Keep the relay for clients
-that still depend on it until direct access is restored. A downgraded helper can drop an
-unknown route when it saves pairing changes. After upgrading, re-pair with
-fallback advertised to restore it.
+that still depend on it until direct access is restored. Helper 0.6.0 ignores
+`gateway_wss_host` as soon as it loads the pairing. For computers using a
+separate WebSocket host, verify direct SSH works before downgrading or keep
+0.6.1. If 0.6.0 saves the pairing, it drops the separate host. After upgrading
+again, re-pair with fallback advertised to restore it.
 
 ### Built-in browser
 

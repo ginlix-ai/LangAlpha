@@ -663,6 +663,7 @@ async def test_a_report_naming_another_accounts_tunnel_is_refused_not_taken_over
         "x..org",
         "-x.org",
         "127.0.0.1",
+        "api.123",
         "host\ngateway_wss=1",
         "a" * 64 + ".org",
     ],

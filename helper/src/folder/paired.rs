@@ -35,7 +35,10 @@ impl WebSocket {
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
-                || !host.bytes().any(|b| b.is_ascii_alphabetic())
+                || !host
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
             {
                 bail!("invalid gateway_wss_host");
             }
@@ -266,6 +269,7 @@ mod tests {
             "a..b",
             "-a.b",
             "127.0.0.1",
+            "api.123",
             "a.b/extra",
             "a.b\ngateway_wss=1",
         ] {
