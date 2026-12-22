@@ -158,7 +158,7 @@ ENV NUMEXPR_NUM_THREADS=${SANDBOX_CPUS}
 # --compile-bytecode: uv writes none by default, so each new container would
 # compile these packages on its first import.
 RUN uv pip install --system --compile-bytecode \
-    mcp==2.0.0 fastapi \
+    mcp==2.4.0 fastapi \
     pandas requests aiohttp "httpx[http2]" \
     numpy scipy scikit-learn statsmodels \
     yfinance==1.9.0 exchange-calendars==4.13.2 edgartools==5.62.1 \

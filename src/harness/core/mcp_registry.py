@@ -55,13 +55,15 @@ from .mcp_diagnostics import (
     loggable,
     quotes_the_request,
 )
-from .mcp_sanitize import read_only_hint
+from .mcp_sanitize import app_only, read_only_hint
 from .mcp_schema import (
+    LIST_MAX_BYTES,
     HostArgumentSpelling,
     MCPToolInfo,
     client_identity,
     fold_name,
     hide_host_arguments,
+    list_all_tools,
 )
 
 logger = structlog.get_logger(__name__)
@@ -482,7 +484,9 @@ class MCPServerConnector:
                 headers=headers,
                 timeout=timeout or httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
                 auth=auth,
-                follow_redirects=False,
+                # The SDK follows redirects within an origin itself, whatever
+                # ``follow_redirects`` says, and stops only at this.
+                max_redirects=0,
                 trust_env=False,
                 transport=transport if pinned is None else _PinnedTransport(pinned, transport),
             )
@@ -546,7 +550,11 @@ class MCPServerConnector:
                 pinned = await self._pin(url) if self._pinned else None
                 async with self._http_client(headers=headers, pinned=pinned) as http_client:
                     async with Client(
-                        streamable_http_client(url, http_client=http_client)
+                        # Room for a whole list in one streamed reply, which
+                        # the SDK caps at 1 MiB.
+                        streamable_http_client(
+                            url, http_client=http_client, max_sse_event_size=LIST_MAX_BYTES
+                        )
                     ) as client:
                         await self._serve(client)
 
@@ -565,6 +573,7 @@ class MCPServerConnector:
                         url,
                         headers=headers,
                         httpx_client_factory=self._http_client,
+                        max_sse_event_size=LIST_MAX_BYTES,
                     )
                 ) as client:
                     await self._serve(client, retry_discovery=True)
@@ -688,9 +697,11 @@ class MCPServerConnector:
         )
 
         try:
-            tools_response = await self.session.list_tools()
-
-            listed = [self._tool_info(tool) for tool in tools_response.tools]
+            listed = [
+                self._tool_info(tool)
+                for tool in await list_all_tools(self.session)
+                if not app_only(tool.meta)
+            ]
             self.tools = self._allowed(listed)
 
             logger.debug(

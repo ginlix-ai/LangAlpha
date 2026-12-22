@@ -13,7 +13,8 @@ here is a computer id and every entry point takes a ``ComputerBinding``.
 import asyncio
 import hashlib
 import uuid
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -452,6 +453,30 @@ class TestSessionCachesMcp:
         assert out is resolved
         mock_resolve.assert_awaited_once()
         assert session.mcp_config_workspace_id == "ws-b"
+
+    @pytest.mark.asyncio
+    async def test_a_renewed_relay_token_keeps_a_view_stored_meanwhile(self):
+        """The renewal awaits, and a background discovery may land in between."""
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=2, summary="old")
+        session.mcp_config_workspace_id = "ws"
+        wm._machine("computer-1").session = session
+        old = wm._freeze_tool_view("computer-1", "ws", session)
+        renewed = object()
+
+        async def remint(_workspace_id, _computer_id, relay_session):
+            wm._store_tool_view("computer-1", replace(old, mcp_tool_summary="new"))
+            relay_session.egress_binding = renewed
+
+        with patch(
+            "src.server.services.computer_manager._mcp.maybe_remint_egress_jwt", new=remint
+        ):
+            await wm._apply_session_mcp(
+                _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
+            )
+
+        view = wm._workspace_tool_view("computer-1", "ws", session)
+        assert (view.mcp_tool_summary, view.egress_binding) == ("new", renewed)
 
     @pytest.mark.asyncio
     async def test_alternating_siblings_reuse_their_own_composites(self):
@@ -947,6 +972,121 @@ class TestVersionDeltaBackgroundDiscovery:
             await task  # drain for clean teardown
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("live_version", "installed"),
+        [(3, True), (4, False)],
+        ids=["its-own-bump", "someone-edited-too"],
+    )
+    async def test_a_changed_list_installs_over_its_own_bump_only(
+        self, live_version, installed
+    ):
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=2, summary="s")
+        computer_id = str(uuid.uuid4())
+        wm._machine(computer_id).session = session
+        wm._freeze_tool_view(computer_id, "ws", session)
+        server = _srv("alpha")
+        rows = [{"status": "ok", "version_bumped": True}, {"status": "ok"}]
+        with (
+            patch(
+                "src.server.services.mcp_discovery.discover_and_cache",
+                new=AsyncMock(return_value=rows),
+            ),
+            patch(
+                "src.server.services.mcp_config.resolve_mcp_config",
+                new=AsyncMock(return_value=_resolved(live_version)),
+            ),
+            patch.object(wm, "_sync_project_assets", new=AsyncMock()) as sync,
+        ):
+            wm._kick_mcp_discovery(
+                _make_binding("ws", computer_id), "user-1", session, [server], 2
+            )
+            await next(iter(wm._mcp_discovery_tasks))
+
+        assert sync.await_count == int(installed)
+        view = wm._workspace_tool_view(computer_id, "ws", session)
+        assert view.mcp_config_version == (3 if installed else 2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("synced", "owed_before", "owed_after"),
+        [(object(), False, False), (None, False, True), (object(), True, True)],
+        ids=["uploaded", "failed", "more-was-owed"],
+    )
+    async def test_an_upload_that_fails_is_owed_to_the_next_acquire(
+        self, synced, owed_before, owed_after
+    ):
+        """The view is stored before the upload, so its version alone would
+        tell the next acquire that nothing is left to do."""
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=2, summary="s")
+        computer_id = str(uuid.uuid4())
+        wm._machine(computer_id).session = session
+        wm._freeze_tool_view(computer_id, "ws", session)
+        if owed_before:
+            wm._machine(computer_id).sync_owed["ws"] = object()
+        with (
+            patch(
+                "src.server.services.mcp_discovery.discover_and_cache",
+                new=AsyncMock(return_value=[{"status": "ok"}]),
+            ),
+            patch(
+                "src.server.services.mcp_config.resolve_mcp_config",
+                new=AsyncMock(return_value=_resolved(2)),
+            ),
+            patch.object(wm, "_sync_project_assets", new=AsyncMock(return_value=synced)),
+        ):
+            wm._kick_mcp_discovery(
+                _make_binding("ws", computer_id), "user-1", session, [_srv("alpha")], 2
+            )
+            await next(iter(wm._mcp_discovery_tasks))
+        assert wm._sync_owed(computer_id, "ws") is owed_after
+
+    @pytest.mark.asyncio
+    async def test_an_older_sync_that_ends_meanwhile_settles_only_itself(self):
+        """It read the view before this one was stored, so what it uploaded
+        says nothing of this upload, which then fails."""
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=2, summary="s")
+        computer_id = str(uuid.uuid4())
+        binding = _make_binding("ws", computer_id)
+        wm._machine(computer_id).session = session
+        wm._freeze_tool_view(computer_id, "ws", session)
+        ours_began, older_done = asyncio.Event(), asyncio.Event()
+
+        async def older_sync(*a, **k):
+            await ours_began.wait()
+            return object()
+
+        async def our_sync(*a, **k):
+            ours_began.set()
+            await older_done.wait()
+
+        with (
+            patch(
+                "src.server.services.mcp_discovery.discover_and_cache",
+                new=AsyncMock(return_value=[{"status": "ok"}]),
+            ),
+            patch(
+                "src.server.services.mcp_config.resolve_mcp_config",
+                new=AsyncMock(return_value=_resolved(2)),
+            ),
+            patch.object(wm, "_sync_sandbox_assets", new=older_sync),
+            patch.object(wm, "_sync_project_assets", new=our_sync),
+        ):
+            older = asyncio.create_task(
+                wm._sync_or_catch_up(
+                    binding, "user-1", session, later=False, what="warm", link_source=None
+                )
+            )
+            await asyncio.sleep(0)
+            wm._kick_mcp_discovery(binding, "user-1", session, [_srv("alpha")], 2)
+            await older
+            older_done.set()
+            await next(iter(wm._mcp_discovery_tasks))
+        assert wm._sync_owed(computer_id, "ws")
+
+    @pytest.mark.asyncio
     async def test_kick_discovery_noop_when_no_servers(self):
         wm = WorkspaceManager.get_instance(config=_make_config())
         session = _make_session()
@@ -1087,6 +1227,86 @@ class TestVersionDeltaBackgroundDiscovery:
 
         needing = wm._servers_needing_discovery(session, resolved)
         assert [s.name for s in needing] == ["beta"]
+
+    @pytest.mark.asyncio
+    async def test_a_day_old_list_is_asked_for_again_where_it_was_made(self):
+        """Resolving is when a server in use is noticed to be due: a remote one
+        is asked by this process, a command by the sandbox that runs it, and
+        so is a remote one this process cannot reach. All keep serving what
+        they had meanwhile."""
+        from harness.config.core import MCPServerConfig
+        from src.server.services.mcp_discovery import mcp_discovery_fingerprint
+
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=1, summary="old")
+        remote = MCPServerConfig(
+            name="remote", transport="http", url="https://api.example.test/mcp", source="user"
+        )
+        nearby = MCPServerConfig(
+            name="nearby", transport="http", url="http://10.0.0.5/mcp", source="user"
+        )
+        command = MCPServerConfig(name="command", transport="stdio", command="npx", source="user")
+        fresh = MCPServerConfig(name="fresh", transport="stdio", command="uvx", source="user")
+        resolved = resolved_mcp(version=2, inherited=[remote, nearby, command, fresh])
+
+        def _row(owner, server, hours, status="ok"):
+            listed = datetime.now(timezone.utc) - timedelta(hours=hours)
+            return {
+                owner: "owner", "server_name": server.name, "status": status, "tools": [],
+                "config_hash": mcp_discovery_fingerprint(server),
+                "discovered_at": listed.isoformat(),
+            }
+
+        with (
+            patch(
+                "src.server.database.mcp_tool_schemas.get_tool_schemas",
+                new=AsyncMock(return_value=[
+                    _row("workspace_id", nearby, 30),
+                    _row("workspace_id", command, 30),
+                    _row("workspace_id", fresh, 1),
+                ]),
+            ),
+            patch(
+                "src.server.database.mcp_tool_schemas.get_user_tool_schemas",
+                new=AsyncMock(return_value=[
+                    _row("user_id", remote, 30),
+                    _row("user_id", nearby, 30, status="error"),
+                ]),
+            ),
+            patch(
+                "harness.core.mcp_registry.build_composite_registry", return_value=MagicMock()
+            ),
+            patch(
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
+                return_value="S",
+            ),
+            patch(
+                "src.server.services.mcp_oauth.discovery.schedule_catalog_discovery"
+            ) as scheduled,
+        ):
+            view = await wm._install_session_composite(
+                session, resolved, user_id="user-1", workspace_id="ws"
+            )
+            wm._kick_host_discovery("user-1", resolved, view)
+
+        assert view.mcp_settled_servers == {"remote", "nearby", "command", "fresh"}
+        scheduled.assert_called_once_with("user-1", "remote", reason="relist", relist=True)
+        wm._workspace_tool_view = MagicMock(return_value=view)
+        needing = wm._servers_needing_discovery(session, resolved, workspace_id="ws")
+        assert {s.name for s in needing} == {"nearby", "command"}
+
+    def test_a_session_kept_warm_for_a_day_resolves_again(self):
+        from src.server.services.computer_manager._types import (
+            _RESOLVE_AFTER_S,
+            WorkspaceToolView,
+        )
+        from src.server.services.mcp_discovery import RELIST_AFTER_S
+
+        view = WorkspaceToolView.from_session("ws", _make_session())
+        assert not view.outdated()
+        assert replace(view, resolved_at=view.resolved_at - _RESOLVE_AFTER_S).outdated()
+        # Equal, a list asked for just after one look is not yet due at the next.
+        assert RELIST_AFTER_S < _RESOLVE_AFTER_S
 
     @pytest.mark.asyncio
     async def test_an_ok_empty_snapshot_settles_discovery(self):

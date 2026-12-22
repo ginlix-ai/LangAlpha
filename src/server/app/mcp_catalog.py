@@ -15,6 +15,7 @@ Endpoints (user-scoped):
 - POST   /api/v1/mcp/servers/import
 - GET    /api/v1/mcp/servers/{name}
 - GET    /api/v1/mcp/servers/{name}/tools
+- POST   /api/v1/mcp/servers/{name}/refresh-tools
 - PUT    /api/v1/mcp/servers/{name}
 - PATCH  /api/v1/mcp/servers/{name}/enabled
 - PATCH  /api/v1/mcp/servers/{name}/new-workspaces
@@ -35,11 +36,12 @@ from functools import partial
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from src.server.database.mcp_oauth import SERVABLE, get_connection
+from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
 from src.server.database.mcp_servers import (
     MAX_CATALOG_SERVERS_PER_USER,
     create_catalog_server,
     delete_catalog_server,
+    claim_probe_kick,
     get_catalog_server,
     list_catalog_servers,
     list_scope_markers_for_user,
@@ -75,6 +77,7 @@ from src.server.services.mcp_import import (
     refuse_user_connector_import,
     run_mcp_import,
 )
+from src.server.services.mcp_oauth import TokenUnavailable
 from src.server.services.mcp_oauth.discovery import schedule_catalog_discovery
 from src.server.services.mcp_probe import probe_configured, probe_result
 from src.server.services.mcp_saves import CatalogAdd, ServerEdit, parse_server
@@ -270,6 +273,58 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
             for t in tools
         ],
         "discovered_at": (snapshot or {}).get("discovered_at"),
+    }
+
+
+@router.post("/servers/{name}/refresh-tools")
+# A tab loaded before this covered every remote server asks here.
+@router.post("/servers/{name}/oauth/refresh-schemas", include_in_schema=False)
+@handle_api_exceptions("refresh MCP server tools", logger)
+async def refresh_server_tools(name: str, user_id: CurrentUserId) -> dict:
+    """Ask a remote server for its tool list now, rather than when its day is up.
+
+    The user asked, so unlike the daily look a failure is recorded and shown.
+    A signed-in server is asked whether or not it is switched on; one that
+    sends its own headers only while it is on, the switch being where the user
+    decides that. A command has no list here: each workspace lists its own.
+    """
+    from src.server.services.mcp_oauth.connect import resync_live_sandboxes
+    from src.server.services.mcp_oauth.discovery import (
+        discover_catalog_server,
+        refresh_user_tool_schemas,
+    )
+
+    if await get_catalog_server(user_id, name) is None:
+        raise HTTPException(status_code=404, detail="MCP server not found")
+    connection = await get_connection(user_id, name)
+    signed_in = connection is not None and connection.status is not ConnectionStatus.REVOKED
+    discover = refresh_user_tool_schemas if signed_in else discover_catalog_server
+    # Claimed like a write's own probe: one already on the wire gives way to
+    # this answer, and the daily look counts from it.
+    claimed_at = await claim_probe_kick(user_id, name)
+    try:
+        row = await discover(user_id, name, claimed_at=claimed_at)
+    except TokenUnavailable as e:
+        raise HTTPException(
+            status_code=409,
+            detail="This connector changed while its tools were being listed; try again."
+            if e.reason == "superseded"
+            else f"Connection unusable: {e.reason}",
+        )
+    if row is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Only a remote connector that is switched on can be refreshed here.",
+        )
+    error = row.get("error") or ""
+    if row["status"] == "ok" and not error:
+        await resync_live_sandboxes(user_id)
+    return {
+        "server_name": row["server_name"],
+        "status": row["status"],
+        "error": error,
+        "tool_count": len(row.get("tools") or []),
+        "discovered_at": row.get("discovered_at"),
     }
 
 

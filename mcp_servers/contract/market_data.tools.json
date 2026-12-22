@@ -11,7 +11,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "statement_type": {
@@ -22,7 +21,6 @@
                 "cash",
                 "all"
               ],
-              "title": "Statement Type",
               "type": "string"
             },
             "period": {
@@ -31,19 +29,16 @@
                 "annual",
                 "quarter"
               ],
-              "title": "Period",
               "type": "string"
             },
             "limit": {
               "default": 10,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_financial_statementsArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -177,7 +172,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "period": {
@@ -186,19 +180,16 @@
                 "annual",
                 "quarter"
               ],
-              "title": "Period",
               "type": "string"
             },
             "limit": {
               "default": 10,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_financial_ratiosArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -313,7 +304,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "period": {
@@ -322,19 +312,16 @@
                 "annual",
                 "quarter"
               ],
-              "title": "Period",
               "type": "string"
             },
             "limit": {
               "default": 10,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_growth_metricsArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -449,19 +436,16 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "limit": {
               "default": 50,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_analyst_ratingsArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -585,7 +569,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "period": {
@@ -594,19 +577,16 @@
                 "annual",
                 "quarter"
               ],
-              "title": "Period",
               "type": "string"
             },
             "limit": {
               "default": 10,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_analyst_estimatesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -704,19 +684,16 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "limit": {
               "default": 12,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_earnings_surprisesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -811,19 +788,16 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "limit": {
               "default": 50,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_insider_tradesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -931,7 +905,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "quarter_end": {
@@ -943,17 +916,14 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Quarter End"
+              "default": null
             },
             "limit": {
               "default": 100,
-              "title": "Limit",
               "type": "integer"
             },
             "offset": {
               "default": 0,
-              "title": "Offset",
               "type": "integer"
             },
             "build": {
@@ -965,14 +935,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Build"
+              "default": null
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_institutional_holdersArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1097,7 +1065,6 @@
               "examples": [
                 "0001067983"
               ],
-              "title": "Manager",
               "type": "string"
             },
             "quarter_end": {
@@ -1109,17 +1076,14 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Quarter End"
+              "default": null
             },
             "limit": {
               "default": 500,
-              "title": "Limit",
               "type": "integer"
             },
             "offset": {
               "default": 0,
-              "title": "Offset",
               "type": "integer"
             },
             "build": {
@@ -1131,14 +1095,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Build"
+              "default": null
             }
           },
           "required": [
             "manager"
           ],
-          "title": "get_manager_holdingsArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1290,17 +1252,14 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "limit": {
               "default": 100,
-              "title": "Limit",
               "type": "integer"
             },
             "offset": {
               "default": 0,
-              "title": "Offset",
               "type": "integer"
             },
             "build": {
@@ -1312,14 +1271,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Build"
+              "default": null
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_mutual_fund_holdersArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1429,14 +1386,12 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_insider_rosterArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1524,7 +1479,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "quarter_end": {
@@ -1536,14 +1490,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Quarter End"
+              "default": null
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_ownership_breakdownArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1643,17 +1595,14 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "limit": {
               "default": 50,
-              "title": "Limit",
               "type": "integer"
             },
             "offset": {
               "default": 0,
-              "title": "Offset",
               "type": "integer"
             },
             "build": {
@@ -1665,14 +1614,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Build"
+              "default": null
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_proposed_insider_salesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1786,14 +1733,12 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_dividends_and_splitsArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -1905,14 +1850,12 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_shares_floatArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2007,14 +1950,12 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_key_executivesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2109,7 +2050,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "indicator": {
@@ -2127,12 +2067,10 @@
               "examples": [
                 "rsi"
               ],
-              "title": "Indicator",
               "type": "string"
             },
             "lookback": {
               "default": 14,
-              "title": "Lookback",
               "type": "integer"
             },
             "interval": {
@@ -2146,7 +2084,6 @@
                 "4hour",
                 "1day"
               ],
-              "title": "Interval",
               "type": "string"
             }
           },
@@ -2154,7 +2091,6 @@
             "symbol",
             "indicator"
           ],
-          "title": "get_technical_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2305,12 +2241,10 @@
                 "federalFundsRate",
                 "inflationRate"
               ],
-              "title": "Indicator",
               "type": "string"
             },
             "limit": {
               "default": 50,
-              "title": "Limit",
               "type": "integer"
             },
             "start_date": {
@@ -2322,8 +2256,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -2334,14 +2267,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             }
           },
           "required": [
             "indicator"
           ],
-          "title": "get_economic_indicatorArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2462,8 +2393,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -2474,11 +2404,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             }
           },
-          "title": "get_economic_calendarArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2603,8 +2531,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -2615,11 +2542,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             }
           },
-          "title": "get_treasury_ratesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2739,7 +2664,6 @@
         "description": "Fetch market risk premium by country for CAPM/WACC — get the equity risk\npremium for a DCF cost of equity, or compare premiums across markets.\n\nReturns:\n    dict: {count, data, units, source, data_type, method, as_of}. data is a list of\n    country records; count is the record total. Fields: country, continent,\n    country_risk_premium, total_equity_risk_premium. Premiums are fractions\n    (0.055 = 5.5%). as_of is null: cite method (the source table) and report the figure\n    as undated. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {},
-          "title": "get_market_risk_premiumArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items."
@@ -2834,14 +2758,12 @@
               "examples": [
                 "2025-10-27"
               ],
-              "title": "Start Date",
               "type": "string"
             },
             "end_date": {
               "examples": [
                 "2025-10-31"
               ],
-              "title": "End Date",
               "type": "string"
             }
           },
@@ -2849,7 +2771,6 @@
             "start_date",
             "end_date"
           ],
-          "title": "get_earnings_calendarArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -2960,7 +2881,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "contract_type": {
@@ -2976,8 +2896,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Contract Type"
+              "default": null
             },
             "expiration_date_gte": {
               "anyOf": [
@@ -2988,8 +2907,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Expiration Date Gte"
+              "default": null
             },
             "expiration_date_lte": {
               "anyOf": [
@@ -3000,8 +2918,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Expiration Date Lte"
+              "default": null
             },
             "strike_min": {
               "anyOf": [
@@ -3012,8 +2929,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Strike Min"
+              "default": null
             },
             "strike_max": {
               "anyOf": [
@@ -3024,21 +2940,18 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Strike Max"
+              "default": null
             },
             "limit": {
               "default": 20,
               "maximum": 1000,
               "minimum": 1,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_options_chainArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -3149,21 +3062,18 @@
               "examples": [
                 "O:AAPL260618C00220000"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "start_date": {
               "examples": [
                 "2026-06-01"
               ],
-              "title": "Start Date",
               "type": "string"
             },
             "end_date": {
               "examples": [
                 "2026-06-05"
               ],
-              "title": "End Date",
               "type": "string"
             },
             "interval": {
@@ -3179,7 +3089,6 @@
                 "1week",
                 "1month"
               ],
-              "title": "Interval",
               "type": "string"
             }
           },
@@ -3188,7 +3097,6 @@
             "start_date",
             "end_date"
           ],
-          "title": "get_options_pricesArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -3303,14 +3211,12 @@
               "items": {
                 "type": "string"
               },
-              "title": "Symbols",
               "type": "array"
             }
           },
           "required": [
             "symbols"
           ],
-          "title": "get_options_snapshotArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -3409,7 +3315,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "interval": {
@@ -3423,7 +3328,6 @@
                 "4hour",
                 "1day"
               ],
-              "title": "Interval",
               "type": "string"
             },
             "start_date": {
@@ -3435,8 +3339,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -3447,14 +3350,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_stock_dataArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -3594,7 +3495,6 @@
               "examples": [
                 "BTCUSD"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "asset_class": {
@@ -3607,7 +3507,6 @@
               "examples": [
                 "crypto"
               ],
-              "title": "Asset Class",
               "type": "string"
             },
             "interval": {
@@ -3621,7 +3520,6 @@
                 "4hour",
                 "1day"
               ],
-              "title": "Interval",
               "type": "string",
               "x-enum-by": {
                 "asset_class": {
@@ -3655,8 +3553,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -3667,15 +3564,13 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             }
           },
           "required": [
             "symbol",
             "asset_class"
           ],
-          "title": "get_asset_dataArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",
@@ -3819,7 +3714,6 @@
               "examples": [
                 "AAPL"
               ],
-              "title": "Symbol",
               "type": "string"
             },
             "data_type": {
@@ -3829,7 +3723,6 @@
                 "short_volume",
                 "both"
               ],
-              "title": "Data Type",
               "type": "string"
             },
             "start_date": {
@@ -3841,8 +3734,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start Date"
+              "default": null
             },
             "end_date": {
               "anyOf": [
@@ -3853,19 +3745,16 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End Date"
+              "default": null
             },
             "limit": {
               "default": 20,
-              "title": "Limit",
               "type": "integer"
             }
           },
           "required": [
             "symbol"
           ],
-          "title": "get_short_dataArguments",
           "type": "object",
           "additionalProperties": false,
           "x-compact-note": "Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.",

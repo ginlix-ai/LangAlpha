@@ -12,10 +12,12 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from harness.config.core import MCPServerConfig
 from harness.core.mcp_sanitize import (
+    app_only,
     compact_data_shape,
     discovery_affecting_payload,
     sanitize_tool_name,
@@ -23,7 +25,7 @@ from harness.core.mcp_sanitize import (
     unsalvageable_required_params,
 )
 
-from src.server.database.mcp_tool_schemas import upsert_tool_schemas
+from src.server.database.mcp_tool_schemas import get_tool_schemas, upsert_tool_schemas
 from src.server.database.org_keys import org_key
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new
 from src.server.services.mcp_identity import bounded_identity
@@ -46,6 +48,26 @@ logger = logging.getLogger(__name__)
 # publishes 133, and 128 cost it congressional trading and its own tool index.
 MAX_TOOLS_PER_SERVER = 200
 MAX_SCHEMA_CHARS_PER_SERVER = 400_000
+
+# How long a cached list serves before a workspace that uses it asks the server
+# again. Vendors add and retire tools without anyone here changing a config,
+# which is all the fingerprint can see. An hour under the day a warm session
+# goes between looks, so the list one look asked for is due at the next.
+RELIST_AFTER_S = 23 * 60 * 60
+
+
+def relist_due(snapshot: dict[str, Any] | None) -> bool:
+    """Whether a servable snapshot is old enough to ask its server again.
+
+    A server with no servable snapshot is not due: it is still waiting for its
+    first list, which other paths ask for sooner. One that was asked and did
+    not answer waits its turn again, though its list is as old as it was.
+    """
+    if snapshot is None or not ok_snapshot(snapshot) or not snapshot.get("discovered_at"):
+        return False
+    asked = [snapshot["discovered_at"], (snapshot.get("last_probe") or {}).get("probed_at")]
+    latest = max(datetime.fromisoformat(at) for at in asked if at)
+    return (datetime.now(UTC) - latest).total_seconds() >= RELIST_AFTER_S
 
 
 def mcp_discovery_fingerprint(server: MCPServerConfig) -> str:
@@ -158,7 +180,8 @@ def sanitize_discovered_tools(
     Keeps the ORIGINAL tool name (wrappers must call the server by its real
     name; identifier sanitization happens again at codegen), but drops tools
     whose names cannot become a legal identifier or that collide after
-    sanitization, sanitizes description text, and enforces count/size caps.
+    sanitization, drops tools meant only for the server's own app, sanitizes
+    description text, and enforces count/size caps.
     Returns ``(kept, skipped)`` where skipped entries are ``(name, reason)``.
 
     The schema container is validated here, not downstream: a malformed
@@ -175,6 +198,9 @@ def sanitize_discovered_tools(
     shapes = []
     for tool in tools:
         name = str(tool.get("name") or "")
+        if app_only(tool.get("meta")):
+            skipped.append((name, "only the server's own app may call it"))
+            continue
         sanitized = sanitize_tool_name(name)
         if sanitized is None:
             skipped.append((name, "name is not a valid Python identifier"))
@@ -291,7 +317,9 @@ async def discover_and_cache(
     Stale-result guard: discovery can take up to ~30s (stdio cold-start), so
     before caching, each server's fingerprint is recomputed from its CURRENT
     DB config; results for servers edited or deleted mid-discovery are dropped
-    (a late write would otherwise purge the newer config's snapshot).
+    (a late write would otherwise purge the newer config's snapshot). A server
+    that already had a good list has it replaced only while that list is still
+    the stored one, which also covers a secret rotated meanwhile.
     """
     rows: list[dict[str, Any]] = []
     discover = getattr(sandbox, "discover_user_mcp_schemas", None) if sandbox else None
@@ -308,6 +336,11 @@ async def discover_and_cache(
             )
         return rows
 
+    listed = {
+        (r["server_name"], r["config_hash"]): r
+        for r in await get_tool_schemas(workspace_id)
+        if ok_snapshot(r)
+    }
     try:
         results: dict[str, dict[str, Any]] = await discover(servers)
     except Exception as exc:
@@ -331,32 +364,41 @@ async def discover_and_cache(
             "error": "no discovery result returned",
             "tools": [],
         }
+        replaces = listed.get((server.name, fingerprint))
         if result.get("status") != "ok":
-            rows.append(
-                await upsert_tool_schemas(
-                    workspace_id,
-                    server.name,
-                    fingerprint,
-                    status="error",
-                    error=str(result.get("error") or "discovery failed")[:2000],
-                )
-            )
-            continue
-        kept, skipped = sanitize_discovered_tools(result.get("tools") or [])
-        rows.append(
-            await upsert_tool_schemas(
+            row = await upsert_tool_schemas(
                 workspace_id,
                 server.name,
                 fingerprint,
-                tools=kept,
-                status="ok",
-                observed_meta={
-                    "tool_count": len(kept),
-                    "skipped": [list(item) for item in skipped],
-                    "server_info": bounded_identity(result.get("server_info")),
-                },
+                status="error",
+                error=str(result.get("error") or "discovery failed")[:2000],
+                last_probe={"probed_at": datetime.now(UTC).isoformat()},
+                replaces=replaces,
             )
+            if row is not None:
+                rows.append(row)
+            continue
+        kept, skipped = sanitize_discovered_tools(result.get("tools") or [])
+        row = await upsert_tool_schemas(
+            workspace_id,
+            server.name,
+            fingerprint,
+            tools=kept,
+            status="ok",
+            observed_meta={
+                "tool_count": len(kept),
+                "skipped": [list(item) for item in skipped],
+                "server_info": bounded_identity(result.get("server_info")),
+            },
+            replaces=replaces,
         )
+        if row is None:
+            logger.info(
+                "[MCP_DISCOVERY] dropping result for %s/%s (listed again meanwhile)",
+                workspace_id, server.name,
+            )
+            continue
+        rows.append(row)
         # A user's own server is described from the list its sandbox reported,
         # which never writes a shared description; a built-in carries its
         # author's text already.

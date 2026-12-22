@@ -1,8 +1,9 @@
 """Translation of an MCP server's advertised schemas into wrapper facts.
 
-Transport-free and read-only: the registry, codegen and the prompt formatter
-all read a server's schema through this one module, so they cannot drift into
-disagreeing about what a tool's parameters or return type are.
+Read-only, over a client the caller connected: the registry, codegen and the
+prompt formatter all read a server's schema through this one module, so they
+cannot drift into disagreeing about what a tool's parameters or return type
+are.
 """
 
 import re
@@ -34,6 +35,45 @@ def client_identity(client: object) -> dict[str, Any] | None:
         return info.model_dump(mode="json", by_alias=True, exclude_none=True)
     except Exception:  # noqa: BLE001 — a business card is never worth a failure
         return None
+
+
+# What one server's whole tool list may weigh, over every page: each reply has
+# its own cap, which pages would otherwise multiply.
+LIST_MAX_BYTES = 8 * 1_048_576
+_LIST_MAX_PAGES = 100
+
+
+async def list_all_tools(client: Any) -> list[Any]:
+    """Every page of ``client``'s ``tools/list``; the SDK reads only one.
+
+    Raises past a cap or on a cursor that comes round again, so a list nobody
+    finished reading never replaces a good one. Its first page coming again is
+    the end instead: a server that ignores cursors sends its one page forever.
+    Always asks the server: the SDK would answer a retry from its cache.
+    """
+    tools: dict[str, Any] = {}
+    seen: set[str] = set()
+    last: list[Any] = []
+    cursor: str | None = None
+    size = 0
+    for _ in range(_LIST_MAX_PAGES):
+        page = await client.list_tools(cursor=cursor, cache_mode="refresh")
+        if seen == {page.next_cursor} and page.tools == last:
+            return list(tools.values())
+        size += len(page.model_dump_json().encode())
+        if size > LIST_MAX_BYTES:
+            raise RuntimeError(f"tool list exceeds {LIST_MAX_BYTES} bytes")
+        for tool in page.tools:
+            tools.setdefault(tool.name, tool)
+        cursor = page.next_cursor
+        # An empty string is a cursor like any other; only its absence ends a list.
+        if cursor is None:
+            return list(tools.values())
+        if cursor in seen:
+            raise RuntimeError("tool list never ends: its cursor came round again")
+        last = page.tools
+        seen.add(cursor)
+    raise RuntimeError(f"tool list exceeds {_LIST_MAX_PAGES} pages")
 
 
 class ResolvedType(NamedTuple):

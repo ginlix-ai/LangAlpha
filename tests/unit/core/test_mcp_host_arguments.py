@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from mcp.types import ListToolsResult, Tool
 import structlog
 
 from harness.agent.prompts.formatter import format_registry_tools, read_registry_tools
@@ -145,11 +146,10 @@ def test_discovery_folds_names_as_the_relay_does(name):
 async def _discovered(server: MCPServerConfig, *tools: dict) -> MCPServerConnector:
     connector = MCPServerConnector(server, quiet=True)
     listed = [
-        SimpleNamespace(name=t["name"], description=t["description"], input_schema=t["schema"])
-        for t in tools
+        Tool(name=t["name"], description=t["description"], inputSchema=t["schema"]) for t in tools
     ]
     connector.session = SimpleNamespace(
-        list_tools=AsyncMock(return_value=SimpleNamespace(tools=listed))
+        list_tools=AsyncMock(return_value=ListToolsResult(tools=listed))
     )
     await connector._discover_tools()
     return connector
@@ -199,7 +199,7 @@ async def test_a_server_without_host_arguments_keeps_every_parameter():
     (echo,) = connector.tools
 
     assert echo.filled_params == frozenset()
-    assert echo.input_schema is SCHEMA
+    assert echo.input_schema == SCHEMA
     generator = ToolFunctionGenerator()
     plain = generator.generate_tool_module(
         "warehouse",

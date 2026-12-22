@@ -84,6 +84,17 @@ export function connectorState(server: CatalogServer): ConnectorState {
 }
 
 /**
+ * Whether "Refresh tools" can reach this row from here, on the same terms the
+ * backend dials it: a live sign-in whether the row is on or off, anything else
+ * only while it is on. A command is listed by each workspace, never here.
+ */
+export function canRefreshTools(server: CatalogServer): boolean {
+  if (server.transport !== 'http') return false;
+  if (server.oauth_status === 'connected') return true;
+  return isEffectivelyEnabled(server) && connectorState(server).kind !== 'connect';
+}
+
+/**
  * Why a connector cannot be switched on yet, or null when it can: a sign-in
  * it is known to need, or a check that refused it.
  */

@@ -299,7 +299,11 @@ def test_shared_native_and_mcp_arguments():
     from src.tools.sec.tool import create_sec_filing_tool
 
     def inputs(tool):
-        return tool.tool_call_schema.model_json_schema()
+        schema = tool.tool_call_schema.model_json_schema()
+        # Pydantic titles each field after its name; the MCP SDK leaves that out.
+        for prop in schema["properties"].values():
+            prop.pop("title", None)
+        return schema
 
     mcp = {
         t["name"]: deepcopy(t["inputSchema"])

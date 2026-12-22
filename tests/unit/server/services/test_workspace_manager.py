@@ -7154,7 +7154,7 @@ class TestMultiWorkerStartMutex:
         # The sibling's own sync ran just now, so only the skills differ.
         manager._sync_cooldown_ok = MagicMock(return_value=True)
         view = MagicMock(mcp_config_version=0)
-        view.builtins_superseded.return_value = False
+        view.outdated.return_value = False
         manager._workspace_tool_view = MagicMock(return_value=view)
         manager._attach_running_session = AsyncMock(return_value=(session, False))
         manager._apply_session_mcp = AsyncMock()

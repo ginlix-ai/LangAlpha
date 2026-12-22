@@ -3125,7 +3125,7 @@ def discover(server_name: str) -> dict:
     """List a server's tools without requiring the vault (file-IPC caller writes JSON).
 
     Returns {"server", "status", "error", "tools": [{name, description,
-    input_schema, output_schema?, read_only_hint?}], "server_info"}. Failures are captured in
+    input_schema, meta, output_schema?, read_only_hint?}], "server_info"}. Failures are captured in
     ``status``/``error``.
     """
     cfg = _SERVER_CONFIGS.get(server_name)
@@ -3156,6 +3156,7 @@ def discover(server_name: str) -> dict:
             "name": t.get("name", ""),
             "description": t.get("description", "") or "",
             "input_schema": t.get("inputSchema") or t.get("input_schema") or {},
+            "meta": t.get("_meta"),
         }
         output = t.get("outputSchema") or t.get("output_schema")
         if projection := _shape_schema(output):
@@ -3179,18 +3180,74 @@ def discover(server_name: str) -> dict:
     }
 
 
+# Mirrors mcp_schema's: how many pages one tool list may take.
+_LIST_MAX_PAGES = 100
+
+
+def _list_all_tools(server_name: str, proto: dict, exchange: Any) -> list:
+    """Every page of a server's ``tools/list``. ``exchange(request, deadline)``
+    sends one request and returns its reply.
+
+    The same rules as ``mcp_schema.list_all_tools``, on the raw replies: one
+    deadline and one size cap cover the whole list, and a list past a cap, a
+    page that is not one or a cursor that comes round again raises, unless it
+    is the first page coming again, which is the end.
+    """
+    deadline = time.monotonic() + _HTTP_EXCHANGE_BUDGET
+    tools: list = []
+    last: list = []
+    seen: set = set()
+    size = 0
+    params: dict = {}
+    for _ in range(_LIST_MAX_PAGES):
+        if proto["mode"] == "modern":
+            req = _modern_request("tools/list", params, proto["version"])
+        else:
+            req = _legacy_request("tools/list", params)
+        reply = exchange(req, deadline)
+        if "error" in reply:
+            raise RuntimeError(f"tools/list error: {reply['error']}")
+        result = reply.get("result")
+        page = result.get("tools") if isinstance(result, dict) else None
+        cursor = result.get("nextCursor") if isinstance(result, dict) else None
+        if not isinstance(page, list) or not isinstance(cursor, str | None):
+            raise RuntimeError(
+                f"MCP server {server_name}: malformed tools/list reply"
+            )
+        if seen == {cursor} and page == last:
+            return tools
+        size += len(json.dumps(result, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+        if size > _REPLY_MAX_BYTES:
+            raise RuntimeError(
+                f"MCP server {server_name}: tool list exceeds {_REPLY_MAX_BYTES} bytes"
+            )
+        if cursor in seen:
+            raise RuntimeError(
+                f"MCP server {server_name}: tool list never ends, its cursor came round again"
+            )
+        tools.extend(page)
+        # An empty string is a cursor like any other; only its absence ends a list.
+        if cursor is None:
+            return tools
+        last = page
+        seen.add(cursor)
+        params = {"cursor": cursor}
+    raise RuntimeError(
+        f"MCP server {server_name}: tool list exceeds {_LIST_MAX_PAGES} pages"
+    )
+
+
 def _discover_stdio(server_name: str) -> list:
     """Negotiate with the stdio server in discovery mode and list its tools."""
     proc, proto = _ensure_stdio_server(server_name, discovery=True)
-    if proto["mode"] == "modern":
-        req = _modern_request("tools/list", {}, proto["version"])
-    else:
-        req = _legacy_request("tools/list", {})
-    _send_message(server_name, proc, req)
-    resp = _read_reply(server_name, proc, req["id"], 30)
-    if "error" in resp:
-        raise RuntimeError(f"tools/list error: {resp['error']}")
-    return (resp.get("result") or {}).get("tools", [])
+
+    def _exchange(req: dict, deadline: float) -> dict:
+        _send_message(server_name, proc, req)
+        return _read_reply(
+            server_name, proc, req["id"], max(0.0, deadline - time.monotonic())
+        )
+
+    return _list_all_tools(server_name, proto, _exchange)
 
 
 def _discover_http(server_name: str) -> list:
@@ -3198,24 +3255,24 @@ def _discover_http(server_name: str) -> list:
     proto = _ensure_http_server(server_name, discovery=True)
     cfg = _server_cfg(server_name)
     url, headers = _resolve_http(cfg, discovery=True)
-    if proto["mode"] == "modern":
-        req = _modern_request("tools/list", {}, proto["version"])
-    else:
-        req = _legacy_request("tools/list", {})
     hdrs = _mcp_headers("tools/list", "", proto, headers)
     with _client_for(cfg, _HTTP_EXCHANGE_BUDGET) as client:
-        deadline = time.monotonic() + _HTTP_EXCHANGE_BUDGET
-        with _post(client, cfg, url, req, hdrs, deadline=deadline) as response:
-            # A relay rejection here would otherwise surface as a bare 502
-            # against the relay URL; decode it like the handshake path does.
-            _msg = _relay_error(response, server_name)
-            if _msg:
-                raise RuntimeError(_msg)
-            response.raise_for_status()
-            result = _parse_http_reply(response, req["id"], server_name, deadline)
-    if "error" in result:
-        raise RuntimeError(f"tools/list error: {result['error']}")
-    return (result.get("result") or {}).get("tools", [])
+
+        def _exchange(req: dict, deadline: float) -> dict:
+            if not cfg.data_token:
+                # Every page waits only as long as the list has left; a
+                # data-token send is cut in _post, its client being shared.
+                client.timeout = max(deadline - time.monotonic(), 1.0)
+            with _post(client, cfg, url, req, hdrs, deadline=deadline) as response:
+                # A relay rejection here would otherwise surface as a bare 502
+                # against the relay URL; decode it like the handshake path does.
+                _msg = _relay_error(response, server_name)
+                if _msg:
+                    raise RuntimeError(_msg)
+                response.raise_for_status()
+                return _parse_http_reply(response, req["id"], server_name, deadline)
+
+        return _list_all_tools(server_name, proto, _exchange)
 
 
 def _cli_main() -> None:

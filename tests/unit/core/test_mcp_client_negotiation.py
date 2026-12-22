@@ -120,6 +120,18 @@ while True:
               "result": {"protocolVersion": "2025-03-26", "capabilities": {},
                          "serverInfo": {"name": "fake", "version": "0"}}})
         continue
+    if method == "tools/list" and MODE == "paged":
+        cursor = (msg.get("params") or {}).get("cursor")
+        page = {None: ("first", "2"), "2": ("second", "3"), "3": ("third", None)}[cursor]
+        tools = [{"name": page[0], "inputSchema": {"type": "object"}}]
+        if cursor is None:
+            tools.append({"name": "save_page_state", "inputSchema": {"type": "object"},
+                          "_meta": {"ui": {"visibility": ["app"]}}})
+        result = {"tools": tools}
+        if page[1]:
+            result["nextCursor"] = page[1]
+        send({"jsonrpc": "2.0", "id": mid, "result": result})
+        continue
     if method == "tools/list":
         send({"jsonrpc": "2.0", "id": mid,
               "result": {"tools": [{"name": "t", "description": "d",
@@ -471,6 +483,17 @@ def test_discover_keeps_only_an_explicit_read_only_hint(tmp_path):
     ]
     tools = ns["discover"]("fake")["tools"]
     assert [t["name"] for t in tools if t.get("read_only_hint")] == ["read"]
+
+
+def test_discover_reads_every_page_and_keeps_each_tools_meta(tmp_path):
+    ns, _ = _client_ns(tmp_path, "paged")
+    result = ns["discover"]("fake")
+    ns["cleanup_mcp_servers"]()
+    assert result["status"] == "ok", result["error"]
+    app = {"ui": {"visibility": ["app"]}}
+    assert [(t["name"], t["meta"]) for t in result["tools"]] == [
+        ("first", None), ("save_page_state", app), ("second", None), ("third", None),
+    ]
 
 
 class TestTransportRouting:

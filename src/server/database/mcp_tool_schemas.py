@@ -21,7 +21,10 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from src.server.database.mcp_config_version import bump_user_versions
+from src.server.database.mcp_config_version import (
+    bump_user_versions,
+    bump_workspace_version,
+)
 from src.server.database.mcp_descriptions import drop_descriptions
 from src.server.database.mcp_oauth import SERVABLE_PARAM, ConnectionStatus
 from src.server.database.pool import get_db_connection
@@ -90,12 +93,16 @@ class SchemaWrite:
     lands on top of it. ``replaced_verdict`` is that same row's ``last_probe``
     verdict, read under the same lock for the same reason: a digest alone
     cannot see a row that kept its tools and stopped answering.
+
+    ``superseded`` means the list this write set out to replace is no longer
+    the one stored, so nothing was written.
     """
 
     row: dict[str, Any] | None
     connection_status: str | None = None
     replaced_digest: str | None = None
     replaced_verdict: str | None = None
+    superseded: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +138,7 @@ async def _upsert(
     observed_meta: dict[str, Any] | None,
     last_probe: dict[str, Any] | None = None,
     connection_id: str | None = None,
+    replaces: str | None = None,
     conn=None,
 ) -> SchemaWrite:
     columns = tier.columns
@@ -195,6 +203,23 @@ async def _upsert(
                         conn_status != ConnectionStatus.REVOKED
                     ):
                         return SchemaWrite(None, conn_status)
+                if replaces is not None:
+                    # A list taken again behind a working one. Whatever moved
+                    # the stored list meanwhile (an edit, a rotated secret, a
+                    # sign-in to another account) knows more than this does,
+                    # and the fingerprint sees only the first of them.
+                    await cur.execute(
+                        f"""
+                        SELECT discovered_at FROM {tier.table}
+                        WHERE {tier.owner_col} = %s AND server_name = %s
+                          AND config_hash = %s
+                        FOR UPDATE
+                        """,
+                        (owner_id, server_name, config_hash),
+                    )
+                    stored = await cur.fetchone()
+                    if stored is None or stored["discovered_at"].isoformat() != replaces:
+                        return SchemaWrite(None, superseded=True)
                 # Only the current config's snapshot is kept, so iterating on a
                 # server's config doesn't accumulate dead rows.
                 await cur.execute(
@@ -303,14 +328,29 @@ async def upsert_tool_schemas(
     status: str = "pending",
     error: str = "",
     observed_meta: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    write = await _upsert(
-        WORKSPACE_TIER, workspace_id, server_name, config_hash,
-        tools=tools, status=status, error=error, schema_digest="",
-        observed_meta=observed_meta, last_probe=None,
-    )
-    # In-sandbox discovery has no OAuth connection to check, so this tier passes
-    # no connection_id and its write is never skipped.
+    last_probe: dict[str, Any] | None = None,
+    replaces: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Cache an in-sandbox discovery snapshot; the row, or None when nothing
+    was written.
+
+    ``replaces`` is the good row a list taken again was meant to follow: the
+    write lands only while that row is still the stored one, and bumps the
+    workspace's version when its tools moved, for the workers that hold a view
+    built on the old ones. Such a row comes back with ``version_bumped``."""
+    async with get_db_connection() as conn, conn.transaction():
+        # In-sandbox discovery has no OAuth connection to check, so this tier
+        # passes no connection_id.
+        write = await _upsert(
+            WORKSPACE_TIER, workspace_id, server_name, config_hash,
+            tools=tools, status=status, error=error, schema_digest="",
+            observed_meta=observed_meta, last_probe=last_probe,
+            replaces=replaces["discovered_at"] if replaces else None, conn=conn,
+        )
+        if replaces and write.row is not None and write.row["tools"] != replaces["tools"]:
+            async with conn.cursor() as cur:
+                await bump_workspace_version(cur, workspace_id)
+            write.row["version_bumped"] = True
     return write.row
 
 
@@ -342,6 +382,7 @@ async def upsert_user_tool_schemas(
     schema_digest: str = "",
     observed_meta: dict[str, Any] | None = None,
     connection_id: str | None = None,
+    replaces: str | None = None,
     conn=None,
 ) -> SchemaWrite:
     """Cache a host-side discovery snapshot, keyed by the server's fingerprint.
@@ -363,6 +404,9 @@ async def upsert_user_tool_schemas(
     round, on nothing having connected this server meanwhile: a header snapshot
     is not servable once the relay is what execution dials.
 
+    Pass ``replaces``, the ``discovered_at`` of the list being taken again, and
+    the write lands only while that list is still the stored one.
+
     Pass ``conn`` to join a caller's transaction, which is how the discovery
     path fences this write on the catalog fingerprint still being current.
     """
@@ -370,7 +414,7 @@ async def upsert_user_tool_schemas(
         USER_TIER, user_id, server_name, config_hash,
         tools=tools, status=status, error=error, schema_digest=schema_digest,
         observed_meta=observed_meta, last_probe=last_probe,
-        connection_id=connection_id, conn=conn,
+        connection_id=connection_id, replaces=replaces, conn=conn,
     )
 
 

@@ -10,7 +10,7 @@ against real code on every side:
     ``ToolFunctionGenerator.generate_mcp_client_code`` is exec'd and driven
     through its *full* ``_call_mcp_tool`` (negotiation state machine, request
     builders, SSE/JSON reply parsing, result finalization) — not a stand-in.
-  * **Server** — a real ``mcp==2.0.0`` ``MCPServer`` (the SDK GA server this
+  * **Server** — a real ``mcp==2.4.0`` ``MCPServer`` (the SDK GA server this
     migration targets), its ``streamable_http_app`` driven inside the SDK's own
     ``session_manager.run()``. A hand-written wire double could silently encode
     the same wrong assumption as the client; a real server can't.

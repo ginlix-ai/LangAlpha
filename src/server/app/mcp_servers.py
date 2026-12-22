@@ -713,7 +713,7 @@ async def discover_server(
     rows = await discover_and_cache(workspace_id, sandbox, [server])
     row = rows[0] if rows else None
     if row is not None and row.get("status") == "ok":
-        # The probe wrote a fresh snapshot WITHOUT a version bump, so a live
+        # A first snapshot is written WITHOUT a version bump, so a live
         # session's composite/summary would short-circuit past it on the next
         # acquire. Refresh explicitly (background, best-effort) so the agent
         # sees the same tools the UI now shows.

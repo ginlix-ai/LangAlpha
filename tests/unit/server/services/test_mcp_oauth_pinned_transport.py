@@ -155,7 +155,8 @@ async def test_the_discovery_client_is_wired_to_the_pin():
         transport = client._transport
         assert isinstance(transport, PinnedSessionTransport)
         assert transport._max_bytes == DISCOVERY_MAX_BYTES
-        assert client.follow_redirects is False
+        # The SDK follows a redirect within the origin unless this says none.
+        assert (client.follow_redirects, client.max_redirects) == (False, 0)
         assert client.headers["Authorization"] == "Bearer t"
 
 
