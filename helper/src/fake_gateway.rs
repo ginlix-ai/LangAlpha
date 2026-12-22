@@ -136,7 +136,7 @@ impl Listening {
         Target {
             host: "127.0.0.1".into(),
             port: self.port,
-            websocket: false,
+            websocket: crate::folder::WebSocket::Disabled,
             pin,
         }
     }

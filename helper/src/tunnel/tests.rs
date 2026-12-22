@@ -132,7 +132,7 @@ async fn state_reports_the_route_used_by_this_login() -> Result<()> {
     let key = key();
     let mut fake = FakeGateway::new(key.public_key().clone()).listen().await?;
     let mut paired = fake.paired()?;
-    paired.websocket = true;
+    paired.websocket = crate::folder::WebSocket::Gateway;
     let gateway = gateway(&paired, key)?;
     let machine = machine(&paired)?;
     let (link, _watched) = watch::channel(Link::default());

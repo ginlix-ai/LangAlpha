@@ -9,6 +9,7 @@ agent_config.yaml via AgentConfig (harness.config).
 import logging
 import math
 import os
+import re
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
@@ -63,9 +64,24 @@ def ssh_gateway_wss_listen_enabled() -> bool:
     return os.getenv("SSH_GATEWAY_WSS_LISTEN") == "1"
 
 
-def ssh_gateway_wss_enabled() -> bool:
-    """Advertise fallback to new pairings once the proxy is ready."""
-    return os.getenv("SSH_GATEWAY_WSS") == "1"
+def ssh_gateway_wss_offer() -> str | None:
+    """Offer only one route. Old helpers ignore a separate HTTPS host."""
+    if os.getenv("SSH_GATEWAY_WSS") != "1":
+        return None
+    host = os.getenv("SSH_GATEWAY_WSS_HOST", "").strip()
+    if not host:
+        return "gateway_wss=1"
+    if (
+        len(host) > 253
+        or not re.search("[a-zA-Z]", host)
+        or not all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in host.split(".")
+        )
+    ):
+        logger.error("Invalid SSH_GATEWAY_WSS_HOST, offering direct SSH only")
+        return None
+    return f"gateway_wss_host={host}"
 
 
 def channel_gateway_configured() -> bool:

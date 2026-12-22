@@ -425,7 +425,7 @@ def diagnosis(
             f" {gateway.host} on port {gateway.port}" if gateway else " the internet"
         )
         if gateway and machine.tunnel_only and machine.gateway_wss:
-            where += " (or port 443 over secure WebSockets)"
+            where += " (or the configured WebSocket server on port 443)"
         return ComputerSSHPairingError(
             code="not_connected",
             message=(

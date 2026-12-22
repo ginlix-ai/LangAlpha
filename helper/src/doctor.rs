@@ -6,7 +6,6 @@
 
 use std::borrow::Cow;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -150,52 +149,48 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
 }
 
 async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
-    let name = format!("{}:{}", target.host, target.port);
-    let addrs = match target.host.parse::<IpAddr>() {
-        Ok(ip) => Ok(vec![SocketAddr::new(ip, target.port)]),
-        Err(_) => match tokio::time::timeout(WITHIN, tokio::net::lookup_host(&name)).await {
-            Ok(Ok(addrs)) => Ok(addrs.collect::<Vec<_>>()),
-            Ok(Err(e)) => Err(Check::failed(
-                "dns_gateway",
-                Failure::Dns,
-                format!("{}: {e}", target.host),
-            )),
-            Err(_) => Err(Check::failed(
-                "dns_gateway",
-                Failure::TimedOut,
-                format!("{}: no answer in {}s", target.host, WITHIN.as_secs()),
-            )),
-        },
+    // Let the real transport race decide first. A filtered direct DNS name
+    // must not block the independent HTTPS route or delay its SSH handshake.
+    let fallback = match &target.websocket {
+        crate::folder::WebSocket::Edge(host) => host,
+        _ => &target.host,
     };
-    let addrs = match addrs {
-        Ok(addrs) if !addrs.is_empty() => addrs,
-        Ok(_) => {
-            let none = Check::failed(
-                "dns_gateway",
-                Failure::Dns,
-                format!("{}: no address", target.host),
-            );
-            return (none, None, None);
-        }
-        Err(failed) => return (failed, None, None),
-    };
-    let listed: Vec<String> = addrs.iter().map(|a| a.ip().to_string()).collect();
-    let dns = Check::ok(
-        "dns_gateway",
-        format!("{} → {}", target.host, listed.join(", ")),
-    );
     let started = Instant::now();
     let route = match transport::connect(target).await {
         Ok(route) => route,
         Err(e) => {
+            // When both routes fail, connect reports the fallback error
+            // with the direct failure as context.
+            let (host, port) = if target.websocket == crate::folder::WebSocket::Disabled {
+                (&target.host, target.port)
+            } else {
+                (fallback, 443)
+            };
             let (check, failure) = transport::failed_check(&e);
+            let failed = Check::failed(check, failure, format!("{host}:{port}: {e:#}"));
+            if check == "dns_gateway" {
+                return (failed, None, None);
+            }
             return (
-                dns,
-                Some(Check::failed(check, failure, format!("{name}: {e:#}"))),
+                Check::ok("dns_gateway", format!("Resolved {host}")),
+                Some(failed),
                 None,
             );
         }
     };
+    let (host, port) = if route.websocket {
+        (fallback, 443)
+    } else {
+        (&target.host, target.port)
+    };
+    let name = format!("{host}:{port}");
+    let dns = Check::ok(
+        "dns_gateway",
+        match route.peer {
+            Some(ip) => format!("{host} → {ip}"),
+            None => format!("Resolved {host}"),
+        },
+    );
     let path = if route.websocket {
         "secure WebSocket on port 443"
     } else {
@@ -482,10 +477,31 @@ mod tests {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let mut target = gateway(key, other.public_key().clone()).await?;
-        target.websocket = true;
+        target.websocket = crate::folder::WebSocket::Gateway;
         let checks = run(Some(&target), None, Serving::Here).await;
         let host_key = checks.iter().find(|c| c.name() == "gateway_host_key");
         assert_eq!(host_key.and_then(Check::failure), Some(Failure::Mismatch));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_closed_direct_port_does_not_mask_a_failed_edge_lookup() -> Result<()> {
+        let closed = TcpListener::bind("127.0.0.1:0").await?;
+        let port = closed.local_addr()?.port();
+        drop(closed);
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port,
+            // Fail the lookup locally, independent of DNS and captive portals.
+            websocket: crate::folder::WebSocket::Edge("edge\0.invalid".into()),
+            pin: key.public_key().clone(),
+        };
+        let (dns, tcp, key) = super::gateway(&target).await;
+        assert_eq!(dns.name(), "dns_gateway");
+        assert_eq!(dns.failure(), Some(Failure::Dns));
+        assert!(dns.note.contains("edge"));
+        assert!(tcp.is_none() && key.is_none());
         Ok(())
     }
 
@@ -498,7 +514,7 @@ mod tests {
         let target = Target {
             host: "127.0.0.1".into(),
             port,
-            websocket: false,
+            websocket: crate::folder::WebSocket::Disabled,
             pin: key.public_key().clone(),
         };
         let checks = run(Some(&target), None, Serving::Here).await;

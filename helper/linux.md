@@ -170,7 +170,7 @@ package manager settings change.
 ### Optional secure WebSocket fallback
 
 Helper 0.6 tries direct SSH first. When the pairing advertises fallback,
-the helper also tries a secure WebSocket to the same gateway host on 443
+the helper also tries a secure WebSocket on port 443
 if direct TCP fails or takes longer than four seconds. The direct attempt
 continues until the relay forwards SSH data, so a busy relay can close
 after the HTTP upgrade without interrupting direct access. The helper
@@ -185,8 +185,13 @@ Explicit HTTP proxies are unsupported.
    Check that no other service owns port 8023. The gateway starts only
    when all configured listeners bind. If the port is occupied, unset
    `SSH_GATEWAY_WSS_LISTEN` and restart to restore direct SSH and worker access.
-2. Terminate TLS for the public gateway hostname on port 443. Forward only
-   `/langalpha/ssh` with HTTP/1.1 Upgrade to that loopback listener. Replace
+2. Choose the public TLS endpoint on port 443. For a separate HTTPS host,
+   set `SSH_GATEWAY_WSS_HOST=api.example.com` on the pairing API and route
+   exactly `/ws/ssh` on that host to `http://127.0.0.1:8023/langalpha/ssh`.
+   This requires helper 0.6.1 or later. Older helpers continue with direct SSH.
+   Supply only a DNS name. An invalid name disables the offer. With the setting
+   unset, helpers from 0.6.0 use `/langalpha/ssh` on the direct SSH host.
+   In either case, forward the WebSocket upgrade over HTTP/1.1. Replace
    `X-Real-IP` with the actual client address. Never pass a client-supplied
    value through. The gateway uses it for the same per-source limits as SSH.
    Permit long connections and limit both total and per-client connections
@@ -202,8 +207,8 @@ Explicit HTTP proxies are unsupported.
    different from its address. The proxy must discard that value and send
    exactly one address taken from the client connection. If the gateway
    sees the supplied value, leave fallback disabled and fix the proxy.
-4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings remain
-   direct until re-paired. Older clients ignore the new line.
+4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings keep
+   their saved routes until re-paired. Keep old endpoints available during migration.
 5. Check the route and SSH pin as the pairing user. Replace
    `tunnel-01234567` with the deployment name under `~/.langalpha/helpers/`.
    For an APT install, run `langalpha-helper doctor tunnel-01234567`.
@@ -215,9 +220,9 @@ Explicit HTTP proxies are unsupported.
    ```
 
 To roll back, unset the API flag for new pairings. Keep the relay for clients
-that still depend on it until direct access is restored. A helper older
-than 0.6 can drop the fallback setting when it saves pairing changes.
-After returning to 0.6, re-pair with fallback advertised to restore it.
+that still depend on it until direct access is restored. A downgraded helper can drop an
+unknown route when it saves pairing changes. After upgrading, re-pair with
+fallback advertised to restore it.
 
 ### Built-in browser
 

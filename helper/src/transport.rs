@@ -1,5 +1,6 @@
 //! Transport selection ends before SSH sees a byte. A refused key or login
 //! must never trigger another attempt through a different route.
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,12 +10,12 @@ use rustls::pki_types::ServerName;
 use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
 use crate::failure::Failure;
-use crate::folder::Target;
+use crate::folder::{Target, WebSocket};
 use crate::socket::{WriteWatch, give_up_unacked};
 
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -23,6 +24,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 pub struct Connection {
     pub stream: Box<dyn Stream>,
     pub websocket: bool,
+    pub peer: Option<IpAddr>,
 }
 
 const FRAME: usize = 64 * 1024;
@@ -41,6 +43,14 @@ impl std::fmt::Display for ProxyReached {
 }
 
 pub fn failed_check(error: &anyhow::Error) -> (&'static str, Failure) {
+    if error.downcast_ref::<Failure>() == Some(&Failure::Dns) {
+        let kind = if error.is::<tokio::time::error::Elapsed>() {
+            Failure::TimedOut
+        } else {
+            Failure::Dns
+        };
+        return ("dns_gateway", kind);
+    }
     let name = if error.is::<ProxyReached>() {
         "wss_gateway"
     } else {
@@ -95,57 +105,69 @@ async fn race<T, E>(
     }
 }
 
-async fn tcp(target: &Target, port: u16) -> Result<WriteWatch<TcpStream>> {
+async fn tcp(
+    host: &str,
+    port: u16,
+    deadline: Instant,
+) -> Result<(WriteWatch<TcpStream>, Option<IpAddr>)> {
+    // Keep the failing phase with the actual attempt. A second lookup in
+    // doctor can resolve a different name or give a different answer.
+    let addresses: Vec<_> = timeout_at(deadline, lookup_host((host, port)))
+        .await
+        .context(Failure::Dns)?
+        .context(Failure::Dns)?
+        .collect();
+    let first = addresses.first().context(Failure::Dns)?;
     // A silent IPv6 route must not exhaust both transport budgets before
     // IPv4 gets a turn. Keep the resolver's preference on healthy networks.
-    let addresses: Vec<_> = lookup_host((target.host.as_str(), port)).await?.collect();
-    let first = addresses.first().context("no gateway address")?;
     let (preferred, other): (Vec<_>, Vec<_>) = addresses
         .iter()
         .copied()
         .partition(|a| a.is_ipv6() == first.is_ipv6());
-    let socket = if other.is_empty() {
-        TcpStream::connect(preferred.as_slice()).await?
-    } else {
-        race(
-            Duration::from_millis(250),
-            TcpStream::connect(preferred.as_slice()),
-            TcpStream::connect(other.as_slice()),
-        )
-        .await
-        .map_err(|(_, e)| e)?
+    let dial = async {
+        if other.is_empty() {
+            TcpStream::connect(preferred.as_slice()).await
+        } else {
+            race(
+                Duration::from_millis(250),
+                TcpStream::connect(preferred.as_slice()),
+                TcpStream::connect(other.as_slice()),
+            )
+            .await
+            .map_err(|(_, e)| e)
+        }
     };
+    let socket = timeout_at(deadline, dial)
+        .await
+        .context("gateway TCP timeout")??;
     if let Err(e) = give_up_unacked(&socket, STALL) {
         tracing::warn!("Could not bound the tunnel's retransmissions: {e}");
     }
     // Observe progress below TLS. A single WebSocket frame can keep the
     // SSH pipe full for longer than STALL while the socket is draining.
-    Ok(WriteWatch::new(socket, STALL))
+    let peer = socket.peer_addr().ok().map(|addr| addr.ip());
+    Ok((WriteWatch::new(socket, STALL), peer))
 }
 
 pub async fn connect(target: &Target) -> Result<Connection> {
     let direct = async {
-        let socket = timeout(Duration::from_secs(15), tcp(target, target.port))
-            .await
-            .context("gateway TCP timeout")??;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let (socket, peer) = tcp(&target.host, target.port, deadline).await?;
         Ok(Connection {
             stream: Box::new(socket),
             websocket: false,
+            peer,
         })
     };
-    if !target.websocket {
-        return direct.await;
-    }
+    let (host, path) = match &target.websocket {
+        WebSocket::Disabled => return direct.await,
+        WebSocket::Gateway => (&target.host, "/langalpha/ssh"),
+        WebSocket::Edge(host) => (host, "/ws/ssh"),
+    };
     let fallback = async {
-        let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-            .with_safe_default_protocol_versions()?
-            .with_platform_verifier()?
-            .with_no_client_auth();
         let deadline = Instant::now() + Duration::from_secs(7);
-        let socket = timeout_at(deadline, tcp(target, 443))
-            .await
-            .context("gateway TCP timeout on port 443")??;
-        let stream = timeout_at(deadline, upgrade(target, socket, config))
+        let (socket, peer) = tcp(host, 443, deadline).await?;
+        let stream = timeout_at(deadline, upgrade(host, path, socket))
             .await
             .context(ProxyReached)?
             .context(ProxyReached)?;
@@ -153,33 +175,34 @@ pub async fn connect(target: &Target) -> Result<Connection> {
         Ok(Connection {
             stream: Box::new(stream),
             websocket: true,
+            peer,
         })
     };
     race(FALLBACK_DELAY, direct, fallback)
         .await
         .map_err(|(direct, wss): (_, anyhow::Error)| {
             wss.context(format!(
-                "direct SSH failed ({direct}), secure WebSocket unavailable"
+                "direct SSH to {}:{} failed ({direct:#}), secure WebSocket unavailable",
+                target.host, target.port
             ))
         })
 }
 
-async fn upgrade(
-    target: &Target,
-    socket: WriteWatch<TcpStream>,
-    config: rustls::ClientConfig,
-) -> Result<DuplexStream> {
-    let name = ServerName::try_from(target.host.clone())?;
+async fn upgrade(host: &str, path: &str, socket: WriteWatch<TcpStream>) -> Result<DuplexStream> {
+    let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth();
+    let name = ServerName::try_from(host.to_owned())?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, socket)
         .await
         .context(Failure::Tls)?;
-    let host = if target.host.contains(':') {
-        format!("[{}]", target.host)
+    let uri = if host.contains(':') {
+        format!("wss://[{host}]{path}")
     } else {
-        target.host.clone()
+        format!("wss://{host}{path}")
     };
-    let uri = format!("wss://{host}/langalpha/ssh");
     let bounds = WebSocketConfig::default()
         .max_frame_size(Some(FRAME))
         .max_message_size(Some(FRAME));
@@ -248,6 +271,7 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::protocol::Role;
     #[test]
     fn reports_handshake_failures_without_response_text() {

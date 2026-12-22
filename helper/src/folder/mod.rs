@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use russh::keys::{Algorithm, EcdsaCurve};
 
 pub use identity::Identity;
-pub use paired::{Paired, Target, may_tell_api};
+pub use paired::{Paired, Target, WebSocket, may_tell_api};
 pub use request::Request;
 pub use state::{Connection, LinkRecord, Outcome, ReportOutcome, Server, State, Wait, Written};
 
