@@ -181,7 +181,11 @@ def _structure_gate(
 
 
 def _sanitize(
-    messages: list[AnyMessage], target_lineage: str, *, pad_tool_turns: bool = False
+    messages: list[AnyMessage],
+    target_lineage: str,
+    *,
+    pad_tool_turns: bool = False,
+    raw_reasoning: bool = False,
 ) -> tuple[list[AnyMessage], SanitizeStats]:
     """Run both gates over a history — origin first, then structure.
 
@@ -193,6 +197,7 @@ def _sanitize(
     reasoning to unattributable history, or to the resilience retry that strips
     all of it, needs the block just the same. Closed turns are padded too, which
     the API accepts, so the rule never has to know where it thinks a turn began.
+    ``raw_reasoning`` picks the block's shape: the client's, not the route's.
     """
     stats = SanitizeStats()
     # A target goes UNKNOWN only when its client skipped LLM.get_llm() — today
@@ -222,7 +227,7 @@ def _sanitize(
         if new_msg is not None:
             new_msg = _structure_gate(new_msg, stats, drop_unsigned=drop_unsigned)
         if new_msg is not None and pad_tool_turns:
-            padded = pad_tool_turn(new_msg)
+            padded = pad_tool_turn(new_msg, raw=raw_reasoning)
             if padded is not new_msg:
                 stats.msgs_padded += 1
             new_msg = padded
@@ -294,6 +299,7 @@ class ReasoningCompatibilityMiddleware(AgentMiddleware):
             request.messages,
             target_lineage,
             pad_tool_turns=tool_turns_need_reasoning(route),
+            raw_reasoning=getattr(request.model, "raw_reasoning", False) is True,
         )
         # A summary a provider signed goes as its block to a client that can
         # take one, inside the lineage that signed it, and as text elsewhere.

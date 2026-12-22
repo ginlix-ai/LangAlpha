@@ -92,9 +92,9 @@ def _extract_text_from_content(content: str | list) -> str:
                 # Direct reasoning field
                 if "reasoning" in block:
                     texts.append(block.get("reasoning", ""))
-                # Response API summary format
-                elif "summary" in block:
-                    for item in block.get("summary", []):
+                # Responses API item: a summary, raw reasoning, or both, all sent
+                else:
+                    for item in [*(block.get("summary") or ()), *(block.get("content") or ())]:
                         if isinstance(item, dict) and "text" in item:
                             texts.append(item.get("text", ""))
 
