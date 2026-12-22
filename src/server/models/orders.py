@@ -89,6 +89,7 @@ class OrderAmendment(BaseModel):
 class OrderAttempt(BaseModel):
     attempt_id: str
     thread_id: str | None = None
+    turn_index: int | None = None
     workspace_id: str | None = None
     conversation_response_id: str | None = None
     vendor: str
@@ -183,6 +184,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
     return OrderAttempt(
         attempt_id=str(row["attempt_id"]),
         thread_id=_opt_str(row.get("thread_id")),
+        turn_index=row.get("turn_index"),
         workspace_id=_opt_str(row.get("workspace_id")),
         conversation_response_id=_opt_str(row.get("conversation_response_id")),
         vendor=str(row.get("vendor") or ""),

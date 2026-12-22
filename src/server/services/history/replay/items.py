@@ -41,6 +41,9 @@ def _user_message_item(
     # from user bubbles.
     if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
+    # Identify an in-flight replacement for turn links without marking it rendered.
+    if open_run:
+        payload["open_run_id"] = open_run
     if query.get("type") == "system":
         # A report-back's row is drawn from its query, and a live attach draws
         # it again from the stream's first frame. Naming the run here, ended or
