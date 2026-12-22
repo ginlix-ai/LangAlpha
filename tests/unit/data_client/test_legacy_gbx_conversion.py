@@ -288,13 +288,47 @@ def _lse_fast_info_ticker(info: dict):
     return ticker
 
 
-def test_yfinance_native_targets_use_major_units_and_analyst_mean():
-    ticker = MagicMock(analyst_price_targets={"current": 120, "mean": 127, "median": 130, "high": 160})
+@pytest.mark.parametrize("symbol, currency, divisor", [
+    (LSE, "GBp", 100), (LSE, "GBX", 100), (LSE, "GBP", 1), ("CSPX.L", "USD", 1),
+    (US, "USD", 1), ("SOL.JO", "ZAc", 100), ("SOL.JO", "zac", 100), ("TEVA.TA", "ILA", 100),
+])
+def test_yfinance_native_targets_use_quote_currency_and_analyst_mean(symbol, currency, divisor):
+    ticker = MagicMock(
+        info={"currency": currency, "financialCurrency": "EUR"},
+        analyst_price_targets={"current": 120, "mean": 127, "median": 130, "high": 160, "low": 100},
+    )
     with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
-        row = yf_targets(LSE)[0]
-        assert yf_targets(US)[0]["targetConsensus"] == 127
-    assert row["targetConsensus"] == row["targetMean"] == 1.27
-    assert row["targetMedian"] == 1.3 and row["targetHigh"] == 1.6 and row["targetLow"] is None
+        row = yf_targets(symbol)[0]
+    assert row["targetConsensus"] == row["targetMean"] == 127 / divisor
+    assert row["targetMedian"] == 130 / divisor
+    assert row["targetHigh"] == 160 / divisor and row["targetLow"] == 100 / divisor
+
+
+def test_yfinance_native_targets_try_chart_currency_before_venue_default():
+    ticker = MagicMock(info={}, fast_info={"currency": "USD"}, analyst_price_targets={"mean": 50})
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        assert yf_targets("CSPX.L")[0]["targetConsensus"] == 50
+        ticker.fast_info = {}
+        assert yf_targets(LSE)[0]["targetConsensus"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_yfinance_london_dollar_prices_agree_across_native_reads():
+    symbol = "CSPX.L"
+    ticker = _lse_quote_ticker({"regularMarketPrice": 117.2, "currency": "USD", "exchange": "LSE"})
+    ticker.history_metadata["currency"] = "USD"
+    ticker.fast_info = {"shares": 1000, "lastPrice": 117.2}
+    with patch("src.data_client.yfinance.yahoo.yf.Ticker", return_value=ticker):
+        profile = yf_profile(symbol)[0]
+        quote = yf_realtime_quote(symbol)[0]
+        metrics = yf_key_metrics(symbol)[0]
+        snapshot = (await YFinanceDataSource().get_snapshots([symbol]))[0]
+        bar = (await YFinanceDataSource().get_daily(symbol))[0]
+    assert profile["currency"] == "USD"
+    assert profile["price"] == quote["price"] == snapshot["price"] == bar["close"] == 117.2
+    assert profile["marketCap"] == quote["marketCap"] == metrics["marketCap"] == 117200
+    assert quote["dayHigh"] == snapshot["high"] == bar["high"] == 118
+    assert quote["volume"] == snapshot["volume"] == bar["volume"] == 1000
 
 
 def test_yfinance_profile_prefers_info_price_and_labels_pounds():

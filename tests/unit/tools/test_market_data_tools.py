@@ -790,6 +790,22 @@ class TestFreshnessStamp:
 # ---------------------------------------------------------------------------
 
 class TestFetchCompanyOverview:
+    @pytest.mark.asyncio
+    async def test_dollar_quoted_london_listing_uses_dollars_for_price_and_target(self):
+        financial = _make_fake_financial_source(
+            profile_data=[{"price": 40, "currency": "USD", "exchange": "LSE"}],
+            price_target_consensus=[{"targetMedian": 50, "targetConsensus": 50}],
+        )
+        with (
+            patch(f"{_COMPANY_MOD}.get_financial_data_provider", return_value=_make_fake_financial_provider(financial)),
+            patch(f"{_COMPANY_MOD}._snapshot", return_value=None),
+            patch(f"{_COMPANY_MOD}._fmp_request", return_value=[]),
+        ):
+            content, artifact = await fetch_company_overview("CSPX.L")
+        assert artifact["currency"] == "USD"
+        assert "Current Price: $40.00" in content
+        assert "$50.00 (+25.0% from current)" in content
+
     @pytest.fixture
     def full_profile(self):
         return [{

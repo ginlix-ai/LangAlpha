@@ -245,6 +245,13 @@ async def _gather_company(
         return _safe_result(got.get(name), [])
 
     income, cash_flow = listed("income"), listed("cash_flow")
+    # London also lists funds in other currencies. The venue default is sterling.
+    code = profile.get("currency")
+    if (
+        ref and ref.display_unit == "GBX" and isinstance(code, str)
+        and len(code) == 3 and code.isupper() and code not in {"GBX", "GBP"}
+    ):
+        ref = ref.model_copy(update={"price_currency": code, "display_unit": None})
     cur = _symbol_currency(ref)
     stmt_cur = _reported_currency(income, _reported_currency(cash_flow, cur.currency))
     fiscal = fiscal_period_lookup(income)

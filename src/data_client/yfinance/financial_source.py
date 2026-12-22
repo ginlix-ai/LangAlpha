@@ -19,9 +19,10 @@ from market_protocol import display_spelling, to_major_units
 from market_protocol.symbology import MINOR_UNIT_PLACES
 
 from src.data_client.base import SCREEN_HOME_EXCHANGES
-from src.data_client.normalize import minor_unit_places, route_ref, scale_price, scale_quote_prices
+from src.data_client.normalize import minor_unit_places, route_ref, scale_price, scale_snapshot_prices
 
 from .data_source import _fetch_single_snapshot
+from .units import minor_unit, price_places
 from .yahoo import yahoo_ticker
 
 logger = logging.getLogger(__name__)
@@ -166,34 +167,37 @@ _EXCHANGE_TO_YF: dict[str, list[str]] = {
 }
 
 
+def _quote_metadata(ticker: yf.Ticker, info: dict, key: str) -> str | None:
+    value = info.get(key)
+    if isinstance(value, str) and value:
+        return value
+    # FastInfo loads fields lazily. One missing chart key must not lose the profile.
+    try:
+        value = ticker.fast_info.get(key)
+    except Exception:
+        logger.debug("Yahoo quote fallback failed for %s", key)
+        return None
+    return value if isinstance(value, str) and value else None
+
+
 def _get_profile(symbol: str) -> list[dict[str, Any]]:
     ticker = yahoo_ticker(symbol)
     info = ticker.info or {}
     if not info:
         return []
 
-    def quote_metadata(key: str) -> str | None:
-        value = info.get(key)
-        if isinstance(value, str) and value:
-            return value
-        # FastInfo loads fields lazily. One missing chart key must not lose the profile.
-        try:
-            value = ticker.fast_info.get(key)
-        except Exception:
-            logger.debug("Yahoo profile fallback failed for %s on %s", key, symbol)
-            return None
-        return value if isinstance(value, str) and value else None
-
     price = _clean_value(info.get("regularMarketPrice")) or _clean_value(info.get("currentPrice"))
     if not price:
         # Some listings have only chart data for the latest trade.
         price = ticker.fast_info.get("lastPrice")
-    currency = quote_metadata("currency")
-    exchange = quote_metadata("exchange")
+    currency = _quote_metadata(ticker, info, "currency")
+    exchange = _quote_metadata(ticker, info, "exchange")
+    places = price_places(currency, minor_unit_places(symbol))
+    minor = minor_unit(currency)
     profile = {
         "symbol": symbol,
         "companyName": info.get("longName") or info.get("shortName"),
-        "currency": "GBP" if currency in ("GBp", "GBX") else currency,
+        "currency": minor[0] if minor else currency,
         "exchange": exchange,
         "exchangeShortName": exchange,
         "industry": info.get("industry"),
@@ -204,10 +208,10 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
         "ceo": None,
         "fullTimeEmployees": info.get("fullTimeEmployees"),
         "ipoDate": None,
-        "price": float(price or 0) or None,
+        "price": scale_price(float(price or 0) or None, places),
         "beta": info.get("beta"),
     }
-    row = scale_quote_prices([{k: _clean_value(v) for k, v in profile.items()}], symbol)[0]
+    row = {k: _clean_value(v) for k, v in profile.items()}
     row["marketCap"] = _market_cap(ticker, info, symbol, row["price"])
     return [row]
 
@@ -218,6 +222,8 @@ def _get_realtime_quote(symbol: str) -> list[dict[str, Any]]:
         return []
     ticker = yahoo_ticker(symbol)
     info = ticker.info or {}
+    currency = snap.get("currency") or info.get("currency")
+    scale_snapshot_prices(snap, price_places(currency, minor_unit_places(symbol)))
     row = {
         "symbol": symbol,
         "name": info.get("longName") or info.get("shortName"),
@@ -232,7 +238,6 @@ def _get_realtime_quote(symbol: str) -> list[dict[str, Any]]:
         "pe": info.get("trailingPE"),
         "eps": info.get("trailingEps"),
     }
-    row = scale_quote_prices([row], symbol)[0]
     row["marketCap"] = _market_cap(ticker, info, symbol, row["price"])
     return [row]
 
@@ -256,7 +261,9 @@ def _market_cap(
     if not shares:
         return _clean_value(fi.get("marketCap"))
     if price is None:
-        price = scale_price(_clean_value(fi.get("lastPrice")), minor_unit_places(symbol))
+        currency = _quote_metadata(ticker, info, "currency")
+        places = price_places(currency, minor_unit_places(symbol))
+        price = scale_price(_clean_value(fi.get("lastPrice")), places)
     return shares * price if price else None
 
 
@@ -431,14 +438,18 @@ def _get_price_performance(symbol: str) -> list[dict[str, Any]]:
 
 def _get_analyst_price_targets(symbol: str) -> list[dict[str, Any]]:
     try:
-        targets = yahoo_ticker(symbol).analyst_price_targets
+        ticker = yahoo_ticker(symbol)
+        targets = ticker.analyst_price_targets
     except Exception:
         return []
-    if not targets:
+    if not isinstance(targets, dict) or not targets:
         return []
-    if not isinstance(targets, dict):
-        return []
-    places = minor_unit_places(symbol)
+    try:
+        info = ticker.info or {}
+    except Exception:
+        info = {}
+    currency = _quote_metadata(ticker, info, "currency")
+    places = price_places(currency, minor_unit_places(symbol))
 
     def target(key: str) -> float | None:
         return scale_price(_clean_value(targets.get(key)), places)

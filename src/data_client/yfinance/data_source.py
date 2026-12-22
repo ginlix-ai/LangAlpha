@@ -31,6 +31,7 @@ from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
 from src.packs.finance.market_hours import interval_seconds, is_pre_market_print
 
+from .units import price_places
 from .yahoo import yahoo_quotes, yahoo_symbol, yahoo_ticker
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,12 @@ def _fetch_history(
     df = ticker.history(**kwargs)
     if df is None or df.empty:
         return []
+
+    try:
+        currency = ticker.history_metadata.get("currency")
+    except Exception:
+        currency = None
+    places = price_places(currency, places)
 
     # A NaN-priced row (halted session, yfinance gap padding) would propagate
     # NaN into the cache and render as "nan" downstream — drop it here.
@@ -339,6 +346,7 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
         # A live view that the next history() call replaces, and copying it
         # would fetch its lazy tradingPeriods: read what the quote needs now.
         meta = ticker.history_metadata
+        currency = meta.get("currency")
         # NaN is truthy, so `nan or 0` stays NaN — route every numeric field
         # through _finite() so a snapshot can never carry non-finite floats.
         # No finite last price means no quote: a None snapshot beats a $0.00
@@ -375,6 +383,7 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
         change, change_pct = change_from(price, prev)
         return {
             "symbol": sym,
+            "currency": currency,
             "name": None,
             "price": price,
             "change": change,
@@ -480,8 +489,8 @@ class YFinanceDataSource:
             if api in quotes:
                 snap = _pre_market_snapshot(snap, quotes[api], now)
             snap["symbol"] = original
-            # Scale price-like fields per the requested symbol (GBX → pounds).
-            scale_snapshot_prices(snap, minor_unit_places(original))
+            places = price_places(snap.pop("currency", None), minor_unit_places(original))
+            scale_snapshot_prices(snap, places)
             out.append(snap)
         return out
 
