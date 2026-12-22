@@ -1131,10 +1131,6 @@ class LLM:
         if self.use_response_api:
             params["output_version"] = "responses/v1"
 
-        # Enable use_previous_response_id if configured in provider
-        if self.use_previous_response_id:
-            params["use_previous_response_id"] = True
-
         # Add all parameters from llm_config
         params.update(self.parameters)
 
@@ -1169,8 +1165,28 @@ class LLM:
         return params
 
     def _get_openai_llm(self, cache_key: str | None = None):
-        """Get OpenAI or OpenAI-compatible LLM."""
-        return ChatOpenAI(**self._build_openai_params(cache_key))
+        """Get OpenAI or OpenAI-compatible LLM: ``ChatResponses`` for a provider
+        that opts in to raw reasoning or to continuing stored responses."""
+        params = self._build_openai_params(cache_key)
+        # The model's own word over its provider's. Taken off either way, at both
+        # levels the constructor reads: upstream's own handling of the flag
+        # continues from an id without checking it still stands for the history.
+        nested = dict(params.get("model_kwargs") or {})
+        said = [level.pop("use_previous_response_id", None) for level in (params, nested)]
+        chain = next((flag for flag in said if flag is not None), self.use_previous_response_id) is True
+        if "model_kwargs" in params:
+            params["model_kwargs"] = nested
+        raw = self.use_response_api and self.provider_info.get("raw_reasoning") is True
+        if not (chain or raw):
+            return ChatOpenAI(**params)
+
+        from src.llms.extension import ChatResponses
+
+        # Not the model's to choose here: it also picks the API, and the other
+        # forms lose the reasoning and the ids a later request is built from.
+        nested.pop("output_version", None)
+        params["output_version"] = "responses/v1"
+        return ChatResponses(**params, raw_reasoning=raw, chain_responses=chain)
 
     def _get_dashscope_llm(self, cache_key: str | None = None):
         """Get DashScope (Qwen) LLM via ``ChatDashScope`` (streamed reasoning bridge)."""

@@ -150,6 +150,35 @@ def refuses_input(exc: BaseException) -> bool:
     return any(getattr(current, "param", None) == "input" for current in iter_exception_chain(exc))
 
 
+def is_missing_response(exc: BaseException, response_id: str) -> bool:
+    """Whether the provider refused a request because it no longer holds
+    ``response_id``, the ``previous_response_id`` the request continued from.
+
+    The code decides where there is one: OpenAI's
+    ``previous_response_not_found``, or a compatible endpoint's namespaced
+    ``InvalidParameter.PreviousResponseNotFound``. Servers that send none (vLLM)
+    answer 404 and name the id, or the parameter, they could not resolve. A 400
+    with neither is some other complaint about the request, one that stays true
+    of the same request sent in full, so it is never read as this.
+    """
+    for current in iter_exception_chain(exc):
+        code = getattr(current, "code", None)
+        if type(current) is ValueError and current.args:
+            # langchain-openai's form of an error inside a 200: the SDK's error
+            # object from a whole body, or "code: message" from a stream.
+            code = getattr(current.args[0], "code", None) or str(current).partition(":")[0]
+        if isinstance(code, str) and code:
+            if code.rsplit(".", 1)[-1].replace("_", "").lower() == "previousresponsenotfound":
+                return True
+        elif getattr(current, "status_code", None) == 404:
+            param = getattr(current, "param", None)
+            if param == "previous_response_id" or (
+                param in (None, "", "response_id") and response_id in str(current)
+            ):
+                return True
+    return False
+
+
 def is_programming_error(exc: BaseException) -> bool:
     """Whether a crash in the call path, not the provider or the network, caused it.
 
