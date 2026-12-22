@@ -39,6 +39,13 @@ def daily(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_daily_close_preserves_the_price_currency(daily):
+    daily.return_value.data = [dict(bar, currency="USD") for bar in _bars(2)]
+    row = await qdf.daily_fallback_snapshot(to_canonical("CSPX.L"), None)
+    assert row["currency"] == "USD" and row["price"] == 11.0
+
+
+@pytest.mark.asyncio
 async def test_one_request_runs_a_bounded_number_of_fallbacks(closed_venue, daily):
     """Each fallback can walk the whole daily chain on a miss; a batch of
     unknown symbols on a weekend must not fan out once per symbol."""

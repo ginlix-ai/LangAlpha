@@ -18,7 +18,7 @@ A one-minute read of what the user holds, measured against what they told you th
 
 ```python
 from tools.yf_price import get_multiple_stocks_history   # 1y daily bars, many symbols
-from tools.yf_fundamentals import get_company_info       # sector, country, quoteType, category, currency
+from tools.yf_fundamentals import get_company_info       # sector, country, quote_type, category, currency
 from tools.price_data import get_stock_data, get_asset_data  # fallback bars; crypto and forex
 ```
 

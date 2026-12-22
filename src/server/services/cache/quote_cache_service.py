@@ -67,7 +67,9 @@ _NO_DATA = {"__no_data__": True}
 # rolled past its stamp carries no stale stamp or move.
 # v11: LangAlpha Data rows carry ``source`` ``langalpha-data``.
 # v12: rows carry ``overnight_trading_change`` / ``_percent``.
-_QUOTE_SCHEMA_VERSION = 12
+# v13: Yahoo snapshots carry their major currency and scale prices by the
+# declared quote unit. A v12 hit can still treat a dollar price as pence.
+_QUOTE_SCHEMA_VERSION = 13
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:

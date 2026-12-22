@@ -238,7 +238,7 @@ def _check_market_tool(tool, server):
     schema = tool.output_schema
     assert schema["type"] == "object" and schema["additionalProperties"] is True
     assert {frozenset(arm["required"]) for arm in schema["anyOf"]} == {
-        frozenset({"count", "data", "source"} | (set() if server.startswith("yf_") else {"units"})),
+        frozenset({"count", "data", "source", "units"}),
         frozenset({"error", "detail"}),
     }
     Draft202012Validator.check_schema(schema)

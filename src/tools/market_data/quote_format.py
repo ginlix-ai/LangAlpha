@@ -24,6 +24,7 @@ from .display import (
     resolve_ref,
     venue_local_time,
     venue_phase,
+    with_price_currency,
     zone_label,
 )
 from .utils import finite_or_none, get_market_session
@@ -145,7 +146,7 @@ def _ref_of(
             asset_class = AssetClass(declared)
         except ValueError:
             pass
-    return resolve_ref(snap.get("symbol"), asset_class)
+    return with_price_currency(resolve_ref(snap.get("symbol"), asset_class), snap.get("currency"))
 
 
 def _row(

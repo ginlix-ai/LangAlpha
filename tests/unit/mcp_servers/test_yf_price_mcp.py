@@ -167,7 +167,7 @@ class TestGetStockHistory:
         import pytz
 
         tz = pytz.timezone("America/New_York")
-        dates = pd.date_range("2024-01-15 09:30", periods=3, freq="5min", tz=tz)
+        dates = pd.date_range("2024-01-15T09:30", periods=3, freq="5min", tz=tz)
         df = pd.DataFrame(
             {
                 "Open": [150.0, 150.5, 151.0],
@@ -186,9 +186,9 @@ class TestGetStockHistory:
         )
         bar_dates = [r["date"] for r in result["data"]]
         assert bar_dates == [
-            "2024-01-15 09:30:00",
-            "2024-01-15 09:35:00",
-            "2024-01-15 09:40:00",
+            "2024-01-15T09:30:00",
+            "2024-01-15T09:35:00",
+            "2024-01-15T09:40:00",
         ]
 
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
@@ -542,12 +542,12 @@ class TestMinorUnitConversion:
         assert result["data"][0]["close"] == 151.0  # untouched, 2 decimals
 
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
-    def test_fast_info_currency_fallback(self, mock_ticker_cls, mock_history_df):
-        """When history_metadata is absent, fast_info.currency drives conversion."""
+    def test_info_currency_fallback(self, mock_ticker_cls, mock_history_df):
+        """When history_metadata is absent, info.currency drives conversion."""
         stock = mock_ticker_cls.return_value
         stock.history.return_value = mock_history_df
         stock.history_metadata = None  # not a dict → fall back
-        stock.fast_info = {"currency": "GBX"}  # case/alias variant
+        stock.info = {"currency": "GBX"}  # case/alias variant
 
         result = get_stock_history("AAPL")
 
@@ -677,7 +677,7 @@ class TestUnknownSymbol:
         stock = Mock()
         stock.history.return_value = empty_df
         stock.history_metadata = {}
-        type(stock).fast_info = property(
+        type(stock).info = property(
             lambda self: (_ for _ in ()).throw(KeyError("currency"))
         )
         mock_ticker_cls.return_value = stock
@@ -722,7 +722,7 @@ def test_single_oversized_series_keeps_newest_and_can_page(ticker, mock_history_
     whole = tools.get_stock_history("AAPL")
     assert whole["count"] == 5
     ticker.reset_mock()
-    monkeypatch.setattr(server, "_HISTORY_BYTES", 600)
+    monkeypatch.setattr(server, "_HISTORY_BYTES", 800)
     reply = tools.get_multiple_stocks_history(["AAPL", "IBM"], start="2024-01-01", end="2024-01-06")
     ticker.return_value.history.assert_called_once_with(
         start="2024-01-01", end="2024-01-06", interval="1d"

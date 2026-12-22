@@ -346,6 +346,40 @@ class TestFormatPriceSummary:
 
 class TestFetchDailyPrices:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("days, chart_currency, expected_interval", [
+        (5, "USD", "5min"), (20, "USD", "1hour"), (5, "GBP", "daily"),
+    ])
+    async def test_london_dollar_bars_label_table_summary_and_chart(self, days, chart_currency, expected_interval):
+        start = int(datetime(2025, 1, 3, 8, tzinfo=timezone.utc).timestamp() * 1000)
+        step_ms = (5 if days == 5 else 60) * 60_000
+        intraday = [
+            dict(bar, currency=chart_currency, time=start + i * step_ms)
+            for i, bar in enumerate(_make_provider_bars(6, base_price=160))
+        ]
+        provider = _make_fake_market_provider(
+            daily_bars=[dict(bar, currency="USD") for bar in _make_provider_bars(days)],
+            intraday_bars=intraday,
+            source="yfinance",
+        )
+        provider.get_snapshots.return_value = []
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_daily_prices("CSPX.L", limit=days)
+        assert "$150.00" in content and "£" not in content
+        assert artifact["price_currency"] == "USD"
+        assert artifact["chart_interval"] == expected_interval
+        chart = artifact["chart_ohlcv"]
+        if expected_interval == "daily":
+            assert chart == artifact["ohlcv"]
+            assert [row["date"] for row in chart] == [f"2025-01-{day:02d}" for day in range(1, days + 1)]
+            assert [row["close"] for row in chart] == [151 + i * 0.5 for i in range(days)]
+        else:
+            assert [row["date"] for row in chart] == [
+                datetime.fromtimestamp(bar["time"] / 1000, ZoneInfo("Europe/London")).strftime("%Y-%m-%d %H:%M:%S")
+                for bar in intraday
+            ]
+            assert [row["close"] for row in chart] == [161 + i * 0.5 for i in range(6)]
+
+    @pytest.mark.asyncio
     async def test_side_reads_record_no_fallback_the_answer_did_not_take(self):
         # The live stamp and the intraday chart are extras to the daily table:
         # their misses are not the answer's, so they stay out of its note.
@@ -790,6 +824,22 @@ class TestFreshnessStamp:
 # ---------------------------------------------------------------------------
 
 class TestFetchCompanyOverview:
+    @pytest.mark.asyncio
+    async def test_dollar_quoted_london_listing_uses_dollars_for_price_and_target(self):
+        financial = _make_fake_financial_source(
+            profile_data=[{"price": 40, "currency": "USD", "exchange": "LSE"}],
+            price_target_consensus=[{"targetMedian": 50, "targetConsensus": 50}],
+        )
+        with (
+            patch(f"{_COMPANY_MOD}.get_financial_data_provider", return_value=_make_fake_financial_provider(financial)),
+            patch(f"{_COMPANY_MOD}._snapshot", return_value=None),
+            patch(f"{_COMPANY_MOD}._fmp_request", return_value=[]),
+        ):
+            content, artifact = await fetch_company_overview("CSPX.L")
+        assert artifact["currency"] == "USD"
+        assert "Current Price: $40.00" in content
+        assert "$50.00 (+25.0% from current)" in content
+
     @pytest.fixture
     def full_profile(self):
         return [{
@@ -2910,6 +2960,17 @@ class TestFetchQuote:
         with patch(f"{_QCS_MOD}.get_cache_client", return_value=cache), \
                 patch(f"{_QCS_MOD}.fill_quote_names", new=AsyncMock()):
             yield
+
+    @pytest.mark.asyncio
+    async def test_different_quote_currencies_on_one_venue(self):
+        provider = _make_fake_snapshot_provider([
+            {"symbol": "CSPX.L", "price": 792.91, "currency": "USD"},
+            {"symbol": "VOD.L", "price": 1.25, "currency": "GBP"},
+        ])
+        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_quote(["CSPX.L", "VOD.L"])
+        assert "$792.91" in content and "£1.25" in content
+        assert [row["currency"] for row in artifact["quotes"]] == ["USD", "GBP"]
 
     @pytest.mark.asyncio
     async def test_multi_symbol_quotes(self):

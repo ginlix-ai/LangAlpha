@@ -34,6 +34,12 @@ _ALIASES = {
     "get_manager_holdings": {"period": "quarter_end"},
     "get_ownership_breakdown": {"period": "quarter_end"},
     "get_earnings_calendar": {"start": "start_date", "end": "end_date"},
+    "get_sector_info": {"sector_key": "sector"},
+    "get_industry_info": {"industry_key": "industry"},
+    "get_stock_history": {"start": "start_date", "end": "end_date"},
+    **{name: {"quarterly": "period"} for name in (
+        "get_income_statement", "get_balance_sheet", "get_cash_flow", "compare_financials"
+    )},
     "get_multiple_stocks_history": {"start": "start_date", "end": "end_date"},
     "get_news": {"count": "limit"},
     "screen_stocks": {"count": "limit"},
