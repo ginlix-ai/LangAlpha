@@ -3,7 +3,8 @@
 The answer is the turn's reply as the chat shows it (``read_committed_texts``):
 in a bot's conversation the messages the turn posted, else the main agent's
 committed text, the same reading a thread's output (``la threads output``)
-takes, so tool output, code and subagent work are left out by construction.
+takes, so tool output, code and subagent work are left out by construction
+(what a subagent reports back is indexed apart, ``tasks.py``).
 A failed or cancelled turn keeps whatever it committed; a turn the chat draws
 nothing of (``drew_nothing``) has no answer. The user's side is the turn's message, except for
 a turn the server started (a report-back, a wakeup, a price watch), whose
@@ -83,7 +84,7 @@ class Indexed:
     unread: int
 
 
-def _clean(text: str | None) -> str:
+def clean_text(text: str | None) -> str:
     """The text as a TEXT column takes it: no NUL, and half a surrogate pair
     (which cannot be encoded) replaced, so one bad turn never fails the
     statement that writes its thread's turns. A long message loses the ends
@@ -145,12 +146,16 @@ async def index_turns(
                 response_id=s.response_id,
                 user_text=""
                 if is_notification_type(s.query_type)
-                else _clean(s.user_text),
-                answer_text=_clean(read.replies.get(s.response_id))
+                else clean_text(s.user_text),
+                answer_text=clean_text(read.replies.get(s.response_id))
                 if s.response_id in told
                 else "",
                 answer_read=s.response_id not in read.unread,
                 turn_at=s.turn_at,
+                sent_during=[
+                    db.SentMessage(m.id, clean_text(m.text), m.user_id, m.sent_at)
+                    for m in read.sent.get(s.response_id, ())
+                ],
             )
             for s in sources
         ],
@@ -199,7 +204,10 @@ def schedule_thread_search_index(thread_id: str) -> None:
 
 
 def schedule_search_index(thread_id: str) -> None:
-    """Fire-and-forget: index the thread's newest two turns. At most one
-    runner per thread; a trigger landing while it runs folds into one more
-    pass."""
+    """Fire-and-forget: index the thread's newest two turns, and what the
+    tasks it launched reported. At most one runner per thread; a trigger
+    landing while it runs folds into one more pass."""
+    from src.server.services.search.tasks import schedule_task_search_index
+
     _INDEXING.schedule(thread_id)
+    schedule_task_search_index(thread_id)

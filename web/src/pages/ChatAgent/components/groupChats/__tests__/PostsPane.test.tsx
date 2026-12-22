@@ -1,12 +1,14 @@
-import { createRef } from 'react';
+import { createRef, useEffect, type ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useNavigate } from 'react-router';
 import type { ThreadPostCall } from '@/types/bots';
 import type { PlaceCalls } from '../useOpenCalls';
 import type { ShownPost } from '../useGroupChatPosts';
 import { ThreadPostRow } from '../../threadPosts/ThreadPostRow';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/use-toast', () => ({ toast }));
 vi.mock('../GroupChatComposer', () => ({ GroupChatComposer: () => null }));
 
 import { PostsPane } from '../PostsPane';
@@ -71,5 +73,88 @@ describe('a called bot in the chat', () => {
   it('says nothing of a post still on its way', () => {
     pane({}, { ...ask, pending: true });
     expect(standing()).toBeUndefined();
+  });
+});
+
+describe('an address naming a message a search found', () => {
+  const comment: ShownPost = { ...ask, key: 'c1', post_id: 'c1', parent_id: 'p1', text: 'the margin is on row 40' };
+  const open = (kind: 'chat' | 'comments', address: string, reveal = vi.fn<(id: string) => Promise<'shown' | 'missing' | 'failed'>>(async () => 'shown'), beside: ReactNode = null) => {
+    const place = {
+      posts: kind === 'chat' ? [ask] : [comment], calls: { here: [], under: () => [], open: new Set<string>() }, parent: null, unseenComments: [], latestComment: null,
+      hasMore: false, isPending: false, isError: false, refetch: vi.fn(), loadOlder: vi.fn(), loadingOlder: false, olderFailed: false, reveal, send: vi.fn(),
+    };
+    render(
+      <MemoryRouter initialEntries={[address]}>
+        <PostsPane
+          kind={kind} place={place as never} meId="bo" active label="Messages" empty={null} composerRef={createRef()} draftKey="d" bots={[]} lead={kind === 'comments' ? ask : null}
+          onSend={vi.fn()} renderPost={(p, ctx) => <ThreadPostRow post={p} pending={p.pending} awaiting={ctx.awaiting} continues={ctx.continues} />}
+        />
+        {beside}
+      </MemoryRouter>,
+    );
+    return reveal;
+  };
+  beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
+  const flashed = () => document.querySelector('[data-post-flash]')?.getAttribute('data-post-row');
+
+  it('goes to the message, reading back to it, and gives it focus', async () => {
+    const reveal = open('chat', '/chat/t/t1?find=margins&post=p1');
+    expect(reveal).toHaveBeenCalledWith('p1');
+    await waitFor(() => expect(flashed()).toBe('p1'));
+    expect(document.activeElement?.getAttribute('data-post-row')).toBe('p1');
+  });
+
+  it('goes to a comment in its own message’s pane, and in no other', async () => {
+    expect(open('comments', '/chat/t/t1?find=margin&post=p1&comment=c1')).toHaveBeenCalledWith('c1');
+    await waitFor(() => expect(flashed()).toBe('c1'));
+    expect(open('comments', '/chat/t/t1?find=margin&post=other&comment=c9')).not.toHaveBeenCalled();
+  });
+
+  it('leaves focus to that pane when the chat comes to the comment\u2019s message', async () => {
+    open('chat', '/chat/t/t1?find=margin&post=p1&comment=c1');
+    await waitFor(() => expect(flashed()).toBe('p1'));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('stays at the message asked for last, though an older one is read back to later', async () => {
+    let older!: (found: 'shown') => void;
+    const reveal = vi.fn((id: string) => (id === 'old' ? new Promise<'shown'>((done) => { older = done; }) : Promise.resolve('shown' as const)));
+    let go!: ReturnType<typeof useNavigate>;
+    const Go = () => { const navigate = useNavigate(); useEffect(() => { go = navigate; }); return null; };
+    open('chat', '/chat/t/t1?find=margin&post=old', reveal, <Go />);
+    act(() => void go('/chat/t/t1?find=margins&post=p1'));
+    await waitFor(() => expect(flashed()).toBe('p1'));
+    document.querySelector('[data-post-flash]')!.removeAttribute('data-post-flash');
+    toast.mockClear();
+    await act(async () => { older('shown'); await new Promise((done) => setTimeout(done, 60)); });
+    expect(flashed()).toBeUndefined();
+
+    // Nor does it come back to one the reader left for no message at all.
+    act(() => void go('/chat/t/t1?find=margin&post=old'));
+    act(() => void go('/chat/t/t1'));
+    await act(async () => { older('shown'); await new Promise((done) => setTimeout(done, 60)); });
+    expect(flashed()).toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('clears the marks of a hit when Back leaves it for the chat as it was', async () => {
+    class Marks extends Set<Range> { constructor(...ranges: Range[]) { super(ranges); } }
+    vi.stubGlobal('Highlight', Marks);
+    vi.stubGlobal('CSS', { escape: (id: string) => id, highlights: new Map() });
+    let go!: ReturnType<typeof useNavigate>;
+    const Go = () => { const navigate = useNavigate(); useEffect(() => { go = navigate; }); return null; };
+    open('chat', '/chat/t/t1', undefined, <Go />);
+    act(() => void go('/chat/t/t1?find=margins&post=p1'));
+    await waitFor(() => expect(CSS.highlights.has('search-match')).toBe(true));
+    act(() => void go(-1));
+    expect(CSS.highlights.has('search-match')).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('tells a message that is gone from one that could not be read', async () => {
+    open('chat', '/chat/t/t1?find=x&post=p9', vi.fn(async () => 'failed' as const));
+    await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: "Couldn't load that message." }));
+    open('chat', '/chat/t/t1?find=x&post=p9', vi.fn(async () => 'missing' as const));
+    await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: 'That message is no longer in this thread.' }));
   });
 });

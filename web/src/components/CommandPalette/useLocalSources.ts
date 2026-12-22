@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from 'react-router';
-import { FolderOpen, FolderPlus, Layers, Moon, Settings, Sparkles, SquarePen, Sun, Timer, Wand2 } from 'lucide-react';
+import { FolderOpen, FolderPlus, Layers, Moon, Settings, TextSearch, Sparkles, SquarePen, Sun, Timer, Wand2 } from 'lucide-react';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNavItems } from '@/components/nav/useNavItems';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -11,8 +11,11 @@ import { useSkills } from '@/hooks/useSkills';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { isDesktopShell } from '@/lib/desktop';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import { useThreadKind } from '@/pages/ChatAgent/hooks/useThreadKind';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api/skills';
-import { workspacePath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { threadPath, workspacePath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { findOf, withFind } from '@/pages/ChatAgent/utils/findRoute';
+import { useChatRoute } from '@/components/Sidebar/useChatRoute';
 import { useSaveFailureToast } from '@/pages/Settings/panels/usePreferenceWrite';
 import { SECTIONS, searchableSettings, sectionOffered, settingSearchText } from '@/pages/Settings/sections';
 import { usePortalHost } from '@/components/AccountPortal/PortalHost';
@@ -54,7 +57,7 @@ export function useLocalSources(v: Verbs) {
       meta: isHome ? t('agents.home') : t('commandPalette:palette.kind.workspace'),
       place: { kind: 'workspace', workspaceId: ws.workspace_id, name },
       actions: [
-        runs('open', t('palette.do.open'), FolderOpen, () =>
+        runs('open', t('commandPalette:palette.do.open'), FolderOpen, () =>
           navigate(workspacePath(ws.workspace_id), { state: { workspaceName: name, workspaceStatus: ws.status ?? null } }),
         ),
         ...inNewTab(workspacePath(ws.workspace_id), v),
@@ -103,7 +106,7 @@ export function useLocalSources(v: Verbs) {
     title,
     keywords: t('commandPalette:palette.kind.page'),
     meta: t('commandPalette:palette.kind.page'),
-    actions: [runs('open', t('palette.do.open'), icon, () => navigate(path)), ...inNewTab(path, v)],
+    actions: [runs('open', t('commandPalette:palette.do.open'), icon, () => navigate(path)), ...inNewTab(path, v)],
   }));
 
   // As in Settings' own search: a section the portal's pages replace opens
@@ -121,7 +124,7 @@ export function useLocalSources(v: Verbs) {
       keywords: settingSearchText(entry, t),
       meta: `${t('sidebar.settings')} › ${t(section.labelKey)}`,
       actions: [
-        runs('open', t('palette.do.open'), section.icon, () =>
+        runs('open', t('commandPalette:palette.do.open'), section.icon, () =>
           navigate(`/settings?tab=${entry.section}#${entry.anchor}`, { state: { focusSetting: true } }),
         ),
       ],
@@ -138,9 +141,16 @@ export function useLocalSources(v: Verbs) {
       title: item.label,
       keywords: `${item.label} ${where}`,
       meta: `${t('sidebar.settings')} › ${where}`,
-      actions: [runs('open', t('palette.do.open'), icon, () => navigate(path))],
+      actions: [runs('open', t('commandPalette:palette.do.open'), icon, () => navigate(path))],
     };
   });
+
+  // The thread on screen's find bar, which a phone has no ⌘F for. In the
+  // address, so the chat opens it without the palette reaching into it. A
+  // group chat has no find bar.
+  const { currentThreadId } = useChatRoute();
+  const { kind } = useThreadKind(currentThreadId);
+  const findable = currentThreadId && location.pathname === threadPath(currentThreadId) && kind === 'thread';
 
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   /** One of the app's actions: `name` is its keywords' key, and its id. */
@@ -164,6 +174,10 @@ export function useLocalSources(v: Verbs) {
       params.set('new', 'custom');
       navigate(`/automations?${params}`);
     }),
+    ...(findable
+      ? [action('find', t('commandPalette:palette.action.find'), TextSearch, () =>
+          navigate({ pathname: location.pathname, search: withFind(location.search, findOf('')) }, { replace: true, state: location.state }))]
+      : []),
     action(
       'theme',
       nextTheme === 'light' ? t('commandPalette:palette.action.lightTheme') : t('commandPalette:palette.action.darkTheme'),

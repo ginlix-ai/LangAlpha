@@ -18,8 +18,14 @@ from src.server.utils.pg_sanitize import like_escape, normalize_uuid
 _SHORT_LATIN = re.compile(r"[A-Za-z0-9]{1,2}")
 
 
+# What a Postgres regex reads as anything but itself.
+_REGEX_PUNCTUATION = re.compile(r"([!-/:-@\[-^`{-~])")
+
+
 def is_word_start(term: str) -> bool:
-    return _SHORT_LATIN.fullmatch(term) is not None
+    """Whether ``term``, or a phrase by its first word, matches only at a
+    word's start."""
+    return _SHORT_LATIN.fullmatch(term.partition(" ")[0]) is not None
 
 
 def like_pattern(text: str) -> str:
@@ -31,32 +37,36 @@ def like_pattern(text: str) -> str:
 class Terms:
     """A query's terms as SQL matches them, every one required: an escaped
     ``ILIKE`` anywhere, or for a word-start term a case-blind regex anchored
-    at a word's start. ``params`` bind once; ``on`` spells the match against
-    one column."""
+    at a word's start. ``phrase`` is the query's words as typed, when it has
+    several. ``params`` bind once; ``on`` spells the match against one
+    column, and ``phrase_on`` the phrase's."""
 
-    def __init__(self, terms: Sequence[str]) -> None:
+    def __init__(self, terms: Sequence[str], phrase: str | None = None) -> None:
         self.params: dict[str, str] = {}
-        self._matches: list[str] = []
-        for i, term in enumerate(terms):
-            name = f"term{i}"
-            if is_word_start(term):
-                self.params[name] = rf"\m{term}"
-                self._matches.append(f"~* %({name})s")
-            else:
-                self.params[name] = like_pattern(term)
-                self._matches.append(f"ILIKE %({name})s ESCAPE '\\'")
-        #: The query's words as typed, an ILIKE pattern, when it has several.
-        self.phrase = like_pattern(" ".join(terms)) if len(terms) > 1 else None
+        self._matches = [self._bind(f"term{i}", term) for i, term in enumerate(terms)]
+        self._phrase = self._bind("phrase", phrase) if phrase else None
+
+    def _bind(self, name: str, text: str) -> str:
+        if is_word_start(text):
+            self.params[name] = r"\m" + _REGEX_PUNCTUATION.sub(r"\\\1", text)
+            return f"~* %({name})s"
+        self.params[name] = like_pattern(text)
+        return f"ILIKE %({name})s ESCAPE '\\'"
 
     def on(self, column: str) -> str:
         return " AND ".join(f"{column} {m}" for m in self._matches) or "TRUE"
+
+    def phrase_on(self, column: str) -> str:
+        return f"{column} {self._phrase}" if self._phrase else "FALSE"
 
 
 class BadKey(ValueError):
     """A key that is not the values of the page's sort."""
 
 
-_CASTS: dict[type, str] = {datetime: "timestamptz", UUID: "uuid", int: "int", bool: "boolean"}
+_CASTS: dict[type, str] = {
+    datetime: "timestamptz", UUID: "uuid", int: "int", bool: "boolean", str: "text",
+}
 # What the ``int`` cast takes; a key past it would fail the cast as a 500.
 _INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
 
@@ -91,8 +101,24 @@ class Keyset:
         return f"AND {lead} <= {values[0]} AND ({exprs}) < ({', '.join(values)})"
 
 
+def between(column: str, since: datetime | None, until: datetime | None, params: dict[str, Any]) -> str:
+    """The condition that keeps ``column`` in ``[since, until)``; empty for
+    neither."""
+    sql = ""
+    if since is not None:
+        params["since"] = since
+        sql += f" AND {column} >= %(since)s::timestamptz"
+    if until is not None:
+        params["until"] = until
+        sql += f" AND {column} < %(until)s::timestamptz"
+    return sql
+
+
 def _value(kind: type, value: Any) -> Any:
     if kind is bool and isinstance(value, bool):
+        return value
+    # A NUL or half a surrogate pair is no text the database could compare.
+    if kind is str and isinstance(value, str) and value.isascii() and "\0" not in value:
         return value
     if (
         kind is int

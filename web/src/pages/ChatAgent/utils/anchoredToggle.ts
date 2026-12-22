@@ -13,3 +13,11 @@ export const ANCHORED_TOGGLE_EVENT = 'la:anchored-toggle';
 export function announceAnchoredToggle(el: HTMLElement | null | undefined): void {
   el?.dispatchEvent(new CustomEvent(ANCHORED_TOGGLE_EVENT, { bubbles: true }));
 }
+
+/** Asks whatever clips the element (`useUnclip`) to show it whole, for
+ *  a jump to words inside it. */
+export const UNCLIP_EVENT = 'la:unclip';
+
+export function announceUnclip(el: HTMLElement | null | undefined): void {
+  el?.dispatchEvent(new CustomEvent(UNCLIP_EVENT, { bubbles: true }));
+}

@@ -168,6 +168,9 @@ interface MessageListProps {
    *  a bot's chat, those it draws once every turn has settled; null where
    *  every message counts. */
   onCountedRows?: (ids: ReadonlySet<string> | null) => void;
+  /** A turn whose folded work a jump asks to see open, as its row's press
+   *  would. A new object asks again. */
+  openWork?: { turn: number } | null;
 }
 
 interface HeldTranscript {
@@ -176,7 +179,7 @@ interface HeldTranscript {
   forkDivider?: ForkDividerEvent | null;
 }
 
-function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows }: MessageListProps): React.ReactElement | null {
+function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
   // A history load writes the transcript an event at a time as its response
   // arrives. Drawn as it went, a finished turn showed its work open above no
   // answer and then folded it away once the answer and its end landed. The
@@ -211,6 +214,11 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       return next;
     });
   }, []);
+  const [openedWork, setOpenedWork] = React.useState(openWork);
+  if (openWork !== openedWork) {
+    setOpenedWork(openWork);
+    if (openWork) setExpandedTurns((prev) => new Set(prev).add(openWork.turn));
+  }
 
   // ONE raw projection pass carries the turn semantics (edit/regenerate/
   // feedback all address backend turns); orphan filtering and the regenerate
@@ -648,7 +656,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       {arrange(rows.map(({ entry }) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
-          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
+          const ids = item.checks.flatMap(({ turnIndex: turn }) => (spans.get(turn)?.replies ?? []).map((at) => visible[at].message.id as string));
+          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} messageIds={ids.join(' ')} />;
         }
         const i = item.index;
         const { message, turnIndex } = visible[i];

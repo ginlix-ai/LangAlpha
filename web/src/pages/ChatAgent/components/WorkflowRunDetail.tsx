@@ -398,12 +398,13 @@ function WorkflowRunDetail({
       {(resultStructured || resultPretty) && (
         <Section label={t('chatView:chat.workflowRun.sectionResult')}>
           {resultStructured ? (
-            <div data-testid="workflow-detail-result">
+            <div data-testid="workflow-detail-result" data-run-result="">
               <StructuredResultBlock result={resultStructured} collapsedMaxHeight={320} />
             </div>
           ) : (
             <pre
               data-testid="workflow-detail-result"
+              data-run-result=""
               style={{
                 border: '1px solid var(--color-border-subtle)',
                 borderRadius: 8,

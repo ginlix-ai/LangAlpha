@@ -11,6 +11,7 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   when: (iso) => (iso ? `at ${iso}` : ''),
   newWork: { workspaceId: 'ws', pending: false, canStartThread: true, where: 'Analyst in Semis' },
   openThread: vi.fn(),
+  openFound: vi.fn(),
   newThread: vi.fn(),
   openFile: vi.fn(),
   go: vi.fn(),
@@ -19,6 +20,7 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   renameThread: vi.fn(),
   pinThread: vi.fn(),
   archiveThread: vi.fn(),
+  unarchiveThread: vi.fn(),
   ...extra,
 });
 const ids = (actions: PaletteAction[]) => actions.map((action) => action.id);

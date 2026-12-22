@@ -19,3 +19,11 @@
   /* motion-exempt: the same dwell, shown flat */
   .turn-focus-enter { animation: turn-focus-hold 1600ms step-end; }
 }
+/* The words a search found (searchMarks), and the one a find bar stands on. */
+::highlight(search-match) {
+  background-color: var(--color-search-match);
+}
+::highlight(search-current) {
+  background-color: var(--color-search-current);
+  color: var(--color-text-on-accent);
+}

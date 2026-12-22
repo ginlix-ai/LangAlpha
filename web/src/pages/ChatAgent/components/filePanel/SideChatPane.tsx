@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { TranscriptDisplayContext, useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { isImeComposing } from '@/lib/ime';
@@ -29,6 +30,9 @@ import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 import { useStreamFollow } from '../chatView/transcriptFollow';
 import { OlderHistoryRow } from '../chatView/OlderHistoryRow';
 import { useHistoryBackfill } from '../chatView/useHistoryBackfill';
+import { useTurnJump } from '../chatView/useTurnJump';
+import { useArrival } from '../../hooks/useArrival';
+import { readSideFind } from '../../utils/findRoute';
 import { sideChatReferencePrefix } from '@/components/ui/chat-input.wire';
 import { rememberSideDraft, SideChatParent } from './sideChat';
 import type { SideChatSession, SideFileArtifact } from './sideChat';
@@ -228,11 +232,22 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const { holdPlace } = useStreamFollow(box, content, { live: isLoading, loading: isLoadingHistory });
+  const { holdPlace, reveal } = useStreamFollow(box, content, { live: isLoading, loading: isLoadingHistory });
   const { snapshot, load, backfill } = chat.olderHistory;
   const getRoot = useCallback(() => box, [box]);
   const visible = active && !!box && !isLoadingHistory;
   useHistoryBackfill({ snapshot, ready: visible, backfill, place: holdPlace });
+  // A search's hit in this chat, which the address holds beside its parent's.
+  const { jump, drop, openWork } = useTurnJump({
+    isActive: active, ready: visible, messages: chat.messages, status: snapshot.status, load, place: holdPlace, reveal, scrollRoot: getRoot,
+  });
+  const { search } = useLocation();
+  useArrival(active, () => {
+    const asked = readSideFind(search);
+    if (asked?.threadId === threadId && asked.turn !== null) jump({ target: asked.turn, match: asked });
+    // Back to the chat as it was before a hit leaves no marks of one.
+    else drop();
+  });
   const sendOpening = useEffectEvent(chat.handleSendMessage);
   useEffect(() => {
     mounted.current = side;
@@ -331,7 +346,7 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
                     <SubagentTelemetryContext value={subagentTelemetry}>
                       <WorkflowRunContext value={resolveWorkflowRun}>
                         <ThreadCommandsContext value={threadId}>
-                          <LiveMessageList store={chat.liveMessages} isLoading={isLoading} />
+                          <LiveMessageList store={chat.liveMessages} isLoading={isLoading} openWork={openWork} />
                         </ThreadCommandsContext>
                       </WorkflowRunContext>
                     </SubagentTelemetryContext>

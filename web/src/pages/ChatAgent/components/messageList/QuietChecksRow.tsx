@@ -20,7 +20,11 @@ const RULE = { borderTop: '1px solid var(--color-border-muted)' };
  * it checked. A stopped run's newest reply follows the divider as its own
  * entry (`planQuietChecks`), which carries the stop's card.
  */
-export function QuietChecksRow({ checks }: { checks: readonly QuietCheck[] }): ReactElement {
+export function QuietChecksRow({ checks, messageIds }: {
+  checks: readonly QuietCheck[];
+  /** The messages the row stands for, by which a jump to one finds it. */
+  messageIds?: string;
+}): ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
   const zone = useLoadedHomeTimezone();
@@ -29,7 +33,7 @@ export function QuietChecksRow({ checks }: { checks: readonly QuietCheck[] }): R
   const [open, setOpen] = useState(false);
   const { end } = checks[checks.length - 1];
   return (
-    <div className="my-1" data-quiet-checks={checks.length} data-check-end={end.kind}>
+    <div className="my-1" data-message-ids={messageIds} data-quiet-checks={checks.length} data-check-end={end.kind}>
       <div className="flex items-center gap-3 py-2">
         <div className="min-w-4 flex-1" style={RULE} />
         <button

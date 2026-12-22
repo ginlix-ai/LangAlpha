@@ -10,7 +10,7 @@ import pytest
 
 from src.server.database.conversation import _sql, viewer_threads
 from src.server.database.conversation.threads_read import list_computer_threads
-from src.server.database.search.read import _owned
+from src.server.database.search.scope import Scope, listed_sql, reached_sql, said_in_sql
 
 WS = "22222222-2222-4222-8222-222222222222"
 
@@ -30,9 +30,16 @@ def test_a_thread_list_leaves_out_group_chats_and_bot_conversations():
 
 
 def test_a_search_finds_no_thread_title_of_a_group_chat():
-    assert "NOT t.group_chat" in _owned({}, "u-1", None)
+    assert "NOT t.group_chat" in listed_sql(Scope("u-1"))
     # A read with no thread has none to leave out.
-    assert "group_chat" not in _owned({}, "u-1", None, thread=False)
+    assert "group_chat" not in reached_sql({}, Scope("u-1"))
+
+
+def test_a_search_reads_a_group_chat_only_for_its_posts_in_a_workspace_reached():
+    asked = "OR (t.group_chat AND w.workspace_id = ANY(%(shared)s::uuid[]))"
+    assert asked in said_in_sql({}, Scope("u-1", shared=[WS], posts=True))
+    assert asked not in said_in_sql({}, Scope("u-1", shared=[WS]))
+    assert asked not in said_in_sql({}, Scope("u-1", posts=True))
 
 
 @pytest.mark.asyncio

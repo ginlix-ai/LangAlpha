@@ -6,10 +6,10 @@
  * stand-ins: what is under test is what the chat hands them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useContext } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useContext, useEffect } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { postsKey, type PostsWindow } from '@/lib/threadPosts';
 import type { ThreadPost, ThreadPostFile } from '@/types/bots';
@@ -115,11 +115,19 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 
-function show(props: Partial<React.ComponentProps<typeof GroupChatView>> = {}) {
+const goTo: { current: NavigateFunction | null } = { current: null };
+function Navigator() {
+  const navigate = useNavigate();
+  useEffect(() => { goTo.current = navigate; }, [navigate]);
+  return null;
+}
+
+function show(props: Partial<React.ComponentProps<typeof GroupChatView>> = {}, address = '/chat/t/g1') {
   const onBack = vi.fn();
   const view = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>
+        <Navigator />
         <GroupChatView workspaceId="ws" threadId="g1" isActive onBack={onBack} {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -130,6 +138,40 @@ function show(props: Partial<React.ComponentProps<typeof GroupChatView>> = {}) {
 const panelOpen = () => screen.findByTestId('file-panel');
 
 describe('the group chat\'s workspace panel', () => {
+  it('opens a message\'s tab for an address naming a comment under it, and stays shut for the message itself', async () => {
+    const { unmount } = show({}, '/chat/t/g1?find=wafers&post=p-kit');
+    expect(screen.queryByTestId('file-panel')).toBeNull();
+    unmount();
+    show({}, '/chat/t/g1?find=wafers&post=p-kit&comment=c2');
+    await panelOpen();
+  });
+
+  it('gives way to a message a search found, asking for a draft first', async () => {
+    const hit = () => act(() => goTo.current!('/chat/t/g1?find=wafers&post=p-kit'));
+    mobile.on = true;
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace Files' }));
+    await panelOpen();
+    const guard = vi.fn((_go: () => void) => {});
+    act(() => (panel.props!.onLeaveGuardChange as (g: unknown) => void)(guard));
+    hit();
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('file-panel')).not.toBeNull();
+    guard.mockImplementation((go) => go());
+    hit();
+    await waitFor(() => expect(screen.queryByTestId('file-panel')).toBeNull());
+  });
+
+  it('gives up its expansion on a desktop to a message a search found', async () => {
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace Files' }));
+    await panelOpen();
+    act(() => (panel.props!.onToggleExpanded as () => void)());
+    expect(panel.props).toMatchObject({ expanded: true });
+    act(() => goTo.current!('/chat/t/g1?find=wafers&post=p-kit'));
+    expect(panel.props).toMatchObject({ expanded: false });
+  });
+
   it('opens from the header as the workspace page mounts it, with no thread of its own', async () => {
     show();
     const toggle = screen.getByRole('button', { name: 'Workspace Files' });

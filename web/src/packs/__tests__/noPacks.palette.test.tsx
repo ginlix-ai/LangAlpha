@@ -78,13 +78,13 @@ afterEach(() => {
 });
 
 describe('the command palette with no pack', () => {
-  it('has base’s five kinds, in today’s order, and lists their prefixes alone', async () => {
+  it('has base’s five kinds, in today’s order, and lists their prefixes and the dates alone', async () => {
     expect(KINDS).toEqual(['files', 'threads', 'turns', 'workspaces', 'actions']);
     renderShell();
     shortcut();
     await field();
     const hint = await screen.findByText('Type one of these first to search one kind:');
-    expect(hint.parentElement!.textContent).toBe('Type one of these first to search one kind:/files#threads"conversations@workspaces>actions');
+    expect(hint.parentElement!.textContent).toBe('Type one of these first to search one kind:/files#threads"conversations@workspaces>actionsafter:7dbefore:2026dates');
   });
 
   it('reads a leading $ as text, and finds no ticker for it', async () => {

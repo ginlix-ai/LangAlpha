@@ -295,8 +295,27 @@ export function useRightPanel({
   const popPanelHistory = useCallback(() => {
     if (!isMobile || !panelHistoryPushedRef.current) return;
     panelHistoryPushedRef.current = false;
-    window.history.back();
+    // A navigation since (a search's hit) has its own entry on top, which
+    // going back would undo. The panel's stays beneath it, where one Back
+    // press changes nothing.
+    if (window.history.state?._panelSentinel) window.history.back();
   }, [isMobile]);
+
+  const closeOverlay = useCallback(() => {
+    setRightPanelType(null);
+    setDetailTarget(null);
+    setPreviewData(null);
+    popPanelHistory();
+  }, [popPanelHistory]);
+
+  /** The panel, or on a phone a sheet, lies over the chat. */
+  const chatCovered = isMobile ? rightPanelType !== null : panelExpanded;
+  /** Takes away what lies over the chat: on a phone the panel or sheet,
+   *  asking first for a draft in it, and on a desktop the panel's expansion. */
+  const uncoverChat = useCallback(() => {
+    if (isMobile) leaveFiles(closeOverlay);
+    else setExpanded(false);
+  }, [isMobile, leaveFiles, closeOverlay]);
 
   // Listen for popstate — close panel if our sentinel was popped by back gesture
   useEffect(() => {
@@ -312,16 +331,13 @@ export function useRightPanel({
       let left = false;
       leaveFiles(() => {
         left = true;
-        setRightPanelType(null);
-        setDetailTarget(null);
-        setPreviewData(null);
-        popPanelHistory();
+        closeOverlay();
       });
       if (!left) pushPanelHistory();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [isMobile, leaveFiles, pushPanelHistory, popPanelHistory]);
+  }, [isMobile, leaveFiles, pushPanelHistory, closeOverlay]);
 
   // Clean up sentinel on unmount (e.g. navigating away with panel still open).
   // Use replaceState to silently neutralize the sentinel instead of history.back(),
@@ -836,6 +852,8 @@ export function useRightPanel({
     handleFilesLeaveGuardChange,
     handleActiveTabKindChange,
     leaveFiles,
+    chatCovered,
+    uncoverChat,
     handleOpenPreview,
     handleBrowserUse,
     browserViewFor,

@@ -71,7 +71,7 @@ export function ResultGroups({ groups, flat, index, optionId, onOpen, onHover, o
                 ) : (
                   item.pinned && (
                     // The sidebar's resting pinned marker.
-                    <span className="command-palette-trailing command-palette-pin" role="img" aria-label={t('palette.pinned')}>
+                    <span className="command-palette-trailing command-palette-pin" role="img" aria-label={t('commandPalette:palette.pinned')}>
                       <Pin aria-hidden fill="currentColor" />
                     </span>
                   )

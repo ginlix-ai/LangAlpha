@@ -6,7 +6,7 @@ import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { TRANSCRIPT_STATUS_SELECTOR } from './TranscriptStatus';
 import { INTENT_EVENTS, towardStart, type StreamFollowControls, type TurnStart } from './streamFollow';
-import { blockSize, createTranscriptFollow, readPlace, type PinTarget, type TabPlace, type TranscriptFollow } from './transcriptFollow';
+import { blockSize, createTranscriptFollow, readPlace, type PinTarget, type Spot, type TabPlace, type TranscriptFollow } from './transcriptFollow';
 import { createTurnPin, type TurnPin } from './turnPin';
 
 export type { PinTarget };
@@ -347,7 +347,7 @@ export function useChatScroll({
 
   // A link to a message further on (a hand-off's report), landed as the
   // minimap's jump lands, then focused, so the next Tab reaches what it holds.
-  const revealMessage = useCallback((id: string, part?: AnchorPart) => getFollow().reveal(id, part), [getFollow]);
+  const revealMessage = useCallback((id: string, part?: AnchorPart, spot?: Spot) => getFollow().reveal(id, part, spot), [getFollow]);
 
   // For a turn that finished under 'follow_start': the first line of the reply
   // under the viewport top (transcriptFollow), once the thread's entry is.
@@ -383,8 +383,8 @@ export function useChatScroll({
   // of pushing what they are reading down by its own height. `commit` renders
   // the page before it returns, so the place is read and applied around it in
   // one task, and the settle window keeps it while the page's media lays out.
-  // A bottom pin or the follow already holds the end, and an anchor or a
-  // reveal names a bubble the page cannot move. `prepended` keeps the jump
+  // A bottom pin or the follow already holds the end, and an anchor, a
+  // reveal or a spot names a bubble the page cannot move. `prepended` keeps the jump
   // pill from counting the page as new messages.
   const holdPlace = useCallback(
     (prepended: number, commit: () => void) => {
@@ -404,7 +404,7 @@ export function useChatScroll({
       const follow = getFollow();
       const mode = pinTargetRef.current?.mode;
       if (mode === 'bottom' || isFollowing()) return commit();
-      if (mode !== 'anchor' && mode !== 'reveal') {
+      if (mode !== 'anchor' && mode !== 'reveal' && mode !== 'spot') {
         const place = readPlace(c, true);
         if (!place) return commit();
         follow.hold({ mode: 'anchor', id: place.id, delta: place.delta });

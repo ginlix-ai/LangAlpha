@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import Markdown from '../Markdown';
+import { useUnclip } from './useUnclip';
 import {
   humanizeKey,
   type StructuredResult,
@@ -182,6 +183,8 @@ function StructuredResultBlock({
   // valid once expanded — measuring the clipped wrapper would report no overflow
   // and drop the control that collapses it again.
   const contentRef = useRef<HTMLDivElement>(null);
+  const clipRef = useRef<HTMLDivElement>(null);
+  useUnclip(clipRef, collapsedMaxHeight != null, setExpanded);
 
   useEffect(() => {
     if (collapsedMaxHeight == null) return;
@@ -196,6 +199,7 @@ function StructuredResultBlock({
   return (
     <div className="flex flex-col gap-4" data-testid="structured-result">
       <div
+        ref={clipRef}
         style={
           bounded
             ? {

@@ -273,6 +273,7 @@ async def test_every_other_list_leaves_group_chats_out(
         workspace_threads_for_member,
     )
     from src.server.database.search.read import search_threads
+    from src.server.database.search.scope import Scope
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
@@ -308,9 +309,9 @@ async def test_every_other_list_leaves_group_chats_out(
     assert ids(await get_recent_threads_for_user(HOLDER, limit=10)) == {s.open, s.private}
     _, rows = await list_computer_threads(str(computer))
     assert ids(rows) == {s.open}
-    found = await search_threads(LEE, ["orchid"], limit=10, shared=[s.ws])
+    found = await search_threads(Scope(LEE, shared=[s.ws]), ["orchid"], limit=10)
     assert {m.thread_id for m in found} == {s.open}
-    found = await search_threads(HOLDER, ["orchid"], limit=10)
+    found = await search_threads(Scope(HOLDER), ["orchid"], limit=10)
     assert {m.thread_id for m in found} == {s.open, s.private}
 
 

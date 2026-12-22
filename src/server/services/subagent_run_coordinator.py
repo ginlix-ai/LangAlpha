@@ -355,6 +355,13 @@ class SubagentRunCoordinator:
             # The launching turn's replay could not be stored while this run
             # still wrote; now it can.
             _refresh_launching_turn(self.thread_id, run.get("parent_run_id"))
+            # Search finds what a task reported after its turn ended.
+            try:
+                from src.server.services.search.tasks import schedule_task_search_index
+
+                schedule_task_search_index(self.thread_id)
+            except Exception:
+                pass
             if not defer_run_end:
                 await self._append_v2_frame(
                     task_run_id,

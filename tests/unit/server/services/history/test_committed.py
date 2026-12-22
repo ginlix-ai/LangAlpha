@@ -251,3 +251,44 @@ async def test_a_turn_that_posted_nothing_replies_with_its_text():
     with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
         read = await committed.read_committed_texts("t-1", {"r-1": 1})
     assert read.replies == {"r-1": "The answer in prose."}
+
+
+def _delivered(*entries: dict) -> HumanMessage:
+    return HumanMessage(
+        content="what the model read",
+        additional_kwargs={"lc_source": "steering", "steering_delivered": {"messages": list(entries)}},
+    )
+
+
+async def test_what_people_sent_mid_turn_is_read_with_the_reply():
+    turn = slices.TurnSlice(
+        anchor=_ANCHOR,
+        messages=[
+            HumanMessage(content="q", id="h1"),
+            _delivered(
+                {"content": "", "report_source": {"kind": "task"}},
+                {"content": "skip Intel", "user_id": "u-1", "request_key": "k-1", "timestamp": 60},
+                {"content": "from the Chief of Staff", "sender": "chief_of_staff"},
+                {"content": "from another agent", "origin": {"type": "agent", "agent": "flash"}},
+                {"content": "<system>A wakeup fired.</system>"},
+                {
+                    "content": "<system> is a tag",
+                    "request_key": "k-2",
+                    "member_sender": {"user_id": "u-2", "name": "Bo"},
+                },
+            ),
+            _delivered({"content": "<comments>…</comments>", "artifact_comments": {"note": "and this chart"}}),
+            AIMessage(content="done", id="a1"),
+        ],
+    )
+    pointer, reader, rows = _branch([{}, {}], turns=[turn])
+    with pointer, reader, rows, patch(_REFRESH, AsyncMock()):
+        read = await committed.read_committed_texts("t-1", {"r-1": 1})
+    assert read.replies == {"r-1": "done"}
+    first, tagged, second = read.sent["r-1"]
+    assert (first.id, first.text, first.user_id, first.sent_at.timestamp()) == ("k-1", "skip Intel", "u-1", 60)
+    # A member's is theirs, whatever it opens with.
+    assert (tagged.id, tagged.text) == ("k-2", "<system> is a tag")
+    # A comment send is its note. With no key it is told apart by its place
+    # among the turn's bubbles that have none: two agents' and a notice's here.
+    assert (second.id, second.text, second.user_id, second.sent_at) == ("4", "and this chart", None, None)

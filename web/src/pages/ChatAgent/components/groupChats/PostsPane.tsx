@@ -7,14 +7,19 @@
  * messages run up to its edge. Both places draw through this, so they scroll,
  * quote and send alike.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { toast } from '@/components/ui/use-toast';
 import { postsAwaitingBot } from '@/lib/threadPosts';
 import { cn } from '@/lib/utils';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
 import JumpToLatestPill from '../JumpToLatestPill';
 import { BotTimeDivider } from '../bots/BotTimeDivider';
+import { useArrival } from '../../hooks/useArrival';
+import { readPostFind } from '../../utils/findRoute';
+import { markWords, uncover, useWordMarks } from '../chatView/searchMarks';
 import { ComposerGround } from '../chatView/ComposerGround';
 import { publishComposerHeight } from '../chatView/composerHeight';
 import { BotAtWork } from '../threadPosts/BotRow';
@@ -130,20 +135,60 @@ export function PostsPane({
   const keys = useMemo(() => [...(lead ? [lead.key] : []), ...posts.filter((p) => !p.pending).map((p) => p.key)], [lead, posts]);
   const tabKey = focusKey && keys.includes(focusKey) ? focusKey : keys[keys.length - 1] ?? null;
 
-  const openQuote = async (postId: string) => {
-    if (!(await place.reveal(postId))) return;
+  // Which ask is the newest: one still being read back to gives way to it, to
+  // another address, and to the pane being left.
+  const askRef = useRef(0);
+  useEffect(() => (active ? () => { askRef.current++; } : undefined), [active]);
+  const { hold } = useWordMarks(active);
+  /** Goes to a message, with any words a search found in it marked. It takes
+   *  focus, unless what was asked for is a comment, which its own pane focuses. */
+  const openPost = async (postId: string, { query = '', focus = true } = {}) => {
+    const ask = ++askRef.current;
+    const found = await place.reveal(postId);
+    if (askRef.current !== ask) return;
+    if (found !== 'shown') {
+      toast({ title: t(`chatView:find.${found}`) });
+      return;
+    }
     // Drawn on the next frame once an older page joined on.
     requestAnimationFrame(() => {
-      const row = scrollRef.current?.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)?.closest<HTMLElement>('[data-post-row]');
+      const pane = scrollRef.current;
+      if (!pane || askRef.current !== ask) return;
+      const posts = () => [...pane.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)];
+      const row = posts()[0]?.closest<HTMLElement>('[data-post-row]');
       if (!row) return;
       row.scrollIntoView({ block: 'center', behavior: 'smooth' });
       row.removeAttribute('data-post-flash');
       void row.offsetWidth;
       row.setAttribute('data-post-flash', '');
       setTimeout(() => row.removeAttribute('data-post-flash'), FLASH_MS);
-      row.focus({ preventScroll: true });
+      if (focus) row.focus({ preventScroll: true });
+      const marks = query ? markWords(pane, posts, query) : null;
+      hold(marks);
+      const at = marks?.at();
+      if (!at) return;
+      uncover(at);
+      // A long message has them past what its middle shows.
+      if (row.offsetHeight > pane.clientHeight / 2) {
+        const top = pane.scrollTop + at.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+        pane.scrollTo({ top: top - pane.clientHeight / 3 });
+      }
     });
   };
+
+  // An address naming a message (a search's hit) goes to it. A comment is in
+  // its message's own pane; the chat goes to the message.
+  const { search } = useLocation();
+  useArrival(active && !place.isPending && !place.isError, () => {
+    askRef.current++;
+    // Back to the chat as it was before a hit leaves no marks of one.
+    hold(null);
+    const asked = readPostFind(search);
+    if (!asked) return;
+    const { postId, commentId, words } = asked;
+    if (kind === 'chat') void openPost(postId, commentId ? { focus: false } : { query: words });
+    else if (commentId && lead?.post_id === postId) void openPost(commentId, { query: words });
+  });
 
   const rowOf = (post: ShownPost, continues: boolean) => (
     <PaneRow
@@ -158,7 +203,7 @@ export function PostsPane({
       onClearTarget={done}
       onQuote={quotePost}
       onComment={commentOn && !post.parent_id ? commentOn : undefined}
-      onOpenQuote={(id) => void openQuote(id)}
+      onOpenQuote={(id) => void openPost(id)}
       renderPost={renderPost}
     />
   );

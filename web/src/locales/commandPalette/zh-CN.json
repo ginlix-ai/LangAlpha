@@ -18,7 +18,8 @@
     },
     "kind": {
       "workspace": "工作区",
-      "page": "页面"
+      "page": "页面",
+      "bot": "Bot"
     },
     "do": {
       "newThreadIn": "在 {{workspace}} 新建对话",
@@ -29,20 +30,30 @@
       "move": "移动",
       "close": "关闭",
       "actions": "操作",
-      "searchIn": "在其中搜索"
+      "searchIn": "在其中搜索",
+      "openAtMatch": "在匹配处打开",
+      "ask": "提问",
+      "copyLink": "复制链接",
+      "copyPath": "复制路径",
+      "open": "打开",
+      "openAtTurn": "定位到这一轮",
+      "openInNewTab": "在新标签页打开",
+      "openThread": "打开对话"
     },
     "action": {
       "newThread": "新建对话",
       "newWorkspace": "新建工作区",
       "newAutomation": "新建自动化",
       "lightTheme": "切换到浅色主题",
-      "darkTheme": "切换到深色主题"
+      "darkTheme": "切换到深色主题",
+      "find": "在此对话中查找"
     },
     "keywords": {
       "newThread": "对话 聊天 开始 提问 Agent chat new thread",
       "newWorkspace": "创建 文件夹 项目 workspace",
       "newAutomation": "定时 提醒 周期 简报 automation",
-      "theme": "外观 深色 浅色 模式 颜色 theme dark light"
+      "theme": "外观 深色 浅色 模式 颜色 theme dark light",
+      "find": "搜索 查找 文字 匹配 find search"
     },
     "busy": "搜索过于频繁，请稍后再试。",
     "searchFailed": "无法搜索对话。",
@@ -102,8 +113,29 @@
       "threads": "对话",
       "turns": "对话内容",
       "workspaces": "工作区",
-      "actions": "操作"
+      "actions": "操作",
+      "dates": "日期"
     },
-    "editLabel": "{{action}}：{{name}}"
+    "editLabel": "{{action}}：{{name}}",
+    "subagent": "子 Agent",
+    "sideChat": "侧聊",
+    "unarchived": "已取消归档",
+    "unarchiveFailed": "取消归档失败，请重试。",
+    "corrected": "没有找到“{{query}}”的结果，已显示“{{corrected}}”的结果。",
+    "dates": {
+      "since": "{{since}} 起。",
+      "until": "截至 {{until}}。",
+      "between": "{{since}} 至 {{until}}。",
+      "wordsNeeded": "输入关键词可搜索这段时间内的全部内容。"
+    },
+    "askTitle": "提问“{{query}}”",
+    "copyFailed": "无法复制到剪贴板",
+    "inThisThread": "{{agent}}，在此对话中",
+    "pinned": "已置顶",
+    "rename": {
+      "placeholder": "新标题"
+    },
+    "unpinned": "已取消置顶",
+    "untitledThread": "未命名对话"
   }
 }

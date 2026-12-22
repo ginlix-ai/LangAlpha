@@ -1,14 +1,14 @@
 /**
- * A jump to one turn of a thread (the command palette's "In conversations"
- * hit, `LocationState.focusTurn`), or to the original a bot's message quotes:
- * what the view does next to get there, from the transcript it holds and
- * what the top of it can do.
+ * A jump to one turn of a thread (what a search found, a linked thread's
+ * `LocationState.focusTurn`), or to the original a bot's message quotes: what
+ * the view does next to get there, from the transcript it holds and what the
+ * top of it can do.
  */
 import type { ConversationQuote } from '@/types/chat';
 import type { OlderHistoryStatus } from '../../session/history/historyWindow';
 import type { AnchorPart } from '../../utils/scrollDom';
 import { quotedOriginal, type QuotableMessage } from '../messageList/conversationMessage';
-import { opensTurn } from '../messageList/messagePredicates';
+import { isSteeringUserMessage, opensTurn, reportOf } from '../messageList/messagePredicates';
 
 /**
  * `reveal` the bubble named (`part` of it for a bot's message); `load` the
@@ -25,7 +25,7 @@ export type FocusTurnStep =
   | { kind: 'failed' }
   | { kind: 'missing' };
 
-type FocusMessage = QuotableMessage;
+type FocusMessage = QuotableMessage & { provenance?: unknown };
 
 /** Where a jump goes: a turn's opening, or a quote's original. */
 export type FocusTarget = number | ConversationQuote;
@@ -49,6 +49,37 @@ export function turnOpenerId(messages: readonly FocusMessage[], turn: number): s
     first ??= m.id;
   }
   return first;
+}
+
+/** The bubbles turn `turn` may draw, its opener first: a turn whose opener
+ *  is folded away or never drawn is landed on at the next one that is. With
+ *  a `side`, that speaker's alone. */
+export function turnBubbleIds(messages: readonly FocusMessage[], turn: number, side?: 'user' | 'agent'): string[] {
+  const opener = turnOpenerId(messages, turn);
+  const ids: string[] = [];
+  for (const m of messages) {
+    if (turnOf(m) !== turn || typeof m.id !== 'string' || m.role === 'notification') continue;
+    if (side && (m.role === 'user') !== (side === 'user')) continue;
+    if (m.id === opener) ids.unshift(m.id);
+    else ids.push(m.id);
+  }
+  return ids;
+}
+
+/**
+ * What a search names a message sent while its turn was running by: its
+ * request key, or, for one sent with none (from a chat app), its place among
+ * those of the turn, counted as the server counts it (`_sent_during`,
+ * committed.py). Null for any other message.
+ */
+export function sentDuring(messages: readonly FocusMessage[], id: unknown): string | null {
+  const at = messages.findIndex((m) => m.id === id);
+  const m = messages[at];
+  if (!m || !isSteeringUserMessage(m) || reportOf(m)) return null;
+  if (typeof m.requestKey === 'string') return m.requestKey;
+  const keyless = messages.slice(0, at + 1).filter((one) =>
+    turnOf(one) === turnOf(m) && isSteeringUserMessage(one) && !reportOf(one) && typeof one.requestKey !== 'string');
+  return String(keyless.length);
 }
 
 /** A quote's original is found as `quotedOriginal` reads it; the turn's

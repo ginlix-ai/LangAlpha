@@ -23,6 +23,9 @@ text. A turn that posted nothing replies with its text, as the app's fallback
 does, except one the chat draws nothing of (``drew_nothing``), which has no
 reply: the thread's output and search, which read the reply, skip it by its
 row before reading.
+
+What people sent while the turn ran (``SentDuring``) has no row of its own: the
+turn's checkpoints alone hold it, so it is read with the reply.
 """
 
 from __future__ import annotations
@@ -30,8 +33,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -46,6 +50,9 @@ from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.database.replay_facts import archived_stream
 from src.server.services.history import slices
 from src.server.services.history.projector import (
+    NOTICE_OPEN,
+    MemberSender,
+    entry_sender,
     history_events_to_sse,
     messages_to_history_events,
 )
@@ -67,6 +74,26 @@ _TURNS_PER_READ = 50
 
 
 @dataclass(frozen=True)
+class SentDuring:
+    """A message a person sent while the turn was running, as the chat shows it."""
+
+    #: The key it was sent under, which its bubble carries. One sent with none
+    #: (from a chat app) is told apart by its place among those of the turn,
+    #: which the app counts off their bubbles (``sentDuring``, focusTurn.ts).
+    id: str
+    text: str
+    #: None on a delivery from before it named the account.
+    user_id: str | None
+    sent_at: datetime | None
+
+
+@dataclass(frozen=True)
+class _TurnTexts:
+    reply: str
+    sent: tuple[SentDuring, ...]
+
+
+@dataclass(frozen=True)
 class CommittedTexts:
     #: The reply each response's turn committed (``reply_text``); an empty
     #: one for a turn that committed none (tool calls only, cancelled
@@ -76,6 +103,8 @@ class CommittedTexts:
     #: checkpoint or projection failed, or the branch itself): not ones that
     #: said nothing, so a reader that keeps the text reads them again.
     unread: frozenset[str]
+    #: What people sent while each response's turn ran, oldest first.
+    sent: Mapping[str, tuple[SentDuring, ...]] = field(default_factory=dict)
 
 
 async def read_committed_texts(
@@ -100,7 +129,7 @@ async def read_committed_texts(
     long thread's backfill holds a bounded part of it at once."""
     found, branch_read = await _anchors(thread_id, turns)
     anchors = list(found.items())
-    texts: dict[str, str] = {}
+    texts: dict[str, _TurnTexts] = {}
     for i in range(0, len(anchors), _TURNS_PER_READ):
         texts.update(
             await _anchored_texts(
@@ -113,12 +142,13 @@ async def read_committed_texts(
     for i in range(0, len(unread), _TURNS_PER_READ):
         texts.update(await _archived_texts(unread[i : i + _TURNS_PER_READ]))
     return CommittedTexts(
-        texts,
+        {rid: said.reply for rid, said in texts.items()},
         frozenset(
             rid
             for rid in turns
             if rid not in texts and (rid in found or not branch_read)
         ),
+        {rid: said.sent for rid, said in texts.items()},
     )
 
 
@@ -127,7 +157,7 @@ async def _anchored_texts(
     anchors: Mapping[str, TurnAnchor],
     *,
     schedule_claims_pass: bool,
-) -> dict[str, str]:
+) -> dict[str, _TurnTexts]:
     from src.server.services.history.replay.refresh import refresh_thread
 
     texts = await _slice_texts(thread_id, anchors)
@@ -180,8 +210,8 @@ async def _anchors(
 
 async def _slice_texts(
     thread_id: str, anchors: Mapping[str, TurnAnchor]
-) -> dict[str, str]:
-    """Main-lane text by response id, for the turns with a usable slice."""
+) -> dict[str, _TurnTexts]:
+    """Main-lane texts by response id, for the turns with a usable slice."""
     if not anchors:
         return {}
     try:
@@ -195,15 +225,15 @@ async def _slice_texts(
 
 async def _checkpoint_texts(
     thread_id: str, anchors: Mapping[str, TurnAnchor]
-) -> dict[str, str]:
-    """Main-lane text by response id, cut from each turn's checkpoints,
+) -> dict[str, _TurnTexts]:
+    """Main-lane texts by response id, cut from each turn's checkpoints,
     ``PROJECT_BATCH`` turns' states in hand at once. A batch whose read
     fails is left out."""
     from src.server.services.history.replay.cold import PROJECT_BATCH
 
     reader = CheckpointHistoryReader.get_instance()
     items = list(anchors.items())
-    out: dict[str, str] = {}
+    out: dict[str, _TurnTexts] = {}
     for i in range(0, len(items), PROJECT_BATCH):
         batch = dict(items[i : i + PROJECT_BATCH])
         try:
@@ -217,12 +247,12 @@ async def _checkpoint_texts(
     return out
 
 
-async def _archived_texts(response_ids: list[str]) -> dict[str, str]:
-    """Main-lane text by response id, for the rows that archived their
+async def _archived_texts(response_ids: list[str]) -> dict[str, _TurnTexts]:
+    """Main-lane texts by response id, for the rows that archived their
     stream."""
     rows = await get_replay_responses(response_ids)
     return {
-        response_id: _reply(stream)
+        response_id: _texts(stream)
         for response_id, row in rows.items()
         if (stream := archived_stream(row)) is not None
     }
@@ -230,8 +260,8 @@ async def _archived_texts(response_ids: list[str]) -> dict[str, str]:
 
 def _span_texts(
     thread_id: str, spans: Mapping[str, slices.SpanDelta]
-) -> dict[str, str]:
-    out: dict[str, str] = {}
+) -> dict[str, _TurnTexts]:
+    out: dict[str, _TurnTexts] = {}
     for response_id, span in spans.items():
         try:
             items = history_events_to_sse(
@@ -244,7 +274,7 @@ def _span_texts(
                 exc_info=True,
             )
             continue
-        out[response_id] = _reply(items)
+        out[response_id] = _texts(items)
     return out
 
 
@@ -269,9 +299,55 @@ def reply_text(posted: Sequence[str], text: str) -> str:
     return "\n\n".join(posted) if posted else text
 
 
-def _reply(items: Iterable[dict[str, Any]]) -> str:
+def _texts(items: Iterable[dict[str, Any]]) -> _TurnTexts:
     items = list(items)
-    return reply_text(posted_messages(items), _main_text(items))
+    return _TurnTexts(
+        reply_text(posted_messages(items), _main_text(items)), tuple(_sent_during(items))
+    )
+
+
+def _sent_during(items: Iterable[dict[str, Any]]) -> Iterator[SentDuring]:
+    """The words of each message the main agent took in mid-turn from a
+    person, by the entries the app draws their bubbles from: not a report, a
+    notice or what another agent sent."""
+    entries = (
+        entry
+        for i in items
+        if i.get("event") == "steering_delivered"
+        and _lane(i) == "main"
+        and isinstance(d := i.get("data"), dict)
+        for entry in d.get("messages") or ()
+        if isinstance(entry, dict)
+    )
+    keyless = 0
+    for entry in entries:
+        # A report or a notice is drawn as a row, not as a sent message.
+        if any(entry.get(row) is not None for row in ("report_source", "market_alert", "wakeup")):
+            continue
+        # Every sent message drawn has its place, an agent's and one with
+        # nothing to search too, or the app would count another.
+        key = entry.get("request_key")
+        if not key and (entry.get("content") or entry.get("artifact_comments")):
+            keyless += 1
+        sent_as = str(key) if key else str(keyless)
+        if entry_sender(entry) != "user" or not sent_as.isprintable():
+            continue
+        # A comment send's content is the block the agent read; its bubble
+        # shows the note alone.
+        shown = entry.get("artifact_comments")
+        text = shown.get("note") if isinstance(shown, dict) else entry.get("content")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        # One recorded as a member's is theirs whatever it says (``people_wrote``).
+        if text.startswith(NOTICE_OPEN) and MemberSender.of(entry) is None:
+            continue
+        user_id, at = entry.get("user_id"), entry.get("timestamp")
+        yield SentDuring(
+            sent_as,
+            text,
+            user_id if isinstance(user_id, str) else None,
+            datetime.fromtimestamp(at, UTC) if isinstance(at, int | float) else None,
+        )
 
 
 def _main_text(items: Iterable[dict[str, Any]]) -> str:

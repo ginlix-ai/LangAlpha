@@ -5,7 +5,8 @@ so a worker lost or a deploy loses it. Every ``interval_seconds`` a pass looks
 at the turns settled in the last ``RECENT`` for any left stale (no row, or
 one read from another response) and indexes them and the turn before each (a
 turn's answered interrupts reach its text at the next turn's resume). That
-window is all a pass reads once nothing is missing.
+window is all a pass reads once nothing is missing. A background task's
+report that is not indexed is found the same way (``tasks.py``).
 
 An answer whose read failed is retried from its row (``due_retries``), the
 row holding its failures and when it is due, however long ago its turn
@@ -73,6 +74,7 @@ class _Raised:
 @dataclass
 class _Tally:
     written: int = 0
+    tasks: int = 0
     threads: int = 0
 
 
@@ -216,27 +218,33 @@ class ThreadSearchSweeper:
     def _log(self, tally: _Tally) -> None:
         if tally.threads:
             logger.info(
-                f"[ThreadSearchSweeper] indexed {tally.written} turn(s) in "
-                f"{tally.threads} thread(s)"
+                f"[ThreadSearchSweeper] indexed {tally.written} turn(s) and "
+                f"{tally.tasks} task(s) in {tally.threads} thread(s)"
             )
             tally.threads = 0
 
     async def _recent(self, config: ThreadSearchConfig, tally: _Tally) -> None:
-        """Index the stale turns among those settled in the last ``RECENT``."""
+        """Index the stale turns among those settled in the last ``RECENT``,
+        and the stale tasks among those ended in it."""
         from src.server.database.search import index as db
 
         window = max(RECENT, timedelta(seconds=3 * config.interval_seconds))
         since = datetime.now(UTC) - window
-        after = None
-        while not self._stop_event.is_set():
-            batch = await db.stale_since(since, limit=config.batch_threads, after=after)
-            for thread in batch:
-                if self._stop_event.is_set():
+        # Turns first: indexing a thread's takes its tasks too, which the
+        # second read then no longer finds.
+        for stale in (db.stale_turns_since, db.stale_tasks_since):
+            after = None
+            while not self._stop_event.is_set():
+                batch = await stale(since, limit=config.batch_threads, after=after)
+                for thread in batch:
+                    if self._stop_event.is_set():
+                        return
+                    await self._index(thread.thread_id, thread.turns, tally)
+                    after = thread.thread_id
+                if len(batch) < config.batch_threads:
+                    break
+                if await self._wait(config.pause_seconds):
                     return
-                await self._index(thread.thread_id, thread.turns, tally)
-                after = thread.thread_id
-            if len(batch) < config.batch_threads or await self._wait(config.pause_seconds):
-                return
 
     async def _retry(
         self, config: ThreadSearchConfig, tally: _Tally, deadline: float
@@ -292,7 +300,7 @@ class ThreadSearchSweeper:
             for thread in page:
                 if self._stop_event.is_set():
                     return after, False
-                if thread.turns:
+                if thread.turns or thread.stale_tasks:
                     await self._index(thread.thread_id, thread.turns, tally)
                 after = thread.key
             if len(page) < config.batch_threads:
@@ -302,16 +310,22 @@ class ThreadSearchSweeper:
         return after, False
 
     async def _index(self, thread_id: str, turns: list[int], tally: _Tally) -> None:
-        """Index a thread's stale turns and the turn before each."""
+        """Index a thread's stale turns and the turn before each, and its
+        stale tasks."""
         from src.config.settings import get_thread_search_config
         from src.server.services.search.index import index_turns
+        from src.server.services.search.tasks import index_tasks
 
         raised = self._raised.get(thread_id)
         if raised is not None and time.monotonic() < raised.until:
             return
         wanted = set(turns) | {t - 1 for t in turns if t > 0}
         try:
-            indexed = await index_turns(thread_id, turn_indexes=wanted)
+            if wanted:
+                tally.written += (
+                    await index_turns(thread_id, turn_indexes=wanted)
+                ).written
+            tally.tasks += await index_tasks(thread_id)
         except Exception as e:
             failures = raised.failures + 1 if raised else 1
             interval = get_thread_search_config().interval_seconds
@@ -330,5 +344,4 @@ class ThreadSearchSweeper:
             )
             return
         self._raised.pop(thread_id, None)
-        tally.written += indexed.written
         tally.threads += 1

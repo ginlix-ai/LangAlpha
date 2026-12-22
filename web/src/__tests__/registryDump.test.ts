@@ -242,13 +242,16 @@ vi.mock('@/hooks/useAccount', async (importOriginal) => {
 });
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('@/components/CreateWorkspaceHost', () => ({ useOpenCreateWorkspace: () => () => {} }));
-// The palette's own hooks stay whole (its rows run through them); the menu
-// commands read these two with no workspace and do nothing.
-vi.mock('@/components/CommandPalette/useVerbs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/components/CommandPalette/useVerbs')>()),
-  usePlace: () => ({ pending: false, workspaceId: undefined }),
-  useNewThread: () => () => {},
-}));
+// The palette's rows start new work for real while they are read; the menu
+// commands have no workspace and do nothing.
+vi.mock('@/components/CommandPalette/newWork', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/components/CommandPalette/newWork')>();
+  return {
+    ...original,
+    usePlace: () => (paletteProbe.on ? original.usePlace() : { pending: false, workspaceId: undefined }),
+    useNewThread: (id: string | undefined) => (paletteProbe.on ? original.useNewThread(id) : () => {}),
+  };
+});
 // The palette's sources, answered from fixed data while `on`.
 const paletteProbe = vi.hoisted(() => ({
   on: false,
@@ -321,7 +324,7 @@ vi.mock('@/api/search', async (importOriginal) => {
     searchConversations: (...args: Parameters<typeof original.searchConversations>) =>
       paletteProbe.on ? Promise.resolve(paletteAnswer(args[0])) : original.searchConversations(...args),
     getSearchPreview: (...args: Parameters<typeof original.getSearchPreview>) =>
-      paletteProbe.on ? Promise.resolve(palettePreview(args[0], args[1])) : original.getSearchPreview(...args),
+      paletteProbe.on ? Promise.resolve(palettePreview(args[0].threadId, args[0].turnIndex)) : original.getSearchPreview(...args),
   };
 });
 vi.mock('@/lib/clipboard', async (importOriginal) => {

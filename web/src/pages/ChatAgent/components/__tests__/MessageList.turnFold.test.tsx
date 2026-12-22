@@ -103,6 +103,32 @@ describe('turn fold — reading a turn\'s start time', () => {
   });
 });
 
+describe('turn fold — work a jump asks for', () => {
+  it('opens that turn\'s work, and again after the reader shut it', () => {
+    const messages = [
+      { id: 'u0', role: 'user', content: 'ask', contentType: 'text', timestamp: '2026-09-21T15:04:00.000Z', isStreaming: false },
+      {
+        id: 'a0', role: 'assistant', content: 'answer', contentType: 'text', timestamp: '2026-09-21T15:04:12.000Z', isStreaming: false,
+        completedAt: Date.parse('2026-09-21T15:04:12.000Z'),
+        contentSegments: [{ type: 'tool_call', order: 0, toolCallId: 'tc-0' }, { type: 'text', content: 'answer', order: 1 }],
+        reasoningProcesses: {},
+        toolCallProcesses: { 'tc-0': { toolName: 'WebSearch', toolCall: { args: {} }, isInProgress: false, isComplete: true, isFailed: false } },
+      },
+    ] as MessageRecord[];
+    const list = (openWork: { turn: number } | null) => (
+      <MessageActionsProvider actions={{}}><MessageList messages={messages} openWork={openWork} /></MessageActionsProvider>
+    );
+    const { container, rerender } = renderWithProviders(list(null));
+    expect(foldState(container)).toBe('collapsed');
+    rerender(list({ turn: 0 }));
+    expect(foldState(container)).toBe('expanded');
+    act(() => container.querySelector<HTMLButtonElement>('[data-turn-fold] button')!.click());
+    expect(foldState(container)).toBe('collapsed');
+    rerender(list({ turn: 0 }));
+    expect(foldState(container)).toBe('expanded');
+  });
+});
+
 describe('turn fold — a refused send sharing the turn\'s count', () => {
   it('heads the answer of the send the turn ran, below its question', () => {
     // The server refused the first send before admitting it, so the next one

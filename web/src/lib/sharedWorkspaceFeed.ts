@@ -74,6 +74,7 @@ export function applyThreadVisibility(qc: QueryClient, { threadId, workspaceId, 
     return;
   }
   dropThreadFromViews(qc, threadId, workspaceId);
+  forgetSearches(qc);
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
   tellThreadGone(threadId, workspaceId, 'private');
 }
@@ -133,6 +134,13 @@ export function refreshSharedUnreadAfterSeen(qc: QueryClient, threadId: string):
   }
 }
 
+/** The viewer lost something they could read, which any search's answer or
+ *  preview may hold (a fork's holds its source's words): all of them go, and
+ *  one on screen is asked again. */
+function forgetSearches(qc: QueryClient): void {
+  void qc.resetQueries({ queryKey: queryKeys.threads.searchAll() });
+}
+
 function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): void {
   // Its threads leave every cached list and the lifecycle store, so nothing
   // keeps drawing or asking for them; the lists are read again if shown.
@@ -143,6 +151,7 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+  forgetSearches(qc);
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
   // The person's bots no longer sit there.
   void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });

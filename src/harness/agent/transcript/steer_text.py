@@ -158,7 +158,7 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
         messages = payload.get("messages")
         if isinstance(messages, list):
             return [
-                SentSteer(_entry_sender(entry), entry["content"], MemberSender.of(entry))
+                SentSteer(entry_sender(entry), entry["content"], MemberSender.of(entry))
                 for entry in messages
                 # A report's entry carries no text: what it reports is model-facing.
                 if isinstance(entry, dict)
@@ -198,7 +198,8 @@ def written(message: HumanMessage) -> list[Written]:
     return []
 
 
-def _entry_sender(entry: dict[str, Any]) -> str:
+def entry_sender(entry: dict[str, Any]) -> str:
+    """The kind of sender a delivered steer's entry names."""
     if entry.get("sender"):
         return str(entry["sender"])
     origin = entry.get("origin") or {}

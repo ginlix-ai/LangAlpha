@@ -13,6 +13,7 @@
  * room for both the panel covers it.
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, MoreHorizontal, PanelRight, Pencil, Archive, Trash2, Users } from 'lucide-react';
@@ -58,6 +59,8 @@ import type { GroupChatComposerHandle } from './GroupChatComposer';
 import { CommentsLine, NewCommentsPill } from './GroupChatComments';
 import { GroupChatPanelContext, type GroupChatPanelHost } from './groupChatPanel';
 import { readGroupChat } from './groupChatRead';
+import { useArrival } from '../../hooks/useArrival';
+import { readPostFind } from '../../utils/findRoute';
 import { quoteOf } from './quotedName';
 import { PostsPane } from './PostsPane';
 import { useGroupChatBots } from './useGroupChatBots';
@@ -242,6 +245,18 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
     threadId, workspaceId, me, bots.mentionBots, sender, cover, isActive, leaveFiles, rootRef,
     queryClient, openPost, openInPanel, openPostFile, refreshPanelFiles, describeAway,
   ]);
+
+  // An address naming a comment (a search's hit) opens its message's tab,
+  // where the comments go to it (PostsPane). A message's own is in the chat,
+  // so a panel lying over it gives way.
+  const { search } = useLocation();
+  useArrival(isActive && !posts.isPending, () => {
+    const asked = readPostFind(search);
+    if (!asked) return;
+    if (asked.commentId) host.openMessage(asked.postId);
+    else if (panelOpen && cover) leaveFiles(() => setPanelOpen(false));
+    else setExpanded(false);
+  });
 
   // Comments by others nobody here has opened, but those open now.
   const watched = useSyncExternalStore(subscribePageWatched, isPageWatched);

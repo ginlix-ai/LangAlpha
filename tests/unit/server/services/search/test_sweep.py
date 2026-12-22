@@ -9,7 +9,7 @@ import pytest
 
 from src.config.models import ThreadSearchConfig
 from src.server.database.search import index as db
-from src.server.services.search import index, sweep
+from src.server.services.search import index, sweep, tasks
 
 pytestmark = pytest.mark.asyncio
 
@@ -34,7 +34,8 @@ def config(monkeypatch):
 def wired(monkeypatch):
     """The database as the slice sees it: nothing due, nothing stale."""
     mocks = {
-        "stale_since": AsyncMock(return_value=[]),
+        "stale_turns_since": AsyncMock(return_value=[]),
+        "stale_tasks_since": AsyncMock(return_value=[]),
         "due_retries": AsyncMock(return_value=[]),
         "defer_retries": AsyncMock(),
         "read_walk": AsyncMock(return_value=db.Walk(None, 0.0, False)),
@@ -136,3 +137,20 @@ async def test_due_retries_run_whether_or_not_the_walk_is_due(
     assert tally.written == 1
     # A retry reads the unread turns alone, not the turn before.
     wired["defer_retries"].assert_awaited_once_with("t-2", [7])
+
+
+async def test_stale_tasks_are_indexed_by_the_window_and_the_walk(monkeypatch, config, wired):
+    """A background task's report no trigger indexed is found as a turn is,
+    with none of its thread's turns read again."""
+    wired["stale_tasks_since"].return_value = [db.StaleThread("t-recent", [])]
+    wired["walk_threads"].return_value = [db.WalkedThread("t-old", AT, [], stale_tasks=True)]
+    index_turns, index_tasks = AsyncMock(), AsyncMock(return_value=2)
+    monkeypatch.setattr(index, "index_turns", index_turns)
+    monkeypatch.setattr(tasks, "index_tasks", index_tasks)
+
+    tally = sweep._Tally()
+    await sweep.ThreadSearchSweeper()._pass(config, tally)
+
+    assert [c.args[0] for c in index_tasks.await_args_list] == ["t-recent", "t-old"]
+    assert tally.tasks == 4
+    index_turns.assert_not_awaited()

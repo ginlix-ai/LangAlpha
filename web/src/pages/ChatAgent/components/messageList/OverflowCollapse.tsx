@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { cssEase, DURATION, EASE_COLLAPSE, EASE_OUT } from '@/lib/motion';
 import { isPageUnseen } from '@/lib/pageVisibility';
 import { prefersReducedMotion } from '@/lib/reducedMotion';
+import { useUnclip } from './useUnclip';
 
 /** Fades the content itself, so it works on whatever background the host has. */
 const FADE = 'linear-gradient(to bottom, black 70%, transparent)';
@@ -52,6 +53,9 @@ export function OverflowCollapse({ enabled, maxHeight, children }: OverflowColla
     observer.observe(el);
     return () => observer.disconnect();
   }, [enabled, maxHeight]);
+
+  // A jump to words the bound may hide opens it, with no tween to chase.
+  useUnclip(clipRef, enabled, setExpanded);
 
   // The toggle moves the bound between two measured heights rather than
   // snapping it, from wherever the box stands, so a second click mid-way turns
