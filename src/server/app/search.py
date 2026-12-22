@@ -1,5 +1,6 @@
-"""Search for the command palette: threads by title, turns by what was said
-in them, files by path, and a turn's text for the preview pane.
+"""Search for the command palette: threads by title, what was said in them
+(turns, subagents' reports, group chats' posts), files by path, and a hit's
+text for the preview pane.
 
 A person's surface: a computer's token is refused whatever its scopes, and
 its agent finds threads through the list and read routes ``la`` calls. It
@@ -12,20 +13,20 @@ from typing import Annotated, Optional, get_args
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime
 
 from src.server.dependencies.principal import ReadPrincipal, refuse_computer
 from src.server.models.search import SearchResponse, TurnPreview
 from src.server.services.search import query as search_service
-from src.server.services.search.text import Kind
+from src.server.services.search.text import MAX_QUERY_CHARS, Kind
+from src.server.services.shared_workspaces.feed import reach_of
 from src.server.utils.api import handle_api_exceptions
 from src.utils.cache.throttle import throttle
-from src.server.services.shared_workspaces.feed import reach_of
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/search", tags=["Search"])
 
-MAX_QUERY_CHARS = 200
 _KINDS: tuple[Kind, ...] = get_args(Kind)
 _WINDOW_S = 10
 
@@ -84,14 +85,25 @@ async def search(
     cursor: Optional[str] = Query(None, max_length=1024),
     workspace_id: Optional[UUID] = Query(None, description="search inside this workspace"),
     thread_id: Optional[UUID] = Query(
-        None, description="search inside this thread (turns only)"
+        None, description="search inside this thread (what was said in it only)"
     ),
+    tasks: bool = Query(
+        True, description="false leaves out what subagents reported, which no conversation shows"
+    ),
+    since: Optional[AwareDatetime] = Query(
+        None,
+        description="ISO 8601 with an offset: only threads updated, words said and "
+        "files changed at or after it. Sent again with a cursor, as q is.",
+    ),
+    until: Optional[AwareDatetime] = Query(None, description="as since, before it"),
 ):
     q = q.strip()
     if not 1 <= len(q) <= MAX_QUERY_CHARS:
         raise HTTPException(
             status_code=422, detail=f"q must be 1 to {MAX_QUERY_CHARS} characters"
         )
+    if since and until and since >= until:
+        raise HTTPException(status_code=422, detail="since must be before until")
     try:
         return await search_service.search(
             user_id,
@@ -101,7 +113,10 @@ async def search(
             cursor=cursor,
             workspace_id=str(workspace_id) if workspace_id else None,
             thread_id=str(thread_id) if thread_id else None,
+            tasks=tasks,
             shared=await _reached(user_id),
+            since=since,
+            until=until,
         )
     except search_service.BadSearch as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
@@ -117,10 +132,24 @@ async def search_preview(
     user_id: PreviewingUserId,
     thread_id: UUID = Query(...),
     turn_index: Optional[int] = Query(None, ge=0, le=2**31 - 1),
+    task_id: Optional[str] = Query(None, min_length=1, max_length=64),
+    post_id: Optional[UUID] = Query(None, description="a group chat's message or comment"),
+    q: str = Query(
+        "", max_length=MAX_QUERY_CHARS * 4,
+        description="cut each side around its first match of this",
+    ),
 ):
+    if task_id and post_id:
+        raise HTTPException(status_code=422, detail="task_id and post_id name one hit each")
     found = await search_service.preview(
-        user_id, str(thread_id), turn_index, shared=await _reached(user_id)
+        user_id,
+        str(thread_id),
+        turn_index,
+        task_id=task_id,
+        post_id=str(post_id) if post_id else None,
+        q=q,
+        shared=await _reached(user_id),
     )
     if found is None:
-        raise HTTPException(status_code=404, detail="Turn not found")
+        raise HTTPException(status_code=404, detail="Not found")
     return found
