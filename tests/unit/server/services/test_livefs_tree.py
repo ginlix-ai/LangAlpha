@@ -920,6 +920,22 @@ async def _create(tree: LivefsTree, path: str, body: str = EDITED):
 
 
 @pytest.mark.asyncio
+async def test_a_memory_a_command_saves_is_answered_with_its_tiers_note(store):
+    """Bash and code write memory through the mount, whose saves say in the
+    command's result what a Write's result says."""
+    from harness.agent.backends import StoreBackend
+    from src.server.services.livefs.routes import adapt
+
+    folder = f"{ROOT}/research/.agents/memory/"
+    route = adapt(StoreBackend(
+        store=store, namespace_factory=lambda: (USER, "memory"), root_prefix=folder,
+        sandbox_backend=MagicMock(), index_key="memory.md", save_note="Say it.",
+    ))
+    assert (await route.write(f"{folder}rule.md", "x", None)).report == "Say it."
+    assert (await route.write(f"{folder}memory.md", "- rule", None)).report is None
+
+
+@pytest.mark.asyncio
 async def test_a_save_over_the_rows_version_lands_and_returns_its_report(
     tree, automations
 ):

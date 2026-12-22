@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from harness.agent.backends import (
+    SHARED_MEMORY_NOTE,
     CompositeFilesystemBackend,
     NamespaceFactory,
     RequestScopedStoreCache,
@@ -300,6 +301,7 @@ def build_filesystem_backend(
                 root_prefix=user_memory,
                 sandbox_backend=backend,
                 cache=store_cache,
+                index_key=MEMORY_INDEX_FILENAME,
             )
         )
 
@@ -316,6 +318,9 @@ def build_filesystem_backend(
                 root_prefix=workspace_memory,
                 sandbox_backend=backend,
                 cache=store_cache,
+                index_key=MEMORY_INDEX_FILENAME,
+                # A shared workspace's build has its memory and no person's.
+                save_note=None if gates.user_memory else SHARED_MEMORY_NOTE,
             )
         )
 

@@ -14,6 +14,7 @@ from langgraph.store.memory import InMemoryStore
 
 from harness.agent.backends.langgraph_store import (
     MAX_CONTENT_BYTES,
+    DroppedLinesError,
     InvalidStoreKeyError,
     StoreContentInvalidError,
     StoreContentTooLargeError,
@@ -21,6 +22,7 @@ from harness.agent.backends.langgraph_store import (
     user_memory_namespace,
     workspace_memory_namespace,
 )
+from harness.agent.backends.store_cache import RequestScopedStoreCache
 from harness.agent.backends.workflows import workflow_namespace
 from harness.agent.wire import store_label
 
@@ -531,8 +533,7 @@ class TestCacheInvalidation:
 
     @pytest.mark.asyncio
     async def test_awrite_invalidates_cached_key(self, store, sandbox_backend):
-        from harness.agent.backends.store_cache import RequestScopedStoreCache
-
+        
         cache = RequestScopedStoreCache()
         backend = StoreBackend(
             store=store,
@@ -559,8 +560,7 @@ class TestCacheInvalidation:
 
     @pytest.mark.asyncio
     async def test_aedit_invalidates_cached_key(self, store, sandbox_backend):
-        from harness.agent.backends.store_cache import RequestScopedStoreCache
-
+        
         cache = RequestScopedStoreCache()
         backend = StoreBackend(
             store=store,
@@ -590,8 +590,7 @@ class TestCacheInvalidation:
     async def test_a_folded_no_op_still_drops_the_cached_key(self, store, sandbox_backend):
         """Another writer saved after this request cached the key; a no-op
         Edit read that newer text, so the cache must not keep the older one."""
-        from harness.agent.backends.store_cache import RequestScopedStoreCache
-
+        
         cache = RequestScopedStoreCache()
         backend = _make_backend(store, sandbox_backend)
         backend._cache = cache
@@ -624,3 +623,113 @@ class TestNamespaceLabels:
         for user in ("local-dev-user", "5cd66c29-00cc-4f02-820e-b9bab633fbf1", "bob%42"):
             assert user_memory_namespace(user) == (user, "memory")
         assert store_label("alice@example.com") == "alice@example%2Ecom"
+
+
+class TestIndexKeepsWhatOthersAdded:
+    """Two conversations of one workspace save a memory at once. Each adds its
+    line to the index; one that rewrites the whole file from the copy its
+    context shows would drop the other's."""
+
+    INDEX = USER_PREFIX + "memory.md"
+
+    def _turn(self, store, sandbox_backend) -> StoreBackend:
+        return StoreBackend(
+            store=store, namespace_factory=lambda: ("user_abc", "memory"),
+            root_prefix=USER_PREFIX, sandbox_backend=sandbox_backend,
+            index_key="memory.md", save_note="say it",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("before", ["- old\n", ""])
+    async def test_a_rewrite_from_an_old_copy_is_refused_with_the_lines(
+        self, store, sandbox_backend, before
+    ):
+        if before:
+            await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, before)
+        mine, other = self._turn(store, sandbox_backend), self._turn(store, sandbox_backend)
+        await other.awrite_text(self.INDEX, f"{before}- theirs\n")
+
+        with pytest.raises(DroppedLinesError, match="this drops 1 line of memory.md") as refused:
+            await mine.awrite_text(self.INDEX, f"{before}- mine\n")
+        assert str(refused.value).endswith(":\n- theirs")
+        assert await mine.aread_text(self.INDEX) == f"{before}- theirs\n"
+
+        both = f"{before}- theirs\n- mine\n"
+        assert await mine.awrite_text(self.INDEX, both)
+        assert await other.aread_text(self.INDEX) == both
+
+    @pytest.mark.asyncio
+    async def test_lines_read_written_or_shown_this_turn_may_be_dropped(self, store, sandbox_backend):
+        await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, "- a\n- b\n")
+        mine = self._turn(store, sandbox_backend)
+        assert await mine.aread_range(self.INDEX) == "- a\n- b\n"
+        assert await mine.awrite_text(self.INDEX, "- a and b\n")
+        assert (await mine.aedit_text(self.INDEX, "- a and b", "- a, b"))["success"]
+        assert await mine.awrite_text(self.INDEX, "- c\n")
+
+        other = self._turn(store, sandbox_backend)
+        with pytest.raises(DroppedLinesError, match="- c"):
+            await other.awrite_text(self.INDEX, "- d\n")
+        assert await other.awrite_text(self.INDEX, "- d\n")
+
+    @pytest.mark.asyncio
+    async def test_reading_part_of_it_or_the_tools_own_read_shows_no_more(self, store, sandbox_backend):
+        await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, "- a\n- b\n")
+        mine = self._turn(store, sandbox_backend)
+        await mine.aread_text(self.INDEX)
+        await mine.aread_range(self.INDEX, 0, 1)
+        with pytest.raises(DroppedLinesError) as refused:
+            await mine.awrite_text(self.INDEX, "- mine\n")
+        assert "- b" in str(refused.value) and "- a" not in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_its_own_edit_shows_it_no_other_line(self, store, sandbox_backend):
+        await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, "- a\n- theirs\n")
+        mine = self._turn(store, sandbox_backend)
+        assert (await mine.aedit_text(self.INDEX, "- a\n", "- a\n- mine\n"))["success"]
+        with pytest.raises(DroppedLinesError, match="- theirs"):
+            await mine.awrite_text(self.INDEX, "- a\n- mine\n")
+
+    @pytest.mark.asyncio
+    async def test_too_many_to_show_asks_for_a_read(self, store, sandbox_backend):
+        mine, other = self._turn(store, sandbox_backend), self._turn(store, sandbox_backend)
+        await other.awrite_text(self.INDEX, "".join(f"- {n} {'x' * 90}\n" for n in range(60)))
+        for _ in range(2):
+            with pytest.raises(DroppedLinesError, match="Read it first, then write it") as refused:
+                await mine.awrite_text(self.INDEX, "- mine\n")
+            assert "xxx" not in str(refused.value)
+        await mine.aread_range(self.INDEX)
+        assert await mine.awrite_text(self.INDEX, "- mine\n")
+
+    @pytest.mark.asyncio
+    async def test_a_read_clipped_before_the_end_shows_no_more(self, store, sandbox_backend):
+        """An editor's save may be longer than one Read shows."""
+        lines = [f"- {n} {'x' * 1_000}" for n in range(200)]
+        await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, "\n".join(lines))
+        mine = self._turn(store, sandbox_backend)
+        await mine.aread_range(self.INDEX)
+        with pytest.raises(DroppedLinesError, match="Read it first"):
+            await mine.awrite_text(self.INDEX, "- mine")
+        # Read on, as the clip says to, and it may.
+        await mine.aread_range(self.INDEX, 150)
+        assert await mine.awrite_text(self.INDEX, "- mine")
+
+    @pytest.mark.asyncio
+    async def test_a_writer_that_names_its_version_is_not_refused(self, store, sandbox_backend):
+        """The mount makes a backend a request, so nothing it read is known;
+        its save names the version it goes over instead."""
+        await _make_backend(store, sandbox_backend).awrite_text(self.INDEX, "- a\n- b\n")
+        mount = self._turn(store, sandbox_backend)
+        assert await mount.awrite_text(self.INDEX, "- a\n", check=lambda _current: None)
+
+    @pytest.mark.asyncio
+    async def test_other_files_are_replaced_as_asked(self, store, sandbox_backend):
+        mine, other = self._turn(store, sandbox_backend), self._turn(store, sandbox_backend)
+        await other.awrite_text(USER_PREFIX + "note.md", "theirs")
+        assert await mine.awrite_text(USER_PREFIX + "note.md", "mine")
+
+    def test_a_save_is_answered_with_the_tiers_note_but_for_the_index(self, store, sandbox_backend):
+        mine = self._turn(store, sandbox_backend)
+        assert mine.save_note_for(USER_PREFIX + "note.md") == "say it"
+        assert mine.save_note_for(self.INDEX) is None
+        assert _make_backend(store, sandbox_backend).save_note_for(USER_PREFIX + "note.md") is None
