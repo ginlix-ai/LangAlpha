@@ -99,6 +99,8 @@ class ReportedMachine(BaseModel):
     can_tunnel: bool = False
     # No SSH server answers on the machine, so no address is worth a dial.
     tunnel_only: bool = False
+    # The offer the helper accepted. Used only to explain a failed connection.
+    gateway_wss: bool = False
     tunnel_id: Optional[str] = None
     # The run of the command that reported it; empty from a script that does
     # not name its run.

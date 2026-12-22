@@ -105,6 +105,24 @@ describe('the connection line', () => {
     );
   });
 
+  it('shows the gateway handshake error when the proxy answered', () => {
+    for (const failure of ['http_403', 'tls']) {
+      const check = { name: 'tcp_gateway', ok: false, failure };
+      for (const t of [en, zh]) {
+        expect(awayDetail(t, failing({ check }), 'helper')).toContain(failureWords(t, failure));
+      }
+    }
+  });
+
+  it('identifies a WebSocket reset after reaching the proxy', () => {
+    const check = { name: 'wss_gateway', ok: false, failure: 'reset' };
+    for (const t of [en, zh]) {
+      const message = awayDetail(t, failing({ check }), 'helper');
+      expect(message).toContain('WebSocket');
+      expect(message).toContain(failureWords(t, 'reset'));
+    }
+  });
+
   // A pairing script's tunnel has no helper to run, and only ever goes silent.
   it("points a silent script tunnel at its service and log, not a helper's command", () => {
     expect(awayDetail(en, away('silent'), 'script')).toBe(

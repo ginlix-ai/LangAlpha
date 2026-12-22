@@ -33,6 +33,11 @@ key still controls the helper itself, which installs as root.
 
 ## Connect a computer
 
+When Ubuntu 22.04 cannot reach a package mirror, administrators can prepare
+a [private installation kit](../linux.md#private-ubuntu-2204-installation-kit).
+If the gateway port is also blocked, see the
+[secure WebSocket option](../linux.md#optional-secure-websocket-fallback).
+
 Use Ubuntu 22.04 or newer, Debian 12 or newer, or an equivalent WSL
 distribution with a working systemd user session. Packages target amd64
 and arm64. Keep WSL running. On servers, ask the administrator about
