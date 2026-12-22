@@ -501,6 +501,24 @@ class TestSaves:
         ]
 
     @pytest.mark.asyncio
+    async def test_a_signed_in_server_is_switched_on_after_its_connection(
+        self, monkeypatch, writes
+    ):
+        async def _enabled(user_id, name, enabled):
+            writes.calls.append(("switch", name, enabled))
+            return {"name": name}, None
+
+        monkeypatch.setattr(S, "apply_catalog_enabled", _enabled)
+        finish = S._AddFinish(S.CatalogAdd(USER_ID, _server()))
+        await finish.write(writes.store)
+        await finish.after_connect()
+        assert writes.calls == [
+            ("create", "zz_server", "default"),
+            "store",
+            ("switch", "zz_server", True),
+        ]
+
+    @pytest.mark.asyncio
     async def test_a_workspace_add_lands_as_the_workspace_add_does(
         self, monkeypatch, writes
     ):
