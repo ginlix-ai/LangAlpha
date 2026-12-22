@@ -133,12 +133,46 @@ function AddPage() {
   );
 }
 
+/** The form and the list, for each place the app shows them. */
+export function ReadingPages() {
+  const { t } = useTranslation();
+  const { data: items, error, isLoading } = useReadingList();
+  return (
+    <>
+      <AddPage />
+      {error && !items ? (
+        <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
+          {t('example:loadFailed')}
+        </p>
+      ) : isLoading || !items ? (
+        <div className="flex flex-col gap-2">
+          {[0, 1, 2, 3].map((row) => (
+            <SkeletonBar key={row} className="block h-14 w-full rounded-lg" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <p
+          className="rounded-lg border px-6 py-10 text-center text-sm"
+          style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-tertiary)' }}
+        >
+          {t('example:empty')}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {items.map((item) => (
+            <ReadingRow key={item.id} item={item} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 /** /example: the pages kept for the user to read, which they can add to and remove. */
 function ReadingList() {
   const { t } = useTranslation();
   const pageRef = useRef<HTMLDivElement>(null);
   useScrollMemory(pageRef, 'page:example');
-  const { data: items, error, isLoading } = useReadingList();
 
   return (
     <div className="h-full flex flex-col bg-(--color-bg-page)">
@@ -156,31 +190,7 @@ function ReadingList() {
               {t('example:description')}
             </p>
           </div>
-          <AddPage />
-          {error && !items ? (
-            <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
-              {t('example:loadFailed')}
-            </p>
-          ) : isLoading || !items ? (
-            <div className="flex flex-col gap-2">
-              {[0, 1, 2, 3].map((row) => (
-                <SkeletonBar key={row} className="block h-14 w-full rounded-lg" />
-              ))}
-            </div>
-          ) : items.length === 0 ? (
-            <p
-              className="rounded-lg border px-6 py-10 text-center text-sm"
-              style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-tertiary)' }}
-            >
-              {t('example:empty')}
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {items.map((item) => (
-                <ReadingRow key={item.id} item={item} />
-              ))}
-            </ul>
-          )}
+          <ReadingPages />
         </div>
       </div>
     </div>

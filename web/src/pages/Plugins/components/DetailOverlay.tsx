@@ -14,6 +14,7 @@ export function DetailOverlay({
   onClose,
   header,
   footer,
+  anchor,
   children,
 }: {
   labelId: string;
@@ -21,6 +22,7 @@ export function DetailOverlay({
   header: React.ReactNode;
   /** Pinned action bar under the scroll body (lifecycle buttons, confirms). */
   footer?: React.ReactNode;
+  anchor?: React.ComponentProps<typeof ModalShell>['anchor'];
   children: React.ReactNode;
 }) {
   return (
@@ -28,6 +30,7 @@ export function DetailOverlay({
       labelId={labelId}
       onClose={onClose}
       width="wide"
+      anchor={anchor}
       header={header}
       footer={footer || undefined}
       density="reading"

@@ -17,6 +17,7 @@ import { useBrokerageConnect } from '../hooks/useBrokerageConnect';
 import { useWorkspaceOptions } from '../hooks/useWorkspaceOptions';
 import { useDetailParam } from '../hooks/useDetailParam';
 import { useSectionNav } from '../hooks/useSectionNav';
+import { CONNECTIONS_HREF } from '../utils/detailParam';
 import { isPluginOwned } from '../utils/provenance';
 import { BrokerageCard } from './BrokerageCard';
 import { ServerDetail, type ServerDetailData } from './ServerDetail';
@@ -65,7 +66,7 @@ export function Brokerages() {
     toggle,
     togglingName,
   } = useBrokerageConnect({
-    returnTo: '/plugins?tab=brokerages',
+    returnTo: CONNECTIONS_HREF,
   });
   const deleteMutation = useDeleteMcpCatalogServer();
 
