@@ -159,17 +159,27 @@ async fn tcp(host: &str, port: u16, deadline: Instant) -> Result<(TcpStream, Opt
 // TCP without forwarding SSH. Race only up to this line, never a key or login.
 async fn direct_banner(socket: TcpStream) -> Result<impl Stream> {
     let (read, write) = socket.into_split();
-    let mut read = BufReader::with_capacity(255, read);
+    const MAX_LINE: usize = 255;
+    let mut read = BufReader::with_capacity(MAX_LINE, read);
     let mut prefix = Vec::new();
     // Match russh's limits on preliminary lines and identification length.
     for _ in 0..=20 {
         let start = prefix.len();
-        (&mut read).take(255).read_until(b'\n', &mut prefix).await?;
+        // russh scans for LF starting at the second byte. A leading bare LF
+        // belongs to the following text and cannot expose a new SSH prefix.
+        prefix.push(read.read_u8().await?);
+        (&mut read)
+            .take((MAX_LINE - 1) as u64)
+            .read_until(b'\n', &mut prefix)
+            .await?;
         let line = &prefix[start..];
         if !line.ends_with(b"\n") {
             break;
         }
-        if line.starts_with(b"SSH-2.0-") || line.starts_with(b"SSH-1.99-") {
+        // Like russh, treat a non-UTF-8 line as preliminary even with an SSH prefix.
+        if let Ok(id) = std::str::from_utf8(line)
+            && (id.starts_with("SSH-2.0-") || id.starts_with("SSH-1.99-"))
+        {
             // Give russh the exact bytes, including any buffered key exchange data.
             return Ok(tokio::io::join(
                 std::io::Cursor::new(prefix).chain(read),
@@ -441,11 +451,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_direct_identification_does_not_suppress_fallback() -> Result<()> {
+        for input in [b"SSH-2.0-\xff\r\n".as_slice(), b"\nSSH-2.0-test\r\n"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let socket = TcpStream::connect(listener.local_addr()?).await?;
+            let (mut peer, _) = listener.accept().await?;
+            peer.write_all(input).await?;
+            peer.shutdown().await?;
+            assert!(direct_banner(socket).await.is_err(), "{input:?}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn direct_banner_replays_fragmented_identification_and_following_bytes() -> Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let socket = TcpStream::connect(listener.local_addr()?).await?;
         let (mut peer, _) = listener.accept().await?;
-        peer.write_all(b"notice\r\nSSH-2.").await?;
+        peer.write_all(b"SSH-2.0-\xff\r\nnotice\r\nSSH-2.").await?;
         let ready = direct_banner(socket);
         tokio::pin!(ready);
         assert!(
@@ -458,7 +481,10 @@ mod tests {
         let mut stream = ready.await?;
         let mut received = Vec::new();
         stream.read_to_end(&mut received).await?;
-        assert_eq!(received, b"notice\r\nSSH-2.0-test\r\n\x00\x01");
+        assert_eq!(
+            received,
+            b"SSH-2.0-\xff\r\nnotice\r\nSSH-2.0-test\r\n\x00\x01"
+        );
         Ok(())
     }
 
