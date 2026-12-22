@@ -22,6 +22,7 @@ from src.config.settings import (
 )
 from src.server.services.runs.subagent_archive import (
     ArchiveBuffer,
+    RunCapture,
     SubagentArchiveReadError,
     iter_subagent_events_full,
     persist_collected_events,
@@ -29,70 +30,8 @@ from src.server.services.runs.subagent_archive import (
 )
 from src.server.services.runs.teardown import killed_lane
 from src.server.services.runs.subagent_usage import persist_subagent_usage
-from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
-
-
-# Settled task streams are RETAINED for a bounded window instead of
-# deleted: consumer counts are process-local, so a mux/SSE reader on
-# another worker is invisible to the drain-wait above — a delete here
-# would cut its backlog mid-drain. The stream ends in the producer's
-# sentinel, so late attachers still close promptly. Resume's reset
-# (_reset_task_for_resume) still hard-DELETEs — that delete IS the
-# epoch bump and must not linger.
-TASK_STREAM_RETENTION_SECONDS = 900
-
-# Deletes the task's captured-events key only while the durable meta hash
-# still names the caller's run as the writer's owner. The local claim and
-# spill lock are process-local, so a stale collector on ANOTHER worker
-# could otherwise delete state a cross-worker resume has already reset and
-# refilled; the resume restamps ``spawned_run_id`` in the meta (under the
-# namespace lock, before its writer spawns), so this owner check refuses
-# every post-restamp delete. Missing hash or empty owner (legacy/unfenced
-# writers) allows the delete.
-_RETIRE_TASK_KEYS_IF_OWNED_LUA = """
-local owner = redis.call('HGET', KEYS[1], 'spawned_run_id')
-if owner == false or owner == '' or owner == ARGV[1] then
-    return redis.call('DEL', KEYS[2])
-end
-return -1
-"""
-
-
-async def delete_task_keys_if_owned(
-    cache,
-    thread_id: str,
-    task_id: str,
-    response_id: str,
-    task_run_id: Optional[str] = None,
-) -> None:
-    if not getattr(cache, "enabled", False) or cache.client is None:
-        return
-    try:
-        await cache.client.eval(
-            _RETIRE_TASK_KEYS_IF_OWNED_LUA,
-            2,
-            f"subagent:meta:{thread_id}:{task_id}",
-            f"subagent:events:{thread_id}:{task_id}",
-            response_id,
-        )
-        if task_run_id:
-            # Run-scoped retire: the archive owns the transcript now, so
-            # the collected run's v2 stream drops from attach-grace to
-            # the retention window. Keyed by THAT run's id, it can never
-            # touch a successor's stream — the stale-collector hazard the
-            # v1 keys need the Lua ownership guard for doesn't exist.
-            await cache.client.expire(
-                f"subagent:stream:{thread_id}:{task_run_id}",
-                TASK_STREAM_RETENTION_SECONDS,
-            )
-    except Exception:
-        logger.warning(
-            f"[SubagentCleanup] owned-retire failed for "
-            f"thread_id={thread_id} task_id={task_id}",
-            exc_info=True,
-        )
 
 
 async def replay_owned_task_events(
@@ -196,24 +135,44 @@ def _owned_pending(tasks: list, response_id: str) -> dict[asyncio.Task, Any]:
     }
 
 
+# How long a batch of settled tasks' writers may take to finish. A stop marks
+# the task settled while its writer has yet to end the streams, and a shielded
+# handler outlives its wrapper.
+_WRITER_UNWIND_S = 30.0
+
+
+async def _let_writers_finish(tasks: list) -> None:
+    writers = [writer for task in tasks for writer in task.live_writers]
+    if writers:
+        await asyncio.wait(writers, timeout=_WRITER_UNWIND_S)
+
+
 async def _replay_into(buf: ArchiveBuffer, task) -> None:
-    replayed = await replay_owned_task_events(
-        buf.thread_id, task, buf.response_id, buf.unwritten
-    )
-    buf.withheld |= not replayed
+    # A run still being written is recorded as far as it got, and unnamed: the
+    # capture is no proof that its streams may go. Read before the replay,
+    # since a resume that steals the task during its last read leaves this
+    # run's events whole but renames the task to its own.
+    task_run_id = None if task.live_writers else task.task_run_id
+    events: list[dict] = []
+    if await replay_owned_task_events(buf.thread_id, task, buf.response_id, events):
+        await buf.add(RunCapture(task.task_id, task_run_id, events))
 
 
 async def _replay_settled(tasks: list, pending: dict, buf: ArchiveBuffer) -> None:
     """Replay every owned, settled task's events into ``buf``
     (``is_pending``/``completed`` are mutually exclusive, so the pending
     check only guards the registered-but-unstarted shape)."""
-    for task in tasks:
-        if (
-            task.collector_response_id == buf.response_id
-            and task.completed
-            and task.captured_event_count > 0
-            and task not in pending.values()
-        ):
+    settled = [
+        task for task in tasks
+        if task.collector_response_id == buf.response_id
+        and task.completed
+        and task.captured_event_count > 0
+        and task not in pending.values()
+    ]
+    await _let_writers_finish(settled)
+    for task in settled:
+        # Re-checked: a resume can steal a task while an earlier one replays.
+        if task.collector_response_id == buf.response_id:
             await _replay_into(buf, task)
 
 
@@ -246,11 +205,15 @@ async def _claim_owner_children(
     for child in claimed:
         tasks.append(child)
         writer = child.asyncio_task
-        if writer is not None and writer.done():
+        if writer is None:
+            continue
+        if child.is_pending:
+            pending[writer] = child
+        else:
+            # Done, or stamped cancelled by the parent and still unwinding,
+            # which the caller waits for before it replays.
             _mark_settled(child, writer)
             settled.append(child)
-        elif child.is_pending and writer is not None:
-            pending[writer] = child
     return settled
 
 
@@ -298,6 +261,7 @@ async def _adopt_settled_batch(
                 thread_id, task, response_id, tasks, pending
             )
         )
+    await _let_writers_finish(settled_now)
     for task in settled_now:
         if task.collector_response_id != response_id:
             continue
@@ -330,8 +294,7 @@ async def _finish_collected(
     if publish_wake:
         await publish_settled_wake(buf.thread_id)
     await await_drain_and_cleanup_tasks(
-        collected_tasks, buf.thread_id, buf.response_id,
-        retire_streams=buf.complete,
+        collected_tasks, buf.thread_id, buf.response_id
     )
 
 
@@ -441,21 +404,17 @@ async def await_drain_and_cleanup_tasks(
     thread_id: str,
     response_id: str,
     timeout: float | None = None,
-    *,
-    retire_streams: bool = True,
 ) -> None:
     """Post-collection teardown, fenced on the collector claim: every
-    mutation and delete re-checks ``collector_response_id`` because a
+    mutation re-checks ``collector_response_id`` because a
     resume can steal the entry back (clears the claim, installs a live
     writer) at any await boundary — an unfenced pass here would null the
-    new writer's handles, nuke its fresh Redis keys, and evict the entry
-    out from under the resuming run's tail drain.
+    new writer's handles and evict the entry out from under the resuming
+    run's tail drain.
 
-    ``retire_streams=False`` (a replay withheld, or a write not landed)
-    skips only the Redis key retirement, so the streams keep their
-    terminal-retention TTL as the transcript's last copy. Heavy refs and
-    registry entries are still released: the in-memory entry is
-    process-local, and holding it recovers nothing, it only leaks."""
+    Archived or not, heavy refs and registry entries are released: the
+    in-memory entry is process-local, and holding it recovers nothing, it
+    only leaks."""
     if timeout is None:
         timeout = get_sse_drain_timeout()
 
@@ -466,22 +425,6 @@ async def await_drain_and_cleanup_tasks(
             pass
 
     await asyncio.gather(*[_wait_one(t.sse_drain_complete) for t in tasks])
-
-    if not retire_streams:
-        logger.error(
-            f"[SubagentCleanup] Archive incomplete for "
-            f"response_id={response_id}; retaining capture streams for "
-            "their terminal-retention TTL"
-        )
-
-    try:
-        cache = get_cache_client()
-    except Exception as exc:
-        cache = None
-        logger.warning(
-            f"[SubagentCleanup] Cache client unavailable during cleanup "
-            f"for thread_id={thread_id}: {exc}"
-        )
 
     # Look up the per-thread registry once so we can evict each task's
     # dict entry after its cleanup completes. Without this, _tasks grows
@@ -497,23 +440,6 @@ async def await_drain_and_cleanup_tasks(
         task.tool_usage = {}
         task.asyncio_task = None
         task.handler_task = None
-        if cache is not None and retire_streams:
-            # Serialized on the spill lock: the resume's reset-deletes and
-            # the resumed writer's spills take the same lock, so a delete
-            # issued here can never be in flight when round-2 data lands
-            # (a pooled-connection delete can otherwise overtake the reset
-            # and erase the fresh key). Claim re-checked INSIDE the lock:
-            # if the steal won the lock first, these keys already hold the
-            # new run's events.
-            async with task.redis_spill_lock:
-                if task.collector_response_id == response_id:
-                    await delete_task_keys_if_owned(
-                        cache,
-                        thread_id,
-                        task.task_id,
-                        response_id,
-                        task_run_id=task.task_run_id,
-                    )
         logger.info(
             "task_heavy_refs_released",
             extra={
@@ -543,7 +469,7 @@ async def await_drain_and_cleanup_tasks(
 async def collect_orphaned_subagent_results(
     thread_id: str,
     response_id: str,
-    unwritten: list[dict],
+    unwritten: list[RunCapture],
     tasks: list,
     workspace_id: str,
     recorded_as: str,
@@ -570,7 +496,7 @@ async def collect_orphaned_subagent_results(
     deadline = None if clock is None else time.time() + clock + STOP_UNWIND_S
 
     try:
-        # ``unwritten``: the turn collector's events that have not landed yet.
+        # ``unwritten``: the turn collector's captures that have not landed yet.
         buf = ArchiveBuffer(
             response_id, thread_id, workspace_id, recorded_as, sandbox, unwritten
         )

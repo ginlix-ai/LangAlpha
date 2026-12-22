@@ -1764,58 +1764,23 @@ class TestReplayOwnedTaskEvents:
         assert len(out) == 1
 
 
-class TestCleanupRetireSplit:
-
-    def _task(self, response_id: str = "resp-1") -> MagicMock:
-        task = MagicMock()
-        task.task_id = "abc"
-        task.tool_call_id = "tc-1"
-        task.collector_response_id = response_id
-        task.task_run_id = "run-1"
-        task.redis_spill_lock = asyncio.Lock()
-        event = asyncio.Event()
-        event.set()
-        task.sse_drain_complete = event
-        return task
-
-    async def _run(self, retire_streams: bool) -> tuple[AsyncMock, AsyncMock]:
-        delete_mock = AsyncMock()
-        registry = MagicMock()
-        registry.remove_task_if_owned = AsyncMock()
-        store = MagicMock()
-        store.get_registry = AsyncMock(return_value=registry)
-        with patch(
-            "src.server.services.runs.subagent_collection.delete_task_keys_if_owned",
-            new=delete_mock,
-        ), patch(
-            "src.server.services.runs.subagent_collection.get_cache_client",
-            return_value=MagicMock(),
-        ), patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=store,
-        ):
-            await subagent_collection.await_drain_and_cleanup_tasks(
-                [self._task()], "t-x", "resp-1",
-                timeout=0.01, retire_streams=retire_streams,
-            )
-        return delete_mock, registry.remove_task_if_owned
-
-    @pytest.mark.asyncio
-    async def test_persist_failure_still_evicts_registry_entry(self):
-        """retire_streams=False (failed archive persist) keeps the Redis
-        capture streams but STILL releases the registry entry — the
-        in-memory entry is process-local and holding it recovers nothing;
-        repeated failures on a long-lived thread would accumulate task
-        objects without bound."""
-        delete_keys, remove_entry = await self._run(retire_streams=False)
-        delete_keys.assert_not_awaited()
-        remove_entry.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_successful_persist_retires_streams(self):
-        delete_keys, remove_entry = await self._run(retire_streams=True)
-        delete_keys.assert_awaited_once()
-        remove_entry.assert_awaited_once()
+@pytest.mark.asyncio
+async def test_cleanup_evicts_a_task_that_was_never_archived():
+    """The in-memory entry is process-local and holding it recovers nothing;
+    repeated failures on a long-lived thread would accumulate task objects
+    without bound."""
+    task = MagicMock(task_id="abc", tool_call_id="tc-1", collector_response_id="resp-1")
+    task.sse_drain_complete = asyncio.Event()
+    task.sse_drain_complete.set()
+    registry = MagicMock(remove_task_if_owned=AsyncMock())
+    store = MagicMock(get_registry=AsyncMock(return_value=registry))
+    with patch(
+        f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance", return_value=store
+    ):
+        await subagent_collection.await_drain_and_cleanup_tasks(
+            [task], "t-x", "resp-1", timeout=0.01
+        )
+    registry.remove_task_if_owned.assert_awaited_once_with("tc-1", "resp-1")
 
 
 # ---------------------------------------------------------------------------
@@ -2963,107 +2928,6 @@ class TestNoPreFinalizeRunEndOnTerminalFlavors:
             await setter
 
         assert order == ["finalize:cancelled"]
-
-
-# ---------------------------------------------------------------------------
-# await_drain_and_cleanup_tasks: spill-lock-serialized, claim-fenced deletes
-# ---------------------------------------------------------------------------
-
-class TestCleanupSpillLockFence:
-    """Cleanup's Redis deletes are serialized on the task's spill lock and
-    re-check the collector claim INSIDE it: a resume that steals the task
-    while cleanup waits on the lock has already re-deleted the keys and may
-    have written round-2 events — a late cleanup delete would erase them."""
-
-    def _task(self, claim: str | None):
-        from harness.agent.middleware.background_subagent.registry import (
-            BackgroundTask,
-        )
-
-        task = BackgroundTask(
-            tool_call_id="tc-1",
-            task_id="abc123",
-            description="d",
-            prompt="p",
-            subagent_type="general-purpose",
-            agent_id="general-purpose:x",
-            terminal_status="completed",
-        )
-        task.collector_response_id = claim
-        task.sse_drain_complete.set()
-        return task
-
-    def _cache(self):
-        cache = MagicMock()
-        cache.enabled = True
-        cache.client = MagicMock()
-        cache.client.eval = AsyncMock(return_value=3)
-        return cache
-
-    @pytest.mark.asyncio
-    async def test_steal_while_waiting_on_spill_lock_skips_deletes(self):
-        task = self._task("run-old")
-        cache = self._cache()
-
-        fake_store = MagicMock()
-        fake_store.get_registry = AsyncMock(return_value=None)
-
-        await task.redis_spill_lock.acquire()  # resume holds the lock
-        with patch(
-            "src.server.services.runs.subagent_collection.get_cache_client",
-            return_value=cache,
-        ), patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=fake_store,
-        ):
-            cleanup = asyncio.create_task(
-                subagent_collection.await_drain_and_cleanup_tasks([task], "thread-x", "run-old")
-            )
-            for _ in range(10):  # let cleanup reach and block on the lock
-                await asyncio.sleep(0)
-            task.collector_response_id = None  # the steal
-            task.redis_spill_lock.release()
-            await cleanup
-
-        # Fenced before the conditional delete is even attempted.
-        assert cache.client.eval.await_count == 0
-
-    @pytest.mark.asyncio
-    async def test_owned_task_conditional_delete_under_the_lock(self):
-        task = self._task("run-old")
-        locked_during_eval: list[bool] = []
-
-        cache = self._cache()
-
-        async def _eval(*args):
-            locked_during_eval.append(task.redis_spill_lock.locked())
-            return 3
-
-        cache.client.eval = AsyncMock(side_effect=_eval)
-
-        fake_store = MagicMock()
-        fake_store.get_registry = AsyncMock(return_value=None)
-
-        with patch(
-            "src.server.services.runs.subagent_collection.get_cache_client",
-            return_value=cache,
-        ), patch(
-            f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
-            return_value=fake_store,
-        ):
-            await subagent_collection.await_drain_and_cleanup_tasks([task], "thread-x", "run-old")
-
-        assert locked_during_eval == [True]
-        # One atomic script call: meta hash checked as owner key, the
-        # captured-events key deleted only if the owner check passes,
-        # caller's run as the sole argument.
-        args = cache.client.eval.await_args.args
-        assert args[1] == 2
-        assert list(args[2:4]) == [
-            "subagent:meta:thread-x:abc123",
-            "subagent:events:thread-x:abc123",
-        ]
-        assert args[4] == "run-old"
 
 
 # ---------------------------------------------------------------------------

@@ -638,6 +638,10 @@ async def append_task_sentinel(thread_id: str, task: "BackgroundTask") -> None:
 
     Transport-level signal, not content — the per-task SSE consumer
     closes on it instead of polling writer liveness. Best-effort.
+
+    It names the run it ends when the stream holds that run alone, which is
+    what lets the retirement shorten it. A resume that could not delete the
+    stream leaves an earlier run's events under its own.
     """
     if not thread_id:
         return
@@ -670,6 +674,8 @@ async def append_task_sentinel(thread_id: str, task: "BackgroundTask") -> None:
         {"event": SUBAGENT_STREAM_END_EVENT}, ensure_ascii=False
     ).encode("utf-8")
 
+    run_id = "" if task.captured_event_seq_base else (task.task_run_id or "")
+
     # Hold redis_spill_lock across pipe.execute() so the sentinel cannot
     # land before an in-flight content spill on the same task. Auto-id
     # XADD ordering is only a server-side guarantee — once two pipelines
@@ -693,7 +699,7 @@ async def append_task_sentinel(thread_id: str, task: "BackgroundTask") -> None:
             async with cache.client.pipeline(transaction=False) as pipe:
                 pipe.xadd(
                     stream_key,
-                    {b"event": payload},
+                    {b"event": payload, b"task_run_id": run_id},
                     maxlen=get_max_stored_messages_per_agent() * 2,
                     approximate=True,
                 )

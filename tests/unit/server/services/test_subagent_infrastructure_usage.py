@@ -161,7 +161,6 @@ async def test_cleanup_clears_tool_usage():
     task.sse_drain_complete.set()
 
     with patch("src.server.services.runs.subagent_collection.get_sse_drain_timeout", return_value=0.1), \
-         patch("src.server.services.runs.subagent_collection.get_cache_client", side_effect=Exception("no cache")), \
          patch(
              f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance"
          ) as mock_store:

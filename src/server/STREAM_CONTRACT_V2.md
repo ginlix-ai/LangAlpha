@@ -105,6 +105,15 @@ lives inside the stream it announces).
 - A **terminal** run's stream may TTL after a minimum attach-grace window (a client that
   just received `run_end` can still attach/replay); after expiry the snapshot owns the
   transcript.
+- A **task run** closes with a long TTL, cut to a 15-minute grace once Postgres holds what
+  replay needs of it: a final checkpoint that names the run, and the sources and images of
+  a capture read back whole. The proof is per run (`subagent_runs.capture_archived_at`,
+  committed before Redis is touched), so a run that saved nothing or lost part of its
+  capture keeps its own streams and holds back no sibling. The task-keyed stream is reused
+  by a resume, so it is shortened only when its last entry is that run's end sentinel,
+  which names the run only if the stream holds no other's events. A TTL is only ever
+  shortened. If the collector dies between the commit and Redis, the retention sweep
+  finishes from the column.
 - A cursor gap on an active stream returns **`resync_required`** — never
   gap-and-continue. `resync_required` on an active run is preceded by its
   `error(transport_lost)` finalize: a resync target must be a terminal projection.

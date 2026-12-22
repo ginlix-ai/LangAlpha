@@ -172,7 +172,6 @@ class _Thread:
                 side_effect=_usage_service(self.billed),
             )
         )
-        stack.enter_context(patch(f"{COLLECTION}.get_cache_client", return_value=cache))
         stack.enter_context(
             patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache)
         )

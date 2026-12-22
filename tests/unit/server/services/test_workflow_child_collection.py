@@ -55,9 +55,9 @@ def _patch_registry(registry: BackgroundTaskRegistry):
     )
 
 
-async def _adopt_parent(parent: BackgroundTask, tasks: list, pending: dict) -> bool:
-    """Run one adopt round where the parent's writer just finished; True
-    when no replay was withheld."""
+async def _adopt_parent(parent: BackgroundTask, tasks: list, pending: dict) -> list[str]:
+    """Run one adopt round where the parent's writer just finished; the ids
+    of the tasks whose capture it took."""
     writer = asyncio.create_task(_noop())
     await writer
     parent.asyncio_task = writer
@@ -66,7 +66,7 @@ async def _adopt_parent(parent: BackgroundTask, tasks: list, pending: dict) -> b
     await subagent_collection._adopt_settled_batch(
         {writer}, pending, buf, tasks=tasks
     )
-    return not buf.withheld
+    return [c.task_id for c in (*buf.unwritten, *buf._fresh)]
 
 
 class TestAdoptTimeChildClaim:
@@ -93,9 +93,9 @@ class TestAdoptTimeChildClaim:
         tasks = [parent]
         pending: dict = {}
         with _patch_registry(registry):
-            ok = await _adopt_parent(parent, tasks, pending)
+            taken = await _adopt_parent(parent, tasks, pending)
 
-        assert ok is True
+        assert taken == []
         assert child.collector_response_id == "run-1"
         assert child in tasks
         assert pending == {child.asyncio_task: child}
@@ -153,9 +153,9 @@ class TestAdoptTimeChildClaim:
         with _patch_registry(registry), patch.object(
             subagent_collection, "replay_owned_task_events", _fake_replay
         ):
-            ok = await _adopt_parent(parent, tasks, {})
+            taken = await _adopt_parent(parent, tasks, {})
 
-        assert ok is True
+        assert taken == ["c1"]
         assert child.collector_response_id == "run-1"
         assert child in tasks
         assert "c1" in replayed
@@ -217,3 +217,138 @@ class TestAdoptTimeChildClaim:
         assert [t.task_id for t in claimed] == ["a"]
         assert registry._tasks["tc-b"].collector_response_id is None
         assert registry._tasks["tc-c"].collector_response_id is None
+
+    @pytest.mark.asyncio
+    async def test_a_turns_sweep_leaves_a_starting_child_to_its_owner(self):
+        """It has no writer to wait on yet. A subagent with no owner is taken
+        as it is: no later claim would find it."""
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        registry._tasks["tc-c1"] = child
+        registry._tasks["tc-t"] = _task(tool_call_id="tc-t", task_id="t")
+
+        claimed = await registry.claim_run_subagents("run-1", "run-1")
+        assert [t.task_id for t in claimed] == ["t"]
+
+        gate = asyncio.Event()
+        writer = await registry.publish_writer(
+            child, lambda: asyncio.create_task(gate.wait())
+        )
+        claimed = await registry.claim_run_subagents("run-1", "run-1")
+        assert [t.task_id for t in claimed] == ["c1"]
+        gate.set()
+        await writer
+
+    @pytest.mark.asyncio
+    async def test_a_child_still_starting_when_its_owner_ended_never_runs(self):
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        parent = _task(tool_call_id="tc-wf", task_id="wf1", subagent_type="workflow")
+        parent.collector_response_id = "run-1"
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        registry._tasks["tc-wf"] = parent
+        registry._tasks["tc-c1"] = child
+
+        tasks, pending = [parent], {}
+        with _patch_registry(registry):
+            await _adopt_parent(parent, tasks, pending)
+
+        spawned = MagicMock()
+        assert await registry.publish_writer(child, spawned) is None
+        spawned.assert_not_called()
+        assert child in tasks and pending == {}
+        assert child.terminal_status == "never_started"
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_childs_writer_is_waited_for(self):
+        """A workflow that ends early stamps its children cancelled while they
+        unwind, and what they spent merges only as they do."""
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        parent = _task(tool_call_id="tc-wf", task_id="wf1", subagent_type="workflow")
+        parent.collector_response_id = "run-1"
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        child.captured_event_count = 1
+
+        async def _unwinding() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.05)
+                child.per_call_records = [{"tokens": 1}]
+
+        child.asyncio_task = asyncio.create_task(_unwinding())
+        registry._tasks["tc-wf"] = parent
+        registry._tasks["tc-c1"] = child
+        await asyncio.sleep(0)
+        child.force_cancel("Run timed out")
+
+        async def _fake_replay(thread_id, task, response_id, out) -> bool:
+            assert not task.live_writers
+            return True
+
+        tasks: list = [parent]
+        with _patch_registry(registry), patch.object(
+            subagent_collection, "replay_owned_task_events", _fake_replay
+        ):
+            taken = await _adopt_parent(parent, tasks, {})
+
+        assert taken == ["c1"]
+        assert child.cancelled and child.per_call_records
+
+    @pytest.mark.asyncio
+    async def test_a_resumed_child_no_longer_belongs_to_its_workflow(self):
+        """The turn that resumed it owns the new round, so neither the old
+        run's end nor its stop may touch it, even before its writer exists."""
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        child.terminal_status = "completed"
+        registry._tasks["tc-c1"] = child
+        await registry.reclaim_for_resume(
+            child, task_run_id="tr-2", spawned_run_id="run-2"
+        )
+        child.terminal_status = None
+
+        assert await registry.claim_owner_children("wf1", "run-1") == []
+        assert await registry.cancel_owner_children("wf1", reason="ended") == 0
+        gate = asyncio.Event()
+        writer = await registry.publish_writer(
+            child, lambda: asyncio.create_task(gate.wait())
+        )
+        assert writer is not None
+        claimed = await registry.claim_run_subagents("run-2", "run-2")
+        assert claimed == [child]
+        gate.set()
+        await writer
+
+    @pytest.mark.asyncio
+    async def test_a_late_stop_leaves_a_collected_workflows_child(self):
+        """The stop of a turn already collecting its workflow: the child is
+        claimed when the workflow ends, so evicting it first loses its usage.
+        A stop sent twice finds the same."""
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        parent = _task(tool_call_id="tc-wf", task_id="wf1", subagent_type="workflow")
+        parent.asyncio_task = asyncio.create_task(asyncio.Event().wait())
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        loose = _task(tool_call_id="tc-c2", task_id="c2", owner_task_id="wf-gone")
+        for task in (child, loose):
+            task.terminal_status = "completed"
+            task.per_call_records = [{"tokens": 1}]
+        registry._tasks |= {"tc-wf": parent, "tc-c1": child, "tc-c2": loose}
+        parent.collector_response_id = "run-1"
+
+        await registry.cancel_run_tasks("run-1", force=True)
+        await registry.cancel_run_tasks("run-1", force=True)
+
+        assert list(registry._tasks) == ["tc-wf", "tc-c1"]
+        assert await registry.claim_owner_children("wf1", "run-1") == [child]
+
+    @pytest.mark.asyncio
+    async def test_a_child_stopped_before_it_did_anything_is_released(self):
+        """The turn's sweep skipped it while it was starting, so only the
+        claim at its workflow's end can clear it from the registry."""
+        registry = BackgroundTaskRegistry(thread_id="thread-A")
+        child = _task(tool_call_id="tc-c1", task_id="c1", owner_task_id="wf1")
+        registry._tasks["tc-c1"] = child
+        assert await registry.claim_run_subagents("run-1", "run-1") == []
+        await registry.cancel_owner_children("wf1", reason="ended")
+
+        assert await registry.claim_owner_children("wf1", "run-1") == [child]

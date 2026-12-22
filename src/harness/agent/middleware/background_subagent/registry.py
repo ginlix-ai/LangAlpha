@@ -391,34 +391,45 @@ class BackgroundTaskRegistry:
             or task.tool_usage
         )
 
-    async def _claim_for_collector(
+    def _claim_unlocked(
         self, response_id: str, in_scope: Callable[[BackgroundTask], bool]
     ) -> list[BackgroundTask]:
-        """Atomically claim one scope's unclaimed tasks for a collector.
+        """Claim one scope's unclaimed tasks for a collector.
 
-        Scan and claim share the registry lock: two collectors that both saw
-        a task unclaimed would each persist its events under a different
-        response_id, so the check and the stamp must not be separable — which
-        is why every claim scope is a registry method rather than a getter the
-        caller loops over.
+        The caller holds the lock across scan and claim: two collectors that
+        both saw a task unclaimed would each persist its events under a
+        different response_id, so the check and the stamp must not be
+        separable — which is why every claim scope is a registry method rather
+        than a getter the caller loops over.
         """
-        async with self._lock:
-            claimed = []
-            for task in self._tasks.values():
-                if task.collector_response_id or not in_scope(task):
-                    continue
-                if self._has_collectible_work(task):
-                    task.collector_response_id = response_id
-                    claimed.append(task)
-            return claimed
+        claimed = []
+        for task in self._tasks.values():
+            if task.collector_response_id or not in_scope(task):
+                continue
+            task.collector_response_id = response_id
+            claimed.append(task)
+        return claimed
 
     async def claim_owner_children(
         self, owner_task_id: str, response_id: str
     ) -> list[BackgroundTask]:
-        """Claim an owner's unclaimed children for a collector."""
-        return await self._claim_for_collector(
-            response_id, lambda task: task.owner_task_id == owner_task_id
-        )
+        """Claim a settled owner's unclaimed children for a collector, those
+        with nothing to collect included: no other claim would release them.
+
+        One still starting has nobody left to report to, so it is sealed:
+        ``publish_writer`` then refuses it, where a writer published after
+        this claim would run with no collector waiting for it.
+        """
+
+        def in_scope(task: BackgroundTask) -> bool:
+            return task.owner_task_id == owner_task_id
+
+        async with self._lock:
+            claimed = self._claim_unlocked(response_id, in_scope)
+            for task in claimed:
+                if task.is_starting:
+                    task.mark_never_started("Its workflow run ended first")
+            return claimed
 
     async def claim_run_subagents(
         self, run_id: str, response_id: str
@@ -426,12 +437,21 @@ class BackgroundTaskRegistry:
         """Claim the subagents a turn spawned for that turn's collector.
 
         An unstamped ``spawned_run_id`` matches — compat shim for tasks
-        registered before run-id stamping shipped.
+        registered before run-id stamping shipped. A workflow's child still
+        starting is left for ``claim_owner_children``: a collector waits on
+        writers, and claimed without one it would be billed and evicted
+        before it ran.
         """
-        return await self._claim_for_collector(
-            response_id,
-            lambda task: task.spawned_run_id is None or task.spawned_run_id == run_id,
-        )
+
+        def in_scope(task: BackgroundTask) -> bool:
+            return (
+                task.spawned_run_id in (None, run_id)
+                and self._has_collectible_work(task)
+                and not (task.owner_task_id and task.is_starting)
+            )
+
+        async with self._lock:
+            return self._claim_unlocked(response_id, in_scope)
 
     async def take_owned_usage(
         self, tasks: list[BackgroundTask], response_id: str
@@ -492,7 +512,9 @@ class BackgroundTaskRegistry:
         the old usage with the new ids, and an eviction that already happened
         is healed by the re-insert. The usage leaves because the resumed round
         may end unbilled and take it along; the resuming run's own earlier
-        round stays, since one ending governs both rounds.
+        round stays, since one ending governs both rounds. A workflow's child
+        leaves its workflow, whose end would otherwise claim or stop a round
+        it never launched.
         """
         async with self._lock:
             earlier = task.collector_response_id or task.spawned_run_id
@@ -509,6 +531,7 @@ class BackgroundTaskRegistry:
             task.delta_coalescer = None
             task.task_run_id = task_run_id
             task.spawned_run_id = spawned_run_id
+            task.owner_task_id = None
             self._tasks[task.tool_call_id] = task
             self._task_id_to_tool_call_id[task.task_id] = task.tool_call_id
             return taken
@@ -1126,6 +1149,12 @@ class BackgroundTaskRegistry:
                 for tool_call_id, task in self._tasks.items()
                 if task.spawned_run_id == run_id
             ]
+            # A stop can come while a collector works on the turn's tasks. The
+            # collector evicts the ones it claimed, and claims a workflow's
+            # children once the workflow ends.
+            collected = {
+                task.task_id for _, task, _ in scoped if task.collector_response_id
+            }
             # Snapshot the writers before dropping entries: a cancelled task
             # keeps unwinding (checkpoint writes in cleanup sections) after
             # cancel() returns, and the writer-guard tail drain discovers
@@ -1136,7 +1165,7 @@ class BackgroundTaskRegistry:
             ]
         if unwinding:
             await asyncio.wait(unwinding, timeout=CANCEL_UNWIND_TIMEOUT)
-        # No collector will ever claim these entries, so drop them or the
+        # No collector will ever claim the rest, so drop them or the
         # registry grows across turns on a long-lived thread. A task whose
         # writers are STILL alive after the bounded wait stays registered
         # (drain-visible); the guard drain's own deadline is the backstop for
@@ -1170,6 +1199,10 @@ class BackgroundTaskRegistry:
                 if not task.completed:
                     # Registered during the stamp window, deliberately left
                     # uncancelled (no durable intent), so not ours to evict.
+                    continue
+                if claim_for is None and (
+                    task.task_id in collected or task.owner_task_id in collected
+                ):
                     continue
                 if task.live_writers:
                     logger.warning(

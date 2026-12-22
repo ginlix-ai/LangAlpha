@@ -17,7 +17,10 @@ import pytest
 from src.server.services import subagent_run_coordinator
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.server.services.runs import subagent_archive, subagent_collection
-from src.server.services.runs.subagent_archive import persist_collected_events
+from src.server.services.runs.subagent_archive import (
+    LaneWrite,
+    persist_collected_events,
+)
 
 _A = "/home/workspace/a.png"
 _B = "/home/workspace/b.png"
@@ -37,9 +40,17 @@ def _text(agent: str | None, content: str, message_id: str | None = None) -> dic
     }
 
 
-async def _persist(events: list[dict], captured: dict[str, str]):
-    record = AsyncMock()
+async def _persist(
+    events: list[dict],
+    captured: dict[str, str],
+    *,
+    storage=True,
+    sandbox=object(),
+    recorded=True,
+):
+    record = AsyncMock(return_value=recorded)
     with (
+        patch("src.utils.storage.is_storage_enabled", return_value=storage),
         patch(
             "src.server.services.persistence.image_capture.capture_images",
             AsyncMock(return_value=captured),
@@ -50,23 +61,61 @@ async def _persist(events: list[dict], captured: dict[str, str]):
             AsyncMock(return_value=True),
         ),
     ):
-        ok = await persist_collected_events(
-            events, "resp-1", "thread-1", "ws-1", sandbox=object()
+        outcome = await persist_collected_events(
+            events, "resp-1", "thread-1", "ws-1", sandbox=sandbox
         )
-    return ok, record
+    return outcome, record
 
 
 @pytest.mark.asyncio
 async def test_each_lane_records_only_the_images_it_referenced():
     events = [_text("task:k1", f"see ![a]({_A})"), _text("task:k2", f"see ![b]({_B})")]
 
-    ok, record = await _persist(events, {_A: _URL_A, _B: _URL_B})
+    outcome, record = await _persist(events, {_A: _URL_A, _B: _URL_B})
 
-    assert ok is True
+    assert outcome is LaneWrite.WHOLE
     assert sorted(c.args for c in record.await_args_list) == [
         ("thread-1", "resp-1", "k1", {_A: _URL_A}),
         ("thread-1", "resp-1", "k2", {_B: _URL_B}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_image_that_was_not_captured_leaves_the_archive_incomplete():
+    """A failed read or upload only drops the path from the capture's answer.
+    What did land is recorded, and the lane is not reported whole."""
+    events = [_text("task:k1", f"see ![a]({_A}) and ![b]({_B})")]
+
+    outcome, record = await _persist(events, {_A: _URL_A})
+
+    assert outcome is LaneWrite.PARTIAL
+    record.assert_awaited_once_with("thread-1", "resp-1", "k1", {_A: _URL_A})
+
+
+@pytest.mark.asyncio
+async def test_an_image_with_no_run_to_record_it_leaves_the_archive_incomplete():
+    """A workflow's child belongs to no turn, so its map lands nowhere."""
+    outcome, _ = await _persist(
+        [_text("task:k1", f"see ![a]({_A})")], {_A: _URL_A}, recorded=False
+    )
+
+    assert outcome is LaneWrite.PARTIAL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "storage", "whole"),
+    [(f"see ![a]({_A})", True, False), (f"see ![a]({_A})", False, True), ("hi", True, True)],
+    ids=["image", "image-without-storage", "no-image"],
+)
+async def test_without_a_sandbox_only_an_image_storage_would_keep_is_missing(
+    text, storage, whole
+):
+    outcome, _ = await _persist(
+        [_text("task:k1", text)], {}, storage=storage, sandbox=None
+    )
+
+    assert (outcome is LaneWrite.WHOLE) is whole
 
 
 @pytest.mark.asyncio
@@ -138,6 +187,7 @@ def _settled_task() -> SimpleNamespace:
         completed=True,
         is_pending=False,
         asyncio_task=None,
+        live_writers=[],
         captured_event_count=1,
         sse_drain_complete=drained,
         redis_spill_lock=asyncio.Lock(),
@@ -162,13 +212,14 @@ async def test_images_that_fail_to_land_keep_the_lanes_capture_stream(
     append = AsyncMock(return_value=True, side_effect=failure)
     registries = MagicMock()
     registries.get_registry = AsyncMock(return_value=None)
-    retire = AsyncMock()
+    mark = AsyncMock(return_value=[])
     provenance = AsyncMock(return_value=True)
     with (
         patch.object(subagent_collection, "iter_subagent_events_full", stream),
         patch.object(
             BackgroundRegistryStore, "get_instance", return_value=registries
         ),
+        patch("src.utils.storage.is_storage_enabled", return_value=True),
         patch(
             "src.server.services.persistence.image_capture.capture_images",
             AsyncMock(return_value={_A: _URL_A}),
@@ -184,8 +235,7 @@ async def test_images_that_fail_to_land_keep_the_lanes_capture_stream(
         ),
         patch.object(subagent_archive.asyncio, "sleep", AsyncMock()),
         patch.object(subagent_collection, "persist_subagent_usage", AsyncMock()),
-        patch.object(subagent_collection, "get_cache_client", return_value=MagicMock()),
-        patch.object(subagent_collection, "delete_task_keys_if_owned", retire),
+        patch.object(subagent_archive, "mark_captures_archived", mark),
     ):
         await subagent_collection.collect_subagent_results_for_turn(
             "thread-1", "resp-1", [_settled_task()], "ws-1", "user-1",
@@ -193,5 +243,7 @@ async def test_images_that_fail_to_land_keep_the_lanes_capture_stream(
         )
 
     append.assert_awaited_with("thread-1", "resp-1", "k1", {_A: _URL_A})
-    assert retire.await_count == (1 if retired else 0)
+    assert [run for c in mark.await_args_list for run in c.args[1]] == (
+        ["tr-1"] if retired else []
+    )
     provenance.assert_awaited()

@@ -225,6 +225,7 @@ class WorkflowEmitter:
                 "workflow_run",
                 {"task_id": self._task_id, "frames": list(self._frames)},
                 record_id=f"workflow-run-{run_key}",
+                task_run_id=self._run_task.task_run_id,
             )
         except Exception:
             logger.warning(
