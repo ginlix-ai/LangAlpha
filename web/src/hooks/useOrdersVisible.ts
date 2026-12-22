@@ -9,10 +9,11 @@ import { useHasConnectedBrokerage } from './useConnectedBrokerage';
  *
  * One row is enough to answer, so this asks for one. A ledger row outlives
  * the connection that produced it, which is why this is its own question and
- * not a corollary of "is a broker connected".
+ * not a corollary of "is a broker connected". A read that failed answers no,
+ * since the Brokerages section waits on this to pick the tab it opens on.
  */
 export function useHasAnyOrder(enabled = true): boolean | undefined {
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: queryKeys.orders.any(),
     // Imported when the query runs, for the reason useHasConnectedBrokerage
     // gives: this hook loads with the app shell and the orders client need not.
@@ -21,7 +22,8 @@ export function useHasAnyOrder(enabled = true): boolean | undefined {
     staleTime: 60_000,
     enabled,
   });
-  return data ? data.items.length > 0 : undefined;
+  if (data) return data.items.length > 0;
+  return isError ? false : undefined;
 }
 
 /**

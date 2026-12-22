@@ -1,7 +1,8 @@
 {
   "brokerages": {
     "manageTradingPermission": "Change in Settings",
-    "manageTradingPermissionLabel": "Manage trading permission"
+    "manageTradingPermissionLabel": "Manage trading permission",
+    "orders": "Orders"
   },
   "detail": {
     "orderApprovalLive": "Ask before every live order",

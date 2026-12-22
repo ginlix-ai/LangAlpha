@@ -2,11 +2,12 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router';
 import { ArrowRight } from 'lucide-react';
+import { ordersHref } from '@/packs/finance/ordersHref';
 import { GuardedLink } from '@/components/GuardedLink';
 
 /**
- * The one way off a card in a thread: the same attempt on the Orders page,
- * opened in its detail overlay. Its arrow points across rather than out,
+ * The one way off a card in a thread: the same attempt among the user's
+ * orders, opened in its panel. Its arrow points across rather than out,
  * because it stays in the app; the out-arrow is the vendor link's, which
  * leaves it.
  *
@@ -27,7 +28,7 @@ export function OrdersPageLink({
 }): React.ReactElement {
   const { t } = useTranslation();
   const inRouter = useInRouterContext();
-  const href = `/orders?detail=order:${encodeURIComponent(attemptId)}`;
+  const href = ordersHref({ attemptId });
   const className = ownClassName ?? 'inline-flex items-center gap-1 text-xs hover:underline text-(--color-text-tertiary)';
   const label = (
     <>

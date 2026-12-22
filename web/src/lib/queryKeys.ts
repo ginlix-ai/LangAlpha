@@ -602,7 +602,9 @@ export const queryKeys = {
     all:    ['orders'],
     lists:  () => [...queryKeys.orders.all, 'list'],
     any:    () => [...queryKeys.orders.all, 'any'],
-    list:   (filters: Record<string, string | string[]>) => [...queryKeys.orders.lists(), filters],
+    list:   (filters: Record<string, string>) => [...queryKeys.orders.lists(), filters],
+    /** Under the lists: whatever leaves those a row short can add a filter value. */
+    facets: () => [...queryKeys.orders.lists(), 'facets'],
     detail: (attemptId: string) => [...queryKeys.orders.all, 'detail', attemptId],
   },
   // One family so a mutation invalidates the list, every run history and the

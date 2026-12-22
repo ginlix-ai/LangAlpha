@@ -1,7 +1,8 @@
 {
   "brokerages": {
     "manageTradingPermission": "在设置中更改",
-    "manageTradingPermissionLabel": "管理交易权限"
+    "manageTradingPermissionLabel": "管理交易权限",
+    "orders": "订单"
   },
   "detail": {
     "orderApprovalLive": "每笔实盘订单前先询问",
