@@ -351,9 +351,13 @@ def _info(
         return None
     components = _components(bundle)
     shown = [c for c in components if c.name not in withheld.get(c.kind, ())]
-    if components and not shown and (name not in disabled or bundle.readable):
-        # Keep an unreadable disabled bundle's switch reachable for recovery.
-        return None
+    if components and not shown:
+        if name not in disabled:
+            return None
+        # A readable manifest today does not repair an incomplete ownership
+        # snapshot at boot. Keep the switch that clears an unenforceable disable.
+        if bundle.readable and not enforcement_owners()._unaccounted({name}):
+            return None
     author = manifest.get("author")
     keywords = manifest.get("keywords")
     return PluginInfo(
@@ -384,8 +388,8 @@ async def list_bundled(
     ``disabled`` is the caller's own switched-off set; a bundle absent from it
     is enabled, which is what makes a fresh account cost no rows. ``withheld``
     names, by component kind (``mcp``, ``skill``), what the caller goes
-    without (``mcp_audience``): each card leaves it out, and a bundle left
-    with nothing to show is not listed.
+    without. A card left empty by filtering stays only when the caller
+    needs its switch to recover from an unreadable bundle or ownership map.
 
     Never raises, per bundle: this answers one endpoint that lists every
     package a user has, so a manifest nobody validated must cost that package

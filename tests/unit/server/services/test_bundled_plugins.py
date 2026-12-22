@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -46,7 +47,9 @@ def bundles_dir(monkeypatch, tmp_path):
     root = tmp_path / "plugins"
     root.mkdir()
     monkeypatch.setattr(bundle_reader, "BUNDLES_DIR", root)
-    return root
+    bundle_reader._skill_needs.cache_clear()
+    yield root
+    bundle_reader._skill_needs.cache_clear()
 
 
 class TestTheMark:
@@ -73,6 +76,74 @@ class TestTheMark:
 
 
 class TestListing:
+    @pytest.mark.asyncio
+    async def test_filtered_bundle_keeps_its_switch_when_boot_ownership_is_incomplete(
+        self, bundles_dir, monkeypatch
+    ):
+        from src.server import runtime
+
+        _write(
+            bundles_dir, "tools", manifest=_manifest("tools"),
+            mcp={"mcpServers": {"search": {"type": "stdio", "command": "demo"}}},
+        )
+        owners = bundled.component_owners()
+        monkeypatch.setattr(runtime, "bundle_owners", owners)
+        withheld = {"mcp": {"search"}}
+        assert await list_bundled({"tools"}, withheld) == []
+
+        # The skills directory failed to read at boot. The manifest still reads.
+        monkeypatch.setattr(
+            runtime, "bundle_owners", replace(owners, unreadable=frozenset({"tools"}))
+        )
+        (card,) = await list_bundled({"tools"}, withheld)
+        assert not card.enabled
+        assert card.components == []
+
+    @pytest.mark.asyncio
+    async def test_plugin_cards_hide_deployment_disables_but_keep_account_switches(
+        self, bundles_dir, monkeypatch
+    ):
+        from harness.config.utils import create_mcp_config
+        from src.server import runtime
+        from src.server.app import plugins
+        from src.server.database.account_disables import AccountDisables
+
+        def bundle(name, *servers, **extension):
+            return _write(
+                bundles_dir, name, manifest=_manifest(name, **extension),
+                mcp={"mcpServers": {s: {"type": "stdio", "command": "demo"} for s in servers}},
+            )
+
+        bundle("partial", "search", "lookup")
+        bundle("hidden", "read", "write")
+        bundle("empty")
+        bundle("switched-off", "notes")
+        mixed = bundle("mixed", "export", skills={"xlsx": {"needs_servers": []}})
+        _write_skill(mixed, "xlsx")
+        mcp = create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [
+                {"name": name, "enabled": False} for name in ("search", "read", "write", "export")
+            ],
+        })
+        monkeypatch.setattr(runtime, "agent_config", SimpleNamespace(mcp=mcp))
+        switches = AccountDisables(
+            servers=frozenset({"lookup"}), bundles=frozenset({"switched-off"})
+        )
+        monkeypatch.setattr(plugins, "list_account_disables", AsyncMock(return_value=switches))
+        monkeypatch.setattr(plugins, "list_plugins", AsyncMock(return_value=[]))
+        monkeypatch.setattr(plugins, "_components_by_plugin", AsyncMock(return_value={}))
+
+        response = await plugins.list_plugins_endpoint("user-1")
+        cards = {p.name: p for p in response.plugins}
+        assert "hidden" not in cards
+        assert cards["partial"].enabled
+        assert [c.name for c in cards["partial"].components] == ["lookup"]
+        assert not cards["switched-off"].enabled
+        assert [c.name for c in cards["switched-off"].components] == ["notes"]
+        assert [(c.kind, c.name) for c in cards["mixed"].components] == [("skill", "xlsx")]
+        assert cards["empty"].components == []
+
     @pytest.mark.asyncio
     async def test_a_bundle_reads_as_a_plugin(self, bundles_dir):
         bundle = _write(

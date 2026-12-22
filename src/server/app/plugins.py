@@ -270,12 +270,15 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     disables, gone_without = await asyncio.gather(
         list_account_disables(user_id), withheld_for(user_id)
     )
+    declared = declared_builtins()
     access = BuiltinAccess(
-        tuple(s for s in declared_builtins() if s.enabled),
+        tuple(s for s in declared if s.enabled),
         disabled_servers_for_listing(disables),
         gone_without,
     )
     audience = await skill_audience(user_id, access=access)
+    # Account switches stay visible so the user can turn them back on.
+    deployment_disabled = {s.name for s in declared if not s.enabled}
     # Bundles ship with the app rather than being installed, so they lead the
     # list and are not counted against the user's slots.
     return PluginListResponse(
@@ -283,7 +286,7 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
             *await list_bundled(
                 disables.bundles,
                 {
-                    "mcp": gone_without.names,
+                    "mcp": gone_without.names | deployment_disabled,
                     "skill": computer_withheld_skills(audience),
                 },
             ),
