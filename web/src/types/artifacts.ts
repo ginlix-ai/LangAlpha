@@ -26,9 +26,14 @@ export interface ArtifactVersion {
  * What a record holds comments on: a workspace file; a market chart, which
  * has no file, is never shared and is keyed by its chart id; or a file in the
  * owner's Drive, keyed by its entry id under the owner's Home, so a rename or
- * a move keeps its comments.
+ * a move keeps its comments. A `drive_link` is a Drive file's shared link and
+ * its versions: the space's rather than a workspace's, with no comments, and
+ * apart from the `drive` record that holds one person's.
  */
-export type ArtifactKind = 'file' | 'chart' | 'drive';
+export type ArtifactKind = 'file' | 'chart' | 'drive' | 'drive_link';
+
+/** The kinds a workspace's records are looked up by, and comments are kept on. */
+export type TargetKind = Exclude<ArtifactKind, 'drive_link'>;
 
 /**
  * A record's target as a lookup names it: a file by its workspace path, a
@@ -36,7 +41,7 @@ export type ArtifactKind = 'file' | 'chart' | 'drive';
  * Drive file by its entry id.
  */
 export interface ArtifactTarget {
-  kind: ArtifactKind;
+  kind: TargetKind;
   path: string;
 }
 
@@ -46,15 +51,18 @@ export interface Artifact {
   code: string;
   /** App-relative, `/a/<code>`. */
   url: string;
-  workspace_id: string;
+  /** Null for a Drive file's link, which is its space's. */
+  workspace_id: string | null;
   /** Read as a file where an older server sends none (`kindOf`). */
   kind: ArtifactKind;
-  /** Workspace-relative, canonical; a chart's id for a chart. */
+  /** Workspace-relative, canonical; a chart's id for a chart; for a Drive file's link, where the file is in its space. */
   path: string;
   name: string;
   /** Whether visitors can open the link; they see the latest version. */
   shared: boolean;
   shared_at: string | null;
+  /** Moves on every share and unshare. Absent from an older server. */
+  revision?: number;
   keep_updated: boolean;
   /** Kept for the owner (their dashboard): versions cut without sharing. Absent from an older server. */
   kept?: boolean;
@@ -74,9 +82,22 @@ export interface Artifact {
    */
   legacy_refused?: 'too_many_files' | 'too_many_bytes' | null;
   /** Who the link opens to. Absent from an older server, where it is anyone. */
-  audience?: ShareAudience;
+  audience?: FileAudience;
   /** The audiences the owner may choose now. Absent from an older server. */
   audiences?: ShareAudience[];
+  /** The team it opens to, with `team`; the name null where the reader is not in it. */
+  team_id?: string | null;
+  team_name?: string | null;
+  /** The teams the reader may open it to. Absent from an older server. */
+  teams?: AudienceTeam[];
+  /** A Drive file's link: the file it shares. */
+  drive?: { space_id: string; space: string; entry_id: string } | null;
+}
+
+/** A team of the reader's organization, as an audience. */
+export interface AudienceTeam {
+  id: string;
+  name: string;
 }
 
 /**
@@ -84,6 +105,12 @@ export interface Artifact {
  * organization, who sign in to open it.
  */
 export type ShareAudience = 'public' | 'organization';
+
+/** A file's link can also open to the members of one team alone. */
+export type FileAudience = ShareAudience | 'team';
+
+/** A choice of who a file's link opens to, as its route takes it. */
+export type AudienceChoice = { audience: ShareAudience } | { audience: 'team'; team_id: string };
 
 /** `GET /workspaces/{id}/artifacts?path=`: null for a file never recorded. */
 export interface ArtifactLookup {
@@ -173,6 +200,9 @@ export interface ArtifactStatus {
   shared_on_other_auto_link?: boolean;
 }
 
+/** The link as the asker was shown it. A server that finds it otherwise (stopped, or opened to others, by someone else) answers 409 `sharing_changed`. */
+export type LinkShown = AudienceChoice & { revision: number };
+
 export interface PublishArtifactRequest {
   /** The paths the owner reviewed (`ArtifactStatus.files`); a mismatch is 409 `files_changed`. */
   files: string[];
@@ -185,6 +215,7 @@ export interface PublishArtifactRequest {
   earlier: readonly string[];
   /** `ArtifactStatus.page_sha256` of the list reviewed. */
   page_sha256?: string;
+  shown?: LinkShown;
 }
 
 export interface PublishArtifactResponse {
@@ -451,7 +482,7 @@ export interface ArtifactComment {
   /** The pin's number on the file, never reused. */
   number: number;
   /** Read as a file where an older server sends none (`kindOf`). */
-  kind: ArtifactKind;
+  kind: TargetKind;
   /** The file's path when the comment was made; a chart's id for a chart. */
   path: string;
   /** The live file's hash when made; compare with `ArtifactStatus.live_sha256`. Null on a chart. */
@@ -631,6 +662,10 @@ export interface SharedArtifactVisitorMetadata {
   /** `organization` when the link opens to members only, and `frame_base`
    *  carries a grant bound to this viewer. Absent from an older server. */
   audience?: ShareAudience;
+  /** A Drive file's: how many folders above its files the version leaves out, for a document's references from the Drive's top. */
+  folders_dropped?: number;
+  /** The Drive the viewer can open the file in, by its space's folder. */
+  drive?: { space: string; path: string };
 }
 
 export type SharedArtifactMetadata = SharedArtifactOwnerMetadata | SharedArtifactVisitorMetadata;

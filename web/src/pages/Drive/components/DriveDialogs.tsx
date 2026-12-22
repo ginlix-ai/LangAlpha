@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { spaceRef } from '@/hooks/useDrive';
+import { useSharedUnder } from '@/hooks/useDriveLinks';
 import { isImeComposing } from '@/lib/ime';
 import type { DriveEntry, DriveSpace } from '@/types/drive';
 import { isWithin, parentOf } from '../drivePaths';
@@ -164,6 +165,8 @@ function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own
   const current = entry ? parentOf(entry.path) : '';
   const picked = pick?.space === chosen.id ? pick.folder : null;
   const target = picked ?? (inOwn ? current : '');
+  // The moved file is a new one there, so a link to this one stops.
+  const shared = useSharedUnder(ask?.mode === 'move' && !inOwn ? spaceRef(own) : null, entry?.path ?? '');
   const unmoved = ask?.mode === 'move' && inOwn && target === current;
   const copy = PLACE_COPY[ask?.mode ?? 'move'];
   const submit = async () => {
@@ -201,6 +204,7 @@ function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="drive-place-access">
             {accessLine(t, chosen)}
             {ask?.mode === 'move' && ` ${t('drive:place.toTrash', { from: spaceName(t, own) })}`}
+            {ask?.mode === 'move' && shared !== 0 && ` ${shared === null ? t('drive:place.anyLinkStops') : t('drive:place.linkStops', { count: shared })}`}
           </p>
         )}
         <DialogFooter>

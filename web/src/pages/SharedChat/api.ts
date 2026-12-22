@@ -80,7 +80,15 @@ export interface SharedAppMetadata {
   expires_in: number;
 }
 
-export type ShareMetadata = SharedThreadMetadata | SharedFileMetadata | SharedAppMetadata;
+/** A Drive file's link that is not shared, or not with this viewer, who reaches the file in their Drive: where it is there. */
+export interface SharedDriveMetadata {
+  kind: 'drive';
+  name: string;
+  /** The space by its folder, as a Drive address may name it. */
+  drive: { space: string; path: string };
+}
+
+export type ShareMetadata = SharedThreadMetadata | SharedFileMetadata | SharedAppMetadata | SharedDriveMetadata;
 
 export interface SharedFileListResponse {
   path: string;

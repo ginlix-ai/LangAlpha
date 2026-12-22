@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { readFailed, useArtifactComments, useArtifactRecord, useCommentRecord } from '@/hooks/useArtifact';
-import type { ArtifactComment, ArtifactKind } from '@/types/api';
+import type { ArtifactComment, TargetKind } from '@/types/api';
 import { useOtherTimeframeRecords, useOtherTimeframes } from '../../../artifactComments/useOtherTimeframes';
 import {
   useProvidedCommentStore, type CommentPlaceKind, type CommentStore, type CommentsAsk, type CommentTally, type SendingAsk, type StoreSending, type StoredComments,
@@ -15,7 +15,7 @@ const NONE: ArtifactComment[] = [];
  * edited and deleted. What every surface draws unless it provides another
  * store.
  */
-function ownerStore(kind: ArtifactKind): CommentStore {
+function ownerStore(kind: TargetKind): CommentStore {
   function useComments({ workspaceId, path, ensure, others }: CommentsAsk): StoredComments {
     const target = { kind, path };
     const record = useCommentRecord(workspaceId, target, { ensure });
@@ -64,14 +64,14 @@ function ownerStore(kind: ArtifactKind): CommentStore {
   return { key: 'artifact', drafts: null, pictures: true, useComments, useTally, useSending, useReplyDraft };
 }
 
-const OWNER_STORES: Record<ArtifactKind, CommentStore> = { file: ownerStore('file'), chart: ownerStore('chart'), drive: ownerStore('drive') };
+const OWNER_STORES: Record<TargetKind, CommentStore> = { file: ownerStore('file'), chart: ownerStore('chart'), drive: ownerStore('drive') };
 
 /**
  * The store keeping the comments on a place of `kind`: the one its surface
  * provides, else the owner's records. A group chat's file is drawn only in
  * its chat, which provides its store; elsewhere it has none to draw.
  */
-export function useCommentStore(kind: ArtifactKind): CommentStore;
+export function useCommentStore(kind: TargetKind): CommentStore;
 export function useCommentStore(kind: CommentPlaceKind): CommentStore | null;
 export function useCommentStore(kind: CommentPlaceKind): CommentStore | null {
   return useProvidedCommentStore() ?? (kind === 'post' ? null : OWNER_STORES[kind]);

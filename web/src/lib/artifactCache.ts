@@ -75,10 +75,15 @@ export function refreshArtifactComments(
 /**
  * The record changed: a publish, an Update, a version keep updated cut, an
  * unshare, the setting toggled, a bind or unbind. Its detail, versions,
- * status and destinations are read again, and the workspace's share links,
- * which list what is shared.
+ * status and destinations are read again, and what lists it as shared: the
+ * workspace's share links, or the Drive's marks.
  */
-export function refreshArtifactRecord(qc: QueryClient, { artifactId, workspaceId }: ArtifactRef): void {
+export function refreshArtifactRecord(qc: QueryClient, { artifactId, workspaceId, kind }: ArtifactRef): void {
+  if (kind === 'drive_link') {
+    // By every file: the event names no entry. Only an open dialog holds one.
+    void qc.invalidateQueries({ queryKey: queryKeys.artifacts.allDriveLinks });
+    void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
+  }
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.detail(artifactId) });
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.versions(artifactId) });
   void qc.invalidateQueries({ queryKey: queryKeys.artifacts.status(artifactId) });
@@ -101,9 +106,11 @@ export function refreshArtifactThreads(qc: QueryClient): void {
  * A Drive file was trashed, restored, purged or saved, which no comment
  * event says: a file in the trash leaves every chat's queue and the list
  * markers, one brought back returns to them, and an agent's save can make
- * its chat the file's default destination.
+ * its chat the file's default destination. Its shared link closes and opens
+ * with it, so the marks of shared files go too.
  */
 export function refreshDriveComments(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
   refreshArtifactComments(qc, EVERY_DRIVE_FILE, ALL);
 }
 
@@ -115,4 +122,6 @@ export function refreshEveryArtifact(qc: QueryClient): void {
   refreshArtifactThreads(qc);
   void qc.invalidateQueries({ queryKey: [...queryKeys.artifacts.all, 'versions'] });
   void qc.invalidateQueries({ queryKey: queryKeys.shareLinks.all });
+  void qc.invalidateQueries({ queryKey: queryKeys.artifacts.allDriveLinks });
+  void qc.invalidateQueries({ queryKey: queryKeys.drive.linksAll });
 }
