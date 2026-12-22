@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -46,7 +47,9 @@ def bundles_dir(monkeypatch, tmp_path):
     root = tmp_path / "plugins"
     root.mkdir()
     monkeypatch.setattr(bundle_reader, "BUNDLES_DIR", root)
-    return root
+    bundle_reader._skill_needs.cache_clear()
+    yield root
+    bundle_reader._skill_needs.cache_clear()
 
 
 class TestTheMark:
@@ -73,6 +76,29 @@ class TestTheMark:
 
 
 class TestListing:
+    @pytest.mark.asyncio
+    async def test_filtered_bundle_keeps_its_switch_when_boot_ownership_is_incomplete(
+        self, bundles_dir, monkeypatch
+    ):
+        from src.server import runtime
+
+        _write(
+            bundles_dir, "tools", manifest=_manifest("tools"),
+            mcp={"mcpServers": {"search": {"type": "stdio", "command": "demo"}}},
+        )
+        owners = bundled.component_owners()
+        monkeypatch.setattr(runtime, "bundle_owners", owners)
+        withheld = {"mcp": {"search"}}
+        assert await list_bundled({"tools"}, withheld) == []
+
+        # The skills directory failed to read at boot. The manifest still reads.
+        monkeypatch.setattr(
+            runtime, "bundle_owners", replace(owners, unreadable=frozenset({"tools"}))
+        )
+        (card,) = await list_bundled({"tools"}, withheld)
+        assert not card.enabled
+        assert card.components == []
+
     @pytest.mark.asyncio
     async def test_plugin_cards_hide_deployment_disables_but_keep_account_switches(
         self, bundles_dir, monkeypatch
