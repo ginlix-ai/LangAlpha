@@ -124,7 +124,14 @@ describe('pairing', () => {
     expect(screen.queryByText(/Standalone/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'View script' })).toBeNull();
     expect(screen.getByText('langalpha-helper connect')).toBeVisible();
-    expect(screen.queryByText(token.script_url)).toBeNull();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+    await user.click(screen.getByText('On a restricted network?'));
+    expect(screen.getByText(/separate trusted channel/)).toBeVisible();
+    const guide = screen.getByRole('link', { name: 'Kit installation instructions' });
+    expect(guide).toHaveAttribute('href', 'https://github.com/ginlix-ai/langalpha/blob/main/helper/linux.md#private-ubuntu-2204-installation-kit');
+    expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText(/WebSocket on port 443/)).toBeVisible();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
     await user.click(screen.getByText('Install with APT'));
     const install = screen.getByText(/source_file=\$\(mktemp\)/).textContent!;
     expect(install).toContain('sha256sum -c - && printf');
@@ -136,7 +143,7 @@ describe('pairing', () => {
     await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
     expect(screen.getByText(token.script_url)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Hide pairing link' }));
-    expect(screen.queryByText(token.script_url)).toBeNull();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
   });
 
   it.each(['waiting', 'checking', 'tunneling'] as const)('keeps the package link while %s', async (phase) => {

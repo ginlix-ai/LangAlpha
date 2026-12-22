@@ -137,11 +137,20 @@ pub async fn offer(
     }
 }
 
+// A retry can receive a different offer for the same tunnel during rollout.
+// Let the server diagnose the route this helper actually accepted.
+fn confirmation(mut form: Form, paired: &Paired) -> Form {
+    form.push(("tunnel_id", paired.tunnel_id.clone()));
+    if paired.websocket {
+        form.push(("gateway_wss", "1".into()));
+    }
+    form
+}
+
 /// Asks the deployment to connect through the tunnel, which is being held.
 pub async fn confirm(offer: &Offer) -> Result<(), PairError> {
     info!("Asking the deployment to connect through the tunnel");
-    let mut form = offer.report.clone();
-    form.push(("tunnel_id", offer.paired.tunnel_id.clone()));
+    let form = confirmation(offer.report.clone(), &offer.paired);
     let answered = offer.run.post("report", form).await;
     match answered.and_then(|(code, body)| confirmed(code, &body)) {
         // A refusal settled the pairing on the deployment's side. The cue
@@ -398,6 +407,17 @@ mod tests {
                 keep_awake: None,
                 removed: None,
             }
+        );
+        let direct = confirmation(Vec::new(), &paired);
+        assert_eq!(direct, vec![("tunnel_id", paired.tunnel_id)]);
+        let with_wss =
+            tunnel(200, &format!("{answer}\ngateway_wss=1"), authorized.clone()).unwrap();
+        assert_eq!(
+            confirmation(Vec::new(), &with_wss),
+            vec![
+                ("tunnel_id", with_wss.tunnel_id),
+                ("gateway_wss", "1".into())
+            ]
         );
         let taken = "This account already has 5 machines connecting out to LangAlpha.";
         let refused = tunnel(409, taken, authorized.clone()).unwrap_err();

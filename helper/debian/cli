@@ -79,7 +79,15 @@ read_target() {
     if [[ $origin == http://* ]]; then options+=(--noproxy '*'); fi
     target=$(printf 'url = "%s/linux-helper?target=true"\n' "$pairing" |
         curl -q -fs "${options[@]}" --max-time 15 --max-filesize 256 --config -) ||
-        fail 'Cannot read the deployment. Check the server and request a fresh pairing.'
+        case $? in
+            5|6) fail 'Cannot resolve the server or proxy. Check DNS and your VPN.' ;;
+            7|28|56) fail 'Cannot reach the server. Check the network, firewall and proxy settings.' ;;
+            35) fail 'TLS handshake failed. Check the firewall, proxy and server TLS settings.' ;;
+            63) fail 'Unexpected server response. Check the server address and get a fresh link and code.' ;;
+            60|77) fail 'Cannot verify the TLS connection. Check the clock and trusted certificates.' ;;
+            22) fail 'The server rejected the request. Check access and get a fresh link and code.' ;;
+            *) fail 'Cannot read the deployment. Check the server and request a fresh pairing.' ;;
+        esac
     [[ $target =~ ^(tunnel-[0-9a-f]{8})\ (new|reconnect)\ ([0-9a-f]{8})$ ]] ||
         fail 'Request a new link from a server that supports verified package pairing.'
     # Keep the random terminal challenge above. A pasted link may include
@@ -153,11 +161,11 @@ connect() {
                 echo 'Connected. Return to the app.'
                 return
             fi
-            if grep -qx 'pairing=failed' "$dir/state"; then fail "Pairing failed. See $dir/helper.log"; fi
+            if grep -qx 'pairing=failed' "$dir/state"; then fail "Pairing failed. Check $dir/helper.log, then get a fresh link and code."; fi
         fi
         sleep 1
     done
-    fail "Pairing timed out. Check langalpha-helper status $deployment."
+    fail "Pairing timed out. Check $dir/helper.log for gateway errors, then get a fresh link and code."
 }
 
 restore_standalone() {

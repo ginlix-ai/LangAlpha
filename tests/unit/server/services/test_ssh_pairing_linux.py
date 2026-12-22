@@ -401,3 +401,38 @@ def test_package_needs_fresh_terminal_confirmation(pasted):
     finally:
         os.close(master)
         os.close(slave)
+
+
+@pytest.mark.parametrize(
+    "error,advice",
+    [
+        (6, "DNS"),
+        (7, "firewall"),
+        (28, "network"),
+        (35, "handshake"),
+        (60, "TLS"),
+        (63, "server address"),
+        (22, "fresh link"),
+        (1, "deployment"),
+    ],
+)
+def test_package_network_advice_keeps_url_private(error, advice):
+    token = "f" * 32
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            """
+            source helper/debian/cli
+            confirm() { :; }
+            curl() { cat >/dev/null; return "$error"; }
+            read_target
+        """,
+        ],
+        env=dict(os.environ, error=str(error)),
+        input=f"https://example.org/api/v1/computers/ssh/pairings/{token}/script\n",
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode and advice in result.stderr
+    assert token not in result.stdout + result.stderr

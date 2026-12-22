@@ -215,6 +215,7 @@ const HTTP_FAILURE = /^http_(\d{3})$/;
 
 /** A check's name as a row reads it; an unknown one shows as the helper named it. */
 export function checkLabel(t: Translate, name: string): string {
+  if (name === 'wss_gateway') return 'WebSocket';
   return CHECKS.has(name) ? t(`computer.health.check.${name}`) : name.replace(/_/g, ' ');
 }
 
@@ -232,11 +233,14 @@ const PHRASED_FOR: Record<string, string> = { gateway_host_key: 'mismatch' };
 /** The end of "its helper says …", for the first check that failed. */
 function failedCheckPhrase(t: Translate, check: HelperCheck): string {
   const only = PHRASED_FOR[check.name];
-  if (CHECKS.has(check.name) && (!only || check.failure === only)) {
+  // The proxy answered. Show the HTTP status or TLS failure instead of "can't be reached".
+  const handshake = check.name === 'tcp_gateway' && (check.failure === 'tls' || HTTP_FAILURE.test(check.failure ?? ''));
+  if (!handshake && CHECKS.has(check.name) && (!only || check.failure === only)) {
     return t(`computer.health.why.${check.name}`);
   }
   // A row's label starts a line; mid-sentence it reads lower case, an
   // acronym ("SFTP") kept.
-  const label = checkLabel(t, check.name).replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
+  const name = checkLabel(t, check.name);
+  const label = check.name === 'wss_gateway' ? name : name.replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
   return t('computer.health.why.other', { check: label, failure: failureWords(t, check.failure) });
 }

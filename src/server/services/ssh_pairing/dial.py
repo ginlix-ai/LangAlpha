@@ -174,6 +174,7 @@ def parse_report(
         ports=[int(p) for p in ports],
         can_tunnel=tunnel_only or form.can_tunnel.strip() == "1",
         tunnel_only=tunnel_only,
+        gateway_wss=form.gateway_wss == "1",
         tunnel_id=_tunnel_id(form.tunnel_id),
         run=form.run.strip()[:64],
     )
@@ -423,6 +424,8 @@ def diagnosis(
         where = (
             f" {gateway.host} on port {gateway.port}" if gateway else " the internet"
         )
+        if gateway and machine.tunnel_only and machine.gateway_wss:
+            where += " (or port 443 over secure WebSockets)"
         return ComputerSSHPairingError(
             code="not_connected",
             message=(

@@ -302,6 +302,7 @@ class ComputerSSHPairingReport(_ScriptForm):
     # "1" from a machine with no SSH server to dial, such as one LangAlpha's
     # helper answers for: it is reached through a tunnel or not at all.
     tunnel_only: str = ""
+    gateway_wss: str = ""
     tunnel_id: str = ""
     # The run of the command that sent this, a report or a stop.
     run: str = ""
