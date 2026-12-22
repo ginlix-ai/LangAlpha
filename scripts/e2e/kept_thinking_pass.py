@@ -144,8 +144,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
 
     summarized, kept_turns = history[:2], history[2:]
     history = summarized
-    # anthropic 0.120 has no ``compaction`` parameter, so it rides the body.
-    summary = send(extra_body={"compaction": {"type": "summarize"}})
+    summary = send(compaction={"type": "summarize"})
     if summary.stop_reason != "compaction":
         print(f"[sdk] no summary: stop_reason={summary.stop_reason}")
         return False
@@ -159,7 +158,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
     except anthropic.BadRequestError as e:
         print(f"[sdk] refused: {e.message}")
         return False
-    listed = getattr(third, "input_transformations", None) or []
+    listed = third.model_dump(mode="json").get("input_transformations") or []
     print(f"[sdk] input_transformations after the swap: {json.dumps(listed)}")
     for name, answer in (("first", first), ("second", second), ("summary", summary), ("third", third)):
         print(f"[sdk] usage {name}: {answer.usage.model_dump_json(exclude_none=True)}")
@@ -304,7 +303,7 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
 def _recorder():
     """A Wire that records every request the project's clients send, and the
     HTTP body each went out with (what the SDK serialized)."""
-    import httpx
+    import httpx2
     from langchain_anthropic import ChatAnthropic
 
     from tests.unit.harness.agent.prefix_stability import Wire
@@ -312,7 +311,7 @@ def _recorder():
     sent = Wire()
     sent.answers = []
     acreate = ChatAnthropic._acreate
-    send = httpx.AsyncClient.send
+    send = httpx2.AsyncClient.send
 
     async def recording(model, payload):
         sent.payloads.append(json.loads(json.dumps(payload, default=str)))
@@ -328,7 +327,7 @@ def _recorder():
         return response
 
     ChatAnthropic._acreate = recording
-    httpx.AsyncClient.send = sending
+    httpx2.AsyncClient.send = sending
     return sent
 
 

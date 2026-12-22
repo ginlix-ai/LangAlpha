@@ -50,12 +50,7 @@ def _billed_usage(anthropic_usage):
 
 
 def _patch_langchain_anthropic_usage_metadata():
-    """Fix TypeError when cache_creation fields are None, and count usage
-    reported per iteration.
-
-    langchain-anthropic v1.4.0 crashes on dict.get(k, 0) returning None
-    when third-party providers return null for cache token fields.
-    """
+    """Count usage reported per iteration (``_billed_usage``)."""
     try:
         import langchain_anthropic.chat_models as chat_models
         from pydantic import BaseModel
@@ -65,20 +60,11 @@ def _patch_langchain_anthropic_usage_metadata():
             return
 
         def _patched(anthropic_usage: BaseModel):
-            anthropic_usage = _billed_usage(anthropic_usage)
-            cache_creation = getattr(anthropic_usage, "cache_creation", None)
-            if cache_creation is not None:
-                for field in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
-                    if isinstance(cache_creation, dict):
-                        if cache_creation.get(field) is None:
-                            cache_creation[field] = 0
-                    elif getattr(cache_creation, field, None) is None:
-                        object.__setattr__(cache_creation, field, 0)
-            return original_fn(anthropic_usage)
+            return original_fn(_billed_usage(anthropic_usage))
 
         _patched._is_patched = True
         chat_models._create_usage_metadata = _patched
-        logger.debug("Patched langchain_anthropic._create_usage_metadata for None cache values")
+        logger.debug("Patched langchain_anthropic._create_usage_metadata for iterations")
     except Exception as e:
         logger.warning(f"Failed to patch langchain_anthropic: {e}")
 
@@ -294,11 +280,93 @@ def _patch_langchain_openai_reasoning_status():
         logger.warning(f"Failed to patch langchain_openai reasoning status: {e}")
 
 
+def _patch_langchain_openai_tool_strictness():
+    """Send a Responses function tool without ``strict`` when nothing set it.
+
+    From 1.8.11 langchain-openai adds ``strict: false`` to each. Left unset,
+    OpenAI turns strict mode on, so a GPT model has to fill in every parameter;
+    ``false`` lets it leave the optional ones out. That changes how the agent
+    calls its tools, and adds a field for every other Responses endpoint to
+    accept, so it is a change to measure and not one to take with an upgrade.
+    """
+    try:
+        import langchain_openai.chat_models.base as base
+
+        unset = base._LEAVE_STRICT_UNSET_KWARG
+        original = base.BaseChatOpenAI._get_request_payload
+        if getattr(original, "_leaves_strict_unset", False):
+            return
+
+        @functools.wraps(original)
+        def _patched(self, input_, *, stop=None, **kwargs):
+            return original(self, input_, stop=stop, **{**kwargs, unset: True})
+
+        _patched._leaves_strict_unset = True
+        base.BaseChatOpenAI._get_request_payload = _patched
+    except Exception as e:
+        logger.warning(f"Failed to patch langchain_openai tool strictness: {e}")
+
+
+def _patch_openai_error_text():
+    """Say what a refusal said when its body has no ``error.message``.
+
+    The SDK words a refusal by that field alone, and by a bare status when it is
+    missing: xAI's ``{"code", "error"}``, Codex's ``{"detail"}``, a local
+    server's plain sentence. The text is what the user is shown and what
+    ``provider_errors`` reads the reason from. Bounded, since a body can quote
+    the request back.
+    """
+    try:
+        from openai._base_client import BaseClient
+
+        original = BaseClient._parse_status_error_response
+        if getattr(original, "_keeps_body", False):
+            return
+
+        @functools.wraps(original)
+        def _patched(response):
+            text, body = original(response)
+            if body and text == f"Error code: {response.status_code}":
+                text = f"{text} - {str(body)[:2000]}"
+            return text, body
+
+        _patched._keeps_body = True
+        BaseClient._parse_status_error_response = staticmethod(_patched)
+    except Exception as e:
+        logger.warning(f"Failed to patch the openai error text: {e}")
+
+
+def _patch_anthropic_api_key_header():
+    """Send an API key as ``X-Api-Key``, as anthropic 1.x did.
+
+    From 2.0 the SDK sends it as ``Authorization: Bearer``. Anthropic's own API
+    takes either, but the same client also serves every other host that speaks
+    this API, a user's own gateway among them, and one that reads only
+    ``X-Api-Key`` would refuse every call. A subscription's token is an
+    ``auth_token`` and keeps ``Authorization``.
+    """
+
+    def _api_key_auth(self) -> dict[str, str]:
+        return {} if self.api_key is None else {"X-Api-Key": self.api_key}
+
+    try:
+        import anthropic
+
+        clients = (anthropic.Anthropic, anthropic.AsyncAnthropic)
+        # Both or neither, so the two never sign differently.
+        if not all("_api_key_auth" in vars(client) for client in clients):
+            raise AttributeError("the SDK's clients have no _api_key_auth")
+        for client in clients:
+            client._api_key_auth = property(_api_key_auth)
+    except Exception as e:
+        logger.warning(f"Failed to patch the anthropic API key header: {e}")
+
+
 def _patch_langchain_anthropic_header_betas():
     """Keep the client's own betas on a request that names betas.
 
     A request's ``betas`` replace the ``anthropic-beta`` header the client was
-    built with (anthropic 0.120 sends them as that header), and
+    built with (the SDK sends them as that header), and
     langchain-anthropic 1.7.6 adds one there by itself for some tools, content
     and settings. Either way the header's betas would be gone from the call:
     on the OAuth route what authenticates it, and the manifest's, which let

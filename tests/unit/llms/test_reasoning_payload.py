@@ -241,9 +241,9 @@ class TestStripReasoningReferences:
         cut = AIMessage(content=[BARE_REASONING], id="a-2")
         later = AIMessage(content=[THINKING, TEXT], id="a-3")
 
-        result = strip_reasoning_references([HumanMessage("q"), earlier, cut, later])
+        result = strip_reasoning_references([HumanMessage("q", id="q-1"), earlier, cut, later])
 
-        assert [getattr(m, "id", None) for m in result] == [None, "a-1", "a-3"]
+        assert [getattr(m, "id", None) for m in result] == ["q-1", "a-1", "a-3"]
         assert result[1] is earlier
         assert result[2] is later
 

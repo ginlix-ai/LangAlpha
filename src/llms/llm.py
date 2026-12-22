@@ -1,6 +1,5 @@
 import copy
-import functools
-import inspect
+import importlib
 import logging
 import os
 import json
@@ -525,13 +524,13 @@ class ModelConfig:
 
 _UNSET = object()  # Sentinel to distinguish "no override" from "override to None"
 
-# How long an OpenAI-SDK stream may go without a chunk before the call fails.
-# The SDK's own default is 120s, and a model can be silent that long while it
-# writes one large tool call whose arguments its provider does not stream, so
-# real calls failed at it, and failed again on every retry. 600s matches the
-# read timeout, which keepalive frames reset and so cannot catch this alone.
-# It bounds the wait for the first chunk too, so a timeout is retried once
-# rather than the full count (``is_stalled_stream``).
+# How long a stream may go without a chunk before the call fails.
+# langchain-openai and langchain-anthropic default to 120s, and a model can be
+# silent that long while it writes one large tool call whose arguments its
+# provider does not stream, so real calls failed at it, and failed again on
+# every retry. 600s matches the read timeout, which keepalive frames reset and
+# so cannot catch this alone. It bounds the wait for the first chunk too, so a
+# timeout is retried once rather than the full count (``is_stalled_stream``).
 STREAM_CHUNK_TIMEOUT_S = 600.0
 
 
@@ -1038,16 +1037,15 @@ class LLM:
         transport = self.egress_transport(family)
         # Redirects are not followed: no model API needs one, and a hop is one
         # more connection for an endpoint to choose.
-        if family == "openai":
-            import openai
-
-            # Explicitly, or the field falls back to OPENAI_PROXY, which
-            # ChatOpenAI refuses beside a client of its own.
-            params["openai_proxy"] = None
-            params["http_client"] = openai.DefaultHttpxClient(
+        if family in ("openai", "anthropic"):
+            sdk = importlib.import_module(family)
+            # Explicitly, or the field falls back to OPENAI_PROXY or
+            # ANTHROPIC_PROXY, which LangChain refuses beside a client of ours.
+            params[f"{family}_proxy"] = None
+            params["http_client"] = sdk.DefaultHttpxClient(
                 transport=transport, follow_redirects=False
             )
-            params["http_async_client"] = openai.DefaultAsyncHttpxClient(
+            params["http_async_client"] = sdk.DefaultAsyncHttpxClient(
                 transport=transport, follow_redirects=False
             )
         elif family == "gemini":
@@ -1060,46 +1058,6 @@ class LLM:
             params["follow_redirects"] = False
         else:
             raise ValueError(f"No egress hold for SDK family {family!r}")
-
-    def _hold_anthropic_to_egress(self, llm) -> None:
-        """Pre-seed ChatAnthropic's SDK clients with ones on the egress transport.
-
-        ChatAnthropic takes no http client: it builds each SDK client lazily in a
-        cached property from a default one. Seeding the cache is the one way in,
-        so a release that stops caching under these names is refused here rather
-        than left to dial on its own.
-        """
-        if self.egress_transport is None:
-            return
-        import anthropic
-
-        for name in ("_client", "_async_client"):
-            if not isinstance(inspect.getattr_static(type(llm), name, None), functools.cached_property):
-                raise TypeError(
-                    f"{type(llm).__name__}.{name} is not a cached property; "
-                    "the egress transport cannot be attached"
-                )
-        transport = self.egress_transport("anthropic")
-        client_params = llm._client_params
-        http_kwargs = {"timeout": client_params["timeout"]} if "timeout" in client_params else {}
-        # Not followed, as in ``_hold_params_to_egress``.
-        http_kwargs["follow_redirects"] = False
-        sync_client = anthropic.Client(
-            **client_params,
-            http_client=anthropic.DefaultHttpxClient(transport=transport, **http_kwargs),
-        )
-        async_client = anthropic.AsyncClient(
-            **client_params,
-            http_client=anthropic.DefaultAsyncHttpxClient(transport=transport, **http_kwargs),
-        )
-        if client_params.get("auth_token"):
-            # As ChatAnthropicOAuth does for its own clients: the SDK fills a
-            # None api_key from the environment, and a bearer client must not
-            # send that key alongside its token.
-            sync_client.api_key = None
-            async_client.api_key = None
-        llm.__dict__["_client"] = sync_client
-        llm.__dict__["_async_client"] = async_client
 
     def _resolve_base_url(self, param_name: str = "base_url") -> dict:
         """Resolve base URL with HOST_IP substitution. Returns dict to merge into params."""
@@ -1324,6 +1282,7 @@ class LLM:
             "max_tokens": 32000,  # Default for Anthropic SDK models
             "max_retries": 5,
             "timeout": 600.0,  # 10 minutes - sufficient for long reasoning
+            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
         }
 
         # Set base URL from provider configuration if available
@@ -1357,14 +1316,13 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        if self.egress_transport is not None:
-            _drop_connection_params(params, self.model)
-
-        # OAuth tokens (sk-ant-oat*) need Authorization: Bearer, not X-Api-Key.
-        # ChatAnthropicOAuth redirects api_key → auth_token on the underlying SDK client.
-        llm = ChatAnthropicOAuth(**params) if is_oauth else ChatAnthropic(**params)
-        self._hold_anthropic_to_egress(llm)
-        return llm
+        self._hold_params_to_egress(params, "anthropic")
+        if not is_oauth:
+            return ChatAnthropic(**params)
+        # An empty key rather than none: left out, LangChain takes
+        # ANTHROPIC_API_KEY, and the SDK refuses a client given two credentials.
+        params["auth_token"], params["api_key"] = params["api_key"], ""
+        return ChatAnthropicOAuth(**params)
 
     def _get_gemini_llm(self):
         """Get Gemini LLM."""

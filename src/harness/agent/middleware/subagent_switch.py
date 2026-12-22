@@ -134,7 +134,6 @@ class SubagentSwitchMiddleware(AgentMiddleware):
             text="",
             provenance={"source": "user", "allowed": allowed},
         )
-        # No ids: the Pregel path mints them for a row a hook returns.
         return {"messages": [build_update_message(row)]}
 
     # Async only, on purpose: the base sync ``wrap_tool_call`` raises, which is

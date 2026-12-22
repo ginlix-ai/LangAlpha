@@ -1082,7 +1082,7 @@ class TestReasoningPayloadEscalation:
     def _history(self):
         from langchain_core.messages import AIMessage, HumanMessage
 
-        return [HumanMessage("q"), AIMessage(content=[self.THINKING, self.TEXT])]
+        return [HumanMessage("q"), AIMessage(content=[self.THINKING, self.TEXT], id=None)]
 
     @staticmethod
     def _block_types(req):
@@ -1333,6 +1333,22 @@ class TestUnfinishedReply:
             return self._reply(id="resp_1")
 
         with pytest.raises(UnfinishedReplyError):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert len(calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_cut_langchain_reports_itself_gets_one_retry_too(self, events):
+        from langchain_core.exceptions import IncompleteStreamError
+
+        client = _FakeModel("primary-model")
+        mw = _make_middleware(client)
+        calls = []
+
+        async def handler(req):
+            calls.append(req)
+            raise IncompleteStreamError("stream ended without a finish signal")
+
+        with pytest.raises(IncompleteStreamError):
             await mw.awrap_model_call(_FakeRequest(client), handler)
         assert len(calls) == 2
 

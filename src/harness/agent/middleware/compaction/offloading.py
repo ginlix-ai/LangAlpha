@@ -3,6 +3,7 @@ the choice of what Tier 1 hides, and the backend files that keep what inline
 attachments cut."""
 
 import base64
+import hashlib
 import logging
 import uuid
 from collections.abc import Mapping
@@ -341,7 +342,8 @@ async def aoffload_base64_content(
 
         new_blocks: list = []
         msg_changed = False
-        msg_id = (msg.id or uuid.uuid4().hex)[:8]
+        # A digest, since ids share their first characters by who made them.
+        msg_id = hashlib.sha256((msg.id or uuid.uuid4().hex).encode()).hexdigest()[:16]
 
         for idx, block in enumerate(content):
             if not isinstance(block, dict):

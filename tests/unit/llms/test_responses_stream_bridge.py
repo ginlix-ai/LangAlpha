@@ -15,10 +15,12 @@ from langchain_core.messages import HumanMessage
 from langchain_openai import ChatOpenAI
 from langchain_openai.chat_models import base
 from openai.types.responses import (
+    ResponseCompletedEvent,
     ResponseFailedEvent,
     ResponseFunctionCallArgumentsDeltaEvent,
     ResponseFunctionCallArgumentsDoneEvent,
     ResponseFunctionToolCall,
+    ResponseIncompleteEvent,
     ResponseOutputItemAddedEvent,
     ResponseOutputItemDoneEvent,
     ResponseReasoningTextDeltaEvent,
@@ -76,6 +78,17 @@ def _failed(code=None, message=None):
     return ResponseFailedEvent(
         type="response.failed", response=response, sequence_number=1
     )
+
+
+def _closing(event=ResponseCompletedEvent, *, output=()):
+    kind = event.model_fields["type"].annotation
+    kind = typing.get_args(kind)[0]
+    response = Response.model_construct(
+        id="resp_1", created_at=0, model="test-model", object="response", error=None, usage=None,
+        incomplete_details=None, output=None if output is None else list(output), parallel_tool_calls=False,
+        tool_choice="auto", tools=[], metadata={}, status=kind.removeprefix("response."),
+    )
+    return event.model_construct(type=kind, response=response, sequence_number=1000)
 
 
 def _function_call(index, name, arguments, *, streamed, added_with_arguments=False):
@@ -151,14 +164,11 @@ class _FakeStream:
             yield event
 
 
-def _client(cls, events, *, is_async=False):
-    """A client of ``cls`` whose SDK stream replays ``events``.
-
-    A text delta is appended to every stream because langchain-core raises on a
-    run that yields no chunk at all, and a plain client is supposed to drop the
-    reasoning event that is often the only other one here.
-    """
-    stream = _FakeStream([*events, _text_delta()])
+def _client(cls, events, *, is_async=False, closed=False):
+    """A client of ``cls`` whose SDK stream replays ``events``, then some text
+    and the event that closes it, without which langchain-core reports a cut
+    stream, unless ``events`` is ``closed`` by one of its own."""
+    stream = _FakeStream(events if closed else [*events, _text_delta(), _closing()])
 
     class _Responses:
         def create(self, **kwargs):
@@ -349,10 +359,8 @@ class TestFailureIsRescuedEverywhere:
     """``response.failed`` is not scoped, and the OpenAI path is the reason to check.
 
     The event type is self-describing and every Responses backend can send it,
-    so a plain client raises on it too. Left unrescued it is worse than silent:
-    upstream discards the frame and the turn returns whatever the killed stream
-    had already accumulated, which for an agent turn can be a half-formed tool
-    call that then executes.
+    so a plain client raises on it too. Upstream's own error for it carries no
+    status, so a refused request would be asked again in full.
     """
 
     def test_openai_shaped_failure_raises_on_a_plain_client(self):
@@ -362,6 +370,18 @@ class TestFailureIsRescuedEverywhere:
         assert exc_info.value.code == "rate_limit_exceeded"
         assert exc_info.value.status_code == 429
         assert "slow down" in str(exc_info.value)
+
+    def test_a_failure_the_sdk_left_as_a_dict_keeps_its_code(self):
+        failed = _failed("server_error", "bad request")
+        response = failed.response.model_dump() | {
+            "error": {"code": "InvalidParameter", "message": "bad request"}
+        }
+        event = failed.model_construct(type=failed.type, response=response, sequence_number=1)
+        llm, _ = _client(ChatOpenAI, [event])
+        with pytest.raises(ResponsesStreamFailedError) as exc_info:
+            _drain(llm)
+        assert (exc_info.value.code, exc_info.value.status_code) == ("InvalidParameter", 400)
+        assert "bad request" in str(exc_info.value)
 
     def test_an_openai_code_we_do_not_map_defers_to_the_message(self):
         llm, _ = _client(ChatOpenAI, [_failed("invalid_prompt", "rejected by policy")])
@@ -428,11 +448,8 @@ class TestStatusMappingAssertsNothingItCannotKnow:
 class TestArgumentsSentOnlyInDone:
     """Tool-call arguments Codex sends only in ``.done`` still reach the call.
 
-    Upstream builds arguments from deltas and the added item alone, so without
-    the replay every parallel Codex call reaches its tool as ``{}`` and fails
-    validation. The replay skips a call whose arguments already arrived, since
-    replaying those would double them, and it is scoped to Codex streams, each
-    keeping its own record, so no other backend and no other stream is read.
+    langchain-openai handles it from 1.8.11; before that every parallel Codex
+    call could reach its tool as ``{}``.
     """
 
     PARALLEL = [
@@ -473,8 +490,6 @@ class TestArgumentsSentOnlyInDone:
         assert sent_back == [arguments for _, arguments in self.PARALLEL]
 
     def test_calls_added_before_any_done_keep_their_own_arguments(self):
-        # Every call added before the first ``.done``: upstream would number a
-        # replayed delta by the latest call, so each must land on its own.
         calls = [
             _function_call(index, name, arguments, streamed=False)
             for index, (name, arguments) in enumerate(self.PARALLEL)
@@ -491,29 +506,30 @@ class TestArgumentsSentOnlyInDone:
 
     def test_a_done_reporting_a_later_output_index_lands_on_its_own_call(self):
         # The API can report a later output_index on an item's ``.done`` than on
-        # its ``added``, and langchain-openai 1.7 pins the item to the first.
-        # Replayed at the ``.done``'s own index, the arguments open a block of
-        # their own and the call keeps {}.
+        # its ``added``.
         added, done, item_done = _function_call(0, *self.PARALLEL[0], streamed=False)
         done = done.model_copy(update={"output_index": 2})
         item_done = item_done.model_copy(update={"output_index": 2})
         llm, _ = _client(ChatCodexOpenAI, [added, done, item_done])
         assert _tool_calls(_drain(llm)) == self.EXPECTED[:1]
 
-    def test_other_clients_are_left_to_upstream(self):
-        # langchain-openai 1.8 emits what a ``.done`` carries beyond the deltas
-        # itself, so calls finished one after another keep their arguments.
-        llm, _ = _client(ChatOpenAI, self._events(streamed=False))
-        assert _tool_calls(_drain(llm)) == self.EXPECTED
 
-    def test_streams_reusing_item_ids_keep_separate_records(self):
-        # Both streams number their calls fc_0 and fc_1. A record shared across
-        # streams would read the streamed one's deltas as the other's and skip
-        # its replay, leaving it with {}.
-        streamed, _ = _client(ChatCodexOpenAI, self._events(streamed=True))
-        live = streamed.stream([HumanMessage(content="hi")])
-        first = [next(live), next(live)]  # mid-flight, a delta already seen
+class TestNullOutput:
+    """The ChatGPT Codex backend closes a stream with ``output: null``, which
+    upstream iterates."""
 
-        done_only, _ = _client(ChatCodexOpenAI, self._events(streamed=False))
-        assert _tool_calls(_drain(done_only)) == self.EXPECTED
-        assert _tool_calls([*first, *live]) == self.EXPECTED
+    @pytest.mark.parametrize("event", [ResponseCompletedEvent, ResponseIncompleteEvent])
+    def test_the_answer_survives_it(self, event):
+        llm, _ = _client(ChatCodexOpenAI, [_text_delta("kept"), _closing(event, output=None)], closed=True)
+        assert "".join(c.text for c in _drain(llm)) == "kept"
+
+    def test_a_response_the_sdk_left_as_a_dict_too(self):
+        closing = _closing(ResponseCompletedEvent, output=None)
+        closing = closing.model_copy(update={"response": closing.response.model_dump()})
+        llm, _ = _client(ChatCodexOpenAI, [_text_delta("kept"), closing], closed=True)
+        assert "".join(c.text for c in _drain(llm)) == "kept"
+
+    def test_a_response_read_whole_too(self):
+        response = _closing(ResponseCompletedEvent, output=None).response
+        result = base._construct_lc_result_from_responses_api(response)
+        assert result.generations[0].message.content == []

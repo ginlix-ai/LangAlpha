@@ -57,11 +57,9 @@ class UnfinishedReplyError(RuntimeError):
 
     Kept, it would name items the server never stored on every later request
     to that provider, so it is retried instead. Carries no status, so it is
-    retryable, and ``mid_stream`` because the provider accepted the request:
-    stripping its reasoning repairs nothing.
+    retryable, and it counts as mid-stream because the provider accepted the
+    request: stripping its reasoning repairs nothing.
     """
-
-    mid_stream = True
 
 
 def iter_exception_chain(exc: BaseException):
@@ -126,6 +124,18 @@ def is_stalled_stream(exc: BaseException) -> bool:
     )
 
 
+def is_cut_stream(exc: BaseException) -> bool:
+    """Whether the server closed the stream before its response finished: our
+    own refusal of such a reply, or LangChain's where it knows the endpoint
+    always sends a finish signal."""
+    from langchain_core.exceptions import IncompleteStreamError
+
+    return any(
+        isinstance(current, (UnfinishedReplyError, IncompleteStreamError))
+        for current in iter_exception_chain(exc)
+    )
+
+
 def is_mid_stream_error(exc: BaseException) -> bool:
     """Whether the failure was reported inside an already-established stream.
 
@@ -134,7 +144,7 @@ def is_mid_stream_error(exc: BaseException) -> bool:
     provider's exception class, so this module stays provider-agnostic and the
     alternative, matching error prose, never has to be written.
     """
-    return any(
+    return is_cut_stream(exc) or any(
         getattr(current, "mid_stream", False) is True
         for current in iter_exception_chain(exc)
     )
@@ -191,6 +201,26 @@ def is_programming_error(exc: BaseException) -> bool:
     )
 
 
+def refusal_text(exc: BaseException) -> str:
+    """The provider's words for a refusal: ``exc``'s message, and what the SDKs
+    leave out of it, a body that is itself the sentence (xAI's ``error``) and
+    the upstream's own words a gateway nests (OpenRouter's ``metadata.raw``).
+
+    Beside a message, no other field counts, since one can quote the request
+    back. A body with no message is in ``str(exc)`` whole: where such a host
+    says why is not known, and an overflow missed there never gets compacted.
+    """
+    body = getattr(exc, "body", None)
+    error = body.get("error", body) if isinstance(body, dict) else body
+    words = [str(exc)]
+    if isinstance(error, dict):
+        metadata = error.get("metadata")
+        words += [error.get("message"), metadata.get("raw") if isinstance(metadata, dict) else None]
+    else:
+        words.append(error)
+    return " ".join(str(part) for part in words if part)
+
+
 def is_context_overflow(exc: BaseException) -> bool:
     """Whether the provider refused the request as larger than the model takes.
 
@@ -216,7 +246,7 @@ def is_context_overflow(exc: BaseException) -> bool:
             return True
         if _OVERFLOW_CODES.intersection(_error_codes(current)):
             return True
-        text = str(current).lower()
+        text = refusal_text(current).lower()
         if any(phrase in text for phrase in _OVERFLOW_PHRASES):
             return True
     return False

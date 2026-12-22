@@ -4,17 +4,17 @@ Its converter drops event families it has no branch for, silently, in its final
 ``else``. It is a module global taking no provider argument, so it is wrapped
 once here and each client that needs an event rescued brings its own
 :data:`Rescue`, raised only while its own stream is advanced: raw reasoning for
-``ChatDashScope`` and ``ChatResponses``, and the arguments of parallel tool
-calls for ``ChatCodexOpenAI``, each beside its client.
+``ChatDashScope`` and ``ChatResponses``, each beside its client.
 
-``response.failed`` is the exception, rescued for every Responses backend. The
-event type is self-describing, no provider means anything else by it, and
-letting it through returns a half-finished stream as a success.
+Two things are handled for every Responses backend, since neither can mean
+anything else: ``response.failed``, whose code upstream reads only OpenAI's own
+way, and a response whose ``output`` is null, which upstream iterates.
 """
 
 from __future__ import annotations
 
 import contextvars
+import functools
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -172,20 +172,24 @@ def _status_for_failure_code(code: str | None, message: str) -> int | None:
     return None
 
 
+def _field(value: Any, name: str) -> Any:
+    """A field of a model, or of the plain dict the SDK hands over where it
+    could not validate one."""
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
+
+
 def _raise_failed(event: Any) -> None:
-    """Surface a mid-stream failure that both layers below us let through.
+    """Surface a mid-stream failure with its code and what that means.
 
     The OpenAI SDK only raises for a top-level ``error`` key, and
     ``response.failed`` nests its own at ``response.error``, so the frame
-    arrives here intact and langchain then discards it. The event type is
-    the whole signal and a missing ``error`` payload does not soften it:
-    returning here would hand back whatever the stream had already
-    accumulated as a successful generation, which for an agent turn can be
-    a tool call it then executes.
+    arrives here intact. langchain-openai would raise a plain ``ValueError``,
+    which carries neither a status nor that the request was accepted. The event
+    type is the whole signal, so a missing ``error`` payload still raises.
     """
-    error = getattr(getattr(event, "response", None), "error", None)
-    code = _one_line(getattr(error, "code", None))
-    message = _one_line(getattr(error, "message", None)) or "no reason given"
+    error = _field(_field(event, "response"), "error")
+    code = _one_line(_field(error, "code"))
+    message = _one_line(_field(error, "message")) or "no reason given"
     logger.warning("Responses stream failed: %s: %s", code, message)
     raise ResponsesStreamFailedError(
         f"Responses stream failed ({code}): {message}",
@@ -194,20 +198,37 @@ def _raise_failed(event: Any) -> None:
     )
 
 
+def _fill_null_output(response: Any) -> None:
+    """Give a response an empty ``output`` where the backend sent null.
+
+    The ChatGPT Codex backend does on a stream's closing event, and upstream
+    iterates it, so the turn would die on its last event. Everything in it has
+    already arrived item by item.
+    """
+    if response is None or _field(response, "output") is not None:
+        return
+    if isinstance(response, dict):
+        response["output"] = []
+    else:
+        response.output = []
+
+
 def install_responses_stream_hook() -> None:
-    """Wrap langchain-openai's Responses converter, once."""
+    """Wrap langchain-openai's two readers of a Responses answer, once: the
+    converter of a stream's events and the parser of a whole response."""
     try:
         import langchain_openai.chat_models.base as base
 
         convert = base._convert_responses_chunk_to_generation_chunk
+        parse = base._construct_lc_result_from_responses_api
     except (ImportError, AttributeError):
         # langchain_openai internals moved. Degrade to no hook rather than
         # breaking module import, which would take down every OpenAI client.
         logger.warning(
             "Responses stream hook not installed: "
-            "langchain_openai._convert_responses_chunk_to_generation_chunk is gone; "
-            "models that send raw reasoning will stream without it, and every "
-            "Responses stream will report a killed stream as a truncated success"
+            "langchain_openai's Responses converter is gone; "
+            "models that send raw reasoning will stream without it, and a "
+            "failed Responses stream will not say what its error code means"
         )
         return
 
@@ -220,6 +241,8 @@ def install_responses_stream_hook() -> None:
         event_type = getattr(event, "type", None)
         if event_type == "response.failed":
             _raise_failed(event)
+        if event_type in ("response.completed", "response.incomplete"):
+            _fill_null_output(getattr(event, "response", None))
         rescue = _stream_rescue.get()
         result = (
             convert(event, *args, **kwargs)
@@ -242,3 +265,10 @@ def install_responses_stream_hook() -> None:
 
     _hooked._is_patched = True
     base._convert_responses_chunk_to_generation_chunk = _hooked
+
+    @functools.wraps(parse)
+    def _parse(response, *args, **kwargs):
+        _fill_null_output(response)
+        return parse(response, *args, **kwargs)
+
+    base._construct_lc_result_from_responses_api = _parse

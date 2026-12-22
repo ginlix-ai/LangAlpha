@@ -230,7 +230,7 @@ def network(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "hx, family", [(httpx, "anthropic"), (httpx2, "gemini"), (httpx2, "openai")]
+    "hx, family", [(httpx2, "anthropic"), (httpx2, "gemini"), (httpx2, "openai")]
 )
 async def test_a_connection_is_opened_on_the_validated_address_under_its_name(dns, network, hx, family):
     dns.table["gateway.test"] = [PUBLIC]
@@ -383,7 +383,7 @@ async def test_clients_share_one_transport_per_family_and_closing_one_keeps_it(d
     dns.table["gateway.test"] = [PUBLIC]
     transport = egress.sdk_transport.__wrapped__("anthropic")
     for _ in range(2):
-        async with httpx.AsyncClient(transport=transport) as client:
+        async with httpx2.AsyncClient(transport=transport) as client:
             await client.get("https://gateway.test/v1")
     assert network.dialed == [PUBLIC]
 
@@ -607,31 +607,18 @@ def test_without_a_hold_a_client_is_built_as_before():
 
 
 @pytest.mark.parametrize("provider, oauth", [("deepseek", False), ("claude-oauth", True)])
-def test_an_anthropic_client_is_seeded_with_held_sdk_clients(provider, oauth):
+def test_an_anthropic_client_is_held_on_both_its_clients(monkeypatch, provider, oauth):
+    monkeypatch.setenv("ANTHROPIC_PROXY", "http://127.0.0.1:3128")
     llm = create_llm_from_custom(
         _custom(provider), api_key="sk-ant-test-key", base_url="https://gateway.test",
         egress_transport=egress.sdk_transport,
     )
     for sdk_client in (llm._client, llm._async_client):
-        assert isinstance(sdk_client._client._transport, egress._HeldHttpx)
+        assert isinstance(sdk_client._client._transport, egress._HeldHttpx2)
         assert sdk_client._client.follow_redirects is False
         assert str(sdk_client.base_url).startswith("https://gateway.test")
         if oauth:
             assert sdk_client.api_key is None and sdk_client.auth_token == "sk-ant-test-key"
-
-
-def test_an_anthropic_client_that_no_longer_caches_its_sdk_client_is_refused():
-    from langchain_anthropic import ChatAnthropic
-
-    class Uncached(ChatAnthropic):
-        @property
-        def _client(self):
-            return super()._client
-
-    factory = LLM.__new__(LLM)
-    factory.egress_transport = egress.sdk_transport
-    with pytest.raises(TypeError):
-        factory._hold_anthropic_to_egress(Uncached(model="m", api_key="sk-test"))
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping
 
 from src.llms.claude_code import PLAN_LIMITS, ClaudeTurnFailed, PlanWindow
-from src.llms.error_classification import is_context_overflow, iter_exception_chain, sdk_status_code
+from src.llms.error_classification import is_context_overflow, iter_exception_chain, refusal_text, sdk_status_code
 
 Reason = Literal[
     "out_of_credit",
@@ -124,10 +124,7 @@ def read_refusal(exc: BaseException) -> ProviderRefusal | None:
         if (refusal := _subscription_limit(error, headers)) is not None:
             return refusal
         codes = _codes(current, error)
-        # An SDK's message need not repeat the body, so its words count too:
-        # its ``message``, or xAI's ``error``, which is the sentence itself.
-        words = [_text((error or {}).get(key)) for key in ("message", "error")]
-        text = " ".join(part for part in (str(current), *words) if part).lower()
+        text = refusal_text(current).lower()
         if any(p in text for p in _GROK_PLAN_PHRASES):
             return ProviderRefusal("plan_limit")
         if "need a grok subscription" in text and "run out of" not in text:

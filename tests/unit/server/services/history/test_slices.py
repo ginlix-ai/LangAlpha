@@ -62,7 +62,7 @@ def test_a_repeat_of_a_compacted_legacy_message_is_new():
 def test_a_resume_has_no_input_to_cut_at():
     """A HITL resume adds no message of its own, so its carried legacy
     messages still match by content wherever they sit."""
-    legacy = [_human("ask"), AIMessage(content="which one?")]
+    legacy = [_human("ask"), AIMessage(content="which one?", id=None)]
     ided = [_human("ask", id="a"), AIMessage(content="which one?", id="q")]
     answer = AIMessage(content="done", id="ai-2")
 
