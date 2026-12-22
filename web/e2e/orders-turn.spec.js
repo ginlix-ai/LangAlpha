@@ -37,7 +37,8 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
       events.push({ event: 'message_chunk', data: { ...reply, content: '', finish_reason: 'stop' } });
     }
     events.push(sseEvents.replayDone());
-    await configureSSE({ method: 'GET', path: `/api/v1/threads/${TH}/messages/replay`, events });
+    const replay = `/api/v1/threads/${TH}/messages/replay`;
+    await configureSSE({ method: 'GET', path: replay, events, delay: 0 });
     const review = status === 'proposed';
     await page.goto('/plugins?tab=brokerages&view=orders' + (review ? '' : '&detail=order:' + attempt));
     const link = review ? page.getByTestId('order-review') : page.getByRole('link', { name: 'Open the conversation' });
@@ -51,7 +52,13 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
       }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
     });
     const highlights = () => page.evaluate(() => window.orderHighlights);
-    await link.click();
+    // Each open loads the chat page and replays its history. Wait for that here,
+    // so on a slow CPU it does not use up the time the scroll has to land.
+    const openChat = () => Promise.all([
+      page.waitForEvent('requestfinished', (request) => request.url().includes(replay)),
+      link.click(),
+    ]);
+    await openChat();
     const latest = page.getByText('Request number 14.', { exact: true });
     const fallback = turn == null || replaced;
     const destination = fallback ? latest : page.getByText(request, { exact: true });
@@ -61,7 +68,7 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
     await page.mouse.wheel(0, fallback ? -920 : 920);
     await expect(destination).not.toBeInViewport();
     await page.goBack();
-    await link.click();
+    await openChat();
     await expect(destination).toBeInViewport();
     if (fallback) {
       // The jump runs on the next animation frame after history is ready.
