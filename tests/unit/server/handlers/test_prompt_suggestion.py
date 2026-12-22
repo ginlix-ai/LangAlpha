@@ -11,6 +11,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from harness.agent.middleware.compaction import CacheCold, NoCompaction, Replied
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.handlers import prompt_suggestion as handler
 from src.server.services.prompt_suggestion import store
 
@@ -56,6 +57,10 @@ def world(monkeypatch):
     return it
 
 
+def _by(user_id: str, name: str, text: str) -> HumanMessage:
+    return HumanMessage(text, additional_kwargs={MEMBER_SENDER_KEY: MemberSender(user_id, name).to_record()})
+
+
 async def _run(context: str, *, attempts: int = 1, **more) -> None:
     payload = {"thread_id": "t-1", "run_id": "run-1", "user_id": "u-1", "context": context, **more}
     await handler.execute({"attempts": attempts, "payload": payload})
@@ -84,7 +89,9 @@ async def test_the_digests_call_is_recorded_on_the_thread_with_who_paid_for_the_
 
     monkeypatch.setattr(user, "get_user", AsyncMock(return_value={"locale": "zh-CN"}))
     llm = SimpleNamespace(complete=AsyncMock(return_value="Plot them."))
-    state = SimpleNamespace(values={"messages": [HumanMessage("hi"), AIMessage("Done.")]})
+    state = SimpleNamespace(values={"messages": [
+        _by("u-2", "Wei (4d)", "Write a memo"), AIMessage("Written."), _by("u-1", "Ana (1a)", "hi"), AIMessage("Done."),
+    ]})
     monkeypatch.setattr(runtime, "llm_service", llm, raising=False)
     monkeypatch.setattr(
         runtime, "agent_config",
@@ -98,6 +105,8 @@ async def test_the_digests_call_is_recorded_on_the_thread_with_who_paid_for_the_
     assert await handler._predict("t-1", "run-1", "u-1", "digest", "credits") == "Plot them."
     assert llm.complete.await_args.kwargs["between_turns"] == ("t-1", "prompt_suggestion", "credits")
     assert "zh-CN" in llm.complete.await_args.kwargs["system_prompt"]
+    assert "Several members" in llm.complete.await_args.kwargs["system_prompt"]
+    assert "Another member: Write a memo" in llm.complete.await_args.kwargs["user_prompt"]
 
 
 @pytest.mark.asyncio
@@ -252,6 +261,15 @@ async def test_an_agent_with_compaction_off_offers_nothing(world):
 
 
 @pytest.mark.asyncio
+async def test_the_user_is_named_where_compaction_left_only_anothers_messages(monkeypatch):
+    from src.server.services.shared_workspaces import turn
+
+    monkeypatch.setattr(turn, "get_user_profile_for_prompt", AsyncMock(return_value={"name": "Ana"}))
+    assert (await handler._named_among_others([_by("u-2", "Wei (4d)", "q")], "u-1")).startswith("Ana (")
+    assert await handler._named_among_others([_by("u-1", "Ana (1a)", "q")], "u-1") is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("payer", "charged"), [("credits", True), ("own_key", False), (None, False)])
 async def test_the_whole_threads_call_is_charged_as_the_digests_is(monkeypatch, payer, charged):
     """By who paid for the reply it follows, on the thread's own row."""
@@ -265,6 +283,7 @@ async def test_the_whole_threads_call_is_charged_as_the_digests_is(monkeypatch, 
     monkeypatch.setattr(TokenTrackingManager, "initialize_tracking", lambda **_: SimpleNamespace(get_per_call_records=lambda: [{}]))
     agent = SimpleNamespace(
         thread_id="t-1", workspace_id="w", recorded_as="u-1", reply=AsyncMock(return_value=Replied("Go on.", 10, 9)),
+        messages=[_by("u-2", "Wei (4d)", "q"), _by("u-1", "Ana (1a)", "q2")],
     )
     monkeypatch.setattr(thread_agent, "thread_route", AsyncMock(return_value=({}, None)))
     monkeypatch.setattr(thread_model, "resolve_turn_config", AsyncMock())
@@ -273,6 +292,7 @@ async def test_the_whole_threads_call_is_charged_as_the_digests_is(monkeypatch, 
     monkeypatch.setattr(handler, "_app_language", AsyncMock(return_value=None))
 
     assert (await handler._from_thread("t-1", "u-1", payer)).text == "Go on."
+    assert "The user is Ana (1a)," in agent.reply.await_args.args[0]
     # The thread's saved model is the next turn's to clear, never this read's.
     assert thread_model.resolve_turn_config.await_args.kwargs["clear_dead"] is False
     row = write.await_args.kwargs
