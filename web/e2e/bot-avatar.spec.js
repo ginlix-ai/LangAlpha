@@ -40,6 +40,8 @@ test('hover only enlarges the avatar, clicking the name opens settings and copy 
   const drawing = avatar.getByTestId('bot-character');
   const options = page.getByRole('dialog', { name: 'Options for Sprout' });
   const input = page.locator('[data-handoff="composer"] textarea');
+  // Disabled until the history loads, and focus() does not wait for that.
+  await expect(input).toBeEnabled();
   await input.focus();
   await expect(avatar).toBeVisible();
   const before = await drawing.boundingBox();
