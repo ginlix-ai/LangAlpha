@@ -337,3 +337,36 @@ available while computers have custom selections or pending upgrades.
    traffic. To return to upstream downloads, unset both release variables
    only after switching all computers to Full with reuse off. Installed
    helpers keep running until explicitly removed or updated.
+
+### Private Ubuntu 22.04 installation kit
+
+For a machine without access to distribution mirrors, use a connected builder
+with Docker and a clean Ubuntu 22.04 target of the same architecture. Verify
+the helper package against its release attestation first. Supply a trusted
+Playwright Chromium directory that you have permission to distribute. Use
+the backend checkout matching the intended browser engine and PyAV pins.
+
+```sh
+uv run python -m scripts.linux_kit amd64 path/to/helper.deb path/to/chromium-1243 .
+```
+
+Use arm64 for an ARM target. The builder resolves dependencies on a clean
+Ubuntu image and prints the archive path and SHA256. Keep this kit private.
+Distribute the installer and checksum through a trusted channel independent
+of the archive. As the pairing user with sudo access, run
+
+```sh
+bash helper/debian/install-kit /path/to/kit.tar "$SHA256"
+langalpha-helper connect
+```
+
+An HTTPS URL also works if the host trusts the certificate. Allow several
+GiB for unpacking. Review APT's proposed changes. A host with different
+package versions may require an internal Ubuntu mirror. The kit keeps an
+existing Chromium revision if its native executable passes `--version`.
+If the installer reports an unusable browser, move that revision directory
+aside and rerun the installer. The kit supplies the browser cache and system
+packages for this OS.
+Pairing and runtime transfers still require connectivity to the deployment.
+Leave the optional Chromium download off when its CDN is blocked.
+Rebuild for browser updates and OS security updates.
