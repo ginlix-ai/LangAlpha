@@ -15,7 +15,8 @@ from fastapi import HTTPException
 
 async def read_context_parts(thread_id: str, *, user_id: str | None = None) -> dict:
     """Tokens ahead of the conversation, by part (``ThreadAgent.ahead_parts``).
-    A Claude Code session can still hold an earlier build's prefix.
+    Empty parts are explicit zeros. A Claude Code session can still hold
+    an earlier baseline. Omit counts we cannot reconstruct.
 
     ``parts`` is None, with the ``reason``, where there is nothing to count
     now: the thread's config is refused (a refused login, a used-up plan, no

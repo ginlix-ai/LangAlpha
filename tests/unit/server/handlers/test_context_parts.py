@@ -146,7 +146,7 @@ def test_a_pin_is_counted_as_claude_counts_its_prompt_and_tools(monkeypatch):
 
     parts = asyncio.run(turn.ahead_parts({}))
 
-    assert list(parts) == ["system", "tools"]
+    assert parts["mcp"] == parts["skills"] == parts["memory"] == parts["environment"] == 0
     # The panel calibrates the pin after the general Claude estimate.
     assert parts["system"] == round(0.93 * count_tokens_claude([SystemMessage(prompt)]))
     assert parts["tools"] == round(0.93 * count_tokens_claude([tool_schemas(tools)]))
@@ -155,4 +155,6 @@ def test_a_pin_is_counted_as_claude_counts_its_prompt_and_tools(monkeypatch):
     # A session on another build's pin launches on its own.
     kept = {"system_prompt": "kept", "tools": []}
     state = {"claude_session": {"session_id": "s-1", "pinned": kept}}
-    assert list(asyncio.run(turn.ahead_parts(state))) == ["system"]
+    kept_parts = asyncio.run(turn.ahead_parts(state))
+    assert kept_parts["system"] > 0
+    assert kept_parts["tools"] == 0

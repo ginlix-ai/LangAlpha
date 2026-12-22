@@ -274,7 +274,8 @@ export type ThreadContextUnavailable = 'computer_stopped' | 'no_compaction' | 'r
 /** Parts of the current Claude Code session's prefix or the next call's prefix. */
 export type ThreadContextPart = 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'environment';
 
-/** A counted breakdown omits empty parts, which contribute zero tokens.
+/** Empty parts are explicit zeros. Missing counts are unknown, including
+ *  on older servers that returned only part of the prefix.
  *  When the breakdown is unavailable, `parts` is null and `reason` says why. */
 export interface ThreadContextResponse {
   thread_id: string;

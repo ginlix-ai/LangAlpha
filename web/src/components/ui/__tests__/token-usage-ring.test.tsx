@@ -34,7 +34,10 @@ const USAGE: TokenUsage = {
   total: 144_400, threshold: 500_000, contextLimit: 1_000_000,
 };
 
-const READY: ThreadContextResponse = { thread_id: THREAD, parts: { system: 13_100, tools: 16_100 } };
+const READY: ThreadContextResponse = {
+  thread_id: THREAD,
+  parts: { system: 13_100, tools: 16_100, mcp: 0, skills: 0, memory: 0, environment: 0 },
+};
 
 /** Retries off as in every test, but the app's cache lifetime, so a reopen
  *  finds the count the first open read. */
@@ -115,6 +118,17 @@ describe('TokenUsageRing', () => {
     }
     const conversation = screen.getByText('Conversation').closest('li')!;
     expect(within(conversation).getByText('115.2K')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Counting context' })).toBeNull();
+  });
+
+  it('keeps all seven rows when an older server returns just the prompt and tools', async () => {
+    mockFetch.mockResolvedValue({ thread_id: THREAD, parts: { system: 13_100, tools: 16_100 } });
+    const panel = await open();
+    await screen.findByText('13.1K');
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(7);
+    for (const name of ['MCP servers', 'Skills', 'Memory', 'Environment', 'Conversation']) {
+      expect(within(screen.getByText(name).closest('li')!).getByText('—')).toBeTruthy();
+    }
     expect(screen.queryByRole('list', { name: 'Counting context' })).toBeNull();
   });
 

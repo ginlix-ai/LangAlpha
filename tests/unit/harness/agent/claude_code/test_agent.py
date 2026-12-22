@@ -313,14 +313,16 @@ async def test_panel_follows_the_session_through_compaction_restart_and_resend(m
     held = {"session_id": "s", "entries": [], "pinned": pin, "baseline": key}
     state["claude_session"] = held
     parts = await turn.ahead_parts(state)
-    assert "skills" in parts and "tools" not in parts
+    assert parts["skills"] > 0 and parts["tools"] == 0
 
     boundary = {"session_id": "s", "entries": [{"subtype": "compact_boundary"}], "pinned": pin, "repin_due": True}
     compacted = session_records_reducer(held, [boundary])
     restarted = session_records_reducer(held, [{"session_id": "s2", "entries": [], "pinned": pin}])
     for session in (compacted, restarted):
         pending = {**state, "claude_session": session}
-        assert await turn.ahead_parts(pending) == {"system": parts["system"]}
+        assert await turn.ahead_parts(pending) == {
+            "system": parts["system"], "tools": 0, "mcp": 0, "skills": 0, "memory": 0, "environment": 0,
+        }
         assert turn._baseline_due(pending)[1]
 
     # The first prompt after the restart carries the baseline once again.
@@ -329,6 +331,25 @@ async def test_panel_follows_the_session_through_compaction_restart_and_resend(m
     state["claude_session"] = session_records_reducer(restarted, [writes["claude_session"]])
     assert await turn.ahead_parts(state) == parts
     assert turn._baseline_due(state) == (key, None)
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_or_replaced_baseline_is_unknown_even_when_the_pin_is_known(monkeypatch):
+    from harness.agent.claude_code import runtime
+
+    monkeypatch.setattr(runtime, "count_tokens_claude", lambda _: 100)
+    turn = _built().turn(_RUN)
+    state = {"claude_session": {"session_id": "s", "baseline": "old", "pinned": {"system_prompt": "s", "tools": []}}}
+    monkeypatch.setattr(turn, "_baseline", lambda _: ("new", {"skills": "research"}))
+    assert await turn.ahead_parts(state) == {"system": 93, "tools": 0}
+
+    def broken(_):
+        raise ValueError("render failed")
+
+    monkeypatch.setattr(turn, "_baseline", broken)
+    assert await turn.ahead_parts(state) == {"system": 93, "tools": 0}
+    assert set(await turn.ahead_parts({})) == {"system", "tools"}
+    assert turn._baseline_due(state) == ("", None)
 
 
 def test_a_claude_code_turn_can_answer_comments_on_a_file():

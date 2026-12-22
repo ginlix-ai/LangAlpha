@@ -154,7 +154,7 @@ function CountedPanel({ tokenUsage, threadId, note }: {
               <span aria-hidden="true" className={cn('size-2 flex-none rounded-[2px]', PART_FILL[key])} />
               <span className="min-w-0 flex-1 truncate text-(--color-text-secondary)">{t(`chatView:chat.contextPanel.parts.${key}`)}</span>
               <span className="flex-none text-(--color-text-tertiary)">
-                {tokens === null ? <SkeletonBar className="w-7" /> : compactNumber(tokens, locale)}
+                {counting ? <SkeletonBar className="w-7" /> : tokens === null ? '—' : compactNumber(tokens, locale)}
               </span>
             </li>
           ))}

@@ -78,8 +78,12 @@ class TestAheadParts:
         assert counted["tools"] > 300
 
     @pytest.mark.asyncio
-    async def test_nothing_ahead_has_no_parts(self):
-        assert await _parts(system=None, tools=[], sections={}) == {}
+    async def test_empty_parts_are_explicit_without_extra_provider_calls(self, monkeypatch):
+        asked = _provider_counts(monkeypatch)
+        counted = await _parts(model=_claude(), tools=[], sections={})
+        assert counted == {"system": 200, "tools": 0, "mcp": 0, "skills": 0, "memory": 0, "environment": 0}
+        assert len(asked) == 2  # The system prompt and the empty control.
+        assert await _parts(system=None, tools=[], sections={}) == dict.fromkeys(parts.AHEAD_PARTS, 0)
 
     @pytest.mark.asyncio
     async def test_plain_tool_specs_count_as_their_json(self):
@@ -88,7 +92,8 @@ class TestAheadParts:
         counted = await _parts(tools=[spec], sections={})
 
         # As the pin hands them over: already the shape Claude is sent.
-        assert counted == {"system": 200, "tools": len(json.dumps([spec]))}
+        assert counted["system"] == 200
+        assert counted["tools"] == len(json.dumps([spec]))
 
     @pytest.mark.asyncio
     async def test_claude_on_its_own_api_is_counted_by_the_provider(self, monkeypatch):

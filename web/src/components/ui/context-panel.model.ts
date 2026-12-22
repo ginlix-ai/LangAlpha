@@ -14,7 +14,7 @@ export const CONTEXT_PARTS: readonly ContextPart[] = [...AHEAD_PARTS, 'conversat
 
 export interface ContextRow {
   key: ContextPart;
-  tokens: number;
+  tokens: number | null;
 }
 
 /** `part` as a fraction of `whole`, clamped to the bar. */
@@ -35,17 +35,21 @@ export function contextRows(
   parts: NonNullable<ThreadContextResponse['parts']>,
   { total, lastInput }: { total: number; lastInput: number },
 ): ContextRow[] {
-  const counted = AHEAD_PARTS.map((key) => ({ key, tokens: parts[key] ?? 0 }));
-  const sum = counted.reduce((acc, { tokens }) => acc + tokens, 0);
+  const counted = AHEAD_PARTS.map((key) => ({ key, tokens: parts[key] ?? null }));
+  const sum = counted.reduce((acc, { tokens }) => acc + (tokens ?? 0), 0);
   const cap = Math.max(lastInput > 0 ? lastInput : total, 0);
   const scale = sum > cap ? cap / sum : 1;
   const ahead: ContextRow[] = counted.map(({ key, tokens }) => ({
     key,
-    tokens: scale === 1 ? tokens : Math.floor(tokens * scale),
+    tokens: tokens === null || scale === 1 ? tokens : Math.floor(tokens * scale),
   }));
-  const held = ahead.reduce((acc, { tokens }) => acc + tokens, 0);
-  // Keep every category in its loading position, including empty parts.
-  return [...ahead, { key: 'conversation', tokens: Math.max(total - held, 0) }];
+  // A missing part would inflate Conversation by an unknown amount.
+  let remaining = total;
+  for (const { tokens } of ahead) {
+    if (tokens === null) return [...ahead, { key: 'conversation', tokens: null }];
+    remaining -= tokens;
+  }
+  return [...ahead, { key: 'conversation', tokens: Math.max(remaining, 0) }];
 }
 
 /** Each row's share of the threshold, cut off where the bar ends. */
@@ -53,6 +57,7 @@ export function barSegments(rows: ContextRow[], threshold: number): { key: Conte
   const segments: { key: ContextPart; width: number }[] = [];
   let before = 0;
   for (const { key, tokens } of rows) {
+    if (tokens === null) return []; // Show the known window total as one fill.
     const width = share(before + tokens, threshold) - share(before, threshold);
     if (width > 0) segments.push({ key, width });
     before += tokens;

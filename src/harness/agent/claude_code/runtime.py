@@ -1064,16 +1064,19 @@ class ClaudeTurn:
         active = bool(session.get("session_id"))
         pin = (session.get("pinned") if active else None) or self.current_pin()
         prompt = pin.get("system_prompt")
-        key, sections = self._baseline_sections(state)
-        if active and session.get("baseline") != key:
+        if active and not session.get("baseline"):
             sections = {}
+        else:
+            key, sections = self._baseline_sections(state)
+            if active and session.get("baseline") != key:
+                # The session holds an older epoch whose contents we can't count.
+                sections = None
         parts = await context_parts.ahead_parts(
             PromptMessage(prompt) if prompt else None, pin.get("tools"), sections,
             model=None, counter=count_tokens_claude,
         )
-        for part in ("system", "tools"):
-            if part in parts:
-                parts[part] = round(parts[part] * _PANEL_PIN_SCALE)
+        for part in context_parts.PIN_PARTS:
+            parts[part] = round(parts[part] * _PANEL_PIN_SCALE)
         return parts
 
     def _launch_pin(self, state: ClaudeCodeState, *, moves: bool) -> tuple[SessionPin, SessionPin | None]:
@@ -1147,14 +1150,14 @@ class ClaudeTurn:
         return {"claude_session": _pinned_after(session, pin, due=bool(pin) and not same_pin(pin, self.current_pin())),
                 **({"ui": waited} if waited else {})}
 
-    def _baseline_sections(self, state: ClaudeCodeState) -> tuple[str, dict[str, str]]:
+    def _baseline_sections(self, state: ClaudeCodeState) -> tuple[str, dict[str, str] | None]:
         if self._baseline is None:
             return "", {}
         try:
             return self._baseline(state)
         except Exception:  # noqa: BLE001 - context is never worth failing a turn for
             logger.warning("[ClaudeCode] baseline render failed; omitting its sections", exc_info=True)
-            return "", {}
+            return "", None
 
     def _baseline_due(self, state: ClaudeCodeState) -> tuple[str, str | None]:
         """The thread's baseline, unless Claude's session already holds its epoch."""
