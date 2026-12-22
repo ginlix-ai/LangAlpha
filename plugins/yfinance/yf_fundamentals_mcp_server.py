@@ -55,6 +55,7 @@ from mcp_servers._yf_common import (
     income_statement,
     minor_unit,
     serialize_records,
+    unique_tickers,
     yahoo_error,
 )
 from mcp_servers._yf_output import YahooServer, major_prices
@@ -433,8 +434,8 @@ def compare_financials(
         dict: {statement_type, period, currencies, count, data, units, source,
         successful_tickers, errors?}. data maps symbol to a list of dated
         records like the single-symbol tools. currencies maps each symbol to
-        its reporting currency. count totals all periods. Check errors for
-        missing symbols. If truncated, available_periods_by_symbol maps only
+        its reporting currency. count totals periods across distinct symbols.
+        Check errors for missing symbols. If truncated, available_periods_by_symbol maps only
         symbols missing older periods to their full counts. Retry those symbols
         with limit set to the largest count. On error: {error, detail}.
     """
@@ -459,7 +460,7 @@ def compare_financials(
     errors: list[dict] = []
     total = 0
 
-    for ticker in symbols:
+    for ticker in unique_tickers(symbols):
         result = _statement(ticker, statement_type, period, limit)
         if "error" in result:
             errors.append(result)
@@ -542,7 +543,7 @@ def compare_valuations(symbols: Tickers) -> _OUT_COMPARE_VALUATIONS:
     data: dict[str, dict] = {}
     errors: list[dict] = []
 
-    for ticker in symbols:
+    for ticker in unique_tickers(symbols):
         symbol, yf_symbol, _ = boundary(ticker)
         try:
             info = yf.Ticker(yf_symbol).info
@@ -616,7 +617,7 @@ def get_multiple_stocks_earnings(
     errors: list[dict] = []
     total = 0
 
-    for ticker in symbols:
+    for ticker in unique_tickers(symbols):
         symbol, yf_symbol, _ = boundary(ticker)
         try:
             earnings = yf.Ticker(yf_symbol).earnings_history

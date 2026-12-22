@@ -138,7 +138,9 @@ not preserve previous output fields or scales. The tool contract is unversioned.
 | Analyst targets in declared GBp | GBP in pounds. Check for `provider` when the currency is missing. |
 | ESG lookup | Yahoo retired the feed. The old call returns `not_found`. |
 
-Yahoo unit paths omit symbol and exchange keys. For mixed history or dividend
+Yahoo batches read each canonical symbol once. For example, `BRK.B` and
+`BRK-B` share one result, count and retry decision. Yahoo unit paths omit
+symbol and exchange keys. For mixed history or dividend
 batches, read `data[symbol]["units"]`. A listing can supply a currency code
 without establishing whether Yahoo returned pounds or pence. Verify
 `provider` and `unknown` scales before calculating, even with a currency code.
@@ -147,6 +149,10 @@ For major holders, read each row's `unit`.
 
 On Yahoo screens and the earnings calendar, continue with `offset=next_offset`
 until the cursor is null. The calendar may require one final empty request.
+In `screen_stocks`, `stale_price` compares trades within one page. Across
+pages, find the latest `regular_market_time` and flag trades more than
+64,800 seconds behind it. A missing timestamp leaves freshness unknown.
+
 For partial multi-symbol history, retry `remaining_tickers` separately.
 Fetch older bars for `partial_symbol` in shorter windows. For intraday
 bars overlap the boundary day and deduplicate by timestamp.

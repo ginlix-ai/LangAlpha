@@ -252,14 +252,13 @@ def screen_stocks(
     limit: int = 25,
     offset: int = 0,
 ) -> _OUT_SCREEN_STOCKS:
-    """Screen equities with Yahoo filters on numeric/categorical criteria.
-    Each filter is {operator, operands}; operators: gt, lt, gte, lte, eq, btwn,
-    is-in, and, or (nest with and/or; top-level filters are AND-ed). E.g.
+    """Screen equities with Yahoo filters. Operators: gt, lt, gte, lte, eq, btwn,
+    is-in, and, or. Top-level filters use AND. For a gain above 3% use
     {"operator": "gt", "operands": ["percentchange", 3]}.
 
     Args:
-        filters: List of filter dicts (see above).
-        sort_field: Field to sort by (default "percentchange").
+        filters: List of {operator, operands} dicts.
+        sort_field: Yahoo field (default "percentchange").
         sort_asc: Ascending if True (default False).
         limit: Max rows (default 25, max 250).
         offset: Follow next_offset until null. Live pages may repeat or skip rows.
@@ -267,8 +266,10 @@ def screen_stocks(
 
     Returns:
         dict: {count, data, units, source, offset, next_offset}. data.quotes
-        follows sort_field. Quotes may include change_fraction and stale_price
-        (last trade over 18h before the newest). On error: {error, detail}.
+        follows sort_field. Quotes may include change_fraction. stale_price
+        flags trades over 18h behind this page's newest trade. Across pages,
+        recompute using the latest regular_market_time (epoch seconds).
+        Freshness is unknown without a timestamp. On error: {error, detail}.
     """
     if error := page_error(limit, offset, 250):
         return error

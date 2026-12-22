@@ -41,9 +41,33 @@ def test_statement_aliases_are_translated_before_validation(ticker):
     assert tools.get_income_statement("AAPL", True)["data"][0]["revenue"] == 50
     with pytest.raises(TypeError):
         tools.get_income_statement("AAPL", period="annual", quarterly=True)
-    multi = tools.compare_financials(tickers=["BRK.B"], quarterly=False, limit=1)
+    ticker.reset_mock()
+    multi = tools.compare_financials(
+        tickers=["BRK.B", "BRK-B"], quarterly=False, limit=1
+    )
+    ticker.assert_called_once_with("BRK-B")
+    assert multi["count"] == 1 and multi["truncated"] is True
+    assert multi["available_periods_by_symbol"] == {"BRK-B": 2}
+    assert multi["currencies"] == {"BRK-B": "USD"}
     assert multi["data"]["BRK-B"] == annual["data"][-1:]
     assert multi["units"] == annual["units"]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        fundamentals.compare_valuations,
+        fundamentals.get_multiple_stocks_earnings,
+        price.get_multiple_stocks_dividends,
+        price.get_multiple_stocks_history,
+    ],
+)
+def test_batches_fetch_once_per_canonical_key_even_on_failure(read):
+    with patch.object(price.yf, "Ticker", side_effect=RuntimeError) as ticker:
+        reply = read(["BRK.B", "MSFT", "BRK-B", "MSFT"])
+    assert ticker.call_count == 2
+    assert [error["symbol"] for error in reply["errors"]] == ["BRK-B", "MSFT"]
+    assert reply["count"] == 0
 
 
 @pytest.mark.asyncio

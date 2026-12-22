@@ -117,6 +117,14 @@ def boundary(ticker: str) -> tuple[str, str, Optional[str]]:
         return cleaned, cleaned, None
 
 
+def unique_tickers(tickers: list[str]) -> list[str]:
+    """One read per output key, retaining the first spelling for retries."""
+    unique: dict[str, str] = {}
+    for ticker in tickers:
+        unique.setdefault(boundary(ticker)[0], ticker)
+    return list(unique.values())
+
+
 def safe_detail(action: str, exc: Exception) -> str:
     """Sanitized error detail — names the operation and exception type only."""
     return f"{action} failed via yfinance ({type(exc).__name__})."

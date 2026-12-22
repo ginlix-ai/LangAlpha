@@ -341,6 +341,23 @@ class TestGetIndustryInfo:
 
 class TestScreenStaleness:
     @patch("plugins.yfinance.yf_market_mcp_server.yf")
+    def test_combined_pages_expose_timestamps_for_scan_wide_freshness(self, mock_yf):
+        newest = 1_793_739_602
+        mock_yf.screen.side_effect = [
+            {"quotes": [{"symbol": "AAPL", "regularMarketTime": newest}], "total": 2},
+            {"quotes": [{"symbol": "MSFT", "regularMarketTime": newest - 86400}], "total": 2},
+        ]
+        filters = [{"operator": "gt", "operands": ["percentchange", 3]}]
+        first = screen_stocks(filters, limit=1)
+        second = screen_stocks(filters, limit=1, offset=first["next_offset"])
+        assert "stale_price" not in second["data"]["quotes"][0]
+        assert second["units"]["quotes.regular_market_time"] == "epoch_seconds"
+        quotes = first["data"]["quotes"] + second["data"]["quotes"]
+        latest = max(q["regular_market_time"] for q in quotes)
+        stale = [q["symbol"] for q in quotes if latest - q["regular_market_time"] > 18 * 3600]
+        assert stale == ["MSFT"]
+
+    @patch("plugins.yfinance.yf_market_mcp_server.yf")
     def test_quotes_that_did_not_trade_in_the_session_are_flagged(self, mock_yf):
         today = 1_793_739_602
         mock_yf.screen.return_value = {

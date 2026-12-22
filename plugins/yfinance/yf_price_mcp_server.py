@@ -54,6 +54,7 @@ from mcp_servers._yf_common import (
     format_datetime,
     minor_unit,
     parse_day,
+    unique_tickers,
     yahoo_error,
 )
 from mcp_servers._yf_output import YahooServer
@@ -416,11 +417,7 @@ def _batch_units(data: dict, prefix: str = "") -> dict:
 def _history_batch(
     tickers: list[str], yf_interval: str, interval: str, window: dict
 ) -> dict:
-    # Keep the first request spelling for each canonical key, including on retries.
-    unique = {}
-    for ticker in tickers:
-        unique.setdefault(boundary(ticker)[0], ticker)
-    tickers = list(unique.values())
+    tickers = unique_tickers(tickers)
     data, errors, cut = {}, [], {}
     budget = _HISTORY_BYTES
     for i, ticker in enumerate(tickers):
@@ -635,7 +632,7 @@ def get_multiple_stocks_dividends(
     errors: list[dict] = []
     total = 0
 
-    for t in symbols:
+    for t in unique_tickers(symbols):
         symbol, yf_symbol, currency = boundary(t)
         try:
             stock = yf.Ticker(yf_symbol)

@@ -1315,8 +1315,8 @@
       "    dict: {statement_type, period, currencies, count, data, units, source,",
       "    successful_tickers, errors?}. data maps symbol to a list of dated",
       "    records like the single-symbol tools. currencies maps each symbol to",
-      "    its reporting currency. count totals all periods. Check errors for",
-      "    missing symbols. If truncated, available_periods_by_symbol maps only",
+      "    its reporting currency. count totals periods across distinct symbols.",
+      "    Check errors for missing symbols. If truncated, available_periods_by_symbol maps only",
       "    symbols missing older periods to their full counts. Retry those symbols",
       "    with limit set to the largest count. On error: {error, detail}."
     ],
@@ -1653,14 +1653,13 @@
   },
   "mcp:yf_market:screen_stocks": {
     "doc_lines": [
-      "Screen equities with Yahoo filters on numeric/categorical criteria.",
-      "Each filter is {operator, operands}; operators: gt, lt, gte, lte, eq, btwn,",
-      "is-in, and, or (nest with and/or; top-level filters are AND-ed). E.g.",
+      "Screen equities with Yahoo filters. Operators: gt, lt, gte, lte, eq, btwn,",
+      "is-in, and, or. Top-level filters use AND. For a gain above 3% use",
       "{\"operator\": \"gt\", \"operands\": [\"percentchange\", 3]}.",
       "",
       "Args:",
-      "    filters: List of filter dicts (see above).",
-      "    sort_field: Field to sort by (default \"percentchange\").",
+      "    filters: List of {operator, operands} dicts.",
+      "    sort_field: Yahoo field (default \"percentchange\").",
       "    sort_asc: Ascending if True (default False).",
       "    limit: Max rows (default 25, max 250).",
       "    offset: Follow next_offset until null. Live pages may repeat or skip rows.",
@@ -1668,8 +1667,10 @@
       "",
       "Returns:",
       "    dict: {count, data, units, source, offset, next_offset}. data.quotes",
-      "    follows sort_field. Quotes may include change_fraction and stale_price",
-      "    (last trade over 18h before the newest). On error: {error, detail}."
+      "    follows sort_field. Quotes may include change_fraction. stale_price",
+      "    flags trades over 18h behind this page's newest trade. Across pages,",
+      "    recompute using the latest regular_market_time (epoch seconds).",
+      "    Freshness is unknown without a timestamp. On error: {error, detail}."
     ],
     "params": [
       "filters",
