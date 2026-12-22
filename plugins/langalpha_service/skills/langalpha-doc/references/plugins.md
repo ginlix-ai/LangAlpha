@@ -13,7 +13,7 @@ Your part is telling them exactly where to go and preparing what they paste or u
 
 **How the user adds one**
 Every server belongs to the account; a workspace only switches it on or off.
-- From the Plugins page: Add, "Add MCP server". It is saved switched off. Once the user switches it on under Connectors it is on in every workspace, new ones included; its scope menu can leave some out and set whether new workspaces start with it.
+- From the Plugins page: Add, "Add MCP server". One that signs in with OAuth is on once the user has signed in; any other is saved switched off until the user switches it on under Connectors. On, it is on in every workspace, new ones included; its scope menu can leave some out and set whether new workspaces start with it.
 - From this workspace: Workspace Settings, MCP tab, "Add server". It is added to the account switched on here only; other workspaces, new ones included, start with it off until the user switches it on there. An edit made on the MCP tab changes the server for every workspace.
 - The form takes one field: a URL, a command such as `npx -y <package>`, or an `{"mcpServers": {...}}` config, from which it takes the first server only. A key pasted into the form stays in the config unless the user presses "Save to vault", which saves it as an account secret.
 - To add several servers, or have keys moved into secrets, the user imports the config instead: "Import servers" on the Plugins page or "Import JSON" on the MCP tab. Both save keys as account secrets, under generated names such as `FX_FX_API_KEY`; "Import servers" leaves the servers switched off, and "Import JSON" switches them on in this workspace only. Write a placeholder such as `<your-api-key>` where a key goes, and the import asks the user for it.
@@ -23,7 +23,7 @@ Every server belongs to the account; a workspace only switches it on or off.
 - A remote server needs a public `https` address: no `http://`, `localhost` or private network address. Legacy SSE servers are accepted but cannot be called; use the server's streamable HTTP address.
 - A local server runs on this computer. Pin its version and run it isolated: `uvx --from '<package>==<version>' <command>` or `npx -y <package>@<version>`. A bare `python`, `python3`, `node` or `uv` command is saved with a warning and breaks when the shared environment changes.
 - A key goes in as a reference to a secret, `${vault:NAME}`, in an environment variable, an argument or a header value (`Bearer ${vault:NAME}` works). A plain `${NAME}` is rejected, and a key in the URL's query string is never moved to secrets, so put it in a header or variable.
-- A server that signs in with OAuth: the user presses Connect on its row under Connectors on the Plugins page, even for one added from a workspace, signs in, and switches it on.
+- A server that signs in with OAuth: adding it opens the sign-in, and nothing is saved until the user finishes it. To sign in again later, the user presses Connect on its row under Connectors on the Plugins page, even for one added from a workspace, which also switches it back on.
 
 **Where its tools appear**
 - A server's tools are Python functions you call from ExecuteCode (computer.md), not tool calls.
