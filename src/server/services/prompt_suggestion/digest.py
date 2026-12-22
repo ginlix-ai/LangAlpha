@@ -12,11 +12,12 @@ from itertools import accumulate, takewhile
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
-from src.server.services.history.projector import STEERING_MARKERS, human_kind
+from src.server.services.history.projector import opens_turn, people_wrote
 
 _CUT = " [...] "
-#: The opening of a message the server posted (a report-back, a wake).
-_NOTICE_OPEN = "<system>"
+#: How many of a turn's messages are kept where they are too long together: the
+#: one it opened on, and the newest.
+_MOST_SAID = 8
 
 
 @dataclass
@@ -26,20 +27,28 @@ class Exchange:
 
     said: list[str] = field(default_factory=list)
     answer: str = ""
+    #: Whether it holds only words sent ahead of the message that opens it.
+    ahead: bool = False
 
 
 def exchanges(messages: Sequence[AnyMessage]) -> list[Exchange]:
     found: list[Exchange] = []
     for message in messages:
+        last = found[-1] if found else None
         if isinstance(message, HumanMessage):
-            kind, text = human_kind(message), message.text.strip()
-            if kind == "plain":
-                notice = text.startswith(_NOTICE_OPEN)
-                found.append(Exchange([] if notice or not text else [text]))
-            elif kind == "steering" and found and text.startswith(STEERING_MARKERS[0].strip()):
-                found[-1].said.append(text.removeprefix(STEERING_MARKERS[0].strip()).strip())
-        elif isinstance(message, AIMessage) and found and not message.tool_calls:
-            found[-1].answer = message.text.strip() or found[-1].answer
+            wrote, opens = people_wrote(message), opens_turn(message)
+            if not (wrote or opens):
+                continue
+            said = [f"User: {w.text}" for w in wrote if w.text]
+            # Words sent mid-turn join the turn unless it had answered already,
+            # and those sent ahead of a turn are answered with its message.
+            if last and not last.answer and (last.ahead or not opens):
+                last.said += said
+                last.ahead &= not opens
+            else:
+                found.append(Exchange(said, ahead=not opens))
+        elif isinstance(message, AIMessage) and last and not message.tool_calls:
+            last.answer = message.text.strip() or last.answer
     return found
 
 
@@ -69,6 +78,12 @@ def clipped(text: str, tokens: int) -> str:
     return text[:head].rstrip() + _CUT + text[len(text) - tail :].lstrip()
 
 
+def _cut(marked: str, tokens: int) -> str:
+    """A marked message with its words within ``tokens``, and who it is from whole."""
+    who, words = marked.split(": ", 1)
+    return f"{who}: {clipped(words, tokens)}"
+
+
 def digest(messages: Sequence[AnyMessage], *, exchange_count: int, tokens: int) -> str:
     """The last ``exchange_count`` exchanges in about ``tokens``, or "" when
     the last turn left no answer to follow. The newest answer may take half;
@@ -82,8 +97,12 @@ def digest(messages: Sequence[AnyMessage], *, exchange_count: int, tokens: int) 
     first = next((e.said[0] for e in all_of_them if e.said), "")
     left, kept = tokens - small, []
     for index, exchange in enumerate(reversed(all_of_them[-exchange_count:])):
-        said = "\n\n".join(f"User: {text}" for text in exchange.said)
-        lines = [clipped(said, small)] if said else []
+        said, share = exchange.said, small
+        if estimated_tokens("\n\n".join(said)) > small:
+            if len(said) > _MOST_SAID:
+                said = said[:1] + said[1 - _MOST_SAID :]
+            share = small // len(said)
+        lines = [_cut(text, share) for text in said]
         if exchange.answer:
             lines.append(f"Assistant: {clipped(exchange.answer, small if index else tokens // 2)}")
         block = "\n\n".join(lines)
@@ -95,5 +114,5 @@ def digest(messages: Sequence[AnyMessage], *, exchange_count: int, tokens: int) 
     kept.reverse()
     blocks = [block for _, block in kept if block]
     if first and not any(first in exchange.said for exchange, _ in kept):
-        blocks.insert(0, f"The conversation began with:\nUser: {clipped(first, small)}\n\nIts latest messages:")
+        blocks.insert(0, f"The conversation began with:\n{_cut(first, small)}\n\nIts latest messages:")
     return "\n\n".join(blocks)
