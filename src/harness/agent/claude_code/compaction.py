@@ -130,10 +130,19 @@ def _since_compaction(entries: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[
     return entries[start:]
 
 
+def session_usage(entries: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, str | None]:
+    """The usage and the model of the session's last request since its last
+    compaction; None and None when it has made none since."""
+    for e in reversed(_since_compaction(entries)):
+        if usage := _usage(e):
+            return usage, e["message"].get("model")
+    return None, None
+
+
 def context_tokens(entries: Sequence[Mapping[str, Any]]) -> int:
     """The context the session's last request since its last compaction sent
     and got back, by its usage; 0 when none has run since."""
-    usage = next((u for e in reversed(_since_compaction(entries)) if (u := _usage(e))), None) or {}
+    usage = session_usage(entries)[0] or {}
     return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
 
 
@@ -141,7 +150,7 @@ def cache_ttl(entries: Sequence[Mapping[str, Any]]) -> int:
     """The life in seconds of the newest cache entries the session wrote:
     five minutes when a request wrote both kinds, since that part expires
     first, or when a compaction is newer than any request, since its summary
-    request writes for five minutes (``_metered``)."""
+    request writes for five minutes (``meter``)."""
     for e in reversed(entries):
         if compacted(e):
             return ttl_seconds("5m")
@@ -153,7 +162,7 @@ def cache_ttl(entries: Sequence[Mapping[str, Any]]) -> int:
     return DEFAULT_TTL
 
 
-def _last_activity(entries: Sequence[Mapping[str, Any]]) -> float:
+def last_activity(entries: Sequence[Mapping[str, Any]]) -> float:
     for e in reversed(entries):
         stamp = e.get("timestamp")
         if isinstance(stamp, str):
@@ -282,7 +291,7 @@ class CompactionRules:
         after a request ended while the cache's life counts from its start, so
         the estimate errs towards warm."""
         settled = self.settled_at.replace(tzinfo=self.settled_at.tzinfo or UTC).timestamp() if self.settled_at else 0.0
-        return max(_last_activity(entries), settled) + cache_ttl(entries)
+        return max(last_activity(entries), settled) + cache_ttl(entries)
 
     async def transcript_note(self, thread_id: str, state: Mapping[str, Any], checkpoint_ns: str = "") -> str:
         """What the compaction summaries in the session records of the run in
@@ -507,7 +516,7 @@ async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, 
             logger.warning("[ClaudeCode] the CLI exited during the compaction", exc_info=True)
             failed = failed or ClaudeTurnFailed("api_error", f"the CLI exited with code {e.exit_code} before it finished")
         if result is not None:
-            await _metered(spec, result)
+            await meter(spec, result.model_usage or {})
         if boundary is None:
             failed = turn_failure(result, errors, plan, failed)
             if failed is None:
@@ -519,7 +528,7 @@ async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, 
             raise failed
         await store.arrived.wait([boundary], SETTLE_TIMEOUT_S)
     finally:
-        await asyncio.shield(_end(client, launcher, prepared))
+        await asyncio.shield(end_launch(client, launcher, prepared))
     return store.drain()
 
 
@@ -541,7 +550,7 @@ def noted(records: SessionRecords) -> SessionRecords:
     return {**records, "entries": [*entries, answer]}
 
 
-async def _end(client: ClaudeSDKClient, launcher: Launcher, prepared: Prepared) -> None:
+async def end_launch(client: ClaudeSDKClient, launcher: Launcher, prepared: Prepared) -> None:
     """Shielded by the caller, as a turn's close is: a second cancellation
     would otherwise leave the CLI and its config dir on the computer."""
     with contextlib.suppress(Exception):
@@ -549,14 +558,15 @@ async def _end(client: ClaudeSDKClient, launcher: Launcher, prepared: Prepared) 
     await launcher.release(prepared)
 
 
-async def _metered(spec: RuntimeSpec, result: ResultMessage) -> None:
-    """Report the summary request to the token tracker as the relay reports a
-    turn's requests, off the messages stream. The CLI streams the request to
-    no one and leaves the result's ``usage`` empty, but counts it in
-    ``model_usage``, alone: a launch's config dir restores no earlier cost.
-    Its cache write comes as one count, read as 5m: the CLI marks that
-    request's cache with no ttl, whatever ``CLAUDE_CODE_PROMPT_CACHE_TTL`` says."""
-    for counts in (result.model_usage or {}).values():
+async def meter(spec: RuntimeSpec, model_usage: Mapping[str, Mapping[str, Any]]) -> None:
+    """Report a launch's one request, a summary's or an aside's, to the token
+    tracker as the relay reports a turn's requests, off the messages stream.
+    The CLI streams the request to no one and leaves the result's ``usage``
+    empty, but counts it in ``model_usage``, alone: a launch's config dir
+    restores no earlier cost. A summary's cache write comes as one count, read
+    as 5m: the CLI marks that request's cache with no ttl, whatever
+    ``CLAUDE_CODE_PROMPT_CACHE_TTL`` says."""
+    for counts in model_usage.values():
         usage = {"input_tokens": counts.get("inputTokens", 0), "output_tokens": counts.get("outputTokens", 0),
                  "cache_read_input_tokens": counts.get("cacheReadInputTokens", 0),
                  "cache_creation_input_tokens": counts.get("cacheCreationInputTokens", 0)}
@@ -572,7 +582,7 @@ async def _metered(spec: RuntimeSpec, result: ResultMessage) -> None:
             relay = ClaudeStreamRelay(model_name=spec.model, metadata=dict(spec.billing), cache=False)
             await relay.feed(events()).ainvoke([], {"tags": [TAG_NOSTREAM]})
         except Exception:
-            logger.warning("[ClaudeCode] the compaction's usage was not reported", exc_info=True)
+            logger.warning("[ClaudeCode] a between-turns request's usage was not reported", exc_info=True)
 
 
 def _messages(entries: Sequence[Mapping[str, Any]]) -> dict[str, str]:

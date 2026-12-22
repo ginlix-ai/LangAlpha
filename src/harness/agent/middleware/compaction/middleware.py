@@ -78,6 +78,8 @@ from harness.agent.middleware.compaction.between_turns import (
     IdleSkipped,
     Measure,
     Parts,
+    Replied,
+    Reply,
     WriteBrief,
     asked,
 )
@@ -115,7 +117,8 @@ from harness.agent.middleware.compaction.notes import (
     last_step_wrote_notes,
     rebuild_notes_ask,
 )
-from harness.agent.middleware.compaction.idle import idle_clock, idle_cut, stamping
+from harness.agent.middleware.compaction import warm
+from harness.agent.middleware.compaction.idle import idle_clock, idle_cut, stamping, unstamp
 from harness.agent.middleware.compaction.rebuild import (
     LAST_ANSWER_KEY,
     StalePinRebuilds,
@@ -384,9 +387,10 @@ class CompactionMiddleware(AgentMiddleware):
         context reaches the threshold, or when the model refuses the view as
         too long, and taking attachments out of what is kept until it fits.
         A call made between turns (``between_turns``) is answered with what
-        it asks instead. With the turn's user on idle compaction, each answer
-        is stamped with when its request started (``stamp_request_start``)."""
-        if isinstance(self._rebuilds, TurnStartRebuilds) and self._rebuilds.idle_compaction:
+        it asks instead. Each of the main agent's answers is stamped with when
+        its request started (``stamp_request_start``), and keeps the stamp
+        with the turn's user on idle compaction."""
+        if isinstance(self._rebuilds, TurnStartRebuilds):
             handler = stamping(handler)
         ensure_message_ids(request.messages)
         between = asked()
@@ -632,7 +636,7 @@ class CompactionMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
         ask: Ask,
-    ) -> Compaction | HumanMessage | dict[str, int] | int | None:
+    ) -> Compaction | HumanMessage | dict[str, int] | int | Replied | None:
         """What a call between turns asks for (see ``between_turns``)."""
         if isinstance(ask, Parts):
             # Ahead of the view: the parts are of what is sent before it.
@@ -653,6 +657,8 @@ class CompactionMiddleware(AgentMiddleware):
             return await self._brief(request, handler, view, ask)
         if isinstance(ask, IdleCompact):
             return await self._idle(request, handler, view)
+        if isinstance(ask, Reply):
+            return await self._reply(request, handler, view, ask)
         # A due thread's summary keeps no turns here too, so the next turn
         # takes the new prompt.
         plan = self._rebuilds.between_turns(request, view, time.time())
@@ -669,6 +675,30 @@ class CompactionMiddleware(AgentMiddleware):
         if plan.waits is not None:
             _log_rebuild("deferred", plan.waits)
         return compaction
+
+    async def _reply(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+        view: list[AnyMessage],
+        ask: Reply,
+    ) -> Replied:
+        """One more message answered on the thread's own request, whose tools
+        and settings stay as the turn sent them so it opens on the entry the
+        turn cached. Never on a fallback model, which would read none of it.
+
+        Raises:
+            CacheCold: The entry is not known to be there; nothing was sent.
+        """
+        warm.unless_warm(request, view, time.time(), due=self._rebuilds.due(request, view))
+        with as_sent(), unstreamed():
+            response = await handler(request.override(messages=[*view, HumanMessage(ask.prompt)]))
+        message = _last_ai(response)
+        _log_usage("reply", message)
+        if message is None:
+            return Replied("", 0, 0)
+        tokens, read, _ = warm.cached_and_written(message)
+        return Replied("" if message.tool_calls else message.text.strip(), tokens, read)
 
     async def _idle(
         self,
@@ -966,6 +996,8 @@ class CompactionMiddleware(AgentMiddleware):
             opened[LAST_ANSWER_KEY] = answer_reading(
                 answer, self._token_threshold, request.model, previous, self._rebuilds
             )
+            if (sent := warm.sent(request, answer)) is not None:
+                opened[LAST_ANSWER_KEY]["sent"] = sent
             idle = idle_clock(
                 request,
                 answer,
@@ -977,6 +1009,9 @@ class CompactionMiddleware(AgentMiddleware):
             )
             if idle is not None:
                 opened["_idle_clock"] = idle
+        stamped = _last_ai(response)
+        if stamped is not None and not getattr(self._rebuilds, "idle_compaction", False):
+            unstamp(stamped)
         return ExtendedModelResponse(
             model_response=response,
             command=Command(

@@ -10,7 +10,7 @@ services/thread_status.py.
 
 import asyncio
 import logging
-from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from harness.agent import parts
 from harness.agent.parts import AgentPart
 from harness.agent.subagents.ceiling import ToolCeiling
+from harness.agent.middleware import compaction as between_turns
 from harness.agent.middleware.runtime_context import TurnContext
 from harness.core.project_context import ProjectContext
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed, claude_replied_last, is_claude_code_model
@@ -87,11 +88,10 @@ class ThreadAgent:
         (``ask_between_turns``), with the project bound as a run binds it, on
         ``values``, the thread's state by default. Raises ``NoCompaction`` when
         the agent compacts nothing (compaction off in its config)."""
-        from harness.agent.middleware.compaction import ask_between_turns
         from harness.core.project_context import project_bound
 
         with self._scope(), project_bound(self.project):
-            return await ask_between_turns(
+            return await between_turns.ask_between_turns(
                 self.graph.agent,
                 self.state.values if values is None else values,
                 ask,
@@ -99,28 +99,39 @@ class ThreadAgent:
                 store=runtime.store,
             )
 
-    async def compact_claude_code(self):
-        """The CLI's own compaction of the thread's Claude Code session
-        (``ClaudeTurn.compact_between_turns``), with the project bound as a
-        run binds it; None when there is nothing to compact."""
+    @contextmanager
+    def _claude_turn(self):
+        """The thread's Claude Code turn, with the project bound as a run
+        binds it."""
         from harness.core.project_context import project_bound
 
         with self._scope(), project_bound(self.project):
-            turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+            yield self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+
+    async def reply(self, prompt: str) -> between_turns.Replied:
+        """The agent's own answer to one more message, off the prompt cache
+        the thread's last turn left, with nothing of it kept (``Reply``, and
+        on a Claude Code thread ``ClaudeTurn.reply_between_turns``). Raises
+        ``CacheCold``, with nothing sent, when that cache may be cold."""
+        if not self.claude_code:
+            return await self.ask(between_turns.Reply(prompt))
+        with self._claude_turn() as turn:
+            return await turn.reply_between_turns(self.state.values, prompt)
+
+    async def compact_claude_code(self):
+        """The CLI's own compaction of the thread's Claude Code session
+        (``ClaudeTurn.compact_between_turns``); None when there is nothing to
+        compact."""
+        with self._claude_turn() as turn:
             return await turn.compact_between_turns(self.state.values)
 
     async def ahead_parts(self) -> dict[str, int]:
         """What the thread's next call sends ahead of its messages, in tokens
         by part: its Claude Code session's (``ClaudeTurn.ahead_parts``), else
         as the agent's own model chain counts them (``Parts``)."""
-        from harness.agent.middleware.compaction import Parts
-        from harness.core.project_context import project_bound
-
         if not self.claude_code:
-            return await self.ask(Parts())
-        with self._scope():
-            with project_bound(self.project):
-                turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
+            return await self.ask(between_turns.Parts())
+        with self._claude_turn() as turn:
             return await turn.ahead_parts(self.state.values)
 
     async def write(self, values: dict, verb: str, *, saver: Any = None) -> bool:
