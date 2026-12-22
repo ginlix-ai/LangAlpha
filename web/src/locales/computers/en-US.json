@@ -299,6 +299,7 @@
       "takeBack": "Take the folder back",
       "takeBackDesc": "Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.",
       "takeBackOwned": "Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.",
+      "takeBackUnfinished": "Keep using {{folder}}. A {{brand}} setup that didn't finish holds it now. If that setup is still running, it won't finish. The files in the folder stay.",
       "newFolder": "Use a new folder",
       "newFolderDesc": "Start again in another folder on this machine. The old folder is left as it is.",
       "newFolderLabel": "New folder",

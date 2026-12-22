@@ -45,32 +45,31 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   const hintId = useId();
   const failure = startFailureView(computer)?.failure ?? null;
   const root = computer.root_dir;
-  // A folder another computer holds is the case taking it back is for; a
-  // folder that cannot be used at all is more likely left for a new one.
-  const [choice, setChoice] = useState<FolderChoice>(failure?.code === 'root_dir' ? 'new' : 'take_back');
+  // Taking the folder back keeps this computer's own. A folder that cannot be
+  // used at all is more likely left for a new one, and so is one a computer
+  // that finished its setup holds, where this one never finished its own.
+  const neverBuilt = computer.provider_ref === null;
+  const [choice, setChoice] = useState<FolderChoice>(
+    failure?.code === 'root_dir' || (failure?.owner_unfinished === false && neverBuilt) ? 'new' : 'take_back',
+  );
   const [newFolder, setNewFolder] = useState(() => suggestedNewFolder(root));
   // The body last sent, so a refusal is read against the folder it was about.
   const [sent, setSent] = useState<ComputerReinstall | null>(null);
+  // The failure a refusal proved out of date, by its time, so a later request
+  // does not bring its description back; a newer failure is shown as it is.
+  const [outdatedAt, setOutdatedAt] = useState<string | null>(null);
 
   const typed = newFolder.trim();
   // Taken back only from the computer shown holding it: one that marked the
-  // folder since is refused, for the user to see before choosing again.
-  const takeBack: ComputerReinstall = failure?.owner
-    ? { folder: 'take_back', take_over: failure.owner }
-    : { folder: 'take_back' };
+  // folder since, or finished the setup described as unfinished, is refused,
+  // for the user to see before choosing again.
+  const takeBack: ComputerReinstall = {
+    folder: 'take_back',
+    ...(failure?.owner && { take_over: failure.owner }),
+    ...(failure?.owner_unfinished && { take_over_unfinished: true }),
+  };
   const body: ComputerReinstall | null =
     choice === 'take_back' ? takeBack : typed && typed !== root ? { folder: 'new', root_dir: typed } : null;
-
-  const send = (next: ComputerReinstall) => {
-    setSent(next);
-    onSubmit(next);
-  };
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (busy || !body) return;
-    send(body);
-  };
 
   const refusal = error && !busy ? restartRefusal(error, t, 'reinstall') : null;
   // Taking the new folder is offered only while it is still the one refused.
@@ -83,24 +82,54 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       ? { folder: 'take_back' as const, take_over: refusal.takeOver }
       : null;
 
+  // The setup described as unfinished has finished since: the refusal says
+  // what holds the folder now.
+  const outdated = Boolean(
+    failure?.owner_unfinished &&
+      ((sent?.folder === 'take_back' && refusal?.takeOver) || outdatedAt === failure.at),
+  );
+
+  const send = (next: ComputerReinstall) => {
+    if (outdated && failure) setOutdatedAt(failure.at);
+    setSent(next);
+    onSubmit(next);
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !body) return;
+    send(body);
+  };
+
   const backupOn = computer.files_backup !== false;
   // A folder that cannot be used at all is no other computer's to take back.
   const canTakeBack = failure?.code !== 'root_dir';
+  const takeBackDescription = () => {
+    if (failure?.owner_unfinished && !outdated) {
+      return t(
+        'computers:computer.reinstall.takeBackUnfinished',
+        "Keep using {{folder}}. A {{brand}} setup that didn't finish holds it now. If that setup is still running, it won't finish. The files in the folder stay.",
+        { folder: root },
+      );
+    }
+    if (failure?.owner) {
+      return t(
+        'computers:computer.reinstall.takeBackOwned',
+        'Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.',
+        { folder: root },
+      );
+    }
+    return t(
+      'computers:computer.reinstall.takeBackDesc',
+      'Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.',
+      { folder: root },
+    );
+  };
   const choices: RadioCardOption<FolderChoice>[] = [
     {
       value: 'take_back',
       title: t('computers:computer.reinstall.takeBack', 'Take the folder back'),
-      description: failure?.owner
-        ? t(
-            'computers:computer.reinstall.takeBackOwned',
-            'Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.',
-            { folder: root },
-          )
-        : t(
-            'computers:computer.reinstall.takeBackDesc',
-            'Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.',
-            { folder: root },
-          ),
+      description: takeBackDescription(),
       disabled: busy,
     },
     {
@@ -139,7 +168,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
+        {failure && !outdated && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
         <RadioCardGroup
           options={options}
           value={choice}

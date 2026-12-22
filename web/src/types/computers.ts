@@ -266,6 +266,9 @@ export interface ComputerStartFailure {
   /** On `folder_marked`: the computer whose folder it is, one this account
    *  does not have. */
   owner?: string | null;
+  /** On `folder_marked`: whether that computer's setup never finished, so
+   *  nothing has run there. Null or absent where the server doesn't know. */
+  owner_unfinished?: boolean | null;
   remedy: StartFailureRemedy;
   at: string;
 }
@@ -276,6 +279,8 @@ export type ComputerReinstall =
       folder: 'take_back';
       /** The computer the user was shown holding the folder (`start_failure.owner`). */
       take_over?: string;
+      /** The user was told that computer never finished its setup, so one that has since is refused. */
+      take_over_unfinished?: boolean;
     }
   | {
       folder: 'new';
