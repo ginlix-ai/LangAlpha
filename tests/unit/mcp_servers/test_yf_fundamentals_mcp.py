@@ -322,7 +322,50 @@ class TestGetEarningsData:
 # ============================================================================
 
 
+@pytest.mark.parametrize(
+    ("read", "attribute"),
+    [
+        (get_income_statement, "income_stmt"),
+        (get_balance_sheet, "balance_sheet"),
+        (get_cash_flow, "cashflow"),
+    ],
+)
+@patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
+def test_statement_limit_counts_only_nonempty_periods(
+    ticker, read, attribute, mock_financial_df
+):
+    mock_financial_df[pd.Timestamp("2024-06-30")] = None
+    setattr(ticker.return_value, attribute, mock_financial_df)
+    cut = read("AAPL", period="annual", limit=1)
+    assert cut["truncated"] is True
+    assert cut["available_periods"] == 2
+    assert [row["date"] for row in cut["data"]] == ["2024-03-31"]
+
+    full = read("AAPL", period="annual", limit=cut["available_periods"])
+    assert full["count"] == 2 and full["data"][-1:] == cut["data"]
+    assert "truncated" not in full and "available_periods" not in full
+
+
 class TestCompareFinancials:
+    @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
+    def test_only_cut_symbols_need_a_larger_limit(self, ticker, mock_financial_df):
+        frames = {
+            "AAPL": mock_financial_df,
+            "MSFT": mock_financial_df.iloc[:, :1],
+            "BAD": pd.DataFrame(),
+        }
+        ticker.side_effect = lambda symbol: Mock(quarterly_income_stmt=frames[symbol])
+        cut = compare_financials(list(frames), limit=1)
+        assert cut["count"] == 2 and cut["truncated"] is True
+        assert cut["errors"][0]["symbol"] == "BAD"
+        available = cut["available_periods_by_symbol"]
+        assert available == {"AAPL": 2}
+
+        full = compare_financials(list(available), limit=max(available.values()))
+        assert full["count"] == 2
+        assert full["data"]["AAPL"][-1:] == cut["data"]["AAPL"]
+        assert "truncated" not in full and "available_periods_by_symbol" not in full
+
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_success(self, mock_ticker_cls, mock_financial_df):
         mock_stock = Mock()
@@ -353,6 +396,7 @@ class TestCompareFinancials:
         assert "BAD" not in result["data"]
         assert result["errors"][0]["error"] == "not_found"
         assert result["errors"][0]["symbol"] == "BAD"
+        assert "truncated" not in result and "available_periods_by_symbol" not in result
 
     def test_invalid_statement_type(self):
         result = compare_financials(["AAPL"], statement_type="invalid")

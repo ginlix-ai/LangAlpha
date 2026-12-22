@@ -43,6 +43,7 @@ from mcp_servers._schemas import (
     RECORDS_BY_KEY,
     STR,
     STR_LIST,
+    TRUNCATED,
     described,
     market_envelope_schema,
     output_model,
@@ -78,13 +79,14 @@ def _period(value):
 Period = Annotated[Literal["quarter", "annual"], BeforeValidator(_period)]
 
 
-def _serialize_dataframe(df: pd.DataFrame, limit: int) -> list[dict]:
+def _serialize_dataframe(df: pd.DataFrame, limit: int) -> tuple[list[dict], int]:
     """Yahoo stores periods as columns, sometimes with entirely empty dates."""
-    frame = df.dropna(axis=1, how="all").sort_index(axis=1).iloc[:, -limit:]
-    return [
+    frame = df.dropna(axis=1, how="all").sort_index(axis=1)
+    rows = [
         {"date": format_datetime(day), **clean_value(series.to_dict())}
-        for day, series in frame.items()
+        for day, series in frame.iloc[:, -limit:].items()
     ]
+    return rows, len(frame.columns)
 
 
 def _financial_currency(stock: yf.Ticker) -> str | None:
@@ -147,19 +149,37 @@ def _statement(symbol: str, kind: str, period: str, limit: int) -> dict:
             return make_error(
                 "not_found", f"No {kind} statement for {symbol}.", symbol=symbol
             )
-        data = _serialize_dataframe(df, limit)
-        return make_response(
+        data, available = _serialize_dataframe(df, limit)
+        result = make_response(
             data,
             source=SOURCE,
             symbol=symbol,
             count=len(data),
+            truncated=available > limit,
             period=period,
             limit=limit,
             quarterly=quarterly,
             currency=_financial_currency(stock),
         )
+        if available > limit:
+            result["available_periods"] = available
+        return result
     except Exception as e:  # noqa: BLE001
         return yahoo_error("Financial statement", e, symbol=symbol)
+
+
+_STATEMENT_ECHO = {
+    "period": STR,
+    "quarterly": BOOL,
+    "limit": INT,
+    "truncated": TRUNCATED,
+}
+_SINGLE_STATEMENT_ECHO = {
+    **_STATEMENT_ECHO,
+    "available_periods": described(
+        INT, "When truncated, repeat with this limit to include all older periods."
+    ),
+}
 
 
 _OUT_GET_INCOME_STATEMENT = output_model(
@@ -167,7 +187,7 @@ _OUT_GET_INCOME_STATEMENT = output_model(
     market_envelope_schema(
         RECORDS,
         frame=("symbol", "currency"),
-        echo={"period": STR, "quarterly": BOOL, "limit": INT},
+        echo=_SINGLE_STATEMENT_ECHO,
     ),
 )
 
@@ -186,6 +206,7 @@ def get_income_statement(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, revenue, net_income, eps, ...} in reporting currency.
+        If truncated, older periods were omitted. Repeat with limit=available_periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "income", period, limit)
@@ -196,7 +217,7 @@ _OUT_GET_BALANCE_SHEET = output_model(
     market_envelope_schema(
         RECORDS,
         frame=("symbol", "currency"),
-        echo={"period": STR, "quarterly": BOOL, "limit": INT},
+        echo=_SINGLE_STATEMENT_ECHO,
     ),
 )
 
@@ -215,6 +236,7 @@ def get_balance_sheet(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, total_assets, total_debt, ...} in reporting currency.
+        If truncated, older periods were omitted. Repeat with limit=available_periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "balance", period, limit)
@@ -225,7 +247,7 @@ _OUT_GET_CASH_FLOW = output_model(
     market_envelope_schema(
         RECORDS,
         frame=("symbol", "currency"),
-        echo={"period": STR, "quarterly": BOOL, "limit": INT},
+        echo=_SINGLE_STATEMENT_ECHO,
     ),
 )
 
@@ -244,6 +266,7 @@ def get_cash_flow(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, operating_cash_flow, capital_expenditure, ...} in reporting currency.
+        If truncated, older periods were omitted. Repeat with limit=available_periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "cash", period, limit)
@@ -374,9 +397,11 @@ _OUT_COMPARE_FINANCIALS = output_model(
         RECORDS_BY_KEY,
         echo={
             "statement_type": STR,
-            "period": STR,
-            "limit": INT,
-            "quarterly": BOOL,
+            **_STATEMENT_ECHO,
+            "available_periods_by_symbol": described(
+                {"type": "object", "additionalProperties": INT},
+                "Total periods available for each symbol that lost older periods.",
+            ),
             "currencies": described(
                 OBJECT, "Reporting currency per symbol, where Yahoo declares one."
             ),
@@ -409,7 +434,9 @@ def compare_financials(
         successful_tickers, errors?}. data maps symbol to a list of dated
         records like the single-symbol tools. currencies maps each symbol to
         its reporting currency. count totals all periods. Check errors for
-        missing symbols. On error: {error, detail}.
+        missing symbols. If truncated, available_periods_by_symbol maps only
+        symbols missing older periods to their full counts. Retry those symbols
+        with limit set to the largest count. On error: {error, detail}.
     """
     period = _period(period)
     if period not in ("annual", "quarter") or limit < 1:
@@ -428,6 +455,7 @@ def compare_financials(
 
     data: dict[str, list[dict]] = {}
     currencies: dict[str, str] = {}
+    cut: dict[str, int] = {}
     errors: list[dict] = []
     total = 0
 
@@ -439,6 +467,8 @@ def compare_financials(
         symbol = result["symbol"]
         data[symbol] = result["data"]
         total += result["count"]
+        if result.get("truncated"):
+            cut[symbol] = result["available_periods"]
         if currency := result.get("currency"):
             currencies[symbol] = currency
 
@@ -446,6 +476,7 @@ def compare_financials(
         data,
         source=SOURCE,
         count=total,
+        truncated=bool(cut),
         statement_type=statement_type,
         period=period,
         limit=limit,
@@ -453,6 +484,8 @@ def compare_financials(
         currencies=currencies,
         successful_tickers=list(data.keys()),
     )
+    if cut:
+        result["available_periods_by_symbol"] = cut
     if errors:
         result["errors"] = errors
     return result

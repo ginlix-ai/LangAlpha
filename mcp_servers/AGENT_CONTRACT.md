@@ -262,6 +262,10 @@ Rules:
   always falls on the other, and drop a row identical to one already read. A
   vendor refusal part-way through such a walk fails the read: `truncated` means
   only a size cap.
+- Yahoo statements keep the newest nonempty periods. If `truncated` is true,
+  repeat with `limit=available_periods`. For `compare_financials`, retry only
+  the symbols in `available_periods_by_symbol` with the largest count as
+  `limit`. Each count includes the periods already returned.
 - **A paged read carries `offset` and `next_offset` (null on the last page) in
   place of `truncated`**: the caller sized the page, so the read is not cut
   short. `_envelope.page_error` refuses a `limit` over the tool's cap with
