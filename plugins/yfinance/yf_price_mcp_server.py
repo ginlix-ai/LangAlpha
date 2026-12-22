@@ -24,7 +24,6 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 import json
 import math
-from datetime import date
 from typing import Annotated, Any, Optional
 
 import pandas as pd
@@ -50,7 +49,13 @@ from mcp_servers._schemas import (
     market_envelope_schema,
     output_model,
 )
-from mcp_servers._yf_common import boundary, format_datetime, minor_unit, yahoo_error
+from mcp_servers._yf_common import (
+    boundary,
+    format_datetime,
+    minor_unit,
+    parse_day,
+    yahoo_error,
+)
 from mcp_servers._yf_output import YahooServer
 
 SOURCE = "yfinance"
@@ -153,20 +158,17 @@ def _declared_currency(stock: Any) -> Optional[str]:
 
 def _price_scale(
     stock: Any, ref_currency: Optional[str]
-) -> tuple[Optional[str], float]:
-    """Resolve ``(envelope_currency, price_divisor)`` for a fetched ``stock``.
+) -> tuple[Optional[str], float, bool]:
+    """Return currency, divisor and whether Yahoo confirms the scale.
 
-    When yfinance declares a minor-unit quote currency (e.g. GBp), report the
-    major code (GBP) and a divisor to convert price fields; otherwise keep the
-    boundary ``ref_currency`` and a no-op divisor of 1. A listing on a venue
-    the protocol does not know has no boundary currency, so the one yfinance
-    declares for what it served stands in.
+    A venue gives a currency label but cannot tell us whether Yahoo quoted
+    pounds or pence. Keep the label for compatibility when the scale is unknown.
     """
     declared = _declared_currency(stock)
-    minor = minor_unit(declared)
-    if minor is not None:
-        return minor[0], float(minor[1])
-    return ref_currency or declared, 1.0
+    if minor := minor_unit(declared):
+        return minor[0], float(minor[1]), True
+    currency = ref_currency or declared
+    return currency, 1.0, bool(declared and declared == currency)
 
 
 _OHLC_COLUMNS = ("Open", "High", "Low", "Close")
@@ -265,11 +267,7 @@ def _window(period, start_date, end_date):
         window = {"period": period}
     else:
         try:
-            if (
-                not start
-                or not end
-                or date.fromisoformat(start) >= date.fromisoformat(end)
-            ):
+            if not start or not end or parse_day(start) >= parse_day(end):
                 raise ValueError
         except ValueError:
             return make_error(
@@ -295,17 +293,19 @@ def _read_history(
     try:
         stock = yf.Ticker(yf_symbol)
         df = stock.history(interval=yf_interval, **window)
-        currency, divisor = _price_scale(stock, currency)
+        currency, divisor, verified = _price_scale(stock, currency)
         bars = _serialize_history(df, divisor)
         ref = _ref(ticker)
         asset = ref.asset_class if ref else None
-        price = "index" if asset == AssetClass.INDEX else "currency"
+        price = "currency" if verified else "provider"
+        if asset == AssetClass.INDEX:
+            price = "index"
         units = dict.fromkeys(("open", "high", "low", "close"), price)
         units.update(
             volume="shares"
             if asset in (AssetClass.EQUITY, AssetClass.FUND)
             else "provider",
-            dividends="currency_per_share",
+            dividends="currency_per_share" if verified else "provider",
             splits="multiple",
         )
         entry = {
@@ -358,12 +358,12 @@ def get_stock_history(
         end_date: Exclusive YYYY-MM-DD.
 
     Returns:
-        dict: {symbol, interval, period or start_date/end_date, currency, timezone, count, data, units,
-        source, price_treatment, in_progress?}. data: list of {date, open, high,
-        low, close, volume, dividends?, splits?} oldest first; date
-        exchange-local "YYYY-MM-DD[THH:MM:SS]"; major currency units. price_treatment: raw|dividend_adjusted. in_progress: date of the
-        forming bar.
-        On error: {error, detail} — not_found|invalid_argument|unsupported_interval|rate_limited|upstream_error.
+        dict: {symbol, interval, period or start_date/end_date, currency?,
+        timezone?, count, data, units, source, price_treatment, in_progress?}.
+        Bars {date, open, high, low, close, volume, dividends?, splits?} oldest
+        first, exchange-local YYYY-MM-DD[THH:MM:SS]. Check units: provider
+        means scale unverified even with currency. price_treatment is raw or
+        dividend_adjusted. in_progress names the forming bar. On error: {error, detail}.
     """
     yf_interval, echo_interval, err = _resolve_interval(interval)
     if err is not None:
@@ -401,6 +401,16 @@ def _newest_that_fit(entry: dict, excess: int) -> dict | None:
         if excess <= len(str(len(bars))) - len(str(count)):
             return {**entry, "count": count, "data": bars[dropped:]}
     return None
+
+
+def _batch_units(data: dict, prefix: str = "") -> dict:
+    units = {"count": "count"}
+    for series in data.values():
+        for key, unit in series["units"].items():
+            path = prefix + key
+            if units.setdefault(path, unit) != unit:
+                units[path] = "per_row"
+    return units
 
 
 def _history_batch(
@@ -456,12 +466,7 @@ def _history_batch(
     )
     if "start" in window:
         result.update(window)  # Existing scripts page by start/end.
-    result["units"] = {"count": "count"}
-    for series in data.values():
-        for key, unit in series.get("units", {}).items():
-            path = f"data.{key}"
-            if result["units"].setdefault(path, unit) != unit:
-                result["units"][path] = "per_row"
+    result["units"] = _batch_units(data, prefix="data.")
     if errors:
         result["errors"] = errors
     return result
@@ -511,11 +516,12 @@ def get_multiple_stocks_history(
         end_date: Exclusive YYYY-MM-DD.
 
     Returns:
-        dict: {interval, count (total bars), data, units, source, period or start_date/end_date}.
-        data maps canonical symbol to {count, units, currency?, timezone?, price_treatment,
+        dict: {interval, count, data, units, source, period or start_date/end_date}.
+        Each symbol maps to {count, units, currency?, timezone?, price_treatment,
         in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,
-        splits?} oldest first, exchange-local YYYY-MM-DD[THH:MM:SS], major units.
-        If truncated, retry remaining_tickers. partial_symbol keeps newest bars
+        splits?} oldest first, exchange-local YYYY-MM-DD[THH:MM:SS].
+        Per symbol, provider in units means scale unverified.
+        If truncated, retry remaining_tickers. partial_symbol keeps bars
         from earliest_returned. See hint. errors lists {symbol, error, detail}.
         Invalid interval: {error, detail, supported}.
     """
@@ -551,12 +557,12 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, currency, timezone, count, data, units, source,
+        dict: {symbol, currency?, timezone?, count, data, units, source,
         dividend_count, split_count}. data is
         {dividends: [{date, amount}], splits: [{date, ratio}]}, each ascending
         (oldest first); date is exchange-local "YYYY-MM-DD"; amount is per
-        share as paid, in `currency` major units (minor-unit quotes like GBp
-        are converted), not adjusted for later splits; ratio is the split
+        share as paid, before later splits. Check units: currency_per_share
+        uses major units, provider means scale unverified. ratio is the split
         factor (4.0 = 4-for-1); count is dividends + splits. On error:
         {error, detail, symbol} — not_found | upstream_error.
     """
@@ -569,7 +575,7 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
                 "not_found", f"No dividend data for {symbol}.", symbol=symbol
             )
         splits_series = stock.splits
-        resp_currency, divisor = _price_scale(stock, currency)
+        resp_currency, divisor, verified = _price_scale(stock, currency)
 
         dividends = _dividend_records(dividends_series, splits_series, divisor)
         splits = [
@@ -584,6 +590,10 @@ def get_dividends_and_splits(symbol: Ticker) -> _OUT_GET_DIVIDENDS_AND_SPLITS:
             symbol=symbol,
             currency=resp_currency,
             timezone=tz,
+            units={
+                "dividends.amount": "currency_per_share" if verified else "provider",
+                "splits.ratio": "multiple",
+            },
             dividend_count=len(dividends),
             split_count=len(splits),
         )
@@ -613,11 +623,11 @@ def get_multiple_stocks_dividends(
 
     Returns:
         dict: {count, data, units, source, errors?}. data is keyed by canonical symbol
-        → {count, currency?, dividends}; each dividends is a list of
+        → {count, currency?, units, dividends}; each dividends is a list of
         {date, amount} ascending (oldest first), date exchange-local
-        "YYYY-MM-DD", amount per share as paid, in that symbol's major
-        currency units (minor-unit quotes like GBp are converted), not
-        adjusted for later splits; count is the total dividends across
+        "YYYY-MM-DD", amount per share as paid, before later splits. Check
+        each symbol's units: currency_per_share uses major units, provider
+        means scale unverified. count is the total dividends across
         symbols. Failed symbols are omitted from data and listed in errors as
         {error, detail, symbol}.
     """
@@ -636,12 +646,17 @@ def get_multiple_stocks_dividends(
                     )
                 )
                 continue
-            resp_currency, divisor = _price_scale(stock, currency)
+            resp_currency, divisor, verified = _price_scale(stock, currency)
             dividends = _dividend_records(stock.dividends, stock.splits, divisor)
-            entry: dict[str, Any] = {"count": len(dividends)}
+            entry = {
+                "count": len(dividends),
+                "dividends": dividends,
+                "units": {
+                    "dividends.amount": "currency_per_share" if verified else "provider"
+                },
+            }
             if resp_currency:
                 entry["currency"] = resp_currency
-            entry["dividends"] = dividends
             per_ticker[symbol] = entry
             total += len(dividends)
         except Exception as e:  # noqa: BLE001
@@ -653,7 +668,9 @@ def get_multiple_stocks_dividends(
                 )
             )
 
-    result = make_response(per_ticker, source=SOURCE, count=total)
+    result = make_response(
+        per_ticker, source=SOURCE, count=total, units=_batch_units(per_ticker)
+    )
     if errors:
         result["errors"] = errors
     return result

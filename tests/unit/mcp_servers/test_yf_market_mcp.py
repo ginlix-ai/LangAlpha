@@ -223,6 +223,7 @@ class TestGetEarningsCalendar:
         assert result["end"] == "2026-01-31"
         assert "truncated" not in result
         assert result["next_offset"] is None
+        assert result["end_unverified"] is True
         assert result["timezone"] == "America/New_York"
         assert [row["symbol"] for row in result["data"]] == ["AAPL", "SMALL"]
         assert result["data"][0]["event_start_date"] == "2026-01-16T08:30:00"

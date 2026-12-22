@@ -1,6 +1,6 @@
 """Yahoo-specific scales and legacy arguments across generated Python and MCP."""
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
@@ -167,3 +167,135 @@ def test_screen_pages_and_cooldowns(screen):
     assert read("day_gainers", offset=-1)["error"] == "invalid_argument"
     screen.side_effect = YFRateLimitError()
     assert read("day_gainers")["error"] == "rate_limited"
+
+
+@pytest.mark.asyncio
+@patch.object(market.yf, "Industry")
+@patch.object(market.yf, "Sector")
+async def test_overview_failures_and_optional_parent_validate_through_mcp(
+    sector, industry
+):
+    async with Client(market.mcp) as client:
+        sector.return_value.overview = industry.return_value.overview = None
+        args = {"industry": "semiconductors"}
+        for name, kwargs in [
+            ("get_sector_info", {"sector": "technology"}),
+            ("get_industry_info", args),
+        ]:
+            reply = await client.call_tool(name, kwargs)
+            assert not reply.is_error
+            assert reply.structured_content["error"] == "upstream_error"
+
+        item = industry.return_value
+        item.overview = {"market_cap": 100}
+        item.top_performing_companies = item.top_growth_companies = pd.DataFrame()
+        item.sector_key = item.sector_name = None
+        reply = await client.call_tool("get_industry_info", args)
+        data = reply.structured_content["data"]
+        assert data["overview"]["market_cap"] == 100
+        assert data["sector"] is None and data["sector_name"] is None
+
+
+@pytest.mark.parametrize("bad", ["20260101", "2026-W01-4", "2026-02-30"])
+def test_noncanonical_dates_are_refused_before_yahoo(bad):
+    with (
+        patch.object(price.yf, "Ticker") as ticker,
+        patch.object(market.yf, "Calendars") as calendars,
+    ):
+        for fn, arg in [
+            (price.get_stock_history, "AAPL"),
+            (price.get_multiple_stocks_history, ["AAPL"]),
+        ]:
+            assert (
+                fn(arg, start_date=bad, end_date="2026-06-01")["error"]
+                == "invalid_argument"
+            )
+            assert (
+                fn(arg, start_date="2025-12-01", end_date=bad)["error"]
+                == "invalid_argument"
+            )
+        assert (
+            market.get_earnings_calendar(bad, "2026-06-01")["error"]
+            == "invalid_argument"
+        )
+        ticker.assert_not_called()
+        calendars.assert_not_called()
+
+
+@pytest.mark.parametrize("predefined", [True, False])
+def test_screen_paging_without_a_reliable_total(predefined):
+    with patch.object(market.yf, "screen") as screen:
+        if predefined:
+            read, arg = market.get_predefined_screen, "day_gainers"
+        else:
+            read, arg = (
+                market.screen_stocks,
+                [{"operator": "gt", "operands": ["percentchange", 3]}],
+            )
+        screen.return_value = {"quotes": [{"symbol": "AAPL"}, {"symbol": "MSFT"}]}
+        first = read(arg, limit=2)
+        assert first["next_offset"] == 2 and "end_unverified" not in first
+        screen.return_value = {"quotes": [{"symbol": "NVDA"}], "total": "unknown"}
+        last = read(arg, limit=2, offset=first["next_offset"])
+        assert last["next_offset"] is None and last["end_unverified"] is True
+        assert "total" not in last["data"]
+        screen.return_value = {"quotes": [], "total": 4}
+        empty = read(arg, limit=2, offset=2)
+        assert empty["next_offset"] is None and empty["end_unverified"] is True
+        screen.return_value = {"quotes": [{"symbol": "NVDA"}], "total": 3}
+        known = read(arg, limit=2, offset=2)
+        assert known["next_offset"] is None and "end_unverified" not in known
+
+
+@patch.object(price.yf, "Ticker")
+def test_unverified_scale_survives_single_and_mixed_quote_and_dividend_reads(ticker):
+    days = pd.DatetimeIndex(["2026-01-02"])
+
+    def stock(symbol):
+        return Mock(
+            history_metadata={"currency": "USD"} if symbol == "AAPL" else {},
+            info={},
+            dividends=pd.Series([1.5], index=days),
+            splits=pd.Series(dtype=float),
+            history=Mock(
+                return_value=pd.DataFrame(
+                    {
+                        "Open": [45],
+                        "High": [53],
+                        "Low": [44],
+                        "Close": [50],
+                        "Volume": [10],
+                        "Dividends": [1.5],
+                    },
+                    index=days,
+                )
+            ),
+        )
+
+    ticker.side_effect = stock
+    for symbol in ["VOD.L", "PETR4.SA"]:
+        single = price.get_stock_history(symbol)
+        assert single.get("currency") == ("GBP" if symbol == "VOD.L" else None)
+        assert single["data"][0]["close"] == 50
+        assert all(
+            single["units"][k] == "provider"
+            for k in ("open", "high", "low", "close", "dividends")
+        )
+        assert (
+            price.get_dividends_and_splits(symbol)["units"]["dividends.amount"]
+            == "provider"
+        )
+    for fn, key, path, unit in [
+        (price.get_multiple_stocks_history, "close", "data.close", "currency"),
+        (
+            price.get_multiple_stocks_dividends,
+            "dividends.amount",
+            "dividends.amount",
+            "currency_per_share",
+        ),
+    ]:
+        reply = fn(["AAPL", "VOD.L"])
+        assert reply["units"][path] == "per_row"
+        assert reply["data"]["VOD.L"]["units"][key] == "provider"
+        assert reply["data"]["AAPL"]["units"][key] == unit
+    assert price.get_stock_history("^GSPC")["units"]["close"] == "index"

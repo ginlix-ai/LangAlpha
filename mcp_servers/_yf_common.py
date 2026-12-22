@@ -7,7 +7,7 @@ pandas, and market_protocol.
 from __future__ import annotations
 
 import math
-from datetime import tzinfo
+from datetime import date, tzinfo
 from typing import Optional
 
 import pandas as pd
@@ -127,6 +127,14 @@ def yahoo_error(action: str, exc: Exception, **context) -> dict:
 
     code = "rate_limited" if isinstance(exc, YFRateLimitError) else "upstream_error"
     return make_error(code, safe_detail(action, exc), **context)
+
+
+def parse_day(value: str) -> date:
+    """Yahoo accepts calendar dates, not all spellings supported by fromisoformat."""
+    day = date.fromisoformat(value)
+    if day.isoformat() != value:
+        raise ValueError("Expected YYYY-MM-DD")
+    return day
 
 
 def format_datetime(value) -> str:

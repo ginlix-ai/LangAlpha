@@ -138,10 +138,12 @@ not preserve previous output fields or scales. The tool contract is unversioned.
 | Analyst targets in declared GBp | GBP in pounds. Check for `provider` when the currency is missing. |
 | ESG lookup | Yahoo retired the feed. The old call returns `not_found`. |
 
-Yahoo unit paths omit symbol and exchange keys. For mixed history batches,
-read `data[symbol]["units"]`. For major holders, read each row's `unit`.
-Treat `unknown` and `provider` as unverified. A quote currency can differ
-from `financial_currency` on the same listing.
+Yahoo unit paths omit symbol and exchange keys. For mixed history or dividend
+batches, read `data[symbol]["units"]`. A listing can supply a currency code
+without establishing whether Yahoo returned pounds or pence. Verify
+`provider` and `unknown` scales before calculating, even with a currency code.
+A quote currency can differ from `financial_currency` on the same listing.
+For major holders, read each row's `unit`.
 
 On Yahoo screens and the earnings calendar, continue with `offset=next_offset`
 until the cursor is null. The calendar may require one final empty request.
@@ -270,6 +272,12 @@ Rules:
   place of `truncated`**: the caller sized the page, so the read is not cut
   short. `_envelope.page_error` refuses a `limit` over the tool's cap with
   `invalid_argument`, and `_envelope.page` cuts a ranked list into pages.
+- Yahoo screens and earnings calendars use live offsets. Follow `next_offset`
+  until null, even on a calendar page with no rows after filtering. A full
+  page without a total advances by the upstream row count. On a terminal
+  page, `end_unverified: true` means Yahoo did not confirm the end. Rows can
+  move between reads even when a total is present. Deduplicate by symbol
+  (and event for calendars) and disclose possible omissions in exhaustive scans.
 - **Bars missing inside the window say so**: `incomplete: true` beside `data`
   (`make_response(incomplete=...)`) when the source reports sessions missing
   within the window it was asked for (a CN refetch that failed), absent

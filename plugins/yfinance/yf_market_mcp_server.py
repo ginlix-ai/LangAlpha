@@ -17,7 +17,7 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers import _bootstrap  # noqa: F401
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -31,13 +31,20 @@ from mcp_servers._schemas import (
     BOOL,
     INT,
     NULLABLE_INT,
+    NULLABLE_STR,
     OBJECT,
     RECORDS,
     STR,
+    described,
     market_envelope_schema,
     output_model,
 )
-from mcp_servers._yf_common import clean_value, serialize_records, yahoo_error
+from mcp_servers._yf_common import (
+    clean_value,
+    parse_day,
+    serialize_records,
+    yahoo_error,
+)
 from mcp_servers._yf_output import YahooServer, major_prices
 
 SOURCE = "yfinance"
@@ -190,21 +197,42 @@ def get_market_status(
         return yahoo_error("Market status", e, market=market)
 
 
-_PAGE = {"offset": INT, "next_offset": NULLABLE_INT}
+_PAGE = {
+    "offset": INT,
+    "next_offset": NULLABLE_INT,
+    "end_unverified": described(
+        BOOL,
+        "No further offset, but Yahoo did not confirm the end. Live pages may shift.",
+    ),
+}
 _SCREEN = {**OBJECT, "properties": {"quotes": RECORDS, "total": INT}}
 
 
-def _screen_page(result, offset, **echo):
+def _page_cursor(offset: int, count: int, limit: int, total: int | None = None) -> dict:
+    """Use upstream counts before filtering. A live offset is not a snapshot."""
+    end = offset + count
+    if end == total:
+        return {"next_offset": None}
+    if count >= limit or (count and total is not None and end < total):
+        return {"next_offset": end}
+    return {"next_offset": None, "end_unverified": True}
+
+
+def _screen_page(result, offset, limit, **echo):
     quotes = result.get("quotes", [])
     for quote in quotes:
         major_prices(quote)
-    end = offset + len(quotes)
     total = result.get("total")
-    echo["next_offset"] = (
-        end if quotes and isinstance(total, int) and end < total else None
-    )
+    if type(total) is not int or total < 0:
+        result.pop("total", None)
+        total = None
     return make_response(
-        result, source=SOURCE, count=len(quotes), offset=offset, **echo
+        result,
+        source=SOURCE,
+        count=len(quotes),
+        offset=offset,
+        **_page_cursor(offset, len(quotes), limit, total),
+        **echo,
     )
 
 
@@ -234,14 +262,13 @@ def screen_stocks(
         sort_field: Field to sort by (default "percentchange").
         sort_asc: Ascending if True (default False).
         limit: Max rows (default 25, max 250).
-        offset: Rows to skip. Continue with next_offset until null.
+        offset: Follow next_offset until null. Live pages may repeat or skip rows.
+            end_unverified means Yahoo did not confirm the end.
 
     Returns:
         dict: {count, data, units, source, offset, next_offset}. data.quotes
-        follows sort_field. Each quote may include change_fraction and
-        stale_price (true: last trade over 18h before the
-        result's newest quote). On error: {error, detail} —
-        invalid_argument | upstream_error.
+        follows sort_field. Quotes may include change_fraction and stale_price
+        (last trade over 18h before the newest). On error: {error, detail}.
     """
     if error := page_error(limit, offset, 250):
         return error
@@ -279,7 +306,7 @@ def screen_stocks(
                 and newest - last > _STALE_AFTER_SECONDS
             ):
                 q["stale_price"] = True
-        return _screen_page(result, offset)
+        return _screen_page(result, offset, limit)
     except Exception as e:  # noqa: BLE001
         return yahoo_error("Stock screen", e)
 
@@ -310,7 +337,8 @@ def get_predefined_screen(
     Args:
         screen_name: A Yahoo predefined screener name (see above).
         limit: Maximum results per page (1–250).
-        offset: Rows to skip. Continue with next_offset until null.
+        offset: Follow next_offset until null. Live pages may repeat or skip rows.
+            end_unverified means Yahoo did not confirm the end.
 
     Returns:
         dict: {screen_name, count, data, units, source, offset, next_offset}.
@@ -329,7 +357,7 @@ def get_predefined_screen(
         if error := page_error(limit, offset, 250):
             return error
         result = clean_value(yf.screen(screen_name, count=limit, offset=offset))
-        return _screen_page(result, offset, screen_name=screen_name)
+        return _screen_page(result, offset, limit, screen_name=screen_name)
     except Exception as e:  # noqa: BLE001
         return yahoo_error("Predefined screen", e)
 
@@ -371,8 +399,9 @@ def get_earnings_calendar(
         offset, truncated?, next_offset}. Rows {symbol, company, market_cap,
         event_start_date, timing, eps_estimated, eps_actual, surprise_fraction}
         by market cap descending within each page. Times are local to timezone.
-        Repeat with offset=next_offset until null, even if
-        date filtering left no rows. On error: {error, detail}.
+        Follow next_offset until null, even on filtered-empty pages.
+        end_unverified means Yahoo did not confirm the end. Live pages may
+        repeat or skip rows. On error: {error, detail}.
     """
     bounds = dict(
         start_date=start_date,
@@ -384,8 +413,8 @@ def get_earnings_calendar(
     if error := page_error(limit, offset, _CALENDAR_ROWS):
         return error
     try:
-        first = date.fromisoformat(start_date)
-        after = date.fromisoformat(end_date) + timedelta(days=1)
+        first = parse_day(start_date)
+        after = parse_day(end_date) + timedelta(days=1)
         if first >= after:
             raise ValueError
     except (ValueError, OverflowError):
@@ -401,11 +430,9 @@ def get_earnings_calendar(
         rows = cal.get_earnings_calendar(
             filter_most_active=False, limit=limit, offset=offset, force=True
         )
-        cut = (
-            {"truncated": True, "next_offset": offset + len(rows)}
-            if len(rows) >= limit
-            else {"next_offset": None}
-        )
+        cut = _page_cursor(offset, len(rows), limit)
+        if cut["next_offset"] is not None:
+            cut["truncated"] = True  # Legacy calendar clients check this flag.
         if rows.empty:
             return make_response(
                 [], source=SOURCE, timezone=_CALENDAR_ZONE, **bounds, **cut
@@ -492,11 +519,16 @@ def get_sector_info(
     """
     try:
         s = yf.Sector(sector)
+        overview = s.overview
+        if overview is None:
+            return make_error(
+                "upstream_error", "Yahoo returned no sector overview.", sector=sector
+            )
         top_companies = serialize_records(s.top_companies)
         industries = serialize_records(s.industries)
         return make_response(
             {
-                "overview": clean_value(s.overview),
+                "overview": clean_value(overview),
                 "top_companies": top_companies,
                 "top_etfs": clean_value(s.top_etfs) or {},
                 "industries": industries,
@@ -518,8 +550,8 @@ _OUT_GET_INDUSTRY_INFO = output_model(
                 "overview": OBJECT,
                 "top_performing_companies": RECORDS,
                 "top_growth_companies": RECORDS,
-                "sector": STR,
-                "sector_name": STR,
+                "sector": NULLABLE_STR,
+                "sector_name": NULLABLE_STR,
             },
         },
         echo={"industry": STR},
@@ -542,18 +574,25 @@ def get_industry_info(
     Returns:
         dict: {industry, count, data, units, source}. data is {overview,
         top_performing_companies, top_growth_companies, sector,
-        sector_name}: overview is a snake_case dict, the two company lists are
+        sector_name}. Parent sector fields may be null. The company lists are
         snake_case records (name, ytd_return, last_price/target_price or
         growth_estimate). count is top_performing + top_growth. On error:
         {error, detail} with error upstream_error.
     """
     try:
         i = yf.Industry(industry)
+        overview = i.overview
+        if overview is None:
+            return make_error(
+                "upstream_error",
+                "Yahoo returned no industry overview.",
+                industry=industry,
+            )
         top_performing = serialize_records(i.top_performing_companies)
         top_growth = serialize_records(i.top_growth_companies)
         return make_response(
             {
-                "overview": clean_value(i.overview),
+                "overview": clean_value(overview),
                 "top_performing_companies": top_performing,
                 "top_growth_companies": top_growth,
                 "sector": i.sector_key,
