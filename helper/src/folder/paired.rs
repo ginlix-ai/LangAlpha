@@ -12,6 +12,46 @@ use russh::keys::PublicKey;
 use super::{PAIRED, field, put, required};
 use crate::{clock, keys};
 
+/// 0.6.0 used the direct host and a different path. Keep that wire format
+/// separate so an older helper never tries a split route on the wrong host.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebSocket {
+    Disabled,
+    Gateway,
+    Edge(String),
+}
+
+impl WebSocket {
+    fn parse(text: &str) -> Result<Self> {
+        if let Some(host) = field(text, "gateway_wss_host") {
+            // A DNS name only. The scheme, port and path belong to the helper.
+            if field(text, "gateway_wss").is_some()
+                || host.len() > 253
+                || !host.split('.').all(|label| {
+                    (1..=63).contains(&label.len())
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                || !host
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
+            {
+                bail!("invalid gateway_wss_host");
+            }
+            return Ok(Self::Edge(host.into()));
+        }
+        Ok(if field(text, "gateway_wss") == Some("1") {
+            Self::Gateway
+        } else {
+            Self::Disabled
+        })
+    }
+}
+
 /// What a pairing leaves: the tunnel the deployment set up and the key it logs
 /// in with. One file, replaced whole and only once a pairing fully succeeded,
 /// so a pairing that fails leaves the machine as it was.
@@ -22,7 +62,7 @@ pub struct Paired {
     pub gateway_port: u16,
     /// The gateway's `known_hosts` line, as the deployment gave it.
     pub gateway_pin: String,
-    pub websocket: bool,
+    pub websocket: WebSocket,
     /// The deployment's `authorized_keys` line, as it gave it.
     pub authorized_key: String,
     /// The deployment's API the pairing ran against, as `https://host/api/v1`,
@@ -47,7 +87,7 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub pin: PublicKey,
-    pub websocket: bool,
+    pub websocket: WebSocket,
 }
 
 impl Paired {
@@ -60,7 +100,7 @@ impl Paired {
             gateway_port: required(answer, "gateway_port")?
                 .parse()
                 .context("gateway_port")?,
-            websocket: field(answer, "gateway_wss") == Some("1"),
+            websocket: WebSocket::parse(answer)?,
             gateway_pin: required(answer, "known_hosts")?.into(),
             authorized_key,
             api: None,
@@ -120,10 +160,10 @@ impl Paired {
     }
 
     fn render(&self) -> String {
-        let wss = if self.websocket {
-            "gateway_wss=1\n"
-        } else {
-            ""
+        let wss = match &self.websocket {
+            WebSocket::Disabled => String::new(),
+            WebSocket::Gateway => "gateway_wss=1\n".into(),
+            WebSocket::Edge(host) => format!("gateway_wss_host={host}\n"),
         };
         let api = self
             .api
@@ -150,7 +190,7 @@ impl Paired {
             host: self.gateway_host.clone(),
             port: self.gateway_port,
             pin: self.gateway_key()?,
-            websocket: self.websocket,
+            websocket: self.websocket.clone(),
         })
     }
 
@@ -203,6 +243,41 @@ mod tests {
     use crate::folder::tests::{key_line, paired};
 
     #[test]
+    fn separate_websocket_host_survives_updates_without_changing_ssh_identity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let original = paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?;
+        let mut record = Paired::parse(&format!(
+            "{}gateway_wss_host=api.example.org\n",
+            original.render()
+        ))?;
+        record.keep_awake = Some(true);
+        record.save(dir.path())?;
+        assert!(!record.render().contains("gateway_wss=1"));
+        let target = Paired::load(dir.path())?.unwrap().target()?;
+        assert_eq!(target.websocket, WebSocket::Edge("api.example.org".into()));
+        assert_eq!(target.host, original.gateway_host);
+        assert_eq!(target.pin, original.gateway_key()?);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_malformed_websocket_hosts() {
+        for host in [
+            "https://example.org",
+            "user@example.org",
+            "a.b:443",
+            "a..b",
+            "-a.b",
+            "127.0.0.1",
+            "api.123",
+            "a.b/extra",
+            "a.b\ngateway_wss=1",
+        ] {
+            assert!(WebSocket::parse(&format!("gateway_wss_host={host}")).is_err());
+        }
+    }
+
+    #[test]
     fn keeps_the_paired_record_whole() -> Result<()> {
         let answer = format!(
             "tunnel_id=7c9e6679-7425-40de-944b-e07fc1f90ae7\ngateway_host=gw.example.com\n\
@@ -233,7 +308,7 @@ mod tests {
     fn keeps_what_the_gateway_told_of_the_computer() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let record = Paired {
-            websocket: true,
+            websocket: WebSocket::Gateway,
             keep_awake: Some(false),
             ..paired("7c9e6679-7425-40de-944b-e07fc1f90ae7")?
         };

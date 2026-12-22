@@ -141,7 +141,7 @@ pub async fn offer(
 // Let the server diagnose the route this helper actually accepted.
 fn confirmation(mut form: Form, paired: &Paired) -> Form {
     form.push(("tunnel_id", paired.tunnel_id.clone()));
-    if paired.websocket {
+    if paired.websocket != crate::folder::WebSocket::Disabled {
         form.push(("gateway_wss", "1".into()));
     }
     form
@@ -400,7 +400,7 @@ mod tests {
                 tunnel_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".into(),
                 gateway_host: "gw.example.com".into(),
                 gateway_port: 2222,
-                websocket: false,
+                websocket: crate::folder::WebSocket::Disabled,
                 gateway_pin: pin,
                 authorized_key: authorized.clone(),
                 api: None,
@@ -410,15 +410,16 @@ mod tests {
         );
         let direct = confirmation(Vec::new(), &paired);
         assert_eq!(direct, vec![("tunnel_id", paired.tunnel_id)]);
-        let with_wss =
-            tunnel(200, &format!("{answer}\ngateway_wss=1"), authorized.clone()).unwrap();
-        assert_eq!(
-            confirmation(Vec::new(), &with_wss),
-            vec![
-                ("tunnel_id", with_wss.tunnel_id),
-                ("gateway_wss", "1".into())
-            ]
-        );
+        for offer in ["gateway_wss=1", "gateway_wss_host=api.example.org"] {
+            let with_wss = tunnel(200, &format!("{answer}\n{offer}"), authorized.clone()).unwrap();
+            assert_eq!(
+                confirmation(Vec::new(), &with_wss),
+                vec![
+                    ("tunnel_id", with_wss.tunnel_id),
+                    ("gateway_wss", "1".into())
+                ]
+            );
+        }
         let taken = "This account already has 5 machines connecting out to LangAlpha.";
         let refused = tunnel(409, taken, authorized.clone()).unwrap_err();
         assert_eq!(refused.user_message(), taken);

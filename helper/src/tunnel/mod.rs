@@ -355,7 +355,7 @@ pub async fn hold(gateway: Arc<Gateway>, machine: Arc<Machine>, link: watch::Sen
             .await
             .unwrap_or_else(|e| {
                 warn!(attempt, "Tunnel down: {e:#}");
-                update(&link, |link| link.down(Some(format!("{e:#}"))));
+                update(&link, |link| link.down(Some(transport::health_error(&e))));
                 Ended::Dropped
             });
         if gateway.superseded() {

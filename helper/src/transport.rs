@@ -1,5 +1,6 @@
 //! Transport selection ends before SSH sees a byte. A refused key or login
 //! must never trigger another attempt through a different route.
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,14 +8,16 @@ use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use rustls_platform_verifier::BuilderVerifierExt;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream,
+};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
 use crate::failure::Failure;
-use crate::folder::Target;
+use crate::folder::{Target, WebSocket};
 use crate::socket::{WriteWatch, give_up_unacked};
 
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -23,6 +26,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 pub struct Connection {
     pub stream: Box<dyn Stream>,
     pub websocket: bool,
+    pub peer: Option<IpAddr>,
 }
 
 const FRAME: usize = 64 * 1024;
@@ -40,7 +44,25 @@ impl std::fmt::Display for ProxyReached {
     }
 }
 
+/// A failed handshake can name both the relay and the certificate's other hosts.
+/// Keep that chain in the local log and doctor, outside the shared link state.
+pub fn health_error(error: &anyhow::Error) -> String {
+    if error.is::<ProxyReached>() {
+        format!("{ProxyReached} ({})", failure(error))
+    } else {
+        format!("{error:#}")
+    }
+}
+
 pub fn failed_check(error: &anyhow::Error) -> (&'static str, Failure) {
+    if error.downcast_ref::<Failure>() == Some(&Failure::Dns) {
+        let kind = if error.is::<tokio::time::error::Elapsed>() {
+            Failure::TimedOut
+        } else {
+            Failure::Dns
+        };
+        return ("dns_gateway", kind);
+    }
     let name = if error.is::<ProxyReached>() {
         "wss_gateway"
     } else {
@@ -95,64 +117,132 @@ async fn race<T, E>(
     }
 }
 
-async fn tcp(target: &Target, port: u16) -> Result<WriteWatch<TcpStream>> {
+async fn tcp(host: &str, port: u16, deadline: Instant) -> Result<(TcpStream, Option<IpAddr>)> {
+    // Keep the failing phase with the actual attempt. A second lookup in
+    // doctor can resolve a different name or give a different answer.
+    let addresses: Vec<_> = timeout_at(deadline, lookup_host((host, port)))
+        .await
+        .context(Failure::Dns)?
+        .context(Failure::Dns)?
+        .collect();
+    let first = addresses.first().context(Failure::Dns)?;
     // A silent IPv6 route must not exhaust both transport budgets before
     // IPv4 gets a turn. Keep the resolver's preference on healthy networks.
-    let addresses: Vec<_> = lookup_host((target.host.as_str(), port)).await?.collect();
-    let first = addresses.first().context("no gateway address")?;
     let (preferred, other): (Vec<_>, Vec<_>) = addresses
         .iter()
         .copied()
         .partition(|a| a.is_ipv6() == first.is_ipv6());
-    let socket = if other.is_empty() {
-        TcpStream::connect(preferred.as_slice()).await?
-    } else {
-        race(
-            Duration::from_millis(250),
-            TcpStream::connect(preferred.as_slice()),
-            TcpStream::connect(other.as_slice()),
-        )
-        .await
-        .map_err(|(_, e)| e)?
+    let dial = async {
+        if other.is_empty() {
+            TcpStream::connect(preferred.as_slice()).await
+        } else {
+            race(
+                Duration::from_millis(250),
+                TcpStream::connect(preferred.as_slice()),
+                TcpStream::connect(other.as_slice()),
+            )
+            .await
+            .map_err(|(_, e)| e)
+        }
     };
+    let socket = timeout_at(deadline, dial)
+        .await
+        .context("gateway TCP timeout")??;
     if let Err(e) = give_up_unacked(&socket, STALL) {
         tracing::warn!("Could not bound the tunnel's retransmissions: {e}");
     }
-    // Observe progress below TLS. A single WebSocket frame can keep the
-    // SSH pipe full for longer than STALL while the socket is draining.
-    Ok(WriteWatch::new(socket, STALL))
+    let peer = socket.peer_addr().ok().map(|addr| addr.ip());
+    Ok((socket, peer))
+}
+
+// The gateway sends its identification on admission. A middlebox may accept
+// TCP without forwarding SSH. Race only up to this line, never a key or login.
+async fn direct_banner(socket: TcpStream) -> Result<impl Stream> {
+    let (read, write) = socket.into_split();
+    const MAX_LINE: usize = 255;
+    let mut read = BufReader::with_capacity(MAX_LINE, read);
+    let mut prefix = Vec::new();
+    // Match russh's limits on preliminary lines and identification length.
+    for _ in 0..=20 {
+        let start = prefix.len();
+        // russh scans for LF starting at the second byte. A leading bare LF
+        // belongs to the following text and cannot expose a new SSH prefix.
+        prefix.push(read.read_u8().await?);
+        (&mut read)
+            .take((MAX_LINE - 1) as u64)
+            .read_until(b'\n', &mut prefix)
+            .await?;
+        let line = &prefix[start..];
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        // Like russh, treat a non-UTF-8 line as preliminary even with an SSH prefix.
+        if let Ok(id) = std::str::from_utf8(line)
+            && (id.starts_with("SSH-2.0-") || id.starts_with("SSH-1.99-"))
+        {
+            // Give russh the exact bytes, including any buffered key exchange data.
+            return Ok(tokio::io::join(
+                std::io::Cursor::new(prefix).chain(read),
+                write,
+            ));
+        }
+    }
+    bail!("gateway did not send an SSH identification line")
 }
 
 pub async fn connect(target: &Target) -> Result<Connection> {
+    connect_with(target, 443, || {
+        Ok(
+            rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+                .with_safe_default_protocol_versions()?
+                .with_platform_verifier()?
+                .with_no_client_auth(),
+        )
+    })
+    .await
+}
+
+async fn connect_with(
+    target: &Target,
+    https_port: u16,
+    tls: impl FnOnce() -> Result<rustls::ClientConfig>,
+) -> Result<Connection> {
     let direct = async {
-        let socket = timeout(Duration::from_secs(15), tcp(target, target.port))
-            .await
-            .context("gateway TCP timeout")??;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let (socket, peer) = tcp(&target.host, target.port, deadline).await?;
+        let stream: Box<dyn Stream> = if target.websocket == WebSocket::Disabled {
+            Box::new(WriteWatch::new(socket, STALL))
+        } else {
+            let ready = timeout_at(deadline, direct_banner(socket))
+                .await
+                .context("gateway SSH banner timeout")??;
+            Box::new(WriteWatch::new(ready, STALL))
+        };
         Ok(Connection {
-            stream: Box::new(socket),
+            stream,
             websocket: false,
+            peer,
         })
     };
-    if !target.websocket {
-        return direct.await;
-    }
+    let (host, path) = match &target.websocket {
+        WebSocket::Disabled => return direct.await,
+        WebSocket::Gateway => (&target.host, "/langalpha/ssh"),
+        WebSocket::Edge(host) => (host, "/ws/ssh"),
+    };
     let fallback = async {
-        let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-            .with_safe_default_protocol_versions()?
-            .with_platform_verifier()?
-            .with_no_client_auth();
         let deadline = Instant::now() + Duration::from_secs(7);
-        let socket = timeout_at(deadline, tcp(target, 443))
-            .await
-            .context("gateway TCP timeout on port 443")??;
-        let stream = timeout_at(deadline, upgrade(target, socket, config))
-            .await
-            .context(ProxyReached)?
-            .context(ProxyReached)?;
+        let (socket, peer) = tcp(host, https_port, deadline).await?;
+        let stream = timeout_at(deadline, async {
+            upgrade(host, path, socket, tls()?).await
+        })
+        .await
+        .context(ProxyReached)?
+        .context(ProxyReached)?;
         tracing::info!("Connected to the gateway over secure WebSocket");
         Ok(Connection {
             stream: Box::new(stream),
             websocket: true,
+            peer,
         })
     };
     race(FALLBACK_DELAY, direct, fallback)
@@ -165,21 +255,24 @@ pub async fn connect(target: &Target) -> Result<Connection> {
 }
 
 async fn upgrade(
-    target: &Target,
-    socket: WriteWatch<TcpStream>,
+    host: &str,
+    path: &str,
+    socket: TcpStream,
     config: rustls::ClientConfig,
 ) -> Result<DuplexStream> {
-    let name = ServerName::try_from(target.host.clone())?;
+    // Observe progress below TLS. A single WebSocket frame can keep the
+    // SSH pipe full for longer than STALL while the socket is draining.
+    let socket = WriteWatch::new(socket, STALL);
+    let name = ServerName::try_from(host.to_owned())?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, socket)
         .await
         .context(Failure::Tls)?;
-    let host = if target.host.contains(':') {
-        format!("[{}]", target.host)
+    let uri = if host.contains(':') {
+        format!("wss://[{host}]{path}")
     } else {
-        target.host.clone()
+        format!("wss://{host}{path}")
     };
-    let uri = format!("wss://{host}/langalpha/ssh");
     let bounds = WebSocketConfig::default()
         .max_frame_size(Some(FRAME))
         .max_message_size(Some(FRAME));
@@ -248,7 +341,162 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    fn local_target(direct: &TcpListener, websocket: WebSocket) -> Result<Target> {
+        use russh::keys::{Algorithm, PrivateKey};
+        Ok(Target {
+            host: "127.0.0.1".into(),
+            port: direct.local_addr()?.port(),
+            websocket,
+            pin: PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?
+                .public_key()
+                .clone(),
+        })
+    }
+
+    async fn split_host_fixture(
+        name: &str,
+    ) -> Result<(TcpListener, tokio_rustls::TlsAcceptor, rustls::ClientConfig)> {
+        use rustls::pki_types::PrivatePkcs8KeyDer;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let identity = rcgen::generate_simple_self_signed(vec![name.to_owned()])?;
+        let cert = identity.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.clone())?;
+        let server = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())?;
+        let client = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Ok((
+            listener,
+            tokio_rustls::TlsAcceptor::from(Arc::new(server)),
+            client,
+        ))
+    }
+
+    #[tokio::test]
+    async fn certificate_names_stay_out_of_tunnel_health() -> Result<()> {
+        let (listener, server, client) = split_host_fixture("wrong.invalid").await?;
+        let direct = TcpListener::bind("127.0.0.1:0").await?;
+        let target = local_target(&direct, WebSocket::Edge("localhost".into()))?;
+        drop(direct);
+        let port = listener.local_addr()?.port();
+        let edge = async {
+            let (socket, _) = listener.accept().await?;
+            server.accept(socket).await
+        };
+        let (route, _) = timeout(Duration::from_secs(10), async {
+            tokio::join!(connect_with(&target, port, || Ok(client)), edge)
+        })
+        .await?;
+        let error = route
+            .err()
+            .context("accepted a certificate for another host")?;
+        assert_eq!(failed_check(&error), ("wss_gateway", Failure::Tls));
+        assert_eq!(
+            health_error(&error),
+            "WebSocket handshake on port 443 failed (tls)"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn split_host_fallback_uses_the_edge_for_tls_and_http() -> Result<()> {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let (listener, server, client) = split_host_fixture("localhost").await?;
+        let port = listener.local_addr()?.port();
+        // The TCP handshake completes, but this listener never sends an SSH banner.
+        let silent = TcpListener::bind("127.0.0.1:0").await?;
+        let target = local_target(&silent, WebSocket::Edge("localhost".into()))?;
+        const BANNER: &[u8] = b"SSH-2.0-test\r\n";
+        let edge = async {
+            let (socket, _) = listener.accept().await?;
+            let tls = server.accept(socket).await?;
+            assert_eq!(tls.get_ref().1.server_name(), Some("localhost"));
+            #[expect(
+                clippy::result_large_err,
+                reason = "tungstenite requires an HTTP error response"
+            )]
+            let check = |req: &Request, response: Response| {
+                assert_eq!(req.headers()["host"], "localhost");
+                assert_eq!(req.uri(), "/ws/ssh");
+                Ok(response)
+            };
+            let mut ws = tokio_tungstenite::accept_hdr_async(tls, check).await?;
+            ws.send(Message::binary(BANNER)).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        timeout(Duration::from_secs(10), async {
+            let start = Instant::now();
+            let (mut route, ()) =
+                tokio::try_join!(connect_with(&target, port, || Ok(client)), edge)?;
+            assert!(route.websocket);
+            assert!(start.elapsed() >= FALLBACK_DELAY);
+            let mut received = [0; BANNER.len()];
+            route.stream.read_exact(&mut received).await?;
+            assert_eq!(received, BANNER);
+            Ok(())
+        })
+        .await?
+    }
+
+    #[tokio::test]
+    async fn malformed_direct_identification_does_not_suppress_fallback() -> Result<()> {
+        for input in [b"SSH-2.0-\xff\r\n".as_slice(), b"\nSSH-2.0-test\r\n"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let socket = TcpStream::connect(listener.local_addr()?).await?;
+            let (mut peer, _) = listener.accept().await?;
+            peer.write_all(input).await?;
+            peer.shutdown().await?;
+            assert!(direct_banner(socket).await.is_err(), "{input:?}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn direct_banner_replays_fragmented_identification_and_following_bytes() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let socket = TcpStream::connect(listener.local_addr()?).await?;
+        let (mut peer, _) = listener.accept().await?;
+        peer.write_all(b"SSH-2.0-\xff\r\nnotice\r\nSSH-2.").await?;
+        let ready = direct_banner(socket);
+        tokio::pin!(ready);
+        assert!(
+            timeout(Duration::from_millis(20), &mut ready)
+                .await
+                .is_err()
+        );
+        peer.write_all(b"0-test\r\n\x00\x01").await?;
+        peer.shutdown().await?;
+        let mut stream = ready.await?;
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).await?;
+        assert_eq!(
+            received,
+            b"SSH-2.0-\xff\r\nnotice\r\nSSH-2.0-test\r\n\x00\x01"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn direct_only_does_not_wait_for_a_banner() -> Result<()> {
+        let silent = TcpListener::bind("127.0.0.1:0").await?;
+        let target = local_target(&silent, WebSocket::Disabled)?;
+        let route = timeout(Duration::from_secs(2), connect(&target)).await??;
+        assert!(!route.websocket);
+        Ok(())
+    }
+
     #[test]
     fn reports_handshake_failures_without_response_text() {
         use tokio_tungstenite::tungstenite::{Error, http::Response};
@@ -260,11 +508,9 @@ mod tests {
             .context(ProxyReached)
             .context("upgrade");
         assert_eq!(failed_check(&reset), ("wss_gateway", Failure::Reset));
-        let direct = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
-        assert_eq!(
-            failed_check(&direct.into()),
-            ("tcp_gateway", Failure::Reset)
-        );
+        let direct = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert_eq!(failed_check(&direct), ("tcp_gateway", Failure::Reset));
+        assert_eq!(health_error(&direct), direct.to_string());
         let error = anyhow::anyhow!("certificate")
             .context(Failure::Tls)
             .context("gateway");
