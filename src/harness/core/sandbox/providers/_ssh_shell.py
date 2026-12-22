@@ -372,13 +372,15 @@ def mark_running_script(cdir: str) -> str:
     )
 
 
-def delete_script(cdir: str, root: str) -> str:
+def delete_script(cdir: str, root: str, *, unfinished_only: bool = False) -> str:
     """Removes the computer's own folder and the credentials the server put in
     *root* for its processes. Those go only from a root that is its own
     (``own_root_sh``): one it never claimed, or another computer took, may
     hold the owner's or that computer's. Under the claims' hold, so none takes
     the root between that look and the delete; a hold it cannot get deletes
-    nothing. Every other file in the root is the owner's and stays."""
+    nothing. Every other file in the root is the owner's and stays. With
+    *unfinished_only* a computer whose setup has finished stays too: it may
+    finish while the stop before this runs."""
     q = shlex.quote
     computers, me = posixpath.split(cdir)
     layout = SandboxLayout(root)
@@ -389,7 +391,8 @@ def delete_script(cdir: str, root: str) -> str:
         # Nothing was ever set up here, so not even the hold is.
         f'[ -n "$k" ] || [ -e {q(posixpath.join(root, ROOT_MARKER))} ] || exit 0\n'
         f"{CLAIM_HOLD}"
-        'rm -rf -- "$d"\n'
+        + ('[ ! -e "$d/state" ] || exit 0\n' if unfinished_only else "")
+        + 'rm -rf -- "$d"\n'
         f'if {own_root_sh(root, me)} && [ -n "$o$k" ]; then rm -f -- {held} {checks}*; fi\n'
     )
 
@@ -751,7 +754,8 @@ _SUPERVISOR_SH = _proc_or_ps(_SUPERVISOR_LINUX_SH, _SUPERVISOR_PS_SH)
 
 
 def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
-    """Mark the computer stopped and end every process group it left.
+    """Mark the computer stopped, unless its setup never finished, which no
+    ``state`` says (``marked_by``), and end every process group it left.
 
     A group is signalled only while it is proven the record's (``psig``):
     its leader is the process recorded, a zombie one included, or a member
@@ -790,7 +794,9 @@ def stop_script(cdir: str, *, root: bool, computer_root: str = "") -> str:
         mark = (
             BOOT_KEY_SH
             + '__la_sk=; { read -r __la_st __la_sk < "$d/state"; } 2>/dev/null\n'
+            + 'if [ -e "$d/state" ]; then\n'
             + _write_state("stopped", "true")
+            + "fi\n"
             + 'if [ -n "$__la_sk" ] && [ "$__la_sk" != "$__la_k" ]; then\n'
             + '  rm -rf "$d"/sessions/run-*; rm -f "$d"/execs/*; exit 0\n'
             + "fi\n"

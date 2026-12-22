@@ -18,7 +18,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
     connect_failure,
 )
-from src.server.models.computer import StartFailure, StartFailureRemedy
+from src.server.models.computer_start_failure import StartFailure, StartFailureRemedy
 from src.server.utils.error_sanitization import sandbox_failure_http
 
 logger = logging.getLogger(__name__)
@@ -57,9 +57,11 @@ def describe_start_failure(exc: BaseException) -> Dict[str, Any]:
     """
     failure = connect_failure(exc)
     owner: Optional[str] = None
+    owner_unfinished: Optional[bool] = None
     if isinstance(failure, SSHFolderMarked):
         code = SSHFolderMarked.code_name
         owner = failure.owner
+        owner_unfinished = failure.unfinished
         message = str(failure)
     elif failure is not None:
         code = failure.code
@@ -68,7 +70,12 @@ def describe_start_failure(exc: BaseException) -> Dict[str, Any]:
         code = START_FAILED
         detail = sandbox_failure_http(exc).detail
         message = detail if isinstance(detail, str) else str(detail)
-    return {"code": code, "message": message, "owner": owner}
+    return {
+        "code": code,
+        "message": message,
+        "owner": owner,
+        "owner_unfinished": owner_unfinished,
+    }
 
 
 def start_failure_from_row(row: Dict[str, Any]) -> Optional[StartFailure]:

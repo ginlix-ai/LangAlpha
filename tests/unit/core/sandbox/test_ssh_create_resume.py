@@ -30,6 +30,7 @@ from harness.core.sandbox.providers._ssh_shell import (
     delete_script,
     layout_script,
     mark_running_script,
+    stop_script,
 )
 from harness.core.sandbox.providers._ssh_transport import HostFacts, ScriptResult
 from harness.core.sandbox.providers.ssh import SSHProvider
@@ -103,6 +104,26 @@ async def test_a_create_that_lost_its_connection_is_taken_up_by_the_next(machine
 
     assert runtime.id == SSHProvider.sandbox_id_for(COMPUTER)
     assert (Path(machine.root) / "notes.txt").read_text() == "the owner's"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize("finished", [True, False])
+async def test_another_computers_folder_is_refused_and_says_if_it_ever_ran(
+    machine, finished
+):
+    folder = computer_dir(machine.home, OTHER)
+    computers = computers_dir(machine.home)
+    _sh(root_dir_script(machine.root, computers=computers, computer_id=OTHER), machine.home)
+    _sh(layout_script(folder), machine.home)
+    if finished:
+        assert _sh(mark_running_script(folder), machine.home).returncode == 0
+
+    with pytest.raises(SSHFolderMarked) as refused:
+        await machine.provider.create(computer_id=COMPUTER)
+
+    assert (refused.value.owner, refused.value.unfinished) == (OTHER, not finished)
+    assert Path(folder).exists()
 
 
 @pytest.mark.asyncio
@@ -246,6 +267,42 @@ def test_the_create_probe_clears_only_a_removed_computers_mark(
         == (*checked, root)
     )
     assert (tmp_path / ".langalpha" / "computers" / "c1").exists() is not bool(reclaim)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize("finished", ["before the check", "during the stop", None])
+def test_a_take_over_of_an_unfinished_setup_clears_none_that_finished(tmp_path, finished):
+    """It may finish after the failed start and before the owner's click,
+    which said no working computer was there, or while the take-over runs."""
+    from harness.core.sandbox.providers.ssh import _check_root
+
+    home = str(tmp_path.resolve())
+    root, folder = f"{home}/langalpha", computer_dir(home, "c1")
+    claim = root_dir_script(root, computers=computers_dir(home), computer_id="c1")
+    finish = mark_running_script(folder)
+    for script in (claim, layout_script(folder), *([finish] if finished == "before the check" else [])):
+        assert _sh(script, home).returncode == 0
+    stop = stop_script(folder, root=False, computer_root=root)
+
+    async def run(script: str, *, timeout: float, root: bool = False):
+        done = _sh(script, home)
+        if script == stop and finished == "during the stop":
+            assert _sh(finish, home).returncode == 0
+        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
+
+    checked = asyncio.run(
+        _check_root(
+            SimpleNamespace(run=run),
+            root,
+            home=home,
+            reclaim=("c1",),
+            timeout=30,
+            unfinished_only=True,
+        )
+    )
+
+    assert checked.owner == ("c1" if finished else "")
+    assert Path(folder).exists() is bool(finished)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")

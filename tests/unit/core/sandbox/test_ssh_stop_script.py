@@ -60,6 +60,7 @@ def test_a_supervisor_in_its_own_session_ends_with_its_computer(tmp_path):
     (src / "supervisor" / "__main__.py").write_text(_SUPERVISOR)
     cdir = tmp_path / "computers" / "c1"
     cdir.mkdir(parents=True)
+    (cdir / "state").write_text("running\n")
     root = tmp_path / "root"
     other_root = tmp_path / "root-other"
 
@@ -101,6 +102,13 @@ def _stop(cdir) -> None:
     subprocess.run(
         ["bash", "-c", stop_script(str(cdir), root=False)], check=True, timeout=30
     )
+
+
+def test_a_stop_leaves_an_unfinished_setup_reading_as_one(tmp_path):
+    """A take-over cut off after its stop would else find a finished computer."""
+    _stop(tmp_path)
+
+    assert not (tmp_path / "state").exists()
 
 
 def _kill(pid: int) -> None:

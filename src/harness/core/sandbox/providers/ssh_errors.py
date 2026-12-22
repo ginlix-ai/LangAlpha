@@ -185,14 +185,19 @@ class SSHFolderMarked(SSHConnectError):
 
     ``owner`` is that computer's id, from the folder's mark. A create that
     names it as ``take_over`` clears that computer from the machine, as its
-    removal would have, and takes the folder.
+    removal would have, and takes the folder. ``unfinished`` says that
+    computer's setup never finished, so nothing has run there; None where the
+    refusal did not look.
     """
 
     code_name = "folder_marked"
 
-    def __init__(self, message: str, owner: str) -> None:
+    def __init__(
+        self, message: str, owner: str, *, unfinished: bool | None = None
+    ) -> None:
         super().__init__("root_dir", message)
         self.owner = owner
+        self.unfinished = unfinished
 
     def detail(self) -> dict[str, str]:
         """The refusal as an API detail, whose ``owner`` a retry takes over."""

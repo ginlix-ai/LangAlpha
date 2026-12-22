@@ -50,6 +50,7 @@ from harness.core.sandbox.providers._ssh_root import (
     default_root_dirs,
     default_root_marks,
     folder_marked_message,
+    marked_by,
     root_dir_error,
     root_dir_script,
 )
@@ -438,6 +439,7 @@ async def take_over_root(
     tunnel: str | None = None,
     claim_as: str | None = None,
     forget: Sequence[str] = (),
+    unfinished_only: bool = False,
 ) -> None:
     """Stop *owner*, the computer whose mark is on *root_dir*, and clear it
     from the folder, for a create its owner chose to take the folder over.
@@ -449,6 +451,8 @@ async def take_over_root(
     *claim_as*, the computer taking the folder, marks it as its own at once
     (see :func:`claim_root_script`, which *forget* is passed to); a create,
     whose computer has no row yet, leaves that to the first start.
+    *unfinished_only* is for an owner the caller was told never finished its
+    setup: one that has since, up to the delete itself, is refused and kept.
 
     Raises:
         SSHFolderMarked: Another computer's mark is on the folder now.
@@ -481,6 +485,7 @@ async def take_over_root(
                 reclaim=(owner,),
                 timeout=connect_timeout + 20,
                 adopt=False,
+                unfinished_only=unfinished_only,
             )
             if re.match(MACHINE_ID_PATTERN, checked.owner):
                 raise SSHFolderMarked(
@@ -541,6 +546,7 @@ async def _check_root(
     reclaim: Collection[str],
     timeout: float,
     adopt: bool = True,
+    unfinished_only: bool = False,
 ) -> RootCheck:
     """``root_dir_script``'s answer for *root_dir*, checked as the disk
     spells it when the two differ only in case or Unicode normalization
@@ -551,7 +557,8 @@ async def _check_root(
     reach the machine, holds what that removal would have taken: the
     computer's own folder, its processes, and the credentials it kept in
     the root. Those go, as its delete would have taken them, and the folder
-    is checked again. A mark naming any other computer is refused as before.
+    is checked again. A mark naming any other computer is refused as before,
+    and with *unfinished_only* so is one whose setup has finished.
     """
     computers = computers_dir(home)
     script = root_dir_script(root_dir, computers=computers, computer_id=None)
@@ -562,8 +569,8 @@ async def _check_root(
             root_dir = adopted
             script = root_dir_script(root_dir, computers=computers, computer_id=None)
             check = await link.run(script, timeout=timeout)
-    owner = _marked_by(check)
-    if owner not in reclaim:
+    owner, unfinished = _marked_by(check)
+    if owner not in reclaim or (unfinished_only and not unfinished):
         return RootCheck(check.exit_code, owner, root_dir)
     cdir = computer_dir(home, owner)
     stop = await link.run(
@@ -573,16 +580,16 @@ async def _check_root(
         sudo = await link.run(SUDO_CHECK, timeout=timeout)
         if sudo.exit_code == 0:
             await link.run(stop_script(cdir, root=True), timeout=timeout, root=True)
-    await link.run(delete_script(cdir, root_dir), timeout=timeout)
+    await link.run(
+        delete_script(cdir, root_dir, unfinished_only=unfinished_only), timeout=timeout
+    )
     again = await link.run(script, timeout=timeout)
-    return RootCheck(again.exit_code, _marked_by(again), root_dir)
+    return RootCheck(again.exit_code, _marked_by(again)[0], root_dir)
 
 
-def _marked_by(check: ScriptResult) -> str:
-    """The computer whose mark ``root_dir_script`` refused the folder for."""
-    if check.exit_code != 10:
-        return ""
-    return check.stdout.decode(errors="replace").strip()
+def _marked_by(check: ScriptResult) -> tuple[str, bool]:
+    """``marked_by`` where the check refused the folder for a mark."""
+    return marked_by(check.stdout) if check.exit_code == 10 else ("", False)
 
 
 async def run_script(

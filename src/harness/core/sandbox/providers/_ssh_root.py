@@ -146,6 +146,18 @@ def own_root_sh(path: str, computer_id: str) -> str:
     )
 
 
+# What ``root_dir_script`` says after the id of a computer whose folder holds
+# no ``state``, which only the end of its first setup writes: it never ran.
+_UNFINISHED = "unfinished"
+
+
+def marked_by(stdout: bytes) -> tuple[str, bool]:
+    """The computer ``root_dir_script``'s exit 10 names, and whether its setup
+    never finished. It may still be running, so that alone frees no folder."""
+    words = stdout.decode(errors="replace").split()
+    return (words[0] if words else "", _UNFINISHED in words[1:])
+
+
 def root_dir_script(path: str, *, computers: str, computer_id: str | None) -> str:
     """Exit 0 when *path* is, or can become, this computer's own root folder.
 
@@ -168,8 +180,9 @@ def root_dir_script(path: str, *, computers: str, computer_id: str | None) -> st
     keeps a root without the mark when the computer's own folder under
     *computers* exists, so a lost mark does not lock a computer out of its
     files. A root marked by another computer that still exists is refused
-    with exit 10, and the id the mark holds printed; exit 12 prints the
-    folder it checked and the real path it has (``adopted_root``). Claims on
+    with exit 10, saying which and whether it ever ran (``marked_by``); exit
+    12 prints the folder it checked and the real path it has
+    (``adopted_root``). Claims on
     one login run one at a time and make the claiming computer's folder under
     *computers*, so two starts at once cannot both take a folder; exit 15
     is one that waited too long for its turn. Exit 16 is a folder macOS's
@@ -244,7 +257,9 @@ def root_dir_script(path: str, *, computers: str, computer_id: str | None) -> st
         '  if [ -e "$m" ]; then\n'
         '    { read -r o < "$m"; } 2>/dev/null\n'
         '    if [ -n "$o" ] && [ "$o" != "$me" ] && [ -d "$c/$o" ]; then\n'
-        "      printf '%s\\n' \"$o\"; exit 10\n"
+        "      printf '%s\\n' \"$o\"\n"
+        f'      [ -e "$c/$o/state" ] || echo {_UNFINISHED}\n'
+        "      exit 10\n"
         "    fi\n"
         # A listing that fails reads as one with files, never as empty.
         '  elif [ -n "$({ ls -A -- "$w" || echo /; } 2>/dev/null | head -n 1)" ]; then\n'
@@ -353,9 +368,16 @@ def root_dir_error(
     )
 
 
-def folder_marked_message(path: str, host: str) -> str:
+def folder_marked_message(path: str, host: str, *, unfinished: bool = False) -> str:
     """The refusal of a folder another computer marked. The client offers the
-    take-over itself, so a build without the offer reads it as whole."""
+    take-over itself, so a build without the offer reads it as whole. One left
+    by a setup that never finished is the folder to keep, so a start, whose
+    fix is a reinstall, says so."""
+    if unfinished:
+        return (
+            f"{path} on {host} is held by a {get_product().name} setup that didn't "
+            "finish. Reinstall to take the folder back, or choose a new one."
+        )
     return (
         f"{path} on {host} is the folder of a {get_product().name} computer this account "
         "does not have, perhaps one from another account or an earlier "
@@ -379,9 +401,10 @@ def refuse_root(
             f"Another computer's folder is still being set up on {host}"
         )
     if exit_code == 10:
-        owner = stdout.decode(errors="replace").strip()
+        owner, unfinished = marked_by(stdout)
         if re.match(MACHINE_ID_PATTERN, owner):
-            raise SSHFolderMarked(folder_marked_message(path, host), owner)
+            message = folder_marked_message(path, host, unfinished=unfinished)
+            raise SSHFolderMarked(message, owner, unfinished=unfinished)
     error = root_dir_error(exit_code, path=path, user=user, host=host)
     if error is not None:
         raise error

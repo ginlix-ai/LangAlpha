@@ -197,6 +197,7 @@ async def take_back_folder(
     *,
     settings: SSHConfig,
     forget_restores: bool = False,
+    unfinished_only: bool = False,
 ) -> None:
     """Stop *owner* and clear it from the computer's folder as its removal
     would have, then mark the folder as this computer's. Logs in as the
@@ -212,7 +213,8 @@ async def take_back_folder(
 
     Raises:
         ComputerRepairRefused: ``folder_marked``, another computer marked the
-            folder since it was checked.
+            folder since it was checked, or with *unfinished_only*, *owner*
+            finished its setup there.
         SSHConnectError: As :func:`ssh_provider.take_over_root` raises it.
     """
     if owner == machine_id(computer):
@@ -233,6 +235,7 @@ async def take_back_folder(
                 tunnel=target["tunnel_id"],
                 claim_as=machine_id(computer),
                 forget=(SYNC_MARKER_NAME, DEFERRED_MARKER) if forget_restores else (),
+                unfinished_only=unfinished_only,
             )
     except TimeoutError:
         raise SSHConnectError(

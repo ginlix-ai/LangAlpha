@@ -39,12 +39,22 @@ def test_the_server_chooses_the_repair(code, kind, remedy):
     assert sf.remedy_for(code, kind=kind) == remedy
 
 
-def test_a_marked_folder_names_the_computer_whose_mark_it_is():
-    exc = SSHFolderMarked("/home/dev/langalpha on box is the folder of ...", OWNER)
+@pytest.mark.parametrize("unfinished", [True, False])
+def test_a_marked_folder_names_the_computer_whose_mark_it_is(unfinished):
+    exc = SSHFolderMarked(
+        "/home/dev/langalpha on box is the folder of ...", OWNER, unfinished=unfinished
+    )
 
     failure = sf.describe_start_failure(exc)
 
-    assert failure == {"code": "folder_marked", "message": str(exc), "owner": OWNER}
+    assert failure == {
+        "code": "folder_marked",
+        "message": str(exc),
+        "owner": OWNER,
+        "owner_unfinished": unfinished,
+    }
+    row = {"kind": "ssh", "start_failure": {**failure, "at": "2026-10-25T16:33:00+00:00"}}
+    assert sf.start_failure_from_row(row).owner_unfinished is unfinished
 
 
 def test_a_machine_that_paired_elsewhere_is_told_in_its_own_words():
@@ -55,6 +65,7 @@ def test_a_machine_that_paired_elsewhere_is_told_in_its_own_words():
         "code": "paired_elsewhere",
         "message": "mac is now connected elsewhere.",
         "owner": None,
+        "owner_unfinished": None,
     }
 
 

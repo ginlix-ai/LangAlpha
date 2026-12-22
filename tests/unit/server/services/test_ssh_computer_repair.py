@@ -821,6 +821,28 @@ async def test_take_back_is_refused_for_a_computer_its_owner_was_not_shown(
 
 
 @pytest.mark.asyncio
+async def test_a_setup_shown_as_unfinished_is_taken_over_only_while_it_is(rows, monkeypatch):
+    monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=FOREIGN))
+    take_over = AsyncMock(side_effect=_marked(FOREIGN))
+    monkeypatch.setattr(repair.ssh_provider, "take_over_root", take_over)
+    monkeypatch.setattr(repair, "_own_key", AsyncMock(return_value="own-key"))
+
+    with pytest.raises(ComputerRepairRefused) as refused:
+        await _Manager().reinstall_computer(
+            COMPUTER_ID,
+            folder="take_back",
+            root_dir=None,
+            settings=SETTINGS,
+            take_over=FOREIGN,
+            take_over_unfinished=True,
+        )
+
+    assert take_over.await_args.kwargs["unfinished_only"] is True
+    assert (refused.value.code, refused.value.extra.get("owner")) == ("folder_marked", FOREIGN)
+    manager_repair.clear_computer_start_failure.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_take_back_with_no_other_mark_only_starts(rows, monkeypatch):
     monkeypatch.setattr(manager_repair, "folder_owner", AsyncMock(return_value=None))
     take_back = AsyncMock()
