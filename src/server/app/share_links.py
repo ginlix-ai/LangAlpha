@@ -200,7 +200,8 @@ async def get_share_link(code: str, x_user_id: CurrentUserId) -> ShareLinkRespon
     Another user's code is not found rather than forbidden.
     """
     link = await get_link(code)
-    workspace = await db_get_workspace(link.workspace_id) if link else None
+    # A Drive file's link is in no workspace; its page takes them to the file.
+    workspace = await db_get_workspace(link.workspace_id) if link and link.workspace_id else None
     if link is None or workspace is None:
         raise HTTPException(status_code=404, detail="Share link not found")
     if workspace.get("user_id") != x_user_id:

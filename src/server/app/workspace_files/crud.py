@@ -43,7 +43,7 @@ from src.server.database.home_workspace import is_unbound
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_workspace as db_get_workspace
 from src.server.services.workspace_manager import WorkspaceManager
-from src.server.services.artifacts.snapshot import keep_updated_after_change
+from src.server.services.artifacts.following import keep_updated_after_change
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.persistence.download_link import (
     live_download_link,

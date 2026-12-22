@@ -158,6 +158,8 @@ async def publish(
             # A mark changes only where the source is a memo or the file was one.
             if r["memo"] or there["memo"]:
                 await marked_as(dst, await dst.entry(there["id"]), r, actor)
+    # Of every file, since the source may have a new saver and the same bytes.
+    await retention.carry_savers(dst, list(produced), [r["id"] for r in rows if r["kind"] == "file"])
     return Published(
         await dst.entry(root.entry_id),
         await dst.entries(made),

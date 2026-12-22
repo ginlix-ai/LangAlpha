@@ -632,6 +632,7 @@ class Tx:
         head = await self.stored(found.entry_id, found.head_seq)
         assert head is not None  # a live file's head version always exists
         target = await self.write(taken, taken.path, head, actor)
+        await retention.carry_savers(self, [target.entry_id], [found.entry_id])
         # The head lives on as the target's version; earlier versions of the
         # source, or its record as a memo, would end with a notice nobody
         # can restore, so a source with either goes to the trash instead,

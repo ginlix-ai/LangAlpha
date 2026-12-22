@@ -61,7 +61,7 @@ from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact, Version
 from src.server.database.conversation.replay_rows import get_replay_thread_data
 from src.server.database.pool import DATABASE_UNAVAILABLE
-from src.server.database.share_links import KIND_APP
+from src.server.database.share_links import KIND_APP, KIND_DRIVE
 from src.server.services.artifacts import grants as artifact_grants
 from src.server.services.file_grants import grant_prefix, mint_file_grant, seconds_left
 from src.server.services.artifacts.snapshot import (
@@ -145,11 +145,17 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
     else.
 
     The owner reads and comments on the file as it is now, framed through the
-    workspace file grant. A visitor gets a grant for one version at the link's
+    workspace file grant; a Drive file's are sent to it in their Drive. A
+    visitor gets a grant for one version at the link's
     current revision, which each of its files is checked against, so an
     unshare or the next Update ends it and the page asks here again.
     """
     link = access.link
+    place = access.drive_place
+    drive = {"space": place[0], "path": place[1]} if place else None
+    if access.owner and link.kind == KIND_DRIVE:
+        # Their Drive shows the file with everything it does there.
+        return {"kind": "drive", "name": link.display_title, "drive": drive}
     if access.owner:
         grant = await mint_file_grant(link.workspace_id)
         return {
@@ -196,6 +202,10 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
         ),
         "isolated": base is not None,
         "expires_in": seconds_left(visitor.expires_at),
+        # A Drive file's Markdown reads its images from its own folder, and
+        # those it names from the Drive's top without the folders left out.
+        **({"folders_dropped": latest.folders_dropped} if link.kind == KIND_DRIVE else {}),
+        **({"drive": drive} if drive else {}),
     }
 
 

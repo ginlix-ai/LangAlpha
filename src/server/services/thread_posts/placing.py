@@ -36,7 +36,7 @@ from src.server.database import thread_post_files as files_db
 from src.server.models.thread_post import ThreadPost
 from src.server.models.workspace import served_from_mirror
 from src.server.ports.thread_lifecycle_feed import build_lifecycle_event, publish_user_event
-from src.server.services.artifacts.snapshot import keep_updated_after_change
+from src.server.services.artifacts.following import keep_updated_after_change
 from src.server.services.background_starts import schedule_start
 from src.server.services.persistence.transfer import held_bytes_budget
 from src.server.services.served_paths import is_always_hidden_path

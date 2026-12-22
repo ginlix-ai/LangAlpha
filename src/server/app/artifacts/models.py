@@ -30,7 +30,7 @@ from pydantic import (
     model_validator,
 )
 
-from src.server.database.artifacts import RecordKind, one_line
+from src.server.database.artifacts import RecordKind, Shown, one_line
 from src.server.database.artifacts.comments import (
     DRIVE_PICTURE_NAME,
     PICTURE_PATH,
@@ -60,18 +60,41 @@ class ArtifactVersionResponse(BaseModel):
     published_at: datetime
 
 
+#: Who a file's link opens to: anyone with it, members of the owner's
+#: organization, or members of one team of it.
+SharedAudience = Literal["public", "organization", "team"]
+
+
+class AudienceTeam(BaseModel):
+    id: str
+    name: str
+
+
+class DrivePlace(BaseModel):
+    """Where a Drive link's file is."""
+
+    space_id: str
+    #: The folder the space shows as, which its routes take.
+    space: str
+    entry_id: str
+
+
 class ArtifactResponse(BaseModel):
     artifact_id: str
     kind: RecordKind
     code: str
     url: str
-    workspace_id: str
+    #: Null for a Drive link, which is in a space (``drive``).
+    workspace_id: str | None
     #: A file's workspace-relative path, a chart's id (``SYMBOL:timeframe``),
-    #: or a Drive file's entry id.
+    #: a Drive file's entry id on its comment record, and on its link its path
+    #: in its space.
     path: str
     name: str
     shared: bool
     shared_at: datetime | None
+    #: Moves on every share and unshare; sent back in ``LinkShown``.
+    revision: int
     keep_updated: bool
     #: Kept for the owner (their dashboard): versions without sharing.
     kept: bool = False
@@ -87,17 +110,48 @@ class ArtifactResponse(BaseModel):
     #: A link shared before versions whose files are past the caps: visitors
     #: get a 404 until the owner publishes.
     legacy_refused: Literal["too_many_files", "too_many_bytes"] | None = None
-    #: Who the link opens to: anyone with it, or members of the owner's
-    #: organization only.
-    audience: Literal["public", "organization"] = "public"
-    #: The audiences the owner may choose now.
+    audience: SharedAudience = "public"
+    #: The team it opens to, with ``team``. The name is null where the caller
+    #: is not in that team.
+    team_id: str | None = None
+    team_name: str | None = None
+    #: The audiences the caller may choose now; a team is one of ``teams``.
     audiences: list[Literal["public", "organization"]] = Field(
         default_factory=lambda: ["public"]
     )
+    teams: list[AudienceTeam] = Field(default_factory=list)
+    drive: DrivePlace | None = None
 
 
-class AudienceRequest(BaseModel):
-    audience: Literal["public", "organization"]
+class LinkAudience(BaseModel):
+    audience: SharedAudience
+    #: The team, with ``team`` alone.
+    team_id: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def _team(self) -> LinkAudience:
+        if (self.audience == "team") != (self.team_id is not None):
+            raise ValueError("name a team with the team audience, and only then")
+        return self
+
+    @property
+    def stored(self) -> tuple[str | None, str | None]:
+        """The record's ``audience`` and ``audience_team_id``."""
+        return None if self.audience == "public" else "organization", self.team_id
+
+
+class LinkShown(LinkAudience):
+    """The link as the page that asks shows it. Absent from a tab on the
+    previous build, which acts unchecked as it did."""
+
+    revision: int
+
+    def as_record(self) -> Shown:
+        return Shown(self.revision, *self.stored)
+
+
+class AudienceRequest(LinkAudience):
+    shown: LinkShown | None = None
 
 
 class ArtifactLookupResponse(BaseModel):
@@ -139,6 +193,8 @@ class ArtifactPathRequest(BaseModel):
 
 class KeepUpdatedRequest(BaseModel):
     keep_updated: bool
+    #: Checked when it is turned on, which sends out what changed since.
+    shown: LinkShown | None = None
 
 
 class LeftOutRequest(BaseModel):
@@ -295,6 +351,7 @@ class PublishRequest(BaseModel):
     #: ``StatusResponse.page_sha256`` of the reviewed list. Absent from a tab on
     #: the previous build, which publishes unchecked as it did.
     page_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    shown: LinkShown | None = None
 
 
 class PublishResponse(BaseModel):

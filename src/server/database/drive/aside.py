@@ -20,6 +20,7 @@ from __future__ import annotations
 import shlex
 from typing import TYPE_CHECKING
 
+from src.server.database.drive import retention
 from src.server.database.drive.keys import path_key, split_path
 from src.server.database.drive.policy import la_drive
 from src.server.database.drive.records import Actor, Entry
@@ -145,13 +146,15 @@ async def reclaim(tx: Tx, path: str, actor: Actor, *, renaming: str | None = Non
     target = await tx.place(path, 0)
     if memo.deleted_at is None:
         await tx.relocate(memo.entry_id, memo.path, target)
-        await tx.write(None, memo.path, head, actor)
+        copy = await tx.write(None, memo.path, head, actor)
+        await retention.carry_savers(tx, [copy.entry_id], [memo.entry_id])
         return True
     if await tx.live(memo.path) is None:
         # What the command deleted at the other name was the memo's old
         # bytes under that name: they stay in the trash as that delete, under
         # its change number, which is what a restore tells deletes apart by.
         copy = await tx.write(None, memo.path, head, actor)
+        await retention.carry_savers(tx, [copy.entry_id], [memo.entry_id])
         await tx.cur.execute(
             "UPDATE drive_entries c SET deleted_at = m.deleted_at, ended = m.ended,"
             " trash_id = m.trash_id, deleted_by = m.deleted_by, trash_sitting = m.trash_sitting,"

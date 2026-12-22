@@ -209,6 +209,12 @@ KB_TEAM_FOLDER_PREFIX = "kb-team-"
 SHARED_BYTES_PREFIX = "drive-space-"
 
 
+def is_space_owner(user_id: object) -> bool:
+    """Whether an id is a team's or organization's space standing where a
+    person's would (``Space.bytes_owner``)."""
+    return isinstance(user_id, str) and user_id.startswith(SHARED_BYTES_PREFIX)
+
+
 @dataclass(frozen=True)
 class Space:
     space_id: str
