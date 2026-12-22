@@ -935,6 +935,49 @@ def _connected(url="https://api.example.com/mcp"):
     )
 
 
+_ANSWER = {
+    "server_name": "remote_server", "status": "ok", "error": "",
+    "tools": [{"name": "a"}], "discovered_at": "2026-01-01T00:00:00+00:00",
+}
+
+
+@pytest.mark.parametrize(
+    ("connection", "answer", "status", "resynced"),
+    [
+        (None, _ANSWER, 200, 1),
+        (_connected(), _ANSWER, 200, 1),
+        # The kept tools come back with the failure beside them.
+        (None, _ANSWER | {"error": "HTTP 503"}, 200, 0),
+        # A command, or a server sending its own headers while switched off.
+        (None, None, 409, 0),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_refresh_asks_as_the_server_is_signed_in(
+    client, connection, answer, status, resynced
+):
+    by_headers, by_sign_in, resync = (AsyncMock(return_value=answer) for _ in range(3))
+    app = "src.server.app.mcp_catalog"
+    discovery = "src.server.services.mcp_oauth.discovery"
+    with (
+        patch(f"{app}.get_catalog_server", new=AsyncMock(return_value=_row())),
+        patch(f"{app}.get_connection", new=AsyncMock(return_value=connection)),
+        patch(f"{app}.claim_probe_kick", new=AsyncMock(return_value="now")),
+        patch(f"{discovery}.discover_catalog_server", new=by_headers),
+        patch(f"{discovery}.refresh_user_tool_schemas", new=by_sign_in),
+        patch("src.server.services.mcp_oauth.connect.resync_live_sandboxes", new=resync),
+    ):
+        resp = await client.post("/api/v1/mcp/servers/remote_server/refresh-tools")
+
+    assert resp.status_code == status
+    asked, other = (by_sign_in, by_headers) if connection else (by_headers, by_sign_in)
+    asked.assert_awaited_once_with("test-user-123", "remote_server", claimed_at="now")
+    other.assert_not_awaited()
+    assert resync.await_count == resynced
+    if status == 200:
+        assert (resp.json()["tool_count"], resp.json()["error"]) == (1, answer["error"])
+
+
 @pytest.mark.asyncio
 async def test_update_rediscovers_when_fingerprint_moves_and_consent_stays(client):
     """A consent-preserving edit that moves the discovery fingerprint orphans

@@ -27,6 +27,7 @@ Every server belongs to the account; a workspace only switches it on or off.
 
 **Where its tools appear**
 - A server's tools are Python functions you call from ExecuteCode (computer.md), not tool calls.
+- A server's tool list is read again about once a day while it is in use. For a tool the server added since, ask the user to press **Refresh tools** in its detail view under Connectors, or for a local server "Test connection" in its row's menu in Workspace Settings, MCP tab. Tools a server keeps for its own app are never listed.
 - The user can set each tool of a remote server to Direct or Both, in its detail view under Connectors; Direct tools are tool calls. A server that signs in with a header needs a successful connection check first. Local and SSE servers are never Direct.
 
 **When a call fails**

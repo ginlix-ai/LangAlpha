@@ -11,7 +11,7 @@ import { brokerageArt, mcpServerArt } from '@/lib/brandArt';
 import { useNow } from '@/hooks/useNow';
 import { connectBlock, type Brokerage } from '../../brokerages';
 import { useHomeOption } from '../../hooks/useWorkspaceOptions';
-import { connectorState, switchOnBlock } from '../../utils/connectorState';
+import { canRefreshTools, connectorState, switchOnBlock } from '../../utils/connectorState';
 import { builtinServerMark } from '../../utils/pluginSurface';
 import { isEffectivelyEnabled, isPluginOwned } from '../../utils/provenance';
 import { secretEditHref, secretSetupHref } from '../../utils/secretParam';
@@ -241,6 +241,7 @@ export function ConnectorMenu({
       </DropdownMenuItem>
       <OauthMenuItems
         status={server.transport === 'http' ? (server.oauth_status ?? null) : null}
+        canRefresh={canRefreshTools(server)}
         onRefreshSchemas={onRefreshSchemas}
         onDisconnect={onDisconnect}
       />

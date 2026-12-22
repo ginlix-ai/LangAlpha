@@ -32,7 +32,7 @@ import {
   mergeOrderApproval,
   importMcpCatalogServers,
   disconnectMcpOauth,
-  refreshMcpOauthSchemas,
+  refreshMcpServerTools,
   type Brokerage,
   type CatalogServer,
   type CatalogServerList,
@@ -674,11 +674,11 @@ export function useDisconnectMcpOauth() {
   });
 }
 
-/** Host-side schema re-discovery for an OAuth-connected server. */
-export function useRefreshMcpOauthSchemas() {
+/** Ask a remote server for its tool list now. */
+export function useRefreshMcpServerTools() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => refreshMcpOauthSchemas(name),
+    mutationFn: (name: string) => refreshMcpServerTools(name),
     onSuccess: () => {
       invalidateMcpFanout(queryClient);
     },

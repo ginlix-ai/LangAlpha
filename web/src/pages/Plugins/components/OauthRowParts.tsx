@@ -204,20 +204,23 @@ export function ConnectButton({
   );
 }
 
-/** The kebab items a live connection owns, in the order both rows show them. */
+/** The kebab items about reaching a server, in the order both rows show them. */
 export function OauthMenuItems({
   status,
+  canRefresh,
   onRefreshSchemas,
   onDisconnect,
 }: {
   status: McpOauthStatus | null;
+  /** `canRefreshTools` of the row. */
+  canRefresh: boolean;
   onRefreshSchemas: () => void;
   onDisconnect: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <>
-      {status === 'connected' && (
+      {canRefresh && (
         <DropdownMenuItem onSelect={onRefreshSchemas}>
           <RefreshCw className="h-3.5 w-3.5 mr-2" />
           {t('plugins:oauth.refreshSchemas')}
