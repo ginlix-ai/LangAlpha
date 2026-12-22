@@ -24,6 +24,7 @@ from langchain_core.messages import (
 from langchain_core.messages.human import HumanMessage
 from langchain_core.messages.utils import convert_to_messages
 
+from harness.agent.middleware.compaction.claude_tokens import estimate_text
 from harness.agent.steps import complete_step_end
 from harness.agent.middleware._message_utils import (
     is_tool_message,
@@ -126,45 +127,10 @@ def _encoded(enc: tiktoken.Encoding, text: str) -> list[int]:
     return enc.encode(text, disallowed_special=())
 
 
-#: Claude's count from tiktoken's, fitted to 175 samples Claude's
-#: ``count_tokens`` counted: code, English, Chinese and Japanese prose,
-#: market-data JSON, price tables, printed frames and 13 languages. Words count
-#: about 1.6 times tiktoken, text outside ASCII about as tiktoken counts it,
-#: and numbers as tiktoken counts them, which the digit term takes back. The
-#: term is per digit and tiktoken packs three to a token, so a long number or
-#: an id dump would come to almost nothing; each text is held to 0.95 times
-#: tiktoken, which errs high only on the few Claude counts lower (Hindi,
-#: printed frames).
-_CLAUDE_PER_ASCII = 1.59
-_CLAUDE_PER_OTHER = 0.99
-_CLAUDE_PER_DIGIT = -0.52
-_CLAUDE_FLOOR = 0.95
-_NON_ASCII = re.compile(r"[^\x00-\x7f]+")
-
-
 def count_tokens_claude(messages: Iterable[MessageLikeRepresentation]) -> int:
-    """Count tokens as Claude does, estimated: its tokenizer is not public,
-    and runs from about tiktoken's count on Chinese to 1.6 times it on
-    English and code, so no single factor fits.
-
-    Cross-validated, the median miss is 5% and nine in ten are within 15%;
-    number-heavy output, the likeliest to miss, by up to about 15% either
-    way. Only what no call has measured is counted this way
-    (``message_sizes``).
-    """
+    """Estimate unmeasured Claude input locally, including embedded data tables."""
     enc = _get_tiktoken_encoder()
-    total = 0
-    for text in _sent_texts(messages):
-        tokens = len(_encoded(enc, text))
-        other = sum(len(_encoded(enc, run)) for run in _NON_ASCII.findall(text))
-        digits = sum(map(text.count, "0123456789"))
-        estimate = (
-            _CLAUDE_PER_ASCII * (tokens - other)
-            + _CLAUDE_PER_OTHER * other
-            + _CLAUDE_PER_DIGIT * digits
-        )
-        total += round(max(estimate, _CLAUDE_FLOOR * tokens)) + 3
-    return total
+    return sum(estimate_text(enc, text) for text in _sent_texts(messages))
 
 
 def _sent_texts(messages: Iterable[MessageLikeRepresentation]) -> Iterator[str]:
