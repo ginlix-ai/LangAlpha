@@ -22,7 +22,7 @@ const uncoverChat = vi.fn();
 
 /** Mounts the jump, by a navigation to `turn`, or by none (null) for a
  *  quote's press, which the hook's setter takes. */
-function jumpTo(turn: number | null, messages: Record<string, unknown>[], status: OlderHistoryStatus = 'idle', root: HTMLElement | null = null) {
+function jumpTo(turn: number | 'latest' | null, messages: Record<string, unknown>[], status: OlderHistoryStatus = 'idle', root: HTMLElement | null = null) {
   return renderHook(
     (props: { messages: Record<string, unknown>[]; status: OlderHistoryStatus }) =>
       useFocusTurn({
@@ -75,6 +75,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('useFocusTurn', () => {
+  it('overrides the saved position once without paging or highlighting any turn', async () => {
+    const view = jumpTo('latest', turns(400, 420));
+    await frame();
+    expect(toNewest).toHaveBeenCalledTimes(1);
+    view.rerender({ messages: turns(400, 421), status: 'idle' });
+    await frame();
+    expect(toNewest).toHaveBeenCalledTimes(1);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('asks for older pages again until the turn is in, then reveals it', async () => {
     const view = jumpTo(3, turns(400, 420));
     await frame();

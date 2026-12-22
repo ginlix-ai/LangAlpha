@@ -45,6 +45,15 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
     await expect(latest).toBeAttached();
     if (turn == null || replaced) {
       await expect(latest).toBeInViewport();
+      if (turn == null) {
+        // A second visit has a remembered position halfway through the thread.
+        await latest.hover();
+        await page.mouse.wheel(0, -920);
+        await expect(latest).not.toBeInViewport();
+        await page.goBack();
+        await link.click();
+        await expect(latest).toBeInViewport();
+      }
     } else {
       await expect(page.getByText(request, { exact: true })).toBeInViewport();
       await expect(latest).not.toBeInViewport();

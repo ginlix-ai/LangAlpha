@@ -194,6 +194,11 @@ export function useTurnJump({
       setPending(null);
     };
     const run = () => {
+      if (step.kind === 'latest') {
+        toNewest?.();
+        setPending(null);
+        return;
+      }
       if (step.kind === 'load') {
         void load(place, targetTurn(pending.target) ?? undefined);
         return;
