@@ -193,8 +193,10 @@ Explicit HTTP proxies are unsupported.
    at the proxy, including upgrades in progress. Each active relay uses
    three gateway file descriptors. The gateway allows up to 256 relays,
    or one per 16 open files allowed by its soft limit, whichever is lower.
-   Leave room for direct SSH and worker connections when sizing the proxy.
-   Keep the worker dial port private.
+   A full relay refuses new connections before SSH can apply per-source
+   limits. Set the proxy’s per-client limit below the relay capacity so
+   one client cannot fill it. Allow for clients sharing a public IP and
+   leave room for direct SSH and workers. Keep the worker dial port private.
 3. Before advertising the route, check the address received by the gateway
    on a staging connection. Have the test client send an `X-Real-IP` value
    different from its address. The proxy must discard that value and send
@@ -202,14 +204,14 @@ Explicit HTTP proxies are unsupported.
    sees the supplied value, leave fallback disabled and fix the proxy.
 4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings remain
    direct until re-paired. Older clients ignore the new line.
-5. Check the route and SSH pin as the pairing user. For an APT install,
-   run `langalpha-helper doctor`. For a standalone install, replace
-   `tunnel-01234567` with the deployment directory under
-   `~/.langalpha/helpers/` and run
+5. Check the route and SSH pin as the pairing user. Replace
+   `tunnel-01234567` with the deployment name under `~/.langalpha/helpers/`.
+   For an APT install, run `langalpha-helper doctor tunnel-01234567`.
+   For a standalone install, use the same bundled SFTP setting as the service.
 
    ```sh
    root="$HOME/.langalpha/helpers/tunnel-01234567"
-   "$root/current/langalpha-helper" doctor --dir "$root/state"
+   LANGALPHA_BUNDLED_SFTP=1 "$root/current/langalpha-helper" doctor --dir "$root/state"
    ```
 
 To roll back, unset the API flag for new pairings. Keep the relay for clients
