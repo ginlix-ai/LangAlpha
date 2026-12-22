@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
 import type { Thread } from '@/types/api';
 import { formatQuoteBlock } from '@/components/ui/chat-input.wire';
-import { askRow, fileRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from '../rows';
+import { askRow, fileRow, foundOf, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from '../rows';
 import type { PaletteAction } from '../types';
 
 const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
@@ -13,6 +13,7 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   when: (iso) => (iso ? `at ${iso}` : ''),
   newWork: { workspaceId: 'ws', pending: false, canStartThread: true, where: 'Analyst in Semis' },
   openThread: vi.fn(),
+  openFound: vi.fn(),
   newThread: vi.fn(),
   openFile: vi.fn(),
   go: vi.fn(),
@@ -21,6 +22,7 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   renameThread: vi.fn(),
   pinThread: vi.fn(),
   archiveThread: vi.fn(),
+  unarchiveThread: vi.fn(),
   ...extra,
 });
 const ids = (actions: PaletteAction[]) => actions.map((action) => action.id);
@@ -84,7 +86,7 @@ describe('threadRow', () => {
   it('names an automation’s thread by its automation, and a thread with no title as untitled', () => {
     const v = verbs();
     expect(threadRow(threadOfHit(threadHit({ automation_name: 'Daily brief' }), v), v).meta).toBe('Daily brief · at 2026-11-08');
-    expect(threadRow(threadOfHit(threadHit({ title: '' }), v), v)).toMatchObject({ title: 'palette.untitledThread', spans: undefined });
+    expect(threadRow(threadOfHit(threadHit({ title: '' }), v), v)).toMatchObject({ title: 'commandPalette:palette.untitledThread', spans: undefined });
   });
 
   it('offers no new tab in the desktop shell', () => {
@@ -129,7 +131,7 @@ describe('threadRow', () => {
     const sent = `margins? ${formatQuoteBlock({ kind: 'quote', snippet: 'NVDA held 75%', reply: 'why', from: { kind: 'message', speaker: 'Analyst' } })}`;
     const rename = (row: { actions: PaletteAction[] }) => row.actions.find((action) => action.id === 'rename')!;
     expect(rename(threadRow(threadOfHit(threadHit({ title: sent, has_title: false }), v), v))).toMatchObject({ value: 'margins? why' });
-    expect(rename(turnRow(turnHit({ thread_title: sent, has_title: false }), v))).toMatchObject({ value: 'margins? why' });
+    expect(rename(turnRow(turnHit({ thread_title: sent, has_title: false }), ['margin'], v))).toMatchObject({ value: 'margins? why' });
     // A title of its own is taken as it is.
     expect(rename(threadRow(threadOfHit(threadHit({ title: 'NVDA <b>margins</b>' }), v), v))).toMatchObject({ value: 'NVDA <b>margins</b>' });
   });
@@ -154,7 +156,7 @@ describe("a bot's threads", () => {
     expect(ids(row.actions)).toEqual(['open', 'new-tab', 'copy-link']);
     run(row.actions[0]);
     expect(v.openThread).toHaveBeenCalledWith('a', 'ws');
-    const turn = turnRow(turnHit(ada), v);
+    const turn = turnRow(turnHit(ada), ['margin'], v);
     expect(turn.title).toBe('Ada');
     expect(ids(turn.actions)).toEqual(['open-at-turn', 'open-thread', 'new-tab', 'copy-link']);
   });
@@ -162,10 +164,10 @@ describe("a bot's threads", () => {
   it("says Bot where a bot's conversation is, not the Chief of Staff whose Home holds it", () => {
     const v = verbs({ botName });
     const home = { ...ada, workspace_id: 'home', workspace_name: 'Home' };
-    expect(threadRow(threadOfHit(threadHit(home), v), v)).toMatchObject({ title: 'Ada', meta: 'palette.kind.bot · at 2026-11-08' });
-    expect(turnRow(turnHit(home), v)).toMatchObject({ title: 'Ada', meta: 'palette.kind.bot · at 2026-11-07', detail: { label: 'Ada' } });
+    expect(threadRow(threadOfHit(threadHit(home), v), v)).toMatchObject({ title: 'Ada', meta: 'commandPalette:palette.kind.bot · at 2026-11-08' });
+    expect(turnRow(turnHit(home), ['margin'], v)).toMatchObject({ title: 'Ada', meta: 'commandPalette:palette.kind.bot · at 2026-11-07', detail: { label: 'Ada' } });
     // Without its bots at hand it is still a bot's, so still not the Chief of Staff's.
-    expect(threadRow(threadOfHit(threadHit(home), verbs()), verbs()).meta).toBe('palette.kind.bot · at 2026-11-08');
+    expect(threadRow(threadOfHit(threadHit(home), verbs()), verbs()).meta).toBe('commandPalette:palette.kind.bot · at 2026-11-08');
     // Work it handed off sits in its workspace, and says so.
     expect(threadRow(threadOfHit(threadHit({ bot_id: 'b1', bot_role: 'work' }), v), v).meta).toBe('Semis · at 2026-11-08');
   });
@@ -183,7 +185,7 @@ describe("a bot's threads", () => {
 describe('turnRow', () => {
   it('builds a two-line row: the thread, then who said the matched words; Tab searches that thread', () => {
     const v = verbs();
-    const row = turnRow(turnHit(), v);
+    const row = turnRow(turnHit(), ['margin'], v);
     expect(row).toMatchObject({
       id: 'turn:t1:4:agent',
       title: 'NVDA Q3 preview',
@@ -194,13 +196,13 @@ describe('turnRow', () => {
     });
     expect(ids(row.actions)).toEqual(['open-at-turn', 'open-thread', 'new-tab', 'copy-link', 'rename', 'pin', 'archive']);
     run(row.actions[0]);
-    expect(v.openThread).toHaveBeenCalledWith('t1', 'ws', { focusTurn: 4 });
+    expect(v.openFound).toHaveBeenCalledWith(expect.objectContaining({ threadId: 't1', turn: 4, side: 'agent', words: 'margin' }), 'ws');
   });
 
   it('changes the thread it is in: renames it under its title, and pins, unpins and archives it', () => {
     const v = verbs();
-    const loose = turnRow(turnHit(), v);
-    const pinned = turnRow(turnHit({ is_pinned: true }), v);
+    const loose = turnRow(turnHit(), ['margin'], v);
+    const pinned = turnRow(turnHit({ is_pinned: true }), ['margin'], v);
     expect(loose.pinned).toBeUndefined();
     expect(pinned.pinned).toBe(true);
     const action = (row: typeof loose, id: string) => row.actions.find((a) => a.id === id)!;
@@ -214,17 +216,17 @@ describe('turnRow', () => {
   });
 
   it('leads with the matched words in its own thread’s search, who said them after', () => {
-    const row = turnRow(turnHit({ side: 'user' }), verbs(), { inThread: true });
-    expect(row).toMatchObject({ title: 'gross margin held at 75%', spans: [[6, 12]], meta: 'palette.you · at 2026-11-07' });
+    const row = turnRow(turnHit({ side: 'user' }), ['margin'], verbs(), { inThread: true });
+    expect(row).toMatchObject({ title: 'gross margin held at 75%', spans: [[6, 12]], meta: 'sharedWorkspace.youShort · at 2026-11-07' });
     expect(row.place).toBeUndefined();
     expect(row.detail).toBeUndefined();
   });
 
   it('names the Chief of Staff in Home, and keeps the same turn matched on both sides as two rows', () => {
-    const home = turnRow(turnHit({ workspace_id: 'home', workspace_name: 'Home' }), verbs());
+    const home = turnRow(turnHit({ workspace_id: 'home', workspace_name: 'Home' }), ['margin'], verbs());
     expect(home.detail?.label).toBe('agents.chiefOfStaff');
     expect(home.meta).toBe('Chief of Staff · at 2026-11-07');
-    expect(turnRow(turnHit({ side: 'user' }), verbs()).id).not.toBe(turnRow(turnHit(), verbs()).id);
+    expect(turnRow(turnHit({ side: 'user' }), ['margin'], verbs()).id).not.toBe(turnRow(turnHit(), ['margin'], verbs()).id);
   });
 });
 
@@ -265,9 +267,68 @@ describe('askRow', () => {
     expect(v.newThread).toHaveBeenCalledWith('ws', { message: 'capex' });
 
     const inThread = askRow({ kind: 'thread', threadId: 't1', workspaceId: 'home', title: 'Brief' }, 'again', v);
-    expect(inThread?.meta).toBe('palette.inThisThread:{"agent":"agents.chiefOfStaff"}');
+    expect(inThread?.meta).toBe('commandPalette:palette.inThisThread:{"agent":"agents.chiefOfStaff"}');
     expect(inThread?.actions[0]).not.toHaveProperty('startsThread');
     run(inThread!.actions[0]);
     expect(v.openThread).toHaveBeenCalledWith('t1', 'home', { draftMessage: 'again' });
+  });
+});
+
+describe('what else a search finds', () => {
+  const openAt = (hit: SearchTurnHit) => {
+    const v = verbs();
+    const row = turnRow(hit, ['margin'], v);
+    run(row.actions[0]);
+    return { row, v, found: vi.mocked(v.openFound).mock.lastCall![0] };
+  };
+
+  it('opens a subagent’s report in its transcript, and a colleague’s message or question as theirs', () => {
+    const task = openAt(turnHit({ source: 'task', task_id: 'k1', task_name: 'Check margins' }));
+    expect(task.found).toMatchObject({ threadId: 't1', taskId: 'k1' });
+    expect(task.row.detail?.label).toBe('commandPalette:palette.subagent');
+    expect(task.row.preview).toMatchObject({ kind: 'turn', taskId: 'k1' });
+
+    const post = openAt(turnHit({ source: 'post', post_id: 'p1', side: 'agent', author: { name: 'Mei' } }));
+    expect(post.found).toMatchObject({ postId: 'p1' });
+    expect(post.row.detail?.label).toBe('Mei');
+    expect(openAt(turnHit({ side: 'user', author: { name: null } })).row.detail?.label).toBe('sharedWorkspace.someone');
+    expect(openAt(turnHit({ side: 'agent', author: { name: 'Mei' } })).row.detail?.label).not.toBe('Mei');
+    expect(openAt(turnHit({ source: 'post', post_id: 'p2', side: 'user', author: null })).row.detail?.label).toBe('sharedWorkspace.youShort');
+  });
+
+  it('opens a side chat beside its thread, and offers nothing that would change it as a thread', () => {
+    const { row, found, v } = openAt(turnHit({ side_chat_of: 'parent' }));
+    expect(found).toMatchObject({ threadId: 't1', sideChatOf: 'parent' });
+    expect(ids(row.actions)).toEqual(['open-at-turn', 'open-thread', 'new-tab', 'copy-link']);
+    expect(row.place).toBeUndefined();
+    run(row.actions[1]);
+    expect(v.openThread).toHaveBeenCalledWith('parent', 'ws');
+  });
+
+  it('says a thread is archived, and brings it back', () => {
+    const v = verbs();
+    const row = threadRow(threadOfHit(threadHit({ archived: true }), v), v);
+    expect(row.meta).toBe('thread.archived · Semis · at 2026-11-08');
+    expect(ids(row.actions)).toEqual(['open', 'new-tab', 'copy-link', 'rename', 'unarchive']);
+    run(row.actions.at(-1)!);
+    expect(v.unarchiveThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'a' }));
+  });
+
+  it('opens a thread found by its title where it was left, and at its match by the next action', () => {
+    const v = verbs();
+    const found = foundOf(turnHit({ thread_id: 'a' }), ['margin']);
+    const row = threadRow(threadOfHit(threadHit(), v), v, found);
+    run(row.actions[0]);
+    expect(v.openThread).toHaveBeenCalledWith('a', 'ws');
+    expect(row.actions[1].id).toBe('open-found');
+    run(row.actions[1]);
+    expect(v.openFound).toHaveBeenCalledWith(found, 'ws');
+  });
+
+  it('copies a link to the match, not only to its thread', () => {
+    const v = verbs({ openInNewTab: vi.fn() });
+    const row = turnRow(turnHit(), ['gross', 'margin'], v);
+    run(row.actions.find((action) => action.id === 'new-tab')!);
+    expect(v.openInNewTab).toHaveBeenCalledWith('/chat/t/t1?find=gross+margin&turn=4&in=agent');
   });
 });

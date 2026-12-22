@@ -287,6 +287,21 @@ describe('thread_visibility', () => {
     expect(invalidated(queryKeys.sharedWorkspaces.list())).toBe(true);
   });
 
+  it.each([
+    ['a thread made private', () => applySharedWorkspaceEvent(qc, { type: 'thread_visibility', workspace_id: W, thread_id: T, shared: false })],
+    ['a workspace lost', () => applySharedWorkspaceEvent(qc, { type: 'shared_access_ended', workspace_id: W })],
+  ])('%s leaves no search that could still say its words', (_, happens) => {
+    me('lee');
+    const answers = [
+      queryKeys.threads.search({ q: 'orchid', limit: 9 }),
+      queryKeys.threads.find('t-fork', 'orchid'),
+      queryKeys.threads.searchPreview({ threadId: T, turnIndex: 0 }),
+    ];
+    for (const key of answers) qc.setQueryData(key, { said: 'orchid' });
+    happens();
+    expect(answers.map((key) => qc.getQueryData(key))).toEqual([undefined, undefined, undefined]);
+  });
+
   // A comment queued for the thread must leave the colleague's Send all: the
   // destinations and each comment's thread_hidden are read again, both ways.
   it.each([false, true])('made %s, the comment destinations and their flags are read again', (shared) => {

@@ -6,7 +6,7 @@ import { renderWithProviders } from '@/test/utils';
 import { CreateWorkspaceHost } from '@/components/CreateWorkspaceHost';
 import { clientOs } from '@/lib/clientOs';
 import { searchConversations } from '@/api/search';
-import { getRecentThreads } from '@/pages/ChatAgent/utils/api';
+import { getRecentThreads, getThread } from '@/pages/ChatAgent/utils/api';
 import { CommandPaletteProvider, useCommandPalette } from '../CommandPaletteProvider';
 
 // The palette's sources answer with nothing, and at once: these tests are
@@ -14,6 +14,7 @@ import { CommandPaletteProvider, useCommandPalette } from '../CommandPaletteProv
 // One workspace, with one thread, is there to scope to.
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getRecentThreads: vi.fn(async () => ({ threads: [] })),
+  getThread: vi.fn(async (id: string) => ({ thread_id: id, workspace_id: 'ws1', group_chat: id === 'g1' ? {} : null })),
   getWorkspaceThreads: vi.fn(async () => ({
     threads: [{ thread_id: 't1', title: 'NVDA margins', workspace_id: 'ws1', updated_at: '2026-11-08T00:00:00Z' }],
   })),
@@ -65,7 +66,7 @@ function OpensTickers() {
   );
 }
 
-function renderShell() {
+function renderShell(route?: string) {
   return renderWithProviders(
     <CreateWorkspaceHost>
       <CommandPaletteProvider>
@@ -74,6 +75,7 @@ function renderShell() {
         <Path />
       </CommandPaletteProvider>
     </CreateWorkspaceHost>,
+    { route },
   );
 }
 const path = () => screen.getByLabelText('Path').textContent;
@@ -450,5 +452,64 @@ describe('Enter while the server answers', () => {
     fireEvent.change(input, { target: { value: 'zebra' } });
     await screen.findByRole('option', { name: /Zebra stripes/ });
     expect(screen.getByText("Couldn't search your files right now.")).toBeInTheDocument();
+  });
+});
+
+describe('dates and spelling', () => {
+  const thread = (id: string, title: string, at: string) => ({ thread_id: id, title, workspace_id: 'ws1', updated_at: at });
+  const turn = { thread_id: 't9', thread_title: 'Chips', workspace_id: 'ws1', workspace_name: 'Semis', turn_index: 2, side: 'agent' as const, snippet: 'the margin held', matches: [], turn_at: '2026-11-08T00:00:00Z', is_pinned: false, has_title: true };
+  const answer = { threads: [], turns: [turn], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [] };
+  afterEach(() => {
+    vi.mocked(getRecentThreads).mockResolvedValue({ threads: [] } as never);
+    vi.mocked(searchConversations).mockResolvedValue({ ...answer, turns: [] });
+  });
+
+  it('searches the words within the dates typed with them, and only what has a date', async () => {
+    vi.mocked(getRecentThreads).mockResolvedValue({
+      threads: [thread('r1', 'Semis margin now', '2026-11-20T12:00:00Z'), thread('r2', 'Semis margin then', '2026-10-01T12:00:00Z')],
+    } as never);
+    vi.mocked(searchConversations).mockResolvedValue(answer);
+    renderShell();
+    shortcut();
+    fireEvent.change(await field(), { target: { value: 'margin after:2026-11 before:2026-12' } });
+
+    expect(await screen.findByRole('option', { name: /the margin held/ })).toBeInTheDocument();
+    expect(vi.mocked(searchConversations).mock.lastCall![0]).toMatchObject({
+      q: 'margin',
+      since: new Date(2026, 10, 1).toISOString(),
+      until: new Date(2026, 11, 1).toISOString(),
+    });
+    expect(screen.getByRole('option', { name: /margin now/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /margin then/ })).toBeNull();
+    // The last day in, not the first one out.
+    expect(screen.getByText(/Nov 1, 2026 to Nov 30, 2026/)).toBeInTheDocument();
+  });
+
+  it('offers find in a thread, and not in a group chat, which has no find bar', async () => {
+    const offered = async (route: string) => {
+      const view = renderShell(route);
+      shortcut();
+      fireEvent.change(await field(), { target: { value: 'theme' } });
+      // The theme's row says the actions are in; the thread's kind is read by then.
+      await screen.findByRole('option', { name: /dark theme/ });
+      await waitFor(() => expect(getThread).toHaveBeenCalled());
+      await act(async () => {});
+      fireEvent.change(await field(), { target: { value: 'find in this' } });
+      const row = screen.queryByRole('option', { name: /Find in this thread/ });
+      view.unmount();
+      return !!row;
+    };
+    expect(await offered('/chat/t/t1')).toBe(true);
+    vi.mocked(getThread).mockClear();
+    expect(await offered('/chat/t/g1')).toBe(false);
+  });
+
+  it('says which word it searched when the one typed finds nothing', async () => {
+    vi.mocked(searchConversations).mockResolvedValue({ ...answer, corrected: 'margin' });
+    renderShell();
+    shortcut();
+    fireEvent.change(await field(), { target: { value: 'margni' } });
+    expect(await screen.findByText('No matches for “margni”. Showing results for “margin”.')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /the margin held/ })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { focusTurnStep, turnOpenerId } from '../focusTurn';
+import { foldSteeringDelivery } from '../../../session/stream/steeringDelivery';
+import { focusTurnStep, sentDuring, turnOpenerId } from '../focusTurn';
 
 const user = (turn: number, extra: Record<string, unknown> = {}) => ({ id: `u${turn}`, role: 'user', turnIndex: turn, ...extra });
 const reply = (turn: number) => ({ id: `a${turn}`, role: 'assistant', turnIndex: turn });
@@ -14,6 +15,28 @@ describe('turnOpenerId', () => {
   it('falls back to the first bubble of a turn with no opener drawn (a wakeup row)', () => {
     const msgs = [user(1), reply(1), { id: 'n2', role: 'notification', turnIndex: 2 }, reply(2)];
     expect(turnOpenerId(msgs, 2)).toBe('a2');
+  });
+});
+
+describe('sentDuring', () => {
+  it('names a message by its key, and one with none by its place among the turn\u2019s that have none', () => {
+    const opened = [user(1), user(2, { requestKey: 'k-0' })] as never[];
+    let n = 0;
+    // The entries of the server's `_sent_during` test, in the same order.
+    const { messages } = foldSteeringDelivery(opened, [
+      { content: '', report_source: { kind: 'task', task_id: 't', display_id: 'd', failed: false } },
+      { content: 'skip Intel', request_key: 'k-1' },
+      { content: 'from the Chief of Staff', sender: 'chief_of_staff' },
+      { content: 'from another agent', origin: { type: 'agent', agent: 'flash' } },
+      { content: '<system>A wakeup fired.</system>' },
+      { content: '<system> is a tag', request_key: 'k-2' },
+      { content: 'and this chart' },
+    ] as never[], 2, () => `s${n++}`);
+    const named = messages.map((m) => [m.content ?? '', sentDuring(messages, m.id)]);
+    expect(Object.fromEntries(named)).toMatchObject({ 'skip Intel': 'k-1', '<system> is a tag': 'k-2', 'and this chart': '4' });
+    // Neither the turn's own message, a report nor another turn's is one.
+    expect(sentDuring(messages, 'u2')).toBeNull();
+    expect(sentDuring([{ ...user(1), id: 's', steeringDelivered: true }, ...messages], messages.at(-1)!.id)).toBe('4');
   });
 });
 
