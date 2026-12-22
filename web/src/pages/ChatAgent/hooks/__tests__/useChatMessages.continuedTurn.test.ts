@@ -147,6 +147,19 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     expect(turnOfAnswer(result.current.messages, 'and the rest')).toBe(3);
   });
 
+  it.each(['rb-run-1', 'previous', undefined])('checks the empty replay turn against the attached run (%s)', async (openRun) => {
+    const replay = async (_tid: string, onEvent: Emit) => {
+      await historyThrough(2)(_tid, (e) => { if (e.event !== 'replay_done') onEvent(e); });
+      onEvent({ event: 'user_message', turn_index: 3, content: '', open_run_id: openRun });
+      onEvent({ event: 'replay_done', thread_id: 'th-1' });
+    };
+    const { result } = await mountWithLiveReportBack([chunk('live answer')], replay);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe('live answer'));
+    const reply = result.current.messages.at(-1);
+    expect(reply).toMatchObject({ replayRunId: 'rb-run-1' });
+    expect(reply?.role === 'assistant' && reply.turnIndex).toBe(openRun === 'rb-run-1' ? 3 : undefined);
+  });
+
   it('a report-back in a view that missed a turn takes the turn the server admitted', async () => {
     // A channel message ran turn 3 on this thread; the report-back is turn 4.
     // The run's own stream names it, so nothing has to be counted.

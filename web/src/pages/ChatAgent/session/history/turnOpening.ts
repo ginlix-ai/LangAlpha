@@ -15,6 +15,7 @@ import { historyTime, type HistoryEvent } from './historyEvent';
 interface HistoryUserMessageRefs {
   recentlySentTracker: { isRecentlySent: (content: string) => boolean };
   currentMessageRef: { current: string | null };
+  currentRunId?: string | null;
   newMessagesStartIndexRef: { current: number };
   [key: string]: unknown;
 }
@@ -238,7 +239,10 @@ export function handleHistoryUserMessage({
 
   // A turn a stream is still writing keeps its live bubbles, and the replay
   // maps onto them. Any other copy on screen gives way to the replay's below.
-  if (isDuplicate && currentMessageRef.current) {
+  // A repeat of the same words can be a separate request. Keep distinct
+  // runs apart and never infer a live row's identity from the text match.
+  const differentRun = replayRunId && refs.currentRunId && replayRunId !== refs.currentRunId;
+  if (isDuplicate && currentMessageRef.current && !differentRun) {
     // Map turn_index to the streaming assistant message ID
     const liveId = currentMessageRef.current;
     assistantMessagesByPair.set(pairIndex, liveId);
@@ -254,7 +258,7 @@ export function handleHistoryUserMessage({
         if (!(m.id === liveId || (!m.isHistory && counted !== undefined && m.turnIndex === counted))) return m;
         const placed = homeFallback && m.role === 'user' ? { homeFallback } : null;
         const model = m.id === liveId && !m.turnModel && turnModel ? { turnModel } : null;
-        return { ...m, turnIndex: pairIndex, ...(replayRunId && { replayRunId }), ...placed, ...model };
+        return { ...m, turnIndex: pairIndex, ...placed, ...model };
       });
     });
     return true;

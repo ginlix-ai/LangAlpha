@@ -474,6 +474,7 @@ export async function loadConversationHistory(
         const refs = {
           recentlySentTracker: rt.recentlySentTrackerRef.current,
           currentMessageRef: rt.currentMessageRef,
+          currentRunId: rt.currentRunIdRef?.current,
           newMessagesStartIndexRef: rt.newMessagesStartIndexRef,
         };
 

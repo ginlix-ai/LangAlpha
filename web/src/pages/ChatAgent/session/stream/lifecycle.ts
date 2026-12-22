@@ -298,7 +298,11 @@ export const reconnectToStream = async (
           lastMsg.completedAt === undefined &&
           lastMsg.completionObservedAt === undefined
         ) {
-          return [...prev.slice(0, tail), reconnectBubble(turnOf(prev, lastMsg.id)), ...prev.slice(tail + 1)];
+          // Status and replay can straddle a change of run. Let stream
+          // metadata supply the turn unless the stub belongs to this run.
+          const sameRun = attachedRunId && lastMsg.replayRunId === attachedRunId;
+          const turn = sameRun ? turnOf(prev, lastMsg.id) : undefined;
+          return [...prev.slice(0, tail), reconnectBubble(turn), ...prev.slice(tail + 1)];
         }
       }
       // A run attached fresh (a report-back) starts unstamped: it is a turn the

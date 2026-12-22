@@ -53,23 +53,21 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
     const highlights = () => page.evaluate(() => window.orderHighlights);
     await link.click();
     const latest = page.getByText('Request number 14.', { exact: true });
-    await expect(latest).toBeAttached();
-    if (turn == null || replaced) {
-      await expect(latest).toBeInViewport();
-      if (turn == null) {
-        // A second visit has a remembered position halfway through the thread.
-        await latest.hover();
-        await page.mouse.wheel(0, -920);
-        await expect(latest).not.toBeInViewport();
-        await page.goBack();
-        await link.click();
-        await expect(latest).toBeInViewport();
-      }
+    const fallback = turn == null || replaced;
+    const destination = fallback ? latest : page.getByText(request, { exact: true });
+    await expect(destination).toBeInViewport();
+    // Reopen a cached thread after scrolling away from the destination.
+    await destination.hover();
+    await page.mouse.wheel(0, fallback ? -920 : 920);
+    await expect(destination).not.toBeInViewport();
+    await page.goBack();
+    await link.click();
+    await expect(destination).toBeInViewport();
+    if (fallback) {
       // The jump runs on the next animation frame after history is ready.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       expect(await highlights()).toEqual([]);
     } else {
-      await expect(page.getByText(request, { exact: true })).toBeInViewport();
       await expect(latest).not.toBeInViewport();
       await expect.poll(highlights).toContainEqual(expect.stringContaining(request));
     }
