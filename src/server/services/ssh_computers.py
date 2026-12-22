@@ -750,12 +750,18 @@ async def _removed_ssh_computers(user_id: str) -> List[str]:
 
 def _removed_ids(computers: Iterable[Dict[str, Any]]) -> List[str]:
     return [
-        str(computer["provider_ref"])
+        machine_id(computer)
         for computer in computers
-        if computer.get("status") == "deleted"
-        and computer.get("kind") == SSH_KIND
-        and computer.get("provider_ref")
+        if computer.get("status") == "deleted" and computer.get("kind") == SSH_KIND
     ]
+
+
+def machine_id(computer: Mapping[str, Any]) -> str:
+    """The ssh computer's id on its machine, which its folder's mark names:
+    the one its row was bound to, or until its first start completes, the one
+    that start takes."""
+    ref = computer.get("provider_ref")
+    return str(ref or ssh_provider.SSHProvider.sandbox_id_for(str(computer["computer_id"])))
 
 
 async def _unshared_root_dir(
@@ -782,14 +788,10 @@ def _folder_taken(computer: Dict[str, Any]) -> SSHFolderTaken:
 
 
 def _ssh_computer_by_machine_id(
-    computers: Iterable[Dict[str, Any]], machine_id: str
+    computers: Iterable[Dict[str, Any]], marked: str
 ) -> Optional[Dict[str, Any]]:
     return next(
-        (
-            c
-            for c in computers
-            if c.get("kind") == SSH_KIND and str(c.get("provider_ref") or "") == machine_id
-        ),
+        (c for c in computers if c.get("kind") == SSH_KIND and machine_id(c) == marked),
         None,
     )
 

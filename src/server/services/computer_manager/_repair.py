@@ -231,12 +231,14 @@ class ComputerRepairMixin:
         root_dir: Optional[str],
         settings: SSHConfig,
         take_over: Optional[str] = None,
+        take_over_unfinished: bool = False,
         start: Optional[RepairStart] = None,
     ) -> Dict[str, Any]:
         """Give a computer a folder it may have, and answer its row.
 
         ``take_back`` clears the computer whose mark is on its folder from the
-        machine, which must be *take_over*, the one its owner was shown; a
+        machine, which must be *take_over*, the one its owner was shown, and
+        with *take_over_unfinished* still one whose setup never finished; a
         folder with no other mark is left as it is, for the start to claim.
         ``new`` moves it to *root_dir*, where each workspace's files are
         restored from its backup, then clears *take_over* from that folder
@@ -264,7 +266,12 @@ class ComputerRepairMixin:
                     raise ComputerRepairRefused("busy", _BUSY)
                 fresh = await self._repair_row(computer_id, decided)
                 if owner is not None:
-                    await take_back_folder(fresh, owner, settings=settings)
+                    await take_back_folder(
+                        fresh,
+                        owner,
+                        settings=settings,
+                        unfinished_only=take_over_unfinished,
+                    )
                     logger.info(
                         "Took the folder of computer %s back from computer %s",
                         computer_id,

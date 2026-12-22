@@ -272,7 +272,11 @@ class Session:
                         pass
                 self.mcp_registry = None
                 self._owns_mcp_registry = False
-                self.sandbox = None
+                failed, self.sandbox = self.sandbox, None
+                if failed.runtime is not None:
+                    # Created, then failed before any row named it: once
+                    # dropped here, nothing else would delete it.
+                    await failed.cleanup()
                 raise
 
             self.sandbox.mcp_registry = self.mcp_registry

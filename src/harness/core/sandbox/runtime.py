@@ -888,6 +888,12 @@ class SandboxProvider(ABC):
             f"{type(self).__name__} does not support platform secrets"
         )
 
+    @classmethod
+    def sandbox_id_for(cls, computer_id: str) -> str | None:
+        """The id a sandbox created for *computer_id* takes, known before the
+        create; None where the provider hands one out."""
+        return None
+
     @abstractmethod
     async def create(
         self,
@@ -907,6 +913,9 @@ class SandboxProvider(ABC):
             tier: Resource tier name (provider-resolved; may be ignored by
                 providers without tiered sizing).
             auto_stop_minutes: Auto-stop interval override in minutes (0 disables).
+            kwargs: What only some providers read: ``mcp_packages``, and
+                ``computer_id``, the computer it is for, which a provider with
+                a ``sandbox_id_for`` needs.
         """
         ...
 

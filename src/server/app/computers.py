@@ -1475,8 +1475,9 @@ async def reinstall_computer(
     (``start_failure.remedy`` ``reinstall``). ``take_back`` clears that other
     computer, which ``take_over`` names as ``start_failure.owner`` did, from
     the machine, as its removal would have, under this computer's own login; a
-    mark of any other computer refuses with 409 ``folder_marked`` and its
-    ``owner``, one of the caller's own live computers is never cleared (409
+    mark of any other computer, or of that one once its setup finished where
+    ``take_over_unfinished`` said it had not, refuses with 409
+    ``folder_marked`` and its ``owner``, one of the caller's own live computers is never cleared (409
     ``folder_owned``), and a folder no other computer marks just starts.
     ``new`` moves this computer to ``root_dir``, which must be missing or empty
     (422 ``root_dir``) and no other computer's (409 ``folder_marked`` with its
@@ -1501,6 +1502,7 @@ async def reinstall_computer(
                     root_dir=request.root_dir,
                     settings=settings,
                     take_over=request.take_over,
+                    take_over_unfinished=request.take_over_unfinished,
                     start=start,
                 )
         logger.info(

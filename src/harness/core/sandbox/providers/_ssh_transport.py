@@ -947,11 +947,17 @@ def temp_sibling(path: str) -> str:
 
 
 async def write_atomic(
-    sftp: asyncssh.SFTPClient, path: str, data: bytes, *, mode: int | None = None
+    sftp: asyncssh.SFTPClient,
+    path: str,
+    data: bytes,
+    *,
+    mode: int | None = None,
+    parents: bool = True,
 ) -> None:
     """Write *data* to *path* whole: to a temp file first, then renamed in.
 
-    Parents are created on demand, so the common case costs no extra trip.
+    Parents are created on demand, so the common case costs no extra trip,
+    unless *parents* is off, where a missing folder fails the write.
     """
     tmp = temp_sibling(path)
     attrs = (
@@ -962,6 +968,8 @@ async def write_atomic(
     try:
         handle = await sftp.open(tmp, "wb", attrs, encoding=None)
     except asyncssh.SFTPNoSuchFile:
+        if not parents:
+            raise
         await sftp.makedirs(posixpath.dirname(path), exist_ok=True)
         handle = await sftp.open(tmp, "wb", attrs, encoding=None)
     try:

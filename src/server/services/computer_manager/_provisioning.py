@@ -107,8 +107,13 @@ class ProvisioningMixin:
         from src.server.services.preview_capabilities import revoke as revoke_previews
 
         # Only the computer ref authorizes deletion; a drifted workspace shadow
-        # may name someone else's sandbox. NULL means nothing to destroy.
+        # may name someone else's sandbox. NULL means nothing to destroy, except
+        # where a first start that failed left what the computer's id names.
         computer_id = binding.computer_id
+        if binding.provider_ref is None:
+            binding = replace(
+                binding, provider_ref=binding.provider.sandbox_id_for(computer_id)
+            )
         durable_sandbox_id = binding.provider_ref
         await self._revoke_computer_tokens(computer_id)
         await self._revoke_livefs(computer_id)

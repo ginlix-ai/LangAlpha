@@ -210,6 +210,21 @@ describe('Reinstall', () => {
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 
+  it.each([
+    { built: false, unfinished: true, choice: 'Take the folder back' },
+    { built: false, unfinished: false, choice: 'Use a new folder' },
+    { built: false, unfinished: null, choice: 'Take the folder back' },
+    { built: true, unfinished: false, choice: 'Take the folder back' },
+  ])('starts on "$choice" (built: $built, holder unfinished: $unfinished)', async ({ built, unfinished, choice }) => {
+    listWith(box({ provider_ref: built ? 'box' : null, start_failure: { ...MARKED, owner_unfinished: unfinished } }));
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    expect(within(dialog).getByRole('radio', { name: choice })).toBeChecked();
+    const says = expect(dialog);
+    (unfinished ? says : says.not).toHaveTextContent("A LangAlpha setup that didn't finish holds it now.");
+  });
+
   it('moves to a new folder beside the old one, saying the files come back from backup', async () => {
     mockReinstall.mockResolvedValue({ computer_id: ID, status: 'starting' });
     const user = userEvent.setup();
@@ -288,6 +303,47 @@ describe('Reinstall', () => {
 
     await user.click(within(alert).getByRole('button', { name: 'Take it back from that computer' }));
     expect(mockReinstall).toHaveBeenLastCalledWith(ID, { folder: 'take_back', take_over: 'feed0001' });
+  });
+
+  it('takes over a setup shown as unfinished only while it is, then asks as for a working computer', async () => {
+    listWith(box({ start_failure: { ...MARKED, owner_unfinished: true, message: `${ROOT} is held by a setup that didn't finish.` } }));
+    mockReinstall
+      .mockRejectedValueOnce(refusal(409, { code: 'folder_marked', message: 'marked', owner: MARKED.owner }))
+      .mockResolvedValueOnce({ computer_id: ID, status: 'starting' });
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+    expect(mockReinstall).toHaveBeenLastCalledWith(ID, {
+      folder: 'take_back',
+      take_over: MARKED.owner,
+      take_over_unfinished: true,
+    });
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(dialog).not.toHaveTextContent("didn't finish");
+    await user.click(within(dialog).getByRole('radio', { name: 'Use a new folder' }));
+    expect(dialog).not.toHaveTextContent("didn't finish");
+    await user.click(within(dialog).getByRole('radio', { name: 'Take the folder back' }));
+    await user.click(within(alert).getByRole('button', { name: 'Take it back from that computer' }));
+    expect(mockReinstall).toHaveBeenLastCalledWith(ID, { folder: 'take_back', take_over: MARKED.owner });
+  });
+
+  it('keeps the finished setup described as finished after another request is refused', async () => {
+    listWith(box({ start_failure: { ...MARKED, owner_unfinished: true, message: `${ROOT} is held by a setup that didn't finish.` } }));
+    mockReinstall
+      .mockRejectedValueOnce(refusal(409, { code: 'folder_marked', message: 'marked', owner: MARKED.owner }))
+      .mockRejectedValueOnce(refusal(422, { code: 'root_dir', message: 'That folder holds files.' }));
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+    await within(dialog).findByRole('alert');
+    await user.click(within(dialog).getByRole('radio', { name: 'Use a new folder' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('That folder holds files.'));
+    expect(dialog).not.toHaveTextContent("didn't finish");
   });
 
   it('offers only a new folder when the folder cannot be used at all', async () => {

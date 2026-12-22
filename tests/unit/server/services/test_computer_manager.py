@@ -139,6 +139,10 @@ def _make_session():
     return session
 
 
+COMPUTER_UUID = "3f2b8c1e-0d4a-4e55-9a70-1c2d3e4f5a6b"
+COMPUTER_HEX = COMPUTER_UUID.replace("-", "")
+
+
 def _make_binding(workspace_id="ws-a", computer_id="comp-1", **overrides):
     """The machine a project is on, as every step below the edge resolve sees it."""
     fields = {
@@ -2486,6 +2490,25 @@ class TestTearingDownAMachine(_Base):
         await manager._teardown_machine(_make_binding(provider_ref="sandbox-abc"))
 
         replacement.sandbox.release_for_removal.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind,deleted", [("ssh", COMPUTER_HEX), ("daytona", None)])
+    @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")
+    async def test_a_computer_no_start_finished_takes_what_one_left(
+        self, _cleanup, kind, deleted
+    ):
+        """A failed first start leaves the computer's folder on its owner's
+        machine, under the id the next would take."""
+        manager = self._tearing_manager(
+            provider_ref=None, session_sandbox_id=None, computer_id=COMPUTER_UUID
+        )
+
+        await manager._teardown_machine(
+            _make_binding(computer_id=COMPUTER_UUID, kind=kind, provider_ref=None)
+        )
+
+        torn = manager._detached_sandbox_teardown
+        assert [c.args[0] for c in torn.await_args_list] == ([deleted] if deleted else [])
 
     @pytest.mark.asyncio
     @patch(f"{_PROVISIONING}.SessionManager.cleanup_session")

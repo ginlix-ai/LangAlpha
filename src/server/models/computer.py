@@ -23,6 +23,7 @@ from src.server.models.computer_browser import (  # noqa: F401
     BrowserSigninBringResponse, BrowserSigninRefusal, BrowserSigninSource,
     BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
 )
+from src.server.models.computer_start_failure import StartFailure
 from src.server.models.computer_ssh import (  # noqa: F401
     _MAX_FORM_FIELD, ComputerRuntimeChoice, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
     ComputerSSHPairingMachine, ComputerSSHPairingReport, ComputerSSHPairingResponse,
@@ -237,6 +238,14 @@ class ComputerReinstallRequest(BaseModel):
             "folder_marked named for root_dir. That computer, which the caller "
             "does not have, is cleared from the machine as its removal would "
             "have. A folder marked by any other refuses with folder_marked"
+        ),
+    )
+    take_over_unfinished: bool = Field(
+        False,
+        description=(
+            "With take_back: the caller was told take_over never finished its "
+            "setup (start_failure's owner_unfinished), so one that has since "
+            "refuses with folder_marked too"
         ),
     )
 
@@ -614,36 +623,6 @@ class ComputerSpecChange(BaseModel):
             "tier the row reads."
         ),
     )
-
-
-StartFailureRemedy = Literal["reinstall", "reconnect", "retry"]
-
-
-class StartFailure(BaseModel):
-    """Why the computer's last start failed, kept until one succeeds."""
-
-    code: str = Field(
-        description=(
-            "folder_marked (another computer's mark is on the root), an SSH "
-            "connect code (root_dir, not_connected, paired_elsewhere, auth_failed, "
-            "host_key_mismatch, unreachable, refused, timeout, gateway_unreachable, "
-            "unsupported, private_address, host_key_invalid), use_refused (its "
-            "owner may not use it now: a suspended account, or own machines the "
-            "policy forbids), or start_failed for anything else"
-        )
-    )
-    message: str = Field(description="A sentence the client may show as is")
-    owner: Optional[str] = Field(
-        None,
-        description="With folder_marked: the computer the folder's mark names",
-    )
-    remedy: StartFailureRemedy = Field(
-        description=(
-            "What fixes it: reinstall (take the folder back or pick another), "
-            "reconnect (pair the machine again), or retry (start again)"
-        )
-    )
-    at: datetime = Field(description="When the start failed")
 
 
 class ComputerIntentError(BaseModel):
