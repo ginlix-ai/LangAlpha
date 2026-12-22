@@ -219,12 +219,19 @@ Explicit HTTP proxies are unsupported.
    LANGALPHA_BUNDLED_SFTP=1 "$root/current/langalpha-helper" doctor --dir "$root/state"
    ```
 
-To roll back, unset the API flag for new pairings. Keep the relay for clients
-that still depend on it until direct access is restored. Helper 0.6.0 ignores
-`gateway_wss_host` as soon as it loads the pairing. For computers using a
-separate WebSocket host, verify direct SSH works before downgrading or keep
-0.6.1. If 0.6.0 saves the pairing, it drops the separate host. After upgrading
-again, re-pair with fallback advertised to restore it.
+To stop offering fallback to new pairings, unset `SSH_GATEWAY_WSS` on the
+API. Keep the relay running for computers that still depend on it. Before
+downgrading a helper, verify direct SSH works on each computer that would
+lose its route.
+
+- Helper 0.6.0 supports same-host fallback only. It ignores
+  `gateway_wss_host` as soon as it loads a pairing.
+- Helpers older than 0.6, including 0.5.0, have no WebSocket support.
+  Both same-host and separate-host pairings rely on direct SSH.
+
+An older helper can drop an unsupported route when it saves the pairing.
+To restore a lost route, upgrade to 0.6.1 or later and re-pair while the
+API advertises fallback.
 
 ### Built-in browser
 
