@@ -30,6 +30,7 @@ from src.server.database.computer import (
     try_claim_computer_for_start,
     update_computer_status,
 )
+from src.server.database.computer_runs import REPLACED
 from src.server.database.workspace import (
     flag_sibling_restores_pending,
     get_workspace_dir_names_for_computer,
@@ -88,11 +89,16 @@ _OWNER_MACHINE_CLEANUP_S = 30
 _UNSEEN = object()
 
 
-async def _settle_migration_claim(binding: ComputerBinding, status: str) -> None:
+async def _settle_migration_claim(
+    binding: ComputerBinding, status: str, *, run_end_reason: Optional[str] = None
+) -> None:
     """Move a migration's own claim to ``status``, fenced on it, as it exits."""
     await settle_claim(
         update_computer_status(
-            binding.computer_id, status, start_claim=binding.start_claim
+            binding.computer_id,
+            status,
+            start_claim=binding.start_claim,
+            run_end_reason=run_end_reason,
         ),
         what=f"set computer {binding.computer_id}'s migration claim {status}",
     )
@@ -1649,6 +1655,7 @@ class ProvisioningMixin:
 
             # After claiming, every failure must release starting; new starts can claim
             # only stopped, so an uncompensated exit strands the workspace.
+            run_end_reason = None
             try:
                 # Before the cleanup, which deletes the sandbox and Daytona's
                 # metric history with it.
@@ -1675,6 +1682,7 @@ class ProvisioningMixin:
                         )
                     else:
                         raise
+                run_end_reason = REPLACED
                 await self._end_replaced_usage_run(binding.computer_id, old_sandbox_id)
 
                 core_config = self._core_config_for(binding)
@@ -1686,7 +1694,9 @@ class ProvisioningMixin:
                 # strand starting on disconnect or shutdown. A restart's claim is
                 # the restart's to release, with the failure on the row.
                 if owns_claim:
-                    await _settle_migration_claim(binding, ComputerStatus.STOPPED)
+                    await _settle_migration_claim(
+                        binding, ComputerStatus.STOPPED, run_end_reason=run_end_reason
+                    )
                 raise
 
             logger.info(f"Migration complete for workspace {workspace_id}")

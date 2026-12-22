@@ -46,6 +46,7 @@ def runs_db():
         db.close_computer_run = AsyncMock()
         db.stamp_run_end_reason = AsyncMock()
         db.get_computer_for_run = AsyncMock(return_value=None)
+        db.RUN_LIVE_STATUSES = computer_runs.RUN_LIVE_STATUSES
         yield db
 
 
@@ -69,10 +70,13 @@ async def test_leaving_running_closes_the_run_for_the_reason_the_status_implies(
     runs_db.open_computer_run.assert_not_called()
 
 
-async def test_a_replacement_claim_leaves_the_run_open(cursor, runs_db):
+async def test_a_start_claim_closes_only_a_run_whose_own_close_was_lost(cursor, runs_db):
+    """The statement decides which: a replacement's run stays open."""
     await transitions.note_computer_status({"computer_id": COMPUTER_ID}, "starting")
 
-    runs_db.close_computer_run.assert_not_called()
+    runs_db.close_computer_run.assert_awaited_once_with(
+        cursor, COMPUTER_ID, reason="reconciled", pausing_kinds=("e2b",)
+    )
     runs_db.open_computer_run.assert_not_called()
 
 
@@ -83,7 +87,7 @@ async def test_a_reason_the_caller_names_wins(cursor, runs_db):
     assert runs_db.close_computer_run.await_args.kwargs["reason"] == "idle"
 
 
-async def test_stopping_keeps_the_run_open_and_stamps_only_a_named_reason(
+async def test_stopping_stamps_only_a_named_reason_and_ends_a_run_stopped_before(
     cursor, runs_db
 ):
     await transitions.note_computer_status({"computer_id": COMPUTER_ID}, "stopping")
@@ -93,7 +97,10 @@ async def test_stopping_keeps_the_run_open_and_stamps_only_a_named_reason(
         {"computer_id": COMPUTER_ID}, "stopping", reason="idle"
     )
     runs_db.stamp_run_end_reason.assert_awaited_once_with(cursor, COMPUTER_ID, "idle")
-    runs_db.close_computer_run.assert_not_called()
+    # The reason is the new stop's: a run an earlier one ended does not take it.
+    assert {c.kwargs["reason"] for c in runs_db.close_computer_run.await_args_list} == {
+        "reconciled"
+    }
 
 
 async def test_a_row_naming_no_computer_writes_nothing(cursor, runs_db):

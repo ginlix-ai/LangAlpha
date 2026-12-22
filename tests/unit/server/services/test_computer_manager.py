@@ -3407,7 +3407,8 @@ class TestBareMachine(_Base):
 
         claimed.assert_called_once_with("claim-1")
         mock_status.assert_awaited_once_with(
-            "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+            "comp-1", "stopped", start_claim="claim-1", start_failure=ANY,
+            run_end_reason="start_failed",
         )
         assert mock_status.await_args.kwargs["start_failure"]["code"] == "start_failed"
 
@@ -5065,7 +5066,8 @@ class TestAFailedStartReleasesItsClaim(_Base):
             # minted a token in between.
             assert order == ["renew", "revoke", "release"]
             status.assert_awaited_once_with(
-                "comp-1", "stopped", start_claim="claim-1", start_failure=ANY
+                "comp-1", "stopped", start_claim="claim-1", start_failure=ANY,
+                run_end_reason="start_failed",
             )
             assert status.await_args.kwargs["start_failure"]["code"] == "start_failed"
             noted.assert_called_once_with("comp-1", "start_failed")
@@ -5690,7 +5692,7 @@ async def test_stopped_replacement_does_not_delete_after_incomplete_backup():
     session.stop.assert_awaited_once()
     assert manager._backup_machine_files_to_db.await_args.kwargs["strict"] is True
     status.assert_awaited_once_with(
-        binding.computer_id, "stopped", start_claim="claim-1"
+        binding.computer_id, "stopped", start_claim="claim-1", run_end_reason=None
     )
 
 
@@ -5720,7 +5722,8 @@ async def test_a_running_replacement_waits_for_set_aside_skill_edits(_no_kept_ed
     _no_kept_edits.assert_awaited_once_with(session.sandbox, "owner-1")
     manager._backup_machine_files_to_db.assert_not_awaited()
     manager._destroy_sandbox.assert_not_awaited()
-    status.assert_awaited_once_with(binding.computer_id, "running", start_claim="claim-1")
+    status.assert_awaited_once_with(binding.computer_id, "running", start_claim="claim-1",
+        run_end_reason=None)
 
 
 @pytest.mark.asyncio

@@ -8,8 +8,11 @@ backup lacks, so nothing on that path may delete it.
 """
 
 import asyncio
+import contextlib
 import json
+import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -26,6 +29,7 @@ from harness.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
+from harness.core.sandbox import start_report
 from harness.core.sandbox.providers.daytona import DaytonaProvider
 from harness.core.sandbox.providers.ssh import SSHProvider
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
@@ -235,6 +239,78 @@ async def test_a_sandbox_that_comes_up_ends_the_outage():
 
     policy.reconnected.assert_awaited_once_with(SANDBOX)
     policy.rebuild_now.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("starts", [True, False])
+@pytest.mark.parametrize("listener_fails", [True, False])
+async def test_a_reconnect_says_a_sandbox_is_down_before_it_starts_it(starts, listener_fails):
+    """The server ends the sandbox's run on it, and what it was last seen doing
+    is overwritten once the start brings it back up."""
+    failure = None if starts else await _sdk_start_error("no capacity")
+    sandbox, runtime = _sandbox(failure)
+    told, before = [], time.monotonic()
+
+    async def note(what):
+        told.append(what)
+        if listener_fails:
+            raise RuntimeError("listener")
+
+    listener = SimpleNamespace(
+        found_down=lambda sandbox_id, kind, asked_at: note(
+            ("down", sandbox_id, kind, before <= asked_at <= time.monotonic())
+        ),
+        came_up=lambda report: note(("up", report.sandbox_id, report.started)),
+    )
+    start = runtime.start
+
+    async def recorded_start(timeout):
+        told.append("start")
+        await start(timeout)
+
+    runtime.start = recorded_start
+    start_report.set_runtime_listener(listener)
+    try:
+        with contextlib.nullcontext() if starts else pytest.raises(type(failure)):
+            await sandbox.reconnect(SANDBOX)
+    finally:
+        start_report.set_runtime_listener(None)
+
+    down = [("down", SANDBOX, "daytona", True), "start"]
+    assert told == (down + [("up", SANDBOX, True)] if starts else down)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "waiting,landed", [("stopping", "stopped"), ("archiving", "archived")]
+)
+async def test_a_sandbox_waited_out_is_down_as_of_the_read_that_found_it_so(waiting, landed):
+    """Another caller can start it, and open a run, while the outage clock is
+    being told; a later time would end that run too."""
+    policy = _policy()
+    sandbox, runtime = _sandbox(None, policy)
+    runtime.get_state = AsyncMock(
+        side_effect=[SimpleNamespace(value=waiting), SimpleNamespace(value=landed)]
+    )
+    noted, asked = {}, []
+
+    async def observed(_sandbox_id, state):
+        noted[state] = time.monotonic()
+
+    async def found_down(_sandbox_id, _kind, asked_at):
+        asked.append(asked_at)
+
+    policy.observed.side_effect = observed
+    start_report.set_runtime_listener(
+        SimpleNamespace(found_down=found_down, came_up=AsyncMock())
+    )
+    try:
+        await sandbox.reconnect(SANDBOX)
+    finally:
+        start_report.set_runtime_listener(None)
+
+    [asked_at] = asked
+    assert noted[waiting] < asked_at < noted[landed]
 
 
 @pytest.mark.asyncio
@@ -686,7 +762,7 @@ async def test_a_slow_note_of_a_move_is_not_cut_by_the_reads_budget():
         patch.object(reconnect, "_note_state", slow_note),
         patch.object(reconnect, "_LAST_READ_S", 0.05),
     ):
-        state = await reconnect._wait_out(
+        state, _ = await reconnect._wait_out(
             None, SANDBOX, "starting", until=lambda s: s == "running", for_s=0.1
         )
 

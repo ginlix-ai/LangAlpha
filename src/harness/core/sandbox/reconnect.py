@@ -24,6 +24,7 @@ from harness.core.sandbox.attach_only import SandboxNotRunning, attaching_only
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.start_report import (
     RuntimeStartReport,
+    report_runtime_down,
     report_runtime_start,
 )
 from harness.core.sandbox.runtime import (
@@ -97,6 +98,7 @@ async def _reconnect(
     sandbox._preview_link_cache.clear()
 
     # Get the existing sandbox via provider
+    asked_at = time.monotonic()
     try:
         sandbox.runtime = await sandbox._runtime_call(
             sandbox.provider.get,
@@ -140,6 +142,7 @@ async def _reconnect(
     async def start(call: Callable[..., Any], *, timeout: int) -> None:
         nonlocal started
         started = True
+        await report_runtime_down(sandbox_id, sandbox.config.sandbox.provider, asked_at)
         await _start_runtime(
             sandbox, sandbox_id, call, timeout=timeout, state=state_value
         )
@@ -183,7 +186,7 @@ async def _reconnect(
             "Sandbox is stopping, waiting before start",
             sandbox_id=sandbox_id,
         )
-        state_value = await _wait_out(
+        state_value, asked_at = await _wait_out(
             sandbox,
             sandbox_id,
             state_value,
@@ -233,7 +236,7 @@ async def _reconnect(
             sandbox_id=sandbox_id,
         )
         # The restore after it has its own 300s budget.
-        state_value = await _wait_out(
+        state_value, asked_at = await _wait_out(
             sandbox,
             sandbox_id,
             state_value,
@@ -281,7 +284,7 @@ async def _reconnect(
         )
     start_ms = round((time.time() - started_from) * 1000) if started else None
     await _confirm_host_back(sandbox, sandbox_id)
-    report_runtime_start(
+    await report_runtime_start(
         RuntimeStartReport(
             sandbox_id=sandbox_id,
             provider_kind=sandbox.config.sandbox.provider,
@@ -391,7 +394,7 @@ async def _await_boot(
     """
     # An error ends it too: Daytona abandons a container start there, and
     # nothing brings the sandbox back from it but a recovery.
-    state = await _wait_out(
+    state, _ = await _wait_out(
         sandbox,
         sandbox_id,
         state,
@@ -421,9 +424,10 @@ async def _wait_out(
     *,
     until: Callable[[str], bool],
     for_s: float,
-) -> str:
+) -> tuple[str, float]:
     """Read the sandbox's state until *until* holds of it or *for_s* runs out,
-    and return the state last read.
+    and return the state last read and when that read was sent
+    (``time.monotonic()``).
 
     *state* is the last one read before, so the first read is told to the
     outage clock if it differs. It always reads at least once: a start the
@@ -443,6 +447,7 @@ async def _wait_out(
         # Each read gets what is left of the wait: one that hangs would
         # otherwise hold the wait past its deadline by the read's own budget.
         read = asyncio.timeout(max(deadline - time.monotonic(), _LAST_READ_S))
+        asked_at = time.monotonic()
         try:
             async with read:
                 seen = await _read_state(sandbox, sandbox_id)
@@ -459,7 +464,7 @@ async def _wait_out(
         state = seen
         if until(state) or time.monotonic() >= deadline:
             break
-    return state
+    return state, asked_at
 
 
 async def _read_state(sandbox: Sandbox, sandbox_id: str) -> str:

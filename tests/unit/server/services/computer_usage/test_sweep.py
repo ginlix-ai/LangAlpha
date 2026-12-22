@@ -47,6 +47,7 @@ def _run(**overrides):
 @pytest.fixture
 def runs_db():
     with patch.object(sweep, "runs_db") as db:
+        db.PROVIDER_STOPPED = "provider_stopped"
         db.store_run_metrics = AsyncMock(return_value=True)
         db.store_run_metrics_error = AsyncMock()
         # The claim filters ``db.claimable`` as the SQL does, by kind and,
@@ -175,6 +176,21 @@ async def test_a_closed_run_whose_read_fails_to_parse_is_read_again(runs_db):
     provider = _provider(error=ValueError("Invalid JSON"))
 
     await sweep.fold_run(_run(ended_at=recent), provider)
+
+    assert runs_db.store_run_metrics_error.await_args.kwargs["final"] is False
+
+
+async def test_a_run_just_found_down_is_read_again_however_long_ago_it_ended(runs_db):
+    """Nothing had seen it up, so it ended at its start, days ago: only its
+    samples can say how long it ran."""
+    now = datetime.now(timezone.utc)
+    started = now - sweep.FINAL_GIVE_UP - timedelta(days=1)
+    run = _run(
+        started_at=started, ended_at=started, end_reason="provider_stopped",
+        first_down_at=now - timedelta(minutes=5),
+    )
+
+    await sweep.fold_run(run, _provider(error=RuntimeError("telemetry unavailable")))
 
     assert runs_db.store_run_metrics_error.await_args.kwargs["final"] is False
 
@@ -420,6 +436,22 @@ async def test_a_failed_reconcile_still_collects(runs_db):
     ):
         await sweep.run_usage_sweep(lambda run: _provider())
     collect.assert_awaited_once()
+
+
+async def test_a_sandbox_found_back_up_has_its_run_opened_in_the_same_sweep(runs_db):
+    steps = []
+    runs_db.close_orphaned_runs.side_effect = lambda: steps.append("reconcile") or 0
+
+    async def checks(provider_for):
+        steps.append("check")
+
+    with (
+        patch.object(sweep, "try_own_session_lock", _lock(True)),
+        patch.object(sweep, "collect_metrics", AsyncMock()),
+        patch.object(sweep, "check_allocations", checks),
+    ):
+        await sweep.run_usage_sweep(lambda run: _provider())
+    assert steps == ["reconcile", "check", "reconcile"]
 
 
 async def test_a_sweep_collects_nothing_while_another_worker_holds_the_lock(runs_db):
