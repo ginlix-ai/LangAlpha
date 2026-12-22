@@ -578,6 +578,13 @@ async def test_user_message_run_id_stamped_only_when_terminal(monkeypatch):
     assert stamps == {0: "resp-0", 1: "resp-1", 2: "resp-2", 3: None}
 
 
+async def test_open_turn_can_be_identified_without_marking_it_rendered():
+    stub = await stub_page(thread_rows([_query(0)], {}, open_runs={0: "replacement"}))
+    (user,) = [line.item()["data"] for line in stub.lines if line.event == "user_message"]
+    assert user["open_run_id"] == "replacement"
+    assert "run_id" not in user
+
+
 async def test_report_back_names_its_run_before_it_ends(monkeypatch):
     # A reload mid report-back draws the row from history and again from the
     # live attach; the client keeps one by the run, which run_id withholds.
