@@ -169,15 +169,18 @@ package manager settings change.
 
 ### Optional secure WebSocket fallback
 
-Helper 0.6 tries direct SSH first. When the pairing advertises fallback,
-the helper also tries a secure WebSocket on port 443
-if direct TCP fails or takes longer than four seconds. The direct attempt
-continues until the relay forwards SSH data, so a busy relay can close
-after the HTTP upgrade without interrupting direct access. The helper
-checks the pinned SSH host key and authenticates on the selected route.
-An SSH rejection or host key mismatch never switches routes. Networks
-that accept TCP and then drop SSH packets need a separate policy.
-Explicit HTTP proxies are unsupported.
+The helper tries direct SSH first. When the pairing advertises fallback,
+helper 0.6.1 also tries a secure WebSocket on port 443 if the direct
+connection fails or the gateway's SSH banner has not arrived within four
+seconds. This covers networks that accept TCP and then stay silent.
+Helper 0.6.0 selects the direct route as soon as TCP connects.
+
+The direct attempt can still win while the relay connects. A relay that
+closes after the HTTP upgrade without forwarding SSH data leaves the direct
+attempt running. Once a route wins, the helper checks the pinned SSH host
+key and authenticates on that route only. A stalled key exchange, a key
+mismatch or a rejected login never switches routes. Explicit HTTP proxies
+are unsupported.
 
 1. Enable `SSH_GATEWAY_WSS_LISTEN=1` on the gateway. It binds a machine-only
    WebSocket listener on 127.0.0.1:8023. Run the TLS proxy in the same
