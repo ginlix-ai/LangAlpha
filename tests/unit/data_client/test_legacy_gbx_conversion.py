@@ -21,6 +21,7 @@ from src.data_client.fmp.financial_source import FMPFinancialSource
 from src.data_client.normalize import minor_unit_places, scale_quote_prices
 from src.data_client.yfinance.data_source import YFinanceDataSource, _normalize_bar
 from src.data_client.yfinance.data_source import normalize_series as yf_normalize_series
+from src.data_client.yfinance.financial_source import _get_analyst_price_targets as yf_targets
 from src.data_client.yfinance.financial_source import _get_key_metrics as yf_key_metrics
 from src.data_client.yfinance.financial_source import _get_profile as yf_profile
 from src.data_client.yfinance.financial_source import _get_realtime_quote as yf_realtime_quote
@@ -285,6 +286,22 @@ def _lse_fast_info_ticker(info: dict):
     ticker.fast_info = {"lastPrice": 117.2, "shares": 1000, "marketCap": 117200.0, "currency": "GBp"}
     ticker.info = info
     return ticker
+
+
+def test_yfinance_native_targets_use_major_units_and_analyst_mean():
+    ticker = MagicMock(analyst_price_targets={"current": 120, "mean": 127, "median": 130, "high": 160})
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = yf_targets(LSE)[0]
+        assert yf_targets(US)[0]["targetConsensus"] == 127
+    assert row["targetConsensus"] == row["targetMean"] == 1.27
+    assert row["targetMedian"] == 1.3 and row["targetHigh"] == 1.6 and row["targetLow"] is None
+
+
+def test_yfinance_profile_prefers_info_price_and_labels_pounds():
+    ticker = _lse_fast_info_ticker({"regularMarketPrice": 125, "currency": "GBp", "marketCap": 1250})
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = yf_profile(LSE)[0]
+    assert (row["price"], row["currency"], row["marketCap"]) == (1.25, "GBP", 1250)
 
 
 def test_yfinance_profile_lse_price_scaled_to_major_units():

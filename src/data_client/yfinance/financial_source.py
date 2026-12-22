@@ -168,16 +168,19 @@ _EXCHANGE_TO_YF: dict[str, list[str]] = {
 
 def _get_profile(symbol: str) -> list[dict[str, Any]]:
     ticker = yahoo_ticker(symbol)
-    fi = ticker.fast_info
     info = ticker.info or {}
     if not info:
         return []
+    price = _clean_value(info.get("regularMarketPrice")) or _clean_value(info.get("currentPrice"))
+    if not price:
+        # Some listings have only chart data for the latest trade.
+        price = ticker.fast_info.get("lastPrice")
     profile = {
         "symbol": symbol,
         "companyName": info.get("longName") or info.get("shortName"),
-        "currency": fi.get("currency"),
-        "exchange": fi.get("exchange"),
-        "exchangeShortName": fi.get("exchange"),
+        "currency": "GBP" if info.get("currency") in ("GBp", "GBX") else info.get("currency"),
+        "exchange": info.get("exchange"),
+        "exchangeShortName": info.get("exchange"),
         "industry": info.get("industry"),
         "sector": info.get("sector"),
         "country": info.get("country"),
@@ -186,7 +189,7 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
         "ceo": None,
         "fullTimeEmployees": info.get("fullTimeEmployees"),
         "ipoDate": None,
-        "price": float(fi.get("lastPrice", 0) or 0) or None,
+        "price": float(price or 0) or None,
         "beta": info.get("beta"),
     }
     row = scale_quote_prices([{k: _clean_value(v) for k, v in profile.items()}], symbol)[0]
@@ -418,18 +421,23 @@ def _get_analyst_price_targets(symbol: str) -> list[dict[str, Any]]:
         return []
     if not targets:
         return []
-    if isinstance(targets, dict):
-        return [
-            {
-                "symbol": symbol,
-                "targetHigh": _clean_value(targets.get("high")),
-                "targetLow": _clean_value(targets.get("low")),
-                "targetMean": _clean_value(targets.get("mean")),
-                "targetMedian": _clean_value(targets.get("median")),
-                "targetConsensus": _clean_value(targets.get("current")),
-            }
-        ]
-    return []
+    if not isinstance(targets, dict):
+        return []
+    places = minor_unit_places(symbol)
+
+    def target(key: str) -> float | None:
+        return scale_price(_clean_value(targets.get(key)), places)
+
+    # Yahoo's "current" is the last trade. Consensus is the analysts' mean.
+    mean = target("mean")
+    return [{
+        "symbol": symbol,
+        "targetHigh": target("high"),
+        "targetLow": target("low"),
+        "targetMean": mean,
+        "targetMedian": target("median"),
+        "targetConsensus": mean,
+    }]
 
 
 def _get_analyst_ratings(symbol: str) -> list[dict[str, Any]]:
