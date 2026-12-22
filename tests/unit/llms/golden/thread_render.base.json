@@ -302,7 +302,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
@@ -513,7 +513,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
@@ -765,7 +765,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
@@ -1074,7 +1074,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
@@ -1413,7 +1413,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
@@ -1765,7 +1765,7 @@
      }
     ]
    },
-   "url": "https://api.anthropic.com/v1/messages?beta=true"
+   "url": "https://api.anthropic.com/v1/messages"
   },
   {
    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",

@@ -336,11 +336,37 @@ def _patch_openai_error_text():
         logger.warning(f"Failed to patch the openai error text: {e}")
 
 
+def _patch_anthropic_api_key_header():
+    """Send an API key as ``X-Api-Key``, as anthropic 1.x did.
+
+    From 2.0 the SDK sends it as ``Authorization: Bearer``. Anthropic's own API
+    takes either, but the same client also serves every other host that speaks
+    this API, a user's own gateway among them, and one that reads only
+    ``X-Api-Key`` would refuse every call. A subscription's token is an
+    ``auth_token`` and keeps ``Authorization``.
+    """
+
+    def _api_key_auth(self) -> dict[str, str]:
+        return {} if self.api_key is None else {"X-Api-Key": self.api_key}
+
+    try:
+        import anthropic
+
+        clients = (anthropic.Anthropic, anthropic.AsyncAnthropic)
+        # Both or neither, so the two never sign differently.
+        if not all("_api_key_auth" in vars(client) for client in clients):
+            raise AttributeError("the SDK's clients have no _api_key_auth")
+        for client in clients:
+            client._api_key_auth = property(_api_key_auth)
+    except Exception as e:
+        logger.warning(f"Failed to patch the anthropic API key header: {e}")
+
+
 def _patch_langchain_anthropic_header_betas():
     """Keep the client's own betas on a request that names betas.
 
     A request's ``betas`` replace the ``anthropic-beta`` header the client was
-    built with (anthropic 0.120 sends them as that header), and
+    built with (the SDK sends them as that header), and
     langchain-anthropic 1.7.6 adds one there by itself for some tools, content
     and settings. Either way the header's betas would be gone from the call:
     on the OAuth route what authenticates it, and the manifest's, which let

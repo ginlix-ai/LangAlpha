@@ -25,9 +25,9 @@ dependencies = [
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
     "openai>=3.74.1",
     "langchain-anthropic>=1.9.3",
-    # Ceiling: 2.x sends an API key as ``Authorization: Bearer``, where 1.x sends
-    # ``X-Api-Key``, the header every Anthropic-compatible host here is known to take.
-    "anthropic>=1.17.0,<2",
+    # Ceiling: src/llms/patches.py keeps the API key in ``X-Api-Key`` through a
+    # private property of the SDK's client.
+    "anthropic>=2.25.0,<3",
     "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
     "langchain-openrouter>=0.2.9",

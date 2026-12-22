@@ -144,8 +144,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
 
     summarized, kept_turns = history[:2], history[2:]
     history = summarized
-    # anthropic 0.120 has no ``compaction`` parameter, so it rides the body.
-    summary = send(extra_body={"compaction": {"type": "summarize"}})
+    summary = send(compaction={"type": "summarize"})
     if summary.stop_reason != "compaction":
         print(f"[sdk] no summary: stop_reason={summary.stop_reason}")
         return False
@@ -159,7 +158,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
     except anthropic.BadRequestError as e:
         print(f"[sdk] refused: {e.message}")
         return False
-    listed = getattr(third, "input_transformations", None) or []
+    listed = third.model_dump(mode="json").get("input_transformations") or []
     print(f"[sdk] input_transformations after the swap: {json.dumps(listed)}")
     for name, answer in (("first", first), ("second", second), ("summary", summary), ("third", third)):
         print(f"[sdk] usage {name}: {answer.usage.model_dump_json(exclude_none=True)}")

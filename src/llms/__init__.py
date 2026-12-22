@@ -1,4 +1,5 @@
 from src.llms.patches import (
+    _patch_anthropic_api_key_header,
     _patch_langchain_anthropic_cache_scope,
     _patch_langchain_anthropic_compaction_block,
     _patch_langchain_anthropic_context_management,
@@ -12,6 +13,7 @@ from src.llms.patches import (
     _patch_openai_error_text,
 )
 from src.llms.extension.responses_stream import install_responses_stream_hook
+_patch_anthropic_api_key_header()
 _patch_langchain_anthropic_usage_metadata()
 _patch_langchain_anthropic_context_management()
 _patch_langchain_anthropic_header_betas()
