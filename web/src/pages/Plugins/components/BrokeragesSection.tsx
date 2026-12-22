@@ -57,6 +57,7 @@ export function BrokeragesSection() {
         <div className="brokerages-tabs">
           <AnimatedTabs
             layoutId="brokerages-tabs"
+            variant="underline"
             tabs={[
               ...offered.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
               { id: CONNECTIONS_VIEW, label: t('plugins:brokerages.connections') },
