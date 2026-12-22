@@ -54,3 +54,13 @@ def anthropic_sdk_base_url(base_url: str | None) -> str | None:
     if path.endswith("/v1"):
         path = path[: -len("/v1")].rstrip("/")
     return urlunsplit(parts._replace(path=path))
+
+
+def same_endpoint(a: str | None, b: str | None) -> bool:
+    """Whether two base URLs reach one endpoint, whatever a client made of the
+    spelling: no scheme, a trailing slash, or the ``/v1`` some SDKs add."""
+
+    def reached(url: str | None) -> str:
+        return (anthropic_sdk_base_url(url) or "").split("://")[-1]
+
+    return reached(a) == reached(b)

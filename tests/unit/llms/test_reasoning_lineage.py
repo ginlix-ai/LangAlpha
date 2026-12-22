@@ -18,11 +18,12 @@ from src.llms.reasoning_lineage import (
 )
 
 # Where an SDK points when a provider declares no base_url of its own. Only the
-# SDKs appearing in a declared group need an entry; an unmapped one raises here
-# rather than silently dropping that provider from the invariant below.
+# SDKs of a declared group or of such a provider need an entry; an unmapped one
+# raises here rather than silently dropping that provider from a check below.
 SDK_DEFAULT_BASE_URL = {
     "anthropic": "https://api.anthropic.com",
     "openai": "https://api.openai.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com",
 }
 
 
@@ -159,11 +160,11 @@ class TestProviderRouteStamp:
     """
 
     def test_a_manifest_route_stamps_its_bare_key(self):
-        assert LLM("claude-opus-5-6")._provider_route() == "anthropic"
+        assert LLM("claude-opus-5-6", api_key="unused").get_llm().metadata["provider_route"] == "anthropic"
 
     def test_oauth_keeps_its_own_key_and_inherits_the_group(self):
         """Its declared base_url matches the manifest, so it is not a redirect."""
-        route = LLM("claude-opus-5-6-oauth")._provider_route()
+        route = LLM("claude-opus-5-6-oauth", api_key="unused").get_llm().metadata["provider_route"]
         assert route == "claude-oauth"
         assert lineage_for_route(route) == ANTHROPIC_LINEAGE
 
@@ -173,9 +174,41 @@ class TestProviderRouteStamp:
             "claude-opus-5-6",
             api_key="unused",
             base_url_override="https://gateway.example/v1",
-        )._provider_route()
+        ).get_llm().metadata["provider_route"]
         assert route == f"anthropic{ROUTE_ENDPOINT_SEP}https://gateway.example/v1"
         assert lineage_for_route(route) != ANTHROPIC_LINEAGE
+
+    @staticmethod
+    def route(provider, saved_url=None, api_key="unused", **parameters):
+        """The route of a model whose ``parameters`` are these, on a provider
+        repointed at ``saved_url`` when one is given."""
+        spec = {"name": "m", "model_id": "some-model", "provider": provider, "parameters": parameters}
+        repointed = {"base_url_override": saved_url} if saved_url else {}
+        return LLM.from_custom_config(spec, api_key=api_key, **repointed).metadata["provider_route"]
+
+    def test_another_spelling_of_the_same_endpoint_is_not_another(self, monkeypatch):
+        gateway = "https://gateway.example/v1"
+        saved = f"anthropic{ROUTE_ENDPOINT_SEP}{gateway}"
+        assert self.route("anthropic", gateway) == saved
+        # The Anthropic client takes the /v1 off, so it reports another spelling.
+        assert self.route("anthropic", gateway, anthropic_api_url=gateway) == saved
+        # Under the server's own key the Gemini client reports the mapping it was given.
+        monkeypatch.setenv("GEMINI_API_KEY", "unused")
+        own, other = SDK_DEFAULT_BASE_URL["gemini"], "https://gateway.example"
+        assert self.route("gemini", api_key=None, client_options={"api_endpoint": own}) == "gemini"
+        moved = self.route("gemini", api_key=None, client_options={"api_endpoint": other})
+        assert moved == f"gemini{ROUTE_ENDPOINT_SEP}{other}"
+
+    def test_an_endpoint_the_parameters_name_counts_only_when_it_is_another(self):
+        """A provider that declares none leaves it to its SDK, and naming that
+        same endpoint is not a redirect."""
+        undeclared = {key: info["sdk"] for key, info in _providers().items() if not info.get("base_url")}
+        assert undeclared
+        for provider, sdk in undeclared.items():
+            assert self.route(provider) == provider
+            assert self.route(provider, base_url=SDK_DEFAULT_BASE_URL[sdk]) == provider
+            moved = self.route(provider, base_url="https://gateway.example")
+            assert moved == f"{provider}{ROUTE_ENDPOINT_SEP}https://gateway.example"
 
 
 class TestModelIdFallback:

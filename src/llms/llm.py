@@ -16,7 +16,7 @@ from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
-from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint
+from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
     canonical_reasoning_efforts,
@@ -582,6 +582,15 @@ ENDPOINT_PARAM_KEYS = (
     "client_options",
 )
 
+# Where a client keeps the endpoint it settled on.
+_CLIENT_ENDPOINT_FIELDS = ("anthropic_api_url", "openai_api_base", "openrouter_api_base", "base_url")
+
+# Where an SDK goes for a provider that declares no endpoint.
+_SDK_DEFAULT_BASE_URLS = {
+    "anthropic": env_isolation.ANTHROPIC_DEFAULT_BASE_URL,
+    "gemini": env_isolation.GEMINI_DEFAULT_BASE_URL,
+}
+
 # Constructor keys that choose how a client connects: a proxy, an http client,
 # a prebuilt SDK client. A client held to an egress transport drops them, since
 # each would route around it, and ChatOpenAI refuses a proxy beside an http
@@ -955,7 +964,7 @@ class LLM:
         client.metadata = {
             **existing,
             "billing_type": billing_type,
-            "provider_route": self._provider_route(),
+            "provider_route": self._provider_route(client),
             "manifest_model": self.custom_model_name,
             "pricing_model_id": self.model,
             "pricing_provider": self.provider,
@@ -978,7 +987,7 @@ class LLM:
 
         return client
 
-    def _provider_route(self) -> str:
+    def _provider_route(self, client: Any) -> str:
         """Identity of the upstream this client actually reaches.
 
         The provider key alone is not that identity. BYOK can repoint a built-in
@@ -987,10 +996,20 @@ class LLM:
         both keep ``provider`` while changing the upstream. Since a reasoning
         signature is only verifiable by the endpoint that minted it, an
         off-manifest ``base_url`` is qualified into the route so it gets its own
-        lineage instead of inheriting the manifest route's trust.
+        lineage instead of inheriting the manifest route's trust. Where a
+        model's ``parameters`` name one too, the client says which it took:
+        SDKs differ on that, and some spellings they ignore.
         """
-        if self.base_url != self.provider_info.get("base_url"):
-            return f"{self.provider}{ROUTE_ENDPOINT_SEP}{self.base_url}"
+        base_url = self.base_url
+        if any(level.get(key) for _, level in param_levels(self.parameters) for key in ENDPOINT_PARAM_KEYS):
+            named = next((url for field in _CLIENT_ENDPOINT_FIELDS if (url := getattr(client, field, None))), None)
+            if isinstance(named, Mapping):  # Gemini's client_options
+                named = named.get("api_endpoint")
+            # Naming the endpoint the client would use anyway moves nothing.
+            if named and not same_endpoint(named, base_url or _SDK_DEFAULT_BASE_URLS.get(self.sdk)):
+                base_url = named
+        if base_url != self.provider_info.get("base_url"):
+            return f"{self.provider}{ROUTE_ENDPOINT_SEP}{base_url}"
         return self.provider
 
     def _resolve_api_key(self) -> str:
