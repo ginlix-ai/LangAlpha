@@ -6,7 +6,7 @@ const attempt = '11111111-2222-4333-8444-555555555555';
 
 const run = '22222222-2222-4333-8444-555555555555';
 
-for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['filled', null], ['proposed', null], ['filled', 3, 'settled'], ['filled', 3, 'running']]) {
+for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['filled', null], ['proposed', null], ['filled', 3, 'settled'], ['filled', 3, 'running'], ['filled', 3, 'unknown']]) {
   const target = replaced ? `the latest message after an edit (${replaced})` : turn == null ? 'the latest message without a saved turn' : `turn ${turn}`;
   test(`opens a ${status} order at ${target}`, async ({ page }) => {
     const timestamp = new Date().toISOString();
@@ -28,9 +28,10 @@ for (const [status, turn, replaced] of [['cancelled', 3], ['proposed', 0], ['fil
       const meta = { thread_id: TH, turn_index: i };
       const content = i === turn && !replaced ? request : `Request number ${i}.`;
       const runId = i === turn && !replaced ? run : `other-${i}`;
-      const identity = i === turn && replaced === 'running' ? { open_run_id: runId } : { run_id: runId };
+      const active = i === turn && (replaced === 'running' || replaced === 'unknown');
+      const identity = active ? (replaced === 'unknown' ? {} : { open_run_id: runId }) : { run_id: runId };
       events.push({ event: 'user_message', data: { ...meta, ...identity, content, timestamp, metadata: { msg_type: 'agent', workspace_id: WS } } });
-      if (identity.open_run_id) continue;
+      if (active) continue;
       const reply = { ...meta, agent: 'model:hist', id: `lc_run--hist${i}`, role: 'assistant', content_type: 'text' };
       events.push({ event: 'message_chunk', data: { ...reply, content: i === turn && !replaced ? 'Here is the AAPL paper order.' : 'Here is your account update. '.repeat(10) } });
       events.push({ event: 'message_chunk', data: { ...reply, content: '', finish_reason: 'stop' } });

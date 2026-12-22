@@ -45,12 +45,10 @@ const turnOf = (m: FocusMessage): number | null => (typeof m.turnIndex === 'numb
  * opener), the first bubble it drew. A notification draws no bubble a jump
  * can land on.
  */
-export function turnOpenerId(messages: readonly FocusMessage[], turn: number, runId?: string): string | null {
+export function turnOpenerId(messages: readonly FocusMessage[], turn: number): string | null {
   let first: string | null = null;
   for (const m of messages) {
     if (turnOf(m) !== turn || typeof m.id !== 'string' || m.role === 'notification') continue;
-    // An older replay may carry no id. Only a known mismatch rules it out.
-    if (runId && m.replayRunId && m.replayRunId !== runId) return null;
     if (opensTurn(m)) return m.id;
     first ??= m.id;
   }
@@ -97,8 +95,13 @@ export function focusTurnStep(
   runId?: string,
 ): FocusTurnStep {
   if (target === 'latest') return { kind: 'latest' };
-  const found = typeof target === 'number' ? turnOpenerId(messages, target, runId) : quotedOriginal(messages, target);
-  if (typeof found === 'string') return { kind: 'reveal', id: found };
+  const found = typeof target === 'number' ? turnOpenerId(messages, target) : quotedOriginal(messages, target);
+  if (typeof found === 'string') {
+    // An edit can reuse a turn number. An older replay without a run ID
+    // cannot confirm that the opener is the request named by the link.
+    if (runId && messages.find((m) => m.id === found)?.replayRunId !== runId) return { kind: 'latest' };
+    return { kind: 'reveal', id: found };
+  }
   if (found) return { kind: 'reveal', ...found };
   const turn = targetTurn(target);
   if (turn === null) return { kind: 'missing' };

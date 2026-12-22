@@ -43,9 +43,11 @@ describe('sentDuring', () => {
 describe('focusTurnStep', () => {
   it('checks the run of a replayed reply even when the turn has no user bubble', () => {
     const msgs = [{ ...reply(1), replayRunId: 'new' }];
-    expect(focusTurnStep(msgs, 1, 'idle', 'old')).toEqual({ kind: 'missing' });
+    expect(focusTurnStep(msgs, 1, 'idle', 'old')).toEqual({ kind: 'latest' });
     expect(focusTurnStep(msgs, 1, 'idle', 'new')).toEqual({ kind: 'reveal', id: 'a1' });
-    expect(focusTurnStep([reply(1)], 1, 'idle', 'live')).toEqual({ kind: 'reveal', id: 'a1' });
+    expect(focusTurnStep([reply(1)], 1, 'idle', 'live')).toEqual({ kind: 'latest' });
+    expect(focusTurnStep([user(1), reply(1)], 1, 'idle', 'old')).toEqual({ kind: 'latest' });
+    expect(focusTurnStep([user(1), reply(1)], 1, 'idle')).toEqual({ kind: 'reveal', id: 'u1' });
   });
 
   it('reveals a turn that is loaded', () => {
