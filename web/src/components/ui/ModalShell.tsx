@@ -34,6 +34,27 @@ const WIDTH = {
   table: 'max-w-3xl',
 } as const;
 
+/** Where the panel sits, and how it comes in from there. */
+const RISE = { initial: { opacity: 0, y: 12, scale: 0.98 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: 6, scale: 0.98 } };
+const PLACEMENT = {
+  center: { backdrop: 'items-center justify-center p-4', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
+  top: { backdrop: 'items-start justify-center p-4 pt-[min(10vh,96px)]', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
+  /** A phone's, whichever is asked for. */
+  sheet: {
+    backdrop: 'items-end justify-center',
+    corners: 'rounded-t-3xl',
+    maxHeight: '90dvh',
+    motion: { initial: { opacity: 0, y: 32 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: 24 } },
+  },
+  side: {
+    backdrop: 'items-stretch justify-end',
+    corners: 'rounded-none',
+    maxHeight: undefined,
+    motion: { initial: { opacity: 0, x: 32 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 24 } },
+  },
+};
+
+
 /**
  * Padding is the shell's decision, not the caller's. A caller handing in its
  * own classes could silently delete the footer's safe-area inset, because
@@ -132,8 +153,11 @@ export function ModalShell({
    * Where the panel sits on a desktop screen. `top` holds its top edge in
    * place, so a body that changes height as what it shows changes moves only
    * the panel's bottom; centred, every change slides the whole panel.
+   * `side` is a full-height panel on the right edge, for one item of a list:
+   * it covers the list's end rather than its middle, and `width` does not
+   * apply. A phone gets the bottom sheet whichever is asked.
    */
-  anchor?: 'center' | 'top';
+  anchor?: 'center' | 'top' | 'side';
   /**
    * Hold the panel at this many pixels, the viewport permitting, whatever the
    * body holds. For a form whose body changes shape at the user's pick: the
@@ -154,6 +178,8 @@ export function ModalShell({
   const backdrop = useBackdropDismiss<HTMLDivElement>(close);
   const reducedMotion = useReducedMotion();
   const isMobile = useIsMobile();
+  const place = PLACEMENT[isMobile ? 'sheet' : anchor];
+  const side = place === PLACEMENT.side;
   const space = DENSITY[density];
   const layer = zIndex ?? (stacked ? 1020 : 1010);
   // The subtitle says what the dialog is for, a warning at times, so it is
@@ -162,7 +188,8 @@ export function ModalShell({
   const describedBy = !header && subtitle ? subtitleId : undefined;
   useScrollLock();
 
-  // The panel follows the measured height of its content.
+  // The panel follows the measured height of its content, except at the side,
+  // where it is the screen's.
   const height = useMotionValue<number | 'auto'>('auto');
   const measuredRef = useRef<HTMLDivElement>(null);
   const settledRef = useRef(false);
@@ -203,9 +230,7 @@ export function ModalShell({
 
   const panelMotion = reducedMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
-    : isMobile
-      ? { initial: { opacity: 0, y: 32 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: 24 } }
-      : { initial: { opacity: 0, y: 12, scale: 0.98 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: 6, scale: 0.98 } };
+    : place.motion;
   // Stepping back, not leaving: no travel, and as quick as an exit so the
   // panel coming in over it is the one the eye follows.
   const coveredMotion = {
@@ -215,10 +240,7 @@ export function ModalShell({
 
   return (
     <motion.div
-      className={cn(
-        'fixed inset-0 flex justify-center',
-        isMobile ? 'items-end' : anchor === 'top' ? 'items-start p-4 pt-[min(10vh,96px)]' : 'items-center p-4',
-      )}
+      className={cn('fixed inset-0 flex', place.backdrop)}
       style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer }}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -239,17 +261,18 @@ export function ModalShell({
         // by focus, which would slide the header out of a pinned panel.
         className={cn(
           'relative w-full flex flex-col overflow-clip',
-          WIDTH[width],
-          isMobile ? 'rounded-t-3xl' : 'rounded-lg',
+          side ? 'max-w-[26rem]' : WIDTH[width],
+          place.corners,
         )}
         // The open card styles float it on the page's ground inside their
         // edge, Terminal without the shadow. Neither is a value framer
         // animates, so a var() is safe here.
         style={{
           backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
-          border: '1px solid var(--color-shell-edge, var(--color-border-muted))',
+          border: 'solid var(--color-shell-edge, var(--color-border-muted))',
+          borderWidth: side ? '0 0 0 1px' : 1,
           boxShadow: 'var(--cs-float-shadow, var(--shadow-card))',
-          height,
+          height: side ? '100%' : height,
         }}
         {...panelMotion}
         animate={covered ? coveredMotion : panelMotion.animate}
@@ -258,9 +281,9 @@ export function ModalShell({
       >
         <div
           ref={measuredRef}
-          className="flex flex-col"
+          className={cn('flex flex-col', side && 'h-full')}
           style={{
-            maxHeight: isMobile ? '90dvh' : '85vh',
+            maxHeight: place.maxHeight,
             // Not shrunk to the panel, whose height is read off this box:
             // as a flex item it would settle wherever the panel was.
             ...(fixedHeight ? { height: fixedHeight, flexShrink: 0 } : {}),

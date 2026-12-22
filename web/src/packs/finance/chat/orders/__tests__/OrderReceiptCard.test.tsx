@@ -404,7 +404,7 @@ describe('OrderReceiptCard', () => {
     const link = screen.getByRole('link', {
       name: /toolArtifact:directTool\.orderReceipt\.viewInOrders/,
     });
-    expect(link.getAttribute('href')).toBe('/orders?detail=order:attempt-1');
+    expect(link.getAttribute('href')).toBe('/plugins?tab=brokerages&view=orders&detail=order:attempt-1');
     fireEvent.click(link);
     expect(onClick).not.toHaveBeenCalled();
   });

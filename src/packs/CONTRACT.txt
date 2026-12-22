@@ -1229,6 +1229,7 @@ web.slot.paletteKinds: PaletteKindsPart from slots/paletteKinds.ts
 web.slot.paletteKinds.kinds: required field
 web.slot.plugins: PluginsPart from slots/plugins.ts
 web.slot.plugins.blocks: optional field
+web.slot.plugins.brokerageTabs: optional field
 web.slot.plugins.serverSwitches: optional field
 web.slot.plugins.toolBadges: optional field
 web.slot.refusals: RefusalsPart from slots/refusals.ts

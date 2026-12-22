@@ -44,6 +44,7 @@ export function AnimatedTabs({
             type="button"
             data-slot="tab"
             data-active={isActive || undefined}
+            aria-pressed={isActive}
             onClick={() => onChange(tab.id)}
             className={`
               relative rounded-md px-3 py-1.5 text-sm font-medium

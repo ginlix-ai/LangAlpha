@@ -425,7 +425,7 @@ An order moves real money, so it gets its own path. Order tools are pinned to di
 - **Approval per order.** Live and staged orders wait for you by default and paper orders do not. Each mode is a switch you control.
 - **Exactly one execution.** An approval mints a short-lived token bound to that attempt, that tool and a hash of those arguments. A changed argument, a replay or a second call fails at the relay.
 - **Broker credentials stay out of the sandbox.** Brokerage OAuth tokens and remote MCP credentials are attached by the relay on the host, so code the agent writes never sees them.
-- **A ledger you can read.** Every attempt, approval, rejection and fill lands on the Orders page, and a reconciler settles orders against the broker's own records.
+- **A ledger you can read.** Every order lands in the Orders tab under Plugins → Brokerages, with its approval, the changes sent to it and its fills, and a reconciler settles orders against the broker's own records.
 
 ### Security
 

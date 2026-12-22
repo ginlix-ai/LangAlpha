@@ -89,6 +89,7 @@
         "needs": "需同时开启账户与持仓，才能跟踪已下的订单。"
       }
     },
+    "connections": "连接",
     "consent": {
       "title": "连接“{{server}}”",
       "subtitle": "选择此连接允许 Agent 在该券商做哪些事。",
@@ -1227,7 +1228,7 @@
       "teamAdminNote": "你只能增减自己管理的团队，其他团队保持不变。",
       "noTeamsNote": "这里只列出你所在的团队。",
       "emptyNote": "选好使用范围后，成员才能用到它。",
-    "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
+      "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
     },
     "requests": {
       "asked": "{{who}} 申请开放给：{{audience}} · {{when}}",

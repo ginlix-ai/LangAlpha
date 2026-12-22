@@ -92,6 +92,7 @@
         "needs": "Needs Account and positions, so placed orders can be followed."
       }
     },
+    "connections": "Connections",
     "consent": {
       "title": "Connect “{{server}}”",
       "subtitle": "Choose what this connection lets the agent do at this broker.",
@@ -1283,7 +1284,7 @@
       "teamAdminNote": "You can add or remove the teams you run. The rest stay as they are.",
       "noTeamsNote": "Only the teams you belong to are listed here.",
       "emptyNote": "Members get it once you choose who it reaches.",
-    "changed": "Someone changed who this skill reaches. Review it and save again."
+      "changed": "Someone changed who this skill reaches. Review it and save again."
     },
     "requests": {
       "asked": "{{who}} asked for: {{audience}} · {{when}}",

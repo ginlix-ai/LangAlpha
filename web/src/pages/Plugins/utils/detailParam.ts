@@ -48,6 +48,15 @@ export const DETAIL_KIND_TAB: Record<DetailKind, string> = {
 export const VIEW_PARAM = 'view';
 export type SectionView = 'yours' | 'discover';
 
+/** The Brokerages section's own view, after every tab a pack adds. */
+export const CONNECTIONS_VIEW = 'connections';
+
+/**
+ * A link to the connections themselves. A link that names no view opens
+ * wherever a pack asks the section to.
+ */
+export const CONNECTIONS_HREF = `/plugins?tab=brokerages&${VIEW_PARAM}=${CONNECTIONS_VIEW}`;
+
 export function readView(params: URLSearchParams): SectionView {
   if (params.get(VIEW_PARAM) === 'discover' || params.get('tab') === 'discover') return 'discover';
   // A catalog entry only exists in Discover.

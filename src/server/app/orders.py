@@ -8,21 +8,22 @@ holds, user-scoped, so an attempt id learned from somewhere else still answers
 
 Endpoints (user-scoped):
 - GET /api/v1/orders
+- GET /api/v1/orders/facets
 - GET /api/v1/orders/{attempt_id}
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 
-from src.packs.finance.database.order_attempts import PAGE_SIZE, get_attempt, list_attempts
+from src.packs.finance.database import order_history
 from src.server.models.orders import (
     OrderAttempt,
     OrderAttemptList,
+    OrderFacets,
     attempt_row_to_response,
 )
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
@@ -38,26 +39,24 @@ async def list_orders(
     user_id: CurrentUserId,
     vendor: str | None = None,
     mode: str | None = None,
-    status: Annotated[list[str] | None, Query()] = None,
+    state: order_history.OrderState | None = None,
     asset_class: str | None = None,
     cursor: str | None = None,
-    limit: int = PAGE_SIZE,
+    limit: int = order_history.PAGE_SIZE,
 ) -> OrderAttemptList:
-    """One page of the user's attempts, newest first.
-
-    ``status`` repeats (``?status=filled&status=working``) because the surface
-    filters by end state and several of them mean the same thing to a reader.
+    """One page of the user's orders: those that can still move, then the rest,
+    each newest first. A cancel, replace or confirm the broker took is under the
+    order it acted on, in ``amendments``, and has no row of its own.
     """
-    statuses = [s for s in (status or []) if s]
     # The page bound and the cursor are the ledger's: it clamps the size its
     # index was built for, and it refuses an unreadable token rather than
     # quietly restarting at page one, which would page a caller in a circle.
     try:
-        rows, next_cursor = await list_attempts(
+        rows, next_cursor = await order_history.list_orders(
             user_id,
             vendor=vendor or None,
             mode=mode or None,
-            status=statuses or None,
+            state=state,
             asset_class=asset_class or None,
             cursor=cursor or None,
             limit=limit,
@@ -70,6 +69,13 @@ async def list_orders(
     )
 
 
+@router.get("/facets")
+@handle_api_exceptions("read order facets", logger)
+async def get_order_facets(user_id: CurrentUserId) -> OrderFacets:
+    """What each filter of the list has to offer, across the whole ledger."""
+    return OrderFacets(**await order_history.order_facets(user_id))
+
+
 @router.get("/{attempt_id}")
 @handle_api_exceptions("get order", logger)
 async def get_order(attempt_id: str, user_id: CurrentUserId) -> OrderAttempt:
@@ -78,7 +84,7 @@ async def get_order(attempt_id: str, user_id: CurrentUserId) -> OrderAttempt:
         UUID(attempt_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Order not found")
-    row = await get_attempt(attempt_id)
-    if not row or row.get("user_id") != user_id:
+    row = await order_history.get_order(user_id, attempt_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Order not found")
     return attempt_row_to_response(row)

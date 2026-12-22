@@ -375,6 +375,14 @@ describe('a pack that clashes on the Plugins page', () => {
     await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('p draws a block at "nowhere", which the page does not have');
   });
 
+  it('fails the brokerage tabs on an id another holds, base’s own included', async () => {
+    const tab = (id: string) => ({ brokerageTabs: [{ id, labelKey: id, Body: Block }] });
+    packs(['p', tab('mine')], ['q', tab('mine')]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('brokerage tabs: "mine" is claimed by p and by q');
+    packs(['p', tab('connections')]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('brokerage tabs: "connections" is claimed by base and by p');
+  });
+
   it('fails the brokerage registry where two packs keep one', async () => {
     vi.resetModules();
     const registry: BrokeragesPart = { list: async () => [], setEnabled: async () => ({}) as never, iconPath: (name) => name };

@@ -10,8 +10,6 @@ about whether a call has already been sent to a vendor.
 from __future__ import annotations
 
 import logging
-from base64 import urlsafe_b64decode, urlsafe_b64encode
-from datetime import datetime
 from typing import Any, Sequence
 from uuid import UUID
 
@@ -55,17 +53,13 @@ _DECISIONS = {
 # the answer back to the attempt that was asked.
 CONFIRM_TOKEN_KEY = "confirm_token"
 
-# One page bound, here rather than at the router: the ceiling protects the
-# index this list is served from, so it belongs to the statement that uses it.
-PAGE_SIZE = 50
-_MAX_PAGE_SIZE = 200
-
 
 def row_as_json(row: dict[str, Any] | None) -> dict[str, Any] | None:
     """UUIDs as strings at the boundary, so a row is JSON-serializable as read.
 
-    Shared with ``order_reconciliation``: the two modules write different
-    statements against the same table and hand their rows to the same readers.
+    Shared with ``order_reconciliation`` and ``order_history``: the modules make
+    different statements against the same table and hand their rows to the same
+    readers.
     """
     if row is None:
         return None
@@ -904,90 +898,3 @@ async def find_open_thread_order(
                 },
             )
             return row_as_json(await cur.fetchone())
-
-
-def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
-    """The ``(created_at, attempt_id)`` keyset a cursor names, or None for none.
-
-    The token is base64url rather than the bare ``<created_at>|<attempt_id>``
-    it wraps, because that timestamp carries a ``+`` for its UTC offset and an
-    unencoded ``+`` in a query string arrives as a space. Malformed raises
-    instead of falling back to no keyset: serving page one again for a cursor
-    the caller believed in is an infinite loop, not an error they can see.
-    """
-    if not cursor:
-        return None
-    try:
-        raw = urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ValueError("malformed cursor") from exc
-    created, _, attempt_id = raw.partition("|")
-    try:
-        return datetime.fromisoformat(created), str(UUID(attempt_id))
-    except ValueError as exc:
-        raise ValueError("malformed cursor") from exc
-
-
-def encode_cursor(row: dict[str, Any]) -> str:
-    created = row.get("created_at")
-    stamp = created.isoformat() if hasattr(created, "isoformat") else str(created)
-    raw = f"{stamp}|{row.get('attempt_id')}"
-    return urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-
-
-async def list_attempts(
-    user_id: str,
-    *,
-    vendor: str | None = None,
-    mode: str | None = None,
-    status: Sequence[str] | None = None,
-    asset_class: str | None = None,
-    thread_id: str | None = None,
-    cursor: str | None = None,
-    limit: int = PAGE_SIZE,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """One page of a user's attempts, newest first, plus the next cursor.
-
-    Keyset rather than OFFSET: the list is ordered by the same
-    ``(user_id, created_at DESC)`` index it filters on, and a row inserted
-    mid-scroll would otherwise shift every page after it.
-    """
-    limit = max(1, min(int(limit or PAGE_SIZE), _MAX_PAGE_SIZE))
-    where = ["user_id = %s"]
-    params: list[Any] = [user_id]
-    if vendor:
-        where.append("vendor = %s")
-        params.append(vendor)
-    if mode:
-        where.append("mode = %s")
-        params.append(mode)
-    if status:
-        where.append("status = ANY(%s)")
-        params.append(list(status))
-    if asset_class:
-        where.append("order_json ->> 'asset_class' = %s")
-        params.append(asset_class)
-    if thread_id:
-        where.append("thread_id = %s")
-        params.append(thread_id)
-    keyset = decode_cursor(cursor)
-    if keyset is not None:
-        where.append("(created_at, attempt_id) < (%s, %s)")
-        params.extend(keyset)
-    params.append(limit + 1)
-
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_COLUMNS} FROM order_attempts
-                 WHERE {" AND ".join(where)}
-                 ORDER BY created_at DESC, attempt_id DESC
-                 LIMIT %s
-                """,
-                params,
-            )
-            rows = [row_as_json(row) for row in await cur.fetchall()]
-    if len(rows) > limit:
-        return rows[:limit], encode_cursor(rows[limit - 1])  # type: ignore[arg-type]
-    return rows, None  # type: ignore[return-value]

@@ -336,7 +336,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startPending).toHaveBeenCalledWith(
           { kind: 'brokerage', name: 'ibkr' },
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           {
             vendorRefusesHostedCallback: false,
             stillWanted: expect.any(Function),
@@ -357,7 +357,7 @@ describe('the brokerages tab', () => {
       connectThrough('ibkr');
 
       await waitFor(() =>
-        expect(startConnect).toHaveBeenCalledWith('ibkr', '/plugins?tab=brokerages', {
+        expect(startConnect).toHaveBeenCalledWith('ibkr', '/plugins?tab=brokerages&view=connections', {
           vendorRefusesHostedCallback: false,
           expectedUrl: IBKR.url,
           stillWanted: expect.any(Function),
@@ -472,7 +472,7 @@ describe('the brokerages tab', () => {
       connectThrough('ibkr');
 
       await waitFor(() =>
-        expect(startConnect).toHaveBeenCalledWith('ibkr', '/plugins?tab=brokerages', {
+        expect(startConnect).toHaveBeenCalledWith('ibkr', '/plugins?tab=brokerages&view=connections', {
           vendorRefusesHostedCallback: false,
           expectedUrl: IBKR.url,
           stillWanted: expect.any(Function),
@@ -503,7 +503,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startConnect).toHaveBeenCalledWith(
           'ibkr',
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           expect.objectContaining({ grantedCapabilities: ['market_data'] }),
         ),
       );
@@ -524,7 +524,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startConnect).toHaveBeenCalledWith(
           'ibkr',
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           expect.objectContaining({ grantedCapabilities: IBKR_DEFAULT }),
         ),
       );
@@ -548,7 +548,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startConnect).toHaveBeenCalledWith(
           'ibkr',
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           expect.objectContaining({ grantedCapabilities: [] }),
         ),
       );
@@ -751,7 +751,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startPending).toHaveBeenCalledWith(
           { kind: 'brokerage', name: 'robinhood' },
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           {
             vendorRefusesHostedCallback: true,
             stillWanted: expect.any(Function),
@@ -872,7 +872,7 @@ describe('the brokerages tab', () => {
       await waitFor(() =>
         expect(startConnect).toHaveBeenCalledWith(
           'ibkr',
-          '/plugins?tab=brokerages',
+          '/plugins?tab=brokerages&view=connections',
           expect.objectContaining({
             expectedUrl: IBKR.url,
             grantedCapabilities: ['market_data'],
