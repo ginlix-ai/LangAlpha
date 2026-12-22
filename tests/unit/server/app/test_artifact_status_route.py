@@ -42,6 +42,12 @@ def _artifact() -> Artifact:
 
 
 @pytest.fixture(autouse=True)
+def workspace_file(monkeypatch):
+    """The id is a workspace file's, not a Drive link's."""
+    monkeypatch.setattr(records.drive_links, "reached", AsyncMock(return_value=None))
+
+
+@pytest.fixture(autouse=True)
 def overlap(monkeypatch):
     check = AsyncMock(return_value=False)
     monkeypatch.setattr(records.artifacts_db, "shared_on_other_auto_link", check)

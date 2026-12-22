@@ -4,6 +4,7 @@ and it leaves exactly what a file-by-file update would."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from contextlib import asynccontextmanager
 
@@ -16,6 +17,7 @@ from tests.integration.drive_helpers import (
     counts_of,
     mark,
     person_of,
+    ref_of,
     save_text,
     space,  # noqa: F401
 )
@@ -189,6 +191,30 @@ async def test_a_republish_replaces_a_folder_that_became_a_file(space):  # noqa:
     assert [e.path for e in second.made] == ["k/x"]
     y = await _live(kb, "k/y.md")
     assert second.produced == {x.entry_id: 1, y.entry_id: 1}
+
+
+async def test_a_republish_remembers_who_saved_what_it_brings(space):  # noqa: F811
+    """The entry's own versions name only its publisher, and a link to a copy
+    of it keeps out the secrets of everyone who saved the bytes."""
+    kb = await _kb()
+    await save_text(space, "k/a.md", "one")
+    first, _ = await _publish(space, kb, "k")
+    ref, data = ref_of("a teammate's")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.save("k/a.md", ref, dataclasses.replace(person_of(space), user_id="mate"), data=data)
+    await _publish(space, kb, "k", root=first.root.entry_id)
+    a = await _live(kb, "k/a.md")
+    assert a.head_seq == 2
+    assert await reads.writers_of([a.entry_id]) == {space.user_id, "mate"}
+    # Someone else's identical file put over the source is no new version.
+    other = dataclasses.replace(person_of(space), user_id="other")
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.save("k-new.md", ref, other, data=data)
+        await tx.rename("k-new.md", "k/a.md", person_of(space), replace=True)
+    await _publish(space, kb, "k", root=first.root.entry_id)
+    a = await _live(kb, "k/a.md")
+    assert a.head_seq == 2
+    assert await reads.writers_of([a.entry_id]) == {space.user_id, "mate", "other"}
 
 
 async def test_a_republish_keeps_the_knowledge_base_spelling_of_a_folder(space):  # noqa: F811

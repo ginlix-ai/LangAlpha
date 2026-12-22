@@ -76,6 +76,15 @@ async def test_a_memo_renamed_aside_and_written_again_is_still_the_memo(space, d
         assert set((await cur.fetchone()).values()) == {None}
 
 
+async def test_the_backup_remembers_who_saved_the_memo(space):
+    memo = await _write(space, "w.md", "theirs", dataclasses.replace(person_of(space), user_id="mate"))
+    await mark(space, "w.md")
+    sed = _mount(space)
+    await _rename(space, "w.md", "w.md.bak", sed)
+    assert (await _write(space, "w.md", "new", sed, if_none_match=True)).entry_id == memo.entry_id
+    assert "mate" in await reads.writers_of([(await _at(space, "w.md.bak")).entry_id])
+
+
 async def test_the_backup_removed_first_is_an_ordinary_file_in_that_delete(space):
     memo = await _memo(space, "r.md")
     sed = _mount(space)
