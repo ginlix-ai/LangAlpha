@@ -155,6 +155,7 @@ async def test_the_thread_by_id_and_the_lists(patched_get_db_connection, cleanup
         workspace_threads_for_member,
     )
     from src.server.database.search.read import search_threads
+    from src.server.database.search.scope import Scope
     from src.server.database.workspace import get_workspace
     from src.server.services.shared_workspaces.access import thread_access, workspace_access
 
@@ -179,7 +180,7 @@ async def test_the_thread_by_id_and_the_lists(patched_get_db_connection, cleanup
             continue
         page, _ = await workspace_threads_for_member(s.ws, who)
         recents, _ = await threads_with_shared(who, [s.ws])
-        found = await search_threads(who, ["Orchid"], limit=20, shared=[s.ws])
+        found = await search_threads(Scope(who, shared=[s.ws]), ["Orchid"], limit=20)
         assert ids(page) == sees[who], who
         assert ids(recents) & {s.private, s.shared} == sees[who], who
         assert {m.thread_id for m in found} & {s.private, s.shared} == sees[who], who
