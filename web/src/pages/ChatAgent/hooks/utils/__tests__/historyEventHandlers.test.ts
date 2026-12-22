@@ -128,17 +128,17 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     role: 'assistant', content: '', isStreaming: false, ...over,
   } as MessageRecord);
 
-  function replayTurn(prev: MessageRecord[], content: string, turn: number, opts: { tracked?: boolean; streaming?: string } = {}) {
+  function replayTurn(prev: MessageRecord[], content: string, turn: number, opts: { tracked?: boolean; streaming?: string; openRunId?: string; currentRunId?: string } = {}) {
     const { state, setMessages } = makeStore(prev);
     const refs = makeRefs();
     refs.recentlySentTracker = { isRecentlySent: () => opts.tracked ?? true };
     refs.currentMessageRef.current = opts.streaming ?? null;
     handleHistoryUserMessage({
-      event: { event: 'user_message', role: 'user', content, turn_index: turn },
+      event: { event: 'user_message', role: 'user', content, turn_index: turn, open_run_id: opts.openRunId },
       pairIndex: turn,
       assistantMessagesByPair: new Map(),
       pairStateByPair: new Map(),
-      refs,
+      refs: { ...refs, currentRunId: opts.currentRunId },
       setMessages,
     });
     return state;
@@ -165,6 +165,26 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     ], 'go on', 1);
 
     expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1', 'user-0', 'assistant-0']);
+  });
+
+  it.each(['newer', undefined])('keeps an earlier request separate from a repeated send (live run %s)', (currentRunId) => {
+    const state = replayTurn([
+      live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 2 }),
+      live({ id: 'assistant-1', turnIndex: 2, isStreaming: true }),
+    ], 'go on', 1, { streaming: 'assistant-1', openRunId: 'original', currentRunId });
+
+    expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1', 'user-1', 'assistant-1']);
+    expect(state.map((m) => m.turnIndex)).toEqual([1, 1, 2, 2]);
+  });
+
+  it.each([undefined, 'original'])('keeps the stream identity (%s) when the same words recur', (run) => {
+    const state = replayTurn([
+      live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 1, replayRunId: run }),
+      live({ id: 'assistant-1', content: 'The Nile', turnIndex: 1, isStreaming: true, replayRunId: run }),
+    ], 'go on', 2, { streaming: 'assistant-1', openRunId: run, currentRunId: run });
+
+    expect(state.map((m) => m.replayRunId)).toEqual([run, run]);
+    if (run === 'original') expect(state.map((m) => m.turnIndex)).toEqual([2, 2]);
   });
 
   it('leaves the bubbles of a stream still writing, with the tracker past its window', () => {

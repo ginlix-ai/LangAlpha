@@ -60,8 +60,7 @@ async def attempt(db_conn, users):
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def wait_on(db_conn, test_db_pool):
-    """Arms a wakeup on a watch, in a thread of its own."""
+async def history_thread(test_db_pool):
     from src.server.database.conversation import create_thread
     from src.server.database.user import create_user
     from src.server.database.workspace import create_workspace
@@ -71,15 +70,8 @@ async def wait_on(db_conn, test_db_pool):
     workspace = str((await create_workspace(user_id=owner, name="Orders", status="running"))["workspace_id"])
     await create_thread(conversation_thread_id=thread, workspace_id=workspace, current_status="completed")
 
-    async def arm(attempt_id):
-        await db_conn.execute(
-            "INSERT INTO wakeups (short_id, conversation_thread_id, user_id, kind, attempt_id, expires_at)"
-            " VALUES ('w1', %s, %s, 'order', %s, NOW() + INTERVAL '1 day')",
-            (thread, owner, attempt_id),
-        )
-
     try:
-        yield arm
+        yield owner, thread
     finally:
         async with test_db_pool.connection() as conn:
             await conn.execute("DELETE FROM conversation_threads WHERE workspace_id = %s", (workspace,))
@@ -87,9 +79,51 @@ async def wait_on(db_conn, test_db_pool):
             await conn.execute("DELETE FROM users WHERE user_id = %s", (owner,))
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def wait_on(db_conn, history_thread):
+    """Arms a wakeup on a watch, in a thread of its own."""
+    owner, thread = history_thread
+
+    async def arm(attempt_id):
+        await db_conn.execute(
+            "INSERT INTO wakeups (short_id, conversation_thread_id, user_id, kind, attempt_id, expires_at)"
+            " VALUES ('w1', %s, %s, 'order', %s, NOW() + INTERVAL '1 day')",
+            (thread, owner, attempt_id),
+        )
+
+    return arm
+
+
 async def _listed(user, **filters):
     rows, _ = await order_history.list_orders(user, **filters)
     return [attempt_row_to_response(row) for row in rows]
+
+
+@pytest.mark.parametrize(("turn", "status"), [(0, "proposed"), (7, "cancelled")])
+async def test_only_focus_the_original_placement_turn(users, attempt, history_thread, db_conn, turn, status):
+    _, thread = history_thread
+    run = uuid.uuid4()
+    insert = (
+        "INSERT INTO conversation_responses (conversation_response_id, conversation_thread_id, turn_index, status, created_at)"
+        " VALUES (%s, %s, %s, 'in_progress', NOW())"
+    )
+    await db_conn.execute(insert, (run, thread, turn))
+    placed = await attempt(
+        "place", status, days_ago=1, turn_index=turn, thread_id=thread, conversation_response_id=run,
+    )
+    if status == "cancelled":
+        await attempt("cancel", "cancelled", parent_attempt_id=placed, turn_index=10, order={"target_ref": "9"})
+
+    async def check(expected):
+        [order] = await _listed(users[0])
+        detail = attempt_row_to_response(await order_history.get_order(users[0], placed))
+        assert order.turn_index == detail.turn_index == expected
+
+    await check(turn)
+    # An edit replaces the response and reuses its turn number.
+    await db_conn.execute("DELETE FROM conversation_responses WHERE conversation_response_id = %s", (run,))
+    await db_conn.execute(insert, (uuid.uuid4(), thread, turn))
+    await check(None)
 
 
 async def test_an_order_changed_and_filled_is_one_filled_row(users, attempt):

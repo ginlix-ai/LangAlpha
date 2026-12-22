@@ -42,7 +42,7 @@ async def client():
         yield c
 
 
-async def _replay(client, response_row: dict) -> list[dict]:
+async def _replay(client, response_row: dict | None) -> list[dict]:
     thread = {
         "conversation_thread_id": _THREAD_ID,
         "workspace_id": "ws-1",
@@ -57,21 +57,16 @@ async def _replay(client, response_row: dict) -> list[dict]:
             "metadata": {},
         }
     ]
+    rows = replay_rows(
+        {"conversation_thread_id": _THREAD_ID, "latest_checkpoint_id": None},
+        queries,
+        [response_row] if response_row else [],
+    )
+    if response_row is None:
+        rows.open_runs[0] = "active-run"
     with (
         patch(_THREAD_BY_TOKEN, new=AsyncMock(return_value=thread)),
-        patch(
-            _REPLAY_DATA,
-            new=AsyncMock(
-                return_value=replay_rows(
-                    {
-                        "conversation_thread_id": _THREAD_ID,
-                        "latest_checkpoint_id": None,
-                    },
-                    queries,
-                    [response_row],
-                )
-            ),
-        ),
+        patch(_REPLAY_DATA, new=AsyncMock(return_value=rows)),
         patch(_TASK_DETAILS, new=AsyncMock(return_value={})),
     ):
         resp = await client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
@@ -140,3 +135,8 @@ async def test_run_id_stays_off_the_public_stream(client):
     # no reason to leave the account.
     payload = _user_message(await _replay(client, _row()))
     assert "run_id" not in payload
+
+
+async def test_open_run_id_stays_off_the_public_stream(client):
+    payload = _user_message(await _replay(client, None))
+    assert "open_run_id" not in payload

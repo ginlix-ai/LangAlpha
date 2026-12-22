@@ -16,7 +16,7 @@ import type { ForkDividerEvent } from '@/types/api';
 import { replayThreadHistory } from '../../utils/api';
 import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
-import type { HtmlWidgetData, MessageRecord } from '../../hooks/utils/types';
+import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
   buildModelFallbackSegment, appendNotificationSegmentOnce, mapToolCallIdToAgentId,
 } from '../../hooks/utils/messageFinalizers';
@@ -53,11 +53,29 @@ import { readTurnRefusal } from '@/lib/turnRefusal';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 
 /** A bubble the replay opened for a turn that nothing has written to. */
-function isEmptyStub(m: MessageRecord): boolean {
+function isEmptyStub(m: AssistantMessage): boolean {
   const filled = (v: unknown) => !!v && Object.keys(v as object).length > 0;
-  return m.role === 'assistant' && !!m.isHistory && !m.content
+  return !!m.isHistory && !m.content
     && !filled(m.contentSegments) && !filled(m.toolCallProcesses) && !filled(m.reasoningProcesses)
     && m.completedAt === undefined;
+}
+
+/**
+ * History can name a send before its stream does. Once admission confirms
+ * the run, keep the live pair just as if its metadata had arrived first.
+ * The replay cursor counts only rows before the next insertion.
+ */
+export function dropReplayedSend(rt: HistoryRuntime, runId: string, userId: string) {
+  rt.setMessages((prev) => {
+    if (!prev.some((m) => m.id === userId && !m.isHistory)) return prev;
+    const cursor = rt.newMessagesStartIndexRef.current;
+    const kept = prev.filter((m, i) => {
+      if (!m.isHistory || m.role === 'notification' || m.replayRunId !== runId) return true;
+      if (i < cursor) rt.newMessagesStartIndexRef.current--;
+      return false;
+    });
+    return kept.length === prev.length ? prev : kept;
+  });
 }
 
 export interface ReplayHistoryDeps {
@@ -474,6 +492,7 @@ export async function loadConversationHistory(
         const refs = {
           recentlySentTracker: rt.recentlySentTrackerRef.current,
           currentMessageRef: rt.currentMessageRef,
+          currentRunId: rt.currentRunIdRef?.current,
           newMessagesStartIndexRef: rt.newMessagesStartIndexRef,
         };
 
@@ -870,12 +889,21 @@ export async function loadConversationHistory(
     if (!olderPage && stubId && liveId && stubId !== liveId) {
       const turn = runningTurn;
       rt.setMessages((prev) => {
-        const live = prev.find((m) => m.id === liveId);
+        const liveAt = prev.findIndex((m) => m.id === liveId);
+        const live = prev[liveAt];
         const at = prev.findIndex((m) => m.id === stubId);
-        if (!live || live.role !== 'assistant' || live.isHistory || at === -1 || !isEmptyStub(prev[at])) return prev;
+        const stub = prev[at];
+        if (live?.role !== 'assistant' || live.isHistory || stub?.role !== 'assistant' || !isEmptyStub(stub)) return prev;
         if (live.turnIndex !== undefined && live.turnIndex !== turn) return prev;
         if (at < rt.newMessagesStartIndexRef.current) rt.newMessagesStartIndexRef.current -= 1;
-        return prev.filter((_, i) => i !== at);
+        const kept = prev.slice();
+        // Before stream metadata arrives, a hidden opener has no other row
+        // to land on. Only take the replay's turn for the same attached run.
+        if (live.turnIndex === undefined && live.replayRunId && live.replayRunId === stub.replayRunId) {
+          kept[liveAt] = { ...live, turnIndex: stub.turnIndex };
+        }
+        kept.splice(at, 1);
+        return kept;
       });
     }
 

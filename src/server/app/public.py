@@ -429,8 +429,7 @@ async def replay_shared_thread(share_token: str):
 def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dict[str, Any]:
     """A turn's user message as a viewer may read it.
 
-    The run ids stay out: they exist for the owner's report-back catch-up and
-    report rows, neither of which a public viewer has.
+    Only the owner needs run IDs for catch-up, reports and order links.
     """
     content, metadata = redaction.query(
         {
@@ -440,7 +439,7 @@ def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dic
         }
     )
     return {
-        **{k: v for k, v in data.items() if k not in ("run_id", "report_run_id")},
+        **{k: v for k, v in data.items() if k not in ("run_id", "open_run_id", "report_run_id")},
         "content": content,
         "metadata": metadata,
     }

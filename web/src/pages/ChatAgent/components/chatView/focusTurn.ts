@@ -19,19 +19,23 @@ import { isSteeringUserMessage, opensTurn, reportOf } from '../messageList/messa
  * the newest turn, or a quote's original is gone).
  */
 export type FocusTurnStep =
+  | { kind: 'latest' }
   | { kind: 'reveal'; id: string; part?: AnchorPart }
   | { kind: 'load' }
   | { kind: 'wait' }
   | { kind: 'failed' }
   | { kind: 'missing' };
 
-type FocusMessage = QuotableMessage & { provenance?: unknown };
+type FocusMessage = QuotableMessage & { provenance?: unknown; replayRunId?: unknown };
 
-/** Where a jump goes: a turn's opening, or a quote's original. */
-export type FocusTarget = number | ConversationQuote;
+/** Where a jump goes: a turn's opening, the newest message, or a quote's original. */
+export type FocusTarget = number | 'latest' | ConversationQuote;
 
-/** The turn a jump pages in toward, or null for a quote that names none. */
-export const targetTurn = (target: FocusTarget): number | null => (typeof target === 'number' ? target : target.turn_index);
+/** The turn to page toward, or null when the jump names no turn. */
+export function targetTurn(target: FocusTarget): number | null {
+  if (target === 'latest') return null;
+  return typeof target === 'number' ? target : target.turn_index;
+}
 
 const turnOf = (m: FocusMessage): number | null => (typeof m.turnIndex === 'number' ? m.turnIndex : null);
 
@@ -88,9 +92,16 @@ export function focusTurnStep(
   messages: readonly FocusMessage[],
   target: FocusTarget,
   status: OlderHistoryStatus,
+  runId?: string,
 ): FocusTurnStep {
+  if (target === 'latest') return { kind: 'latest' };
   const found = typeof target === 'number' ? turnOpenerId(messages, target) : quotedOriginal(messages, target);
-  if (typeof found === 'string') return { kind: 'reveal', id: found };
+  if (typeof found === 'string') {
+    // An edit can reuse a turn number. An older replay without a run ID
+    // cannot confirm that the opener is the request named by the link.
+    if (runId && messages.find((m) => m.id === found)?.replayRunId !== runId) return { kind: 'latest' };
+    return { kind: 'reveal', id: found };
+  }
   if (found) return { kind: 'reveal', ...found };
   const turn = targetTurn(target);
   if (turn === null) return { kind: 'missing' };

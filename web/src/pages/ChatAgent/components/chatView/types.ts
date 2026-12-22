@@ -66,11 +66,13 @@ export interface LocationState {
   /**
    * The backend turn index to open the thread at: its opening bubble is
    * brought under the viewport top and tinted, with older pages loaded back
-   * to it (useFocusTurn), where a linked thread opens. A turn the thread does
-   * not have leaves the reader at the newest one. A search's find is in the
-   * address instead (utils/findRoute.ts).
+   * to it (useFocusTurn), where a linked thread opens. A missing turn or an
+   * explicit 'latest' opens at the newest message instead of restoring the
+   * saved position. A search's find is in the address (utils/findRoute.ts).
    */
-  focusTurn?: number;
+  focusTurn?: number | 'latest';
+  /** When a link names the original run, ignore a replacement at this index. */
+  focusRunId?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
   /** Whether `fromThreadId` is a Home thread, which the back button names as

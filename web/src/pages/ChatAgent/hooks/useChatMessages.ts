@@ -88,7 +88,7 @@ import type { CardUpdater } from '../session/streamRefs';
 import { prependSubagentRuns, projectSubagentHistory } from '../session/subagents/projectHistory';
 import { createSubagentMuxController, getTaskIdFromEvent } from '../session/subagents/muxSink';
 import { sendTaskInstruction } from '../session/subagents/sendTaskInstruction';
-import { loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
+import { dropReplayedSend, loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
 import { createHistoryWindow } from '../session/history/historyWindow';
 import { createOlderHistory, type HoldPlace } from '../session/history/olderHistory';
 import { currentScreenBudget } from '../session/history/pageBudget';
@@ -2622,12 +2622,13 @@ export function useChatMessages(
       setThreadModels(prev => prev.includes(model) ? prev : [...prev, model]);
     }
 
-    // Add user message after history messages
+    // An in-flight replay still needs to insert older turns before this send.
+    const overlapsHistory = historyLoadingRef.current;
     if (userMessage) {
       setMessages((prev) => {
         const newMessages = appendMessage(prev,userMessage);
         // Update new messages start index if this is the first new message
-        if (newMessagesStartIndexRef.current === prev.length) {
+        if (!overlapsHistory && newMessagesStartIndexRef.current === prev.length) {
           newMessagesStartIndexRef.current = newMessages.length;
         }
         return newMessages;
@@ -2673,8 +2674,7 @@ export function useChatMessages(
     // Add assistant message after history messages
     setMessages((prev) => {
       const newMessages = appendMessage(prev,assistantMessage);
-      // Update new messages start index
-      newMessagesStartIndexRef.current = newMessages.length;
+      if (!overlapsHistory) newMessagesStartIndexRef.current = newMessages.length;
       return newMessages;
     });
     currentMessageRef.current = assistantMessageId;
@@ -2742,7 +2742,10 @@ export function useChatMessages(
         // Only a run of this send's own spends what the hint said, and its
         // closing frame says what the next send summarizes. A send refused or
         // lost before that, or steered into another run, leaves both standing.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          if (overlapsHistory && userMessage && event.run_id) dropReplayedSend(runtime, event.run_id, userMessage.id);
+          spendNextSummary();
+        }
         processStreamFrame(event);
       };
 
@@ -3486,10 +3489,11 @@ export function useChatMessages(
     // refusal that needs the turn's input sent again gives back to the
     // composer. A request that carries its own text, or a reply to an answered
     // pause, was asked by something else.
-    const asked = !message && before?.role === 'user' && !isSteeringUserMessage(before)
+    const retainedOpener = !message && before?.role === 'user' && !isSteeringUserMessage(before)
       && projected[truncateIndex - 1]?.turnIndex === turnIndex
-      ? before.content
+      ? before
       : null;
+    const asked = retainedOpener?.content ?? null;
     // A fork cut turns the server still holds, so a refused one puts them
     // back, its resends included. A retry replaced only its own reply, which
     // shows the refusal as before, unless the chat changed under it, the
@@ -3530,10 +3534,18 @@ export function useChatMessages(
         if (forkFromTurn !== null && !refusalFrame && event.run_id && !isSubagentEvent(event)
           && (event.event === 'error' || event.event === 'retry')) request.onAccepted?.();
         admission?.observe(event);
-        if (event.event === 'metadata' && !isSubagentEvent(event)) runFrameSeen = true;
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          runFrameSeen = true;
+          spendNextSummary();
+          // Regenerate and retry can keep a replayed question. Only the
+          // accepted replacement run can take over its turn link.
+          const runId = event.run_id;
+          if (retainedOpener?.isHistory && runId && event.turn_index === turnIndex) {
+            setMessages((prev) => updateMessage(prev, retainedOpener.id, (m) =>
+              m === retainedOpener ? { ...m, replayRunId: runId } : m));
+          }
+        }
         if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
-        // As for a send: the hint goes once the run this request starts does.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
         processStreamFrame(event);
       };
 

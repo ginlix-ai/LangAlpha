@@ -15,6 +15,7 @@ vi.mock('../../../utils/api', () => ({
   replayThreadHistory: api.replayThreadHistory,
 }));
 
+import { focusTurnStep } from '../../../components/chatView/focusTurn';
 import { planBotRows } from '../../../components/messageList/botTurnWork';
 import { projectTurns } from '../../../components/messageList/turnProjection';
 import { loadConversationHistory } from '../replayHistory';
@@ -138,19 +139,41 @@ describe('history replay: a reload that fails', () => {
 });
 
 describe('history replay: a running turn an attach already streams', () => {
-  function reloadUnder(liveTurn: number | undefined) {
+  function reloadUnder(liveTurn: number | undefined, attachedRun?: string | null) {
     const { rt, read } = buildRuntime();
     rt.setMessages(() => [{
       id: 'assistant-reconnect-1', role: 'assistant', content: 'Lakes form', isStreaming: true,
       ...(liveTurn !== undefined ? { turnIndex: liveTurn } : {}),
+      ...(attachedRun && { replayRunId: attachedRun }),
     } as unknown as ChatMessage]);
     rt.currentMessageRef.current = 'assistant-reconnect-1';
     api.replayThreadHistory.mockImplementation(replayOf([
       opener(0, 'Name a river', 'run-0'), chunk(0, 'The Nile'),
-      opener(1, 'Now lakes'),
+      attachedRun !== undefined
+        ? { event: 'user_message', data: { ...opener(1, '').data, open_run_id: 'active' } }
+        : opener(1, 'Now lakes'),
     ]));
     return loadConversationHistory(rt, makeDeps()).then(() => read());
   }
+
+  it('keeps the hidden opener’s turn when the same run attached before its metadata arrived', async () => {
+    const messages = await reloadUnder(undefined, 'active');
+    expect(messages.at(-1)).toMatchObject({ id: 'assistant-reconnect-1', turnIndex: 1, replayRunId: 'active' });
+    expect(ids(messages)).not.toContain('history-assistant-1');
+  });
+
+  it.each(['other', null])('does not infer a hidden turn for an unmatched attach (%s)', async (run) => {
+    const messages = await reloadUnder(undefined, run);
+    const live = messages.at(-1);
+    expect(live).toMatchObject({ id: 'assistant-reconnect-1' });
+    expect(live).not.toHaveProperty('turnIndex');
+    expect(live).not.toMatchObject({ replayRunId: 'active' });
+  });
+
+  it('does not land on another run when a hidden replay has no visible content', async () => {
+    const messages = await reloadUnder(1, 'other');
+    expect(focusTurnStep(messages, 1, 'idle', 'active')).toEqual({ kind: 'latest' });
+  });
 
   it('drops the empty bubble the replay gave the run', async () => {
     expect(ids(await reloadUnder(1))).toEqual(['history-user-0', 'history-assistant-0', 'history-user-1', 'assistant-reconnect-1']);

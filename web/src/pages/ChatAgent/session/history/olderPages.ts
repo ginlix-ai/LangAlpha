@@ -153,6 +153,7 @@ export async function loadOlderHistoryPage(
     // No turn on an older page is one this view just sent or is streaming,
     // and the thread's newest run is the newest page's to name.
     currentMessageRef: { current: null },
+    currentRunIdRef: { current: null },
     latestRunIdRef: { current: null },
     latestRunEpochRef: { current: 0 },
     recentlySentTrackerRef: { current: createRecentlySentTracker() },

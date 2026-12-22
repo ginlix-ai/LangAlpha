@@ -104,6 +104,12 @@ describe('live: a wake turn attached to its run', () => {
     expect(read()[2]).toBe(replayed);
   });
 
+  it('identifies the live opener and reply from metadata even when the turn number was already correct', () => {
+    const { metadata, read } = setup([{ id: 'u1', role: 'user', content: 'again', turnIndex: 1 }]);
+    metadata();
+    expect(read().map((m) => m.replayRunId)).toEqual([undefined, undefined, 'run-wake', 'run-wake']);
+  });
+
   it('keeps the announced model and effort on the attached reply alone', () => {
     const { metadata, read } = setup();
     metadata({ model: 'model-a', reasoning_effort: 'high' });

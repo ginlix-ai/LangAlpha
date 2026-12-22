@@ -233,8 +233,13 @@ _SELECT = f"""
       FROM {_FROM}
 """
 
+# An edit can reuse a turn number. Resolve the original response only for the
+# rows on this page, so a replacement is never highlighted as the trade.
 _READ = f"""
     SELECT placed.*,
+           (SELECT r.turn_index FROM conversation_responses AS r
+             WHERE r.conversation_response_id = placed.conversation_response_id
+               AND r.conversation_thread_id = placed.thread_id) AS turn_index,
            (SELECT jsonb_agg(jsonb_build_object(
                        'attempt_id', call.attempt_id, 'action', call.action,
                        'order_json', call.order_json, 'dispatched_at', call.dispatched_at

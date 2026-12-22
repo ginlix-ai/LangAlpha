@@ -142,6 +142,7 @@ export function withLiveReportRow(
     id: `report-${runId}`,
     timestamp: new Date(),
     runId,
+    replayRunId: runId,
     ...(turnIndex !== undefined ? { turnIndex } : {}),
   });
   if (!row) return messages;
@@ -153,7 +154,7 @@ export function withLiveReportRow(
 
 /** What each place a report is drawn sets on its row beside the caption. */
 type ReportRowFields = Pick<UserMessage, 'id' | 'timestamp'>
-  & Partial<Pick<UserMessage, 'turnIndex' | 'runId' | 'isHistory' | 'steeringDelivered' | 'sender'>>;
+  & Partial<Pick<UserMessage, 'turnIndex' | 'runId' | 'replayRunId' | 'isHistory' | 'steeringDelivered' | 'sender'>>;
 
 /**
  * A report's row: the caption alone, whether the report opened its own turn
