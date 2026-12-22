@@ -36,6 +36,7 @@ async def create_usage_record(
                 "token_credits": float,
                 "infrastructure_credits": float,
                 "total_credits": float,
+                "credit_exempt": bool (optional; the work is not charged),
                 "created_at": datetime
             }
         conn: Optional connection (for transactions)
@@ -51,7 +52,7 @@ async def create_usage_record(
     (``TurnIdentity.recorded_as``). Who sent it is the ``user_id`` of the
     ``conversation_responses`` row ``conversation_response_id`` names, for a
     turn's row and a subagent's. A model call between turns (a compact, a
-    hand-off brief) is written under an id of its own that names no run row.
+    hand-off brief, a title) is written under an id of its own that names no run row.
     """
     refuse_holder(usage_data["user_id"], "usage record")
 
@@ -72,6 +73,7 @@ async def create_usage_record(
                 infrastructure_credits,
                 total_credits,
                 is_byok,
+                credit_exempt,
                 created_at
             ) VALUES (
                 %(conversation_usage_id)s,
@@ -87,6 +89,7 @@ async def create_usage_record(
                 %(infrastructure_credits)s,
                 %(total_credits)s,
                 %(is_byok)s,
+                %(credit_exempt)s,
                 %(created_at)s
             )
         """,
@@ -104,6 +107,7 @@ async def create_usage_record(
                 "infrastructure_credits": usage_data["infrastructure_credits"],
                 "total_credits": usage_data["total_credits"],
                 "is_byok": usage_data.get("is_byok", False),
+                "credit_exempt": usage_data.get("credit_exempt", False),
                 "created_at": usage_data["created_at"],
             },
         )

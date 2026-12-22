@@ -17,6 +17,7 @@ fork, a regenerate before it having none to title by.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 import shlex
@@ -28,6 +29,7 @@ from harness.core.paths import WorkspaceLayout
 from src.server.database import thread_fork
 from src.server.services.forks.model import ForkLineage
 from src.server.utils.checkpoint_helpers import FORK_ROOT_CHECKPOINT_ID
+from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,12 @@ _NOTHING_TO_COPY = 3
 #: The first token waits on the copy; a folder slower than this to copy
 #: starts the fork without it.
 _COPY_TIMEOUT_S = 20
+#: How long a title call keeps the next message from making its own. Past the
+#: call's length, so one that fails, or whose worker dies, is tried again.
+_TITLE_LOCK_MS = 60_000
+#: The same once it gave a title: one that comes out as the source's leaves
+#: the fork looking untitled.
+_TITLED_MS = 24 * 3600 * 1000
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,7 @@ class ForkTurnStart:
         user_id: str,
         message: str,
         timezone: Optional[str],
+        reply_model: Optional[str] = None,
     ) -> TurnContext:
         """Retitle the fork, claim the carry, seed the scratchpad (the user's
         ``scratchpad`` feature on, and the source still theirs to read) and
@@ -84,8 +93,11 @@ class ForkTurnStart:
         lineage = self.lineage
         if lineage is None:
             return turn_context
-        if self.retitle:
-            _retitle(lineage, thread_id=thread_id, user_id=user_id, message=message, timezone=timezone)
+        if self.retitle and message.strip() and await _titling(thread_id):
+            _retitle(
+                lineage, thread_id=thread_id, user_id=user_id, message=message, timezone=timezone,
+                reply_model=reply_model,
+            )
         if not self.carry or not await _claim(thread_id):
             return turn_context
         if lineage.kind == "side_chat":
@@ -105,6 +117,17 @@ class ForkTurnStart:
         )
         notice = ForkNotice(tasks_copied=lineage.tasks > 0, scratchpad_copied=copied)
         return dataclasses.replace(turn_context, forked=notice)
+
+
+def _title_lock_key(thread_id: str) -> str:
+    return f"fork_title:{thread_id}"
+
+
+async def _titling(thread_id: str) -> bool:
+    """Whether this turn is the one to title the fork, so that no message
+    after it pays for another title."""
+    lock = await get_cache_client().acquire_lock(_title_lock_key(thread_id), "1", _TITLE_LOCK_MS)
+    return lock is True
 
 
 async def _claim(thread_id: str) -> bool:
@@ -147,18 +170,29 @@ async def _copy_scratchpad(sandbox: Any, layout: WorkspaceLayout, source_id: str
     return code == 0
 
 
-def _retitle(lineage: ForkLineage, *, thread_id: str, user_id: str, message: str, timezone: Optional[str]) -> None:
+def _retitle(
+    lineage: ForkLineage, *, thread_id: str, user_id: str, message: str, timezone: Optional[str],
+    reply_model: Optional[str] = None,
+) -> None:
     """Title the fork after its first message, as a new thread is titled
     after its first. Swapped only against the title the fork was made with,
     so a rename by the user, or an earlier retitle, wins."""
-    if not message.strip():
-        return
+    from src.server.services.runs.coordinator import spawn_protected
     from src.server.services.thread_title import schedule_title_generation
 
-    schedule_title_generation(
+    titling = schedule_title_generation(
         thread_id=thread_id,
         user_id=user_id,
         first_query=message,
         expected_title=lineage.title,
         timezone=timezone,
+        reply_model=reply_model,
     )
+    if titling is not None:
+        spawn_protected(_titled(thread_id, titling), f"fork-titled-{thread_id}")
+
+
+async def _titled(thread_id: str, titling: asyncio.Task[tuple[Optional[str], bool]]) -> None:
+    _, generated = await titling
+    if generated:
+        await get_cache_client().extend_lock(_title_lock_key(thread_id), "1", _TITLED_MS)

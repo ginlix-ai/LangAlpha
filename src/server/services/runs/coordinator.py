@@ -844,7 +844,7 @@ class RunCoordinator:
     def _schedule_bot_notes(self, thread_id: str, run: Optional[Dict[str, Any]]) -> None:
         # Only a run on a bot's own conversation names its bot, so every
         # other thread's ending reads nothing here.
-        from src.server.database.runs.hook_jobs import BOT_RUN_META
+        from src.server.database.runs.hook_jobs import BOT_RUN_META, REPLY_PAYER_META
         from src.server.services.bots.notes import keep_notes_current
 
         meta = (run or {}).get("metadata") or {}
@@ -853,7 +853,9 @@ class RunCoordinator:
             return
         try:
             spawn_protected(
-                keep_notes_current(str(bot_id), str(user_id), thread_id),
+                keep_notes_current(
+                    str(bot_id), str(user_id), thread_id, reply_payer=meta.get(REPLY_PAYER_META)
+                ),
                 f"bot-notes-{thread_id}",
             )
         except Exception:

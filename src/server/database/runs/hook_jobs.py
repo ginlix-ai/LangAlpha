@@ -231,6 +231,10 @@ WAKEUP_QUIET_META = "wakeup_quiet"
 #: ``idle_compaction`` feature on; stamped by the finalize.
 IDLE_COMPACTION_META = "idle_compaction"
 
+#: Run metadata key for who paid for the turn's model (``Payer``), which
+#: decides whether work beside its reply is charged; stamped by the finalize.
+REPLY_PAYER_META = "reply_payer"
+
 
 def is_unchanged_quiet(meta: Mapping[str, Any]) -> bool:
     """Whether the run was a wakeup's check that ended quietly and set or

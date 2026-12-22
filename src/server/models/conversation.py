@@ -413,6 +413,12 @@ class ThreadCreateRequest(BaseModel):
         description="IANA timezone identifier (e.g., 'America/New_York'); "
         "localizes relative-time resolution during title generation.",
     )
+    llm_model: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="The model the first message will be sent to, null for the "
+        "account's default. The thread does not keep it.",
+    )
     subagents_allowed: Optional[bool] = Field(
         default=None,
         description="The thread's subagent switch; omitted, or the side the "

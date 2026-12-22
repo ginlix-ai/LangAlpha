@@ -578,6 +578,7 @@ async def ensure_thread(
             first_query=initial_query,
             expected_title=stamped_title(initial_query),
             timezone=request.timezone,
+            reply_model=request.llm_model,
         )
     elif created:
         # No words to title it by, so no title call: a placeholder now.
