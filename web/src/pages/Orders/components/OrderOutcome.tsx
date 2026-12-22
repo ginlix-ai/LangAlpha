@@ -8,6 +8,8 @@ import { orderStatusLabel, orderStatusShortLabel, vendorNamedEnd } from '@/compo
 import { buttonSlot } from '@/components/ui/button-class';
 import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import { plainQuantity } from '../utils/format';
+import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { orderThreadState } from '../utils/orderThread';
 import { tradeOf } from '../utils/trade';
 
 const TONE: Record<OrderStatusTone, string | undefined> = {
@@ -43,7 +45,13 @@ export function OrderOutcome({
 
   if (order.status === 'proposed' && order.thread_id) {
     return (
-      <Link to={`/chat/t/${order.thread_id}`} {...buttonSlot('default')} className="order-act tap-target" data-testid="order-review">
+      <Link
+        to={threadPath(order.thread_id)}
+        state={orderThreadState(order)}
+        {...buttonSlot('default')}
+        className="order-act tap-target"
+        data-testid="order-review"
+      >
         {t('orders:review')}
       </Link>
     );

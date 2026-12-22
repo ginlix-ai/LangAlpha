@@ -34,6 +34,8 @@ export function playEnter(el: HTMLElement) {
 
 export interface TurnJump {
   target: FocusTarget;
+  /** A link to a specific reply must not land on a later edit of its turn. */
+  runId?: string;
   /** The words a search found in the turn, and whose, which the jump lands on. */
   match?: Pick<FindPlace, 'words' | 'side' | 'message'>;
   /** Which of them it lands on: the last, for a reader stepping back. */
@@ -149,7 +151,7 @@ export function useTurnJump({
   // failure: keyed on the failure alone, so a streaming thread's messages
   // re-rendering the view do not restart the wait.
   const retryFor =
-    pending && !pending.retried && ready && onMain && focusTurnStep(messages, pending.target, status).kind === 'failed'
+    pending && !pending.retried && ready && onMain && focusTurnStep(messages, pending.target, status, pending.runId).kind === 'failed'
       ? pending
       : null;
   const latestRef = useRef({ load, place, messages });
@@ -173,7 +175,7 @@ export function useTurnJump({
       return;
     }
     if (!ready) return;
-    const step = focusTurnStep(messages, pending.target, status);
+    const step = focusTurnStep(messages, pending.target, status, pending.runId);
     if (step.kind === 'wait') return;
     // Asked for again by the retry above.
     if (step.kind === 'failed' && !pending.retried) return;

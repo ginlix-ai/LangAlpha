@@ -100,6 +100,7 @@ export interface OrderAmendment {
 export interface OrderAttempt {
   attempt_id: string;
   thread_id: string | null;
+  turn_index?: number | null;
   workspace_id: string | null;
   conversation_response_id: string | null;
   vendor: string;

@@ -71,6 +71,8 @@ export interface LocationState {
    * address instead (utils/findRoute.ts).
    */
   focusTurn?: number;
+  /** When a link names the original run, ignore a replacement at this index. */
+  focusRunId?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
   /** Whether `fromThreadId` is a Home thread, which the back button names as

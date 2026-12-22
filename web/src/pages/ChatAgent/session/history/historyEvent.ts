@@ -9,6 +9,8 @@ export interface HistoryEvent {
   timestamp?: string | number;
   /** On a report-back's `user_message`, the run its turn opened, ended or not. */
   report_run_id?: string;
+  /** Identifies an unfinished turn without marking its reply rendered. */
+  open_run_id?: string;
   reply_model?: TurnModel | null;
   /** On a `user_message`, its query row's metadata. */
   metadata?: SenderMetadata & {

@@ -25,7 +25,7 @@ export type FocusTurnStep =
   | { kind: 'failed' }
   | { kind: 'missing' };
 
-type FocusMessage = QuotableMessage & { provenance?: unknown };
+type FocusMessage = QuotableMessage & { provenance?: unknown; replayRunId?: unknown };
 
 /** Where a jump goes: a turn's opening, or a quote's original. */
 export type FocusTarget = number | ConversationQuote;
@@ -41,10 +41,12 @@ const turnOf = (m: FocusMessage): number | null => (typeof m.turnIndex === 'numb
  * opener), the first bubble it drew. A notification draws no bubble a jump
  * can land on.
  */
-export function turnOpenerId(messages: readonly FocusMessage[], turn: number): string | null {
+export function turnOpenerId(messages: readonly FocusMessage[], turn: number, runId?: string): string | null {
   let first: string | null = null;
   for (const m of messages) {
     if (turnOf(m) !== turn || typeof m.id !== 'string' || m.role === 'notification') continue;
+    // An older replay may carry no id. Only a known mismatch rules it out.
+    if (runId && m.replayRunId && m.replayRunId !== runId) return null;
     if (opensTurn(m)) return m.id;
     first ??= m.id;
   }
@@ -88,8 +90,9 @@ export function focusTurnStep(
   messages: readonly FocusMessage[],
   target: FocusTarget,
   status: OlderHistoryStatus,
+  runId?: string,
 ): FocusTurnStep {
-  const found = typeof target === 'number' ? turnOpenerId(messages, target) : quotedOriginal(messages, target);
+  const found = typeof target === 'number' ? turnOpenerId(messages, target, runId) : quotedOriginal(messages, target);
   if (typeof found === 'string') return { kind: 'reveal', id: found };
   if (found) return { kind: 'reveal', ...found };
   const turn = targetTurn(target);

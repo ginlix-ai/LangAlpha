@@ -20,6 +20,8 @@ import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages
 import { DetailOverlay } from '@/pages/Plugins/components/DetailOverlay';
 import { accountLabel } from '../utils/account';
 import { amendmentText, formatOrderTime, orderStopPrice, orderTerms, orderTitle, plainQuantity } from '../utils/format';
+import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { orderThreadState } from '../utils/orderThread';
 import { tradeOf } from '../utils/trade';
 
 /** Label and value pairs, each left out where the record has nothing for it. */
@@ -243,7 +245,8 @@ export function OrderDetail({
       footer={
         order?.thread_id && (
           <Link
-            to={`/chat/t/${order.thread_id}`}
+            to={threadPath(order.thread_id)}
+            state={orderThreadState(order)}
             className={cn('tap-target', order.status === 'proposed' ? 'order-act' : 'text-sm font-medium underline underline-offset-4')}
           >
             {t(order.status === 'proposed' ? 'orders:detail.reviewThread' : 'orders:detail.openThread')}

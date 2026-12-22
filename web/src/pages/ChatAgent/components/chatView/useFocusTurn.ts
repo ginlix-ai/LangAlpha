@@ -24,8 +24,10 @@ export function useFocusTurn(options: Parameters<typeof useTurnJump>[0]) {
     const navState = state as LocationState | null;
     const turn = navState?.focusTurn;
     if (turn === undefined) return;
-    if (Number.isInteger(turn) && turn >= 0) jump({ target: turn });
-    navigate({ pathname, search }, { replace: true, state: { ...navState, focusTurn: undefined } });
+    if (Number.isInteger(turn) && turn >= 0) {
+      jump({ target: turn, runId: navState?.focusRunId });
+    }
+    navigate({ pathname, search }, { replace: true, state: { ...navState, focusTurn: undefined, focusRunId: undefined } });
   });
 
   const openQuoted = useCallback((quote: ConversationQuote) => jump({ target: quote }), [jump]);
