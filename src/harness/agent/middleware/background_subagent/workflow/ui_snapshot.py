@@ -83,11 +83,14 @@ async def persist_task_ui_record(
     props: dict[str, Any],
     *,
     record_id: str | None = None,
+    task_run_id: str | None = None,
 ) -> None:
     """Upsert a ``UIMessage``-shaped record into ``task:{task_id}``'s namespace.
 
     Idempotent per ``record_id`` (the reducer replaces same-id records), and
     raises on refusal — callers decide whether the write is best-effort.
+    ``task_run_id`` stamps the checkpoint as that run's, as an agent's own
+    are: only the record that completes the run's history passes it.
     """
     record = {
         "type": "ui",
@@ -103,7 +106,8 @@ async def persist_task_ui_record(
             "configurable": {
                 "thread_id": thread_id,
                 "checkpoint_ns": f"task:{task_id}",
-            }
+            },
+            "metadata": {"task_run_id": task_run_id} if task_run_id else {},
         },
         {"ui": [record]},
         as_node="noop",
