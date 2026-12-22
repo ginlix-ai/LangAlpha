@@ -158,3 +158,22 @@ async def test_cleanup_without_a_restart_still_evicts():
         assert SessionManager._sessions == {}
     finally:
         SessionManager._sessions = original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("created", [True, False])
+async def test_a_build_that_fails_after_the_create_deletes_what_it_made(created):
+    """No row names the sandbox yet and the session drops it, so nothing else
+    could delete it, and a cloud one would go on billing."""
+    set_global_registry(_make_frozen_registry())
+    sandbox = _patch_session_init_collaborators()
+    sandbox.runtime = MagicMock() if created else None
+    sandbox.setup_sandbox_workspace.side_effect = RuntimeError("workspace dirs failed")
+    session = Session("conv-9", MagicMock())
+
+    with patch("harness.core.session.Sandbox", return_value=sandbox):
+        with pytest.raises(RuntimeError, match="workspace dirs failed"):
+            await session.initialize()
+
+    assert sandbox.cleanup.await_count == int(created)
+    assert session.sandbox is None
