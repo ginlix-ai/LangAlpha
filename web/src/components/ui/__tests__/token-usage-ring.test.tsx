@@ -2,7 +2,7 @@
  * The ring and its context panel. The panel counts the parts only while it is
  * open: nothing before the first open, one read on it, none on a reopen
  * within the stale time, none without a thread. What it shows: the breakdown
- * once counted, placeholders while counting, a line when the computer is
+ * once counted, labels while counting, a line when the computer is
  * stopped and the window alone when the parts cannot be had; the model's
  * window only when it declares one, and a cache hit rate only when the
  * counts behind it are known. Before the count lands it holds its slot as an
@@ -76,18 +76,18 @@ describe('TokenUsageRing', () => {
     expect(mockFetch).not.toHaveBeenCalled();
 
     await userEvent.click(trigger());
-    await waitFor(() => expect(screen.getByText('System prompt')).toBeTruthy());
+    await screen.findByText('13.1K');
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockFetch).toHaveBeenCalledWith(THREAD);
   });
 
   it('reopening within the stale time shows the count it had without reading again', async () => {
     await open();
-    await waitFor(() => expect(screen.getByText('System prompt')).toBeTruthy());
+    await screen.findByText('13.1K');
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await userEvent.click(trigger());
-    expect(screen.getByText('System prompt')).toBeTruthy();
+    expect(screen.getByText('13.1K')).toBeTruthy();
     await act(async () => {});
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
@@ -105,23 +105,42 @@ describe('TokenUsageRing', () => {
 
   it('lists the counted parts with the conversation as the rest of the window', async () => {
     const panel = await open();
-    await waitFor(() => expect(screen.getByText('System prompt')).toBeTruthy());
+    await screen.findByText('13.1K');
     expect(panel.textContent).toContain('144.4K / 500K used (29%)');
     expect(screen.getByText('Tools')).toBeTruthy();
-    expect(screen.queryByText('MCP servers')).toBeNull();
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(7);
+    for (const name of ['MCP servers', 'Skills', 'Memory', 'Environment']) {
+      const row = screen.getByText(name).closest('li')!;
+      expect(within(row).getByText('0')).toBeTruthy();
+    }
     const conversation = screen.getByText('Conversation').closest('li')!;
     expect(within(conversation).getByText('115.2K')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Counting context' })).toBeNull();
   });
 
-  it('holds seven placeholder rows while counting, with the bar in one fill', async () => {
-    mockFetch.mockReturnValue(new Promise(() => {}));
-    await open();
-    const placeholder = screen.getByRole('list', { name: 'Counting context', hidden: true });
-    expect(placeholder.getAttribute('aria-busy')).toBe('true');
-    expect(placeholder.querySelectorAll('li')).toHaveLength(7);
-    expect(screen.queryByText('System prompt')).toBeNull();
+  it('shows the legend immediately and fills in only the missing counts', async () => {
+    let finish!: (answer: ThreadContextResponse) => void;
+    mockFetch.mockReturnValue(new Promise<ThreadContextResponse>((resolve) => { finish = resolve; }));
+    const panel = await open();
+    const legend = screen.getByRole('list', { name: 'Counting context' });
+    expect(legend.getAttribute('aria-busy')).toBe('true');
+    const rows = within(legend).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'System prompt', 'Tools', 'MCP servers', 'Skills', 'Memory', 'Environment', 'Conversation',
+    ]);
+    expect(panel.textContent).toContain('144.4K / 500K used (29%)');
     expect(screen.getByText('Compact at')).toBeTruthy();
+
+    finish({
+      thread_id: THREAD,
+      parts: { system: 13_100, tools: 16_100, mcp: 2000, skills: 900, memory: 400, environment: 600 },
+    });
+    await screen.findByText('111.3K');
+    expect(screen.getByRole('list')).toBe(legend);
+    expect(legend.hasAttribute('aria-busy')).toBe(false);
+    rows.forEach((row, i) => expect(legend.children[i]).toBe(row));
+    expect(within(rows[0]).getByText('13.1K')).toBeTruthy();
+    expect(within(rows[6]).getByText('111.3K')).toBeTruthy();
   });
 
   it('says the breakdown waits for a stopped computer', async () => {
@@ -135,7 +154,7 @@ describe('TokenUsageRing', () => {
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await userEvent.click(trigger());
-    await waitFor(() => expect(screen.getByText('System prompt')).toBeTruthy());
+    await screen.findByText('13.1K');
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -265,6 +284,8 @@ describe('TokenUsageRing with a summary due', () => {
     unmount();
     const panel = await openDue(hint('cold'), compacted);
     expect(panel.textContent).toContain(LINE);
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('shows with no window counted, and the panel is the summary alone', async () => {

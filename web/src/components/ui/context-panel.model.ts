@@ -44,8 +44,8 @@ export function contextRows(
     tokens: scale === 1 ? tokens : Math.floor(tokens * scale),
   }));
   const held = ahead.reduce((acc, { tokens }) => acc + tokens, 0);
-  const rows: ContextRow[] = [...ahead, { key: 'conversation', tokens: Math.max(total - held, 0) }];
-  return rows.filter(({ tokens }) => tokens > 0);
+  // Keep every category in its loading position, including empty parts.
+  return [...ahead, { key: 'conversation', tokens: Math.max(total - held, 0) }];
 }
 
 /** Each row's share of the threshold, cut off where the bar ends. */

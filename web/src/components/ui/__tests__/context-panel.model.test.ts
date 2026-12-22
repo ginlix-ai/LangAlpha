@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { barSegments, contextRows } from '../context-panel.model';
+import { barSegments, contextRows, type ContextRow } from '../context-panel.model';
 
-const sum = (rows: { tokens: number }[]) => rows.reduce((acc, { tokens }) => acc + tokens, 0);
+const sum = (rows: ContextRow[]) => rows.reduce((acc, { tokens }) => acc + tokens, 0);
 
 describe('contextRows', () => {
   it('gives the conversation the rest of the window, so the rows sum to it', () => {
@@ -17,7 +17,7 @@ describe('contextRows', () => {
 
   it('keeps its order whatever order the parts arrive in', () => {
     const rows = contextRows({ environment: 5, system: 10 }, { total: 100, lastInput: 90 });
-    expect(rows).toEqual([
+    expect(rows.filter((r) => r.tokens > 0)).toEqual([
       { key: 'system', tokens: 10 },
       { key: 'environment', tokens: 5 },
       { key: 'conversation', tokens: 85 },
@@ -27,7 +27,7 @@ describe('contextRows', () => {
   it('scales the parts down together when they outgrow the newest call', () => {
     const rows = contextRows({ system: 600, tools: 300, skills: 101 }, { total: 520, lastInput: 500 });
     // 1001 counted against 500 read: each floored at about half.
-    expect(rows).toEqual([
+    expect(rows.filter((r) => r.tokens > 0)).toEqual([
       { key: 'system', tokens: 299 },
       { key: 'tools', tokens: 149 },
       { key: 'skills', tokens: 50 },
@@ -37,15 +37,16 @@ describe('contextRows', () => {
     expect(sum(rows)).toBe(520);
   });
 
-  it('drops rows with nothing in them, the conversation included', () => {
+  it('keeps zero rows for omitted and empty parts without adding bar segments', () => {
     const rows = contextRows({ system: 400, tools: 0 }, { total: 400, lastInput: 400 });
-    expect(rows).toEqual([{ key: 'system', tokens: 400 }]);
+    expect(rows.map((r) => r.tokens)).toEqual([400, 0, 0, 0, 0, 0, 0]);
+    expect(barSegments(rows, 1000)).toEqual([{ key: 'system', width: 0.4 }]);
   });
 
   it('caps at the window when no call has been read yet', () => {
     const rows = contextRows({ system: 300, tools: 300 }, { total: 300, lastInput: 0 });
     expect(sum(rows)).toBe(300);
-    expect(rows.map((r) => r.key)).toEqual(['system', 'tools']);
+    expect(rows.map((r) => r.tokens)).toEqual([150, 150, 0, 0, 0, 0, 0]);
   });
 });
 
